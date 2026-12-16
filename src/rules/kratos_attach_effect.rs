@@ -4786,6 +4786,7 @@ fn looks_like_kratos_ae(section: &IniSection) -> bool {
         "DoneAnim",
         "Status.",
         "Mark.",
+        "Immune.",
         "DamageSelf.",
         "Freeze.",
         "Weapon.",

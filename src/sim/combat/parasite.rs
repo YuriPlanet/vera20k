@@ -170,6 +170,14 @@ pub(crate) fn parasite_can_infect(
     else {
         return false;
     };
+    if victim_entity
+        .kratos_ae_stats()
+        .immune
+        .as_ref()
+        .is_some_and(|immune| immune.parasite)
+    {
+        return false;
+    }
     let naval_owner = entities
         .get(owner)
         .and_then(|o| interner.object_type(o.type_ref(), rules))

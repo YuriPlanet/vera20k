@@ -62,6 +62,15 @@ pub struct KratosAeInstance {
     /// Set when an effect module ended early (e.g. health gate); it still gets
     /// cleaned up by the next pass.
     pub ended: bool,
+    /// `AttachEffectScript::_paused`: an active instance whose
+    /// `ActiveWhenHealthPercent`/`DeactiveWhenHealthPercent` band does not
+    /// contain the host's current health percentage.
+    #[serde(default)]
+    pub paused: bool,
+    /// Original type of a Kratos `Transform` instance, restored when the
+    /// effect ends or the host dies.
+    #[serde(default)]
+    pub transform_original: Option<String>,
     pub skip_next: bool,
     /// Frames left until `DestroySelf` or `DamageSelf` fires; -1 idle.
     #[serde(default)]
@@ -113,6 +122,8 @@ impl KratosAeInstance {
             initial_delay: -1,
             started: false,
             ended: false,
+            paused: false,
+            transform_original: None,
             skip_next: false,
             destroy_timer: -1,
             damage_timer: -1,
@@ -417,6 +428,32 @@ fn category_of(entity_category: crate::map::entities::EntityCategory) -> KratosA
         crate::map::entities::EntityCategory::Unit => KratosAeCategory::Unit,
         crate::map::entities::EntityCategory::Aircraft => KratosAeCategory::Aircraft,
     }
+}
+
+/// Kratos `AttachEffectScript::CheckHealthPercent` (AttachEffectScript.cpp:587):
+/// `ActiveWhenHealthPercent`/`DeactiveWhenHealthPercent` only gate the effect
+/// when at least one lies strictly inside `(0, 1)`. A band whose upper edge is
+/// not above its lower edge disables the gate instead of blocking the effect.
+fn kratos_activation_health_ok(
+    activation: &crate::rules::kratos_attach_effect::KratosAeActivation,
+    current: i32,
+    strength: i32,
+) -> bool {
+    let active = activation.active_when_health_percent;
+    let deactive = activation.deactive_when_health_percent;
+    let checks_health = (active > 0.0 && active < 1.0) || (deactive > 0.0 && deactive < 1.0);
+    if !checks_health {
+        return true;
+    }
+    if active <= deactive {
+        return true;
+    }
+    let percent = if strength > 0 {
+        f64::from(current) / f64::from(strength)
+    } else {
+        0.0
+    };
+    percent <= active && percent >= deactive
 }
 
 fn random_range(rng: &mut SimRng, range: [i32; 2], fallback: i32) -> i32 {
@@ -930,6 +967,12 @@ pub(crate) struct KratosAeScatterAction {
 }
 
 #[derive(Clone)]
+pub(crate) struct KratosAeTransformAction {
+    id: u64,
+    type_name: String,
+}
+
+#[derive(Clone)]
 pub(crate) struct KratosAeBlackHoleAction {
     host: u64,
     host_house: Option<InternedId>,
@@ -949,6 +992,7 @@ pub(crate) struct KratosAeFrameActions {
     animation: Vec<KratosAeAnimAction>,
     teleport: Vec<KratosAeTeleportAction>,
     scatter: Vec<KratosAeScatterAction>,
+    transform: Vec<KratosAeTransformAction>,
     black_hole: Vec<KratosAeBlackHoleAction>,
 }
 
@@ -1354,6 +1398,15 @@ pub(crate) fn update_entity(
         .expect("entity checked above")
         .take_kratos_attach_effects();
     let types = rules.kratos_attach_effect_types().types();
+    let host_health_strength = entities
+        .get(id)
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+        .map(|object| object.strength)
+        .unwrap_or(0);
+    let host_health_current = entities
+        .health(id)
+        .map(|health| health.current())
+        .unwrap_or(0);
     state.ticks_delays();
     let stacks = state.live_stacks(types);
     let mut pending_attach: Vec<KratosAePendingAttach> = Vec::new();
@@ -1365,7 +1418,6 @@ pub(crate) fn update_entity(
             state.instances[idx].ended = true;
             continue;
         };
-        let mut started_now = false;
         if state.instances[idx].ended {
             names_to_delay.push((
                 effect.name.clone(),
@@ -1376,7 +1428,14 @@ pub(crate) fn update_entity(
             }
             continue;
         }
-        if !state.instances[idx].started {
+        let health_ok = kratos_activation_health_ok(
+            &effect.activation,
+            host_health_current,
+            host_health_strength,
+        );
+        let was_started = state.instances[idx].started;
+        let was_paused = state.instances[idx].paused;
+        if !was_started {
             if state.instances[idx].initial_delay > 0 {
                 state.instances[idx].initial_delay -= 1;
                 if state.instances[idx].initial_delay > 0 {
@@ -1384,7 +1443,44 @@ pub(crate) fn update_entity(
                 }
             }
             state.instances[idx].started = true;
-            started_now = true;
+        }
+        if !health_ok {
+            state.instances[idx].paused = true;
+        } else {
+            state.instances[idx].paused = false;
+        }
+        if state.instances[idx].paused {
+            // `PauseEffects` keeps the AttachEffectScript alive while its
+            // children stay inactive; the life timer does not restart.
+            if !state.instances[idx].hold && state.instances[idx].remaining > 0 {
+                state.instances[idx].remaining -= 1;
+            }
+            continue;
+        }
+        let started_now = !was_started || was_paused;
+        if started_now {
+            // `TransformEffect` replaces the FootClass type while active and
+            // restores the original type when the effect ends.
+            let transform = &effect.residual.transform;
+            if transform.enabled && state.instances[idx].transform_original.is_none() {
+                let current = entities
+                    .get(id)
+                    .and_then(|host| interner.object_type(host.type_ref(), rules))
+                    .map(|object| (object.id.clone(), object.category));
+                if let Some((current_name, category)) = current
+                    && category != crate::rules::object_type::ObjectCategory::Building
+                    && !current_name.eq_ignore_ascii_case(&transform.transform_to)
+                    && rules
+                        .object_in_category(category, &transform.transform_to)
+                        .is_some()
+                {
+                    state.instances[idx].transform_original = Some(current_name);
+                    actions.transform.push(KratosAeTransformAction {
+                        id,
+                        type_name: transform.transform_to.clone(),
+                    });
+                }
+            }
             if effect.animation.enabled() {
                 let facing = entities
                     .get_mut_with_body_facing(id)
@@ -1416,7 +1512,7 @@ pub(crate) fn update_entity(
                     }
                 }
             }
-            if !state.instances[idx].hold {
+            if !state.instances[idx].hold && (!was_started || state.instances[idx].remaining < 0) {
                 state.instances[idx].remaining = state.instances[idx].duration_total;
             }
             state.instances[idx].destroy_timer = if effect.destroy_self.activation.enabled {
@@ -2588,6 +2684,12 @@ pub(crate) fn update_entity(
             }
         }
         if state.instances[idx].ended {
+            if let Some(original) = state.instances[idx].transform_original.take() {
+                actions.transform.push(KratosAeTransformAction {
+                    id,
+                    type_name: original,
+                });
+            }
             if let Some(idle) = state.instances[idx].anims[0].take() {
                 actions.animation.push(KratosAeAnimAction {
                     host: id,
@@ -2635,7 +2737,7 @@ pub(crate) fn update_entity(
     // `TechnoStatus::OnUpdate_BodySpin` (`BodySpin.cpp`): the last live,
     // enabled BodySpin module turns the body heading each frame.
     let body_spin = state.instances.iter().rev().find_map(|instance| {
-        if !instance.started || instance.ended {
+        if !instance.started || instance.ended || instance.paused {
             return None;
         }
         let effect = types.get(instance.type_index)?;
@@ -2670,7 +2772,7 @@ pub(crate) fn update_entity(
     // `TechnoStatus::OnUpdate_TurretSpin` (`Status/TurretSpin.cpp`): the last
     // live TurretSpin module drives the barrel facing.
     let turret_spin = state.instances.iter().rev().find_map(|instance| {
-        if !instance.started || instance.ended {
+        if !instance.started || instance.ended || instance.paused {
             return None;
         }
         let effect = types.get(instance.type_index)?;
@@ -3925,7 +4027,7 @@ pub(crate) fn apply_vampire_on_damage(
 fn fold_kratos_stats(state: &KratosAeState, types: &[KratosAeType]) -> KratosAeStats {
     let mut stats = KratosAeStats::IDENTITY;
     for instance in &state.instances {
-        if !instance.started || instance.ended {
+        if !instance.started || instance.ended || instance.paused {
             continue;
         }
         let Some(effect) = types.get(instance.type_index) else {
@@ -4645,6 +4747,20 @@ impl Simulation {
             .map(|facing| facing.destination())
             .unwrap_or(0);
         let types = rules.kratos_attach_effect_types().types();
+        // `OnReceiveDamageDestroy_Transform`: restore the original type before
+        // the death effects run.
+        for instance in &state.instances {
+            if let Some(original) = instance.transform_original.clone() {
+                self.apply_kratos_transform_action(
+                    KratosAeTransformAction {
+                        id,
+                        type_name: original,
+                    },
+                    rules,
+                    _effects,
+                );
+            }
+        }
         let mut requests: Vec<(String, i32)> = Vec::new();
         let mut anims: Vec<String> = Vec::new();
         for instance in &state.instances {
@@ -4780,6 +4896,34 @@ impl Simulation {
                 }
             }
         }
+    }
+
+    fn apply_kratos_transform_action(
+        &mut self,
+        action: KratosAeTransformAction,
+        rules: &RuleSet,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) {
+        let Some(entity) = self.substrate.entities.get(action.id) else {
+            return;
+        };
+        let category = crate::rules::object_type::ObjectCategory::from(entity.category());
+        if !matches!(
+            category,
+            crate::rules::object_type::ObjectCategory::Infantry
+                | crate::rules::object_type::ObjectCategory::Vehicle
+                | crate::rules::object_type::ObjectCategory::Aircraft
+        ) || rules
+            .object_in_category(category, &action.type_name)
+            .is_none()
+        {
+            return;
+        }
+        let target = crate::rules::superweapon_type::DeliveryType {
+            category,
+            id: action.type_name,
+        };
+        let _ = self.convert_techno_type(action.id, &target, rules, effects);
     }
 
     fn apply_kratos_black_hole_action(&mut self, action: KratosAeBlackHoleAction, rules: &RuleSet) {
@@ -4948,6 +5092,9 @@ impl Simulation {
                     attack_target.set(None, note);
                 }
             }
+        }
+        for action in actions.transform {
+            self.apply_kratos_transform_action(action, rules, _effects);
         }
         for action in actions.scatter {
             if let Some((rx, ry)) = action.destination {

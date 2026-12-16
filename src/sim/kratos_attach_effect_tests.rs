@@ -1364,3 +1364,109 @@ fn penetrates_iron_curtain_gates_attachment_on_curtained_targets() {
         "PenetratesIronCurtain=yes attaches through the curtain"
     );
 }
+
+#[test]
+fn health_percent_band_pauses_and_resumes_an_effect() {
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "[Band]\nDuration=-1\nStatus.FirepowerMultiplier=2\n\
+         ActiveWhenHealthPercent=0.5\nDeactiveWhenHealthPercent=0.1\n",
+    );
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "Band",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    // Full health is above ActiveWhenHealthPercent: the effect is paused.
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let entity = sim.entities().get(target).unwrap();
+    assert!(entity.kratos_attach_effects().instances[0].paused);
+    assert_eq!(entity.kratos_ae_stats().firepower, 1.0);
+
+    sim.entities_mut_for_test()
+        .health_mut(target)
+        .unwrap()
+        .set(250);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let entity = sim.entities().get(target).unwrap();
+    assert!(!entity.kratos_attach_effects().instances[0].paused);
+    assert_eq!(entity.kratos_ae_stats().firepower, 2.0);
+
+    // Below the lower edge the effect pauses again and its stats drop out.
+    sim.entities_mut_for_test()
+        .health_mut(target)
+        .unwrap()
+        .set(10);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let entity = sim.entities().get(target).unwrap();
+    assert!(entity.kratos_attach_effects().instances[0].paused);
+    assert_eq!(entity.kratos_ae_stats().firepower, 1.0);
+}
+
+#[test]
+fn transform_switches_type_while_active_and_restores_it_at_the_end() {
+    let (mut sim, rules, _firer, target) = scene("", "[Poly]\nDuration=2\nTransform.Type=GIFT\n");
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "Poly",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        sim.interner
+            .resolve(sim.entities().get(target).unwrap().type_ref()),
+        "GIFT"
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        sim.interner
+            .resolve(sim.entities().get(target).unwrap().type_ref()),
+        "TARGET",
+        "the original type is restored when Transform ends"
+    );
+}
+
+#[test]
+fn immune_modules_extend_the_shared_immunity_predicates() {
+    use crate::sim::ext_modules::modifiers::Immunity;
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "[Ward]\nDuration=-1\nImmune.Psionics=yes\nImmune.Radiation=yes\n\
+         Immune.Poison=yes\nImmune.PsionicWeapons=yes\nImmune.Temporal=yes\n\
+         Immune.EMP=yes\nImmune.Parasite=yes\n",
+    );
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "Ward",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(
+        matches!(
+            attached,
+            crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+                | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+        ),
+        "attach result: {attached:?}"
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let entity = sim.entities().get(target).unwrap();
+    assert!(entity.module_immune(Immunity::MindControl, false));
+    assert!(entity.module_immune(Immunity::Radiation, false));
+    assert!(entity.module_immune(Immunity::Poison, false));
+    assert!(entity.module_immune(Immunity::Psychic, false));
+    assert!(entity.module_immune(Immunity::Chrono, false));
+    assert!(entity.module_immune(Immunity::Emp, false));
+}
