@@ -4850,16 +4850,35 @@ fn emit_detonation_anim(
                 | ProjectileTarget::DummyCell
                 | ProjectileTarget::None => None,
             };
-            for effect in detonation_anim::bullet_effects(
+            let mut admission = crate::sim::world::damage_consequences::ExplosionAdmissionContext {
+                object_placement_scope_depth,
+                substrate: &mut *substrate,
+                interner: &mut *interner,
+                terrain_objects: &mut *terrain_objects,
+                ore_growth_config,
+                ore_growth_state: &mut *ore_growth_state,
+                session,
+                rng: &mut *rng,
+                native_unique_ids_slot: &mut *native_unique_ids_slot,
+                lifecycle_test_events: &mut *lifecycle_test_events,
+                sounds: &mut *sounds,
+                projectiles: &mut *projectiles,
+                warhead_anim_runtime: &mut *warhead_anim_runtime,
+                waves: &mut *waves,
+                houses: &mut *houses,
+                effect_anims,
+                resolved_terrain: &mut map.resolved_terrain,
+                shared_cell_dummy: &map.shared_cell_dummy,
+                overlay_grid: &mut map.overlay_grid,
+                smudge_grid_slot: &mut map.smudge_grid,
+                dirty_cells: &mut *dirty_cells,
+                alpha_shapes: &mut *alpha_shapes,
+                rules,
+            };
+            let _ = detonation_anim::bullet_effects(
                 playfield_bounds,
                 playfield_size_height,
-                &mut substrate.entities,
-                &mut *interner,
-                &mut *rng,
-                &mut *warhead_anim_runtime,
-                &mut *houses,
-                map.resolved_terrain.as_ref(),
-                &map.shared_cell_dummy,
+                &mut admission,
                 rules,
                 warhead,
                 detonation.payload.warhead,
@@ -4870,33 +4889,7 @@ fn emit_detonation_anim(
                 crit_active,
                 invoker_house,
                 victim_house,
-            ) {
-                crate::sim::world::damage_consequences::admit_explosion_effect(
-                    object_placement_scope_depth,
-                    &mut *substrate,
-                    &mut *interner,
-                    &mut *terrain_objects,
-                    ore_growth_config,
-                    &mut *ore_growth_state,
-                    session,
-                    &mut *rng,
-                    &mut *native_unique_ids_slot,
-                    &mut *lifecycle_test_events,
-                    &mut *sounds,
-                    &mut *projectiles,
-                    &mut *waves,
-                    &mut *houses,
-                    effect_anims,
-                    &mut map.resolved_terrain,
-                    &map.shared_cell_dummy,
-                    &mut map.overlay_grid,
-                    &mut map.smudge_grid,
-                    &mut *dirty_cells,
-                    &mut *alpha_shapes,
-                    rules,
-                    effect,
-                );
-            }
+            );
         }
     }
 }
