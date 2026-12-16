@@ -859,6 +859,13 @@ pub(super) struct SequencedSession {
     lag_changes: Vec<MatchLagChange>,
 }
 
+impl super::LiveCommandSession {
+    /// When a buffered frame became contiguous, for stall diagnostics.
+    pub fn frame_received_at(&self, frame: u32) -> Option<Instant> {
+        self.sequenced.as_ref()?.frame_received_at(frame)
+    }
+}
+
 impl SequencedSession {
     /// `cert` is the transport's certificate, as `super::relay_clock` read it.
     pub(super) fn new(
@@ -1176,7 +1183,7 @@ impl SequencedSession {
         }
     }
 
-    pub(super) fn frame_received_at(&self, frame: u32) -> Option<Instant> {
+    fn frame_received_at(&self, frame: u32) -> Option<Instant> {
         let offset = frame.checked_sub(self.frames.front()?.frame)?;
         self.frames
             .get(offset as usize)

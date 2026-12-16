@@ -471,11 +471,6 @@ impl LiveCommandSession {
         self.sequenced.as_ref()?.timing()
     }
 
-    /// When a buffered frame became contiguous, for stall diagnostics.
-    pub fn frame_received_at(&self, frame: u32) -> Option<crate::util::time::Instant> {
-        self.sequenced.as_ref()?.frame_received_at(frame)
-    }
-
     /// App diagnostics: recent local command batches' send, relay frame
     /// assignment and sealed-frame receipt times.
     pub fn command_delivery_traces(&self) -> impl Iterator<Item = &CommandDeliveryTrace> {
