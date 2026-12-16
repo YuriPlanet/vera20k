@@ -1017,17 +1017,24 @@ impl RuleSet {
     }
 
     /// Kratos `[CombatDamage] AllowStandAsBaseNormal=`: whether Kratos Stand
-    /// objects may lend base space. False without Kratos.
+    /// objects may lend base space. False without Kratos; VERA has no Stand
+    /// owner yet, so this key is parsed/hashed but admits no providers.
     #[inline]
     pub fn allows_stand_as_base_normal(&self) -> bool {
         self.kratos_base_normal.allows_stand(self.kratos())
     }
 
-    /// Whether the Kratos mobile-base scans can produce providers at all.
+    /// Whether the Kratos mobile-base scans can produce providers at all:
+    /// a global unit/jumpjet switch is on and some non-building type actually
+    /// enables `BaseNormal`.
     #[inline]
     pub fn has_mobile_base_normal(&self) -> bool {
         self.kratos_base_normal
             .allows_mobile_build_area(self.kratos())
+            && self
+                .object_list
+                .iter()
+                .any(|object| object.category != ObjectCategory::Building && object.base_normal)
     }
 
     /// Whether NPatch plays in this game: its Rules layers or map hold a key

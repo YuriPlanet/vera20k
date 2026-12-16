@@ -4,8 +4,16 @@
 //! stock's `BaseNormal`/`EligibileForAllyBuilding` BuildingType keys to every
 //! TechnoType and registers non-building objects with `BaseNormal=yes` in
 //! `BaseUnitArray`. Its `DisplayClass::Passes_Proximity_Check` hook
-//! (`0x4A904E`, `src/Hooks/MapExtHook.cpp`) then admits those objects as
-//! providers when `[CombatDamage] AllowUnitAsBaseNormal=` is on.
+//! (`0x4A904E`, `src/Hooks/MapExtHook.cpp`) admits those units as providers
+//! when `[CombatDamage] AllowUnitAsBaseNormal=` is on and admits stationary
+//! Stand objects through `AllowStandAsBaseNormal=`.
+//!
+//! VERA intentionally differs on `AllowJumpjetAsBaseNormal=`: upstream reads
+//! the key but leaves it unused, and gates its whole mobile scan on
+//! `AllowUnitAsBaseNormal=`. Here the documented key works independently and
+//! splits stationary jumpjets (ordinary-unit rules) from moving jumpjets
+//! (`AllowJumpjetAsBaseNormal=`). VERA has no Stand object system yet, so
+//! `AllowStandAsBaseNormal=` is parsed and hashed but cannot admit providers.
 //!
 //! The global switches live here, while the effective per-type flags stay in
 //! `ObjectType::{base_normal, eligibile_for_ally_building}` so every provider

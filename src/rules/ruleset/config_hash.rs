@@ -86,7 +86,7 @@ impl RuleSet {
     pub fn matches_previous_simulation_save(&self, ini: &super::IniFile, saved: u64) -> bool {
         let pathfinder: Option<&[u8]> =
             self.general.astar_corridor.then_some(b"astar-corridor-v20");
-const PHOBOS_DEBRIS: [(bool, bool, bool, bool, bool); 8] = [
+        const PHOBOS_DEBRIS: [(bool, bool, bool, bool, bool); 8] = [
             (false, false, false, false, false),
             (true, false, false, false, false),
             (true, true, false, false, false),
@@ -153,7 +153,7 @@ const PHOBOS_DEBRIS: [(bool, bool, bool, bool, bool); 8] = [
         include_rocker_amplitude: bool,
         include_kratos_anim_damage: bool,
     ) -> u64 {
-self.config_hash_for_save_with_affects_neutral(
+        self.config_hash_for_save_with_affects_neutral(
             pathfinder,
             include_voxel_debris,
             include_phobos_flak_scatter,

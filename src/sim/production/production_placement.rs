@@ -1288,10 +1288,10 @@ impl Simulation {
         )
     }
 
-    /// Occupied ground cells of the structures that may lend base area to
-    /// `owner`. A presentation frame captures this before its detached world
-    /// copy drops entities, so placement visuals can read the same provider
-    /// set while a tick runs elsewhere.
+    /// Ground cells (structure occupancy or Kratos mobile provider positions)
+    /// that may lend base area to `owner`. A presentation frame captures this
+    /// before its detached world copy drops entities, so placement visuals can
+    /// read the same provider set while a tick runs elsewhere.
     pub fn build_area_provider_cells(&self, rules: &RuleSet, owner: InternedId) -> Vec<(u16, u16)> {
         if debug_flags_for(&self.session, &self.debug_tools, &self.houses, owner).build_anywhere {
             return Vec::new();
@@ -1460,8 +1460,11 @@ fn accepts_upgrade_at(
 /// Kratos `BaseNormalData` non-building provider decision. The type's
 /// effective `BaseNormal` already includes Kratos' `BaseNormal` defaulting to
 /// `EligibileForAllyBuilding`. AircraftType never lends mobile base space;
-/// moving jumpjets need `AllowJumpjetAsBaseNormal` while stationary ones count
-/// as ordinary units. Allied providers follow Kratos `CanBeBase`: the
+/// moving jumpjets (either `JumpJet=yes` or the Jumpjet locomotor) need
+/// `AllowJumpjetAsBaseNormal` while stationary ones count as ordinary units.
+/// Kratos' upstream hook gates the whole scan on `AllowUnitAsBaseNormal` and
+/// leaves `AllowJumpjetAsBaseNormal` unused; VERA follows the documented
+/// independent switches. Allied providers follow Kratos `CanBeBase`: the
 /// `EligibileForAllyBuilding` flag is tested directly (Kratos' hook does not
 /// consult `BuildOffAlly`).
 fn mobile_entity_provides_build_area(
@@ -1477,7 +1480,8 @@ fn mobile_entity_provides_build_area(
     if entity.category() == EntityCategory::Aircraft {
         return false;
     }
-    let is_jumpjet = existing.locomotor == crate::rules::locomotor_type::LocomotorKind::Jumpjet;
+    let is_jumpjet = existing.jumpjet
+        || existing.locomotor == crate::rules::locomotor_type::LocomotorKind::Jumpjet;
     let allowed = if is_jumpjet {
         rules.allows_jumpjet_as_base_normal()
             || (rules.allows_unit_as_base_normal()
@@ -1552,7 +1556,8 @@ pub(crate) fn entity_provides_build_area_for_owner(
 
 /// Pre-collected build-area provider cells for one house, reused across
 /// batched candidate checks (`OpenSiteTest`) so repeated queries do not
-/// re-scan all structures and occupancy cells on every candidate.
+/// re-scan all structures, mobile providers and occupancy cells on every
+/// candidate.
 pub struct BuildAreaProviders {
     build_anywhere: bool,
     cells: Vec<(u16, u16)>,

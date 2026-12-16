@@ -43,7 +43,8 @@ fn base_normal_globals_default_false_and_turn_kratos_on() {
 #[test]
 fn base_normal_globals_respect_kratos_off() {
     let ini = IniFile::from_str(
-        "[CombatDamage]\nAllowUnitAsBaseNormal=yes\nAllowJumpjetAsBaseNormal=yes\n\
+        "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=300\nBaseNormal=yes\n\
+         [CombatDamage]\nAllowUnitAsBaseNormal=yes\nAllowJumpjetAsBaseNormal=yes\n\
          AllowStandAsBaseNormal=yes\n",
     );
     for (setting, enabled) in [(Auto, true), (Off, false)] {
@@ -57,6 +58,16 @@ fn base_normal_globals_respect_kratos_off() {
         assert_eq!(rules.allows_stand_as_base_normal(), enabled);
         assert_eq!(rules.has_mobile_base_normal(), enabled);
     }
+
+    let no_provider_type = RuleSet::from_ini(&IniFile::from_str(
+        "[CombatDamage]\nAllowUnitAsBaseNormal=yes\n",
+    ))
+    .unwrap();
+    assert!(no_provider_type.allows_unit_as_base_normal());
+    assert!(
+        !no_provider_type.has_mobile_base_normal(),
+        "global switches alone do not scan units when no type enables BaseNormal"
+    );
 }
 
 #[test]

@@ -1770,3 +1770,36 @@ fn kratos_jumpjet_switch_works_without_the_unit_switch() {
     let owner = sim.interner.get("Americans").unwrap();
     assert_eq!(sim.build_area_provider_cells(&rules, owner), vec![(12, 10)]);
 }
+
+#[test]
+fn kratos_mobile_provider_joins_batched_build_area_and_respects_bounds() {
+    let rules = kratos_base_normal_rules("AllowUnitAsBaseNormal=yes", "BaseNormal=yes", "", "");
+    let mut sim = placement_sim();
+    spawn_test_unit(&mut sim, &rules, "MTNK", "Americans", 12, 10);
+    let owner = sim.interner.get("Americans").unwrap();
+    let providers = |bounds| {
+        crate::sim::production::BuildAreaProviders::of_in_bounds(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.house_alliances,
+            &sim.houses,
+            &rules,
+            owner,
+            bounds,
+        )
+    };
+    let obj = rules.object("GAPOWR").unwrap();
+    let all = providers(None);
+    assert!(all.admits(obj, 13, 10));
+    assert!(!all.admits(obj, 20, 10));
+    let kept = providers(Some((12, 10, 12, 10)));
+    assert!(kept.admits(obj, 13, 10));
+    let excluded = providers(Some((13, 10, 13, 10)));
+    assert!(
+        !excluded.admits(obj, 13, 10),
+        "a mobile provider outside provider_bounds is not collected"
+    );
+}

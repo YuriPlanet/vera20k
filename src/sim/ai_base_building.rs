@@ -2593,18 +2593,15 @@ fn open_site(
             return None;
         }
         let provider_type = crate::sim::world::entity_object_type(interner, provider, rules)?;
-        let provider_owner = interner.resolve(provider.owner());
-        let own = provider_owner.eq_ignore_ascii_case(name);
-        let allied =
-            !own && crate::map::houses::is_allied_with(alliances.as_map(), provider_owner, name);
-        if !crate::sim::production::entity_provides_build_area_for_relation(
+        if !crate::sim::production::entity_provides_build_area_for_owner(
             provider,
             status,
             provider_type,
+            interner,
             session,
+            alliances,
             rules,
-            own,
-            allied,
+            name,
         ) {
             return None;
         }
