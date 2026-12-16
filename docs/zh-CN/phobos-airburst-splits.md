@@ -55,7 +55,11 @@ Gravity=6.5                       ; 弹道重力；仅显式 Phobos=no 时忽略
 
 `ClusterScatter` 替换每次 Cluster 后的原版 `RandomRanged(0x100, 0x200)`。
 `BallisticScatter` 替换 Fire 的 flak 放置范围 `0..[CombatDamage]
-BallisticScatter`；两个边界之后仍按原版乘 2。
+BallisticScatter`；两个边界之后仍按原版乘 2。Phobos 的 `0x4687F8` hook
+先保留原版 `0x4687C9` 丢弃的那次 Scenario 抽取，再抽取自定义范围并用未截断
+的 float 距离计算幅度，最后抽取角度，因此共 3 次抽取。Ares `BulletTypeExt`
+与 Phobos 的同名边界各自使用自己的 `Nullable<Leptons>` 语义解析，供 FireAt
+与 Phobos flak hook 分别读取。
 
 `Gravity=` 是 Phobos 专用的抛射体弹道重力覆盖。该键会打开 Phobos；显式写
 `[General] Phobos=no` 时才关闭，并改走原版 `[AudioVisual] Gravity=`。只有

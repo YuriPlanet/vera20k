@@ -111,7 +111,10 @@
 //! VehicleType's `Ammo.AddOnDeploy`), the weapon recoil suppression (a
 //! WeaponType's `TurretRecoil.Suppress`), the
 //! per-projectile gravity (a
-//! `[Projectiles]` entry's `Gravity=`), custom explosion behaviour (`[General]
+//! `[Projectiles]` entry's `Gravity=`), custom cluster scatter and Inviso
+//! flak scatter bounds (a `[Projectiles]` entry's `ClusterScatter.Min`/
+//! `ClusterScatter.Max` and `BallisticScatter.Min`/`BallisticScatter.Max`),
+//! custom explosion behaviour (`[General]
 //! Explodes.KillPassengers`/`Explodes.DuringBuildup` and a TechnoType's
 //! `Explodes.KillPassengers` or BuildingType's `Explodes.DuringBuildup`), the
 //! building considered-vehicle override (a BuildingType's `ConsideredVehicle`),

@@ -2293,8 +2293,8 @@ impl RuleSet {
                         != &crate::rules::phobos_airburst::PhobosAirburstType::default()
                         || projectile.cluster_scatter_min != 0x100
                         || projectile.cluster_scatter_max != 0x200
-                        || projectile.bullet_type_ext.ballistic_scatter_min.is_some()
-                        || projectile.bullet_type_ext.ballistic_scatter_max.is_some()
+                        || projectile.phobos_ballistic_scatter_min.is_some()
+                        || projectile.phobos_ballistic_scatter_max.is_some()
                         || projectile.authored_gravity().is_some()
                         || projectile.shrapnel_affects_ground.is_some()
                         || projectile.shrapnel_affects_buildings.is_some()
@@ -2336,8 +2336,8 @@ impl RuleSet {
                             (
                                 projectile.cluster_scatter_min,
                                 projectile.cluster_scatter_max,
-                                projectile.bullet_type_ext.ballistic_scatter_min,
-                                projectile.bullet_type_ext.ballistic_scatter_max,
+                                projectile.phobos_ballistic_scatter_min,
+                                projectile.phobos_ballistic_scatter_max,
                                 projectile.authored_gravity(),
                             ),
                             (
@@ -2481,7 +2481,7 @@ impl RuleSet {
                         targeting.hash_state(&mut hasher);
                     }
                 }
-if self.phobos() {
+                if self.phobos() {
                     let ambient_damage = Self::by_upper_id(
                         self.weapon_entries()
                             .filter(|(_, weapon)| {

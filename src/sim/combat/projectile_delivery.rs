@@ -561,7 +561,7 @@ fn admit_bullet(
 /// SpawnShrapnel's Fire of an Ares child, which holds its shrapnel
 /// weapon (`1001ABF0`, hooks `0x46A5B2`/`0x46AA27`): a `FlakScatter=`
 /// Inviso child takes Fire's flak placement with that weapon's `Range=`
-/// ([`inviso_fire_placement`]), two Scenario draws.
+/// ([`inviso_fire_placement`]): stock two Scenario draws, Phobos three.
 pub(crate) fn ares_shrapnel_flak_placement(
     interner: &StringInterner,
     rng: &mut crate::sim::rng::SimRng,
@@ -667,16 +667,17 @@ pub(crate) fn ares_inviso_obstacle(
 /// `BulletClass::Fire`'s placement for its Inviso arm: the target coordinate
 /// it kept (`+0x140`), which a `FlakScatter=` bullet first moves
 /// (`0x00468734..0x004688A5`,
-/// [`crate::sim::projectile::launch::bullet_fire_flak_placement`]: two
-/// Scenario draws). `weapon` is the bullet's WeaponType (`+0x130`, which
-/// FireAt sets to its fired weapon at `0x006FE573`) and `origin` the
+/// [`crate::sim::projectile::launch::bullet_fire_flak_placement`]: stock two
+/// Scenario draws; Phobos `0x4687F8` adds the hook's float magnitude draw,
+/// for three draws total). `weapon` is the bullet's WeaponType (`+0x130`,
+/// which FireAt sets to its fired weapon at `0x006FE573`) and `origin` the
 /// coordinate Fire was given.
 /// SpawnShrapnel's Fire leaves its children on their target
 /// (`Simulation::admit_projectile_spawns`), unless Ares gave them their
 /// weapon (`Simulation::ares_shrapnel_flak_placement`).
 /// The Scenario stream is the world's field (`util::forked`), written only
 /// by a flak scatter's draws.
-fn inviso_fire_placement(
+pub(super) fn inviso_fire_placement(
     scenario_rng: &mut crate::sim::rng::SimRng,
     rules: &RuleSet,
     flak_scatter: bool,
@@ -689,19 +690,25 @@ fn inviso_fire_placement(
         return target;
     }
     let default_max = rules.combat_damage.ballistic_scatter;
-    let (min, max) = if rules.phobos() {
-        projectile_type
-            .bullet_type_ext
-            .launch_scatter_bounds(true, default_max)
+    if rules.phobos() {
+        let (min, max) = projectile_type.phobos_flak_scatter_bounds(default_max);
+        crate::sim::projectile::launch::bullet_fire_flak_placement_phobos(
+            origin,
+            target,
+            min,
+            max,
+            default_max,
+            weapon.range_leptons,
+            &mut *scenario_rng,
+        )
     } else {
-        (0, default_max)
-    };
-    crate::sim::projectile::launch::bullet_fire_flak_placement(
-        origin,
-        target,
-        min,
-        max,
-        weapon.range_leptons,
-        &mut *scenario_rng,
-    )
+        crate::sim::projectile::launch::bullet_fire_flak_placement(
+            origin,
+            target,
+            0,
+            default_max,
+            weapon.range_leptons,
+            &mut *scenario_rng,
+        )
+    }
 }
