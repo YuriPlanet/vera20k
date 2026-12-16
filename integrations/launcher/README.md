@@ -154,7 +154,9 @@ body is empty. Reports have a three-second timeout, no redirects, no retry
 and no local queue. A custom lobby never receives these events.
 
 The operator sees voluntary event totals. A restart or installer handoff
-does not confirm installation. Failed online exits include controlled
+does not confirm installation. A fallback handoff can follow a failed
+automatic update. Shutdown may interrupt the last delivery, especially
+during self-update. Failed online exits include controlled
 errors. Known fatal process signals and Windows exceptions count separately.
 These events cannot establish a crash rate for all players. Collection
 requires the lobby's separate launcher reporting switch.

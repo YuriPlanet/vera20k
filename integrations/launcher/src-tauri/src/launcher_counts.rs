@@ -2,7 +2,7 @@
 //! paths, or access to the user's lobby connection or custom server.
 use crate::updater::{InstallApplyResult, InstallerDownloadResult, UpdateCheckResult};
 use std::process::ExitStatus;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 #[derive(Clone, Copy)]
@@ -94,22 +94,35 @@ impl Counts {
         );
     }
 
+    pub(crate) fn engine_handoff(&self) {
+        self.send(Some(Component::Engine), "handoff");
+    }
+
     fn send(&self, component: Option<Component>, outcome: &'static str) {
         if !self.0.try_lock().is_ok_and(|enabled| *enabled) {
             return;
         }
         let consent = self.0.clone();
         tauri::async_runtime::spawn(async move {
-            let Ok(client) = reqwest::Client::builder()
-                .timeout(Duration::from_secs(3))
-                .redirect(reqwest::redirect::Policy::none())
-                .retry(reqwest::retry::never())
-                .build()
-            else {
-                return;
+            // Reuse a dedicated connection when possible. A launcher restart
+            // can still interrupt delivery and must never wait for the counter.
+            static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+            let client = match CLIENT.get() {
+                Some(client) => client,
+                None => {
+                    let Ok(client) = reqwest::Client::builder()
+                        .timeout(Duration::from_secs(3))
+                        .redirect(reqwest::redirect::Policy::none())
+                        .retry(reqwest::retry::never())
+                        .build()
+                    else {
+                        return;
+                    };
+                    CLIENT.get_or_init(|| client)
+                }
             };
             if consent.try_lock().is_ok_and(|enabled| *enabled) {
-                let _ = event_request(&client, component, outcome).send().await;
+                let _ = event_request(client, component, outcome).send().await;
             }
         });
     }

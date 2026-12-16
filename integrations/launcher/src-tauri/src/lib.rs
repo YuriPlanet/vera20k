@@ -195,15 +195,15 @@ pub fn run() {
                         if let (Ok(size), Ok(pos)) = (window.inner_size(), window.outer_position()) {
                             if size.width >= 400 && size.height >= 300 {
                                 let maximized = window.is_maximized().unwrap_or(false);
-                                let mut cfg = config::load_config();
-                                cfg.window_bounds = Some(WindowBounds {
-                                    width: size.width,
-                                    height: size.height,
-                                    x: pos.x,
-                                    y: pos.y,
-                                    maximized,
+                                let _ = config::update_config(|cfg| {
+                                    cfg.window_bounds = Some(WindowBounds {
+                                        width: size.width,
+                                        height: size.height,
+                                        x: pos.x,
+                                        y: pos.y,
+                                        maximized,
+                                    });
                                 });
-                                let _ = config::save_config(&cfg);
                             }
                         }
                     }

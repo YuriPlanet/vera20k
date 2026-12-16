@@ -74,8 +74,14 @@ pub async fn install_launcher_installer(
 }
 
 #[tauri::command]
-pub fn open_downloaded_installer(path: String) -> Result<(), String> {
-    updater::open_downloaded_installer(&path)
+pub fn open_downloaded_installer(counts: State<'_, Counts>, path: String) -> Result<(), String> {
+    // The engine updater can hand off to the OS after an automatic apply
+    // failure. Both stages matter and neither proves installation.
+    let result = updater::open_downloaded_installer(&path);
+    if result.is_ok() {
+        counts.engine_handoff();
+    }
+    result
 }
 
 #[tauri::command]
