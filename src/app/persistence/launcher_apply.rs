@@ -322,9 +322,6 @@ fn apply_launcher_parent(
         }
     }
     let presentation = &mut match_state.match_presentation;
-    if let Some(difficulty) = moved(opened.map(|o| o.difficulty), packed.difficulty) {
-        settings.choose_difficulty(difficulty);
-    }
     if let Some(lines) = moved(
         opened.map(|o| o.unit_action_lines),
         packed.unit_action_lines,

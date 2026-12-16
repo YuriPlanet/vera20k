@@ -2138,6 +2138,101 @@ mod tests {
     }
 
     #[test]
+    fn options_leave_difficulty_to_campaigns_and_only_show_gameplay_for_queues() {
+        use crate::util::play_profiles::{MenuPlan, OptionsControlKey, UiElement};
+        use LauncherCheckboxId as Check;
+        use LauncherTrackbarId as Slider;
+
+        assert!(!super::super::ROWS.iter().any(|row| row.id == "Difficulty"));
+        let queues = [
+            (OptionsControlKey::ShiftQueue, Check::ShiftQueue),
+            (
+                OptionsControlKey::BuildingProductionQueue,
+                Check::BuildingProductionQueue,
+            ),
+        ];
+        for plan in [
+            MenuPlan::simple(),
+            MenuPlan::simple().with_element(UiElement::Options(queues[0].0)),
+            MenuPlan::simple().with_element(UiElement::Options(queues[1].0)),
+            MenuPlan::full(),
+            MenuPlan::full()
+                .without_element(UiElement::Options(queues[0].0))
+                .without_element(UiElement::Options(queues[1].0)),
+        ] {
+            for layout in [
+                LauncherOptionsLayout::responsive_with_plan(
+                    640,
+                    480,
+                    Category::LauncherMain,
+                    plan,
+                    false,
+                ),
+                LauncherOptionsLayout::responsive_with_plan(
+                    800,
+                    600,
+                    Category::LauncherMain,
+                    plan,
+                    false,
+                ),
+                LauncherOptionsLayout::wide_with_plan(
+                    1280,
+                    720,
+                    Category::LauncherMain,
+                    plan,
+                    false,
+                )
+                .unwrap(),
+            ] {
+                let section = |cat| layout.rect(Control::Label(PageLabel::Section(cat)));
+                let gameplay = section(Category::Gameplay);
+                assert_eq!(
+                    gameplay.is_some(),
+                    queues.iter().any(|&(key, _)| plan.shows_option(key))
+                );
+                for (key, check) in queues {
+                    assert_eq!(
+                        layout.checkbox_rect(check).is_some(),
+                        plan.shows_option(key)
+                    );
+                    if let Some(rect) = layout.checkbox_rect(check) {
+                        let heading = gameplay.unwrap();
+                        assert!(heading.y + heading.h <= rect.y);
+                        assert!(disjoint(rect, section(Category::Interface).unwrap()));
+                    }
+                }
+                let sliders: Vec<_> = trackbars(&layout).into_iter().map(|(id, _)| id).collect();
+                assert_eq!(
+                    sliders,
+                    [
+                        Slider::Detail,
+                        Slider::Scroll,
+                        Slider::Score,
+                        Slider::Sound,
+                        Slider::Voice
+                    ]
+                );
+                assert!(layout.trackbar_rect(Slider::Voice).unwrap().y < layout.status_help.y);
+                if layout.is_wide() {
+                    assert_eq!(
+                        section(Category::Display).unwrap().y,
+                        section(Category::Interface).unwrap().y
+                    );
+                }
+                let settings: Vec<_> = layout.settings().collect();
+                for (i, (a, rect)) in settings.iter().enumerate() {
+                    for (b, other) in &settings[i + 1..] {
+                        assert!(
+                            disjoint(*rect, *other),
+                            "{a:?} {rect:?} overlaps {b:?} {other:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn launcher_main_aligns_display_columns_and_centers_the_volume_captions() {
         use LauncherCheckboxId as Check;
         use LauncherComboId as Combo;
@@ -2181,9 +2276,7 @@ mod tests {
                 }
             }
             assert!(previous.y + previous.h < gameplay.y);
-            for id in [Slider::Difficulty, Slider::Scroll] {
-                assert_eq!(layout.trackbar_rect(id).unwrap().x, zoom.x);
-            }
+            assert_eq!(layout.trackbar_rect(Slider::Scroll).unwrap().x, zoom.x);
 
             let wanted = dialog.shell_wanted(&layout);
             let [score, sound, voice] = [Slider::Score, Slider::Sound, Slider::Voice].map(|id| {
@@ -3331,7 +3424,11 @@ mod tests {
                     .is_some()
             );
             assert!(layout.checkbox_rect(LauncherCheckboxId::Tooltips).is_some());
-            assert!(layout.trackbar_rect(LauncherTrackbarId::Difficulty).is_some());
+            assert!(
+                layout
+                    .rect(Control::Label(PageLabel::Section(Category::Gameplay)))
+                    .is_none()
+            );
         }
 
         // Advanced restores Display, Audio Output, General/Enhancements/Experimental/Extensions,
@@ -3405,7 +3502,7 @@ mod tests {
             .button_rect(LauncherButton::CheckForUpdates)
             .is_none());
 
-        // Pinning RenderInterpolation on Basic stays clear of Language, GraphicsApi, and Gameplay.
+        // With no queue controls the UI section follows Display directly.
         let interp_only =
             MenuPlan::simple().with_element(UiElement::Options(OptionsControlKey::RenderInterpolation));
         let interp_with_gfx = interp_only.with_group(FeatureGroup::System);
@@ -3453,14 +3550,11 @@ mod tests {
                         "RenderInterpolation {interp:?} must not overlap {obstacle:?}"
                     );
                 }
-                let gameplay_heading = layout
-                    .rect(Control::Label(PageLabel::Section(Category::Gameplay)))
-                    .expect("Gameplay section heading");
+                let ui_heading = layout
+                    .rect(Control::Label(PageLabel::Section(Category::Interface)))
+                    .expect("UI section heading");
                 if !layout.is_wide() {
-                    assert!(
-                        interp.y + interp.h <= gameplay_heading.y,
-                        "RenderInterpolation {interp:?} must stay above Gameplay heading {gameplay_heading:?}"
-                    );
+                    assert!(interp.y + interp.h <= ui_heading.y);
                 }
             }
         }

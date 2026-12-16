@@ -37,6 +37,19 @@ fn general_setting_visible(setting: Setting, plan: MenuPlan) -> bool {
     }
 }
 
+/// Only show a Game Options section when this profile exposes a queue control.
+fn queue_controls(plan: MenuPlan) -> impl Iterator<Item = Check> {
+    [
+        (OptionsControlKey::ShiftQueue, Check::ShiftQueue),
+        (
+            OptionsControlKey::BuildingProductionQueue,
+            Check::BuildingProductionQueue,
+        ),
+    ]
+    .into_iter()
+    .filter_map(move |(key, control)| plan.shows_option(key).then_some(control))
+}
+
 pub(super) fn controls(
     category: Category,
     panel: &menu_page::MenuPageLayout,
@@ -168,42 +181,35 @@ pub(super) fn controls(
                 check_with_width(&mut row, Check::RenderInterpolation, x, interp_y, 390);
             }
 
-            let queues = plan.shows_option(OptionsControlKey::ShiftQueue)
-                || plan.shows_option(OptionsControlKey::BuildingProductionQueue);
-            let game_y = if plain_display && !queues { 225 } else { 243 };
-            section(&mut row, Category::Gameplay, game_y);
-            let mut gameplay_extra_y = 271;
-            if plan.shows_option(OptionsControlKey::ShiftQueue) {
-                check(&mut row, Check::ShiftQueue, x, gameplay_extra_y);
-                gameplay_extra_y += 27;
-            }
-            if plan.shows_option(OptionsControlKey::BuildingProductionQueue) {
-                check(&mut row, Check::BuildingProductionQueue, x, gameplay_extra_y);
-            }
-            slider(
-                &mut row,
-                Slider::Difficulty,
-                if queues { right } else { x },
-                game_y + 23,
-                181,
-            );
+            let mut queues = queue_controls(plan).peekable();
+            let show_output = HAS_AUDIO_OUTPUT && plan.shows_system(SystemElement::AudioOutput);
+            let (ui_y, audio_y) = if queues.peek().is_some() {
+                section(&mut row, Category::Gameplay, 252);
+                for (id, column) in queues.zip([x, right]) {
+                    check(&mut row, id, column, 279);
+                }
+                (316, 440)
+            } else {
+                // Balance the three remaining sections and keep the volume
+                // sliders clear of the footer when Output Device is available.
+                (
+                    if plain_display { 260 } else { 274 },
+                    if show_output { 415 } else { 423 },
+                )
+            };
+            section(&mut row, Category::Interface, ui_y);
+            check(&mut row, Check::Tooltips, x, ui_y + 32);
+            check(&mut row, Check::TargetLines, x, ui_y + 56);
+            check(&mut row, Check::ShowHidden, x, ui_y + 80);
+            slider(&mut row, Slider::Scroll, right, ui_y + 33, 181);
 
-            section(&mut row, Category::Interface, 324);
-            check(&mut row, Check::Tooltips, x, 356);
-            check(&mut row, Check::TargetLines, x, 380);
-            check(&mut row, Check::ShowHidden, x, 404);
-            slider(&mut row, Slider::Scroll, right, 357, 181);
-
-            section(&mut row, Category::Audio, 440);
-            // VERA's Output Device list stands above the volumes when shown,
-            // shifting them down from retail's 473/495 to make room for it.
-            let volumes_y =
-                if HAS_AUDIO_OUTPUT && plan.shows_system(SystemElement::AudioOutput) {
-                    combo(&mut row, Combo::AudioOutput, x, 458);
-                    510
-                } else {
-                    473
-                };
+            section(&mut row, Category::Audio, audio_y);
+            let volumes_y = if show_output {
+                combo(&mut row, Combo::AudioOutput, x, audio_y + 18);
+                audio_y + 70
+            } else {
+                audio_y + 33
+            };
             for (index, id) in [Slider::Score, Slider::Sound, Slider::Voice]
                 .into_iter()
                 .enumerate()
@@ -389,7 +395,7 @@ pub(super) fn controls(
 }
 
 /// The x of the wide main page's three columns, in the shell's 800x600
-/// pixels: Display, then Game over UI, then Audio.
+/// pixels. The middle column holds UI and any enabled queue controls.
 pub(super) struct WideColumns([i32; 3]);
 
 /// A column holds a box's caption; its sliders and lists keep their authored
@@ -426,7 +432,7 @@ impl WideColumns {
 
     /// The main page's controls, each once, as the 4:3 page has them.
     fn main(&self, plan: MenuPlan, row: &mut impl FnMut(Control, RectPx)) {
-        let [display, game, audio] = self.0;
+        let [display, middle, audio] = self.0;
         profile_selector(row, display, audio + WIDE_COLUMN_W);
         let y = wide_heading(row, Category::Display, display, WIDE_TOP);
         slider(row, Slider::Detail, display, y, 181);
@@ -455,19 +461,15 @@ impl WideColumns {
         ];
         wide_boxes(row, boxes.into_iter().flatten(), display, y);
 
-        let y = wide_heading(row, Category::Gameplay, game, WIDE_TOP);
-        slider(row, Slider::Difficulty, game, y, 181);
-        let boxes = [
-            plan.shows_option(OptionsControlKey::ShiftQueue)
-                .then_some(Check::ShiftQueue),
-            plan.shows_option(OptionsControlKey::BuildingProductionQueue)
-                .then_some(Check::BuildingProductionQueue),
-        ];
-        let end = wide_boxes(row, boxes.into_iter().flatten(), game, y + WIDE_ROW_H);
-        let y = wide_heading(row, Category::Interface, game, end + WIDE_SECTION_GAP);
-        slider(row, Slider::Scroll, game, y, 181);
+        let y = wide_heading(row, Category::Interface, middle, WIDE_TOP);
+        slider(row, Slider::Scroll, middle, y, 181);
         let boxes = [Check::Tooltips, Check::TargetLines, Check::ShowHidden];
-        wide_boxes(row, boxes, game, y + WIDE_ROW_H);
+        let end = wide_boxes(row, boxes, middle, y + WIDE_ROW_H);
+        let mut queues = queue_controls(plan).peekable();
+        if queues.peek().is_some() {
+            let y = wide_heading(row, Category::Gameplay, middle, end + WIDE_SECTION_GAP);
+            wide_boxes(row, queues, middle, y);
+        }
 
         let mut y = wide_heading(row, Category::Audio, audio, WIDE_TOP);
         if HAS_AUDIO_OUTPUT && plan.shows_system(SystemElement::AudioOutput) {

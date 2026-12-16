@@ -31,7 +31,6 @@ pub const LAUNCHER_LABEL_SPECS: &[(&str, &str)] = &[
     ("GUI:UIOptions", "UI Options"),
     ("GUI:AudioOptions", "Audio Options"),
     ("GUI:VisualDetails", "Visual Details"),
-    ("GUI:Difficulty", "Difficulty"),
     ("GUI:Tooltips", "Tooltips"),
     ("GUI:ScrollRate", "Scroll Rate"),
     ("GUI:TargetLines", "Target Lines"),
@@ -42,9 +41,6 @@ pub const LAUNCHER_LABEL_SPECS: &[(&str, &str)] = &[
     ("GUI:Blank", ""),
     ("TXT_LOW", "Low"),
     ("TXT_HIGH", "High"),
-    ("TXT_EASY", "Easy"),
-    ("TXT_NORMAL", "Normal"),
-    ("TXT_HARD", "Hard"),
     ("TXT_SLOWEST", "Slowest"),
     ("TXT_SLOWER", "Slower"),
     ("TXT_SLOW", "Slow"),
@@ -1057,7 +1053,6 @@ pub const PLACEMENT_OFFSET_LIMIT: i32 = 64;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LauncherTrackbarId {
     Detail,
-    Difficulty,
     Scroll,
     Score,
     Sound,
@@ -1084,16 +1079,11 @@ impl LauncherTrackbarId {
     #[cfg(target_os = "android")]
     pub const OFFSET_AXES: [Self; 2] = [Self::PlacementOffsetX, Self::PlacementOffsetY];
 
-    /// The names a plaque-less slider prints for its positions. The 0x497
-    /// init sets each trackbar's range and position; every change sends
-    /// WM_HSCROLL (0x0061E609..0x0061E6AF), whose handler (0x0055FF68) names
-    /// the position (tables 0x0082A248, of which Detail shows entries 0 and
-    /// 2, 0x0082A254 and 0x0082A260), so the resource captions never show.
-    /// Game Speed's names come from the in-game menu.
+    /// The available captions for sliders without a value plaque.
+    /// Game Speed gets its captions from the in-game menu.
     const fn steps(self) -> &'static [&'static str] {
         match self {
             Self::Detail => &["TXT_LOW", "TXT_HIGH"],
-            Self::Difficulty => &["TXT_EASY", "TXT_NORMAL", "TXT_HARD"],
             Self::Scroll => &[
                 "TXT_SLOWEST",
                 "TXT_SLOWER",
@@ -1133,8 +1123,7 @@ impl LauncherTrackbarId {
         }
     }
 
-    /// The value plaque's reserve; Detail, Difficulty and Scroll turn the
-    /// plaque off (`0x4AC` with 0). Sidebar Columns uses a value plaque.
+    /// Detail and Scroll show captions above their tracks instead of a plaque.
     pub const fn plaque_reserve(self) -> i32 {
         match self {
             Self::Score | Self::Sound | Self::Voice | Self::SidebarColumns => 50,
@@ -1148,13 +1137,9 @@ impl LauncherTrackbarId {
         matches!(self, Self::Score | Self::Sound | Self::Voice)
     }
 
-    /// Whether a running match keeps it as the match began: the campaign
-    /// difficulty is taken when a game starts, and the team colour strength is
-    /// baked into a battle's colour tables when it loads, so the in-game menu
-    /// shows them greyed. gamemd's in-game menu has no Difficulty either, so a
-    /// mission's restart keeps its own.
+    /// Team colour strength is baked into the colour tables at match load.
     pub const fn fixed_in_match(self) -> bool {
-        matches!(self, Self::Difficulty | Self::HouseColorStrength)
+        matches!(self, Self::HouseColorStrength)
     }
 }
 
@@ -1429,12 +1414,6 @@ pub const ROWS: &[Row] = {
         ),
         row!(Display, Checkbox(OriginalShape), "OriginalShape"),
         row!(Display, Checkbox(PerformanceStats), "PerformanceStats"),
-        row!(
-            Gameplay,
-            Slider(Difficulty),
-            "GUI:Difficulty",
-            "STT:MainOptSliderDifficulty"
-        ),
         row!(Gameplay, Checkbox(ShiftQueue), "ShiftQueue"),
         row!(
             Gameplay,
@@ -1831,7 +1810,6 @@ impl Default for LauncherOptionsValues {
         let mut positions = [0; S::COUNT];
         for (id, value) in [
             (S::Detail, 1),
-            (S::Difficulty, 1),
             (S::Scroll, 3),
             (S::Score, 4),
             (S::Sound, 7),
@@ -1893,7 +1871,6 @@ impl IndexMut<LauncherTrackbarId> for LauncherOptionsValues {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LauncherOptionsPacked {
     pub detail_level: i32,
-    pub difficulty: i32,
     pub unit_action_lines: bool,
     pub show_hidden: bool,
     pub tooltips: bool,
@@ -1911,7 +1888,6 @@ impl LauncherOptionsValues {
         let v = self;
         LauncherOptionsPacked {
             detail_level: if v[S::Detail] == 0 { 0 } else { 2 },
-            difficulty: i32::from(v[S::Difficulty]),
             unit_action_lines: v[C::TargetLines],
             show_hidden: v[C::ShowHidden],
             tooltips: v[C::Tooltips],
@@ -2028,7 +2004,6 @@ impl OptionsDialogState {
         use LauncherTrackbarId as Slider;
         for id in [
             Slider::Detail,
-            Slider::Difficulty,
             Slider::Scroll,
             Slider::Score,
             Slider::Sound,
@@ -2600,8 +2575,8 @@ mod tests {
     #[test]
     fn thumb_down_captures_without_jump_and_captured_motion_is_x_only() {
         let mut state = state(true);
-        let layout = page(Category::Gameplay);
-        let id = LauncherTrackbarId::Difficulty;
+        let layout = page(Category::Controls);
+        let id = LauncherTrackbarId::Scroll;
         let rect = layout.trackbar_rect(id).unwrap();
         let before = state.trackbar_position(id);
         let left = state.shell_trackbar_thumb_left(id, rect, layout.scale);
@@ -2610,7 +2585,7 @@ mod tests {
         assert_eq!(state.trackbar_position(id), before);
         assert_eq!(state.shell_trackbar_hold(), Some((id, true)));
         state.shell_mouse_move(rect.x + rect.w - 1, y - 400, &layout);
-        assert_eq!(state.trackbar_position(id), 2);
+        assert_eq!(state.trackbar_position(id), id.maximum());
         state.shell_mouse_up(rect.x + rect.w - 1, y - 400, &layout);
         assert_eq!(state.shell_trackbar_hold(), None);
     }

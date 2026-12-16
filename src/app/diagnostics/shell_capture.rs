@@ -164,11 +164,7 @@ const CHECKPOINT_OPTIONS_0XD5_ENTRY_PREFIX: &str = "options-0xd5-entry-tick-";
 /// retail helper's hover capture) so the status line shows its help. Each
 /// entry names the page its control is on; the points are at 800x600.
 const OPTIONS_0XD5_HOVER_CHECKPOINTS: [(&str, Category, (i32, i32)); 3] = [
-    (
-        "options-0xd5-hover-difficulty",
-        Category::Gameplay,
-        (224, 97),
-    ),
+    ("options-0xd5-hover-scroll", Category::Controls, (224, 97)),
     (
         "options-0xd5-hover-tooltips",
         Category::Interface,

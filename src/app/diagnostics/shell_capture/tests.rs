@@ -118,14 +118,14 @@ fn options_hover_checkpoints_round_trip_their_names() {
     // Each point rests on the control its name gives.
     use crate::ui::main_menu_dialogs::options::shell::LauncherOptionsLayout;
     use crate::ui::main_menu_dialogs::options::{LauncherCheckboxId, LauncherTrackbarId};
-    let [difficulty, tooltips, music] = OPTIONS_0XD5_HOVER_CHECKPOINTS
+    let [scroll, tooltips, music] = OPTIONS_0XD5_HOVER_CHECKPOINTS
         .map(|(_, category, (x, y))| (LauncherOptionsLayout::new(800, 600, category), x, y));
     let slider = |(layout, x, y): &(LauncherOptionsLayout, i32, i32), id| {
         layout
             .trackbar_rect(id)
             .is_some_and(|rect| rect.contains(*x, *y))
     };
-    assert!(slider(&difficulty, LauncherTrackbarId::Difficulty));
+    assert!(slider(&scroll, LauncherTrackbarId::Scroll));
     assert!(slider(&music, LauncherTrackbarId::Score));
     let (layout, x, y) = &tooltips;
     assert!(
