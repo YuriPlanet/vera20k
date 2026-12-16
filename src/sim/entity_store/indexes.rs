@@ -8,7 +8,6 @@
 
 use std::collections::BTreeSet;
 
-use super::chunked_ids::ChunkedIdVec;
 use super::{
     AirMembershipAuthority, AnimHolderAuthority, EntityCategory, EntityStore, GameEntity,
     InternedId, OwnerChangeAuthority,
@@ -18,10 +17,6 @@ use crate::util::lookup_hash::LookupMap;
 #[derive(Clone, Debug, Default)]
 pub(super) struct Indexes {
     owned: LookupMap<(InternedId, EntityCategory), Vec<u64>>,
-    techno_registry: ChunkedIdVec,
-    infantry_registry: ChunkedIdVec,
-    foot_registry: ChunkedIdVec,
-    building_registry: ChunkedIdVec,
     /// Bucket, enter order and stable ID in tracker query order.
     airborne: BTreeSet<(u16, u64, u64)>,
     /// An animation can be cleared before it expires. Its expiry may visit
@@ -35,15 +30,6 @@ impl Indexes {
         self.airborne.extend(airborne_entry(entity));
         self.anim_holders
             .extend(entity.held_anims().map(|anim| (anim, id)));
-        self.techno_registry.insert_sorted(id);
-        if entity.category().is_foot() {
-            self.foot_registry.insert_sorted(id);
-        } else {
-            self.building_registry.insert_sorted(id);
-        }
-        if entity.category() == EntityCategory::Infantry {
-            self.infantry_registry.insert_sorted(id);
-        }
     }
 
     pub(super) fn remove(&mut self, id: u64, entity: &GameEntity) {
@@ -53,15 +39,6 @@ impl Indexes {
         }
         for anim in entity.held_anims() {
             self.anim_holders.remove(&(anim, id));
-        }
-        self.techno_registry.remove(id);
-        if entity.category().is_foot() {
-            self.foot_registry.remove(id);
-        } else {
-            self.building_registry.remove(id);
-        }
-        if entity.category() == EntityCategory::Infantry {
-            self.infantry_registry.remove(id);
         }
     }
 
@@ -85,48 +62,6 @@ impl Indexes {
 }
 
 impl EntityStore {
-    /// Action14's full Techno array, independent of Logic and Display order.
-    /// Read length/slot afresh after callbacks; append/removal is visible.
-    pub(crate) fn techno_registry_at(&self, index: usize) -> Option<u64> {
-        self.cols.indexes.techno_registry.get(index)
-    }
-    pub(crate) fn techno_registry_len(&self) -> usize {
-        self.cols.indexes.techno_registry.len()
-    }
-
-    /// Unit IDs in construction order, skipping holes.
-    pub(crate) fn unit_registry_ids(&self) -> impl Iterator<Item = u64> + '_ {
-        let cols = &self.cols;
-        cols.slots.live_indices().filter_map(|i| {
-            (cols.categories[i] == EntityCategory::Unit).then_some(cols.slots.ids()[i])
-        })
-    }
-
-    pub fn building_registry_at(&self, index: usize) -> Option<u64> {
-        self.cols.indexes.building_registry.get(index)
-    }
-    pub fn building_registry_len(&self) -> usize {
-        self.cols.indexes.building_registry.len()
-    }
-
-    pub fn foot_registry_at(&self, index: usize) -> Option<u64> {
-        self.cols.indexes.foot_registry.get(index)
-    }
-
-    pub fn foot_registry_len(&self) -> usize {
-        self.cols.indexes.foot_registry.len()
-    }
-
-    /// Read afresh after a callback, including dead or limbo rows until
-    /// removal shifts their successors left.
-    pub(crate) fn infantry_registry_at(&self, index: usize) -> Option<u64> {
-        self.cols.indexes.infantry_registry.get(index)
-    }
-
-    pub(crate) fn infantry_registry_len(&self) -> usize {
-        self.cols.indexes.infantry_registry.len()
-    }
-
     pub(in crate::sim) fn hold_parachute_animation(
         &mut self,
         holder: u64,

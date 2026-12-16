@@ -38,7 +38,7 @@ pub(crate) use vera20k_sim_storage::sim::slots::EntitySlot;
 use vera20k_sim_storage::sim::slots::Slots;
 
 mod blocker_changes;
-mod chunked_ids;
+mod classes;
 mod components;
 mod ground_motion;
 mod hot_status;
@@ -147,12 +147,7 @@ struct Columns {
     /// removed slot keeps a stale owner until compaction drops the slot.
     /// Rebuilt on load, never saved or hashed.
     owners: Vec<InternedId>,
-    /// VERA-only: each slot's category, beside the records for walks
-    /// that ask only what class an object is ([`EntityStore::category_of`]).
-    /// A stored entity's category never changes (a replacement comes through
-    /// [`EntityStore::insert`], which copies it). Kept and rebuilt as
-    /// `owners` is.
-    categories: Vec<EntityCategory>,
+    classes: classes::Classes,
     /// VERA-only: `1` if the stored entity holds `Some(Animation)`, `0` if
     /// `None`, so frame-end [`crate::sim::animation::tick_animations`] skips
     /// non-animated voxel vehicles without touching cold `GameEntity` records.
@@ -398,7 +393,7 @@ impl EntityStore {
     #[inline]
     fn note_hand_out(&mut self, stable_id: u64, slot: usize) {
         self.blocker_changes.mark(slot);
-        let broad = self.cols.categories[slot] != EntityCategory::Structure;
+        let broad = self.cols.classes.live(slot) != EntityCategory::Structure;
         self.touched
             .note_kind_at(stable_id, slot, broad, self.cols.slots.len());
     }
@@ -408,7 +403,7 @@ impl EntityStore {
     /// pointer-expiry id (`GameEntity::note_names` / `names_unread`) is written.
     #[inline]
     fn note_hand_out_without_expiry(&mut self, stable_id: u64, slot: usize) {
-        let broad = self.cols.categories[slot] != EntityCategory::Structure;
+        let broad = self.cols.classes.live(slot) != EntityCategory::Structure;
         let stored = self.cols.slots.len();
         self.touched.note_reader_kind_at(
             TouchReader::BlockerPlane as usize,
@@ -772,7 +767,7 @@ impl EntityStore {
     #[inline]
     pub(crate) fn category_at(&self, slot: EntitySlot) -> EntityCategory {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
-        self.cols.categories[slot.index()]
+        self.cols.classes.live(slot.index())
     }
 
     /// Mark `stable_id` steady until its next mutable hand-out.
@@ -1140,7 +1135,7 @@ impl EntityStore {
     #[inline]
     pub(crate) fn category_of(&self, stable_id: u64) -> Option<EntityCategory> {
         let slot = self.slot(stable_id)?;
-        let category = self.cols.categories[slot];
+        let category = self.cols.classes.live(slot);
         debug_assert!(
             !crate::sim::live_read_check_enabled()
                 || self.cols.entities[slot]
@@ -2137,7 +2132,7 @@ impl EntityStore {
         let Some(idx) = self.slot(stable_id) else {
             return;
         };
-        if self.cols.categories[idx] == EntityCategory::Structure
+        if self.cols.classes.live(idx) == EntityCategory::Structure
             || !self.cols.hot.stage(idx).advances(now)
         {
             return;
@@ -2458,7 +2453,7 @@ impl EntityStore {
             return;
         };
         let idx = slot.index();
-        let broad = self.cols.categories[idx] != EntityCategory::Structure;
+        let broad = self.cols.classes.live(idx) != EntityCategory::Structure;
         self.touched.note_reader_kind_at(
             TouchReader::BlockerPlane as usize,
             stable_id,
@@ -2514,7 +2509,7 @@ impl EntityStore {
     ) {
         self.check_attached();
         for slot in 0..self.cols.entities.len() {
-            if self.cols.slots.at(slot).is_some() && keep(self.cols.categories[slot]) {
+            if self.cols.classes.tags()[slot].is_some_and(&keep) {
                 visit(EntryMut { store: self, slot });
             }
         }
@@ -2596,8 +2591,7 @@ impl EntityStore {
         }
         for slot in 0..self.cols.entities.len() {
             if self.cols.has_animation[slot] != 0
-                && self.cols.slots.at(slot).is_some()
-                && keep(self.cols.categories[slot])
+                && self.cols.classes.tags()[slot].is_some_and(&keep)
             {
                 visit(EntryMut { store: self, slot });
             }
@@ -2635,7 +2629,7 @@ impl EntityStore {
     ) {
         for slot in 0..self.cols.entities.len() {
             if let Some(entity) = self.cols.entities[slot].as_ref()
-                && keep(self.cols.categories[slot])
+                && keep(self.cols.classes.live(slot))
             {
                 debug_assert_eq!(
                     self.cols.has_animation[slot] != 0,
@@ -2811,7 +2805,11 @@ impl EntityStore {
     /// [`Self::for_each_entry_mut`]; a sweep from the highest id down uses
     /// [`Self::descending_ids`]; both copy no ids.
     pub fn keys_sorted(&self) -> Vec<u64> {
-        self.stored().map(|(id, _)| id).collect()
+        self.check_attached();
+        let cols = &self.cols;
+        let mut ids = Vec::with_capacity(cols.slots.len());
+        ids.extend(cols.slots.live_indices().map(|i| cols.slots.ids()[i]));
+        ids
     }
 
     /// A walk of the stored ids whose category `keep` selects, from the
@@ -2820,22 +2818,6 @@ impl EntityStore {
     /// without a copy of every id.
     pub(crate) fn descending_ids(keep: fn(EntityCategory) -> bool) -> DescendingIds {
         DescendingIds { below: None, keep }
-    }
-
-    /// The stored ids of the entities whose category `keep` selects, in
-    /// ascending stable_id order, chosen by the category column without
-    /// loading an entity.
-    pub(crate) fn ids_of_categories(&self, keep: impl Fn(EntityCategory) -> bool) -> Vec<u64> {
-        self.check_attached();
-        self.cols
-            .slots
-            .ids()
-            .iter()
-            .zip(&self.cols.categories)
-            .zip(&self.cols.entities)
-            .filter(|&((_, &category), entity)| entity.is_some() && keep(category))
-            .map(|((&id, _), _)| id)
-            .collect()
     }
 
     /// The ids of the stored entities `keep` selects, in ascending stable_id
@@ -2910,7 +2892,7 @@ impl EntityStore {
     }
 
     /// Iterate all entities in stable_id order (immutable).
-    pub fn values(&self) -> impl ExactSizeIterator<Item = &GameEntity> {
+    pub fn values(&self) -> impl ExactSizeIterator<Item = &GameEntity> + DoubleEndedIterator {
         self.stored().map(|(_, entity)| entity)
     }
 
@@ -2919,7 +2901,7 @@ impl EntityStore {
     pub fn values_of_category(
         &self,
         category: EntityCategory,
-    ) -> impl Iterator<Item = &GameEntity> {
+    ) -> impl DoubleEndedIterator<Item = &GameEntity> {
         self.values_filtered(move |stored| stored == category)
     }
 
@@ -2928,13 +2910,14 @@ impl EntityStore {
     pub(crate) fn values_filtered(
         &self,
         mut keep: impl FnMut(EntityCategory) -> bool,
-    ) -> impl Iterator<Item = &GameEntity> {
+    ) -> impl DoubleEndedIterator<Item = &GameEntity> {
         self.check_attached();
         self.cols
-            .categories
+            .classes
+            .tags()
             .iter()
             .zip(&self.cols.entities)
-            .filter(move |&(&stored, _)| keep(stored))
+            .filter(move |&(stored, _)| stored.is_some_and(&mut keep))
             .filter_map(|(_, entity)| entity.as_ref())
     }
 
@@ -3136,7 +3119,7 @@ impl DescendingIds {
         });
         let slot = (0..end)
             .rev()
-            .find(|&slot| cols.slots.at(slot).is_some() && (self.keep)(cols.categories[slot]))?;
+            .find(|&slot| cols.classes.tags()[slot].is_some_and(self.keep))?;
         let id = cols.slots.ids()[slot];
         self.below = Some(id);
         Some(id)

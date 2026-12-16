@@ -996,7 +996,7 @@ impl Simulation {
 /// initialized operands with the surviving Unit array, not with map keys
 /// or successful rows. There are no callbacks inside this post-read pass.
 fn link_authored_unit_followers(entities: &mut EntityStore, follows: &[i32]) {
-    let units: Vec<_> = entities.unit_registry_ids().collect();
+    let units = entities.ids_of_categories(|category| category == EntityCategory::Unit);
     for (&id, &index) in units.iter().zip(follows) {
         let peer = usize::try_from(index)
             .ok()

@@ -40,13 +40,7 @@ pub(crate) fn opening_view_on_player_technos(
     let owner = session.current_house()?;
     let entities = entity_store;
     let (mut sum_x, mut sum_y, mut count) = (0i32, 0i32, 0i32);
-    for ordinal in 0..entities.techno_registry_len() {
-        let Some((entity, status)) = entities
-            .techno_registry_at(ordinal)
-            .and_then(|id| entities.get_with_status(id))
-        else {
-            continue;
-        };
+    for (entity, status) in entities.values_with_status() {
         if status.in_limbo() || !entity.seldom.discovery.owned_by_current_house() {
             continue;
         }

@@ -18,7 +18,7 @@ use super::{EntitySlot, EntityStore};
 /// The checksum visits live entities in ascending stable ID order.
 #[derive(Clone, Copy)]
 pub struct ChecksumColumns<'a> {
-    categories: &'a [EntityCategory],
+    categories: &'a [Option<EntityCategory>],
     core: &'a [HotCore],
     entities: &'a [Option<GameEntity>],
 }
@@ -35,7 +35,7 @@ impl<'a> ChecksumColumns<'a> {
             .iter()
             .zip(self.core)
             .zip(self.entities)
-            .filter(move |&((&stored, _), _)| stored == category)
+            .filter(move |&((&stored, _), _)| stored == Some(category))
             .filter_map(|((_, core), entity)| {
                 Some((core.body_facing(), core.health(), entity.as_ref()?))
             })
@@ -47,8 +47,8 @@ impl<'a> ChecksumColumns<'a> {
     pub fn healths_sorted(self) -> impl Iterator<Item = Health> + 'a {
         self.core
             .iter()
-            .zip(self.entities)
-            .filter_map(|(core, entity)| entity.is_some().then_some(core.health()))
+            .zip(self.categories)
+            .filter_map(|(core, tag)| tag.is_some().then_some(core.health()))
     }
 }
 
@@ -59,7 +59,7 @@ impl EntityStore {
     pub fn checksum_columns(&self) -> ChecksumColumns<'_> {
         self.check_attached();
         ChecksumColumns {
-            categories: &self.cols.categories,
+            categories: self.cols.classes.tags(),
             core: self.cols.hot.core_slice(),
             entities: &self.cols.entities,
         }
@@ -333,11 +333,12 @@ impl EntityStore {
     ) -> impl Iterator<Item = (&GameEntity, HotStatus)> {
         self.check_attached();
         self.cols
-            .categories
+            .classes
+            .tags()
             .iter()
             .zip(&self.cols.entities)
             .zip(self.cols.hot.core_slice())
-            .filter(move |&((&stored, _), _)| stored == category)
+            .filter(move |&((&stored, _), _)| stored == Some(category))
             .filter_map(|((_, entity), core)| Some((entity.as_ref()?, core.status())))
     }
 }

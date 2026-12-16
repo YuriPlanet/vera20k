@@ -853,10 +853,10 @@ fn factories_admit(
         if !allow_recruits_without_factory {
             return false;
         }
-        (0..entities.foot_registry_len())
+        entities
+            .values()
             .rev()
-            .filter_map(|index| entities.foot_registry_at(index))
-            .filter_map(|id| entities.get(id))
+            .filter(|entity| entity.category().is_foot())
             .any(|foot| {
                 foot.owner() == owner
                     && teams
