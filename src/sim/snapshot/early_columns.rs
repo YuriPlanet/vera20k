@@ -44,6 +44,7 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
                 super::migration::CHARGE_TURRET_TIMER_FIELD,
                 super::migration::SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                super::migration::ANIM_FIRING_ANIM_FIELD,
             ],
             absent_fills: &[
                 (
@@ -78,6 +79,7 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
                 super::migration::CHARGE_TURRET_TIMER_FIELD,
                 super::migration::SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                super::migration::ANIM_FIRING_ANIM_FIELD,
             ],
             absent_fills: &[
                 ("PathBatch", "paced", &[0; 8]),
@@ -172,6 +174,7 @@ fn initial_layout() -> save_codec::PreviousLayout {
             super::migration::PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
             super::migration::CHARGE_TURRET_TIMER_FIELD,
             super::migration::SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+            super::migration::ANIM_FIRING_ANIM_FIELD,
         ],
         absent_fills: &[
             (

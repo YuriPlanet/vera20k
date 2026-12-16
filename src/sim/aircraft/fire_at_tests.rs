@@ -150,7 +150,7 @@ fn fire_at_matches_the_original() {
             shroud_calls: 0,
             calls: Vec::new(),
         };
-        fire_at(&mut host);
+        fire_at(&mut host, None);
         assert_eq!(json!(host.calls), row["calls"], "{name}");
         assert_eq!(bits(host.velocity), row["velocity"], "{name}");
     }
@@ -235,7 +235,7 @@ fn a_seat_client_leaves_the_dummy_where_the_player_left_it() {
         probes: Vec::new(),
         target_calls: 0,
     };
-    fire_at(&mut host);
+    fire_at(&mut host, None);
     let per_client = SHROUD_PROBES.len() + 1;
     assert_eq!(host.probes.len(), 2 * per_client);
     assert!(
@@ -259,6 +259,7 @@ fn passenger_kickout_switch_lets_the_shoot_run() {
         passenger: bool,
         kick: bool,
         calls: Vec<&'static str>,
+        seen_weapon_index: Option<Option<i32>>,
     }
 
     impl FireAtHost for Host {
@@ -267,7 +268,8 @@ fn passenger_kickout_switch_lets_the_shoot_run() {
             self.passenger
         }
 
-        fn kick_out_passengers(&mut self) -> bool {
+        fn kicks_out_passengers(&mut self, weapon_index: Option<i32>) -> bool {
+            self.seen_weapon_index = Some(weapon_index);
             self.calls.push("kick");
             self.kick
         }
@@ -334,23 +336,33 @@ fn passenger_kickout_switch_lets_the_shoot_run() {
         passenger: true,
         kick: true,
         calls: Vec::new(),
+        seen_weapon_index: None,
     };
-    fire_at(&mut stock);
+    fire_at(&mut stock, None);
     assert_eq!(stock.calls, ["carries", "kick", "drop"]);
+    assert_eq!(stock.seen_weapon_index, Some(None));
 
     let mut held = Host {
         passenger: true,
         kick: false,
         calls: Vec::new(),
+        seen_weapon_index: None,
     };
-    fire_at(&mut held);
+    fire_at(&mut held, Some(1));
     assert_eq!(held.calls, ["carries", "kick", "fire"]);
+    assert_eq!(
+        held.seen_weapon_index,
+        Some(Some(1)),
+        "the hook reads the shot's own SelectWeapon index"
+    );
 
     let mut empty = Host {
         passenger: false,
         kick: false,
         calls: Vec::new(),
+        seen_weapon_index: None,
     };
-    fire_at(&mut empty);
+    fire_at(&mut empty, None);
     assert_eq!(empty.calls, ["carries", "fire"]);
+    assert_eq!(empty.seen_weapon_index, None);
 }

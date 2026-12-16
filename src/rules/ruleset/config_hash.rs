@@ -2426,6 +2426,14 @@ impl RuleSet {
                 b"phobos-rof-random-delay-v1".hash(&mut hasher);
                 self.general.rof_random_delay.hash(&mut hasher);
             }
+            if self.phobos() && self.phobos_globals.firing_anim_update {
+                // A set-key block of its own, like the guard retry delay:
+                // `FiringAnim.Update` changes what a match plays, so it enters
+                // the digest here. `LaserZAdjust` is visual only and stays out
+                // of every digest.
+                b"phobos-firing-anim-update-v1".hash(&mut hasher);
+                self.phobos_globals.firing_anim_update.hash(&mut hasher);
+            }
             let trigger_warheads = Self::by_upper_id(
                 self.warhead_entries()
                     .filter(|(_, warhead)| {
@@ -2495,6 +2503,15 @@ impl RuleSet {
                 if !laser_position.is_empty() {
                     b"phobos-weapon-laser-position-v1".hash(&mut hasher);
                     laser_position.hash(&mut hasher);
+                }
+                let firing_anim = Self::by_upper_id(
+                    self.weapon_entries()
+                        .filter(|(_, weapon)| weapon.phobos_anim_update.is_some())
+                        .map(|(id, weapon)| (id, weapon.phobos_anim_update)),
+                );
+                if !firing_anim.is_empty() {
+                    b"phobos-weapon-anim-update-v1".hash(&mut hasher);
+                    firing_anim.hash(&mut hasher);
                 }
                 let weapon_targeting = Self::by_upper_id(
                     self.weapon_entries()
