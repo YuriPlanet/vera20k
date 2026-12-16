@@ -281,15 +281,18 @@ das eigene Haus und bei zivilen Hosts deaktiviert) und `Animation` (spielt beim 
 Receiver), und `FireSuper` (löst nach einem erfolgreichen Schuss konfigurierte Superwaffen
 über `WeaponIndex`, `Reload`, `ToTarget`, `Chances`, `RealLaunch`, `TriggeredTimes` und
 Zivilisten-Gate aus; bei nicht-`RealLaunch` wird vor dem Stock-`Launch` zwangsweise
-aufgeladen).
+aufgeladen). Die Anhänge-Vorbedingungen implementieren `PenetratesIronCurtain` (verweigert
+das Anhängen an ein Ziel mit aktivem Eisenem Vorhang/Unverwundbarkeit, sofern nicht gesetzt)
+sowie `AttachNeedMoney`/`ReceiverNeedMoney` (beide lesen das verfügbare Geld des
+Quellhauses: positive Schwellen verlangen mindestens diesen Betrag, negative verweigern
+Geld oberhalb des Absolutwerts).
 
 Residuen: Die übrigen Effekt-/Statusmodule werden in `KratosAeType` gelesen, ihre
 Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Animation`-Tarnung entfernen/transparent/Sichtbarkeit,
 `Deselect`- und `Paintball`-UI-/Render-Konsumenten, `OverrideWeapon`-Ausführung,
 `Stand`, `Transform`, `ECM`,
 `ExtraFire`, `AutoWeapon`, `Host`, `Info`, `Pump`,
-`AntiBullet`, `Vector`, `Offset`,
-`AttachNeedMoney`/`ReceiverNeedMoney`, `PenetratesIronCurtain`, Bullet-Zielanbringung
+`AntiBullet`, `Vector`, `Offset`, Bullet-Zielanbringung
 und dynamische `EffectData`-Aktivierungsgates); `GiftBox` implementiert derzeit nur
 das einfache Spawnen beim Tod; `OpenWhenHealthPercent`, `EliteData`, Verzögerung,
 Vererbung von Gesundheit/Passagieren/Waffen/AE und das volle `Host`-Verhalten folgen

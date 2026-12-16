@@ -1266,3 +1266,101 @@ fn fire_super_launches_on_a_matching_shot_and_honours_reload_and_trigger_limit()
     assert_eq!(state.instances[0].trigger_count, 2);
     assert!(state.instances[0].ended, "TriggeredTimes=2 ends the effect");
 }
+
+#[test]
+fn attach_money_gates_check_source_house_balance() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AttachEffectTypes=Costly,ReceiverCost,ReceiverCap\n\
+         [Costly]\nDuration=-1\nAttachNeedMoney=100\n\
+         [ReceiverCost]\nDuration=-1\nReceiverNeedMoney=50\n\
+         [ReceiverCap]\nDuration=-1\nReceiverNeedMoney=-50\n",
+    );
+    let owner = sim.entities().get(firer).unwrap().owner();
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .economy_mut()
+        .set_credits_for_test(50);
+    let ctx = crate::sim::kratos_attach_effect::KratosAeAttachContext {
+        source_entity: Some(firer),
+        ..Default::default()
+    };
+    let filtered = |result| {
+        matches!(
+            result,
+            crate::sim::kratos_attach_effect::KratosAeAttachResult::Filtered
+                | crate::sim::kratos_attach_effect::KratosAeAttachResult::Disabled
+        )
+    };
+    assert!(filtered(
+        sim.kratos_ae_attach_one(target, "Costly", ctx, &rules)
+    ));
+    assert!(!filtered(sim.kratos_ae_attach_one(
+        target,
+        "ReceiverCost",
+        ctx,
+        &rules
+    )));
+    assert!(!filtered(sim.kratos_ae_attach_one(
+        target,
+        "ReceiverCap",
+        ctx,
+        &rules
+    )));
+    assert_eq!(ae_count(&sim, target), 2);
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .economy_mut()
+        .set_credits_for_test(100);
+    assert!(!filtered(
+        sim.kratos_ae_attach_one(target, "Costly", ctx, &rules)
+    ));
+    assert!(filtered(sim.kratos_ae_attach_one(
+        target,
+        "ReceiverCap",
+        ctx,
+        &rules
+    )));
+    assert_eq!(ae_count(&sim, target), 3);
+}
+
+#[test]
+fn penetrates_iron_curtain_gates_attachment_on_curtained_targets() {
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "AttachEffectTypes=CurtainBlocked,CurtainPierce\n\
+         [CurtainBlocked]\nDuration=-1\n\
+         [CurtainPierce]\nDuration=-1\nPenetratesIronCurtain=yes\n",
+    );
+    let frame = sim.session.binary_frame();
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .set_invulnerability(Some(
+            crate::sim::superweapon::invulnerability::InvulnerabilityState::new(
+                crate::sim::timer::CdTimer::started(frame as i32, 100),
+                crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
+            ),
+        ));
+    let ctx = crate::sim::kratos_attach_effect::KratosAeAttachContext::default();
+    let blocked = sim.kratos_ae_attach_one(target, "CurtainBlocked", ctx, &rules);
+    assert!(
+        matches!(
+            blocked,
+            crate::sim::kratos_attach_effect::KratosAeAttachResult::Filtered
+        ),
+        "a curtain rejects non-penetrating attachment"
+    );
+    let pierced = sim.kratos_ae_attach_one(target, "CurtainPierce", ctx, &rules);
+    assert!(
+        matches!(
+            pierced,
+            crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+                | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+        ),
+        "PenetratesIronCurtain=yes attaches through the curtain"
+    );
+}

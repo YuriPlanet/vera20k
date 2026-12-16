@@ -432,15 +432,18 @@ on end, then plays `DoneAnim`, using the slot `Offset` as host-relative FLH),
 `ReceiveDamage` unless the hit is lethal; with it damage uses the normal receiver), and
 `FireSuper` (after a successful shot triggers configured SuperWeapons with `WeaponIndex`,
 `Reload`, `ToTarget`, `Chances`, `RealLaunch`, `TriggeredTimes` and civilian gating; a
-non-`RealLaunch` charge is forced charged before the stock `Launch` consumes it).
+non-`RealLaunch` charge is forced charged before the stock `Launch` consumes it);
+attach preconditions implement `PenetratesIronCurtain` (rejects attachment to a host
+under an active curtain/invulnerability unless set) and `AttachNeedMoney`/`ReceiverNeedMoney`
+(both read the source house's available money: positive requires at least the threshold,
+negative rejects money above its absolute value).
 
 Residual: the remaining effect/status modules are parsed into `KratosAeType` but their
 runtime consumers are not wired (`Animation` cloak remove/translucent/visibility,
 `Deselect` and `Paintball` UI/render consumers, `OverrideWeapon` execution,
 `Stand`, `Transform`, `ECM`,
 `ExtraFire`, `AutoWeapon`, `Host`, `Info`, `Pump`,
-`AntiBullet`, `Vector`, `Offset`,
-`AttachNeedMoney`/`ReceiverNeedMoney`, `PenetratesIronCurtain`, bullet-target
+`AntiBullet`, `Vector`, `Offset`, bullet-target
 attachment and `EffectData` dynamic activation gates); `GiftBox` currently implements
 only the basic death-open spawn, while `OpenWhenHealthPercent`, `EliteData`, delay,
 health/passenger/weapon/AE inheritance and the full `Host` behavior remain to be

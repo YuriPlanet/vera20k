@@ -1692,6 +1692,10 @@ fn commit_entity(
                 receiver_event.source_house,
                 receiver_event.receiver_flags.ignore_defenses,
                 current_tick,
+                crate::sim::kratos_attach_effect::KratosAeGate {
+                    houses: Some(&world.houses),
+                    frame: current_tick.min(i32::MAX as u64) as i32,
+                },
             );
             if after != before {
                 receiver_event.damage = after;
@@ -2014,6 +2018,10 @@ fn commit_entity(
                 &world.houses,
                 &world.house_alliances,
                 world.map.resolved_terrain.as_ref(),
+                crate::sim::kratos_attach_effect::KratosAeGate {
+                    houses: Some(&world.houses),
+                    frame: current_tick.min(i32::MAX as u64) as i32,
+                },
             );
             if after != before {
                 resolved.outcome.hp_delta = after;

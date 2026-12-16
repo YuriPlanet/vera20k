@@ -147,6 +147,25 @@ pub struct KratosAeAttachContext {
     pub once_check: bool,
 }
 
+/// World context for `AttachEffect::Attach` preconditions that read house
+/// money (`AttachNeedMoney`/`ReceiverNeedMoney`) or the target's curtain
+/// state (`PenetratesIronCurtain`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct KratosAeGate<'a> {
+    pub houses: Option<&'a Houses>,
+    pub frame: i32,
+}
+
+fn kratos_money_need_fails(money: i32, need: i32) -> bool {
+    let money = i64::from(money);
+    let need = i64::from(need);
+    if need > 0 {
+        money < need
+    } else {
+        money > need.abs()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct KratosAeDelayTimer {
     pub name: String,
@@ -525,6 +544,7 @@ pub(crate) fn attach_types(
     chances: &[f64],
     ctx: KratosAeAttachContext,
     rules: &RuleSet,
+    gate: KratosAeGate<'_>,
 ) {
     for (index, name) in types.iter().enumerate() {
         let chance = chances.get(index).copied().unwrap_or(1.0);
@@ -533,7 +553,7 @@ pub(crate) fn attach_types(
         {
             continue;
         }
-        attach_one(entities, interner, rng, target, name, ctx, rules);
+        attach_one(entities, interner, rng, target, name, ctx, rules, gate);
     }
 }
 
@@ -546,6 +566,7 @@ pub(crate) fn attach_one(
     name: &str,
     ctx: KratosAeAttachContext,
     rules: &RuleSet,
+    gate: KratosAeGate<'_>,
 ) -> KratosAeAttachResult {
     if !rules.kratos() {
         return KratosAeAttachResult::Disabled;
@@ -577,6 +598,19 @@ pub(crate) fn attach_one(
     {
         return KratosAeAttachResult::Filtered;
     }
+    // Native `AttachEffect::Attach` (AttachEffect.cpp:372): an active curtain
+    // rejects attachment unless the effect penetrates it.
+    if !effect.penetrates_iron_curtain {
+        let invulnerability = entities
+            .get(target)
+            .and_then(|entity| entity.invulnerability());
+        if crate::sim::superweapon::invulnerability::is_invulnerable(
+            invulnerability,
+            gate.frame.max(0) as u32,
+        ) {
+            return KratosAeAttachResult::Filtered;
+        }
+    }
     // Native `AttachEffect::Attach` (`AttachEffect.cpp:396..439`): a missing
     // source becomes the object itself, then `FromTransporter` climbs to the
     // shooter unless the effect came from a passenger.
@@ -587,6 +621,37 @@ pub(crate) fn attach_one(
     let source_house = ctx
         .source_house
         .or_else(|| entities.get(source).map(|entity| entity.owner()));
+    // Native `AttachEffect::Attach` (`AttachEffect.cpp:442..475`): both money
+    // gates read the attacking/source house's Available_Money. A positive
+    // threshold requires at least that much; a negative one rejects money
+    // above its absolute value.
+    if effect.attach_need_money != 0 {
+        let Some(houses) = gate.houses else {
+            return KratosAeAttachResult::Filtered;
+        };
+        let Some(house) = source_house else {
+            return KratosAeAttachResult::Filtered;
+        };
+        let money = crate::sim::credit_income::available_money(houses, house);
+        if kratos_money_need_fails(money, effect.attach_need_money) {
+            return KratosAeAttachResult::Filtered;
+        }
+    }
+    if effect.receiver_need_money != 0 {
+        let Some(houses) = gate.houses else {
+            return KratosAeAttachResult::Filtered;
+        };
+        let Some(house) = source_house else {
+            return KratosAeAttachResult::Filtered;
+        };
+        if entities.get(target).is_none() {
+            return KratosAeAttachResult::Filtered;
+        }
+        let money = crate::sim::credit_income::available_money(houses, house);
+        if kratos_money_need_fails(money, effect.receiver_need_money) {
+            return KratosAeAttachResult::Filtered;
+        }
+    }
     let source_ae = KratosAeSource {
         entity: Some(source),
         house: source_house,
@@ -711,6 +776,7 @@ pub(crate) fn seed_type_groups(
     rng: &mut SimRng,
     id: u64,
     rules: &RuleSet,
+    gate: KratosAeGate<'_>,
 ) {
     let (assign, source_house) = {
         let Some(entity) = entities.get(id) else {
@@ -751,6 +817,7 @@ pub(crate) fn seed_type_groups(
             &assign.attach_chances,
             ctx,
             rules,
+            gate,
         );
     }
     for group in assign.groups.values() {
@@ -769,6 +836,7 @@ pub(crate) fn seed_type_groups(
                     &group.chances,
                     group_ctx,
                     rules,
+                    gate,
                 );
             }
         } else {
@@ -781,6 +849,7 @@ pub(crate) fn seed_type_groups(
                 &group.chances,
                 ctx,
                 rules,
+                gate,
             );
         }
     }
@@ -1254,6 +1323,10 @@ pub(crate) fn update_entity(
     if entities.get(id).is_none() {
         return actions;
     }
+    let gate = KratosAeGate {
+        houses: Some(houses),
+        frame: frame.min(i32::MAX as u32) as i32,
+    };
     // Only build Kratos state for objects whose type or current state cares.
     let type_has_assign = {
         let Some(entity) = entities.get(id) else {
@@ -1264,7 +1337,7 @@ pub(crate) fn update_entity(
             .is_some_and(|object_type| !object_type.kratos_attach_effect().is_empty())
     };
     if type_has_assign {
-        seed_type_groups(entities, interner, rng, id, rules);
+        seed_type_groups(entities, interner, rng, id, rules, gate);
     }
     let has_state = entities
         .get(id)
@@ -2649,6 +2722,7 @@ pub(crate) fn update_entity(
                 &command.chances,
                 command.ctx,
                 rules,
+                gate,
             );
         }
     }
@@ -2679,7 +2753,7 @@ pub(crate) fn update_entity(
             source_house,
             ..Default::default()
         };
-        attach_one(entities, interner, rng, id, &name, ctx, rules);
+        attach_one(entities, interner, rng, id, &name, ctx, rules, gate);
     }
     actions
 }
@@ -2694,6 +2768,7 @@ pub(crate) fn feedback(
     weapon_id: &str,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules: &RuleSet,
+    gate: KratosAeGate<'_>,
 ) {
     let Some(weapon) = rules.weapon(weapon_id) else {
         return;
@@ -2764,6 +2839,7 @@ pub(crate) fn feedback(
             &group.attach_chances,
             ctx,
             rules,
+            gate,
         );
     }
 }
@@ -2957,6 +3033,7 @@ pub(crate) fn apply_incoming_damage_reaction(
     source_house: Option<InternedId>,
     ignore_defenses: bool,
     tick: u64,
+    gate: KratosAeGate<'_>,
 ) -> i32 {
     if !rules.kratos() || damage == 0 || ignore_defenses || entities.get(target_id).is_none() {
         return damage;
@@ -3209,6 +3286,7 @@ pub(crate) fn apply_incoming_damage_reaction(
                         &trigger.chances,
                         trigger.ctx,
                         rules,
+                        gate,
                     );
                 }
                 return 0;
@@ -3322,6 +3400,7 @@ pub(crate) fn apply_incoming_damage_reaction(
             &trigger.chances,
             trigger.ctx,
             rules,
+            gate,
         );
     }
     if damage < 0 {
@@ -3486,6 +3565,7 @@ pub(crate) fn apply_revenge_on_damage(
     houses: &Houses,
     alliances: &HouseAlliances,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    gate: KratosAeGate<'_>,
 ) -> (i32, Vec<RevengeReflection>) {
     if !rules.kratos() || real_damage <= 0 || !kratos_entity_alive(entities, target_id) {
         return (real_damage, Vec::new());
@@ -3715,6 +3795,7 @@ pub(crate) fn apply_revenge_on_damage(
             &chances,
             ctx,
             rules,
+            gate,
         );
     }
     (new_damage, reflected)
@@ -3922,6 +4003,7 @@ pub(crate) fn trigger_warhead_attach(
         return;
     }
     let assign = &config.assign;
+    let kratos_frame = world.session.binary_frame() as i32;
     let source_usable = source_id != 0
         && world
             .substrate
@@ -4000,6 +4082,10 @@ pub(crate) fn trigger_warhead_attach(
                 &assign.attach_chances,
                 ctx,
                 rules,
+                KratosAeGate {
+                    houses: Some(&world.houses),
+                    frame: kratos_frame,
+                },
             );
             attach_count += 1;
         } else {
@@ -4017,6 +4103,10 @@ pub(crate) fn trigger_warhead_attach(
                 &assign.attach_chances,
                 ctx,
                 rules,
+                KratosAeGate {
+                    houses: Some(&world.houses),
+                    frame: kratos_frame,
+                },
             );
             attach_count += 1;
         }
@@ -4035,6 +4125,10 @@ pub(crate) fn trigger_warhead_attach(
                 &assign.get_chances,
                 ctx,
                 rules,
+                KratosAeGate {
+                    houses: Some(&world.houses),
+                    frame: kratos_frame,
+                },
             );
         }
         if config.max_attach_techno > 0 && attach_count >= config.max_attach_techno {
@@ -4242,12 +4336,18 @@ impl Simulation {
             }
             attached_techno += 1;
         }
+        let kratos_frame = self.session.binary_frame() as i32;
         let Self {
             substrate,
             interner,
             scenario_rng,
+            houses,
             ..
         } = self;
+        let gate = KratosAeGate {
+            houses: Some(&*houses),
+            frame: kratos_frame,
+        };
         for (target, effects, chances, ctx) in attach_requests {
             attach_types(
                 &mut substrate.entities,
@@ -4258,6 +4358,7 @@ impl Simulation {
                 &chances,
                 ctx,
                 rules,
+                gate,
             );
         }
     }
@@ -5090,12 +5191,18 @@ impl Simulation {
         if !rules.kratos() || types.is_empty() {
             return;
         }
+        let kratos_frame = self.session.binary_frame() as i32;
         let Self {
             substrate,
             interner,
             scenario_rng,
+            houses,
             ..
         } = self;
+        let gate = KratosAeGate {
+            houses: Some(&*houses),
+            frame: kratos_frame,
+        };
         attach_types(
             &mut substrate.entities,
             interner,
@@ -5105,6 +5212,7 @@ impl Simulation {
             chances,
             ctx,
             rules,
+            gate,
         );
     }
 
@@ -5118,12 +5226,18 @@ impl Simulation {
         if !rules.kratos() {
             return KratosAeAttachResult::Disabled;
         }
+        let kratos_frame = self.session.binary_frame() as i32;
         let Self {
             substrate,
             interner,
             scenario_rng,
+            houses,
             ..
         } = self;
+        let gate = KratosAeGate {
+            houses: Some(&*houses),
+            frame: kratos_frame,
+        };
         attach_one(
             &mut substrate.entities,
             interner,
@@ -5132,6 +5246,7 @@ impl Simulation {
             name,
             ctx,
             rules,
+            gate,
         )
     }
 
@@ -5139,13 +5254,19 @@ impl Simulation {
         if !rules.kratos() {
             return;
         }
+        let kratos_frame = self.session.binary_frame() as i32;
         let Self {
             substrate,
             interner,
             scenario_rng,
+            houses,
             map,
             ..
         } = self;
+        let gate = KratosAeGate {
+            houses: Some(&*houses),
+            frame: kratos_frame,
+        };
         feedback(
             &mut substrate.entities,
             interner,
@@ -5154,6 +5275,7 @@ impl Simulation {
             weapon_id,
             map.resolved_terrain.as_ref(),
             rules,
+            gate,
         );
     }
 
