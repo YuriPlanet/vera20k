@@ -105,7 +105,8 @@ and executes the saved command before it accepts the fixture.
 | `phobos-drop-pod.sav` | converted from `vera-team-command` | `skirmish` |
 | `phobos-weapon-firing.sav` | converted from `phobos-drop-pod` | `skirmish` |
 | `phobos-firing-anim.sav` | `phobos-weapon-firing` (converted) | `skirmish` |
-| `phobos-warhead-anim.sav` | current writer (converted from `phobos-firing-anim`) | `skirmish` |
+| `phobos-warhead-anim.sav` | `phobos-firing-anim` (converted) | `skirmish` |
+| `kratos-anim-damage.sav` | current writer (converted from `phobos-warhead-anim`) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
