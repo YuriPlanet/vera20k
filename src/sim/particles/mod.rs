@@ -967,7 +967,7 @@ pub struct ParticleSystemStore {
 /// simulation reads them, so they may differ between games.
 #[derive(Debug, Clone)]
 struct PresentedSystems {
-    systems: crate::util::dense_id_map::DenseIdMap<ParticleSystem>,
+    systems: vera20k_sim_storage::sim::dense_id_map::DenseIdMap<ParticleSystem>,
     /// The id the next presentation system or particle takes.
     next_id: u64,
     /// The unique id (AbstractClass+10) the next one takes: a particle's

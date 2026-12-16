@@ -577,6 +577,13 @@ impl EntityStore {
     /// Resolve a live handle. Repeated reads of the focused ID skip the index.
     #[inline]
     pub(crate) fn slot_of(&self, stable_id: u64) -> Option<EntitySlot> {
+        self.cols.slots.at(self.slot(stable_id)?)
+    }
+
+    /// Repeated reads of the focused ID skip the index. Only clients
+    /// retaining a handle need the generation.
+    #[inline]
+    fn slot(&self, stable_id: u64) -> Option<usize> {
         self.check_attached();
         #[cfg(any(test, feature = "test-support"))]
         {
@@ -586,13 +593,7 @@ impl EntityStore {
                 self.lookups[1].fetch_add(1, Ordering::Relaxed);
             }
         }
-        self.cols.slots.get(stable_id)
-    }
-
-    /// `stable_id`'s raw storage slot index, if stored.
-    #[inline]
-    fn slot(&self, stable_id: u64) -> Option<usize> {
-        self.slot_of(stable_id).map(EntitySlot::index)
+        self.cols.slots.position(stable_id)
     }
 
     /// Clear all RadioClass-style live contacts involving `stable_id`.

@@ -1,153 +1,229 @@
-//! Dense ascending-ID slot map replacing `BTreeMap<u64, V>` on hot sim stores.
-//!
-//! Stores keys and values in contiguous ascending-ID `Vec` columns paired with
-//! a `LookupMap<u64, u32>` index for O(1) lookup. Because simulation stable IDs
-//! are monotonic, inserts are O(1) tail appends, iteration is sequential and
-//! cache-friendly, and removals leave lightweight tombstones that compact once
-//! half-empty. Serializes and deserializes with the exact same map wire format
-//! as `BTreeMap<u64, V>`.
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
 
+//! One sorted ID column beside an optional value column. Maps can compact
+//! automatically. The entity store uses generations as the value column
+//! and explicitly schedules compaction for all its other components.
+
+use super::paged_index::PagedIndex;
+use serde::de::{MapAccess, Visitor};
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::num::NonZeroU32;
 use std::{fmt, hash::Hash};
 
-use serde::de::{MapAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+/// A single change in row layout. Overwriting a tombstone uses its original row.
+#[derive(Clone, Copy, Debug)]
+#[must_use]
+pub struct Placement {
+    index: usize,
+    insert: bool,
+}
 
-use crate::util::lookup_hash::LookupMap;
+impl Placement {
+    fn for_id(ids: &[u64], id: u64) -> Self {
+        if ids.last().is_none_or(|&last| last < id) {
+            return Self {
+                index: ids.len(),
+                insert: true,
+            };
+        }
+        match ids.binary_search(&id) {
+            Ok(index) => Self {
+                index,
+                insert: false,
+            },
+            Err(index) => Self {
+                index,
+                insert: true,
+            },
+        }
+    }
 
-/// Dense slot-indexed map keyed by `u64` with deterministic ascending iteration.
+    pub fn index(self) -> usize {
+        self.index
+    }
+
+    /// True for a live replacement or reuse of a removed row.
+    pub fn reuses_row(self) -> bool {
+        !self.insert
+    }
+
+    #[inline]
+    pub fn write<T>(self, column: &mut Vec<T>, value: T) {
+        if self.insert {
+            column.insert(self.index, value);
+        } else {
+            column[self.index] = value;
+        }
+    }
+}
+
+/// Keys include vacant positions until compaction. The lookup contains
+/// only live IDs. One-based row numbers leave zero available for a hole.
+#[derive(Clone)]
 pub struct DenseIdMap<V> {
-    /// Strictly ascending keys, including tombstones until compaction.
     ids: Vec<u64>,
-    /// Parallel value slots (`None` for removed tombstones).
     values: Vec<Option<V>>,
-    /// Live `id -> slot` index. Never iterated, so hash order cannot leak.
-    index_of: LookupMap<u64, u32>,
+    index: PagedIndex<NonZeroU32>,
+}
+
+fn row_number(row: usize) -> NonZeroU32 {
+    u32::try_from(row + 1)
+        .ok()
+        .and_then(NonZeroU32::new)
+        .expect("row number fits u32")
 }
 
 impl<V> Default for DenseIdMap<V> {
     fn default() -> Self {
-        Self::new()
+        Self::with_capacity(0)
     }
 }
 
 impl<V> DenseIdMap<V> {
-    #[inline]
     pub fn new() -> Self {
-        Self {
-            ids: Vec::new(),
-            values: Vec::new(),
-            index_of: LookupMap::default(),
-        }
+        Self::default()
     }
 
-    #[inline]
     pub fn with_capacity(cap: usize) -> Self {
         Self {
             ids: Vec::with_capacity(cap),
             values: Vec::with_capacity(cap),
-            index_of: LookupMap::with_capacity_and_hasher(cap, Default::default()),
+            index: PagedIndex::default(),
         }
+    }
+
+    pub(super) fn reserve(&mut self, additional: usize) {
+        self.ids.reserve(additional);
+        self.values.reserve(additional);
+    }
+
+    pub(super) fn row_ids(&self) -> &[u64] {
+        &self.ids
+    }
+
+    pub(super) fn rows(&self) -> &[Option<V>] {
+        &self.values
     }
 
     #[inline]
     pub fn len(&self) -> usize {
-        self.index_of.len()
+        self.index.len()
     }
 
-    #[inline]
     pub fn is_empty(&self) -> bool {
-        self.index_of.is_empty()
+        self.index.is_empty()
     }
 
-    /// Drop all entries and retain the storage for the next ordered pass.
     pub fn clear(&mut self) {
         self.ids.clear();
         self.values.clear();
-        self.index_of.clear();
+        self.index.clear();
     }
 
     #[inline]
     pub fn contains_key(&self, id: &u64) -> bool {
-        self.index_of.contains_key(id)
+        self.index.contains_key(id)
+    }
+
+    #[inline]
+    pub(super) fn position(&self, id: &u64) -> Option<usize> {
+        Some(self.index.get(id)?.get() as usize - 1)
     }
 
     #[inline]
     pub fn get(&self, id: &u64) -> Option<&V> {
-        let &slot = self.index_of.get(id)?;
-        self.values[slot as usize].as_ref()
+        self.values[self.position(id)?].as_ref()
     }
 
     #[inline]
     pub fn get_mut(&mut self, id: &u64) -> Option<&mut V> {
-        let &slot = self.index_of.get(id)?;
-        self.values[slot as usize].as_mut()
+        let row = self.position(id)?;
+        self.values[row].as_mut()
     }
 
-    /// Insert `value` at `id`, returning the previous value if `id` was live.
-    pub fn insert(&mut self, id: u64, value: V) -> Option<V> {
-        use std::collections::hash_map::Entry;
-        let vacant = match self.index_of.entry(id) {
-            Entry::Occupied(entry) => return self.values[*entry.get() as usize].replace(value),
-            Entry::Vacant(entry) => entry,
-        };
-        let end = self.ids.len();
-        if self.ids.last().is_none_or(|&last| id > last) {
-            vacant.insert(u32::try_from(end).expect("DenseIdMap slot fits u32"));
-            self.ids.push(id);
-            self.values.push(Some(value));
-            return None;
-        }
-        let pos = self.ids.partition_point(|&existing| existing < id);
-        if self.ids[pos] == id {
-            debug_assert!(self.values[pos].is_none());
-            self.values[pos] = Some(value);
-            vacant.insert(pos as u32);
-            return None;
-        }
-        let _ = u32::try_from(end).expect("DenseIdMap slot fits u32");
-        self.ids.insert(pos, id);
-        self.values.insert(pos, Some(value));
-        vacant.insert(pos as u32);
-        for slot in pos + 1..self.ids.len() {
-            if self.values[slot].is_some() {
-                self.index_of.insert(self.ids[slot], slot as u32);
+    /// The caller can inspect the previous occupant of the physical row.
+    /// This includes the occupant about to shift on an out-of-order insert.
+    pub(super) fn insert_with(
+        &mut self,
+        id: u64,
+        make: impl FnOnce(Option<&V>) -> V,
+    ) -> (Placement, Option<V>) {
+        let edit = Placement::for_id(&self.ids, id);
+        let row = edit.index();
+        let value = make(self.values.get(row).and_then(Option::as_ref));
+        let old = if edit.insert {
+            self.ids.insert(row, id);
+            self.values.insert(row, Some(value));
+            for i in row + 1..self.ids.len() {
+                if self.values[i].is_some() {
+                    self.index.insert(self.ids[i], row_number(i));
+                }
             }
-        }
-        None
+            None
+        } else {
+            self.values[row].replace(value)
+        };
+        self.index.insert(id, row_number(row));
+        (edit, old)
     }
 
-    /// Remove `id`, returning its stored value if live.
+    pub fn insert(&mut self, id: u64, value: V) -> Option<V> {
+        self.insert_with(id, |_| value).1
+    }
+
+    /// Leave the hole in place until the owner can move every component.
+    pub(super) fn take(&mut self, id: &u64) -> Option<(usize, V)> {
+        let row = self.index.remove(id)?.get() as usize - 1;
+        Some((
+            row,
+            self.values[row]
+                .take()
+                .expect("only live rows have an index"),
+        ))
+    }
+
     pub fn remove(&mut self, id: &u64) -> Option<V> {
-        let slot = self.index_of.remove(id)? as usize;
-        let removed = self.values[slot].take();
-        debug_assert!(removed.is_some());
+        let (_, value) = self.take(id)?;
         if self.is_empty() {
             self.ids.clear();
             self.values.clear();
         } else if self.ids.len() >= 64 && self.len() * 2 <= self.ids.len() {
             self.compact();
         }
-        removed
+        Some(value)
     }
 
-    /// Compact removed tombstones while preserving ascending ID order.
     pub fn compact(&mut self) {
-        if self.len() == self.ids.len() {
-            return;
+        self.compact_with(|_, _| {});
+    }
+
+    /// Move each retained row after the first gap exactly once.
+    pub(super) fn compact_with(&mut self, mut moved: impl FnMut(usize, usize)) -> bool {
+        if self.ids.len() == self.len() {
+            return false;
         }
-        let mut kept = 0usize;
-        for slot in 0..self.ids.len() {
-            if self.values[slot].is_some() {
-                if kept != slot {
-                    self.ids[kept] = self.ids[slot];
-                    self.values.swap(kept, slot);
-                    self.index_of.insert(self.ids[kept], kept as u32);
-                }
-                kept += 1;
+        let mut dest = self
+            .values
+            .iter()
+            .position(Option::is_none)
+            .expect("a hole");
+        for src in dest + 1..self.ids.len() {
+            if self.values[src].is_some() {
+                let id = self.ids[src];
+                self.ids[dest] = id;
+                self.values[dest] = self.values[src].take();
+                self.index.insert(id, row_number(dest));
+                moved(src, dest);
+                dest += 1;
             }
         }
-        self.ids.truncate(kept);
-        self.values.truncate(kept);
+        debug_assert_eq!(dest, self.len());
+        self.ids.truncate(dest);
+        self.values.truncate(dest);
+        true
     }
 
     /// Live `(id, &value)` pairs in ascending ID order.
@@ -255,23 +331,6 @@ impl<V: Hash> Hash for DenseIdMap<V> {
     }
 }
 
-impl<V: Clone> Clone for DenseIdMap<V> {
-    fn clone(&self) -> Self {
-        if self.len() == self.ids.len() {
-            return Self {
-                ids: self.ids.clone(),
-                values: self.values.clone(),
-                index_of: self.index_of.clone(),
-            };
-        }
-        let mut out = Self::with_capacity(self.len());
-        for (&id, val) in self.iter() {
-            out.insert(id, val.clone());
-        }
-        out
-    }
-}
-
 impl<V: PartialEq> PartialEq for DenseIdMap<V> {
     fn eq(&self, other: &Self) -> bool {
         if self.len() != other.len() {
@@ -291,7 +350,6 @@ impl<V: fmt::Debug> fmt::Debug for DenseIdMap<V> {
 
 impl<V: Serialize> Serialize for DenseIdMap<V> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(Some(self.len()))?;
         for (k, v) in self.iter() {
             map.serialize_entry(k, v)?;
@@ -326,10 +384,49 @@ impl<'de, V: Deserialize<'de>> Deserialize<'de> for DenseIdMap<V> {
     }
 }
 
-#[cfg(all(test, tests_util))]
+#[cfg(all(test, tests_sim_storage))]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn holes_and_sparse_ids_stay_aligned_across_clone_and_compaction() {
+        let mut map = DenseIdMap::new();
+        let mut expected = BTreeMap::new();
+        let mut seed = 421u32;
+        for i in 0..4096 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let id = match seed % 7 {
+                0 => u64::MAX,
+                1 => (1 << 56) + u64::from(seed >> 25),
+                2 => 0,
+                _ => u64::from(seed >> 23),
+            };
+            if seed & 4 == 0 {
+                assert_eq!(map.remove(&id), expected.remove(&id));
+            } else {
+                assert_eq!(map.insert(id, i), expected.insert(id, i));
+            }
+            if i % 83 == 0 {
+                let mut copy = map.clone();
+                assert_eq!(copy.row_ids(), map.row_ids());
+                assert_eq!(copy.rows(), map.rows());
+                let mut companion = copy.row_ids().to_vec();
+                copy.compact_with(|src, dest| companion[dest] = companion[src]);
+                companion.truncate(copy.len());
+                assert_eq!(copy.row_ids(), companion);
+                assert!(copy.iter().eq(expected.iter()));
+                for (&id, value) in &expected {
+                    assert_eq!(copy.get(&id), Some(value));
+                }
+            }
+        }
+        let mut entries = Vec::new();
+        for chunk in map.live_chunks_mut(23) {
+            entries.extend(chunk.map(|(id, value)| (id, *value)));
+        }
+        assert!(entries.into_iter().eq(expected));
+    }
 
     #[test]
     fn dense_id_map_matches_btree_across_inserts_removes_compaction_and_serde() {
@@ -378,15 +475,16 @@ mod tests {
         assert_eq!(json_dense, json_btree);
         let decoded: DenseIdMap<u64> = serde_json::from_str(&json_btree).unwrap();
         assert_eq!(decoded, map);
-        let bin_dense = crate::util::save_codec::serialize(&map).unwrap();
-        let bin_btree = crate::util::save_codec::serialize(&ref_map).unwrap();
+        let bin_dense = vera20k_util::util::save_codec::serialize(&map).unwrap();
+        let bin_btree = vera20k_util::util::save_codec::serialize(&ref_map).unwrap();
         assert_eq!(bin_dense, bin_btree);
-        let bin_decoded: DenseIdMap<u64> = crate::util::save_codec::deserialize(&bin_btree).unwrap();
+        let bin_decoded: DenseIdMap<u64> =
+            vera20k_util::util::save_codec::deserialize(&bin_btree).unwrap();
         assert_eq!(bin_decoded, map);
 
         fn digest(value: &impl std::hash::Hash) -> u64 {
             use std::hash::Hasher;
-            let mut hasher = crate::util::state_hasher::FrameHasher::new();
+            let mut hasher = vera20k_util::util::state_hasher::FrameHasher::new();
             value.hash(&mut hasher);
             hasher.finish()
         }
@@ -404,7 +502,7 @@ mod tests {
     fn dense_id_map_deserialize_handles_malformed_length_and_duplicate_keys() {
         // Huge declared map length in a truncated save must return Err, never panic/OOM.
         let truncated = u64::MAX.to_le_bytes();
-        let err = crate::util::save_codec::deserialize::<DenseIdMap<u64>>(&truncated);
+        let err = vera20k_util::util::save_codec::deserialize::<DenseIdMap<u64>>(&truncated);
         assert!(err.is_err(), "truncated huge-length map must fail gracefully");
 
         // Duplicate keys on the wire keep the last value, matching BTreeMap.

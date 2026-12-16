@@ -10,9 +10,9 @@ use super::follow_ups::AnimFollowUp;
 use super::{AnimId, AnimObject, AnimRemap, AnimWorldCoord};
 use crate::sim::intern::InternedId;
 use crate::sim::touch_log::{TouchLogs, Touched};
-use crate::util::dense_id_map::DenseIdMap;
 use crate::util::lookup_hash::{LookupMap, LookupSet};
 use vera20k_sim_order::sim::{LOCAL_ANIM_ID_BASE, is_local_anim_id};
+use vera20k_sim_storage::sim::dense_id_map::DenseIdMap;
 
 /// Animation objects by id. Every `&mut AnimObject` goes through the store,
 /// which notes it in a touch log for each [`AnimTouchReader`].

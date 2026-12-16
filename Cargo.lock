@@ -4572,6 +4572,7 @@ dependencies = [
  "thiserror 2.0.18",
  "vera20k-map",
  "vera20k-rules",
+ "vera20k-sim-storage",
  "vera20k-util",
 ]
 
@@ -4763,6 +4764,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "vera20k-util",
 ]
 
 [[package]]

@@ -3483,7 +3483,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ("util/synced.rs", "iter_mut", SHARED),
         ("util/synced.rs", "index_mut", SHARED),
         (
-            "util/dense_id_map.rs",
+            "sim/storage/dense_id_map.rs",
             "live_chunks_mut",
             "generic dense ascending-ID container. Disjoint chunks stay with the owning animation store",
         ),
@@ -3503,17 +3503,17 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "module-private reusable worker page slice filled in parallel and drained within one Phase 1 pass",
         ),
         (
-            "util/dense_id_map.rs",
+            "sim/storage/dense_id_map.rs",
             "get_mut",
             "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
         ),
         (
-            "util/dense_id_map.rs",
+            "sim/storage/dense_id_map.rs",
             "iter_mut",
             "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
         ),
         (
-            "util/dense_id_map.rs",
+            "sim/storage/dense_id_map.rs",
             "values_mut",
             "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
         ),

@@ -26,6 +26,7 @@ tests-sim-storage = []
 serde = { workspace = true }
 
 [dev-dependencies]
+vera20k-util = { path = "../../util" }
 serde_json = { workspace = true }
 
 [lints]

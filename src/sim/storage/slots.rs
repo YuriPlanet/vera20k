@@ -7,7 +7,8 @@
 
 use std::num::NonZeroU32;
 
-use super::paged_index::PagedIndex;
+use super::dense_id_map::DenseIdMap;
+pub use super::dense_id_map::Placement;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EntitySlot {
@@ -29,53 +30,21 @@ impl EntitySlot {
     }
 }
 
-/// A single change in row layout. Overwriting a tombstone uses its original row.
-#[derive(Clone, Copy, Debug)]
-#[must_use]
-pub struct Placement {
-    index: usize,
-    insert: bool,
-}
-
-impl Placement {
-    pub fn index(self) -> usize {
-        self.index
-    }
-
-    /// True for a live replacement or reuse of a removed row.
-    pub fn reuses_row(self) -> bool {
-        !self.insert
-    }
-
-    #[inline]
-    pub fn write<T>(self, column: &mut Vec<T>, value: T) {
-        if self.insert {
-            column.insert(self.index, value);
-        } else {
-            column[self.index] = value;
-        }
-    }
-}
-
 /// Sorted row identities, including holes until compaction. Only live rows
 /// have generations and an entry in the stable-ID index.
 #[derive(Debug, Clone)]
 pub struct Slots {
-    ids: Vec<u64>,
-    generations: Vec<Option<NonZeroU32>>,
+    generations: DenseIdMap<NonZeroU32>,
     next: NonZeroU32,
-    index: PagedIndex<EntitySlot>,
-    focus: (u64, Option<EntitySlot>),
+    focus: (u64, Option<usize>),
     version: u64,
 }
 
 impl Default for Slots {
     fn default() -> Self {
         Self {
-            ids: Vec::new(),
-            generations: Vec::new(),
+            generations: DenseIdMap::default(),
             next: NonZeroU32::MIN,
-            index: PagedIndex::default(),
             focus: (0, None),
             version: 0,
         }
@@ -115,22 +84,21 @@ impl ExactSizeIterator for LiveIndices<'_> {}
 
 impl Slots {
     pub fn reserve(&mut self, additional: usize) {
-        self.ids.reserve(additional);
         self.generations.reserve(additional);
     }
 
     #[inline]
     pub fn ids(&self) -> &[u64] {
-        &self.ids
+        self.generations.row_ids()
     }
 
     #[inline]
     pub fn len(&self) -> usize {
-        self.index.len()
+        self.generations.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.index.is_empty()
+        self.generations.is_empty()
     }
 
     /// A change can invalidate caches indexed by *position* across rows.
@@ -142,12 +110,12 @@ impl Slots {
 
     #[inline]
     pub fn matches(&self, slot: EntitySlot) -> bool {
-        self.generations.get(slot.index()) == Some(&Some(slot.generation))
+        self.generations.rows().get(slot.index()) == Some(&Some(slot.generation))
     }
 
     #[inline]
     pub fn at(&self, index: usize) -> Option<EntitySlot> {
-        let generation = (*self.generations.get(index)?)?;
+        let generation = (*self.generations.rows().get(index)?)?;
         Some(EntitySlot {
             index: index as u32,
             generation,
@@ -156,7 +124,7 @@ impl Slots {
 
     pub fn live_indices(&self) -> impl ExactSizeIterator<Item = usize> + DoubleEndedIterator + '_ {
         LiveIndices {
-            rows: self.generations.iter().enumerate(),
+            rows: self.generations.rows().iter().enumerate(),
             remaining: self.len(),
         }
     }
@@ -167,8 +135,9 @@ impl Slots {
         if id != self.focus.0 {
             self.focus = (
                 id,
-                hint.filter(|&slot| self.matches(slot) && self.ids[slot.index()] == id)
-                    .or_else(|| self.index.get(&id).copied()),
+                hint.filter(|&slot| self.matches(slot) && self.ids()[slot.index()] == id)
+                    .map(EntitySlot::index)
+                    .or_else(|| self.generations.position(&id)),
             );
         }
     }
@@ -178,99 +147,59 @@ impl Slots {
         self.focus.0
     }
 
+    /// Component reads only need the row, so they can skip the generation.
     #[inline]
-    pub fn get(&self, id: u64) -> Option<EntitySlot> {
+    pub fn position(&self, id: u64) -> Option<usize> {
         if self.focus.0 == id {
-            debug_assert_eq!(self.focus.1, self.index.get(&id).copied());
+            debug_assert_eq!(self.focus.1, self.generations.position(&id));
             self.focus.1
         } else {
-            self.index.get(&id).copied()
+            self.generations.position(&id)
         }
+    }
+
+    #[inline]
+    pub fn get(&self, id: u64) -> Option<EntitySlot> {
+        self.at(self.position(id)?)
     }
 
     /// Allocate a new generation even when the ID is already present.
     pub fn place(&mut self, id: u64) -> Placement {
-        let end = self.ids.len();
-        let placement = if self.ids.last().is_none_or(|&last| last < id) {
-            Placement {
-                index: end,
-                insert: true,
+        let end = self.ids().len();
+        let (edit, _) = self.generations.insert_with(id, |previous| {
+            loop {
+                let generation = self.next;
+                self.next = generation.checked_add(1).unwrap_or(NonZeroU32::MIN);
+                if previous != Some(&generation) {
+                    break generation;
+                }
             }
-        } else {
-            match self.ids.binary_search(&id) {
-                Ok(index) => Placement {
-                    index,
-                    insert: false,
-                },
-                Err(index) => Placement {
-                    index,
-                    insert: true,
-                },
-            }
-        };
-        let index = placement.index;
-        let generation = loop {
-            let generation = self.next;
-            self.next = generation.checked_add(1).unwrap_or(NonZeroU32::MIN);
-            if self.generations.get(index) != Some(&Some(generation)) {
-                break generation;
-            }
-        };
-        placement.write(&mut self.ids, id);
-        placement.write(&mut self.generations, Some(generation));
-        if index != end {
-            self.version = self.version.wrapping_add(1);
+        });
+        if edit.index() != end {
+            self.layout_changed();
+        } else if self.focus.0 == id {
+            self.focus.1 = Some(edit.index());
         }
-        let last = if placement.insert {
-            self.ids.len()
-        } else {
-            index + 1
-        };
-        self.reindex(index..last);
-        placement
+        edit
     }
 
     pub fn remove(&mut self, id: u64) -> Option<usize> {
-        let index = self.index.remove(&id)?.index();
-        self.generations[index] = None;
+        let (row, _) = self.generations.take(&id)?;
         if id == self.focus.0 {
             self.focus.1 = None;
         }
-        Some(index)
+        Some(row)
     }
 
-    /// Call `move_row(source, destination)` once per surviving row that
-    /// moves, in ascending source order. Destinations precede their sources.
-    pub fn compact(&mut self, mut move_row: impl FnMut(usize, usize)) {
-        let Some(first) = self.generations.iter().position(Option::is_none) else {
-            return;
-        };
-        let mut dest = first;
-        for src in first + 1..self.ids.len() {
-            if self.generations[src].is_some() {
-                self.ids[dest] = self.ids[src];
-                self.generations[dest] = self.generations[src];
-                move_row(src, dest);
-                dest += 1;
-            }
+    pub fn compact(&mut self, move_row: impl FnMut(usize, usize)) {
+        if self.generations.compact_with(move_row) {
+            self.layout_changed();
         }
-        debug_assert_eq!(dest, self.len());
-        self.ids.truncate(dest);
-        self.generations.truncate(dest);
+    }
+
+    fn layout_changed(&mut self) {
         self.version = self.version.wrapping_add(1);
-        self.reindex(first..dest);
-    }
-
-    fn reindex(&mut self, range: std::ops::Range<usize>) {
-        for i in range {
-            if let Some(slot) = self.at(i) {
-                let id = self.ids[i];
-                self.index.insert(id, slot);
-                if id == self.focus.0 {
-                    self.focus.1 = Some(slot);
-                }
-            }
-        }
+        self.focus.1 = self.generations.position(&self.focus.0);
     }
 }
 
