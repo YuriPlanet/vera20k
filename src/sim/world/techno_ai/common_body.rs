@@ -281,8 +281,7 @@ fn phobos_house_self_heal_step(
         amount = deficit;
     }
     let is_building = entity.category() == EntityCategory::Structure;
-    let was_damaged = entity_health
-        .compare_ratio(object.strength, rules.general.condition_yellow)
+    let was_damaged = entity_health.compare_ratio(object.strength, rules.general.condition_yellow)
         != crate::util::native_x87::MaskedX87Ordering::Greater;
     if let Some(health) = substrate.entities.health_mut(id) {
         health.heal(amount);
@@ -897,6 +896,9 @@ pub(super) fn techno_common_steps(
     // Phobos `TechnoExt::UpdateAttachEffects` (Body.Update.cpp:895): one AI
     // phase and the animation check for every AttachEffect on this object.
     sim.update_phobos_attach_effects_with(id, rules, effects, overlay_registry);
+    // Kratos `AttachEffect::OnUpdate`: lifetime, delays, Next hand-off and the
+    // status cache used by the shared Phobos-compatible getters.
+    sim.update_kratos_attach_effects(id, rules, effects);
     if rules.ares() {
         update_ares_operator_operability(
             &sim.substrate.occupancy,

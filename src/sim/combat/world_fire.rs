@@ -3700,6 +3700,10 @@ pub(super) fn emit_admitted_fire(
         fireat_tail(world, rules, snap, weapon, None, effects);
         return None;
     };
+    // Kratos `FireWeapon` (`Ext/Helper/Weapon.cpp:309..322`): after the shot's
+    // effects, the shooter's `AttachEffect::FeedbackAttach` runs the weapon's
+    // `Feedback*` groups.
+    world.kratos_ae_feedback(snap.stable_id, &weapon.id, rules);
     // The bullet the rest of FireAt reads: a plan's first, if any.
     let shot_bullet = match &planned {
         None => Some(bullet_id),

@@ -1185,8 +1185,8 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     // Kratos `TechnoClass_CanFire` (`0x6FC339`) `CanFire_CheckWeapon`: the
     // shot waits until the firer's house can pay `NoMoneyNoTalk`; a negative
     // value refuses while the house holds more than its magnitude, and
-    // `DontNeedMoney` skips the test. The AE that can supply the value is not
-    // ported, so only the weapon's own key counts.
+    // `DontNeedMoney` skips the test. The world builder fills in a zero weapon
+    // value from the firer's Kratos `NoMoneyNoTalk` AttachEffect.
     if facts.kratos && !weapon.dont_need_money && weapon.no_money_no_talk != 0 {
         let need = i64::from(weapon.no_money_no_talk);
         let money = i64::from(query.available_money());

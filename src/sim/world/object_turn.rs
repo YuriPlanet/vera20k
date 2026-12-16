@@ -318,10 +318,11 @@ fn frozen_for_movement(
     rules: &RuleSet,
 ) -> bool {
     rules.kratos()
-        && entities
-            .get(stable_id)
-            .and_then(|entity| entity_object_type(interner, entity, rules))
-            .is_some_and(|object| object.kratos_freeze().frozen())
+        && entities.get(stable_id).is_some_and(|entity| {
+            entity.kratos_ae_frozen()
+                || entity_object_type(interner, entity, rules)
+                    .is_some_and(|object| object.kratos_freeze().frozen())
+        })
 }
 
 /// InfantryAI51BCB2..51BDCF, after the complete FootAI visit: an idle

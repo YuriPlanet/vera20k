@@ -144,7 +144,8 @@ Kratos runs it in `TechnoStatus::CanFire_CheckWeapon` at its `TechnoClass::CanFi
 (`0x6FC339`, refusal `0x6FCB7E` = ILLEGAL), and its AE can supply the value instead
 (`src/Ext/TechnoType/Status/CanFireCheck.cpp`). VERA reads the two weapon keys inside
 `kratos_read` and answers them in `sim::combat::fire_error` beside the other arms of that
-hook. The AttachEffect that supplies a value is not ported: only the weapon's own key counts.
+hook. A Kratos AttachEffect `NoMoneyNoTalk` also supplies the value: when the weapon itself has
+no `NoMoneyNoTalk`, the firer's folded AE maximum is used.
 
 ## Frozen types
 
@@ -368,6 +369,57 @@ A malformed list whose sum of positive maximums cannot cover the budget stops
 after a bounded number of retries instead of looping forever, and the metallic
 spillover caused by negative caps also has a bounded limit.
 
+## AttachEffectTypes
+
+Kratos AttachEffectTypes has no standalone registry: any rules section with a non-zero
+`Duration` and effect keys can be an AttachEffect definition. VERA reads the core fields in
+`src/rules/kratos_attach_effect.rs` following `AttachEffectData.h`, `EffectData.h` and
+`AttachEffectScript.cpp` (`Duration`, `HoldDuration`, `Delay`, `RandomDelay`, `InitialDelay`,
+`InitialRandomDelay`, `Next`, `Group`, `Cumulative`, `MaxStack`, `ResetDurationOnReapply`,
+`AttachWithOutTypes`, `AttachOnceInTechnoType`, `Inheritable`/`DiscardOnTransform`, and
+more), and keeps each entity's instance list, delays, lifetime, groups and folded status cache
+in `src/sim/kratos_attach_effect.rs`.
+
+Attach sources:
+
+- `[TechnoType]` `AttachEffectTypes=` and `AttachEffectTypeN` groups seed once on the object's
+  first Kratos frame;
+- warhead `AttachEffectTypes=`, `AttachToSource=`, `GetEffectTypes=`,
+  `CellSpread.MaxAttachTechno=`, `AffectShooter=` and `AffectInAir=` run at the
+  `MapClass::DamageArea` hook (`0x489280`) in distance order;
+- weapon `Feedback.AttachEffects=` / `Feedback.AttachChances=` /
+  `Feedback.AttachToTransporter=` feed effects back to the firer or its transport on firing;
+- `Status.RangeCell`/`RangeMultiplier` add to the `In_WeaponRange`/`In_Range` range math.
+
+Wired effect/status modules: `Status.FirepowerMultiplier`, `ArmorMultiplier`,
+`SpeedMultiplier`, `ROFMultiplier`, `RangeMultiplier`, `RangeCell`, `Cloakable`,
+`ForceDecloak`; `Weapon.Disable`; `NoMoneyNoTalk` supply; `Freeze.Enable`; `DamageSelf`
+(`Damage`, `ROF`, `Warhead`, `IgnoreArmor`, `FirepowerMultiplier`, `Peaceful`,
+`TriggeredTimes`); `DestroySelf` (`Delay`, `Peaceful`, `InTransport`); `Immune`
+(`AntiWarheads`, `AcceptWarheads`, `Radiation`, `Poison`, `PsionicWeapons`, `EMP` — psionics,
+parasite, temporal and magnetron immunity consumers are not wired yet).
+
+Residual: the remaining effect/status modules (`Animation` Idle/Active/Hit/Done playback,
+`Deselect` and `Paintball` UI/render consumers, `OverrideWeapon` execution, `Ammo`/
+`AmmoTrigger` and Ammo reaction, `Stack`, `Stand`, `Revenge`, `Vampire`, `FireSuper`,
+`GiftBox`, `Transform`, `Teleport`, `ECM`, `BlackHole`, `TurretSpin`, `BodySpin`,
+`AttackBeacon`, `ExtraFire`, `AutoWeapon`, `Broadcast`, `Host`, `Info`,
+`DamageSelf.Decloak`/`WarheadAnim`, `AttachNeedMoney`/`ReceiverNeedMoney`,
+`PenetratesIronCurtain`, bullet-target attachment and `EffectData` dynamic activation gates)
+are not implemented; most of their keys are already parsed into the data model but not
+consumed yet.
+
+Sources:
+[AttachEffectData.h](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/EffectType/AttachEffectData.h),
+[AttachEffectScript.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/EffectType/AttachEffectScript.cpp),
+[AttachEffect.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/ObjectType/AttachEffect.cpp),
+[Finder.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/Helper/Finder.cpp),
+[Weapon.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/Helper/Weapon.cpp),
+[ImmuneEffect.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/EffectType/Effect/ImmuneEffect.cpp),
+[DamageSelfEffect.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/EffectType/Effect/DamageSelfEffect.cpp)
+and
+[DestroySelfState.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/StateType/State/DestroySelfState.cpp).
+
 ## Original project and authors
 
 VERA20K implements the behavior in Rust. It does not load `Kratos.dll` and does not redistribute
@@ -410,6 +462,11 @@ The features ported here originate with:
   `src/Ext/AnimType/AnimStatus.cpp`, `src/Ext/AnimType/AnimDamageData.h`,
   `src/Hooks/TechnoExtHook.cpp`, `src/Hooks/BulletExtHook.cpp` and
   `src/Ext/Common/ExpandAnimsManager.cpp`.
+- AttachEffectTypes core and the implemented effect modules -
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/EffectType/AttachEffectData.h`,
+  `src/Ext/ObjectType/AttachEffect.cpp`, `src/Ext/Helper/Finder.cpp`,
+  `src/Ext/Helper/Weapon.cpp`, `src/Ext/EffectType/Effect/ImmuneEffect.cpp`,
+  `DamageSelfEffect.cpp` and `src/Ext/StateType/State/DestroySelfState.cpp`.
 
 ## VERA20K porting credits
 
@@ -421,7 +478,7 @@ requests that carried each chain:
   (`NoMoneyNoTalk`), frozen types (`Wreck`), animation damage takeover, the AI friendly-target
   switch (`AllowAIAttackFriendlies`), and debris water behavior/VXL debris
   (`AllowDamageIfDebrisHitWater`, `WakeAnimOnWater`, `ExpireAnimOnWater`,
-  `AllowMakeVoxelDebrisByKratos`).
+  `AllowMakeVoxelDebrisByKratos`), and the AttachEffectTypes core.
 
 简体中文：[Kratos 扩展支持](../zh-CN/kratos.md) · [扩展支持与原作者](../zh-CN/credits.md).
 

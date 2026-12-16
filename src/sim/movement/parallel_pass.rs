@@ -993,8 +993,9 @@ fn compute_one_mover(
         return Decision::Ordered(MovePlan::Deferred);
     }
     if view.rules.kratos()
-        && entity_object_type(view.interner, entity, view.rules)
-            .is_some_and(|object| object.kratos_freeze().frozen())
+        && (entity.kratos_ae_frozen()
+            || entity_object_type(view.interner, entity, view.rules)
+                .is_some_and(|object| object.kratos_freeze().frozen()))
     {
         return Decision::Ordered(MovePlan::Pure {
             slot,

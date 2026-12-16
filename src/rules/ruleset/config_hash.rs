@@ -496,6 +496,47 @@ impl RuleSet {
             self.phobos_super_weapon_metadata.hash(&mut hasher);
         }
         if self.kratos {
+            if !self.kratos_attach_effect_types.types().is_empty()
+                || self
+                    .object_list
+                    .iter()
+                    .any(|object| !object.kratos_attach_effect().is_empty())
+                || self
+                    .weapon_types
+                    .iter()
+                    .any(|weapon| !weapon.kratos_attach_effect.is_empty())
+                || self
+                    .warhead_types
+                    .iter()
+                    .any(|warhead| !warhead.kratos_attach_effect.is_empty())
+            {
+                b"kratos-attach-effect-v1".hash(&mut hasher);
+                let state = (
+                    &self.kratos_attach_effect_types,
+                    Self::by_upper_id(
+                        self.object_list
+                            .iter()
+                            .map(|object| (&object.id, object.kratos_attach_effect())),
+                    ),
+                    Self::by_upper_id(
+                        self.weapon_types
+                            .iter()
+                            .map(|weapon| (&weapon.id, &weapon.kratos_attach_effect)),
+                    ),
+                    Self::by_upper_id(
+                        self.warhead_types
+                            .iter()
+                            .map(|warhead| (&warhead.id, &warhead.kratos_attach_effect)),
+                    ),
+                );
+                match serde_json::to_vec(&state) {
+                    Ok(bytes) => bytes.hash(&mut hasher),
+                    Err(error) => {
+                        log::warn!("Kratos AttachEffect rules do not serialize: {error}");
+                        b"unserializable".hash(&mut hasher);
+                    }
+                }
+            }
             if include_kratos_anim_damage {
                 b"kratos-anim-damage-globals-v1".hash(&mut hasher);
                 self.combat_damage

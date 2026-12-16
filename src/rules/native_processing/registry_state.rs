@@ -8,6 +8,7 @@ use super::{
 use crate::rules::ares_armor::ArmorCatalog;
 use crate::rules::ares_prerequisites::GenericPrerequisites;
 use crate::rules::attach_effect::AttachEffectTypeCatalog;
+use crate::rules::kratos_attach_effect::KratosAeCatalog;
 use crate::rules::color_add::ColorAddSelectors;
 use crate::rules::color_add::ColorAddTable;
 use crate::rules::compatibility::RulesCompatibility;
@@ -183,6 +184,9 @@ pub struct NativeRulesRegistryState {
     pub(super) phobos_digital_display_types: Option<DigitalDisplayTypeCatalog>,
     /// Phobos `[AttachEffectTypes]` catalog; Process retains it per pass.
     pub(super) phobos_attach_effect_types: Option<AttachEffectTypeCatalog>,
+    /// Kratos AE definitions; any Rules section can define an AE type.
+    #[serde(default)]
+    pub(super) kratos_attach_effect_types: Option<KratosAeCatalog>,
     pub(super) ares_global_controls: AresGlobalControls,
     pub(super) model_plan: super::voxel_model_plan::VoxelModelPlan,
     /// Ares `[MouseCursors]` list (`rules::ares_mouse_cursor`); Process
@@ -319,6 +323,7 @@ impl NativeRulesRegistryState {
             phobos_insignia_types: Some(InsigniaTypeCatalog::default()),
             phobos_digital_display_types: None,
             phobos_attach_effect_types: Some(AttachEffectTypeCatalog::default()),
+            kratos_attach_effect_types: Some(KratosAeCatalog::default()),
             ares_global_controls: AresGlobalControls::default(),
             model_plan: Default::default(),
             ares_mouse_cursors: Default::default(),

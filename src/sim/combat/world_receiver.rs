@@ -664,6 +664,14 @@ fn collect_area_at<'r>(
     {
         credit_income::transact_money(&mut world.houses, house, warhead.show_me_the_money);
     }
+    // Kratos `MapClass_DamageArea` (hook `0x489280`): `FindAndAttachEffect`
+    // runs at the same entry, after `ShowMeTheMoney` and before the area
+    // damage early-out.
+    if rules.kratos() && !warhead.kratos_attach_effect.is_empty() {
+        crate::sim::kratos_attach_effect::trigger_warhead_attach(
+            world, rules, origin.2, impact, origin.0, origin.1,
+        );
+    }
     // Observe the shared entry, including Bullet and nested receiver calls;
     // an external-only wrapper misses those paths and must not double-count.
     #[cfg(any(test, feature = "test-support"))]
@@ -1371,8 +1379,9 @@ fn commit_entity(
     world.substrate.entities.focus(event.target_id);
     let mut caller_damage =
         super::receiver_call::ReceiverDamage::new(event.damage, event.damage_writeback);
+    let mut kratos_immune_zero = false;
     'receiver: {
-        let debug_event = if debug_damage_active {
+        let mut debug_event = if debug_damage_active {
             let Some(adjusted) = debug_damage_event(
                 &world.substrate.entities,
                 &world.session,
@@ -1386,6 +1395,29 @@ fn commit_entity(
         } else {
             *event
         };
+        // Kratos `ImmuneEffect::OnReceiveDamage` zeroes positive damage for
+        // warheads on the target's `Immune.AntiWarheads=` list (or off an
+        // `Immune.AcceptWarheads=` list) and for the radiation / psychic /
+        // poison warhead flags.
+        if debug_event.damage > 0
+            && let Some(warhead) = world.interner.warhead_type(debug_event.warhead_ref, rules)
+            && let Some(immune) = world
+                .substrate
+                .entities
+                .get(debug_event.target_id)
+                .and_then(|target| target.kratos_attach_effects().stats.immune.as_ref())
+            && (immune.ceases_fire(&warhead.id)
+                || (warhead.radiation && immune.radiation)
+                || (warhead.psychic_damage && immune.psionic_weapons)
+                || (warhead.poison && immune.poison))
+        {
+            debug_event.damage = 0;
+            caller_damage.write(&mut world.voxel_type_damage, rules, 0);
+            // Kratos `TechnoExtHook.cpp:236..249`: damage zeroed at the
+            // `0x701900` entry skips the native At_Least1 floor.
+            kratos_immune_zero = true;
+        }
+
         let event = &debug_event;
         let target_id = event.target_id;
         let attacker_id = event.attacker_id;
@@ -1876,6 +1908,7 @@ fn commit_entity(
         };
         // A module's 0 suppresses the minimum as the shield's does.
         let skip_low_damage_check = unkillable_clamp
+            || kratos_immune_zero
             || decided_incoming == Some(0)
             || shield_receipt
                 .as_ref()

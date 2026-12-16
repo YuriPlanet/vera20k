@@ -103,8 +103,9 @@ NoMoneyNoTalk=1000
 Kratos 在 `TechnoStatus::CanFire_CheckWeapon` 里做这件事，运行于 `TechnoClass::CanFire`
 钩子（`0x6FC339`，拒绝返回 `0x6FCB7E` = ILLEGAL），并且它的 AE 也能提供该数值
 （`src/Ext/TechnoType/Status/CanFireCheck.cpp`）。VERA 在 `kratos_read` 里读取这两个武器键，
-并在 `sim::combat::fire_error` 中与同一钩子的其它分支并列判定。提供数值的 AttachEffect 尚未
-移植：只认武器自己写的键。
+并在 `sim::combat::fire_error` 中与同一钩子的其它分支并列判定。Kratos
+AttachEffect 的 `NoMoneyNoTalk` 也会提供这一数值：武器自身未写 `NoMoneyNoTalk`
+时，读取开火者 AE 折叠后的最大值。
 
 ## 动画伤害接管
 
@@ -204,6 +205,52 @@ Kratos 在 `0x469C46`（Phobos 关闭时）为弹头 `AnimList=`/`SplashList=` �
 
 未移植项：Kratos 的 SHP 碎片归属钩子（`0x7024B0`、`0x70256C`、`0x469EB4`）尚未接入，因此原版 SHP 碎片不带所属阵营。已接入的动画归属钩子包括 `0x423991`（BounceAnim）、`0x423E75`（ExpireAnim）、`0x423F8C`（Spawns）、`0x4242E1`（TrailerAnim）与 `0x469C46`（弹头动画的 Owner 与 `pCreater`）。若某个畸形列表的正上限之和不足以凑满总数，重试会在有限次数后停止，而不会无限循环；负上限造成的金属余量溢出也有有限上限。
 
+## AttachEffectTypes
+
+Kratos 的 AttachEffectTypes 没有独立的类型注册表：规则中任意段只要 `Duration` 非零并带有
+效果键，就可以作为 AttachEffect 定义。VERA 在 `src/rules/kratos_attach_effect.rs` 中按
+`AttachEffectData.h`、`EffectData.h` 和 `AttachEffectScript.cpp` 读取核心字段（`Duration`、
+`HoldDuration`、`Delay`、`RandomDelay`、`InitialDelay`、`InitialRandomDelay`、`Next`、
+`Group`、`Cumulative`、`MaxStack`、`ResetDurationOnReapply`、`AttachWithOutTypes`、
+`AttachOnceInTechnoType`、`Inheritable`/`DiscardOnTransform` 等），并在
+`src/sim/kratos_attach_effect.rs` 维护每个实体的实例列表、延迟、寿命、分组与状态折叠。
+
+附着来源：
+
+- `[TechnoType]` 的 `AttachEffectTypes=` 与 `AttachEffectTypeN` 分组在实体首次 Kratos 帧播种一次；
+- 弹头 `AttachEffectTypes=`、`AttachToSource=`、`GetEffectTypes=`、`CellSpread.MaxAttachTechno=`、
+  `AffectShooter=` 与 `AffectInAir=` 在 `MapClass::DamageArea` 钩子（`0x489280`）按距离顺序处理；
+- 武器 `Feedback.AttachEffects=` / `Feedback.AttachChances=` / `Feedback.AttachToTransporter=`
+  在开火时把效果反馈给射手或其运输载具；
+- `Status.RangeCell`/`RangeMultiplier` 叠加到 `In_WeaponRange`/`In_Range` 的范围计算。
+
+已接入的效果/状态模块：`Status.FirepowerMultiplier`、`ArmorMultiplier`、`SpeedMultiplier`、
+`ROFMultiplier`、`RangeMultiplier`、`RangeCell`、`Cloakable`、`ForceDecloak`；`Weapon.Disable`；
+`NoMoneyNoTalk` 供给值；`Freeze.Enable`；`DamageSelf`（`Damage`、`ROF`、`Warhead`、
+`IgnoreArmor`、`FirepowerMultiplier`、`Peaceful`、`TriggeredTimes`）；`DestroySelf`
+（`Delay`、`Peaceful`、`InTransport`）；`Immune`（`AntiWarheads`、`AcceptWarheads`、
+`Radiation`、`Poison`、`PsionicWeapons`、`EMP`——“对开火者同方无效”的免疫粒子等尚未接入）。
+
+残差：其余 Kratos 效果/状态模块（`Animation` 的 Idle/Active/Hit/Done 动画、`Deselect` 与
+`Paintball` 的界面/绘制消费者、`OverrideWeapon` 的武器替换执行、`Ammo`/`AmmoTrigger`、
+`Ammo` 受击反应、`Stack`、`Stand`、`Revenge`、`Vampire`、`Ammo`/`FireSuper`、`GiftBox`、
+`Transform`、`Teleport`、`ECM`、`BlackHole`、`TurretSpin`、`BodySpin`、`AttackBeacon`、
+`ExtraFire`、`AutoWeapon`、`Broadcast`、`Host`、`Info`、`Immune` 的心灵控制/寄生/超时空/
+磁电消费者、`DamageSelf.Decloak`/`WarheadAnim`、`AttachNeedMoney`/`ReceiverNeedMoney`、
+`PenetratesIronCurtain`、Bullet 目标附着及 `EffectData` 的动态激活条件）尚未实现，规则键大多
+已读入结构但未消费；这些是后续链条。
+
+源码：
+[AttachEffectData.h](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/EffectType/AttachEffectData.h)、
+[AttachEffectScript.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/EffectType/AttachEffectScript.cpp)、
+[AttachEffect.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/ObjectType/AttachEffect.cpp)、
+[Finder.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/Helper/Finder.cpp)、
+[Weapon.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/Helper/Weapon.cpp)、
+[ImmuneEffect.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/EffectType/Effect/ImmuneEffect.cpp)、
+[DamageSelfEffect.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/EffectType/Effect/DamageSelfEffect.cpp)
+与
+[DestroySelfState.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/StateType/State/DestroySelfState.cpp)。
+
 ## 原作者与项目
 
 VERA20K 用 Rust 重新实现行为，不加载 `Kratos.dll`，也不重新分发 Kratos 二进制；每个已移植的
@@ -237,6 +284,11 @@ VERA20K 的 GPLv3 组合作品保留该许可证。
   `src/Hooks/AnimExtHook.cpp`、`src/Ext/AnimType/AnimStatus.cpp`、`src/Ext/AnimType/AnimDamageData.h`、
   `src/Hooks/TechnoExtHook.cpp`、`src/Hooks/BulletExtHook.cpp`
   与 `src/Ext/Common/ExpandAnimsManager.cpp`。
+- AttachEffectTypes 核心与部分效果模块 — **双杀步枪（ChrisLv_CN）**，
+  `src/Ext/EffectType/AttachEffectData.h`、`src/Ext/ObjectType/AttachEffect.cpp`、
+  `src/Ext/Helper/Finder.cpp`、`src/Ext/Helper/Weapon.cpp`、
+  `src/Ext/EffectType/Effect/ImmuneEffect.cpp`、`DamageSelfEffect.cpp` 与
+  `src/Ext/StateType/State/DestroySelfState.cpp`。
 
 ## VERA20K 移植署名
 

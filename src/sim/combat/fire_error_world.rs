@@ -423,6 +423,18 @@ impl<'a> FireSubject<'a> {
         }
         let warhead = preselected_warhead.or_else(|| self.rules.weapon_warhead(weapon));
         let projectile = self.rules.weapon_projectile(weapon);
+        // Kratos `NoMoneyNoTalkState` supplies the weapon's `NoMoneyNoTalk`
+        // when the weapon itself leaves the key at 0 (`CanFireCheck.cpp:15..18`).
+        let ae_no_money = if self.rules.kratos() {
+            self.firer.kratos_ae_stats().no_money_no_talk
+        } else {
+            0
+        };
+        let no_money_no_talk = if weapon.no_money_no_talk != 0 {
+            weapon.no_money_no_talk
+        } else {
+            ae_no_money
+        };
         WeaponFacts {
             damage: weapon.damage,
             ambient_damage: weapon.ambient_damage,
@@ -440,7 +452,7 @@ impl<'a> FireSubject<'a> {
             fire_in_transport: weapon.fire_in_transport,
             area_fire: weapon.area_fire,
             is_mag_beam: weapon.is_mag_beam,
-            no_money_no_talk: weapon.no_money_no_talk,
+            no_money_no_talk,
             dont_need_money: weapon.dont_need_money,
             warhead: warhead.map(|warhead| WarheadFacts {
                 mind_control: warhead.mind_control,

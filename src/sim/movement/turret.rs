@@ -304,7 +304,9 @@ fn facing_update_with_hot(
     // `src/Hooks/TechnoExtHook.cpp`). `0x00736AD5` is arm C's latch clear, so
     // the spin arm is skipped and the ordinary idle path still runs — the
     // turret stops spinning rather than freezing in place.
-    let frozen = rules.kratos() && obj.is_some_and(|object| object.kratos_freeze().frozen());
+    let frozen = rules.kratos()
+        && (entity.kratos_ae_frozen()
+            || obj.is_some_and(|object| object.kratos_freeze().frozen()));
     if has_turret && obj.is_some_and(|object| object.turret_spins) && !frozen {
         out.turret_spins = true;
         return out;

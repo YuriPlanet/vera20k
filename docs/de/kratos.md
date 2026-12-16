@@ -79,7 +79,7 @@ NoMoneyNoTalk=1000
 
 `DontNeedMoney=yes` im selben Abschnitt überspringt den Test. Der Wert wird jedes Mal abgelesen, wenn der Schuss angefordert wird, sodass ein Haus, das das Geld verdient, beim nächsten Versuch feuern kann.
 
-Kratos führt es in `TechnoStatus::CanFire_CheckWeapon` an seinem `TechnoClass::CanFire` Hook aus (`0x6FC339`, Ablehnung `0x6FCB7E` = ILLEGAL), und seine AE kann stattdessen den Wert liefern (`src/Ext/TechnoType/Status/CanFireCheck.cpp`). VERA liest die beiden Waffenschlüssel in `kratos_read` und beantwortet sie in `sim::combat::fire_error` neben den anderen Zweigen dieses Hakens. Der AttachEffect, der einen Wert liefert, wird nicht portiert: Es zählt nur der eigene Schlüssel der Waffe.
+Kratos führt es in `TechnoStatus::CanFire_CheckWeapon` an seinem `TechnoClass::CanFire` Hook aus (`0x6FC339`, Ablehnung `0x6FCB7E` = ILLEGAL), und seine AE kann stattdessen den Wert liefern (`src/Ext/TechnoType/Status/CanFireCheck.cpp`). VERA liest die beiden Waffenschlüssel in `kratos_read` und beantwortet sie in `sim::combat::fire_error` neben den anderen Zweigen dieses Hakens. Ein Kratos-AttachEffect `NoMoneyNoTalk` liefert den Wert ebenfalls: Fehlt `NoMoneyNoTalk` an der Waffe selbst, wird das gefaltete AE-Maximum des Schützen verwendet.
 
 ## KI darf Freunde angreifen
 
@@ -215,6 +215,59 @@ fehlerhafte Liste, deren positive Maxima das Budget nicht decken können, bricht
 Wiederholungen ab, statt endlos zu laufen; auch der durch negative Maxima verursachte
 Metall-Überlauf hat eine feste Obergrenze.
 
+## AttachEffectTypes
+
+Kratos AttachEffectTypes hat keine eigene Typenregistrierung: Jeder Rules-Abschnitt mit einer
+`Duration` ungleich null und Effektschlüsseln kann eine AttachEffect-Definition sein. VERA liest
+die Kernfelder in `src/rules/kratos_attach_effect.rs` nach `AttachEffectData.h`, `EffectData.h`
+und `AttachEffectScript.cpp` (`Duration`, `HoldDuration`, `Delay`, `RandomDelay`, `InitialDelay`,
+`InitialRandomDelay`, `Next`, `Group`, `Cumulative`, `MaxStack`, `ResetDurationOnReapply`,
+`AttachWithOutTypes`, `AttachOnceInTechnoType`, `Inheritable`/`DiscardOnTransform` und weitere)
+und pflegt Instanzliste, Verzögerungen, Lebensdauer, Gruppen und den gefalteten Status-Cache
+jeder Entität in `src/sim/kratos_attach_effect.rs`.
+
+Anbringungsquellen:
+
+- `[TechnoType]` `AttachEffectTypes=` und `AttachEffectTypeN`-Gruppen werden beim ersten
+  Kratos-Frame einmalig ausgesät;
+- Warhead `AttachEffectTypes=`, `AttachToSource=`, `GetEffectTypes=`,
+  `CellSpread.MaxAttachTechno=`, `AffectShooter=` und `AffectInAir=` laufen am
+  `MapClass::DamageArea`-Hook (`0x489280`) in Entfernungsreihenfolge;
+- Waffe `Feedback.AttachEffects=` / `Feedback.AttachChances=` /
+  `Feedback.AttachToTransporter=` geben beim Feuern Effekte an den Schützen oder dessen
+  Transporter zurück;
+- `Status.RangeCell`/`RangeMultiplier` addieren sich zur Reichweitenberechnung von
+  `In_WeaponRange`/`In_Range`.
+
+Verdrahtete Effekt-/Statusmodule: `Status.FirepowerMultiplier`, `ArmorMultiplier`,
+`SpeedMultiplier`, `ROFMultiplier`, `RangeMultiplier`, `RangeCell`, `Cloakable`,
+`ForceDecloak`; `Weapon.Disable`; `NoMoneyNoTalk`-Lieferung; `Freeze.Enable`; `DamageSelf`
+(`Damage`, `ROF`, `Warhead`, `IgnoreArmor`, `FirepowerMultiplier`, `Peaceful`,
+`TriggeredTimes`); `DestroySelf` (`Delay`, `Peaceful`, `InTransport`); `Immune`
+(`AntiWarheads`, `AcceptWarheads`, `Radiation`, `Poison`, `PsionicWeapons`, `EMP` — die
+Konsumenten für Psionik, Parasit, Temporal und Magnetron fehlen noch).
+
+Residuen: Die übrigen Effekt-/Statusmodule (`Animation` Idle/Active/Hit/Done,
+`Deselect`- und `Paintball`-UI-/Render-Konsumenten, `OverrideWeapon`-Ausführung,
+`Ammo`/`AmmoTrigger` und Ammo-Reaktion, `Stack`, `Stand`, `Revenge`, `Vampire`, `FireSuper`,
+`GiftBox`, `Transform`, `Teleport`, `ECM`, `BlackHole`, `TurretSpin`, `BodySpin`,
+`AttackBeacon`, `ExtraFire`, `AutoWeapon`, `Broadcast`, `Host`, `Info`,
+`DamageSelf.Decloak`/`WarheadAnim`, `AttachNeedMoney`/`ReceiverNeedMoney`,
+`PenetratesIronCurtain`, Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates)
+sind nicht implementiert; die meisten Schlüssel werden bereits gelesen, aber noch nicht
+verwendet.
+
+Quellen:
+[AttachEffectData.h](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/EffectType/AttachEffectData.h),
+[AttachEffectScript.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/EffectType/AttachEffectScript.cpp),
+[AttachEffect.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/ObjectType/AttachEffect.cpp),
+[Finder.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/Helper/Finder.cpp),
+[Weapon.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/Helper/Weapon.cpp),
+[ImmuneEffect.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/EffectType/Effect/ImmuneEffect.cpp),
+[DamageSelfEffect.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/EffectType/Effect/DamageSelfEffect.cpp)
+und
+[DestroySelfState.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/StateType/State/DestroySelfState.cpp).
+
 ## Originalprojekt und Autoren
 
 VERA20K implementiert das Verhalten in Rust. `Kratos.dll` wird nicht geladen und Kratos-Binärdateien werden nicht neu verteilt; jedes portierte Stück ist aus der daneben genannten Kratos-Quelle übersetzt.
@@ -237,12 +290,17 @@ Die hier portierten Funktionen stammen aus:
   `src/Ext/AnimType/AnimStatus.cpp`, `src/Ext/AnimType/AnimDamageData.h`,
   `src/Hooks/TechnoExtHook.cpp`, `src/Hooks/BulletExtHook.cpp` und
   `src/Ext/Common/ExpandAnimsManager.cpp`.
+- AttachEffectTypes-Kern und die implementierten Effektmodule –
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/EffectType/AttachEffectData.h`,
+  `src/Ext/ObjectType/AttachEffect.cpp`, `src/Ext/Helper/Finder.cpp`,
+  `src/Ext/Helper/Weapon.cpp`, `src/Ext/EffectType/Effect/ImmuneEffect.cpp`,
+  `DamageSelfEffect.cpp` und `src/Ext/StateType/State/DestroySelfState.cpp`.
 
 ## VERA20K-Portierungsguthaben
 
 Bei den Rust-Ports handelt es sich um einzelne VERA20K-Beiträge; GitHub-Benutzernamen benennen die zusammengeführten Pull-Anfragen, die jede Kette trugen:
 
-- **1372704087** – der Kratos-Schalter, der Liegendschuss-Offset (`CrawlingFLH`), das Nur-Luft-Projektil (`AAOnly`), das Waffengeldtor (`NoMoneyNoTalk`), der Schalter für KI-Angriffe auf Verbündete (`AllowAIAttackFriendlies`) sowie Trümmerverhalten auf Wasser, Animationsschaden und VXL-Trümmer (`AllowDamageIfDebrisHitWater`, `AllowAnimDamageTakeOverByKratos`, `WakeAnimOnWater`, `ExpireAnimOnWater`, `Weapon.AllowDamage`, `Warhead.PlayAnim`, `AllowMakeVoxelDebrisByKratos`).
+- **1372704087** – der Kratos-Schalter, der Liegendschuss-Offset (`CrawlingFLH`), das Nur-Luft-Projektil (`AAOnly`), das Waffengeldtor (`NoMoneyNoTalk`), der Schalter für KI-Angriffe auf Verbündete (`AllowAIAttackFriendlies`) sowie Trümmerverhalten auf Wasser, Animationsschaden und VXL-Trümmer (`AllowDamageIfDebrisHitWater`, `AllowAnimDamageTakeOverByKratos`, `WakeAnimOnWater`, `ExpireAnimOnWater`, `Weapon.AllowDamage`, `Warhead.PlayAnim`, `AllowMakeVoxelDebrisByKratos`) sowie der AttachEffectTypes-Kern.
 
 简体中文:[Kratos-Erweiterungsunterstützung](../zh-CN/kratos.md) · [Erweiterungsunterstützung und ursprüngliche Autoren](../zh-CN/credits.md).
 

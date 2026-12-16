@@ -128,6 +128,7 @@ pub mod digital_display;
 pub mod insignia_type;
 pub mod invulnerability_rules;
 pub mod kratos_ai_attack_friendlies;
+pub mod kratos_attach_effect;
 pub mod kratos_crawling_flh;
 pub mod kratos_debris;
 pub mod kratos_freeze;

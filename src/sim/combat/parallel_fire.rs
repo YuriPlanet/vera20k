@@ -1032,6 +1032,11 @@ impl PairReads<'_> {
         if shooter.spawn_manager().is_some() || shooter.passenger_role().transporter().is_some() {
             return false;
         }
+        if self.rules.kratos() && !shooter.kratos_attach_effects().is_empty() {
+            // Kratos AE status/no-money/freeze can change between planning
+            // and firing without changing any other sampled actor.
+            return false;
+        }
         if self.rules.ares()
             && (shooter.passenger_role().inside_transport_id().is_some()
                 || shooter.seldom.ares.ares_prism.support_target().is_some())

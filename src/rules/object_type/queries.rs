@@ -309,6 +309,13 @@ impl ObjectType {
         &self.kratos_freeze
     }
 
+    /// Kratos AE assignment keys and passenger groups for this type.
+    pub fn kratos_attach_effect(
+        &self,
+    ) -> &crate::rules::kratos_attach_effect::KratosAeAssign {
+        &self.kratos_attach_effect
+    }
+
     /// GetFLH6F3AF5: an open transport lends its zero-based cargo port.
     /// While `phobos` is on every port answers from Phobos' `AlternateFLHs`.
     pub fn alternate_fire_flh(&self, port: usize, phobos: bool) -> crate::rules::flh::Flh {

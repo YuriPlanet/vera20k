@@ -1769,6 +1769,21 @@ impl RuleSet {
         };
         let placement_preview_globals =
             crate::rules::phobos_placement_preview::PlacementPreviewGlobals::from_ini(ini);
+        let kratos_attach_effect_types = processed
+            .kratos_attach_effect_types()
+            .cloned()
+            .unwrap_or_default();
+        if !kratos_attach_effect_types.types().is_empty() {
+            log::info!(
+                "Kratos attach effect types: [{}]",
+                kratos_attach_effect_types
+                    .types()
+                    .iter()
+                    .map(|entry| entry.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
         let radiation = {
             let mut radiation = radiation;
             radiation.radiation_types = processed.radiation_types().cloned().unwrap_or_default();
@@ -2374,6 +2389,7 @@ impl RuleSet {
             digital_display_globals,
             attach_effect_types,
             attach_effect_globals,
+            kratos_attach_effect_types,
             placement_preview_globals,
             skirmish_color_mode,
             radar_event_config,

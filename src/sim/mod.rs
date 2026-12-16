@@ -56,6 +56,9 @@ pub(crate) use vera20k_sim_base::sim::{
 };
 
 pub mod attach_effect;
+pub mod kratos_attach_effect;
+#[cfg(all(test, tests_sim_h_o))]
+mod kratos_attach_effect_tests;
 pub(crate) mod base_plan_generation;
 pub mod bomb;
 pub mod bounty;
