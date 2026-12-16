@@ -1677,7 +1677,7 @@ fn crossing_in_use(
                 return false;
             }
             coord_cell(head) == to
-                || super::track_host::track_handoff_coord(family, &track, head, head.z)
+                || super::track_process::track_handoff_coord(family, &track, head, head.z)
                     .is_some_and(|via| coord_cell(via) == to)
         })
     };

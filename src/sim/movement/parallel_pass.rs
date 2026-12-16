@@ -2498,7 +2498,7 @@ fn compute_track_fresh_accept(
     progress.select_fresh(turn_index);
     progress.accept_fresh();
     let handoff_coord =
-        super::track_host::track_handoff_coord(family, &progress, accepted_head, current.z);
+        super::track_process::track_handoff_coord(family, &progress, accepted_head, current.z);
     let handoff_plane = if let Some(handoff) = handoff_coord {
         if handoff.x < 0 || handoff.y < 0 {
             return MovePlan::Deferred;

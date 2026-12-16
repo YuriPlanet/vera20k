@@ -11,7 +11,7 @@
 //! Post-placement descriptor gates additionally reload the cursor between
 //! world effects: tools/spatial_oracle/locomotor_track_point_gates.{py,json,meta.json}.
 
-use super::drive_track::{self, TrackPoint, TurnTrack};
+use super::drive_track::{self, TurnTrack, raw_point};
 use crate::sim::components::DriveCoord;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53};
 
@@ -22,14 +22,31 @@ pub use vera20k_sim_world::sim::movement::track_state::{
 };
 
 fn family_turn(family: TrackFamily, index: i32) -> Option<&'static TurnTrack> {
-    let count = match family {
-        TrackFamily::Drive => 72,
-        TrackFamily::Ship => 64,
-    };
-    (0..count)
-        .contains(&index)
-        .then(|| drive_track::turn_track_at(index as usize))
-        .flatten()
+    let index = usize::try_from(index).ok()?;
+    if family == TrackFamily::Ship && index >= 64 {
+        return None;
+    }
+    drive_track::turn_track_at(index)
+}
+
+/// All occupation queries use the stored head, even when the effective
+/// destination has fallen back to the actor's current position.
+pub(super) fn track_handoff_coord(
+    family: TrackFamily,
+    state: &TrackProgress,
+    retained_head: DriveCoord,
+    current_z: i32,
+) -> Option<DriveCoord> {
+    if state.reversed() {
+        return None;
+    }
+    let turn = family_turn(family, state.turn_index())?;
+    let (x, y) = turn.handoff_offset(state.cursor())?;
+    Some(DriveCoord {
+        x: retained_head.x.wrapping_add(i32::from(x)),
+        y: retained_head.y.wrapping_add(i32::from(y)),
+        z: current_z,
+    })
 }
 
 /// Candidate selection is observable during the following owner callback.
@@ -39,30 +56,16 @@ pub(crate) fn accept_chain_progress(
     family: TrackFamily,
     turn_index: i32,
 ) -> bool {
-    let Some(turn) = family_turn(family, turn_index) else {
+    let Some(entry) = family_turn(family, turn_index).and_then(TurnTrack::chain_entry) else {
         return false;
     };
-    if turn.normal_track == 0 {
-        return false;
-    }
-    let Some(raw) = drive_track::raw_track_meta(turn.normal_track) else {
-        return false;
-    };
-    if raw.entry_index == 0 {
-        return false;
-    }
-    progress.install_chain_entry(turn_index, raw.entry_index);
+    progress.install_chain_entry(turn_index, entry);
     true
 }
 
 fn selected_raw(progress: &TrackProgress, family: TrackFamily) -> Option<(u8, &'static TurnTrack)> {
     let turn = family_turn(family, progress.turn_index())?;
-    let raw = if progress.reversed() {
-        turn.short_track
-    } else {
-        turn.normal_track
-    };
-    (raw != 0).then_some((raw, turn))
+    Some((turn.raw_index(progress.reversed())?, turn))
 }
 
 /// Compute the sub-step residual interpolation along the active track curve.
@@ -146,29 +149,6 @@ impl ResidualStep {
             self.current
         }
     }
-}
-
-/// Original arrays have a separately paid zero-XY terminator. The existing
-/// geometry catalog omits it; retain its actual facing too (raw15 ends at192,
-/// while the last real point faces188). All25 family/raw arrays are compared
-/// with original retail bytes by the accompanying corpus test.
-fn raw_point(raw: u8, cursor: i32) -> Option<TrackPoint> {
-    let points = drive_track::raw_track_points(raw);
-    let index = usize::try_from(cursor).ok()?;
-    if let Some(point) = points.get(index) {
-        return Some(*point);
-    }
-    const TERMINAL_FACING: [u8; 16] = [
-        0, 0, 32, 32, 64, 96, 64, 32, 64, 64, 96, 160, 160, 64, 32, 192,
-    ];
-    if points.is_empty() || index != points.len() {
-        return None;
-    }
-    Some(TrackPoint {
-        x: 0,
-        y: 0,
-        facing: *TERMINAL_FACING.get(usize::from(raw))?,
-    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,15 +237,7 @@ impl TrackProcess {
     /// Previous point comes from the same cached array as payment, but the
     /// transform reads the live selector/head (Drive4B164D..16BA).
     pub fn previous_sample(&self, cursor: i32) -> Option<PaidSample> {
-        let raw_index = self.selection?.raw_index;
-        let point = raw_point(raw_index, cursor.checked_sub(1)?)?;
-        Some(PaidSample {
-            raw_index,
-            cursor: cursor - 1,
-            xy: [i32::from(point.x), i32::from(point.y)],
-            facing: point.facing,
-            terminal: false,
-        })
+        self.live_facing_sample(cursor.checked_sub(1)?)
     }
 
     /// Facing reloads the live cursor in the cached raw BEFORE placement. The
@@ -369,22 +341,15 @@ impl TrackProcess {
         // Drive4B158F/1596 and Ship6A0C52/0C55 reload only the retained cursor
         // and the cached raw pointer. Callback selector/short writes do not
         // reselect this paid loop; the later residual branch does reselect.
-        let raw_index = self.selection?.raw_index;
-        let point = raw_point(raw_index, progress.cursor())?;
+        let mut sample = self.live_facing_sample(progress.cursor())?;
         self.budget = self.budget.wrapping_sub(POINT_COST);
-        let terminal = progress.cursor() != 0 && point.x == 0 && point.y == 0;
-        self.phase = if terminal {
+        sample.terminal = sample.cursor != 0 && sample.xy == [0, 0];
+        self.phase = if sample.terminal {
             ProcessPhase::TerminalCallbacks
         } else {
             ProcessPhase::PointCallbacks
         };
-        Some(TrackPayment::Sample(PaidSample {
-            raw_index,
-            cursor: progress.cursor(),
-            xy: [i32::from(point.x), i32::from(point.y)],
-            facing: point.facing,
-            terminal,
-        }))
+        Some(TrackPayment::Sample(sample))
     }
 
     /// Increment the REFETCHED retained cursor. A chain may have replaced it
