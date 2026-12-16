@@ -367,11 +367,13 @@ impl NetworkSetupProtocol {
         self.start_phase = phase;
     }
 
-    /// The host aborts its countdown: the start preparation ends and the
-    /// lobby's `start` is never sent.
+    /// The host aborts its countdown: any unpolled StartGame request is pruned,
+    /// start preparation ends, and the lobby's `start` is never sent.
     pub fn abort_start(&mut self) {
         self.start_held = false;
         self.set_start_phase(StartPhase::Idle);
+        self.requests
+            .retain(|request| !matches!(request, NetworkSetupRequest::StartGame { .. }));
         self.requests.push(NetworkSetupRequest::CancelStart);
     }
 
@@ -1882,6 +1884,50 @@ mod tests {
         assert_eq!(
             session.network_return_context(),
             Some(NetworkReturnContext::Wol)
+        );
+    }
+
+    #[test]
+    fn abort_start_prunes_queued_start_game_and_allows_subsequent_start() {
+        let dialog = SetupDialog {
+            flavor: SetupFlavor::Wol,
+            modern: true,
+            host: true,
+        };
+        let mut protocol = NetworkSetupProtocol::new(dialog, false);
+        protocol.set_auto_ready(false);
+        let _ = protocol.take_service_requests();
+
+        // Host clicks Start (submitting StartGame) and immediately cancels before
+        // poll drains requests.
+        protocol.hold_start(true);
+        assert!(protocol.submit_start(vec!["Host".into(), "Guest".into()]));
+        assert!(protocol.start_phase.in_progress());
+        protocol.abort_start();
+
+        assert_eq!(protocol.start_phase, StartPhase::Idle);
+        assert!(!protocol.start_held());
+        let drained = protocol.take_service_requests();
+        assert!(
+            !drained
+                .iter()
+                .any(|req| matches!(req, NetworkSetupRequest::StartGame { .. })),
+            "abort_start must prune queued StartGame before poll drains requests: {drained:?}"
+        );
+        assert_eq!(drained, vec![NetworkSetupRequest::CancelStart]);
+
+        // Even if StartGame had already published auto-ready on an earlier poll,
+        // resetting phase to Idle lets take_ready_reask re-publish auto_ready: false
+        // and lets a subsequent Start click succeed.
+        protocol.set_start_phase(StartPhase::Preparing);
+        protocol.start_sent_as_auto_ready();
+        assert!(!protocol.take_ready_reask());
+        protocol.hold_start(false);
+        protocol.set_start_phase(StartPhase::Idle);
+        assert!(protocol.take_ready_reask());
+        assert!(
+            protocol.submit_start(vec!["Host".into(), "Guest".into()]),
+            "subsequent Start must succeed after cancel returns phase to Idle"
         );
     }
 }

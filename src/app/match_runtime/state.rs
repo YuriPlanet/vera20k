@@ -929,6 +929,9 @@ impl MatchState {
         owner: &str,
         payload: crate::sim::command::Command,
     ) -> Option<u64> {
+        if self.is_watching() {
+            return None;
+        }
         crate::app::input::commands::try_schedule_command(
             &mut self.sim_runtime,
             &self.match_diagnostics,

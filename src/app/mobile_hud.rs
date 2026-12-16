@@ -9,8 +9,9 @@
 //! decides when the browser's plays; Android's plays each battle that begins
 //! with the Options page's Touch Controls box on (`[VERA] TouchControls=`).
 
-use serde::Deserialize;
 use serde_json::{Value, json};
+
+use crate::touch_hud::{Command, command_allowed_for_viewer};
 
 use crate::app::PlatformState;
 use crate::app::config::Config;
@@ -147,115 +148,6 @@ pub(crate) fn layout(
     Some(crate::ui::match_layout::MatchLayoutFile::from_ini(&ini))
 }
 
-/// One overlay button.
-#[derive(Debug, Deserialize)]
-#[serde(tag = "c", rename_all = "camelCase")]
-enum Command {
-    Tab {
-        tab: usize,
-    },
-    Cameo {
-        id: String,
-        #[serde(default)]
-        right: bool,
-        #[serde(default)]
-        batch: bool,
-        #[serde(default)]
-        endless: bool,
-    },
-    Super {
-        section: String,
-    },
-    Order {
-        order: String,
-        /// Attack move and force fire stay armed after each order until the
-        /// button is pressed again.
-        #[serde(default)]
-        lock: bool,
-    },
-    /// Place the aimed building, or fire the aimed superweapon.
-    Confirm,
-    /// Stop aiming a building or a superweapon.
-    CancelAim,
-    /// The category dock's window-fraction rect while it is shown.
-    Dock {
-        open: bool,
-        #[serde(default)]
-        x: f32,
-        #[serde(default)]
-        y: f32,
-        #[serde(default)]
-        w: f32,
-        #[serde(default)]
-        h: f32,
-    },
-    /// The safe area's window-fraction rect (cutout and rounded corners).
-    Safe {
-        #[serde(default)]
-        x: f32,
-        #[serde(default)]
-        y: f32,
-        #[serde(default)]
-        w: f32,
-        #[serde(default)]
-        h: f32,
-    },
-    /// The production drawer's window-fraction rect while it is open.
-    Drawer {
-        open: bool,
-        #[serde(default)]
-        x: f32,
-        #[serde(default)]
-        y: f32,
-        #[serde(default)]
-        w: f32,
-        #[serde(default)]
-        h: f32,
-    },
-    CloseInfo,
-    /// Every own unit of the info card's type, across the map.
-    SelectAllType {
-        id: String,
-    },
-    SelectObject {
-        id: u64,
-    },
-    /// The one selected own building: `repair`, `sell` or `primary`.
-    Building {
-        action: String,
-    },
-    /// Every combatant (the key's), or only its infantry, vehicles or
-    /// aircraft (`kind`: `infantry`, `vehicle`, `aircraft`).
-    Combat {
-        #[serde(default)]
-        kind: Option<String>,
-    },
-    Group {
-        n: usize,
-        #[serde(default)]
-        assign: bool,
-    },
-    SelectType {
-        id: String,
-    },
-    Deselect,
-    Base,
-    Event,
-    Menu,
-    /// Send `text` as a chat line, as the chat edit and Enter do.
-    Chat {
-        text: String,
-    },
-    Repair,
-    Sell,
-    /// Move the camera by (`dx`, `dy`) CSS pixels of the screen: the
-    /// overlay's stick, sent every frame it is held.
-    Pan {
-        dx: f32,
-        dy: f32,
-    },
-}
-
 /// When the overlay last heard, and whether a match was on then.
 #[derive(Default)]
 struct Published {
@@ -360,9 +252,7 @@ pub fn step_next_command(ctx: &mut MobileHudCtx<'_>) -> Option<HudStep> {
     }
     let in_game = *ctx.frontend.screen == GameScreen::InGame
         && ctx.match_state.sim_runtime.runtime().is_some();
-    #[cfg(target_os = "android")]
     let replay = ctx.match_state.match_diagnostics.is_replay_playback();
-    #[cfg(target_os = "android")]
     let watching = !replay && ctx.match_state.as_view().is_watching();
     while let Some(line) = crate::touch_hud::take_command() {
         if !in_game {
@@ -380,17 +270,7 @@ pub fn step_next_command(ctx: &mut MobileHudCtx<'_>) -> Option<HudStep> {
             }
             #[cfg(target_os = "android")]
             Ok(_) if !gestures(ctx.frontend.screen, ctx.match_state.flags.menu_open) => {}
-            #[cfg(target_os = "android")]
-            Ok(command)
-                if (replay || watching)
-                    && !matches!(
-                        &command,
-                        Command::Menu
-                            | Command::CloseInfo
-                            | Command::Pan { .. }
-                            | Command::Base
-                            | Command::Event
-                    ) => {}
+            Ok(command) if !command_allowed_for_viewer(&command, replay, watching) => {}
             Ok(command) => {
                 if let Some(step) = apply(ctx, command) {
                     return Some(step);
