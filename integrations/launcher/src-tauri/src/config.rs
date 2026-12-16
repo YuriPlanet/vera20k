@@ -318,6 +318,8 @@ pub struct LauncherConfig {
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
     #[serde(default)]
+    pub share_launcher_counts: bool,
+    #[serde(default)]
     pub skipped_engine_version: Option<String>,
     #[serde(default)]
     pub skipped_launcher_version: Option<String>,
@@ -420,6 +422,7 @@ impl Default for LauncherConfig {
             favorite_replays: Vec::new(),
             saved_map_seeds: Vec::new(),
             auto_check_updates: true,
+            share_launcher_counts: false,
             skipped_engine_version: None,
             skipped_launcher_version: None,
             discord_rpc_enabled: false,
@@ -1225,6 +1228,7 @@ mod tests {
         assert_eq!(normalize_ui_lang_opt("sv_SE").as_deref(), Some("sv"));
         assert!(cfg.saved_map_seeds.is_empty());
         assert!(cfg.auto_check_updates);
+        assert!(!cfg.share_launcher_counts);
         assert!(cfg.skipped_engine_version.is_none());
         assert!(cfg.skipped_launcher_version.is_none());
         assert!(!cfg.discord_rpc_enabled);

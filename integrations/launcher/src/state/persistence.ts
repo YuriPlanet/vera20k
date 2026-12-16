@@ -122,6 +122,7 @@ export function persistConfig(): Promise<void> {
     favoriteReplays: state.favoriteReplays,
     savedMapSeeds: state.savedMapSeeds,
     autoCheckUpdates: state.engine.autoCheckUpdates,
+    shareLauncherCounts: state.engine.shareLauncherCounts,
     skippedEngineVersion: state.engine.skippedEngineVersion,
     skippedLauncherVersion: state.engine.skippedLauncherVersion,
     discordRpcEnabled: state.engine.discordRpcEnabled,
