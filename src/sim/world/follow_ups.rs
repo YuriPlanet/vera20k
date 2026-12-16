@@ -242,7 +242,7 @@ impl Simulation {
 ///   write, head clear and second Walk stop, which also precede its
 ///   setter's null tail. Neither the deploy nor the self-destruct reads
 ///   them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CallFollowUp {
     /// `ReceiveDamage` of the owner's own Health with `C4Warhead=`, ignoring
     /// defenses ([`Simulation::receive_own_health_c4`]), then the stop's
@@ -945,6 +945,7 @@ pub(crate) enum CallFollowUp {
         shooter: u64,
         target: u64,
         weapon_index: i32,
+        custom_weapon: Option<String>,
     },
 }
 
@@ -2438,15 +2439,28 @@ impl Simulation {
                     shooter,
                     target,
                     weapon_index,
+                    custom_weapon,
                 } => {
-                    let _ = self.fire_weapon_now(
-                        shooter,
-                        crate::sim::combat::TargetKind::Entity(target),
-                        weapon_index,
-                        rules,
-                        Some(rules.overlay_registry()),
-                        frame_effects,
-                    );
+                    if let Some(weapon_name) = custom_weapon {
+                        let _ = self.fire_custom_weapon_now(
+                            shooter,
+                            crate::sim::combat::TargetKind::Entity(target),
+                            weapon_name.as_str(),
+                            0,
+                            rules,
+                            Some(rules.overlay_registry()),
+                            frame_effects,
+                        );
+                    } else {
+                        let _ = self.fire_weapon_now(
+                            shooter,
+                            crate::sim::combat::TargetKind::Entity(target),
+                            weapon_index,
+                            rules,
+                            Some(rules.overlay_registry()),
+                            frame_effects,
+                        );
+                    }
                 }
             }
             self.substrate

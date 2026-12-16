@@ -415,8 +415,8 @@ attach effects) and `DamageControl` (priority-ranked evasion add/mul and reduce/
 modifiers, prevent with regroup, per-frame counters and triggered attach effects) before
 armor/verses; `Revenge` (`DamageSelfPercent`, `DamageEnemyPercent`, `DamageSourcePercent`,
 `Realtime`/death end, `FromSource`/`ToSource`, `ActiveOnce`, chance/warhead filters,
-triggered AE on the revenge target, and `WeaponIndex` firing the revenger's own weapon
-slot at the revenge target through a follow-up at damage end) on real damage; `TurretSpin` (`Speed`/`SweepPeriod`
+triggered AE on the revenge target, and `WeaponIndex` / custom weapon list `Types`
+firing at the revenge target through a follow-up at damage end) on real damage; `TurretSpin` (`Speed`/`SweepPeriod`
 turret-heading sweep) and `Broadcast` (`Rate`-paced range scan attaching `Types`/`GetTypes`
 with filters, distance ordering and `MaxAttachTechno`); `Teleport` (`MoveTo`/`Offset`
 facing-relative FLH, `RangeMin`/`RangeMax`, `Distance`, `Delay`, `ClearTarget` and
@@ -456,9 +456,7 @@ filling both base and elite gift lists for `GiftBox`/`Host` (overriding `EliteTy
 `WeaponIndex`, `Reload`, `ToTarget`, elite `EliteTypes`/`EliteChances`/`EliteRealLaunch`,
 `Chances`, `RealLaunch`, `TriggeredTimes` and civilian gating; a
 non-`RealLaunch` charge is forced charged before the stock `Launch` consumes it),
-`AutoWeapon` (when `WeaponIndex` is set and the host has a current target satisfying
-`FireToTarget`, fires the primary/secondary weapon slot, with elite `EliteWeaponIndex`
-and `FireOnce` ending the effect after a shot), `Broadcast` (uses base/elite data by host
+`AutoWeapon` (when `WeaponIndex` is set uses the host's own weapon slot, otherwise selects from `Types` / elite `EliteTypes` with `RandomTypesNum`/`RandomWeights`, fires through `AttachFire::FireCustomWeapon` at the host's current target when `FireToTarget` is set, keeps a per-AE per-weapon-ID ROF timer and ends on `FireOnce` after launch), `Broadcast` (uses base/elite data by host
 veterancy with power-off/civilian gating), and `Deselect` (deselects the host and rejects
 selection admission while active), and `Paintball` (folds the active
 state's `Color`/`IsHouseColor`/`ChangeColor`/`ChangeBright`/`BrightMultiplier`
@@ -477,11 +475,12 @@ runtime consumers are not wired (`Animation` `TranslucentInCloak`/`Visibility`,
 `Stand`, `ECM`, `ExtraFire`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, the "same side as firer" immunity particles, bullet-target
 attachment and `EffectData` dynamic activation gates such as `AffectWho` and
-`Powered`/`DeactiveWhenCivilian` on modules still waiting to be wired); `AutoWeapon` custom `Types`/`EliteTypes`/`WeaponTypes`, per-weapon ROF,
-fake-target and `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet` branches; `GiftBox`
+`Powered`/`DeactiveWhenCivilian` on modules still waiting to be wired); `AutoWeapon`
+fake-target (`FireToTarget=no`) and `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet`
+branches; `GiftBox`
 `InheritPassenger`, `RealCoords`, and exact `EmptyCell` placement remain
 to be wired; `AttackBeacon` AE-removal details after `TriggeredTimes` is exhausted; `DamageReaction`/`DamageControl` response
-animations/DamageText UI are not wired. `Revenge` custom weapon `Types` are parsed but not fired; reflected damage uses the
+animations/DamageText UI are not wired. Reflected damage uses the
 direct-damage follow-up path with the C4 warhead and `ignore_defenses` rather than gamemd's
 no-warhead `TakeDamage(amount, crewed)` call. Most of their keys are already parsed into the
 data model but not consumed yet.

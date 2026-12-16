@@ -1878,4 +1878,76 @@ impl Simulation {
         }
         true
     }
+
+    /// Kratos `AttachFire::FireCustomWeapon(weaponId)` (`AttachFire.cpp:122`):
+    /// fire an arbitrary weapon section without FireError/ROF/ammo changes.
+    /// Range and target validity fail this call rather than consuming the
+    /// caller's one-shot trigger.
+    pub fn fire_custom_weapon_now(
+        &mut self,
+        id: u64,
+        target: TargetKind,
+        weapon_name: &str,
+        weapon_index: i32,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let ready = self
+            .substrate
+            .entities
+            .get_with_status(id)
+            .is_some_and(|(_, status)| status.is_object_alive() && !status.in_limbo());
+        let target_present = match target {
+            TargetKind::Entity(target_id) => {
+                self.substrate.entities.get(target_id).is_some()
+                    || self
+                        .terrain_objects
+                        .objects()
+                        .contains_key(&target_id)
+            }
+            TargetKind::Cell(..) => true,
+        };
+        let Some(weapon) = rules.weapon(weapon_name) else {
+            return false;
+        };
+        if !ready || !target_present || rules.weapon_warhead(weapon).is_none() {
+            return false;
+        }
+        let in_range = crate::sim::combat::object_distance_to(
+            id,
+            &target,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            &self.projectiles,
+            self.map.resolved_terrain.as_ref(),
+        )
+        .is_some_and(|distance| {
+            distance <= weapon.range_leptons && distance >= weapon.minimum_range_leptons
+        });
+        if !in_range {
+            return false;
+        }
+        let weapon_id = self
+            .interner
+            .get(weapon_name)
+            .unwrap_or_else(|| self.intern(weapon_name));
+        let receipt = self.commit_fire_visit(
+            crate::sim::combat::world_fire::FireVisit::CustomWeapon {
+                id,
+                target,
+                weapon: weapon_id,
+                weapon_index,
+            },
+            rules,
+            overlay_registry,
+            frame_effects,
+        );
+        if receipt.bridge_state_changed() {
+            self.publish_trigger_effects([
+                crate::sim::trigger_runtime::TriggerEffect::BridgeStateChanged,
+            ]);
+        }
+        true
+    }
 }

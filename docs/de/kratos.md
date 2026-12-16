@@ -264,9 +264,9 @@ Chance/Filter/`TriggeredTimes`), `BodySpin` (`Speed`, `SweepPeriod` Rumpf-Drehun
 Add/Mul-Ausweichen- und Reduce/Fortitude-Segmente, Prevent mit Regroup, Frame-Zähler und
 ausgelöste AE-Anhänge) vor Rüstung/Verses; `Revenge` (`DamageSelfPercent`,
 `DamageEnemyPercent`, `DamageSourcePercent`, `Realtime`/Todesende, `FromSource`/`ToSource`,
-`ActiveOnce`, Chance-/Warhead-Filter, ausgelöste AE am Racheziel und `WeaponIndex`, der
-am Schadensende über einen Follow-up den eigenen Waffenslot des Rächers auf das
-Racheziel feuern lässt) bei echtem Schaden;
+`ActiveOnce`, Chance-/Warhead-Filter, ausgelöste AE am Racheziel und `WeaponIndex` bzw.
+benutzerdefinierte Waffenliste `Types`, die am Schadensende über einen Follow-up auf das
+Racheziel feuern) bei echtem Schaden;
 `TurretSpin` (`Speed`/`SweepPeriod` Turm-Drehung) und `Broadcast` (`Rate`-getakteter
 Bereichsscan mit `Types`/`GetTypes`, Filtern, Entfernungssortierung und `MaxAttachTechno`);
 `Teleport` (`MoveTo`/`Offset` als ausrichtungsrelative FLH, `RangeMin`/`RangeMax`,
@@ -301,9 +301,7 @@ das für `GiftBox`/`Host` sowohl die Basis- als auch die Eliteliste füllt (`Eli
 überschrieben), `Feedback`-`DeactiveWhenCivilian`-Filter für Schützen der Zivilistenseite, und `FireSuper` (löst nach einem erfolgreichen Schuss konfigurierte Superwaffen
 über Basis- oder Elite-`WeaponIndex`, `Reload`, `ToTarget`, Elite-`EliteTypes`/`EliteChances`/`EliteRealLaunch`,
 `Chances`, `RealLaunch`, `TriggeredTimes` und Zivilisten-Gate aus; bei nicht-`RealLaunch`
-wird vor dem Stock-`Launch` zwangsweise aufgeladen), `AutoWeapon` (bei gesetztem `WeaponIndex`
-und aktuellem Hostziel mit `FireToTarget` feuert die Primär-/Sekundärwaffenslot, mit Elite-`EliteWeaponIndex`
-und `FireOnce`, das den Effekt nach einem Schuss beendet), `Broadcast` (wählt Basis-/Elite-Daten nach
+wird vor dem Stock-`Launch` zwangsweise aufgeladen), `AutoWeapon` (bei gesetztem `WeaponIndex` den eigenen Waffenslot des Hosts, sonst Auswahl aus `Types`/Elite-`EliteTypes` mit `RandomTypesNum`/`RandomWeights`, feuert über `AttachFire::FireCustomWeapon` auf das aktuelle Hostziel bei `FireToTarget`, hält einen ROF-Timer pro AE und Waffen-ID und beendet nach einem Schuss bei `FireOnce`), `Broadcast` (wählt Basis-/Elite-Daten nach
 Veteranenstufe des Hosts mit Strom-Aus-/Zivilisten-Gate) und `Deselect` (hebt die Host-Auswahl auf und
 verweigert Auswahlzulassung, solange aktiv) und `Paintball` (faltet den aktiven
 Zustand mit `Color`/`IsHouseColor`/`ChangeColor`/`ChangeBright`/`BrightMultiplier`
@@ -322,11 +320,10 @@ Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Animation`-`Translucent
 `Stand`, `ECM`, `ExtraFire`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, die Immunitätspartikel für „gleiche Seite wie Schütze",
 Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates wie `AffectWho` sowie
-`Powered`/`DeactiveWhenCivilian` auf noch nicht angeschlossenen Modulen); `AutoWeapon`-benutzerdefinierte `Types`/`EliteTypes`/`WeaponTypes`, ROF pro Waffe,
-Scheinziel- und `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet`-Zweige; `GiftBox`
+`Powered`/`DeactiveWhenCivilian` auf noch nicht angeschlossenen Modulen); `AutoWeapon`-Scheinziel (`FireToTarget=no`) und `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet`-Zweige; `GiftBox`
 `InheritPassenger`, `RealCoords` und exakte `EmptyCell`-Platzierung folgen noch;
 `AttackBeacon`-AE-Entfernungsdetails nach erschöpftem `TriggeredTimes`; `DamageReaction`/`DamageControl`-Reaktionsanimationen
-und DamageText-UI sind nicht angeschlossen; `Revenge`-Benutzerwaffen `Types` werden gelesen, aber nicht abgefeuert; reflektierter Schaden nutzt den direkten Schadens-Follow-up mit C4-Warhead und
+und DamageText-UI sind nicht angeschlossen; reflektierter Schaden nutzt den direkten Schadens-Follow-up mit C4-Warhead und
 `ignore_defenses` statt gamemds warheadlosem `TakeDamage(amount, crewed)`. Die meisten
 Schlüssel werden bereits gelesen, aber noch nicht verwendet.
 

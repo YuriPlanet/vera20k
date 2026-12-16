@@ -1050,8 +1050,10 @@ pub(crate) struct KratosAeAutoWeaponAction {
     host: u64,
     instance: usize,
     weapon_index: i32,
+    weapon_name: String,
     target: crate::sim::combat::TargetKind,
     fire_once: bool,
+    rof_ticks: i32,
 }
 
 #[derive(Default)]
@@ -2049,7 +2051,8 @@ pub(crate) fn update_entity(
             let host_elite = entities
                 .get(id)
                 .is_some_and(crate::sim::combat::gattling::is_elite);
-            let weapon_index = if host_elite && data.elite_enabled {
+            let use_elite = host_elite && data.elite_enabled;
+            let weapon_index = if use_elite {
                 data.elite_weapon_index
             } else {
                 data.weapon_index
@@ -2057,15 +2060,7 @@ pub(crate) fn update_entity(
             let civilian = entities.get(id).is_some_and(|entity| {
                 crate::sim::world::house_type_is_civilian(interner, houses, entity.owner(), rules)
             });
-            let already_fired = state.instances[idx]
-                .counters
-                .get("auto_weapon:used")
-                .copied()
-                .unwrap_or(0)
-                > 0;
-            if weapon_index >= 0
-                && !already_fired
-                && !(data.activation.deactive_when_civilian && civilian)
+            if !(data.activation.deactive_when_civilian && civilian)
                 && !(data.activation.powered && host_power_off)
                 && data.fire_to_target
             {
@@ -2073,13 +2068,136 @@ pub(crate) fn update_entity(
                     .get_mut_with_attack_target(id)
                     .and_then(|(_, attack_target)| attack_target.target());
                 if let Some(target) = target {
-                    actions.auto_weapon.push(KratosAeAutoWeaponAction {
-                        host: id,
-                        instance: idx,
-                        weapon_index,
-                        target,
-                        fire_once: data.fire_once,
-                    });
+                    let frame_i32 = frame.min(i32::MAX as u32) as i32;
+                    let rof_multiplier = state.stats.rof.max(0.0)
+                        * entities
+                            .get(id)
+                            .map(|entity| {
+                                let mut mult = entity.effect_rof_multiplier().max(0.0);
+                                if let Some(obj) = interner.object_type(entity.type_ref(), rules) {
+                                    let rank = crate::sim::combat::veterancy::rank_from_u16(
+                                        entity.veterancy.rank(),
+                                    );
+                                    if crate::sim::combat::veterancy::has_weapon_ability(
+                                        rank,
+                                        obj,
+                                        crate::rules::object_type::Ability::Rof,
+                                    ) {
+                                        mult *= rules.general.veteran_rof;
+                                    }
+                                }
+                                if let Some(house) = houses.get(&entity.owner()) {
+                                    mult *= f64::from_bits(house.rof_bias().bits());
+                                }
+                                mult
+                            })
+                            .unwrap_or(1.0);
+                    let mut queue_fire = |weapon_name: &str, weapon_slot: i32| {
+                        let Some(weapon) = rules.weapon(weapon_name) else {
+                            return;
+                        };
+                        let rof_key =
+                            format!("auto_weapon:rof:{}", weapon_name.to_ascii_lowercase());
+                        let ready = state.instances[idx]
+                            .counters
+                            .get(&rof_key)
+                            .copied()
+                            .unwrap_or(i32::MIN);
+                        if frame_i32 < ready {
+                            return;
+                        }
+                        let rof_ticks =
+                            ((weapon.rof as f64) * rof_multiplier).max(0.0) as i32;
+                        actions.auto_weapon.push(KratosAeAutoWeaponAction {
+                            host: id,
+                            instance: idx,
+                            weapon_index: weapon_slot,
+                            weapon_name: weapon_name.to_owned(),
+                            target,
+                            fire_once: data.fire_once,
+                            rof_ticks,
+                        });
+                    };
+                    if weapon_index >= 0 {
+                        // `GetWeapon(WeaponIndex)` returns the shooter's own
+                        // weapon slot; AutoWeapon still fires it through
+                        // `AttachFire::FireCustomWeapon` (own ROF timer, no
+                        // host ammo/ROF bookkeeping).
+                        let own_name = entities.get(id).and_then(|entity| {
+                            let obj = interner.object_type(entity.type_ref(), rules)?;
+                            crate::sim::combat::combat_weapon::get_weapon(
+                                entity,
+                                obj,
+                                weapon_index,
+                                entities,
+                                rules,
+                                interner,
+                            )
+                            .map(|weapon| weapon.id.clone())
+                        });
+                        if let Some(name) = own_name {
+                            queue_fire(&name, weapon_index);
+                        }
+                    } else {
+                        let (list, random_num, weights) = if use_elite {
+                            (
+                                &data.elite_weapon_types,
+                                data.elite_random_types_num,
+                                &data.elite_random_weights,
+                            )
+                        } else {
+                            (
+                                &data.weapon_types,
+                                data.random_types_num,
+                                &data.random_weights,
+                            )
+                        };
+                        if !list.is_empty() {
+                            let selected: Vec<&str> = if random_num > 0 {
+                                let weights: Vec<i64> = (0..list.len())
+                                    .map(|index| {
+                                        weights
+                                            .get(index)
+                                            .copied()
+                                            .filter(|weight| *weight > 0)
+                                            .map(i64::from)
+                                            .unwrap_or(1)
+                                    })
+                                    .collect();
+                                let max_value =
+                                    weights.iter().sum::<i64>().max(1);
+                                let mut selected = Vec::new();
+                                for _ in 0..random_num.min(256) {
+                                    let roll = i64::from(rng.next_range_i32_inclusive(
+                                        0,
+                                        max_value.min(i64::from(i32::MAX)) as i32,
+                                    ));
+                                    let mut cursor = 0i64;
+                                    let mut index = 0usize;
+                                    for (candidate, weight) in weights.iter().enumerate() {
+                                        let next = cursor + *weight;
+                                        if roll >= cursor && roll < next {
+                                            index = candidate;
+                                            break;
+                                        }
+                                        cursor = next;
+                                    }
+                                    selected.push(list[index].as_str());
+                                }
+                                selected
+                            } else {
+                                list.iter().map(String::as_str).collect()
+                            };
+                            for weapon_name in selected {
+                                if weapon_name.is_empty()
+                                    || weapon_name.eq_ignore_ascii_case("none")
+                                {
+                                    continue;
+                                }
+                                queue_fire(weapon_name, -1);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -4140,13 +4258,14 @@ pub(crate) struct RevengeReflection {
 }
 
 /// `RevengeEffect::OnReceiveDamageEnd` (`RevengeEffect.cpp:162..172`) fires
-/// the revenger's own weapon slot at the revenge target through
-/// `AttachFire::FireCustomWeapon`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// the revenger's own weapon slot or its custom `Types` list at the revenge
+/// target through `AttachFire::FireCustomWeapon`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RevengeShot {
     pub shooter_id: u64,
     pub target_id: u64,
     pub weapon_index: i32,
+    pub custom_weapon: Option<String>,
 }
 
 fn marks_of_entity(entities: &mut EntityStore, id: u64, types: &[KratosAeType]) -> Vec<String> {
@@ -4309,6 +4428,7 @@ pub(crate) fn apply_revenge_on_damage(
             }
             if let Some(revenge_target_id) = revenge_target
                 && (!effect.attach_effects.is_empty()
+                    || !effect.types.is_empty()
                     || (effect.weapon_index >= 0 && revenger_id.is_some()))
             {
                 let revenger_house = revenger_house.unwrap_or(target_house);
@@ -4383,14 +4503,26 @@ pub(crate) fn apply_revenge_on_damage(
                 {
                     continue;
                 }
-                if effect.weapon_index >= 0
-                    && let Some(shooter_id) = revenger_id
-                {
-                    shots.push(RevengeShot {
-                        shooter_id,
-                        target_id: revenge_target_id,
-                        weapon_index: effect.weapon_index,
-                    });
+                if let Some(shooter_id) = revenger_id {
+                    for weapon_name in &effect.types {
+                        if weapon_name.is_empty() || weapon_name.eq_ignore_ascii_case("none") {
+                            continue;
+                        }
+                        shots.push(RevengeShot {
+                            shooter_id,
+                            target_id: revenge_target_id,
+                            weapon_index: -1,
+                            custom_weapon: Some(weapon_name.clone()),
+                        });
+                    }
+                    if effect.weapon_index >= 0 {
+                        shots.push(RevengeShot {
+                            shooter_id,
+                            target_id: revenge_target_id,
+                            weapon_index: effect.weapon_index,
+                            custom_weapon: None,
+                        });
+                    }
                 }
                 if !effect.attach_effects.is_empty() {
                     attachments.push((
@@ -6243,26 +6375,40 @@ impl Simulation {
             self.apply_kratos_attack_beacon_action(action, rules);
         }
         for action in actions.auto_weapon {
-            let fired = self.fire_weapon_now(
+            let fired = self.fire_custom_weapon_now(
                 action.host,
                 action.target,
+                action.weapon_name.as_str(),
                 action.weapon_index,
                 rules,
-                None,
+                Some(rules.overlay_registry()),
                 _effects,
             );
-            if fired && action.fire_once {
+            if fired {
+                let rof_key =
+                    format!("auto_weapon:rof:{}", action.weapon_name.to_ascii_lowercase());
+                let ready = self
+                    .session
+                    .binary_frame()
+                    .min(i32::MAX as u32)
+                    .saturating_add(action.rof_ticks.max(0) as u32);
+                let host = action.host;
+                let instance = action.instance;
+                let fire_once = action.fire_once;
                 if let Some(mut state) = self
                     .substrate
                     .entities
-                    .get_mut(action.host)
+                    .get_mut(host)
                     .map(|entity| entity.take_kratos_attach_effects())
                 {
-                    if let Some(instance) = state.instances.get_mut(action.instance) {
-                        instance.ended = true;
-                        instance.counters.insert("auto_weapon:used".to_owned(), 1);
+                    if let Some(entry) = state.instances.get_mut(instance) {
+                        entry.counters.insert(rof_key, ready as i32);
+                        if fire_once {
+                            entry.ended = true;
+                            entry.counters.insert("auto_weapon:used".to_owned(), 1);
+                        }
                     }
-                    put_state(&mut self.substrate.entities, action.host, state);
+                    put_state(&mut self.substrate.entities, host, state);
                 }
             }
         }

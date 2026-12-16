@@ -3992,6 +3992,7 @@ pub struct KratosAeAutoWeapon {
     pub weapon_index: i32,
     pub weapon_types: Vec<String>,
     pub random_types_num: i32,
+    pub random_weights: Vec<i32>,
     pub fire_once: bool,
     pub fire_to_target: bool,
     pub is_on_target: bool,
@@ -4005,6 +4006,7 @@ pub struct KratosAeAutoWeapon {
     pub elite_weapon_index: i32,
     pub elite_weapon_types: Vec<String>,
     pub elite_random_types_num: i32,
+    pub elite_random_weights: Vec<i32>,
 }
 
 impl Default for KratosAeAutoWeapon {
@@ -4015,6 +4017,7 @@ impl Default for KratosAeAutoWeapon {
             weapon_index: -1,
             weapon_types: Vec::new(),
             random_types_num: 0,
+            random_weights: Vec::new(),
             fire_once: false,
             fire_to_target: false,
             is_on_target: false,
@@ -4028,6 +4031,7 @@ impl Default for KratosAeAutoWeapon {
             elite_weapon_index: -1,
             elite_weapon_types: Vec::new(),
             elite_random_types_num: 0,
+            elite_random_weights: Vec::new(),
         }
     }
 }
@@ -4037,15 +4041,21 @@ impl KratosAeAutoWeapon {
         let title = "AutoWeapon.";
         let mut activation = KratosAeActivation::read(section, title, &self.activation);
         let weapon_index = section.read_int(&format!("{title}WeaponIndex"), self.weapon_index);
-        let weapon_types = section
+        let mut weapon_types: Vec<String> = section
             .read_list(&format!("{title}Types"), LIST_CAP)
             .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
             .unwrap_or_else(|| self.weapon_types.clone());
+        if weapon_types.len() == 1 && weapon_types[0].eq_ignore_ascii_case("none") {
+            weapon_types.clear();
+        }
         let elite_title = format!("{title}Elite");
-        let elite_types: Vec<String> = section
+        let mut elite_types: Vec<String> = section
             .read_list(&format!("{elite_title}Types"), LIST_CAP)
             .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
             .unwrap_or_default();
+        if elite_types.len() == 1 && elite_types[0].eq_ignore_ascii_case("none") {
+            elite_types.clear();
+        }
         let elite_weapon_index = section.read_int(
             &format!("{elite_title}WeaponIndex"),
             self.elite_weapon_index,
@@ -4055,6 +4065,9 @@ impl KratosAeAutoWeapon {
         activation.enabled = enabled;
         let random_types_num =
             section.read_int(&format!("{title}RandomTypesNum"), self.random_types_num);
+        let random_weights = section
+            .read_int_list(&format!("{title}RandomWeights"))
+            .unwrap_or_else(|| self.random_weights.clone());
         let receiver_attack =
             section.read_bool(&format!("{title}ReceiverAttack"), self.receiver_attack);
         let receiver_own_bullet_default = self.receiver_own_bullet && receiver_attack;
@@ -4064,6 +4077,7 @@ impl KratosAeAutoWeapon {
             weapon_index,
             weapon_types,
             random_types_num,
+            random_weights,
             fire_once: section.read_bool(&format!("{title}FireOnce"), self.fire_once),
             fire_to_target: section.read_bool(&format!("{title}FireToTarget"), self.fire_to_target),
             is_on_target: section.read_bool(&format!("{title}IsOnTarget"), self.is_on_target),
@@ -4084,7 +4098,10 @@ impl KratosAeAutoWeapon {
             elite_weapon_index,
             elite_weapon_types: elite_types,
             elite_random_types_num: section
-                .read_int(&format!("{elite_title}RandomTypesNum"), random_types_num),
+                .read_int(&format!("{elite_title}RandomTypesNum"), self.elite_random_types_num),
+            elite_random_weights: section
+                .read_int_list(&format!("{elite_title}RandomWeights"))
+                .unwrap_or_else(|| self.elite_random_weights.clone()),
         }
     }
 }

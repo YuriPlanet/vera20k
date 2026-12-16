@@ -2073,6 +2073,7 @@ fn commit_entity(
                     shooter: shot.shooter_id,
                     target: shot.target_id,
                     weapon_index: shot.weapon_index,
+                    custom_weapon: shot.custom_weapon.clone(),
                 });
         }
         // Kratos `Vampire` (`OnReceiveDamageEnd`): heals the attacker from the

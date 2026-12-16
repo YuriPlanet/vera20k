@@ -1405,9 +1405,10 @@ pub(crate) fn visit_without_target(
             infantry_fire_without_target(&mut *entity_store, id);
             true
         }
-        FireVisit::Building { .. } | FireVisit::Direct { .. } | FireVisit::AircraftStrike(_) => {
-            false
-        }
+        FireVisit::Building { .. }
+        | FireVisit::Direct { .. }
+        | FireVisit::CustomWeapon { .. }
+        | FireVisit::AircraftStrike(_) => false,
     }
 }
 
@@ -4967,6 +4968,15 @@ pub enum FireVisit {
         target: TargetKind,
         weapon_index: i32,
     },
+    /// Kratos `AttachFire::FireCustomWeapon` (`AttachFire.cpp:15`): fire an
+    /// arbitrary weapon section without FireError/ROF/ammo bookkeeping, still
+    /// through the normal admitted-fire/projectile path with range limits.
+    CustomWeapon {
+        id: u64,
+        target: TargetKind,
+        weapon: crate::sim::intern::InternedId,
+        weapon_index: i32,
+    },
     /// Aircraft Mission_Attack's strike states 4..9 (`0x00417FE0`), whose
     /// shots each commit their own receiver transaction.
     AircraftStrike(u64),
@@ -5162,6 +5172,84 @@ pub(crate) fn visit_fire(
                         &world.substrate.entities,
                         &world.interner,
                     )?;
+                    let coords = resolve_target_coords(
+                        &target,
+                        &world.substrate.entities,
+                        &world.terrain_objects,
+                        world.map.resolved_terrain.as_ref(),
+                    )?;
+                    let type_ref = match target {
+                        TargetKind::Entity(target) => world
+                            .substrate
+                            .entities
+                            .get(target)
+                            .map(|target| target.type_ref())
+                            .or_else(|| {
+                                world
+                                    .terrain_objects
+                                    .objects()
+                                    .get(&target)
+                                    .map(|target| target.type_ref())
+                            })?,
+                        TargetKind::Cell(..) => actor.type_ref(),
+                    };
+                    Some(AdmittedFire {
+                        snap: build_attacker_snapshot(
+                            actor,
+                            world.substrate.entities.body_facing_at(slot),
+                            world.substrate.entities.mission_at(slot),
+                            target,
+                            None,
+                        ),
+                        obj,
+                        selected,
+                        target_coords: coords,
+                        target_type_ref: type_ref,
+                        is_garrison: false,
+                    })
+                });
+            if let Some(shot) = shot {
+                emit_admitted_fire(
+                    world,
+                    rules,
+                    shot,
+                    world.session.binary_frame(),
+                    emit,
+                    overlay_registry,
+                    run.effects(),
+                );
+            }
+        }
+        FireVisit::CustomWeapon {
+            id,
+            target,
+            weapon: weapon_id,
+            weapon_index,
+        } => {
+            let shot = world
+                .substrate
+                .entities
+                .get_in_hot_slot(id)
+                .and_then(|(slot, actor)| {
+                    let obj = world.interner.object_type(actor.type_ref(), rules)?;
+                    let weapon_name = world.interner.resolve(weapon_id);
+                    let weapon = rules.weapon(weapon_name)?;
+                    let selected =
+                        combat_weapon::selected_weapon_from_type(rules, weapon_index, weapon)?;
+                    let distance =
+                        crate::sim::combat::attack_target::object_distance_to(
+                            id,
+                            &target,
+                            &world.substrate.entities,
+                            &world.terrain_objects,
+                            &world.projectiles,
+                            world.map.resolved_terrain.as_ref(),
+                        )?;
+                    if distance > weapon.range_leptons
+                        || distance < weapon.minimum_range_leptons
+                    {
+                        return None;
+                    }
                     let coords = resolve_target_coords(
                         &target,
                         &world.substrate.entities,

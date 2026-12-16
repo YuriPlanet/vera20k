@@ -1044,6 +1044,20 @@ fn revenge_weapon_index_fires_the_revengers_own_slot_at_the_attacker() {
 }
 
 #[test]
+fn revenge_custom_types_fire_without_a_host_weapon_slot() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AttachEffectTypes=Thorns\n[Thorns]\nDuration=-1\nRevenge.Chance=1\nRevenge.Realtime=yes\nRevenge.Types=GUN\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert!(
+        sim.entities().health(firer).unwrap().current() < 500 || !sim.projectiles.is_empty(),
+        "revenge custom Types fired GUN at the attacker without needing Primary/Secondary"
+    );
+}
+
+#[test]
 fn turret_spin_turns_the_barrel_heading_each_frame() {
     let rules = rules_with("", "[Spinner]\nDuration=-1\nTurretSpin.Speed=512\n");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_35);
@@ -2089,6 +2103,75 @@ fn auto_weapon_fires_once_at_host_target() {
     assert!(
         sim.entities().health(target).unwrap().current() < 500 || !sim.projectiles.is_empty(),
         "AutoWeapon fired the host weapon at its target"
+    );
+}
+
+#[test]
+fn auto_weapon_custom_types_fire_and_respect_per_weapon_rof() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FIRER\n1=TARGET\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
+         [Warheads]\n0=WH\n\
+         [WH]\nCellSpread=0\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nAttachEffectTypes=Auto\n\
+         [TARGET]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n\
+         [Auto]\nDuration=-1\nAutoWeapon.Types=GUN\nAutoWeapon.FireToTarget=yes\n",
+    ))
+    .expect("rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_28);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let firer = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("firer");
+    let target = sim
+        .spawn_object("TARGET", "Russians", 21, 20, 0, &rules)
+        .expect("target");
+    let (entity, attack_target) = sim
+        .substrate
+        .entities
+        .get_mut_with_attack_target(firer)
+        .expect("firer attack target");
+    let note = entity.note_names();
+    attack_target.set(Some(crate::sim::combat::TargetKind::Entity(target)), note);
+    let target_kind = crate::sim::combat::TargetKind::Entity(target);
+    let desired = crate::sim::movement::turret::facing_toward_target(
+        sim.entities().get(firer).unwrap(),
+        &target_kind,
+        sim.entities(),
+        &sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+    )
+    .expect("aim direction");
+    let frame = sim.session.binary_frame();
+    if let Some((entity, body_facing)) = sim.substrate.entities.get_mut_with_body_facing(firer) {
+        body_facing.set(desired, frame);
+        if let Some(barrel) = entity.barrel_facing.as_mut() {
+            barrel.set(desired, frame);
+        }
+    }
+    sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    let after_first = sim.projectiles.len()
+        + sim.entities()
+            .health(target)
+            .map(|health| 500 - health.current())
+            .unwrap_or(0) as usize;
+    assert!(
+        after_first > 0,
+        "AutoWeapon custom Types fired without a host Primary weapon"
+    );
+    sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    let after_second = sim.projectiles.len()
+        + sim.entities()
+            .health(target)
+            .map(|health| 500 - health.current())
+            .unwrap_or(0) as usize;
+    assert_eq!(
+        after_second, after_first,
+        "the per-AE AutoWeapon ROF timer suppresses a same-frame refire"
     );
 }
 
