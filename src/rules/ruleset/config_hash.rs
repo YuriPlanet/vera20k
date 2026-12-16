@@ -33,25 +33,36 @@ impl RuleSet {
             .section_or_empty("General")
             .read_bool("AStarCorridor", false);
         self.general.astar_corridor
-            && (self.config_hash_for_save(Some(b"astar-corridor-v19"), false) == saved
-                || self.config_hash_for_save(enabled.then_some(b"astar-corridor-v18"), false)
-                    == saved)
+            && (self.config_hash_for_save(Some(b"astar-corridor-v19"), false, false) == saved
+                || self.config_hash_for_save(
+                    enabled.then_some(b"astar-corridor-v18"),
+                    false,
+                    false,
+                ) == saved)
     }
 
-    /// Only player saves may use the digest from before the Phobos debris
-    /// settings were included. All other rules and bound assets must match.
+    /// Only player saves may use the digests from before the Phobos debris
+    /// settings or the Phobos Inviso flak-scatter fix were included. All other
+    /// rules and bound assets must match.
     pub fn matches_previous_simulation_save(&self, ini: &super::IniFile, saved: u64) -> bool {
         let pathfinder: Option<&[u8]> =
             self.general.astar_corridor.then_some(b"astar-corridor-v20");
-        (self.phobos() && self.config_hash_for_save(pathfinder, false) == saved)
+        (self.phobos()
+            && (self.config_hash_for_save(pathfinder, false, false) == saved
+                || self.config_hash_for_save(pathfinder, true, false) == saved))
             || self.matches_previous_pathfinder_save(ini, saved)
     }
 
     fn config_hash_with_pathfinder(&self, pathfinder: Option<&[u8]>) -> u64 {
-        self.config_hash_for_save(pathfinder, true)
+        self.config_hash_for_save(pathfinder, true, true)
     }
 
-    fn config_hash_for_save(&self, pathfinder: Option<&[u8]>, include_voxel_debris: bool) -> u64 {
+    fn config_hash_for_save(
+        &self,
+        pathfinder: Option<&[u8]>,
+        include_voxel_debris: bool,
+        include_phobos_flak_scatter: bool,
+    ) -> u64 {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
         // v34: Country starting-veterancy; optional extensions add domains below.
         b"rules-simulation-config-v34".hash(&mut hasher);
@@ -2286,6 +2297,12 @@ impl RuleSet {
         // Phobos airburst/splits inputs. Defaults leave the stock hash
         // unchanged; any authored value must invalidate a save.
         {
+            if include_phobos_flak_scatter && self.phobos() {
+                // The 0x4687F8 hook changes the Inviso flak placement's draws
+                // even with default scatter bounds, so every Phobos game
+                // needs a distinct digest from builds before this fix.
+                b"phobos-inviso-flak-scatter-v1".hash(&mut hasher);
+            }
             let phobos_projectiles =
                 Self::by_upper_id(self.projectile_entries().filter_map(|(id, projectile)| {
                     let value = &projectile.phobos_airburst;
@@ -3964,11 +3981,14 @@ mod tests {
             assert!(rules.phobos());
             assert_eq!(rules.general.astar_corridor, corridor);
             let path: Option<&[u8]> = corridor.then_some(b"astar-corridor-v20");
-            let old = rules.config_hash_for_save(path, false);
+            let old = rules.config_hash_for_save(path, false, false);
             assert_ne!(old, rules.simulation_config_hash());
             assert!(rules.matches_previous_simulation_save(&ini, old));
             assert!(!rules.matches_previous_simulation_save(&ini, old ^ 1));
-            let previous = rules.config_hash_for_save(Some(b"astar-corridor-v19"), false);
+            let before_flak = rules.config_hash_for_save(path, true, false);
+            assert_ne!(before_flak, rules.simulation_config_hash());
+            assert!(rules.matches_previous_simulation_save(&ini, before_flak));
+            let previous = rules.config_hash_for_save(Some(b"astar-corridor-v19"), false, false);
             assert_eq!(
                 rules.matches_previous_simulation_save(&ini, previous),
                 corridor
