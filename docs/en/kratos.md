@@ -446,8 +446,11 @@ facing, `IsOnWorld` fixes it to the world axes, and `IsOnTurret` adds the art
 `TurretOffset` and rotates with the turret facing),
 `DamageSelf.WarheadAnim` (plays the warhead's impact animation on each trigger) and
 `DamageSelf.Decloak` (without it a cloaked host takes direct health loss instead of
-`ReceiveDamage` unless the hit is lethal; with it damage uses the normal receiver), and
-`FireSuper` (after a successful shot triggers configured SuperWeapons with base or elite
+`ReceiveDamage` unless the hit is lethal; with it damage uses the normal receiver),
+`DamageSelf`/`BlackHole` `Powered`/`DeactiveWhenCivilian` gates (`BlackHole` advances its
+cooldown before the civilian check, as upstream does), base `Dynamic`/`DynamicFromSource`
+filling both base and elite gift lists for `GiftBox`/`Host` (overriding `EliteTypes`),
+and `FireSuper` (after a successful shot triggers configured SuperWeapons with base or elite
 `WeaponIndex`, `Reload`, `ToTarget`, elite `EliteTypes`/`EliteChances`/`EliteRealLaunch`,
 `Chances`, `RealLaunch`, `TriggeredTimes` and civilian gating; a
 non-`RealLaunch` charge is forced charged before the stock `Launch` consumes it),
@@ -466,10 +469,10 @@ runtime consumers are not wired (`Animation` cloak remove/translucent/visibility
 `Paintball` drawing/brightness consumers, `OverrideWeapon` execution,
 `Stand`, `ECM`, `ExtraFire`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, the "same side as firer" immunity particles, bullet-target
-attachment and `EffectData` dynamic activation gates such as `Powered`, `AffectWho`, and
-`DeactiveWhenCivilian`); `AutoWeapon` custom `Types`/`EliteTypes`/`WeaponTypes`, per-weapon ROF,
+attachment and `EffectData` dynamic activation gates such as `AffectWho` and
+`Powered`/`DeactiveWhenCivilian` on modules still waiting to be wired); `AutoWeapon` custom `Types`/`EliteTypes`/`WeaponTypes`, per-weapon ROF,
 fake-target and `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet` branches; `GiftBox`
-`InheritPassenger`, `RealCoords`, exact `EmptyCell` placement and `Host.Dynamic` elite lists remain
+`InheritPassenger`, `RealCoords`, and exact `EmptyCell` placement remain
 to be wired; `AttackBeacon` AE-removal details after `TriggeredTimes` is exhausted; `DamageReaction`/`DamageControl` response
 animations/DamageText UI are not wired. `Revenge` weapon
 counterattacks (`Types`/`WeaponIndex`) are parsed but not fired; reflected damage uses the

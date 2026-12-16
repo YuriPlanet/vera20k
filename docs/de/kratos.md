@@ -293,7 +293,10 @@ für Luftfahrzeuge und filtert Kandidaten über `SelectWeapon` + Warhead-Rüstun
 (spielt bei jedem Auslösen die Einschlaganimation des Warheads) und
 `DamageSelf.Decloak` (ohne es verliert ein getarnter Host direkt Gesundheit statt
 `ReceiveDamage` zu durchlaufen, außer der Treffer ist tödlich; mit ihm normaler
-Receiver), und `FireSuper` (löst nach einem erfolgreichen Schuss konfigurierte Superwaffen
+Receiver), `DamageSelf`/`BlackHole`-`Powered`/`DeactiveWhenCivilian`-Gates (`BlackHole` erhöht
+den Cooldown vor der Zivilistenprüfung wie im Upstream), Basis-`Dynamic`/`DynamicFromSource`,
+das für `GiftBox`/`Host` sowohl die Basis- als auch die Eliteliste füllt (`EliteTypes` wird
+überschrieben), und `FireSuper` (löst nach einem erfolgreichen Schuss konfigurierte Superwaffen
 über Basis- oder Elite-`WeaponIndex`, `Reload`, `ToTarget`, Elite-`EliteTypes`/`EliteChances`/`EliteRealLaunch`,
 `Chances`, `RealLaunch`, `TriggeredTimes` und Zivilisten-Gate aus; bei nicht-`RealLaunch`
 wird vor dem Stock-`Launch` zwangsweise aufgeladen), `AutoWeapon` (bei gesetztem `WeaponIndex`
@@ -311,10 +314,10 @@ Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Animation`-Tarnung entf
 `Paintball`-Render-/Helligkeitskonsumenten, `OverrideWeapon`-Ausführung,
 `Stand`, `ECM`, `ExtraFire`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, die Immunitätspartikel für „gleiche Seite wie Schütze",
-Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates wie `Powered`, `AffectWho`
-und `DeactiveWhenCivilian`); `AutoWeapon`-benutzerdefinierte `Types`/`EliteTypes`/`WeaponTypes`, ROF pro Waffe,
+Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates wie `AffectWho` sowie
+`Powered`/`DeactiveWhenCivilian` auf noch nicht angeschlossenen Modulen); `AutoWeapon`-benutzerdefinierte `Types`/`EliteTypes`/`WeaponTypes`, ROF pro Waffe,
 Scheinziel- und `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet`-Zweige; `GiftBox`
-`InheritPassenger`, `RealCoords`, exakte `EmptyCell`-Platzierung und `Host.Dynamic`-Elitelisten folgen noch;
+`InheritPassenger`, `RealCoords` und exakte `EmptyCell`-Platzierung folgen noch;
 `AttackBeacon`-AE-Entfernungsdetails nach erschöpftem `TriggeredTimes`; `DamageReaction`/`DamageControl`-Reaktionsanimationen
 und DamageText-UI sind nicht angeschlossen; `Revenge`-Waffenkonter (`Types`/`WeaponIndex`) werden gelesen, aber nicht abgefeuert;
 reflektierter Schaden nutzt den direkten Schadens-Follow-up mit C4-Warhead und

@@ -3693,8 +3693,11 @@ impl KratosAeGiftBox {
         if elite && self.elite.enabled {
             KratosAeGiftView {
                 enabled: self.elite.enabled,
-                dynamic: self.elite.dynamic,
-                dynamic_from_source: self.elite.dynamic_from_source,
+                // `GiftBoxState::OnStart` / `HostEffect::OnStart` test the
+                // base Dynamic flags once, then write the resolved list into
+                // both `Data.Gifts` and `Data.Gifts.EliteData.Gifts`.
+                dynamic: self.dynamic,
+                dynamic_from_source: self.dynamic_from_source,
                 gifts: &self.elite.gifts,
                 nums: &self.elite.nums,
                 chances: &self.elite.chances,

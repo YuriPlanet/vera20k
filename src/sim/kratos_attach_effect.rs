@@ -1818,7 +1818,11 @@ pub(crate) fn update_entity(
                 });
             }
         }
-        if effect.damage_self.activation.enabled && state.instances[idx].damage_timer >= 0 {
+        if effect.damage_self.activation.enabled
+            && state.instances[idx].damage_timer >= 0
+            && !(effect.damage_self.activation.powered && host_power_off)
+            && !(effect.damage_self.activation.deactive_when_civilian && host_is_civilian)
+        {
             if state.instances[idx].damage_timer > 0 {
                 state.instances[idx].damage_timer -= 1;
             }
@@ -2128,19 +2132,25 @@ pub(crate) fn update_entity(
                 } else {
                     effect.residual.black_hole.range
                 };
-                actions.black_hole.push(KratosAeBlackHoleAction {
-                    host: id,
-                    host_house,
-                    range,
-                    full_airspace: effect.residual.black_hole.full_airspace,
-                    capture_speed: effect.residual.black_hole.capture_speed,
-                    clear_target: effect.residual.black_hole.clear_target,
-                    activation: effect.residual.black_hole.activation.clone(),
-                });
+                // `BlackHoleState::StartCapture`: `Reload()` runs before the
+                // civilian check, so the cooldown always advances.
                 state.instances[idx].counters.insert(
                     "blackhole:ready".to_owned(),
                     frame.saturating_add(effect.residual.black_hole.rate.max(0) as u32) as i32,
                 );
+                if !(effect.residual.black_hole.activation.deactive_when_civilian
+                    && host_is_civilian)
+                {
+                    actions.black_hole.push(KratosAeBlackHoleAction {
+                        host: id,
+                        host_house,
+                        range,
+                        full_airspace: effect.residual.black_hole.full_airspace,
+                        capture_speed: effect.residual.black_hole.capture_speed,
+                        clear_target: effect.residual.black_hole.clear_target,
+                        activation: effect.residual.black_hole.activation.clone(),
+                    });
+                }
             }
         }
         if !state.instances[idx].ended && effect.counter.activation.enabled {

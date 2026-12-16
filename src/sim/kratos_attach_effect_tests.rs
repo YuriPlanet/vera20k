@@ -8,7 +8,9 @@ use crate::sim::world::{FrameEffects, Simulation};
 
 fn rules_with(wh_ini: &str, extra: &str) -> RuleSet {
     let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
-        "[Countries]\n0=Americans\n1=Russians\n\
+        "[Countries]\n0=Americans\n1=Russians\n2=Civilian\n\
+         [Sides]\n0=Americans\n1=Russians\n2=Civilian\n\
+         [Americans]\nSide=Americans\n[Russians]\nSide=Russians\n[Civilian]\nSide=Civilian\n\
          [VehicleTypes]\n0=FIRER\n1=TARGET\n2=GIFT\n\
          [AnimTypes]\n0=BOOM\n1=FLASH\n\
          [BOOM]\nLoopCount=1\nRate=450\n\
@@ -339,6 +341,45 @@ fn damage_self_applies_its_warhead_damage_on_start_and_each_rof() {
     assert_eq!(health(&sim), before - 10, "ROF=2 waits one frame");
     sim.update_kratos_attach_effects(target, &rules, &mut effects);
     assert_eq!(health(&sim), before - 20);
+}
+
+#[test]
+fn damage_self_waits_when_host_has_no_power() {
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "AttachEffectTypes=Hurt\n[Hurt]\nDuration=-1\nDamageSelf.Damage=10\nDamageSelf.ROF=0\n\
+         DamageSelf.Powered=yes\nDamageSelf.Warhead=WH\nDamageSelf.IgnoreArmor=yes\n",
+    );
+    let mut effects = FrameEffects::empty();
+    let health = |sim: &Simulation| {
+        sim.entities()
+            .health(target)
+            .map(|health| health.current())
+            .unwrap()
+    };
+    sim.update_kratos_attach_effects(target, &rules, &mut effects);
+    let before = health(&sim);
+    let owner = sim.entities().get(target).unwrap().owner();
+    let mut low = crate::sim::power_system::PowerState::default();
+    low.set_is_low_power_for_test(true);
+    sim.power_states.map_mut_for_test().insert(owner, low);
+    sim.update_kratos_attach_effects(target, &rules, &mut effects);
+    assert_eq!(
+        health(&sim),
+        before,
+        "Powered=yes pauses DamageSelf in low power"
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut effects);
+    assert_eq!(health(&sim), before);
+    let mut restored = crate::sim::power_system::PowerState::default();
+    restored.set_is_low_power_for_test(false);
+    sim.power_states.map_mut_for_test().insert(owner, restored);
+    sim.update_kratos_attach_effects(target, &rules, &mut effects);
+    assert_eq!(
+        health(&sim),
+        before - 10,
+        "recovers and fires after power returns"
+    );
 }
 
 #[test]
@@ -1087,6 +1128,47 @@ fn black_hole_pulls_enemy_units_toward_the_host() {
 }
 
 #[test]
+fn black_hole_skips_civilian_hosts() {
+    let (mut sim, rules, firer, _target) = scene(
+        "",
+        "[Pull]\nDuration=-1\nBlackHole.Range=5\nBlackHole.CaptureSpeed=10\n\
+         BlackHole.DeactiveWhenCivilian=yes\n",
+    );
+    let name = sim.intern("Neutral");
+    let country = sim.intern("Civilian");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            name,
+            2,
+            Some(country),
+            false,
+            0,
+            10,
+        ));
+    let host = sim
+        .spawn_object("TARGET", "Neutral", 22, 20, 0, &rules)
+        .expect("civilian host");
+    let before = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(firer).unwrap().position,
+    );
+    sim.kratos_ae_attach_one(
+        host,
+        "Pull",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    sim.update_kratos_attach_effects(host, &rules, &mut FrameEffects::empty());
+    let after = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(firer).unwrap().position,
+    );
+    assert_eq!(
+        (after.x, after.y),
+        (before.x, before.y),
+        "DeactiveWhenCivilian=yes suppresses pull on a Civilian-side owner"
+    );
+}
+
+#[test]
 fn gift_box_spawns_its_gift_when_the_host_dies() {
     let (mut sim, rules, firer, target) = scene(
         "",
@@ -1111,6 +1193,39 @@ fn gift_box_spawns_its_gift_when_the_host_dies() {
         .filter(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "GIFT")
         .count();
     assert_eq!(gifts, 1, "death opens the gift box and spawns its carrier");
+}
+
+#[test]
+fn gift_box_base_dynamic_fills_the_elite_list_too() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "[Box]\nDuration=-1\nGiftBox.OpenWhenDestroyed=yes\nGiftBox.Dynamic=yes\n\
+         GiftBox.EliteDynamic=no\nGiftBox.EliteTypes=GIFT\nGiftBox.Nums=1\n",
+    );
+    sim.entities_mut_for_test()
+        .get_mut(target)
+        .unwrap()
+        .veterancy
+        .set_elite();
+    sim.kratos_ae_attach_one(
+        target,
+        "Box",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 1000);
+    let spawned: Vec<String> = sim
+        .entities()
+        .iter_sorted()
+        .filter(|(id, _)| *id != target && *id != firer)
+        .map(|(_, entity)| sim.interner.resolve(entity.type_ref()).to_owned())
+        .collect();
+    assert_eq!(
+        spawned,
+        vec!["TARGET".to_owned()],
+        "base Dynamic fills Data.Gifts and EliteData.Gifts, overriding EliteTypes"
+    );
 }
 
 #[test]
