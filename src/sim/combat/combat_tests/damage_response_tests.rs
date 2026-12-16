@@ -954,6 +954,149 @@ fn retail_fraidycat_hit_by_a_source_scatters_twice() {
     assert_ne!(both_rng, tail_rng, "a second draw");
 }
 
+fn phobos_psychedelic_rules(global: &str, warhead: &str) -> RuleSet {
+    RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[General]\nPhobos=yes\n\
+         [CombatDamage]\n{global}\n\
+         [VehicleTypes]\n0=TESTUNIT\n\
+         [Warheads]\n0=TESTWH\n\
+         [TESTUNIT]\nStrength=100\nArmor=heavy\n\
+         [TESTWH]\nPsychedelic=yes\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         {warhead}\n"
+    )))
+    .expect("psychedelic fixture rules")
+}
+
+fn psychedelic_hit(
+    rules: &RuleSet,
+    active: bool,
+    timer: i32,
+    damage: i32,
+) -> (bool, i32, Option<MissionType>) {
+    let (sim, ids, _, pings) = retail_arena_hit_by(
+        rules,
+        &[
+            ("TESTUNIT", "Russians", false, 10),
+            ("TESTUNIT", "Americans", false, 14),
+        ],
+        false,
+        ("TESTWH", damage),
+        |sim, ids| {
+            *sim.substrate
+                .entities
+                .get_mut(ids[0])
+                .unwrap()
+                .berserk_mut() = crate::sim::combat::BerserkState::for_test(active, timer);
+        },
+    );
+    assert!(pings.is_empty());
+    let victim = sim.substrate.entities.get(ids[0]).unwrap();
+    let queued = sim
+        .substrate
+        .entities
+        .get_with_hot(ids[0])
+        .unwrap()
+        .1
+        .mission()
+        .queued()
+        .known();
+    (
+        victim.berserk().is_active(),
+        victim.berserk().timer(),
+        queued,
+    )
+}
+
+#[test]
+fn phobos_psychedelic_stacking_modes_combine_the_active_timer() {
+    let add = phobos_psychedelic_rules("Psychedelic.StackingMode=add", "");
+    assert_eq!(
+        psychedelic_hit(&add, true, 30, 25),
+        (true, 55, None),
+        "add sums the active timer"
+    );
+    assert_eq!(
+        psychedelic_hit(&add, false, 0, 25),
+        (true, 25, Some(MissionType::Hunt)),
+        "a positive result activates berserk and queues Hunt"
+    );
+
+    let override_global = phobos_psychedelic_rules(
+        "Psychedelic.StackingMode=add",
+        "Psychedelic.StackingMode=subtract",
+    );
+    assert_eq!(
+        psychedelic_hit(&override_global, true, 30, 25),
+        (true, 5, None),
+        "a per-warhead subtract overrides global add"
+    );
+    assert_eq!(
+        psychedelic_hit(&override_global, true, 10, 25),
+        (true, 0, None),
+        "subtract clamps at zero and keeps an already active state"
+    );
+    assert_eq!(
+        psychedelic_hit(&override_global, false, 0, 25),
+        (false, 0, None),
+        "a zero result does not activate or queue Hunt"
+    );
+
+    let max = phobos_psychedelic_rules("Psychedelic.StackingMode=max", "");
+    assert_eq!(psychedelic_hit(&max, true, 30, 25), (true, 30, None));
+    assert_eq!(psychedelic_hit(&max, true, 30, 40), (true, 40, None));
+
+    let set_if_zero = phobos_psychedelic_rules("Psychedelic.StackingMode=setifzero", "");
+    assert_eq!(
+        psychedelic_hit(&set_if_zero, false, 0, 40),
+        (true, 40, Some(MissionType::Hunt))
+    );
+    assert_eq!(
+        psychedelic_hit(&set_if_zero, true, 100, 40),
+        (true, 100, None)
+    );
+
+    let multiply = phobos_psychedelic_rules("Psychedelic.StackingMode=multiply", "");
+    assert_eq!(psychedelic_hit(&multiply, true, 10, 3), (true, 30, None));
+    assert_eq!(
+        psychedelic_hit(&multiply, false, 0, 3),
+        (false, 0, None),
+        "multiply keeps zero and does not activate"
+    );
+
+    let min = phobos_psychedelic_rules("Psychedelic.StackingMode=min", "");
+    assert_eq!(psychedelic_hit(&min, true, 30, 40), (true, 30, None));
+    assert_eq!(psychedelic_hit(&min, true, 40, 30), (true, 30, None));
+
+    let divide = phobos_psychedelic_rules("Psychedelic.StackingMode=divide", "");
+    assert_eq!(psychedelic_hit(&divide, true, 30, 3), (true, 10, None));
+    assert_eq!(
+        psychedelic_hit(&divide, true, 30, 0),
+        (true, 30, None),
+        "divide by zero leaves the timer unchanged"
+    );
+
+    let default_override = phobos_psychedelic_rules("", "");
+    assert_eq!(
+        psychedelic_hit(&default_override, true, 100, 30),
+        (true, 30, None),
+        "Phobos default StackingMode is override"
+    );
+    let stock_override = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=TESTUNIT\n[Warheads]\n0=TESTWH\n\
+         [TESTUNIT]\nStrength=100\nArmor=heavy\n\
+         [TESTWH]\nPsychedelic=yes\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    assert!(!stock_override.phobos());
+    assert_eq!(
+        psychedelic_hit(&stock_override, true, 100, 30),
+        (true, 30, None),
+        "stock Psychedelic overwrites the timer too"
+    );
+}
+
 /// A Chaos Drone's gas (`PsychGasCreate`, `Psychedelic=yes`) returns result 1
 /// from TechnoClass's Psychedelic arm (`0x00701DBA`), and the Infantry
 /// receiver's tail follows (`0x00518BB2..`). With a source a Fraidycat

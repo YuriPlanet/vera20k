@@ -174,6 +174,18 @@ pub struct CombatDamageDefaults {
     /// default true): whether an EMP-locked bomb uses the custom ratio
     /// instead of losing all current Health.
     pub phobos_falling_down_allow_emp: bool,
+    /// Phobos `[CombatDamage] Temporal.ApplyVersus=` (`Valueable<bool>`,
+    /// default false): whether the Temporal chain helper damage kernel
+    /// applies the warhead's `Verses`, deployed and prone modifiers.
+    pub temporal_apply_versus: bool,
+    /// Phobos `[CombatDamage] Temporal.ApplyMultiplier=` (`Valueable<bool>`,
+    /// default false): whether the Temporal chain helper damage applies
+    /// firepower and target armor multipliers.
+    pub temporal_apply_multiplier: bool,
+    /// Phobos `[CombatDamage] Psychedelic.StackingMode=` (`Valueable<enum>`,
+    /// default `override`): how Psychedelic durations combine with the
+    /// target's current berserk timer when no per-warhead value overrides it.
+    pub psychedelic_stacking_mode: crate::rules::phobos_psychedelic::PsychedelicStackingMode,
     /// `TiberiumExplosive=` (`RulesClass+0x17E5`, ReadBool over the current
     /// value at `0x0066CE7E`; constructor false). Stock UnitClass::
     /// Death_Explosion only sums a dead local with it; Ares 1004BD90 (hook
@@ -305,6 +317,19 @@ impl CombatDamageDefaults {
             phobos_falling_down_allow_emp: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("FallingDownDamage.AllowEMP", true)
             }),
+            temporal_apply_versus: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("Temporal.ApplyVersus", false)
+            }),
+            temporal_apply_multiplier: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("Temporal.ApplyMultiplier", false)
+            }),
+            psychedelic_stacking_mode: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_psychedelic::read_stacking_mode(
+                    section,
+                    "Psychedelic.StackingMode",
+                    crate::rules::phobos_psychedelic::PsychedelicStackingMode::default(),
+                )
+            }),
             tiberium_explosive: crate::rules::ares_switch::ares_way()
                 && section.read_bool("TiberiumExplosive", false),
             ivan_warhead: None,
@@ -361,6 +386,10 @@ impl Default for CombatDamageDefaults {
             phobos_falling_down_damage: 1.0,
             phobos_falling_down_damage_water: None,
             phobos_falling_down_allow_emp: true,
+            temporal_apply_versus: false,
+            temporal_apply_multiplier: false,
+            psychedelic_stacking_mode:
+                crate::rules::phobos_psychedelic::PsychedelicStackingMode::Override,
             tiberium_explosive: false,
             ivan_warhead: None,
             ivan_damage: 100,

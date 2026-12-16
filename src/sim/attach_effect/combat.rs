@@ -44,8 +44,11 @@ use crate::sim::world::gated::LifecycleTestEvents;
 /// Phobos `TechnoExt::CalculateArmorMultipliers` at the receiver hook
 /// (`0x00701966`, `hitAnim = true`): the cached unrestricted product, then
 /// one `RandomDouble` per active restricted effect with the chance, house
-/// and warhead gates; every applied effect multiplies and, when it lists a
-/// `HitAnim`, picks one and spawns it on the target.
+/// and warhead gates; every applied effect multiplies and, when `real_hit` is
+/// true and the effect lists a `HitAnim`, picks one and spawns it on the
+/// target. `real_hit=false` is Phobos `GetCurrentArmorMultiplier`'s read
+/// (used by the Temporal chain hook): chance draws still happen, but the
+/// effect's delay restarts and HitAnim spawns are skipped.
 ///
 /// Native draws each chance before its gates and the pick before the anim
 /// constructor, so a HitAnim's own constructor draws stay between the
@@ -81,6 +84,7 @@ pub(crate) fn attach_effect_armor_multiplier(
     warhead: Option<crate::sim::intern::InternedId>,
     source_house: Option<crate::sim::intern::InternedId>,
     rules: &crate::rules::ruleset::RuleSet,
+    real_hit: bool,
 ) -> f64 {
     if !rules.phobos() {
         return 1.0;
@@ -176,52 +180,54 @@ pub(crate) fn attach_effect_armor_multiplier(
             }
         }
         multiplier *= effect.armor_multiplier;
-        // The real-hit arm starts the per-instance delay before the hit
-        // animation (`TechnoHooks.cpp:573..579`).
-        if effect.armor_multiplier_delay > 0
-            && let Some(instance) = substrate.entities.get_mut(target_id).and_then(|target| {
-                (!target.phobos_attach_effects().is_empty()).then(|| {
-                    target
-                        .phobos_attach_effects_mut()
-                        .instances
-                        .get_mut(instance_index)
-                })?
-            })
-        {
-            instance
-                .armor_multiplier_timer
-                .start(frame, effect.armor_multiplier_delay);
-        }
-        if !effect.armor_multiplier_hit_anim.is_empty() {
-            let pick =
-                rng.next_range_i32_inclusive(0, effect.armor_multiplier_hit_anim.len() as i32 - 1);
-            let name = &effect.armor_multiplier_hit_anim[pick as usize];
-            spawn_attach_effect_hit_anim(
-                object_placement_scope_depth,
-                substrate,
-                interner,
-                terrain_objects,
-                ore_growth_config,
-                ore_growth_state,
-                session,
-                rng,
-                native_unique_ids_slot,
-                lifecycle_test_events,
-                sounds,
-                projectiles,
-                waves,
-                resolved_terrain,
-                shared_cell_dummy,
-                overlay_grid,
-                smudge_grid_slot,
-                dirty_cells,
-                alpha_shapes,
-                target_id,
-                name,
-                world,
-                target_owner,
-                rules,
-            );
+        if real_hit {
+            // The real-hit arm starts the per-instance delay before the hit
+            // animation (`TechnoHooks.cpp:573..579`).
+            if effect.armor_multiplier_delay > 0
+                && let Some(instance) = substrate.entities.get_mut(target_id).and_then(|target| {
+                    (!target.phobos_attach_effects().is_empty()).then(|| {
+                        target
+                            .phobos_attach_effects_mut()
+                            .instances
+                            .get_mut(instance_index)
+                    })?
+                })
+            {
+                instance
+                    .armor_multiplier_timer
+                    .start(frame, effect.armor_multiplier_delay);
+            }
+            if !effect.armor_multiplier_hit_anim.is_empty() {
+                let pick = rng
+                    .next_range_i32_inclusive(0, effect.armor_multiplier_hit_anim.len() as i32 - 1);
+                let name = &effect.armor_multiplier_hit_anim[pick as usize];
+                spawn_attach_effect_hit_anim(
+                    object_placement_scope_depth,
+                    substrate,
+                    interner,
+                    terrain_objects,
+                    ore_growth_config,
+                    ore_growth_state,
+                    session,
+                    rng,
+                    native_unique_ids_slot,
+                    lifecycle_test_events,
+                    sounds,
+                    projectiles,
+                    waves,
+                    resolved_terrain,
+                    shared_cell_dummy,
+                    overlay_grid,
+                    smudge_grid_slot,
+                    dirty_cells,
+                    alpha_shapes,
+                    target_id,
+                    name,
+                    world,
+                    target_owner,
+                    rules,
+                );
+            }
         }
     }
     multiplier
