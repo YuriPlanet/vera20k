@@ -256,6 +256,8 @@ pub struct OnlinePacingStatus {
     /// and at most. A wait that ends in a recovery is counted, not timed.
     pub underrun_wait_micros: u64,
     pub max_underrun_wait_micros: u64,
+    /// Non-overlapping observed stalls from the first blocked decision until receipt.
+    pub blocked_micros: u64,
     pub catching_up: bool,
 }
 
@@ -318,7 +320,9 @@ struct OnlinePacer {
     origin_advanced: Duration,
     underrun: Option<(u32, Instant)>,
     underruns: u64,
-    // Match diagnostics only; playout never reads them.
+    // Match diagnostics only. Playout never reads them.
+    blocked_since: Option<Instant>,
+    blocked: Duration,
     underrun_wait: Duration,
     max_underrun_wait: Duration,
     catching_up: bool,
@@ -340,6 +344,8 @@ impl OnlinePacer {
             origin_advanced: Duration::ZERO,
             underrun: None,
             underruns: 0,
+            blocked_since: None,
+            blocked: Duration::ZERO,
             underrun_wait: Duration::ZERO,
             max_underrun_wait: Duration::ZERO,
             catching_up: false,
@@ -382,11 +388,13 @@ impl OnlinePacer {
         let reserve = (self.receipt.frames_per_second == receipt.frames_per_second)
             .then_some(self.reserve)
             .unwrap_or_default();
+        let blocked = self.blocked;
         let (underruns, underrun_wait, max_underrun_wait) =
             (self.underruns, self.underrun_wait, self.max_underrun_wait);
         *self = Self::new(receipt, now);
         self.reserve = reserve.min(self.max_reserve());
         self.underruns = underruns;
+        self.blocked = blocked;
         self.underrun_wait = underrun_wait;
         self.max_underrun_wait = max_underrun_wait;
     }
@@ -575,6 +583,7 @@ impl OnlinePacer {
         let deadline = self.deadline(next_frame);
         if recovering {
             self.catching_up = true;
+            self.blocked_since = None;
         }
         if available == 0 {
             if !recovering
@@ -583,16 +592,29 @@ impl OnlinePacer {
                 && self.underrun.is_none_or(|(frame, _)| frame != next_frame)
             {
                 self.underrun = Some((next_frame, deadline));
+                self.blocked_since = Some(now);
                 self.underruns = self.underruns.saturating_add(1);
                 self.stable = Duration::ZERO;
                 self.decay_peak_late = Duration::ZERO;
             }
             return OnlineFrameDecision::WaitingForCanonical;
         }
+        let blocked_since = self.blocked_since.take();
         if let Some((frame, deadline)) = self.underrun.take()
             && frame == next_frame
             && !recovering
         {
+            // Several overdue deadlines can refer to the same wall time. Charge
+            // only a wait we saw, ending at socket receipt, before any work to
+            // apply it. The next interval cannot start before this decision.
+            if let Some(since) = blocked_since {
+                self.blocked = self.blocked.saturating_add(
+                    receipt
+                        .received_at
+                        .min(now)
+                        .saturating_duration_since(since),
+                );
+            }
             let wait = receipt.received_at.saturating_duration_since(deadline);
             self.underrun_wait = self.underrun_wait.saturating_add(wait);
             self.max_underrun_wait = self.max_underrun_wait.max(wait);
@@ -1096,6 +1118,7 @@ impl LocalFramePacer {
             underruns: online.underruns,
             underrun_wait_micros: online.underrun_wait.as_micros() as u64,
             max_underrun_wait_micros: online.max_underrun_wait.as_micros() as u64,
+            blocked_micros: online.blocked.as_micros() as u64,
             catching_up: online.catching_up,
         })
     }
@@ -1935,6 +1958,42 @@ mod tests {
             0,
             "reserve must decay back to zero once jitter stops"
         );
+    }
+
+    #[test]
+    fn observed_blocking_excludes_overdue_time_repeats_recovery_and_clock_resets() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let receipt = |frame, ms, clock_epoch| SequencedTiming {
+            frame,
+            received_at: at(ms),
+            frames_per_second: 60,
+            clock_epoch,
+            turn_frames: 4,
+        };
+        let mut pacer = LocalFramePacer::new();
+        let first = receipt(4, 0, 0);
+        pacer.online_frame_decision(start, 1, 4, first, false, false);
+        for ms in [250, 260] {
+            assert_eq!(
+                pacer.online_frame_decision(at(ms), 5, 4, first, false, false),
+                OnlineFrameDecision::WaitingForCanonical
+            );
+        }
+        let next = receipt(8, 280, 0);
+        pacer.online_frame_decision(at(310), 5, 8, next, false, false);
+        let status = pacer.online_pacing_status().unwrap();
+        assert_eq!(status.blocked_micros, 30_000);
+        assert!(status.underrun_wait_micros > status.blocked_micros);
+        // Re-anchor, then interrupt a wait with a second epoch change.
+        let resumed = receipt(8, 320, 1);
+        pacer.online_frame_decision(at(500), 9, 8, resumed, false, false);
+        let shifted = receipt(12, 900, 2);
+        pacer.online_frame_decision(at(900), 9, 12, shifted, false, false);
+        pacer.online_frame_decision(at(1100), 13, 12, shifted, false, false);
+        pacer.online_frame_decision(at(1110), 13, 12, shifted, false, true);
+        pacer.online_frame_decision(at(1250), 13, 16, receipt(16, 1240, 2), false, false);
+        assert_eq!(pacer.online_pacing_status().unwrap().blocked_micros, 30_000);
     }
 
     #[test]
