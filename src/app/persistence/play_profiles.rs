@@ -1575,7 +1575,6 @@ pub fn read_live_setting(
             SettingValue::Choice(color_vision_to_choice(options.color_vision()).to_owned())
         }
         "YROriginalStyle" => SettingValue::Bool(options.box_ticked(C::YrOriginalStyle)),
-        "WideMainMenu" => SettingValue::Bool(options.wide_main_menu()),
         "OriginalShape" => SettingValue::Bool(options.original_shape()),
         "RenderInterpolation" => SettingValue::Bool(options.render_interpolation()),
         "SmoothOnlineMenus" => SettingValue::Bool(options.box_ticked(C::SmoothOnlineMenus)),
@@ -1584,11 +1583,7 @@ pub fn read_live_setting(
         "CustomEndGameBanner" => SettingValue::Bool(options.custom_end_game_banner()),
         "CustomEndGameScore" => SettingValue::Bool(options.custom_end_game_score()),
         "CustomEndGameMovie" => SettingValue::Bool(options.custom_end_game_movie()),
-        "ShiftQueue" => SettingValue::Bool(options.shift_queue()),
-        "RightClickOrders" => SettingValue::Bool(options.right_click_orders()),
         "MinimapBeacons" => SettingValue::Bool(options.minimap_beacons()),
-        "MouseWheelZoom" => SettingValue::Bool(options.mouse_wheel_zoom()),
-        "ScrollWheelQueue" => SettingValue::Bool(options.scroll_wheel_queue()),
         _ => return None,
     })
 }
@@ -1781,7 +1776,6 @@ pub fn write_live_setting(
             }
         }
         "YROriginalStyle" => tick(options, C::YrOriginalStyle, value),
-        "WideMainMenu" => tick(options, C::WideMainMenu, value),
         "OriginalShape" => tick(options, C::OriginalShape, value),
         "RenderInterpolation" => tick(options, C::RenderInterpolation, value),
         "SmoothOnlineMenus" => tick(options, C::SmoothOnlineMenus, value),
@@ -1790,11 +1784,7 @@ pub fn write_live_setting(
         "CustomEndGameBanner" => tick(options, C::CustomEndGameBanner, value),
         "CustomEndGameScore" => tick(options, C::CustomEndGameScore, value),
         "CustomEndGameMovie" => tick(options, C::CustomEndGameMovie, value),
-        "ShiftQueue" => tick(options, C::ShiftQueue, value),
-        "RightClickOrders" => tick(options, C::RightClickOrders, value),
         "MinimapBeacons" => tick(options, C::MinimapBeacons, value),
-        "MouseWheelZoom" => tick(options, C::MouseWheelZoom, value),
-        "ScrollWheelQueue" => tick(options, C::ScrollWheelQueue, value),
         _ => {}
     }
 }
@@ -2456,11 +2446,11 @@ mod tests {
         let dir = temp_dir("mod-update-baseline-and-fingerprint");
         let mut options = RetailOptionsProfile::default();
         // Non-default personal settings NOT in Mod A v1:
-        options.tick_box(C::RightClickOrders, true);
+        options.tick_box(C::MinimapBeacons, true);
         options.set_superweapon_limits([("NukeSpecial".to_owned(), 0u8)].into_iter().collect());
         options.commit_settings(&dir).unwrap();
 
-        // Launch Mod A v1 (overrides only HealthBars): personal RightClickOrders & NukeSpecial stay untouched.
+        // Launch Mod A v1 (overrides only HealthBars): personal MinimapBeacons & NukeSpecial stay untouched.
         let mod_a_v1 = PlayProfile::from_mod_json_bytes(
             br#"{"version":1,"name":"Mod A","settings":{"HealthBars":"Original"}}"#,
             "Mod A",
@@ -2469,7 +2459,7 @@ mod tests {
         let ctx_v1 = ActiveModProfile::new("ModA", Some(mod_a_v1));
         reconcile_startup_profile(&dir, Some(&ctx_v1), &mut options).unwrap();
         assert_eq!(options.active_profile_id(), MOD_PROFILE_ID);
-        assert!(options.right_click_orders());
+        assert!(options.box_ticked(C::MinimapBeacons));
         assert_eq!(options.superweapon_limits().get("NukeSpecial"), Some(&0));
 
         // External VERA.INI edit while veraprofile.json is UNCHANGED is NOT clobbered on relaunch.
@@ -2481,15 +2471,15 @@ mod tests {
         );
         assert_eq!(options.health_bars(), HealthBarMode::Always);
 
-        // Mod A updates to v2, newly overriding RightClickOrders=false and superweapon_limits={}:
-        // player's pre-override RightClickOrders=true and NukeSpecial=0 MUST be captured into baseline!
+        // Mod A updates to v2, newly overriding MinimapBeacons=false and superweapon_limits={}:
+        // player's pre-override MinimapBeacons=true and NukeSpecial=0 MUST be captured into baseline!
         let mod_a_v2 = PlayProfile::from_mod_json_bytes(
             br#"{
                 "version": 1,
                 "name": "Mod A",
                 "settings": {
                     "HealthBars": "Original",
-                    "RightClickOrders": false
+                    "MinimapBeacons": false
                 },
                 "superweapon_limits": {}
             }"#,
@@ -2499,13 +2489,13 @@ mod tests {
         let ctx_v2 = ActiveModProfile::new("ModA", Some(mod_a_v2));
         reconcile_startup_profile(&dir, Some(&ctx_v2), &mut options).unwrap();
         assert_eq!(options.active_profile_id(), MOD_PROFILE_ID);
-        assert!(!options.right_click_orders());
+        assert!(!options.box_ticked(C::MinimapBeacons));
         assert!(options.superweapon_limits().is_empty());
 
-        // Returning to Vanilla MUST restore BOTH RightClickOrders=true AND NukeSpecial=0!
+        // Returning to Vanilla MUST restore BOTH MinimapBeacons=true AND NukeSpecial=0!
         reconcile_startup_profile(&dir, None, &mut options).unwrap();
         assert_eq!(options.active_profile_id(), DEFAULT_PROFILE_ID);
-        assert!(options.right_click_orders());
+        assert!(options.box_ticked(C::MinimapBeacons));
         assert_eq!(options.superweapon_limits().get("NukeSpecial"), Some(&0));
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -2798,6 +2788,76 @@ mod tests {
     }
 
     #[test]
+    fn global_preferences_survive_legacy_overrides_copies_and_profile_switches() {
+        use crate::ui::main_menu_dialogs::options::Zoom;
+        use crate::util::play_profiles::{baseline_file_path, profiles_dir};
+        let dir = temp_dir("global-controls");
+        let mut options = RetailOptionsProfile::default();
+        let mut session = SessionOptions::default();
+        let toggles = [
+            ("RightClickOrders", C::RightClickOrders),
+            ("MouseWheelZoom", C::MouseWheelZoom),
+            ("ScrollWheelQueue", C::ScrollWheelQueue),
+            ("ShiftQueue", C::ShiftQueue),
+            ("WideMainMenu", C::WideMainMenu),
+        ];
+        // An older version may have remembered previous values for all five.
+        std::fs::create_dir_all(profiles_dir(&dir)).unwrap();
+        std::fs::write(baseline_file_path(&dir), br#"{
+            "settings":{"RightClickOrders":false,"MouseWheelZoom":false,"ScrollWheelQueue":false,
+                        "ShiftQueue":false,"WideMainMenu":false,"Zoom":100},
+            "applied_keys":["RightClickOrders","MouseWheelZoom","ScrollWheelQueue","ShiftQueue","WideMainMenu","Zoom"]
+        }"#).unwrap();
+        assert!(load_baseline(&dir).is_empty());
+
+        for on in [true, false] {
+            let before = options.clone();
+            for (_, id) in toggles {
+                options.tick_box(id, on);
+            }
+            let zoom = if on { Zoom::Percent(150) } else { Zoom::Auto };
+            options.choose_zoom(zoom);
+            assert!(!sync_external_options_edits_into_active_profile_mut(
+                &dir,
+                None,
+                &before,
+                &mut options
+            ));
+            assert!(!sync_options_edits_into_active_profile_mut(
+                &dir,
+                None,
+                &mut options
+            ));
+            let mut copy = PlayProfile::advanced_profile().duplicate_as("My menus", "mine".into());
+            snapshot_live_overrides_into_copy(&mut copy, &options, &session);
+            for (key, _) in toggles {
+                assert!(!copy.settings.contains_key(key));
+                assert!(read_live_setting(key, &options, &session).is_none());
+                copy.settings.insert(key.into(), SettingValue::Bool(!on));
+            }
+            assert!(!copy.settings.contains_key("Zoom"));
+            copy.settings.insert("Zoom".into(), SettingValue::Int(200));
+            apply_portable_settings(&copy, &mut options, &mut session);
+            for target in [
+                PlayProfile::advanced_profile(),
+                PlayProfile::default_profile(),
+            ] {
+                switch_active_profile(&dir, None, &target, &mut options, &mut session).unwrap();
+                let saved =
+                    RetailOptionsLoad::from_settings(&dir, &RetailStartupOptions::default())
+                        .retained_profile;
+                for (key, id) in toggles {
+                    assert_eq!(options.box_ticked(id), on, "{key}");
+                    assert_eq!(saved.box_ticked(id), on, "{key}");
+                }
+                assert_eq!(saved.zoom(), zoom);
+                assert_eq!(saved.active_profile_id(), target.id);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn basic_and_advanced_switch_without_forking_or_changing_live_settings() {
         let dir = temp_dir("basic-advanced");
         let mut options = RetailOptionsProfile::default();
@@ -2985,7 +3045,7 @@ mod tests {
         let mut options = RetailOptionsProfile::default();
         let mut session = SessionOptions::default();
         switch_active_profile(&dir, None, &copy, &mut options, &mut session).unwrap();
-        options.tick_box(C::RightClickOrders, true);
+        options.tick_box(C::MinimapBeacons, true);
         let before = options.clone();
         let original = load_baseline(&dir);
         let initial_session = session;
@@ -2999,7 +3059,7 @@ mod tests {
             },
             EditChange::UnsetSetting { key: "FogOfWar" },
             EditChange::UnsetSetting {
-                key: "RightClickOrders",
+                key: "MinimapBeacons",
             },
         ] {
             let mut draft = copy.clone();
@@ -3041,7 +3101,7 @@ mod tests {
             &mut draft,
             true,
             EditChange::SetSetting {
-                key: "RightClickOrders",
+                key: "MinimapBeacons",
                 value: SettingValue::Bool(true),
             },
             &mut options,
@@ -3049,7 +3109,7 @@ mod tests {
         )
         .unwrap();
         assert!(outcome.cloned && outcome.applied_live);
-        assert!(options.right_click_orders());
+        assert!(options.box_ticked(C::MinimapBeacons));
         assert_eq!(options.active_profile_id(), draft.id);
         let saved = read_saved_skirmish_session(&dir);
         assert_eq!(saved.tech_level, 4);

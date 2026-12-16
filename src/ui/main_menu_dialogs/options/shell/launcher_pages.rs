@@ -22,9 +22,6 @@ fn general_setting_visible(setting: Setting, plan: MenuPlan) -> bool {
         Setting::Checkbox(Check::SmoothOnlineMenus) => {
             plan.shows_option(OptionsControlKey::SmoothOnlineMenus)
         }
-        Setting::Checkbox(Check::WideMainMenu) => {
-            plan.shows_option(OptionsControlKey::WideMainMenu)
-        }
         Setting::Checkbox(Check::HdMapPreviews) => {
             plan.shows_option(OptionsControlKey::HdMapPreviews)
         }
@@ -40,14 +37,26 @@ fn general_setting_visible(setting: Setting, plan: MenuPlan) -> bool {
 /// Only show a Game Options section when this profile exposes a queue control.
 fn queue_controls(plan: MenuPlan) -> impl Iterator<Item = Check> {
     [
-        (OptionsControlKey::ShiftQueue, Check::ShiftQueue),
-        (
-            OptionsControlKey::BuildingProductionQueue,
-            Check::BuildingProductionQueue,
-        ),
+        preference_visible(plan, Check::ShiftQueue).then_some(Check::ShiftQueue),
+        plan.shows_option(OptionsControlKey::BuildingProductionQueue)
+            .then_some(Check::BuildingProductionQueue),
     ]
     .into_iter()
-    .filter_map(move |(key, control)| plan.shows_option(key).then_some(control))
+    .flatten()
+}
+
+/// A custom Basic profile can pin individual mouse controls without having
+/// to expose all of Enhancements. Show them in only one place on the launcher.
+fn pinned_mouse_controls(plan: MenuPlan) -> impl Iterator<Item = Check> {
+    [
+        Check::RightClickOrders,
+        Check::MouseWheelZoom,
+        Check::ScrollWheelQueue,
+    ]
+    .into_iter()
+    .filter(move |&id| {
+        !plan.shows_option(OptionsControlKey::EnhancementsPage) && preference_visible(plan, id)
+    })
 }
 
 pub(super) fn controls(
@@ -108,8 +117,7 @@ pub(super) fn controls(
         _ => return None,
     }
     if category == Category::General {
-        let settings: Vec<Setting> = category
-            .settings()
+        let settings: Vec<Setting> = page_settings(category, plan)
             .into_iter()
             .filter(|setting| general_setting_visible(*setting, plan))
             .collect();
@@ -182,13 +190,14 @@ pub(super) fn controls(
             }
 
             let mut queues = queue_controls(plan).peekable();
+            let mut pinned = pinned_mouse_controls(plan).peekable();
             let show_output = HAS_AUDIO_OUTPUT && plan.shows_system(SystemElement::AudioOutput);
             let (ui_y, audio_y) = if queues.peek().is_some() {
                 section(&mut row, Category::Gameplay, 252);
                 for (id, column) in queues.zip([x, right]) {
                     check(&mut row, id, column, 279);
                 }
-                (316, 440)
+                (if pinned.peek().is_some() { 308 } else { 316 }, 440)
             } else {
                 // Balance the three remaining sections and keep the volume
                 // sliders clear of the footer when Output Device is available.
@@ -202,6 +211,9 @@ pub(super) fn controls(
             check(&mut row, Check::TargetLines, x, ui_y + 56);
             check(&mut row, Check::ShowHidden, x, ui_y + 80);
             slider(&mut row, Slider::Scroll, right, ui_y + 33, 181);
+            for (id, (column, offset)) in pinned.zip([(right, 80), (x, 104), (right, 104)]) {
+                check(&mut row, id, column, ui_y + offset);
+            }
 
             section(&mut row, Category::Audio, audio_y);
             let volumes_y = if show_output {
@@ -239,23 +251,39 @@ pub(super) fn controls(
             let width = 181;
             slider(&mut row, Slider::SidebarColumns, right, 129, width);
             slider(&mut row, Slider::HouseColorStrength, right, 186, width);
-            for (i, (left, right_id)) in [
-                (Check::AutoRepair, Check::RightClickOrders),
-                (Check::HdRadar, Check::MinimapBeacons),
-                (Check::CompactSuperTimers, Check::MouseWheelZoom),
-                (Check::DetailedEvaText, Check::YrOriginalStyle),
-                (Check::GroupedSuperTimers, Check::ConvenienceHelp),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let y = 252 + i as i32 * 24;
-                check(&mut row, left, x, y);
-                check(&mut row, right_id, right, y);
+            let mut bottom = 252;
+            for (column, boxes) in [
+                (
+                    x,
+                    [
+                        Check::AutoRepair,
+                        Check::HdRadar,
+                        Check::CompactSuperTimers,
+                        Check::DetailedEvaText,
+                        Check::GroupedSuperTimers,
+                        Check::ScrollWheelQueue,
+                    ],
+                ),
+                (
+                    right,
+                    [
+                        Check::RightClickOrders,
+                        Check::MinimapBeacons,
+                        Check::MouseWheelZoom,
+                        Check::YrOriginalStyle,
+                        Check::ConvenienceHelp,
+                        Check::AllowCheats,
+                    ],
+                ),
+            ] {
+                let mut y = 252;
+                for id in boxes.into_iter().filter(|&id| preference_visible(plan, id)) {
+                    check(&mut row, id, column, y);
+                    y += 24;
+                }
+                bottom = bottom.max(y);
             }
-            check(&mut row, Check::ScrollWheelQueue, x, 252 + 5 * 24);
-            check(&mut row, Check::AllowCheats, right, 252 + 5 * 24);
-            check_with_width(&mut row, Check::MixEditionPlaylists, x, 252 + 6 * 24, 420);
+            check_with_width(&mut row, Check::MixEditionPlaylists, x, bottom, 420);
         }
         Category::Experimental => {
             // Enhancements' heading place, with its rows 28 pixels under it.
@@ -271,6 +299,7 @@ pub(super) fn controls(
                 Check::WideMainMenu,
             ]
             .into_iter()
+            .filter(|&id| preference_visible(plan, id))
             .enumerate()
             {
                 check(&mut row, id, x, top + i as i32 * 24);
@@ -464,7 +493,12 @@ impl WideColumns {
         let y = wide_heading(row, Category::Interface, middle, WIDE_TOP);
         slider(row, Slider::Scroll, middle, y, 181);
         let boxes = [Check::Tooltips, Check::TargetLines, Check::ShowHidden];
-        let end = wide_boxes(row, boxes, middle, y + WIDE_ROW_H);
+        let end = wide_boxes(
+            row,
+            boxes.into_iter().chain(pinned_mouse_controls(plan)),
+            middle,
+            y + WIDE_ROW_H,
+        );
         let mut queues = queue_controls(plan).peekable();
         if queues.peek().is_some() {
             let y = wide_heading(row, Category::Gameplay, middle, end + WIDE_SECTION_GAP);

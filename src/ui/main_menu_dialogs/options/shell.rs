@@ -399,6 +399,30 @@ fn game_controls(
     }
 }
 
+/// These preferences have one value for the player, with the same visibility
+/// on every page that offers a shortcut to them.
+fn preference_visible(plan: MenuPlan, id: LauncherCheckboxId) -> bool {
+    use LauncherCheckboxId as Check;
+    let key = match id {
+        Check::RightClickOrders => OptionsControlKey::RightClickOrders,
+        Check::MouseWheelZoom => OptionsControlKey::MouseWheelZoom,
+        Check::ScrollWheelQueue => OptionsControlKey::ScrollWheelQueue,
+        Check::ShiftQueue => OptionsControlKey::ShiftQueue,
+        Check::WideMainMenu => OptionsControlKey::WideMainMenu,
+        _ => return true,
+    };
+    plan.shows_option(key)
+}
+
+fn page_settings(category: Category, plan: MenuPlan) -> Vec<Setting> {
+    let mut settings = category.settings();
+    settings.retain(|setting| match *setting {
+        Setting::Checkbox(id) => preference_visible(plan, id),
+        _ => true,
+    });
+    settings
+}
+
 /// The rows of `settings` from `first_row` DLUs down, each authored rect put
 /// on screen by `px`; returns where a further row would start, in DLUs.
 fn page_rows(
@@ -654,7 +678,7 @@ impl LauncherOptionsLayout {
             Control::Label(PageLabel::Blank),
             px(dlu_rect(2, 355, 303, 12)),
         ));
-        let end = page_rows(&mut controls, &category.settings(), FIRST_ROW, px);
+        let end = page_rows(&mut controls, &page_settings(category, plan), FIRST_ROW, px);
         controls.extend(page_button(category, end, px));
         let size = (width.max(0) as u32, height.max(0) as u32);
         Self {
@@ -809,8 +833,7 @@ impl LauncherOptionsLayout {
         } else {
             IN_GAME_FIRST_ROW
         };
-        let settings: Vec<Setting> = category
-            .settings()
+        let settings: Vec<Setting> = page_settings(category, plan)
             .into_iter()
             .filter(|setting| match setting {
                 // The clips play in a skirmish only (`app::commander_feedback`),
@@ -3325,6 +3348,131 @@ mod tests {
             dialog.drain_output().events,
             [LauncherOptionsEvent::ProfileSelected("profile-14".into())]
         );
+    }
+
+    #[test]
+    fn global_controls_follow_each_profile_in_options_and_pause_menus() {
+        use crate::util::play_profiles::UiElement;
+        use LauncherCheckboxId as Check;
+        use OptionsControlKey as Key;
+
+        let cases = [
+            (
+                Key::RightClickOrders,
+                Check::RightClickOrders,
+                Category::Controls,
+            ),
+            (
+                Key::MouseWheelZoom,
+                Check::MouseWheelZoom,
+                Category::Controls,
+            ),
+            (
+                Key::ScrollWheelQueue,
+                Check::ScrollWheelQueue,
+                Category::Controls,
+            ),
+            (Key::ShiftQueue, Check::ShiftQueue, Category::Gameplay),
+            (Key::WideMainMenu, Check::WideMainMenu, Category::General),
+        ];
+        for (key, id, category) in cases {
+            let item = UiElement::Options(key);
+            for (plan, expected) in [
+                (MenuPlan::simple(), false),
+                (MenuPlan::simple().with_element(item), true),
+                (MenuPlan::full().without_element(item), false),
+                (MenuPlan::full(), true),
+            ] {
+                let launcher =
+                    |page| LauncherOptionsLayout::responsive_with_plan(800, 600, page, plan, false);
+                assert_eq!(
+                    launcher(category).checkbox_rect(id).is_some(),
+                    expected,
+                    "{key:?}"
+                );
+                if id == Check::WideMainMenu {
+                    assert_eq!(
+                        launcher(Category::Experimental).checkbox_rect(id).is_some(),
+                        expected
+                    );
+                    assert!(!expected || plan.shows_general_page());
+                }
+                for template in [PauseMenuTemplate::Offline, PauseMenuTemplate::Internet] {
+                    let menu = in_game_menu((800, 600), category, template);
+                    let layout = LauncherOptionsLayout::in_game_with_plan(
+                        (800, 600),
+                        menu.page_column(),
+                        category,
+                        template,
+                        menu.internet.is_some(),
+                        true,
+                        (800, 600),
+                        plan,
+                    );
+                    assert_eq!(layout.checkbox_rect(id).is_some(), expected, "{key:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mouse_controls_fit_once_with_or_without_the_enhancements_page() {
+        use crate::util::play_profiles::UiElement;
+        use LauncherCheckboxId as Check;
+        use OptionsControlKey as Key;
+
+        let mouse = [
+            (Key::RightClickOrders, Check::RightClickOrders),
+            (Key::MouseWheelZoom, Check::MouseWheelZoom),
+            (Key::ScrollWheelQueue, Check::ScrollWheelQueue),
+        ];
+        for mask in 0..8 {
+            for mut plan in [
+                MenuPlan::simple(),
+                MenuPlan::full(),
+                MenuPlan::full().without_element(UiElement::Options(Key::EnhancementsPage)),
+            ] {
+                for (i, (key, _)) in mouse.iter().enumerate() {
+                    let item = UiElement::Options(*key);
+                    plan = if mask & (1 << i) == 0 {
+                        plan.without_element(item)
+                    } else {
+                        plan.with_element(item)
+                    };
+                }
+                for (w, h) in [(640, 480), (800, 600), (1280, 720)] {
+                    let page = |category| {
+                        if w == 1280 {
+                            LauncherOptionsLayout::wide_with_plan(w, h, category, plan, false)
+                                .unwrap()
+                        } else {
+                            LauncherOptionsLayout::responsive_with_plan(w, h, category, plan, false)
+                        }
+                    };
+                    let main = page(Category::LauncherMain);
+                    let enhancements = page(Category::Enhancements);
+                    let extra_page = main
+                        .button_rect(LauncherButton::Category(Category::Enhancements))
+                        .is_some();
+                    assert!(main.combo_rect(LauncherComboId::Zoom).is_some());
+                    for (key, id) in mouse {
+                        let visible = plan.shows_option(key);
+                        assert_eq!(main.checkbox_rect(id).is_some(), visible && !extra_page);
+                        if extra_page {
+                            assert_eq!(enhancements.checkbox_rect(id).is_some(), visible);
+                        }
+                    }
+                    for layout in [&main, &enhancements] {
+                        let settings: Vec<_> = layout.settings().collect();
+                        for (i, (a, rect)) in settings.iter().enumerate() {
+                            for (b, other) in &settings[i + 1..] {
+                                assert!(disjoint(*rect, *other), "{a:?} overlaps {b:?} at {w}x{h}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
