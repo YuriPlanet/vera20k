@@ -251,9 +251,10 @@ impl Simulation {
         admission: Option<(&SharedCellDummy, bool)>,
         plans: &mut Batch,
     ) {
+        let entities = &self.substrate.entities;
         self.substrate
             .logic
-            .sync_entity_slots(&self.substrate.entities);
+            .sync_entity_slots(entities.slot_layout_version(), |id| entities.slot_of(id));
         let scan_enabled = self.scan_batch.is_some() && self.map.resolved_terrain.is_some();
         let path_area =
             crate::sim::frame_profile::area(crate::sim::frame_profile::phase::PATHFINDING);
