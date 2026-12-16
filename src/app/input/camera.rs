@@ -2545,6 +2545,30 @@ pub fn tactical_origin_world(
     (x as f32 / zoom, y as f32 / zoom)
 }
 
+/// The client's tactical battlefield rectangle in world pixels: its top-left
+/// corner at the current camera and its extent from the tactical viewport
+/// divided by the zoom. Both presentation admission and local-only simulation
+/// gates such as Phobos `ShakeIsLocal` read this one rectangle.
+pub fn local_tactical_view(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    input: &MatchInputState,
+    sidebar_layout_spec: &SidebarChromeLayoutSpec,
+    settings: &RetailOptionsProfile,
+) -> crate::sim::combat::LocalTacticalView {
+    let (x, y, width, height) =
+        tactical_viewport_px(platform, renderer, screen, sidebar_layout_spec, settings);
+    let zoom = input.zoom_level();
+    crate::sim::combat::LocalTacticalView::from_corner_size(
+        [
+            input.camera_x() + x as f32 / zoom,
+            input.camera_y() + y as f32 / zoom,
+        ],
+        [width as f32 / zoom, height as f32 / zoom],
+    )
+}
+
 /// World-pixel position of a cell's **projected cell coordinate** — the point a
 /// "go here" camera move should land on, and where an entity standing on that
 /// cell is drawn.

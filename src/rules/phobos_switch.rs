@@ -62,7 +62,9 @@
 //! and optional self-damage (`[General] AllowDamageOnSelf` and a WarheadType's
 //! `AllowDamageOnSelf`, with the airborne `DamageSelf` fix), optional warhead
 //! decloaking (`[General] DecloakDamagedTargets` and a WarheadType's
-//! `DecloakDamagedTargets`), the armed building guard retry (`[General]
+//! `DecloakDamagedTargets`), local-only screen shake (`[General]
+//! ShakeIsLocal` and a WarheadType's `ShakeIsLocal`), the armed building
+//! guard retry (`[General]
 //! BuildingGuardRetryDelay` and a BuildingType's `GuardRetryDelay`), the
 //! building start direction (`[General]
 //! BuildingStartFacing`/`BuildingStartFacing.Random` and a BuildingType's

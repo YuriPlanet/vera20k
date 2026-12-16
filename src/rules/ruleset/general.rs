@@ -2127,6 +2127,12 @@ pub struct GeneralRules {
     /// leaves it unset. The key is read in every build and only applied while
     /// the Phobos switch is on.
     pub decloak_damaged_targets: bool,
+    /// Phobos `[General] ShakeIsLocal` (`RulesExt`, default false): the
+    /// fallback for a warhead's `Nullable<bool>` when the warhead section
+    /// leaves it unset. When true, a detonation outside the local tactical
+    /// view skips screen shake and its Main RNG draws. Read in every build
+    /// through the Phobos switch.
+    pub shake_is_local: bool,
     /// Phobos `[General] BuildingStartFacing` (`RulesExt`, default 0): the
     /// direction a BuildingClass starts in, in 256ths of a circle (0 is north;
     /// the Phobos key is not Tiberian Sun's 8-point one). gamemd takes the
@@ -2958,6 +2964,7 @@ impl Default for GeneralRules {
             secondary_fire_sequence_land_only: true,
             allow_damage_on_self: false,
             decloak_damaged_targets: true,
+            shake_is_local: false,
             building_start_facing: 0,
             building_start_facing_random: false,
             disable_overoptimization_in_targeting: false,
@@ -4662,6 +4669,9 @@ impl GeneralRules {
             }),
             decloak_damaged_targets: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_bool("DecloakDamagedTargets", true)
+            }),
+            shake_is_local: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_bool("ShakeIsLocal", false)
             }),
             building_start_facing: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_int("BuildingStartFacing", 0)

@@ -96,7 +96,8 @@ pub mod sim {
         };
         pub use state::{
             BUNKER_AIR_WEAPON, BaseDefenseResponseState, BerserkState, CombatLightRequest,
-            KillRecord, LastFireFrame, RetargetAfterStop, ScreenShakeUpdate, WeaponSlot,
+            KillRecord, LastFireFrame, LocalTacticalView, RetargetAfterStop, ScreenShakeUpdate,
+            WeaponSlot,
         };
         pub use tar_com::TarCom;
         pub use target_kind::TargetKind;

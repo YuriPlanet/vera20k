@@ -2595,6 +2595,14 @@ fn advance_one_simulation_frame(
     let inline_cost = state.external_launch.cost_span();
     // A lent tick publishes the frame the last read captured: until `lend`
     // below, this dispatch writes nothing a frame records.
+    let local_tactical_view = crate::app::input::camera::local_tactical_view(
+        &state.platform,
+        &state.renderer,
+        state.frontend.chrome.screen(),
+        &state.match_state.input,
+        state.match_state.match_presentation.sidebar_layout_spec(),
+        &state.settings,
+    );
     let parts = if threaded {
         state.match_state.sim_runtime.lend_parts()
     } else {
@@ -2604,6 +2612,7 @@ fn advance_one_simulation_frame(
         return threaded_finished.unwrap_or(false);
     };
     let sim = &mut rt.simulation;
+    sim.publish_local_tactical_view(Some(local_tactical_view));
     let native_frame = sim.session().binary_frame();
     if !resuming {
         sim.prepare_unit_voice_visits(unit_voice_owners);
