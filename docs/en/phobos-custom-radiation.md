@@ -130,17 +130,19 @@ observable effect there and none here.
 the target instead of a direct `ReceiveDamage` call, so the warhead's own
 `CellSpread`, verses and effects apply around the victim.
 `RadSiteWarhead.Detonate.Full` selects the `WarheadTypeExt::DetonateAt` form,
-which then runs the ordinary detonation anim and flash; without it the site
+which reaches `BulletExt::Detonate` and runs the ordinary detonation animation
+and flash; its animation uses the same Phobos `AnimList`/`SplashList`
+selection, `Conventional.IgnoreUnits` gate, `CreateAll`, `Scatter*`,
+`CreationInterval`, `PlayAnimAboveSurface`/`PlayAnimUnderground` and
+`AnimZAdjust` tail as a fired non-`Inviso` Bullet, with the victim's
+coordinates as impact and the casting House as invoker. Without it the site
 makes the bare area call that `DamageAreaWithTarget` makes. An unlisted
 `RadSiteWarhead` resolves to the constructor-default warhead, not to the real
 `[Radiation]` warhead.
 
 ## Residuals
 
-`RadSiteWarhead.Detonate.Full` currently runs the stock single-animation
-detonation tail. Phobos' extra `AnimList`/`SplashList` selection, its
-`Conventional.IgnoreUnits` gate and the `phobos_anim` configuration remain
-outside this chain. The `RadBuildingDamageMaxCount` hook tests a counter Phobos
+The `RadBuildingDamageMaxCount` hook tests a counter Phobos
 never increments, so the key has no observable effect with the switch on or off.
 A malformed type can make a site's lifetime or level-step count zero; VERA
 returns a black tint or zero decay instead of native's division fault, because

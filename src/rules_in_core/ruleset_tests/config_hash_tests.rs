@@ -756,6 +756,49 @@ fn simulation_config_hash_covers_phobos_warhead_animation_rules() {
 }
 
 #[test]
+fn simulation_config_hash_drops_unknown_and_duplicate_spelling_splash_names() {
+    let make = |splash: Option<&str>| {
+        let splash = splash.map_or(String::new(), |list| format!("SplashList={list}\n"));
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[CombatDamage]\nSplashList=B\n\
+             [Warheads]\n0=WH\n[WH]\nAnimList=A\n{splash}\
+             [Animations]\n0=A\n1=B\n"
+        )))
+        .unwrap();
+        // The INI text differs in these cases; compare only the projected
+        // simulation configuration.
+        rules.source_ini_hash = 0;
+        rules
+    };
+    let unknown = make(Some("UNKNOWN"));
+    let another_unknown = make(Some("OTHER,UNKNOWN"));
+    let mixed = make(Some("A,UNKNOWN"));
+    let known = make(Some("A"));
+    let lower = make(Some("a"));
+    let uppercase = make(Some("A"));
+    assert_eq!(
+        unknown.simulation_config_hash(),
+        another_unknown.simulation_config_hash(),
+        "unknown SplashList names are dropped before the Phobos digest"
+    );
+    assert_eq!(
+        mixed.simulation_config_hash(),
+        known.simulation_config_hash(),
+        "dropping an unknown name leaves the same effective list"
+    );
+    assert_eq!(
+        lower.simulation_config_hash(),
+        uppercase.simulation_config_hash(),
+        "SplashList names canonicalize to the final animation registry"
+    );
+    assert_ne!(
+        make(None).simulation_config_hash(),
+        unknown.simulation_config_hash(),
+        "a present SplashList that resolves empty still overrides the global fallback"
+    );
+}
+
+#[test]
 fn simulation_config_hash_covers_phobos_make_infantry_owner() {
     let make = |owner: &str| {
         let ini = IniFile::from_str(
@@ -902,7 +945,10 @@ fn simulation_config_hash_covers_phobos_curtain_settings() {
     effect.source_ini_hash = base.source_ini_hash;
     assert!(effect.phobos(), "the key turns Phobos on");
     assert_eq!(
-        effect.invulnerability_globals.iron_curtain.effect_on_organics,
+        effect
+            .invulnerability_globals
+            .iron_curtain
+            .effect_on_organics,
         crate::rules::invulnerability_rules::IronCurtainEffect::Ignore,
         "the global key is parsed"
     );

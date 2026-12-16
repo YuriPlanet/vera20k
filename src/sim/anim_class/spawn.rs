@@ -621,26 +621,9 @@ pub(crate) fn spawn_combat_explosion_anim_with_z_adjust(
     ) {
         Ok(id) => {
             if let Some(house) = owner_house {
-                substrate.set_anim_owner_house(id, house);
-                // `SetAnimOwnerHouseKind` updates LightConvert only for a
-                // `MakeInfantry=` type or a `CreateUnit=` type with
-                // `CreateUnit.RemapAnim=`, and not for a defeated House.
-                if rules.phobos() {
-                    let (make_infantry, create_unit) = {
-                        let name = interner.resolve(type_name);
-                        rules
-                            .art()
-                            .anim_runtime_config(name)
-                            .map_or((false, None), |config| {
-                                (config.make_infantry > -1, config.phobos_create_unit)
-                            })
-                    };
-                    let remaps = make_infantry || create_unit.is_some_and(|(_, remap)| remap);
-                    let defeated = houses.get(&house).is_some_and(|state| state.is_defeated());
-                    if remaps && !defeated {
-                        substrate.anims.set_anim_house_remap(id, house);
-                    }
-                }
+                assign_combat_explosion_owner_house(
+                    substrate, interner, houses, rules, type_name, id, house,
+                );
             }
             Some(id)
         }
@@ -650,6 +633,38 @@ pub(crate) fn spawn_combat_explosion_anim_with_z_adjust(
                 interner.resolve(type_name)
             );
             None
+        }
+    }
+}
+
+/// Install the Phobos Bullet-tail animation owner after construction
+/// (`AnimExt::SetAnimOwnerHouseKind`): store the owner House and update
+/// LightConvert only for a `MakeInfantry=` type or a `CreateUnit=` type with
+/// `CreateUnit.RemapAnim=`, and not for a defeated House.
+pub(crate) fn assign_combat_explosion_owner_house(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+    type_name: InternedId,
+    id: AnimId,
+    house: InternedId,
+) {
+    substrate.set_anim_owner_house(id, house);
+    if rules.phobos() {
+        let (make_infantry, create_unit) = {
+            let name = interner.resolve(type_name);
+            rules
+                .art()
+                .anim_runtime_config(name)
+                .map_or((false, None), |config| {
+                    (config.make_infantry > -1, config.phobos_create_unit)
+                })
+        };
+        let remaps = make_infantry || create_unit.is_some_and(|(_, remap)| remap);
+        let defeated = houses.get(&house).is_some_and(|state| state.is_defeated());
+        if remaps && !defeated {
+            substrate.anims.set_anim_house_remap(id, house);
         }
     }
 }

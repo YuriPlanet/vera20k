@@ -2079,9 +2079,7 @@ impl RuleSet {
             .unwrap_or_default();
         let kratos_ai_attack_friendlies = ini
             .section("CombatDamage")
-            .map(
-                crate::rules::kratos_ai_attack_friendlies::KratosAiAttackFriendlies::read,
-            )
+            .map(crate::rules::kratos_ai_attack_friendlies::KratosAiAttackFriendlies::read)
             .unwrap_or_default();
 
         // [CombatDamage] IonCannonWarhead, C4Warhead and CrushWarhead: the
@@ -2206,6 +2204,33 @@ impl RuleSet {
                     .collect()
             })
             .unwrap_or_default();
+
+        // Phobos `TemplateDef.h` `parse_values` resolves each `SplashList`
+        // token through `AnimTypeClass::Find` and drops unknown names. The
+        // final animation registry is projected here, after every rules layer
+        // has merged, so resolve and canonicalize the per-warhead lists once.
+        // A present list that resolves to nothing stays `Some(Vec::new())` and
+        // does not fall back to `[CombatDamage] SplashList`.
+        let anim_type_names: std::collections::BTreeSet<String> = ini
+            .section("Animations")
+            .into_iter()
+            .flat_map(|section| section.registry_ids())
+            .map(|name| name.to_ascii_uppercase())
+            .filter(|name| !name.is_empty())
+            .collect();
+        for warhead in &mut warhead_types {
+            if let Some(list) = warhead.phobos_anim.splash_list.as_mut() {
+                *list = list
+                    .iter()
+                    .filter_map(|name| {
+                        anim_type_names
+                            .iter()
+                            .find(|valid| valid.eq_ignore_ascii_case(name))
+                            .cloned()
+                    })
+                    .collect();
+            }
+        }
 
         let mut rules = RuleSet {
             object_list,
@@ -2371,13 +2396,7 @@ impl RuleSet {
             anim_type_art_read_states: Vec::new(),
             anim_type_images: Vec::new(),
             anim_type_references: Vec::new(),
-            anim_type_names: ini
-                .section("Animations")
-                .into_iter()
-                .flat_map(|section| section.registry_ids())
-                .map(|name| name.to_ascii_uppercase())
-                .filter(|name| !name.is_empty())
-                .collect(),
+            anim_type_names,
             effect_assets: crate::rules::effect_asset_catalog::EffectAssetCatalog::default(),
             voxel_assets: crate::rules::voxel_asset_catalog::VoxelAssetCatalog::default(),
             voxel_model_plan: processed.voxel_model_plan().clone(),
