@@ -533,7 +533,7 @@ impl Simulation {
             &mut self.houses,
             &mut self.power_states,
             id,
-            rules.ares_form(),
+            rules.refreshes_temporal_factories(),
         );
         if self
             .substrate

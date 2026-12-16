@@ -1049,7 +1049,7 @@ impl Simulation {
                 // visit, so every factory observes the wallet after that
                 // object's repair. The tank-bunker install runs in the
                 // bunker's Repair mission.
-                if rules.ares() {
+                if rules.ares() || !self.substrate.ares_temporal_factory_refresh().is_empty() {
                     ares_refresh_temporal_factories(&mut self.substrate, &self.interner, rules);
                     // The queue refreshes it left (BuildingExt::
                     // UpdateFactoryQueues `10013250`), before the sweep.
