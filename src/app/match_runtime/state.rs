@@ -1479,6 +1479,12 @@ mod tests {
         assert!(multiplayer_pause_reached(pause, 43, false));
         pause.pending = true;
         assert!(multiplayer_pause_reached(pause, 43, false));
+        // Live watchers cannot request pause/resume (`available == false`),
+        // but must still honor the authenticated stream pause barrier.
+        pause.available = false;
+        pause.pending = false;
+        assert!(!multiplayer_pause_reached(pause, 42, false));
+        assert!(multiplayer_pause_reached(pause, 43, false));
         pause.paused = false;
         assert!(!multiplayer_pause_reached(pause, 43, false));
     }

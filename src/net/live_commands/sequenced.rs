@@ -153,8 +153,11 @@ pub struct SequencedTiming {
 }
 
 /// Authenticated relay capability and the latest contiguous pause marker.
-/// A client still finishes `frame` before it is stopped; this state never
-/// pauses a local simulation ahead of another participant's canonical input.
+/// `available` reports whether this client may request pause/resume (always
+/// `false` for live watchers); `paused` reports whether the healthy stream is
+/// paused after `frame`. A client still finishes `frame` before it is stopped;
+/// this state never pauses a local simulation ahead of another participant's
+/// canonical input.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MultiplayerPauseStatus {
     pub available: bool,
@@ -1186,7 +1189,7 @@ impl SequencedSession {
                 && self.active_sources != 0
                 && self.pause_supported_sources & self.active_sources == self.active_sources,
             pending: self.pause_request.is_some(),
-            paused: self.pause.paused,
+            paused: !self.failed() && self.pause.paused,
             frame: self.pause.frame,
             epoch: self.pause.epoch,
         }
