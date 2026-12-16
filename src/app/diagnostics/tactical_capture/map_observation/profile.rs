@@ -114,7 +114,15 @@ impl MapPresentationProfile {
                 break;
             }
             let (input, world) = match_state.camera_mut();
-            camera::animate_zoom(platform, renderer, screen, input, world, settings);
+            camera::animate_zoom(
+                platform,
+                renderer,
+                screen,
+                input,
+                world,
+                settings,
+                camera::ZoomClock::ExactStep,
+            );
         }
         let zoom = match_state.input.zoom_level();
         ensure!(
