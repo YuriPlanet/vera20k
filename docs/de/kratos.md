@@ -244,8 +244,13 @@ Verdrahtete Effekt-/Statusmodule: `Status.FirepowerMultiplier`, `ArmorMultiplier
 `ForceDecloak`; `Weapon.Disable`; `NoMoneyNoTalk`-Lieferung; `Freeze.Enable`; `DamageSelf`
 (`Damage`, `ROF`, `Warhead`, `IgnoreArmor`, `FirepowerMultiplier`, `Peaceful`,
 `TriggeredTimes`); `DestroySelf` (`Delay`, `Peaceful`, `InTransport`); `Immune`
-(`AntiWarheads`, `AcceptWarheads`, `Radiation`, `Poison`, `PsionicWeapons`, `EMP` — die
-Konsumenten für Psionik, Parasit, Temporal und Magnetron fehlen noch); `Counter`/`CountTrigger`
+(`AntiWarheads`, `AcceptWarheads`, `Radiation`, `Poison`, `PsionicWeapons`, `EMP` sowie
+`MindControl`/`Berserk`, `Psychic`, `Chrono`, `EMP` und Parasit-Immunitätsprüfungen — die
+Immunitätspartikel für „keine Wirkung auf derselben Seite wie der Schütze" fehlen noch);
+das übergeordnete Aktivierungsband für Gesundheitsprozente (`ActiveWhenHealthPercent`/
+`DeactiveWhenHealthPercent` pausieren/fortsetzen und überspringen die Statusfaltung);
+`Transform` (`Transform.Type` wechselt den Einheitentyp während der Laufzeit und stellt den
+Originaltyp bei Ende/Tod wieder her); `Counter`/`CountTrigger`
 (`Mark`, `Num`/`Max`/`Min`, `RemoveWhenNums`, `ReactionMode`/`Reaction.*`-Schild und
 Trefferpunkt-Verbrauch im Schadensempfänger); `Stack` (`Watch`, `WatchMission`,
 `Level`/`Condition`, Anhängen/Quell-Abruf und Entfernen); `Ammo`/`AmmoTrigger` (`Num`/`NumType`/
@@ -265,13 +270,18 @@ Bereichsscan mit `Types`/`GetTypes`, Filtern, Entfernungssortierung und `MaxAtta
 `Teleport` (`MoveTo`/`Offset` als ausrichtungsrelative FLH, `RangeMin`/`RangeMax`,
 `Distance`, `Delay`, `ClearTarget` und `TriggeredTimes` versetzen den Host), `Scatter`
 (erster Frame wandelt `MoveToFLH` in eine Zielzelle um, danach Scatter-Follow-up),
-`BlackHole` (frame-weiser `Range`/Filter-/Entfernungsscan zieht Nicht-Host-Einheiten mit
-`CaptureSpeed`, `FullAirspace`/`ClearTarget` zum Host), `GiftBox` (spawnt beim Host-Tod
-Geschenke über `OpenWhenDestroyed`, `Types`/`RandomType`/Gewichte, `Chances` und `Nums`,
-mit Ring-Suche nach einer freien Zelle) und `DestroyAnim` (spielt beim Host-Tod die
-konfigurierte `Types`/`Random`-Animation) und `AttackBeacon` (`Rate`/`TriggeredTimes`-
-getakteter Scan nach wartenden/Wach-Einheiten in Reichweite; `Types`/`Nums` und
-Gesamt-`Count` begrenzen die Rekrutierung auf Host bzw. Host-Zelle, standardmäßig nur
+`BlackHole` (frame-weiser `Range`/Elite-`EliteRange`/Filter-/Entfernungsscan zieht Nicht-Host-Einheiten mit
+`CaptureSpeed`, `FullAirspace`/`ClearTarget` zum Host), `GiftBox` (spawnt beim Host-Tod oder beim
+Absinken der Gesundheit auf `OpenWhenHealthPercent` nach `Delay`/`RandomDelay` Geschenke über
+`Types`/`RandomType`/Gewichte, `Chances`, `Nums`, `Dynamic`/`DynamicFromSource`, mit
+`OnlyOpenWhenMarks`, Ring-Suche nach einer freien Zelle, `Remove`/`Explodes`-Aufräumen sowie
+`HealthNumber`/`InheritHealthNumber`/`IsTransform`-Gesundheitsvererbung und Transformationszwang);
+`Host` (nutzt denselben Spawn-Pfad und erzwingt `Remove=no`, `Destroy=no`, `EmptyCell=yes`,
+Standard-`RandomRange=1` und deaktiviert Passagier-/ROF-/Munitions-/AE-Vererbung gemäß `HostData`),
+`DestroyAnim` (spielt beim Host-Tod die konfigurierte `Types`/`Random`-Animation) und
+`AttackBeacon` (`Rate`/`TriggeredTimes`-getakteter Scan nach wartenden/Wach-Einheiten in Reichweite;
+Basis- oder `EliteData`-`Types`/`Nums`/`Rate`/`RangeMin`/`RangeMax`/`Force`/`Count`/`TargetToCell`
+und Gesamt-`Count` begrenzen die Rekrutierung auf Host bzw. Host-Zelle, standardmäßig nur
 das eigene Haus und bei zivilen Hosts deaktiviert) und `Animation` (spielt beim Start
 `ActiveAnim`, hält `IdleAnim` am Host und entfernt sie beim Ende synchron, danach
 `DoneAnim`, mit Slot-`Offset` als hostrelativem FLH), `DamageSelf.WarheadAnim`
@@ -279,9 +289,11 @@ das eigene Haus und bei zivilen Hosts deaktiviert) und `Animation` (spielt beim 
 `DamageSelf.Decloak` (ohne es verliert ein getarnter Host direkt Gesundheit statt
 `ReceiveDamage` zu durchlaufen, außer der Treffer ist tödlich; mit ihm normaler
 Receiver), und `FireSuper` (löst nach einem erfolgreichen Schuss konfigurierte Superwaffen
-über `WeaponIndex`, `Reload`, `ToTarget`, `Chances`, `RealLaunch`, `TriggeredTimes` und
-Zivilisten-Gate aus; bei nicht-`RealLaunch` wird vor dem Stock-`Launch` zwangsweise
-aufgeladen). Die Anhänge-Vorbedingungen implementieren `PenetratesIronCurtain` (verweigert
+über Basis- oder Elite-`WeaponIndex`, `Reload`, `ToTarget`, Elite-`EliteTypes`/`EliteChances`/`EliteRealLaunch`,
+`Chances`, `RealLaunch`, `TriggeredTimes` und Zivilisten-Gate aus; bei nicht-`RealLaunch`
+wird vor dem Stock-`Launch` zwangsweise aufgeladen), `AutoWeapon` (bei gesetztem `WeaponIndex`
+und aktuellem Hostziel mit `FireToTarget` feuert die Primär-/Sekundärwaffenslot, mit Elite-`EliteWeaponIndex`
+und `FireOnce`, das den Effekt nach einem Schuss beendet). Die Anhänge-Vorbedingungen implementieren `PenetratesIronCurtain` (verweigert
 das Anhängen an ein Ziel mit aktivem Eisenem Vorhang/Unverwundbarkeit, sofern nicht gesetzt)
 sowie `AttachNeedMoney`/`ReceiverNeedMoney` (beide lesen das verfügbare Geld des
 Quellhauses: positive Schwellen verlangen mindestens diesen Betrag, negative verweigern
@@ -290,14 +302,13 @@ Geld oberhalb des Absolutwerts).
 Residuen: Die übrigen Effekt-/Statusmodule werden in `KratosAeType` gelesen, ihre
 Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Animation`-Tarnung entfernen/transparent/Sichtbarkeit,
 `Deselect`- und `Paintball`-UI-/Render-Konsumenten, `OverrideWeapon`-Ausführung,
-`Stand`, `Transform`, `ECM`,
-`ExtraFire`, `AutoWeapon`, `Host`, `Info`, `Pump`,
-`AntiBullet`, `Vector`, `Offset`, Bullet-Zielanbringung
-und dynamische `EffectData`-Aktivierungsgates); `GiftBox` implementiert derzeit nur
-das einfache Spawnen beim Tod; `OpenWhenHealthPercent`, `EliteData`, Verzögerung,
-Vererbung von Gesundheit/Passagieren/Waffen/AE und das volle `Host`-Verhalten folgen
-noch; `AttackBeacon`-Elitedaten, Stromabschalt-Gate und exakte `CanAttack`-Prüfung
-bleiben Residuen; `FireSuper`-`EliteData` bleibt Residuum; `DamageReaction`/`DamageControl`-Tödlichkeitsprüfungen vergleichen
+`Stand`, `ECM`, `ExtraFire`, `Info`, `Pump`,
+`AntiBullet`, `Vector`, `Offset`, die Immunitätspartikel für „gleiche Seite wie Schütze",
+Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates wie `Powered`, `AffectWho`
+und `DeactiveWhenCivilian`); `AutoWeapon`-benutzerdefinierte `Types`, Scheinziel- und
+`IsAttackerMark`-Zweige, `GiftBox`-`EliteData` und Passagier-/Waffen-/AE-Vererbung sowie die
+vollständige `Host`-Vererbung/-Transformation folgen noch; `AttackBeacon`-Stromabschalt-Gate und exakte
+`CanAttack`-Prüfung bleiben Residuen; `DamageReaction`/`DamageControl`-Tödlichkeitsprüfungen vergleichen
 eingehenden Schaden mit aktueller Gesundheit statt mit rüstungsgeschätztem Realschaden;
 Reaktionsanimationen/DamageText-UI und Elite-`ResetTimes` sind nicht angeschlossen;
 `Revenge`-Waffenkonter (`Types`/`WeaponIndex`) werden gelesen, aber nicht abgefeuert;

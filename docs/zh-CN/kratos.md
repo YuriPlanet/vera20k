@@ -229,7 +229,10 @@ Kratos 的 AttachEffectTypes 没有独立的类型注册表：规则中任意段
 `NoMoneyNoTalk` 供给值；`Freeze.Enable`；`DamageSelf`（`Damage`、`ROF`、`Warhead`、
 `IgnoreArmor`、`FirepowerMultiplier`、`Peaceful`、`TriggeredTimes`）；`DestroySelf`
 （`Delay`、`Peaceful`、`InTransport`）；`Immune`（`AntiWarheads`、`AcceptWarheads`、
-`Radiation`、`Poison`、`PsionicWeapons`、`EMP`——“对开火者同方无效”的免疫粒子等尚未接入）；
+`Radiation`、`Poison`、`PsionicWeapons`、`EMP`，以及 `MindControl`/`Berserk`、`Psychic`、
+`Chrono`、`EMP` 与寄生免疫检查——“对开火者同方无效”的免疫粒子等尚未接入）；
+顶层健康百分比激活带（`ActiveWhenHealthPercent`/`DeactiveWhenHealthPercent` 暂停/恢复并跳过状态折叠）；
+`Transform`（`Transform.Type` 激活切换单位类型，结束或死亡时还原原类型）；
 `Counter`/`CountTrigger`（`Mark`、`Num`/`Max`/`Min`、`RemoveWhenNums`，以及伤害接收处的
 `ReactionMode`/`Reaction.*` 护盾与扣点数反应）；`Stack`（`Watch`、`WatchMission`、
 `Level`/`Condition`、附着/来源获取与移除动作）；`Ammo`/`AmmoTrigger`（`Num`/`NumType`/
@@ -243,16 +246,15 @@ Kratos 的 AttachEffectTypes 没有独立的类型注册表：规则中任意段
 `DamageEnemyPercent`、`DamageSourcePercent`、`Realtime`/致死触发、`FromSource`/`ToSource`、`ActiveOnce`、
 弹头过滤与对报复目标附加 AE）在真实伤害阶段生效；`TurretSpin`（`Speed`/`SweepPeriod`
 转动炮塔朝向）和 `Broadcast`（按 `Rate` 对范围内候选附加 `Types`/`GetTypes`，含过滤、
-距离排序与 `MaxAttachTechno` 上限）；`Teleport`（按 `MoveTo`/`Offset` 的朝向 FLH 偏移、`RangeMin`/`RangeMax`、`Distance`、`Delay`、`ClearTarget` 与 `TriggeredTimes` 直接传送宿主）、`Scatter`（首次把 `MoveToFLH` 换算为目标格，之后推送散射 follow-up）、`BlackHole`（按 `Range`/过滤/距离排序把非宿主单位逐帧拉向宿主，支持 `CaptureSpeed`、`FullAirspace`/`ClearTarget`）、`GiftBox`（宿主死亡时按 `OpenWhenDestroyed`、`Types`/`RandomType`/权重、`Chances` 与 `Nums` 生成礼物单位，支持同格失败后环形搜寻空格）和 `DestroyAnim`（宿主死亡时按 `Types`/`Random` 播放配置动画）和 `AttackBeacon`（按 `Rate`/`TriggeredTimes` 扫描范围内的待命/警戒单位，按 `Types`/`Nums` 和总 `Count` 限制令其将攻击目标设为宿主或宿主格，缺省只招募同房屋且平民宿主停用）和 `Animation`（开始时播放 `ActiveAnim`、受击时播放 `HitAnim`、持续播放 `IdleAnim` 并在效果结束时同步销毁、结束时播放 `DoneAnim`，支持 `Offset` 相对宿主 FLH），以及 `DamageSelf.WarheadAnim`（触发时按弹头播放命中动画）和 `DamageSelf.Decloak`（未开启时对隐形宿主直接扣血、不进入 `ReceiveDamage`，致死或显式开启时走正常受伤结算），以及 `FireSuper`（成功开火后按 `WeaponIndex`、`Reload` 与 `ToTarget` 触发配置的超级武器，支持 `Chances`/`RealLaunch`/`TriggeredTimes` 与平民停用，非 `RealLaunch` 会强制充满后按原版 `Launch` 结算）；附加前置检查实现 `PenetratesIronCurtain`（未穿透时拒绝处于生效铁幕/无敌状态的宿主）与 `AttachNeedMoney`/`ReceiverNeedMoney`（均读取来源房屋可用资金，正数要求不低于阈值、负数拒绝高于绝对值）。
+距离排序与 `MaxAttachTechno` 上限）；`Teleport`（按 `MoveTo`/`Offset` 的朝向 FLH 偏移、`RangeMin`/`RangeMax`、`Distance`、`Delay`、`ClearTarget` 与 `TriggeredTimes` 直接传送宿主）、`Scatter`（首次把 `MoveToFLH` 换算为目标格，之后推送散射 follow-up）、`BlackHole`（按 `Range`/精英 `EliteRange`/过滤/距离排序把非宿主单位逐帧拉向宿主，支持 `CaptureSpeed`、`FullAirspace`/`ClearTarget`）、`GiftBox`（宿主死亡或血量降到 `OpenWhenHealthPercent` 时按 `Delay`/`RandomDelay` 延迟，按 `Types`/`RandomType`/权重、`Chances`、`Nums`、`Dynamic`/`DynamicFromSource` 生成礼物单位，支持 `OnlyOpenWhenMarks`、同格失败后环形搜寻空格、`Remove`/`Explodes` 销毁、`HealthNumber`/`InheritHealthNumber`/`IsTransform` 血量继承与变换强制继承）；`Host`（复用同一生成通道，并按 `HostData` 强制 `Remove=no`、`Destroy=no`、`EmptyCell=yes`、默认 `RandomRange=1` 且关闭乘员/ROF/弹药/AE 继承）和 `DestroyAnim`（宿主死亡时按 `Types`/`Random` 播放配置动画）和 `AttackBeacon`（按 `Rate`/`TriggeredTimes` 扫描范围内的待命/警戒单位，按基础或 `EliteData` 的 `Types`/`Nums`/`Rate`/`RangeMin`/`RangeMax`/`Force`/`Count`/`TargetToCell` 与总 `Count` 限制令其将攻击目标设为宿主或宿主格，缺省只招募同房屋且平民宿主停用）和 `Animation`（开始时播放 `ActiveAnim`、受击时播放 `HitAnim`、持续播放 `IdleAnim` 并在效果结束时同步销毁、结束时播放 `DoneAnim`，支持 `Offset` 相对宿主 FLH），以及 `DamageSelf.WarheadAnim`（触发时按弹头播放命中动画）和 `DamageSelf.Decloak`（未开启时对隐形宿主直接扣血、不进入 `ReceiveDamage`，致死或显式开启时走正常受伤结算），以及 `FireSuper`（成功开火后按基础或精英 `WeaponIndex`、`Reload` 与 `ToTarget` 触发配置的超级武器，支持精英 `EliteTypes`/`EliteChances`/`EliteRealLaunch`、`Chances`/`RealLaunch`/`TriggeredTimes` 与平民停用，非 `RealLaunch` 会强制充满后按原版 `Launch` 结算）、`AutoWeapon`（`WeaponIndex` 存在时在宿主持有当前目标且满足 `FireToTarget` 时用主/副武器槽开火，支持精英 `EliteWeaponIndex` 与 `FireOnce` 结束后移除）；附加前置检查实现 `PenetratesIronCurtain`（未穿透时拒绝处于生效铁幕/无敌状态的宿主）与 `AttachNeedMoney`/`ReceiverNeedMoney`（均读取来源房屋可用资金，正数要求不低于阈值、负数拒绝高于绝对值）。
 
 残差：其余 Kratos 效果/状态模块的键已解析进 `KratosAeType`，但运行时消费者尚未接线：
 `Animation` 的隐身移除/半透明与可见性、`Deselect` 与
 `Paintball` 的界面/绘制消费者、`OverrideWeapon` 的武器替换执行、`Stand`、
-`Transform`、`ECM`、
-`ExtraFire`、`AutoWeapon`、`Host`、`Info`、`Pump`、
-`AntiBullet`、`Vector`、`Offset`、`Immune` 的心灵控制/寄生/超时空/磁电消费者、Bullet 目标附着及
-`EffectData` 的动态激活条件）尚未实现；`GiftBox` 目前仅实现死亡开箱基础生成，
-`OpenWhenHealthPercent`、`EliteData`、延迟、血量/乘员/武器/AE 继承及 `Host` 的完整逻辑仍需后续补齐；`AttackBeacon` 的精英数据、断电停用和 `CanAttack` 精确判定仍为残差；`FireSuper` 的 `EliteData` 仍为残差；`DamageReaction`/`DamageControl` 的致死判定暂以入射伤害对比
+`ECM`、`ExtraFire`、`Info`、`Pump`、
+`AntiBullet`、`Vector`、`Offset`、`Immune` 的“对开火者同方无效”粒子免疫、Bullet 目标附着及
+`EffectData` 的动态激活条件（`Powered`、`AffectWho`、`DeactiveWhenCivilian` 等）；`AutoWeapon` 的自定义 `Types`、假目标与 `IsAttackerMark` 分支、
+`GiftBox` 的 `EliteData` 与乘员/武器/AE 继承、`Host` 的完整继承与变换逻辑仍需后续补齐；`AttackBeacon` 的断电停用和 `CanAttack` 精确判定仍为残差；`DamageReaction`/`DamageControl` 的致死判定暂以入射伤害对比
 当前血量，未按护甲估算真实伤害，响应动画/伤害文字界面和精英 `ResetTimes` 也尚未接线；`Revenge` 的
 武器反击（`Types`/`WeaponIndex`）已解析但尚未开火，反伤走直接伤害 follow-up 且使用 C4 弹头与忽略防御，
 而非原版无弹头的 `TakeDamage(amount, crewed)`；规则键大多已读入结构但未消费，这些是后续链条。

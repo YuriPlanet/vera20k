@@ -3354,16 +3354,24 @@ pub struct KratosAeGiftBox {
     pub random_delay: [i32; 2],
     pub remove: bool,
     pub destroy: bool,
+    pub real_coords: bool,
     pub random_range: i32,
     pub empty_cell: bool,
     pub open_when_destroyed: bool,
     pub open_when_health_percent: bool,
     pub open_health_percent: f64,
+    pub only_open_when_marks: Vec<String>,
     pub is_transform: bool,
     pub inherit_health: bool,
     pub health_percent: f64,
+    pub health_number: i32,
+    pub inherit_health_number: bool,
     pub inherit_target: bool,
     pub inherit_experience: bool,
+    pub inherit_passenger: bool,
+    pub inherit_rof: bool,
+    pub inherit_ammo: bool,
+    pub inherit_ae: bool,
     pub attach_effects: Vec<String>,
     pub attach_chances: Vec<f64>,
 }
@@ -3385,16 +3393,24 @@ impl Default for KratosAeGiftBox {
             random_delay: [0, 0],
             remove: true,
             destroy: false,
+            real_coords: false,
             random_range: 0,
             empty_cell: false,
             open_when_destroyed: false,
             open_when_health_percent: false,
             open_health_percent: 0.0,
+            only_open_when_marks: Vec::new(),
             is_transform: false,
             inherit_health: false,
             health_percent: 1.0,
+            health_number: 0,
+            inherit_health_number: false,
             inherit_target: true,
             inherit_experience: true,
+            inherit_passenger: false,
+            inherit_rof: false,
+            inherit_ammo: false,
+            inherit_ae: false,
             attach_effects: Vec::new(),
             attach_chances: Vec::new(),
         }
@@ -3424,8 +3440,29 @@ impl KratosAeGiftBox {
             &format!("{title}OpenWhenHealthPercent"),
             self.open_health_percent,
         );
+        let is_transform = section.read_bool(&format!("{title}IsTransform"), self.is_transform);
+        let health_number = section.read_int(&format!("{title}HealthNumber"), self.health_number);
+        let inherit_health_number = section.read_bool(
+            &format!("{title}InheritHealthNumber"),
+            self.inherit_health_number,
+        );
+        let mut health_percent =
+            section.read_double(&format!("{title}HealthPercent"), self.health_percent);
+        let mut inherit_health;
+        if health_percent <= 0.0 {
+            health_percent = 1.0;
+            inherit_health = true;
+        } else {
+            health_percent = health_percent.min(1.0);
+            inherit_health = false;
+        }
+        if health_number > 0 || inherit_health_number {
+            inherit_health = true;
+        }
+        let is_host = title.eq_ignore_ascii_case("Host.");
+        let default_random_range = if is_host { 1 } else { self.random_range };
         let enabled = !gifts.is_empty() || dynamic || dynamic_from_source;
-        Self {
+        let mut value = Self {
             activation,
             enabled,
             title: title.to_owned(),
@@ -3440,7 +3477,8 @@ impl KratosAeGiftBox {
             random_delay: read_minmax(section, &format!("{title}RandomDelay"), self.random_delay),
             remove: section.read_bool(&format!("{title}Remove"), self.remove),
             destroy: section.read_bool(&format!("{title}Explodes"), self.destroy),
-            random_range: section.read_int(&format!("{title}RandomRange"), self.random_range),
+            real_coords: section.read_bool(&format!("{title}RealCoords"), self.real_coords),
+            random_range: section.read_int(&format!("{title}RandomRange"), default_random_range),
             empty_cell: section.read_bool(&format!("{title}RandomToEmptyCell"), self.empty_cell),
             open_when_destroyed: section.read_bool(
                 &format!("{title}OpenWhenDestroyed"),
@@ -3448,17 +3486,29 @@ impl KratosAeGiftBox {
             ),
             open_when_health_percent: open_health_percent > 0.0 && open_health_percent < 1.0,
             open_health_percent,
-            is_transform: section.read_bool(&format!("{title}IsTransform"), self.is_transform),
-            inherit_health: section
-                .read_bool(&format!("{title}InheritHealth"), self.inherit_health),
-            health_percent: section
-                .read_double(&format!("{title}HealthPercent"), self.health_percent),
+            only_open_when_marks: section
+                .read_list(&format!("{title}OnlyOpenWhenMarks"), LIST_CAP)
+                .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                .unwrap_or_else(|| self.only_open_when_marks.clone()),
+            is_transform,
+            inherit_health,
+            health_percent,
+            health_number,
+            inherit_health_number,
             inherit_target: section
                 .read_bool(&format!("{title}InheritTarget"), self.inherit_target),
             inherit_experience: section.read_bool(
-                &format!("{title}InheritExperience"),
-                self.inherit_experience,
+                &format!("{title}InheritExp"),
+                section.read_bool(
+                    &format!("{title}InheritExperience"),
+                    self.inherit_experience,
+                ),
             ),
+            inherit_passenger: section
+                .read_bool(&format!("{title}InheritPassenger"), self.inherit_passenger),
+            inherit_rof: section.read_bool(&format!("{title}InheritROF"), self.inherit_rof),
+            inherit_ammo: section.read_bool(&format!("{title}InheritAmmo"), self.inherit_ammo),
+            inherit_ae: section.read_bool(&format!("{title}InheritAE"), self.inherit_ae),
             attach_effects: section
                 .read_list(&format!("{title}AttachEffects"), LIST_CAP)
                 .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
@@ -3468,7 +3518,34 @@ impl KratosAeGiftBox {
                 &format!("{title}AttachChances"),
                 &self.attach_chances,
             ),
+        };
+        if value.is_transform {
+            value.remove = true;
+            value.destroy = false;
+            value.open_when_destroyed = false;
+            value.open_when_health_percent = false;
+            value.health_percent = 1.0;
+            value.inherit_health = true;
+            value.inherit_health_number = true;
+            value.inherit_target = true;
+            value.inherit_experience = true;
+            value.inherit_passenger = true;
+            value.inherit_rof = true;
+            value.inherit_ammo = true;
+            value.inherit_ae = true;
         }
+        if is_host && !value.is_transform {
+            // HostData::Read forces these after the shared GiftBoxData read.
+            value.remove = false;
+            value.destroy = false;
+            value.empty_cell = true;
+            value.is_transform = false;
+            value.inherit_passenger = false;
+            value.inherit_rof = false;
+            value.inherit_ammo = false;
+            value.inherit_ae = false;
+        }
+        value
     }
 }
 
@@ -3535,6 +3612,15 @@ pub struct KratosAeAttackBeacon {
     pub force: bool,
     pub count: i32,
     pub target_to_cell: bool,
+    pub elite_enabled: bool,
+    pub elite_types: Vec<String>,
+    pub elite_nums: Vec<i32>,
+    pub elite_rate: i32,
+    pub elite_range_min: f64,
+    pub elite_range_max: f64,
+    pub elite_force: bool,
+    pub elite_count: i32,
+    pub elite_target_to_cell: bool,
 }
 
 impl Default for KratosAeAttackBeacon {
@@ -3560,6 +3646,15 @@ impl Default for KratosAeAttackBeacon {
             force: false,
             count: 1,
             target_to_cell: false,
+            elite_enabled: false,
+            elite_types: Vec::new(),
+            elite_nums: Vec::new(),
+            elite_rate: 0,
+            elite_range_min: 0.0,
+            elite_range_max: -1.0,
+            elite_force: false,
+            elite_count: 1,
+            elite_target_to_cell: false,
         }
     }
 }
@@ -3577,20 +3672,43 @@ impl KratosAeAttackBeacon {
             .read_list(&format!("{title}EliteTypes"), LIST_CAP)
             .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
             .unwrap_or_default();
+        let elite_enable_key = section.read_bool(&format!("{title}EliteEnable"), false);
+        let elite_enabled = elite_enable_key || !elite_types.is_empty();
+        let nums = section
+            .read_int_list(&format!("{title}Nums"))
+            .unwrap_or_else(|| self.nums.clone());
+        let rate = section.read_int(&format!("{title}Rate"), self.rate);
+        let range_min = section.read_double(&format!("{title}RangeMin"), self.range_min);
+        let range_max = section.read_double(&format!("{title}RangeMax"), self.range_max);
+        let force = section.read_bool(&format!("{title}Force"), self.force);
+        let count = section.read_int(&format!("{title}Count"), self.count);
+        let target_to_cell =
+            section.read_bool(&format!("{title}TargetToCell"), self.target_to_cell);
+        let elite_nums = section
+            .read_int_list(&format!("{title}EliteNums"))
+            .unwrap_or_else(|| nums.clone());
         Self {
-            enabled: enable_key || !types.is_empty() || !elite_types.is_empty(),
+            enabled: enable_key || !types.is_empty() || elite_enabled,
             activation,
             enable_key,
             types,
-            nums: section
-                .read_int_list(&format!("{title}Nums"))
-                .unwrap_or_else(|| self.nums.clone()),
-            rate: section.read_int(&format!("{title}Rate"), self.rate),
-            range_min: section.read_double(&format!("{title}RangeMin"), self.range_min),
-            range_max: section.read_double(&format!("{title}RangeMax"), self.range_max),
-            force: section.read_bool(&format!("{title}Force"), self.force),
-            count: section.read_int(&format!("{title}Count"), self.count),
-            target_to_cell: section.read_bool(&format!("{title}TargetToCell"), self.target_to_cell),
+            nums,
+            rate,
+            range_min,
+            range_max,
+            force,
+            count,
+            target_to_cell,
+            elite_enabled,
+            elite_types,
+            elite_nums,
+            elite_rate: section.read_int(&format!("{title}EliteRate"), rate),
+            elite_range_min: section.read_double(&format!("{title}EliteRangeMin"), range_min),
+            elite_range_max: section.read_double(&format!("{title}EliteRangeMax"), range_max),
+            elite_force: section.read_bool(&format!("{title}EliteForce"), force),
+            elite_count: section.read_int(&format!("{title}EliteCount"), count),
+            elite_target_to_cell: section
+                .read_bool(&format!("{title}EliteTargetToCell"), target_to_cell),
         }
     }
 }
@@ -3608,6 +3726,14 @@ pub struct KratosAeFireSuper {
     pub weapon_index: i32,
     pub to_target: bool,
     pub reload: i32,
+    pub elite_enabled: bool,
+    pub elite_types: Vec<String>,
+    pub elite_chances: Vec<f64>,
+    pub elite_launch_count: i32,
+    pub elite_real_launch: bool,
+    pub elite_weapon_index: i32,
+    pub elite_to_target: bool,
+    pub elite_reload: i32,
 }
 
 impl Default for KratosAeFireSuper {
@@ -3624,6 +3750,14 @@ impl Default for KratosAeFireSuper {
             weapon_index: -1,
             to_target: true,
             reload: -1,
+            elite_enabled: false,
+            elite_types: Vec::new(),
+            elite_chances: Vec::new(),
+            elite_launch_count: 1,
+            elite_real_launch: false,
+            elite_weapon_index: -1,
+            elite_to_target: true,
+            elite_reload: -1,
         }
     }
 }
@@ -3640,23 +3774,44 @@ impl KratosAeFireSuper {
         let enabled = !types.is_empty();
         // `FireSuperData::Read` sets the module flag from `Supers` itself.
         activation.enabled = enabled;
+        let chances = read_chance_list(section, &format!("{title}Chances"), &self.chances);
+        let launch_count = section.read_int(&format!("{title}LaunchCount"), self.launch_count);
+        let real_launch = section.read_bool(&format!("{title}RealLaunch"), self.real_launch);
+        let weapon_index = section.read_int(&format!("{title}Weapon"), self.weapon_index);
+        let to_target = section.read_bool(&format!("{title}ToTarget"), self.to_target);
+        let reload = section.read_int(&format!("{title}Reload"), self.reload);
+        let elite_title = format!("{title}Elite");
+        let elite_types: Vec<String> = section
+            .read_list(&format!("{elite_title}Types"), LIST_CAP)
+            .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+            .unwrap_or_default();
+        let elite_chances = read_chance_list(section, &format!("{elite_title}Chances"), &chances);
         Self {
-            enabled,
+            enabled: enabled || !elite_types.is_empty(),
             activation,
             types,
-            chances: read_chance_list(section, &format!("{title}Chances"), &self.chances),
+            chances,
             init_delay: section.read_int(&format!("{title}InitDelay"), self.init_delay),
             delay: section.read_int(&format!("{title}Delay"), self.delay),
-            launch_count: section.read_int(&format!("{title}LaunchCount"), self.launch_count),
-            real_launch: section.read_bool(&format!("{title}RealLaunch"), self.real_launch),
-            weapon_index: section.read_int(&format!("{title}Weapon"), self.weapon_index),
-            to_target: section.read_bool(&format!("{title}ToTarget"), self.to_target),
-            reload: section.read_int(&format!("{title}Reload"), self.reload),
+            launch_count,
+            real_launch,
+            weapon_index,
+            to_target,
+            reload,
+            elite_enabled: !elite_types.is_empty(),
+            elite_types,
+            elite_chances,
+            elite_launch_count: section
+                .read_int(&format!("{elite_title}LaunchCount"), launch_count),
+            elite_real_launch: section.read_bool(&format!("{elite_title}RealLaunch"), real_launch),
+            elite_weapon_index: section.read_int(&format!("{elite_title}Weapon"), weapon_index),
+            elite_to_target: section.read_bool(&format!("{elite_title}ToTarget"), to_target),
+            elite_reload: section.read_int(&format!("{elite_title}Reload"), reload),
         }
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KratosAeAutoWeapon {
     pub activation: KratosAeActivation,
     pub enabled: bool,
@@ -3667,41 +3822,95 @@ pub struct KratosAeAutoWeapon {
     pub fire_to_target: bool,
     pub is_on_target: bool,
     pub is_on_turret: bool,
+    pub is_on_world: bool,
     pub is_attacker_mark: bool,
+    pub receiver_attack: bool,
+    pub receiver_own_bullet: bool,
     pub attack_from_spawn_owner: bool,
+    pub elite_enabled: bool,
+    pub elite_weapon_index: i32,
+    pub elite_weapon_types: Vec<String>,
+    pub elite_random_types_num: i32,
+}
+
+impl Default for KratosAeAutoWeapon {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            enabled: false,
+            weapon_index: -1,
+            weapon_types: Vec::new(),
+            random_types_num: 0,
+            fire_once: false,
+            fire_to_target: false,
+            is_on_target: false,
+            is_on_turret: true,
+            is_on_world: false,
+            is_attacker_mark: false,
+            receiver_attack: true,
+            receiver_own_bullet: true,
+            attack_from_spawn_owner: false,
+            elite_enabled: false,
+            elite_weapon_index: -1,
+            elite_weapon_types: Vec::new(),
+            elite_random_types_num: 0,
+        }
+    }
 }
 
 impl KratosAeAutoWeapon {
     fn read(&self, section: &IniSection) -> Self {
         let title = "AutoWeapon.";
-        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let mut activation = KratosAeActivation::read(section, title, &self.activation);
         let weapon_index = section.read_int(&format!("{title}WeaponIndex"), self.weapon_index);
         let weapon_types = section
             .read_list(&format!("{title}Types"), LIST_CAP)
             .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
             .unwrap_or_else(|| self.weapon_types.clone());
+        let elite_title = format!("{title}Elite");
         let elite_types: Vec<String> = section
-            .read_list(&format!("{title}EliteTypes"), LIST_CAP)
+            .read_list(&format!("{elite_title}Types"), LIST_CAP)
             .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
             .unwrap_or_default();
-        let enabled = weapon_index >= 0 || !weapon_types.is_empty() || !elite_types.is_empty();
+        let elite_weapon_index = section.read_int(
+            &format!("{elite_title}WeaponIndex"),
+            self.elite_weapon_index,
+        );
+        let elite_enabled = elite_weapon_index >= 0 || !elite_types.is_empty();
+        let enabled = weapon_index >= 0 || !weapon_types.is_empty() || elite_enabled;
+        activation.enabled = enabled;
+        let random_types_num =
+            section.read_int(&format!("{title}RandomTypesNum"), self.random_types_num);
+        let receiver_attack =
+            section.read_bool(&format!("{title}ReceiverAttack"), self.receiver_attack);
+        let receiver_own_bullet_default = self.receiver_own_bullet && receiver_attack;
         Self {
             activation,
             enabled,
             weapon_index,
             weapon_types,
-            random_types_num: section
-                .read_int(&format!("{title}RandomTypesNum"), self.random_types_num),
+            random_types_num,
             fire_once: section.read_bool(&format!("{title}FireOnce"), self.fire_once),
             fire_to_target: section.read_bool(&format!("{title}FireToTarget"), self.fire_to_target),
             is_on_target: section.read_bool(&format!("{title}IsOnTarget"), self.is_on_target),
             is_on_turret: section.read_bool(&format!("{title}IsOnTurret"), self.is_on_turret),
+            is_on_world: section.read_bool(&format!("{title}IsOnWorld"), self.is_on_world),
             is_attacker_mark: section
                 .read_bool(&format!("{title}IsAttackerMark"), self.is_attacker_mark),
+            receiver_attack,
+            receiver_own_bullet: section.read_bool(
+                &format!("{title}ReceiverOwnBullet"),
+                receiver_own_bullet_default,
+            ),
             attack_from_spawn_owner: section.read_bool(
                 &format!("{title}AttackFromSpawnOwner"),
                 self.attack_from_spawn_owner,
             ),
+            elite_enabled,
+            elite_weapon_index,
+            elite_weapon_types: elite_types,
+            elite_random_types_num: section
+                .read_int(&format!("{elite_title}RandomTypesNum"), random_types_num),
         }
     }
 }
@@ -4006,6 +4215,7 @@ pub struct KratosAeBlackHole {
     pub activation: KratosAeActivation,
     pub enabled: bool,
     pub range: f64,
+    pub elite_range: f64,
     pub full_airspace: bool,
     pub rate: i32,
     pub offset: [i32; 3],
@@ -4029,6 +4239,7 @@ impl Default for KratosAeBlackHole {
             activation,
             enabled: false,
             range: 0.0,
+            elite_range: 0.0,
             full_airspace: false,
             rate: 0,
             offset: [0; 3],
@@ -4061,6 +4272,7 @@ impl KratosAeBlackHole {
             activation,
             enabled,
             range,
+            elite_range,
             full_airspace: section.read_bool(&format!("{title}FullAirspace"), self.full_airspace),
             rate: section.read_int(&format!("{title}Rate"), self.rate),
             offset: section.read_coord3(&format!("{title}Offset"), self.offset),

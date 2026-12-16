@@ -1366,6 +1366,35 @@ fn penetrates_iron_curtain_gates_attachment_on_curtained_targets() {
 }
 
 #[test]
+fn gift_box_opens_when_host_health_crosses_threshold() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "[Box]\nDuration=-1\nGiftBox.OpenWhenHealthPercent=0.5\n\
+         GiftBox.Types=GIFT\nGiftBox.Nums=1\n",
+    );
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "Box",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 300);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let gifts = sim
+        .entities()
+        .iter_sorted()
+        .filter(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "GIFT")
+        .count();
+    assert_eq!(gifts, 1, "crossing the health threshold opens the gift box");
+}
+
+#[test]
 fn health_percent_band_pauses_and_resumes_an_effect() {
     let (mut sim, rules, _firer, target) = scene(
         "",
@@ -1469,4 +1498,208 @@ fn immune_modules_extend_the_shared_immunity_predicates() {
     assert!(entity.module_immune(Immunity::Psychic, false));
     assert!(entity.module_immune(Immunity::Chrono, false));
     assert!(entity.module_immune(Immunity::Emp, false));
+}
+
+#[test]
+fn gift_box_health_number_sets_spawned_gift_health() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "[Box]\nDuration=-1\nGiftBox.OpenWhenHealthPercent=0.5\n\
+         GiftBox.Types=GIFT\nGiftBox.Nums=1\nGiftBox.HealthNumber=25\n",
+    );
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "Box",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 300);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let gift = sim
+        .entities()
+        .iter_sorted()
+        .find(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "GIFT")
+        .map(|(id, _)| id)
+        .expect("gift spawned");
+    assert_eq!(sim.entities().health(gift).unwrap().current(), 25);
+}
+
+#[test]
+fn gift_box_inherit_health_number_copies_host_health() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "[Box]\nDuration=-1\nGiftBox.OpenWhenHealthPercent=0.5\n\
+         GiftBox.Types=GIFT\nGiftBox.Nums=1\nGiftBox.InheritHealthNumber=yes\n",
+    );
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "Box",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 450);
+    assert_eq!(sim.entities().health(target).unwrap().current(), 50);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let gift = sim
+        .entities()
+        .iter_sorted()
+        .find(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "GIFT")
+        .map(|(id, _)| id)
+        .expect("gift spawned");
+    assert_eq!(sim.entities().health(gift).unwrap().current(), 50);
+}
+
+#[test]
+fn host_rule_forces_shared_gift_box_flags() {
+    let (_sim, rules, _firer, _target) = scene(
+        "",
+        "[HostBox]\nHost.OpenWhenDestroyed=yes\nHost.Types=GIFT\n\
+         Host.Remove=yes\nHost.Explodes=yes\nHost.RandomToEmptyCell=no\n\
+         Host.InheritROF=yes\nHost.InheritAE=yes\n",
+    );
+    let types = rules.kratos_attach_effect_types().types();
+    let ty = types
+        .iter()
+        .find(|ty| ty.name.eq_ignore_ascii_case("HostBox"))
+        .expect("HostBox type");
+    let host = &ty.residual.host;
+    assert!(host.enabled);
+    assert!(!host.remove);
+    assert!(!host.destroy);
+    assert!(host.empty_cell);
+    assert_eq!(host.random_range, 1);
+    assert!(!host.inherit_rof);
+    assert!(!host.inherit_ae);
+}
+
+#[test]
+fn auto_weapon_fires_once_at_host_target() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FIRER\n1=TARGET\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
+         [Warheads]\n0=WH\n\
+         [WH]\nCellSpread=0\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\nAttachEffectTypes=Auto\n\
+         [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n\
+         [Auto]\nDuration=-1\nAutoWeapon.WeaponIndex=0\nAutoWeapon.FireToTarget=yes\n\
+         AutoWeapon.FireOnce=yes\n",
+    ))
+    .expect("rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_27);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let firer = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("firer");
+    let target = sim
+        .spawn_object("TARGET", "Russians", 21, 20, 0, &rules)
+        .expect("target");
+    let (entity, attack_target) = sim
+        .substrate
+        .entities
+        .get_mut_with_attack_target(firer)
+        .expect("firer attack target");
+    let note = entity.note_names();
+    attack_target.set(Some(crate::sim::combat::TargetKind::Entity(target)), note);
+    let target_kind = crate::sim::combat::TargetKind::Entity(target);
+    let desired = crate::sim::movement::turret::facing_toward_target(
+        sim.entities().get(firer).unwrap(),
+        &target_kind,
+        sim.entities(),
+        &sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+    )
+    .expect("aim direction");
+    let frame = sim.session.binary_frame();
+    if let Some((entity, body_facing)) = sim.substrate.entities.get_mut_with_body_facing(firer) {
+        body_facing.set(desired, frame);
+        if let Some(barrel) = entity.barrel_facing.as_mut() {
+            barrel.set(desired, frame);
+        }
+    }
+    sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    let state = sim.entities().get(firer).unwrap().kratos_attach_effects();
+    assert!(state.instances[0].ended, "FireOnce ends after firing");
+    assert!(
+        sim.entities().health(target).unwrap().current() < 500 || !sim.projectiles.is_empty(),
+        "AutoWeapon fired the host weapon at its target"
+    );
+}
+
+#[test]
+fn fire_super_elite_data_launches_the_elite_super() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FIRER\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
+         [Warheads]\n0=WH\n\
+         [WH]\nCellSpread=0\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [SuperWeaponTypes]\n0=STRIKE\n1=ELITE\n\
+         [STRIKE]\nType=GenericWarhead\nIsPowered=no\nRechargeTime=100\nSW.Warhead=WH\n\
+         [ELITE]\nType=GenericWarhead\nIsPowered=no\nRechargeTime=100\nSW.Warhead=WH\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\nAttachEffectTypes=Fire\n\
+         [Fire]\nDuration=-1\nFireSuperWeapon.Types=STRIKE\n\
+         FireSuperWeapon.RealLaunch=yes\nFireSuperWeapon.EliteTypes=ELITE\n",
+    ))
+    .expect("rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_28);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let id = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("firer");
+    sim.entities_mut_for_test()
+        .get_mut(id)
+        .unwrap()
+        .veterancy
+        .set_rank_for_test(100);
+    sim.update_kratos_attach_effects(id, &rules, &mut FrameEffects::empty());
+    let owner = sim.entities().get(id).unwrap().owner();
+    let frame = sim.session.binary_frame();
+    crate::sim::superweapon::construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        frame,
+        &rules,
+        owner,
+        false,
+    );
+    let strike = sim.intern("STRIKE");
+    let elite = sim.intern("ELITE");
+    for name in ["STRIKE", "ELITE"] {
+        let sw_id = sim.intern(name);
+        let sw = rules.super_weapon(name).expect("super").clone();
+        sim.super_weapons
+            .instance_mut(&owner, &sw_id)
+            .expect("house super")
+            .force_charged_for_kratos(&sw, frame);
+    }
+    let mut effects = FrameEffects::empty();
+    sim.kratos_ae_on_fire(id, 0, (20, 20), (21, 20), &rules, None, &mut effects);
+    assert!(
+        sim.super_weapons[&owner][&elite].is_ready(),
+        "elite data uses ELITE instead of the base super"
+    );
+    assert!(
+        !sim.super_weapons[&owner][&strike].is_ready(),
+        "elite data uses ELITE instead of the base super"
+    );
 }
