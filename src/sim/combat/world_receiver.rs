@@ -1401,9 +1401,13 @@ fn commit_entity(
         // for every non-unit before the record is read.
         if let Some(viewer) = world.session.current_house()
             && target_category == Some(EntityCategory::Unit)
-            && world.substrate.entities.get(target_id).is_some_and(|target| {
-                target.owner() == viewer && target.seldom.selection.is_selected()
-            })
+            && world
+                .substrate
+                .entities
+                .get(target_id)
+                .is_some_and(|target| {
+                    target.owner() == viewer && target.seldom.selection.is_selected()
+                })
         {
             run.selected_units.push(target_id);
         }
@@ -1520,7 +1524,8 @@ fn commit_entity(
             break 'receiver;
         }
         // Snapshot building radio contacts before health callbacks can clear them.
-        let building_contacts = if target_is_structure && callbacks_enabled(&world.receiver_fixture) {
+        let building_contacts = if target_is_structure && callbacks_enabled(&world.receiver_fixture)
+        {
             world
                 .substrate
                 .entities
@@ -1541,7 +1546,10 @@ fn commit_entity(
             *event
         };
         // Webby warheads web infantry and zero damage before defenses.
-        if let Some(web) = receiver_warhead.and_then(|warhead| warhead.webby()).copied() {
+        if let Some(web) = receiver_warhead
+            .and_then(|warhead| warhead.webby())
+            .copied()
+        {
             let webbed = infantry_take_web(
                 world.playfield_bounds(),
                 world.playfield_size_height(),
@@ -1872,6 +1880,11 @@ fn commit_entity(
             caller_damage.write(&mut world.voxel_type_damage, rules, value);
         }
         if let Some(effect) = receiver_outcome.and_then(|resolved| resolved.invulnerability_impact)
+            && CombatLightRequest::phobos_flash_chance_passes(
+                rules.phobos(),
+                receiver_warhead,
+                &mut world.main_rng,
+            )
         {
             death.combat_light_requests.push(effect);
         }
@@ -2173,14 +2186,18 @@ fn commit_entity(
             && (matches!(
                 state,
                 damage::DamageState::Yellow | damage::DamageState::Red
-            ) || world.substrate.entities.get(target_id).is_some_and(|target| {
-                target.seldom.damage_smoke_system_id.system().is_some()
-                    || world
-                        .substrate
-                        .particle_systems
-                        .presented_damage_smoke(target_id)
-                        .is_some()
-            }))
+            ) || world
+                .substrate
+                .entities
+                .get(target_id)
+                .is_some_and(|target| {
+                    target.seldom.damage_smoke_system_id.system().is_some()
+                        || world
+                            .substrate
+                            .particle_systems
+                            .presented_damage_smoke(target_id)
+                            .is_some()
+                }))
         {
             world.apply_fatal_lifecycle_stage(
                 rules,
@@ -3057,11 +3074,7 @@ fn run_special_detonation_arm(
         SpecialDetonationAction::BombDisarm => {
             // 0x004699C4..0x004699FE: a bombed Object target is defused.
             if let Some(id) = object {
-                Simulation::bomb_defuse(
-                    &mut world.bombs,
-                    &mut world.sound_events,
-                    id,
-                );
+                Simulation::bomb_defuse(&mut world.bombs, &mut world.sound_events, id);
             }
         }
         SpecialDetonationAction::NukeMaker => {
@@ -4007,7 +4020,12 @@ fn emit_detonation_receivers<'r>(
             .substrate
             .entities
             .get(detonation.source_id)
-            .map(|source| source.owner());
+            .map(|source| source.owner())
+            .or_else(|| {
+                (detonation.projectile_id == 0 && rules.phobos())
+                    .then(|| detonation.payload.source_house())
+                    .flatten()
+            });
         let weapon = detonation
             .payload
             .installed_weapon()
@@ -4584,6 +4602,7 @@ fn emit_detonation_anim(
     ore_growth_state: &mut OreGrowthState,
     session: &ScenarioSession,
     rng: &mut crate::sim::rng::SimRng,
+    main_rng: &mut crate::sim::rng::SimRng,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
@@ -4668,7 +4687,10 @@ fn emit_detonation_anim(
     // `Bright=`) lights the anim coordinate with its damage (`+0x6C`),
     // force 1, and the warhead's CLDisable channels. AreaDamage result2
     // skips the light and selected ordinary animation after selection RNG.
-    if bright && area_result != Some(AreaDamageResult::IronCurtain) {
+    if bright
+        && area_result != Some(AreaDamageResult::IronCurtain)
+        && CombatLightRequest::phobos_flash_chance_passes(rules.phobos(), Some(warhead), main_rng)
+    {
         let flags = (u32::from(warhead.cl_disable_red) << 1)
             | (u32::from(warhead.cl_disable_green) << 2)
             | (u32::from(warhead.cl_disable_blue) << 3);
@@ -4867,17 +4889,35 @@ pub(crate) fn commit_projectile_detonations_inline(
                     &clustered,
                     warhead,
                 );
+            // Phobos `BulletClass_Logics_NewChecks` (`0x4690D4`): when
+            // `ShakeIsLocal` resolves true and `TacticalClass::CoordsToClient`
+            // reports the detonation outside the current view, the hook
+            // returns `SkipShaking` (`0x469130`). That skips only the axis
+            // pair draws below and still runs the detonation body.
+            let local_shake_visible = !rules.shake_is_local_for(warhead)
+                || world.local_tactical_view.is_none_or(|view| {
+                    let point = crate::util::lepton::absolute_leptons_to_screen(
+                        clustered.impact.x,
+                        clustered.impact.y,
+                        clustered.impact.z,
+                    );
+                    view.contains_world_point(point)
+                });
             // BulletClass::DetonateAtCoord prologue @0x004690B0 reads each
             // axis pair before its special/damage chain (0x004690CE..0x0046912B).
             // The native tests either bound for nonzero, then calls the shared
             // RandomRanged @0x0065C7E0 on g_MainRng @0x00886B88, X before Y.
-            let shake_x = (!trigger_skip && (warhead.shake_x_lo != 0 || warhead.shake_x_hi != 0))
+            let shake_x = (!trigger_skip
+                && local_shake_visible
+                && (warhead.shake_x_lo != 0 || warhead.shake_x_hi != 0))
                 .then(|| {
                     world
                         .main_rng
                         .next_range_i32_inclusive(warhead.shake_x_lo, warhead.shake_x_hi)
                 });
-            let shake_y = (!trigger_skip && (warhead.shake_y_lo != 0 || warhead.shake_y_hi != 0))
+            let shake_y = (!trigger_skip
+                && local_shake_visible
+                && (warhead.shake_y_lo != 0 || warhead.shake_y_hi != 0))
                 .then(|| {
                     world
                         .main_rng
@@ -4985,6 +5025,7 @@ pub(crate) fn commit_projectile_detonations_inline(
                 &mut world.ore_growth_state,
                 &world.session,
                 &mut world.scenario_rng,
+                &mut world.main_rng,
                 &mut world.native_unique_ids,
                 &mut world.lifecycle_test_events,
                 &mut world.sound_events,

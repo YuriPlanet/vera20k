@@ -502,6 +502,121 @@ fn clusters_scatter_around_the_impact() {
     }
 }
 
+/// Phobos `0x4687F8`: the Inviso flak placement reads its own
+/// `Nullable<Leptons>` scatter bounds and takes the hook's third Scenario
+/// draw plus float magnitude calculation.
+#[test]
+fn phobos_inviso_flak_scatter_uses_phobos_bounds_and_draws() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [InfantryTypes]\n\
+         [VehicleTypes]\n0=ART\n\
+         [AircraftTypes]\n\
+         [BuildingTypes]\n\
+         [ART]\nStrength=100\nPrimary=GUN\n\
+         [GUN]\nDamage=10\nRange=4\nProjectile=FlakP\nWarhead=Blast\n\
+         [FlakP]\nFlakScatter=yes\nInviso=yes\n\
+         BallisticScatter.Min=1\nBallisticScatter.Max=2\n\
+         [Warheads]\n0=Blast\n[Animations]\n\
+         [Blast]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .expect("Phobos flak rules");
+    assert!(rules.phobos(), "Phobos=yes switches the extension on");
+    let weapon = rules.weapon("GUN").expect("GUN");
+    let projectile = rules.projectile("FlakP").expect("FlakP");
+    let default_max = rules.combat_damage.ballistic_scatter;
+    assert_eq!(
+        projectile.phobos_flak_scatter_bounds(default_max),
+        (256, 512),
+        "the Phobos bounds are the parsed keys, not the stock defaults"
+    );
+    let origin = ProjectileCoord::new(0, 0, 0);
+    let target = ProjectileCoord::new(1, 1, 0);
+    let mut rng = SimRng::new(97_531);
+    let mut expected_rng = rng.clone();
+    let placement = super::projectile_delivery::inviso_fire_placement(
+        &mut rng, &rules, true, weapon, projectile, origin, target,
+    );
+    let expected = crate::sim::projectile::launch::bullet_fire_flak_placement_phobos(
+        origin,
+        target,
+        256,
+        512,
+        default_max,
+        weapon.range_leptons,
+        &mut expected_rng,
+    );
+    assert_eq!(placement, expected);
+    assert_eq!(rng.logical_state(), expected_rng.logical_state());
+}
+
+/// Phobos `ClusterScatter.Min/Max` reach the runtime cluster loop, not only
+/// the ProjectileType parser.
+#[test]
+fn phobos_cluster_scatter_reads_custom_bounds() {
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [InfantryTypes]\n\
+         [VehicleTypes]\n0=LAUNCHER\n\
+         [AircraftTypes]\n\
+         [BuildingTypes]\n\
+         [LAUNCHER]\nStrength=100\nPrimary=ClusterGun\n\
+         [ClusterGun]\nDamage=10\nProjectile=ClusterP\nWarhead=Blast\n\
+         [ClusterP]\nCluster=5\nClusterScatter.Min=3\nClusterScatter.Max=4\n\
+         [Warheads]\n0=Blast\n[Animations]\n0=EXPLOSML\n\
+         [Blast]\nAnimList=EXPLOSML\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .expect("custom cluster rules");
+    initialize_fixture_anim_types(&mut rules);
+    assert_eq!(
+        rules.projectile("ClusterP").unwrap().cluster_scatter_min,
+        3 * 256
+    );
+    let mut interner = test_interner();
+    let mut entities = EntityStore::new();
+    let impact = ProjectileCoord::new(40 * 256 + 64, 50 * 256 + 200, 0);
+    let detonation = ProjectileDetonation {
+        projectile_id: 1,
+        source_id: 77,
+        target: ProjectileTarget::Cell { rx: 40, ry: 50 },
+        impact,
+        payload: payload_from_weapon(
+            10,
+            interner.intern("Blast"),
+            interner.intern("ClusterGun"),
+            &rules,
+            &mut interner,
+        ),
+        reason: ProjectileDetonationReason::ReachedTarget,
+    };
+    let mut trace = FixtureTrace::default();
+    emit_detonations(
+        &[detonation],
+        &mut entities,
+        &rules,
+        &mut interner,
+        false,
+        &mut SimRng::new(11),
+        Some(&mut trace),
+    );
+    let points: Vec<(i32, i32)> = trace
+        .constructed_anims
+        .iter()
+        .map(|effect| (effect.world_coord.x, effect.world_coord.y))
+        .collect();
+    assert_eq!(points.len(), 5);
+    assert_eq!(points[0], (impact.x, impact.y));
+    for &(x, y) in &points[1..] {
+        let (dx, dy) = (f64::from(x - impact.x), f64::from(y - impact.y));
+        let distance = dx.hypot(dy);
+        assert!(
+            (767.0..=1026.0).contains(&distance),
+            "each later cluster lies 3..4 cells (768..1024 leptons) from the impact, got {distance}"
+        );
+    }
+}
+
 /// GSI-08.33 — `DirectRocker` is the chain's only conditional arm.
 ///
 /// `BulletClass::DetonateAtCoord @ 0x0046978e` tests the flag, then

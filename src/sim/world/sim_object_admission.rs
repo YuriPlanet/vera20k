@@ -232,8 +232,6 @@ impl Simulation {
         let Some(projectile) = projectiles.get(bullet) else {
             return;
         };
-        #[cfg(not(feature = "phobos"))]
-        let _ = houses;
         let source_id = projectile.source_id();
         let firers_palette = projectile
             .payload()

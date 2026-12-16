@@ -657,7 +657,8 @@ impl Simulation {
                                 area.warhead_ref,
                                 None,
                                 area.warhead.bright,
-                            ),
+                            )
+                            .with_source_house(owner_house),
                             reason: crate::sim::projectile::ProjectileDetonationReason::CritWarhead,
                         };
                         self.commit_attach_effect_detonations(
@@ -679,13 +680,19 @@ impl Simulation {
                             effects,
                         )
                         .bridge_state_changed;
-                        voxel_anim_expire_light(
-                            &self.voxel_type_damage,
-                            &mut self.combat_light_requests,
-                            type_id,
-                            area,
-                            rules,
-                        );
+                        if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+                            rules.phobos(),
+                            Some(area.warhead),
+                            &mut self.main_rng,
+                        ) {
+                            voxel_anim_expire_light(
+                                &self.voxel_type_damage,
+                                &mut self.combat_light_requests,
+                                type_id,
+                                area,
+                                rules,
+                            );
+                        }
                         changed
                     }
                 }
@@ -755,13 +762,19 @@ impl Simulation {
                         effects,
                     )
                     .bridge_state_changed;
-                    voxel_anim_expire_light(
-                        &self.voxel_type_damage,
-                        &mut self.combat_light_requests,
-                        type_id,
-                        area,
-                        rules,
-                    );
+                    if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+                        rules.phobos(),
+                        Some(area.warhead),
+                        &mut self.main_rng,
+                    ) {
+                        voxel_anim_expire_light(
+                            &self.voxel_type_damage,
+                            &mut self.combat_light_requests,
+                            type_id,
+                            area,
+                            rules,
+                        );
+                    }
                     changed
                 }
                 None => false,

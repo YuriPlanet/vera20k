@@ -31,12 +31,73 @@ pub enum CombatLightRequest {
     },
 }
 
+impl CombatLightRequest {
+    /// Phobos `DoFlash_CombatLightOptions` (`Misc/Hooks.LightEffects.cpp`,
+    /// hook `0x48A62E`): with the Phobos switch on, every flash that carries a
+    /// warhead consumes one `Randomizer::Global` draw (`main_rng`, the process
+    /// Main cell) before anything else in the hook; the flash is skipped when
+    /// `CombatLightChance < rolled double`. Default 1.0 still consumes the
+    /// draw. Without Phobos, or for a null warhead, the hook does not draw.
+    pub fn phobos_flash_chance_passes(
+        phobos: bool,
+        warhead: Option<&crate::rules::warhead_type::WarheadType>,
+        main_rng: &mut crate::sim::rng::SimRng,
+    ) -> bool {
+        let (true, Some(warhead)) = (phobos, warhead) else {
+            return true;
+        };
+        !(warhead.combat_light_chance() < main_rng.random_double())
+    }
+}
+
 /// One projectile detonation's screen-shake writes, in X-then-Y order.
 /// `None` leaves that axis' prior value untouched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScreenShakeUpdate {
     pub x: Option<i32>,
     pub y: Option<i32>,
+}
+
+/// Client-local tactical battlefield rectangle in VERA world pixels.
+///
+/// The app copies it onto the simulation before each tick so local
+/// presentation rules can ask whether a detonation point is on screen without
+/// the simulation depending on the camera or render layers. It is not saved,
+/// hashed, or part of the simulation state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LocalTacticalView {
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+}
+
+impl LocalTacticalView {
+    /// Build the view from its top-left corner and extent in world pixels, the
+    /// same form as the presentation layer's tactical admission rectangle.
+    pub fn from_corner_size(corner: [f32; 2], size: [f32; 2]) -> Self {
+        Self {
+            left: corner[0],
+            top: corner[1],
+            width: size[0],
+            height: size[1],
+        }
+    }
+
+    /// Top-left corner and extent in world pixels, for the presentation
+    /// layer's matching tactical admission rectangle.
+    pub fn corner_and_size(self) -> ([f32; 2], [f32; 2]) {
+        ([self.left, self.top], [self.width, self.height])
+    }
+
+    /// Whether `point` is visible to native `TacticalClass::CoordsToClient`
+    /// (`0x006D2140`, inlined in YRpp): the tactical battlefield padded by 360
+    /// world pixels left/right and 180 up/down, with inclusive edges.
+    pub fn contains_world_point(self, point: (f32, f32)) -> bool {
+        let x = point.0 - self.left;
+        let y = point.1 - self.top;
+        x >= -360.0 && x <= self.width + 360.0 && y >= -180.0 && y <= self.height + 180.0
+    }
 }
 
 /// Which weapon slot a unit is using for an engagement.

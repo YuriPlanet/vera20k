@@ -72,6 +72,9 @@ impl RuleSet {
         rules.phobos = processed.phobos_inputs().decide(phobos_global, &reads);
         if !rules.phobos {
             rules.phobos_visuals = Default::default();
+            for terrain in rules.terrain_object_types.values_mut() {
+                terrain.minimap_color = None;
+            }
         }
         if rules.phobos
             && !rules
@@ -2073,6 +2076,12 @@ impl RuleSet {
             .section("CombatDamage")
             .map(CombatDamageDefaults::from_ini_section)
             .unwrap_or_default();
+        let kratos_ai_attack_friendlies = ini
+            .section("CombatDamage")
+            .map(
+                crate::rules::kratos_ai_attack_friendlies::KratosAiAttackFriendlies::read,
+            )
+            .unwrap_or_default();
 
         // [CombatDamage] IonCannonWarhead, C4Warhead and CrushWarhead: the
         // ordered Process owner's, published by from_processed_rules.
@@ -2343,6 +2352,7 @@ impl RuleSet {
             super_weapons,
             super_weapon_order,
             combat_damage,
+            kratos_ai_attack_friendlies,
             bridge_warheads,
             mind_control,
             missile_spawn,

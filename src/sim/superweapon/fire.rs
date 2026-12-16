@@ -1606,6 +1606,7 @@ fn launch(
                 &sim.session,
                 &sim.object_placement_scope,
                 &mut sim.scenario_rng,
+                &mut sim.main_rng,
                 &mut sim.native_unique_ids,
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,

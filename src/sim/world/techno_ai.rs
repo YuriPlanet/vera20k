@@ -2344,6 +2344,10 @@ pub use target_scan::selected_weapon_fire_error;
 pub use target_scan::target_check;
 
 #[cfg(all(test, tests_sim_world_techno))]
+#[path = "techno_ai/kratos_ai_attack_friendlies_tests.rs"]
+mod kratos_ai_attack_friendlies_tests;
+
+#[cfg(all(test, tests_sim_world_techno))]
 #[path = "techno_ai/promotion_sound_tests.rs"]
 mod promotion_sound_tests;
 

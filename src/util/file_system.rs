@@ -149,14 +149,76 @@ pub fn write_staged<E: From<std::io::Error>>(
     result
 }
 
+#[cfg(any(
+    target_os = "horizon",
+    all(
+        test,
+        tests_util,
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    )
+))]
+fn write_new_without_hard_link(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    let result = (|| -> std::io::Result<()> {
+        file.write_all(bytes)?;
+        sync_file(&file)
+    })();
+    drop(file);
+    if result.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    result
+}
+
+#[cfg(any(
+    target_os = "horizon",
+    all(
+        test,
+        tests_util,
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    )
+))]
+fn persist_noclobber_without_hard_link(
+    source: &std::path::Path,
+    target: &std::path::Path,
+) -> std::io::Result<()> {
+    let mut src = std::fs::File::open(source)?;
+    let mut dst = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)?;
+    let copy_result = (|| -> std::io::Result<()> {
+        std::io::copy(&mut src, &mut dst)?;
+        sync_file(&dst)
+    })();
+    drop(dst);
+    drop(src);
+    if let Err(error) = copy_result {
+        let _ = std::fs::remove_file(target);
+        return Err(error);
+    }
+    std::fs::remove_file(source)
+}
+
 /// Publish complete bytes under a fresh name. The filesystem claims the
 /// target so a simultaneous save, or a different spelling on a case-insensitive
 /// volume, cannot replace an existing file.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub fn write_new(path: impl AsRef<std::path::Path>, bytes: &[u8]) -> std::io::Result<()> {
     let path = path.as_ref();
-    let directory = path.parent().unwrap_or(std::path::Path::new("."));
-    write_staged(directory, bytes, |stage| persist_noclobber(stage, path))
+    #[cfg(target_os = "horizon")]
+    {
+        write_new_without_hard_link(path, bytes)
+    }
+    #[cfg(not(target_os = "horizon"))]
+    {
+        let directory = path.parent().unwrap_or(std::path::Path::new("."));
+        write_staged(directory, bytes, |stage| persist_noclobber(stage, path))
+    }
 }
 
 /// Move an existing file to a fresh name. On failure the source stays in
@@ -166,9 +228,16 @@ pub fn persist_noclobber(
     source: &std::path::Path,
     target: &std::path::Path,
 ) -> std::io::Result<()> {
-    let mut file = tempfile::TempPath::try_from_path(source)?;
-    file.disable_cleanup(true);
-    file.persist_noclobber(target).map_err(|error| error.error)
+    #[cfg(target_os = "horizon")]
+    {
+        persist_noclobber_without_hard_link(source, target)
+    }
+    #[cfg(not(target_os = "horizon"))]
+    {
+        let mut file = tempfile::TempPath::try_from_path(source)?;
+        file.disable_cleanup(true);
+        file.persist_noclobber(target).map_err(|error| error.error)
+    }
 }
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -872,5 +941,41 @@ mod tests {
         );
         memory::remove_file(path).unwrap();
         assert!(memory::read(path).is_err());
+    }
+}
+
+#[cfg(all(
+    test,
+    tests_util,
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+mod horizon_noclobber_tests {
+    use super::{persist_noclobber_without_hard_link, write_new_without_hard_link};
+
+    #[test]
+    fn non_hard_link_write_new_and_persist_noclobber_preserve_existing_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fresh = dir.path().join("save01.sav");
+        write_new_without_hard_link(&fresh, b"initial").expect("fresh write_new");
+        assert_eq!(std::fs::read(&fresh).unwrap(), b"initial");
+
+        // Second write_new to the same path must fail with AlreadyExists without clobbering.
+        let err = write_new_without_hard_link(&fresh, b"clobber").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&fresh).unwrap(), b"initial");
+
+        // persist_noclobber refuses an existing target and leaves the source intact.
+        let stage = dir.path().join("stage.tmp");
+        std::fs::write(&stage, b"migrated").unwrap();
+        let err = persist_noclobber_without_hard_link(&stage, &fresh).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&fresh).unwrap(), b"initial");
+        assert_eq!(std::fs::read(&stage).unwrap(), b"migrated");
+
+        // persist_noclobber succeeds onto a fresh target and removes the source.
+        let moved = dir.path().join("save02.sav");
+        persist_noclobber_without_hard_link(&stage, &moved).expect("fresh persist_noclobber");
+        assert_eq!(std::fs::read(&moved).unwrap(), b"migrated");
+        assert!(!stage.exists());
     }
 }

@@ -1385,7 +1385,9 @@ fn advance_in_game_runtime_mode(
             ),
         };
         let inline = frame_ticks_inline(
-            frame_stepping || matches!(mode, RuntimeAdvanceMode::ExactOneStep) || watcher_catching_up,
+            frame_stepping
+                || matches!(mode, RuntimeAdvanceMode::ExactOneStep)
+                || watcher_catching_up,
             super::sim_host::sim_thread_always(),
             hashes_state,
             another_pass_follows,
@@ -2144,19 +2146,21 @@ pub(crate) fn finish_watcher_catch_up_burst(
         .effects_mut()
         .frame_cache_mut()
         .ask_sidebar_types(&match_state.sim_runtime, &asked);
-    refresh_cell_lighting(&match_state.sim_runtime, &mut match_state.match_presentation);
-    if match_state
-        .match_presentation
-        .colors()
-        .recolor_active()
-    {
+    refresh_cell_lighting(
+        &match_state.sim_runtime,
+        &mut match_state.match_presentation,
+    );
+    if match_state.match_presentation.colors().recolor_active() {
         match_state.refresh_relation_colors();
     }
     if match_state
         .match_presentation
         .atlases()
         .atlas_refresh_owed()
-        || atlas_check_finds_miss(&match_state.sim_runtime, &mut match_state.match_presentation)
+        || atlas_check_finds_miss(
+            &match_state.sim_runtime,
+            &mut match_state.match_presentation,
+        )
     {
         refresh_entity_atlases(
             renderer,
@@ -2169,14 +2173,13 @@ pub(crate) fn finish_watcher_catch_up_burst(
         frontend.chrome.shell_route(),
         frontend.chrome.screen(),
     );
-    let modal_holding_frame =
-        crate::app::App::house_outcome_wait_pending(&match_state.sim_runtime)
-            || super::network_failure::pending(
-                frontend.chrome.screen(),
-                match_state.control.frame_stopped(),
-                &match_state.sim_runtime,
-            )
-            || pending_trigger_movie(&match_state.sim_runtime);
+    let modal_holding_frame = crate::app::App::house_outcome_wait_pending(&match_state.sim_runtime)
+        || super::network_failure::pending(
+            frontend.chrome.screen(),
+            match_state.control.frame_stopped(),
+            &match_state.sim_runtime,
+        )
+        || pending_trigger_movie(&match_state.sim_runtime);
     if !modal_holding_frame {
         after_frame(
             platform,
@@ -2363,9 +2366,7 @@ fn apply_watcher_catch_up_camera(
             scroll_steps,
         );
     }
-    if mouse_scroll.is_some()
-        || scroll_steps != crate::app::input::camera::ScrollSteps::None
-    {
+    if mouse_scroll.is_some() || scroll_steps != crate::app::input::camera::ScrollSteps::None {
         let (input, world) = match_state.camera_mut();
         crate::app::input::camera::commit_camera_scroll(
             platform,
@@ -2594,6 +2595,14 @@ fn advance_one_simulation_frame(
     let inline_cost = state.external_launch.cost_span();
     // A lent tick publishes the frame the last read captured: until `lend`
     // below, this dispatch writes nothing a frame records.
+    let local_tactical_view = crate::app::input::camera::local_tactical_view(
+        &state.platform,
+        &state.renderer,
+        state.frontend.chrome.screen(),
+        &state.match_state.input,
+        state.match_state.match_presentation.sidebar_layout_spec(),
+        &state.settings,
+    );
     let parts = if threaded {
         state.match_state.sim_runtime.lend_parts()
     } else {
@@ -2603,6 +2612,7 @@ fn advance_one_simulation_frame(
         return threaded_finished.unwrap_or(false);
     };
     let sim = &mut rt.simulation;
+    sim.publish_local_tactical_view(Some(local_tactical_view));
     let native_frame = sim.session().binary_frame();
     if !resuming {
         sim.prepare_unit_voice_visits(unit_voice_owners);
@@ -2749,23 +2759,6 @@ fn advance_one_simulation_frame(
             &state.match_state.sim_runtime,
             state.match_state.input.planning().active(),
         );
-        // Sample observer statistics while the full live Simulation (entities
-        // and all houses' fog) is still home, before `prepare_lend` hands it
-        // off to the simulation worker.
-        if state.match_state.is_watching()
-            || state.match_state.match_diagnostics.is_replay_playback()
-        {
-            let match_state = &mut state.match_state;
-            let view = crate::app::observer_stats::MatchView {
-                runtime: match_state.sim_runtime.runtime(),
-                house_colors: match_state.match_presentation.house_color_map(),
-                cameos: match_state
-                    .match_presentation
-                    .atlases()
-                    .sidebar_cameo_atlas(),
-            };
-            match_state.observer_stats.update(view, true, true);
-        }
         let prep = state
             .match_state
             .match_presentation
@@ -2880,8 +2873,8 @@ fn advance_one_simulation_frame(
         };
         let has_radar = tick_parts.has_radar;
         let mut radar_anim = tick_parts.radar_anim;
-        let observer_radar = rt.simulation.session().replay_observer()
-            || rt.simulation.session().watcher_observes();
+        let observer_radar =
+            rt.simulation.session().replay_observer() || rt.simulation.session().watcher_observes();
         let mut set_tactical_radar =
             |available: bool,
              sfx: Option<&mut crate::audio::sfx::SfxPlayer>,
@@ -3431,6 +3424,7 @@ fn finish_simulation_frame(
                             .match_presentation
                             .in_game_options()
                             .detail_level,
+                        sim.session().game_options().game_speed,
                         &mut state.match_state.match_presentation.detail_mut(),
                     );
             }

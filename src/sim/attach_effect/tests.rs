@@ -1823,3 +1823,69 @@ fn sparse_attach_effects_releases_storage_when_last_effect_expires() {
     );
     assert_eq!(expired.phobos_stat_multipliers().firepower, 1.0);
 }
+
+/// Regression for C4: idle/steady units and buildings carrying active Phobos
+/// AttachEffects must stay awake through `advance_tick` so their timers tick
+/// and expire instead of freezing in `idle_sleep` / `quiet_units`.
+#[test]
+fn phobos_attach_effects_tick_and_expire_on_idle_objects_during_advance_tick() {
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[Sides]\nGDI=Americans\nNod=Russians\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [VehicleTypes]\n0=TARGET\n\
+         [BuildingTypes]\n0=PILLAR\n\
+         [AttachEffectTypes]\n0=BRIEF\n\
+         [TARGET]\nStrength=200\nCost=100\nSpeed=5\nSpeedType=Track\nMovementZone=Normal\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\nOwner=Americans\n\
+         AttachEffect.AttachTypes=BRIEF\nAttachEffect.Delays=-1\n\
+         [PILLAR]\nStrength=400\nCost=100\nFoundation=1x1\nOwner=Americans\n\
+         AttachEffect.AttachTypes=BRIEF\nAttachEffect.Delays=-1\n\
+         [BRIEF]\nDuration=3\nFirepowerMultiplier=1.5\n",
+    );
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).expect("rules");
+    assert!(rules.phobos());
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 29);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let unit = sim
+        .spawn_object("TARGET", "Americans", 18, 18, 0, &rules)
+        .expect("spawn idle unit");
+    let building = sim
+        .spawn_object("PILLAR", "Americans", 22, 18, 0, &rules)
+        .expect("spawn idle building");
+    sim.substrate
+        .entities
+        .finish_building_construction_for_test(building);
+
+    assert!(!sim.entities().get(unit).unwrap().phobos_attach_effects().is_empty());
+    assert!(
+        !sim.entities()
+            .get(building)
+            .unwrap()
+            .phobos_attach_effects()
+            .is_empty()
+    );
+
+    // Run full simulation ticks (which exercise idle_sleep, quiet_units, and steady_ai).
+    for _ in 0..8 {
+        sim.advance_tick(&[], Some(&rules), None, None, 22);
+    }
+
+    assert!(
+        sim.entities()
+            .get(unit)
+            .unwrap()
+            .phobos_attach_effects()
+            .is_empty(),
+        "idle unit's Phobos AttachEffect must expire during normal advance_tick"
+    );
+    assert!(
+        sim.entities()
+            .get(building)
+            .unwrap()
+            .phobos_attach_effects()
+            .is_empty(),
+        "idle building's Phobos AttachEffect must expire during normal advance_tick"
+    );
+}

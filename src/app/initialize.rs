@@ -1361,7 +1361,6 @@ impl App {
                             crate::app::match_runtime::frame_pacer::ScenarioElapsedClock::new(),
                         ui_modules: None,
                         cheat_panel: crate::app::cheat_panel::CheatPanelState::new(),
-                        observer_stats: Default::default(),
                     },
 
                     frontend: crate::app::frontend::state::FrontendState {

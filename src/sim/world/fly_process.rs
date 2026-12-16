@@ -738,9 +738,11 @@ fn fly_flight_step(
         // The pitch changes only inside the slowdown distance.
         && distance < object.slowdown_distance
     {
-        entity
-            .flight_attitude_mut()
-            .approach(distance, object.slowdown_distance, object.pitch_angle);
+        entity.flight_attitude_mut().approach(
+            distance,
+            object.slowdown_distance,
+            object.pitch_angle,
+        );
     }
     if fly_landing_trigger(
         &substrate.entities,

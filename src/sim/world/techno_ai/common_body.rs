@@ -755,8 +755,10 @@ pub(super) fn mission_counter_step(
     outcome: &mut ObjectAiOutcome,
 ) -> bool {
     sim.substrate.entities.count_mission_ai_visit(id);
-    // Ares' `ObjectClass_Update_AlphaLight` hooks ObjectClass::AI's entry.
-    if rules.ares() {
+    // Ares' `ObjectClass_Update_AlphaLight` hooks ObjectClass::AI's entry;
+    // Phobos `NoAlphaImageOnBuildup=yes` also relies on `update_alpha_shape`
+    // to create a building's glow after Construction ends even when Ares is off.
+    if rules.ares() || rules.phobos() {
         sim.update_alpha_shape(id, crate::sim::world::substrate::ObjectKind::Entity, rules);
     }
     // The sound block (`0x005F3E78..0x005F3F0C`) runs before the fall block
@@ -1772,7 +1774,9 @@ pub(in crate::sim::world) fn target_reach_acts(
 /// - it is an `Engineer=` infantryman (`+0xEC3`);
 /// - its weapon 1's warhead is `ElectricAssault=` (`+0x158`) and the target a
 ///   building whose type is `Overpowerable=` (`+0x1575`);
-/// - it is berserk (`+0x298`).
+/// - it is berserk (`+0x298`);
+/// - Kratos `[CombatDamage] AllowAIAttackFriendlies=` lets it keep the
+///   target (`0x6FA45D`, jump to `0x6FA472`).
 ///
 /// Otherwise Assign_Target(NULL). No draw, no retarget.
 pub(super) fn allied_target_drop_step(
@@ -1882,6 +1886,12 @@ pub(in crate::sim::world) fn allied_target_drops_entity(
     rules: &RuleSet,
 ) -> bool {
     use crate::sim::combat::{TargetKind, combat_weapon};
+    // Kratos PP v0.2.4 `TechnoClass_Update_NotHuman_ClearTarget_Stand`
+    // (`0x6FA45D`, `src/Hooks/StandExtHook.cpp`): `AllowAIAttackFriendlies`
+    // jumps to `0x6FA472`, skipping this step's `Assign_Target(NULL)`.
+    if rules.allows_ai_attack_friendlies() {
+        return false;
+    }
     // The target is read before the house only to spare an object without
     // one the house lookups; neither test writes (VERA-only order).
     let Some(target_kind) = entities.attack_target_of(id) else {

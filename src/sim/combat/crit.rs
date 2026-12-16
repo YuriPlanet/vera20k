@@ -33,9 +33,6 @@
 //!   invoker on this branch).
 //! - `Crit.SuppressWhenIntercepted` is read but VERA tracks no intercepted
 //!   bullet, so the bullet's `false` value never suppresses.
-//! - `Crit.AffectsTarget` treats every building as a plain building; the
-//!   `IsStrange` split is not applied there even though
-//!   [`crate::rules::object_type::ObjectType::is_1x1_with_undeploy`] answers it.
 //! - `ApplyPerTargetEffectsOnDetonate=no`: native skips this prefix and runs
 //!   `DetonateOnOneUnit` from `TechnoClass::ReceiveDamage` for every target
 //!   that receives non-zero damage, with the attacker's house. VERA keeps the
@@ -595,7 +592,13 @@ fn apply_one(
     if !cell_eligible(land, crit.affects_target(), None, false) {
         return false;
     }
-    if !techno_eligible(target.category(), crit.affects_target()) {
+    let is_strange_building = target.category() == EntityCategory::Structure
+        && target_object.is_some_and(|object| object.is_1x1_with_undeploy());
+    if !techno_eligible(
+        target.category(),
+        is_strange_building,
+        crit.affects_target(),
+    ) {
         return false;
     }
 
@@ -917,9 +920,14 @@ pub(crate) fn cell_eligible(
 }
 
 /// `EnumFunctions::IsTechnoEligible` with `considerAircraftSeparately =
-/// false`: the content flags split by class, aircraft under the Unit bit and
-/// buildings under the Building bit.
-pub(crate) fn techno_eligible(category: EntityCategory, allowed: AffectedTarget) -> bool {
+/// false`: the content flags split by class, aircraft under the Unit bit,
+/// buildings under the Building bit and `IsStrange` buildings under the Unit
+/// bit.
+pub(crate) fn techno_eligible(
+    category: EntityCategory,
+    is_strange_building: bool,
+    allowed: AffectedTarget,
+) -> bool {
     if allowed == AffectedTarget::ALL {
         return true;
     }
@@ -929,7 +937,11 @@ pub(crate) fn techno_eligible(category: EntityCategory, allowed: AffectedTarget)
             EntityCategory::Unit | EntityCategory::Aircraft => {
                 allowed.contains(AffectedTarget::UNIT)
             }
-            EntityCategory::Structure => allowed.contains(AffectedTarget::BUILDING),
+            EntityCategory::Structure => allowed.contains(if is_strange_building {
+                AffectedTarget::UNIT
+            } else {
+                AffectedTarget::BUILDING
+            }),
         };
     }
     allowed != AffectedTarget::NONE

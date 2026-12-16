@@ -575,15 +575,22 @@ impl Simulation {
                     frame_effects,
                 )
                 .bridge_state_changed;
-                self.combat_light_requests
-                    .emit(crate::sim::combat::CombatLightRequest::Impact {
-                        target_id: None,
-                        damage,
-                        warhead_ref,
-                        coord: impact,
-                        force_create: false,
-                        flags: 0,
-                    });
+                if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+                    rules.phobos(),
+                    Some(warhead),
+                    &mut self.main_rng,
+                ) {
+                    self.combat_light_requests.emit(
+                        crate::sim::combat::CombatLightRequest::Impact {
+                            target_id: None,
+                            damage,
+                            warhead_ref,
+                            coord: impact,
+                            force_create: false,
+                            flags: 0,
+                        },
+                    );
+                }
             }
         }
         // Tiberian Sun's ExpireSound= on every dry landing, with or without an

@@ -118,18 +118,36 @@ pub(crate) struct Mends {
     /// Broken bridges on the way to the enemy whose hut it has not seen: a
     /// cell at the end of each, to look at.
     pub(crate) look: Vec<(u16, u16)>,
+    /// For each bank in [`Self::look`], the next unseen cell within `HUT_NEAR`
+    /// on that bank's land zone so an engineer finishes sweeping the hut
+    /// search neighborhood even after `bank` itself enters sight.
+    pub(crate) look_steps: Vec<((u16, u16), (u16, u16))>,
 }
 
 impl Mends {
     pub(crate) fn plan(
         sim: &Simulation,
         view: &View,
+        memory: &Memory,
         profiles: &Profiles,
         state: &ArmyState,
         land: Option<&LandReach>,
     ) -> Self {
         let frame = view.frame;
         let fix = land.and_then(LandReach::fix);
+        let look: Vec<(u16, u16)> = fix
+            .map(|fix| {
+                fix.unseen
+                    .iter()
+                    .copied()
+                    .filter(|&cell| !super::hut_given_up(state, super::look_trip_id(cell), frame))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let look_steps = look
+            .iter()
+            .map(|&bank| (bank, next_look_cell(sim, view, memory, bank)))
+            .collect();
         Self {
             way: fix
                 .map(|fix| fix.huts.iter().map(|hut| hut.0).collect())
@@ -145,16 +163,17 @@ impl Mends {
                             .is_some_and(|hut| !super::blew(state, hut.1))
                 })
                 .collect(),
-            look: fix
-                .map(|fix| {
-                    fix.unseen
-                        .iter()
-                        .copied()
-                        .filter(|&cell| !super::hut_given_up(state, super::look_trip_id(cell), frame))
-                        .collect()
-                })
-                .unwrap_or_default(),
+            look,
+            look_steps,
         }
+    }
+
+    /// Cell an engineer should walk toward while scouting broken bridge `bank`.
+    pub(crate) fn look_step(&self, bank: (u16, u16)) -> (u16, u16) {
+        self.look_steps
+            .iter()
+            .find_map(|&(key, step)| (key == bank).then_some(step))
+            .unwrap_or(bank)
     }
 
     /// How much mending hut `id` opens: 0 the way to the enemy, 1 a way to
@@ -551,6 +570,98 @@ fn looked_at(view: &View, memory: &Memory, cell: (u16, u16)) -> bool {
             && !view.sight.in_hostile_gap(cell))
 }
 
+/// Whether the bank's hut search neighborhood (every cell in `zone` within
+/// `HUT_NEAR` of `cell`) has been explored/seen. Checking only `cell` cancels
+/// an approaching engineer as soon as `cell` enters sight (`Sight=4`) while
+/// the repair hut still stands unseen up to `HUT_NEAR` (6) cells away.
+fn bank_looked_at(
+    view: &View,
+    memory: &Memory,
+    map: &ZoneMap,
+    zone: ZoneId,
+    cell: (u16, u16),
+) -> bool {
+    if !looked_at(view, memory, cell) {
+        return false;
+    }
+    let cx = i32::from(cell.0);
+    let cy = i32::from(cell.1);
+    let r2 = HUT_NEAR * HUT_NEAR;
+    for dy in -HUT_NEAR..=HUT_NEAR {
+        let Ok(ny) = u16::try_from(cy + dy) else {
+            continue;
+        };
+        for dx in -HUT_NEAR..=HUT_NEAR {
+            if dx * dx + dy * dy > r2 {
+                continue;
+            }
+            let Ok(nx) = u16::try_from(cx + dx) else {
+                continue;
+            };
+            let candidate = (nx, ny);
+            if map.zone_at(nx, ny, MovementLayer::Ground) == zone
+                && !looked_at(view, memory, candidate)
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// The next cell an engineer scouting broken bridge bank `bank` should walk
+/// toward: `bank` itself while unseen, else the nearest unseen cell on the
+/// same land zone within `HUT_NEAR` so the engineer finishes sweeping the hut
+/// search neighborhood instead of stalling on `bank`.
+pub(super) fn next_look_cell(
+    sim: &Simulation,
+    view: &View,
+    memory: &Memory,
+    bank: (u16, u16),
+) -> (u16, u16) {
+    if !looked_at(view, memory, bank) {
+        return bank;
+    }
+    let Some(grid) = sim.zone_grid() else {
+        return bank;
+    };
+    let Some(map) = grid
+        .map_for(MovementZone::Infantry)
+        .or_else(|| grid.map_for(MovementZone::Normal))
+    else {
+        return bank;
+    };
+    let Some(zone) = zone_near(map, bank, 3) else {
+        return bank;
+    };
+    let cx = i32::from(bank.0);
+    let cy = i32::from(bank.1);
+    let r2 = HUT_NEAR * HUT_NEAR;
+    let mut best: Option<(i32, (u16, u16))> = None;
+    for dy in -HUT_NEAR..=HUT_NEAR {
+        let Ok(ny) = u16::try_from(cy + dy) else {
+            continue;
+        };
+        for dx in -HUT_NEAR..=HUT_NEAR {
+            let d2 = dx * dx + dy * dy;
+            if d2 > r2 {
+                continue;
+            }
+            let Ok(nx) = u16::try_from(cx + dx) else {
+                continue;
+            };
+            let candidate = (nx, ny);
+            if map.zone_at(nx, ny, MovementLayer::Ground) == zone
+                && !looked_at(view, memory, candidate)
+                && best.is_none_or(|(best_d2, best_cell)| (d2, candidate) < (best_d2, best_cell))
+            {
+                best = Some((d2, candidate));
+            }
+        }
+    }
+    best.map_or(bank, |(_, cell)| cell)
+}
+
 /// The broken bridges in `map` an engineer may mend: those whose hut it has
 /// seen (and has not given up), and those whose bank ends (`ends`) it has not
 /// looked at well enough to know no hut stands there.
@@ -621,7 +732,7 @@ fn crossings(
             cell: this.1,
             mends: !near_hut_on_bank(this.0, this.1)
                 && !bank_already_covered(&list, this, other)
-                && !looked_at(view, memory, this.1)
+                && !bank_looked_at(view, memory, map, this.0, this.1)
                 && !super::hut_given_up(state, super::look_trip_id(this.1), view.frame),
         };
         let (ba, bb) = (bank(a, b), bank(b, a));
