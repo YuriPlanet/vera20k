@@ -4412,7 +4412,7 @@ impl GameEntity {
         self.seldom.kratos_attach_effects = Sparse::default();
     }
 
-    pub(crate) fn kratos_ae_stats(&self) -> &crate::sim::kratos_attach_effect::KratosAeStats {
+    pub fn kratos_ae_stats(&self) -> &crate::sim::kratos_attach_effect::KratosAeStats {
         &self.seldom.kratos_attach_effects.stats
     }
 

@@ -3799,8 +3799,7 @@ impl KratosAeAttackBeacon {
             .read_list(&format!("{title}EliteTypes"), LIST_CAP)
             .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
             .unwrap_or_default();
-        let elite_enable_key = section.read_bool(&format!("{title}EliteEnable"), false);
-        let elite_enabled = elite_enable_key || !elite_types.is_empty();
+        let elite_enabled = section.read_bool(&format!("{title}EliteEnable"), false);
         let nums = section
             .read_int_list(&format!("{title}Nums"))
             .unwrap_or_else(|| self.nums.clone());
@@ -3811,11 +3810,13 @@ impl KratosAeAttackBeacon {
         let count = section.read_int(&format!("{title}Count"), self.count);
         let target_to_cell =
             section.read_bool(&format!("{title}TargetToCell"), self.target_to_cell);
+        // `AttackBeaconData::Read`: `AttackBeaconEntity` defaults are used for
+        // any elite field the `AttackBeacon.Elite*` block leaves out.
         let elite_nums = section
             .read_int_list(&format!("{title}EliteNums"))
-            .unwrap_or_else(|| nums.clone());
+            .unwrap_or_default();
         Self {
-            enabled: enable_key || !types.is_empty() || elite_enabled,
+            enabled: enable_key || elite_enabled,
             activation,
             enable_key,
             types,
@@ -3829,13 +3830,12 @@ impl KratosAeAttackBeacon {
             elite_enabled,
             elite_types,
             elite_nums,
-            elite_rate: section.read_int(&format!("{title}EliteRate"), rate),
-            elite_range_min: section.read_double(&format!("{title}EliteRangeMin"), range_min),
-            elite_range_max: section.read_double(&format!("{title}EliteRangeMax"), range_max),
-            elite_force: section.read_bool(&format!("{title}EliteForce"), force),
-            elite_count: section.read_int(&format!("{title}EliteCount"), count),
-            elite_target_to_cell: section
-                .read_bool(&format!("{title}EliteTargetToCell"), target_to_cell),
+            elite_rate: section.read_int(&format!("{title}EliteRate"), 0),
+            elite_range_min: section.read_double(&format!("{title}EliteRangeMin"), 0.0),
+            elite_range_max: section.read_double(&format!("{title}EliteRangeMax"), -1.0),
+            elite_force: section.read_bool(&format!("{title}EliteForce"), false),
+            elite_count: section.read_int(&format!("{title}EliteCount"), 1),
+            elite_target_to_cell: section.read_bool(&format!("{title}EliteTargetToCell"), false),
         }
     }
 }

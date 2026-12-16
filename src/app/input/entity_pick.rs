@@ -758,6 +758,9 @@ pub fn pick_admits_object(
     fog: Option<&FogState>,
     player: Option<InternedId>,
 ) -> bool {
+    if entity.kratos_ae_stats().deselect {
+        return false;
+    }
     if !status.is_object_alive() || status.in_limbo() {
         return false;
     }
@@ -1647,6 +1650,11 @@ pub fn selection_dynamic_prefix(
     {
         return false;
     }
+    // Kratos Deselect (`TechnoClass::Select` hook `OnSelect_Deselect`): an
+    // active `Select.Disable` refuses every selection admission.
+    if entity.kratos_ae_stats().deselect {
+        return false;
+    }
     if entity.seldom.slave.owner().is_some() || entities.is_offline(entity.stable_id()) {
         return false;
     }
@@ -2502,8 +2510,11 @@ mod tests {
         let width = 32u16;
         let height = 32u16;
         sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(width));
-        let bounds =
-            PlayfieldBounds::from_raw_local_size(i32::from(width), i32::from(height), [2, 2, 12, 12]);
+        let bounds = PlayfieldBounds::from_raw_local_size(
+            i32::from(width),
+            i32::from(height),
+            [2, 2, 12, 12],
+        );
         sim.set_playfield_bounds_for_test(Some(bounds));
 
         let local = sim.intern("Americans");
@@ -2535,9 +2546,9 @@ mod tests {
                 );
                 if !origin_in
                     && inner_in
-                    && edge_origins.iter().all(|&(ox, oy)| {
-                        x.abs_diff(ox) >= 3 || y.abs_diff(oy) >= 3
-                    })
+                    && edge_origins
+                        .iter()
+                        .all(|&(ox, oy)| x.abs_diff(ox) >= 3 || y.abs_diff(oy) >= 3)
                 {
                     edge_origins.push((x, y));
                 }

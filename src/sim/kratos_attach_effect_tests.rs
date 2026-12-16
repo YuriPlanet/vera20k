@@ -1849,3 +1849,79 @@ fn gift_box_inherits_experience_and_ammo_from_host() {
         "InheritAmmo copies host ammo"
     );
 }
+
+#[test]
+fn deselect_effect_deselects_a_selected_host() {
+    let (mut sim, rules, _firer, target) =
+        scene("", "[Unselect]\nDuration=-1\nSelect.Disable=yes\n");
+    sim.entities_mut_for_test()
+        .get_mut(target)
+        .unwrap()
+        .seldom
+        .selection
+        .select();
+    assert!(
+        sim.entities()
+            .get(target)
+            .unwrap()
+            .seldom
+            .selection
+            .is_selected()
+    );
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "Unselect",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert!(
+        !sim.entities()
+            .get(target)
+            .unwrap()
+            .seldom
+            .selection
+            .is_selected(),
+        "Select.Disable deselects the host"
+    );
+}
+
+#[test]
+fn gift_box_remove_effects_and_inherit_ae_move_the_surviving_effects() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "[Keep]\nDuration=-1\nInheritable=yes\nStatus.FirepowerMultiplier=1\n\
+         [RemoveMe]\nDuration=-1\nInheritable=yes\nStatus.FirepowerMultiplier=1\n\
+         [Box]\nDuration=-1\nGiftBox.OpenWhenDestroyed=yes\nGiftBox.Remove=yes\n\
+         GiftBox.Types=GIFT\nGiftBox.Nums=1\n\
+         GiftBox.RemoveEffects=RemoveMe\nGiftBox.InheritAE=yes\n",
+    );
+    let context = crate::sim::kratos_attach_effect::KratosAeAttachContext::default();
+    for name in ["Keep", "RemoveMe", "Box"] {
+        let result = sim.kratos_ae_attach_one(target, name, context, &rules);
+        assert!(
+            matches!(
+                result,
+                crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+                    | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+            ),
+            "attach {name} failed: {result:?}"
+        );
+    }
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 1000);
+    let gift = sim
+        .entities()
+        .iter_sorted()
+        .find(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "GIFT")
+        .map(|(id, _)| id)
+        .expect("gift spawned on death");
+    assert_eq!(ae_name_count(&sim, &rules, gift, "Keep"), 1);
+    assert_eq!(ae_name_count(&sim, &rules, gift, "RemoveMe"), 0);
+    assert_eq!(ae_name_count(&sim, &rules, gift, "Box"), 0);
+}

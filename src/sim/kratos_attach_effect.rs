@@ -1525,6 +1525,9 @@ pub(crate) fn update_entity(
                 state.instances[idx].gift_opened = false;
                 state.instances[idx].gift_delay =
                     random_range(rng, gift.random_delay, gift.delay).max(0);
+                state.instances[idx]
+                    .counters
+                    .insert("gift:elite".to_owned(), 0);
             }
             if effect.animation.enabled() {
                 let facing = entities
@@ -1657,6 +1660,29 @@ pub(crate) fn update_entity(
         } else {
             state.instances[idx].source.house.or(host_owner)
         };
+        // `GiftBoxState::OnUpdate` (`GiftBoxState.cpp:59..78`): a host
+        // veterancy change while the delay timer is expired calls
+        // `ResetGiftBox()` with the new elite/base data delay.
+        let previous_elite = state.instances[idx]
+            .counters
+            .get("gift:elite")
+            .copied()
+            .unwrap_or(0)
+            != 0;
+        if gift.enabled
+            && !state.instances[idx].ended
+            && previous_elite != host_elite
+            && state.instances[idx].gift_delay <= 0
+        {
+            state.instances[idx].gift_opened = false;
+            state.instances[idx].gift_delay =
+                random_range(rng, gift_view.random_delay, gift_view.delay).max(0);
+        }
+        if gift.enabled && !state.instances[idx].ended {
+            state.instances[idx]
+                .counters
+                .insert("gift:elite".to_owned(), i32::from(host_elite));
+        }
         if gift.enabled && !state.instances[idx].ended {
             if state.instances[idx].gift_opened {
                 if gift.remove {
@@ -1769,17 +1795,29 @@ pub(crate) fn update_entity(
             }
         }
         if !state.instances[idx].ended && effect.broadcast.enabled() {
+            let host_elite = entities
+                .get(id)
+                .is_some_and(crate::sim::combat::gattling::is_elite);
+            let broadcast = &effect.broadcast;
+            let powered_off = broadcast.activation.powered && host_power_off;
+            let civilian_off = broadcast.activation.deactive_when_civilian && host_is_civilian;
+            let data = if powered_off || civilian_off {
+                None
+            } else if host_elite && broadcast.elite_data.enabled {
+                Some(broadcast.elite_data.clone())
+            } else if broadcast.data.enabled {
+                Some(broadcast.data.clone())
+            } else {
+                None
+            };
             let ready = state.instances[idx]
                 .counters
                 .get("broadcast:ready")
                 .copied()
                 .unwrap_or(0);
-            if ready <= frame as i32 {
-                let data = if effect.broadcast.data.enabled {
-                    effect.broadcast.data.clone()
-                } else {
-                    effect.broadcast.elite_data.clone()
-                };
+            if ready <= frame as i32
+                && let Some(data) = data
+            {
                 let host_house = entities.get(id).map(|entity| entity.owner());
                 let source = state.instances[idx]
                     .source
@@ -1815,16 +1853,22 @@ pub(crate) fn update_entity(
             }
         }
         if !state.instances[idx].ended && effect.residual.attack_beacon.enabled {
+            let host_elite = entities
+                .get(id)
+                .is_some_and(crate::sim::combat::gattling::is_elite);
+            let beacon = &effect.residual.attack_beacon;
+            let active_for_host = (host_elite && beacon.elite_enabled) || beacon.enable_key;
             let ready = state.instances[idx]
                 .counters
                 .get("attack_beacon:ready")
                 .copied()
                 .unwrap_or(0);
-            if ready <= frame as i32 {
+            if active_for_host
+                && ready <= frame as i32
+                && !(beacon.activation.powered && host_power_off)
+                && !(beacon.activation.deactive_when_civilian && host_is_civilian)
+            {
                 let host_house = entities.get(id).map(|entity| entity.owner());
-                let host_elite = entities
-                    .get(id)
-                    .is_some_and(crate::sim::combat::gattling::is_elite);
                 actions.attack_beacon.push(KratosAeAttackBeaconAction {
                     host: id,
                     data: effect.residual.attack_beacon.clone(),
@@ -1868,6 +1912,7 @@ pub(crate) fn update_entity(
             if weapon_index >= 0
                 && !already_fired
                 && !(data.activation.deactive_when_civilian && civilian)
+                && !(data.activation.powered && host_power_off)
                 && data.fire_to_target
             {
                 let target = entities
@@ -4515,6 +4560,13 @@ impl Simulation {
         }
         self.apply_kratos_ae_actions(id, actions, rules, effects);
         self.apply_call_follow_ups(rules, effects);
+        // `TechnoStatus::OnUpdate_Deselect` clears an active selection while
+        // the `Select.Disable` state is alive.
+        if let Some(entity) = self.substrate.entities.get_mut(id)
+            && entity.kratos_ae_stats().deselect
+        {
+            entity.seldom.selection.deselect();
+        }
     }
 
     fn apply_kratos_broadcast_action(&mut self, action: KratosAeBroadcastAction, rules: &RuleSet) {
@@ -4803,6 +4855,9 @@ impl Simulation {
         };
         let data = &action.data;
         let use_elite = action.elite && data.elite_enabled;
+        if !data.enable_key && !use_elite {
+            return;
+        }
         let types = if use_elite {
             &data.elite_types
         } else {
@@ -5103,60 +5158,96 @@ impl Simulation {
         &mut self,
         view: &crate::rules::kratos_attach_effect::KratosAeGiftView<'_>,
         gifts: &[String],
-    ) -> Vec<(String, i32)> {
+    ) -> Vec<String> {
+        // `GetGiftList` (`Gift.cpp:358..422`) returns one string per spawn:
+        // `RandomType` rolls `Nums` total weighted picks (one when `Nums` is
+        // empty); the fixed path rolls `Bingo(Chances, index)` once per copy.
+        const MAX_GIFT_SPAWNS: usize = 256;
         if gifts.is_empty() {
             return Vec::new();
         }
         let mut selected = Vec::new();
         if view.random_type {
-            let total: i64 = view
-                .random_weights
-                .iter()
-                .map(|weight| i64::from((*weight).max(0)))
-                .sum();
-            if total > 0 && view.random_weights.len() == gifts.len() {
-                let roll = self.main_rng.next_range_i32_inclusive(
-                    0,
-                    total.saturating_sub(1).min(i64::from(i32::MAX)) as i32,
+            let times = if view.nums.is_empty() {
+                1
+            } else {
+                view.nums
+                    .iter()
+                    .map(|num| i64::from((*num).max(0)))
+                    .sum::<i64>()
+                    .min(MAX_GIFT_SPAWNS as i64) as usize
+            };
+            let weights: Vec<i64> = (0..gifts.len())
+                .map(|index| {
+                    view.random_weights
+                        .get(index)
+                        .copied()
+                        .filter(|weight| *weight > 0)
+                        .map(i64::from)
+                        .unwrap_or(1)
+                })
+                .collect();
+            let max_value: i64 = weights.iter().sum::<i64>().max(1);
+            for _ in 0..times {
+                if selected.len() >= MAX_GIFT_SPAWNS {
+                    break;
+                }
+                // `Hit` uses `RandomRanged(0, maxValue)` (inclusive); a roll
+                // past the last band leaves `index = 0` as in upstream.
+                let roll = i64::from(
+                    self.main_rng
+                        .next_range_i32_inclusive(0, max_value.min(i64::from(i32::MAX)) as i32),
                 );
-                let mut cursor = i64::from(roll);
-                for (index, weight) in view.random_weights.iter().enumerate() {
-                    cursor -= i64::from((*weight).max(0));
-                    if cursor < 0 {
-                        selected.push(index);
+                let mut cursor = 0i64;
+                let mut index = 0usize;
+                for (candidate, weight) in weights.iter().enumerate() {
+                    let next = cursor + *weight;
+                    if roll >= cursor && roll < next {
+                        index = candidate;
                         break;
                     }
+                    cursor = next;
                 }
-            } else {
-                selected.push(
-                    self.main_rng
-                        .next_range_i32_inclusive(0, gifts.len() as i32 - 1)
-                        as usize,
-                );
+                let chance = view.chances.get(index).copied().unwrap_or(1.0);
+                if chance > 0.0
+                    && kratos_bingo(&mut self.main_rng, chance)
+                    && !gifts[index].is_empty()
+                    && !gifts[index].eq_ignore_ascii_case("none")
+                {
+                    selected.push(gifts[index].clone());
+                }
             }
         } else {
-            selected.extend(0..gifts.len());
+            'fixed: for (index, gift) in gifts.iter().enumerate() {
+                if gift.is_empty() || gift.eq_ignore_ascii_case("none") {
+                    continue;
+                }
+                let times = view
+                    .nums
+                    .get(index)
+                    .copied()
+                    .unwrap_or(1)
+                    .max(0)
+                    .min(MAX_GIFT_SPAWNS as i32) as usize;
+                for _ in 0..times {
+                    if selected.len() >= MAX_GIFT_SPAWNS {
+                        break 'fixed;
+                    }
+                    if kratos_bingo(
+                        &mut self.main_rng,
+                        view.chances.get(index).copied().unwrap_or(1.0),
+                    ) {
+                        selected.push(gift.clone());
+                    }
+                }
+            }
         }
-        let mut requests = Vec::new();
-        for index in selected {
-            if index >= gifts.len() {
-                continue;
-            }
-            let chance = view.chances.get(index).copied().unwrap_or(1.0);
-            if chance > 0.0 && !kratos_bingo(&mut self.main_rng, chance) {
-                continue;
-            }
-            let count = view.nums.get(index).copied().unwrap_or(1).max(0);
-            if count > 0 {
-                requests.push((gifts[index].clone(), count));
-            }
-        }
-        requests
+        selected
     }
 
     fn kratos_spawn_gift_requests(
         &mut self,
-        requests: Vec<(String, i32)>,
+        requests: Vec<String>,
         owner: Option<InternedId>,
         coord: DriveCoord,
         facing: u16,
@@ -5190,59 +5281,92 @@ impl Simulation {
         let ry = crate::util::lepton::lepton_to_cell(coord.y).clamp(0, i32::from(u16::MAX)) as u16;
         let owner_name = self.interner.resolve(owner).to_owned();
         let facing_byte = ((i32::from(facing) + 0x800) >> 12) as u8 & 0x1F;
-        for (type_name, count) in requests {
-            for _ in 0..count.min(64) {
-                if let Some(gift_id) = self.spawn_object(
-                    type_name.as_str(),
-                    owner_name.as_str(),
-                    rx,
-                    ry,
-                    facing_byte,
-                    rules,
-                ) {
-                    self.kratos_apply_gift_health(gift_id, data, source_health, rules);
-                    self.kratos_apply_gift_inheritance(gift_id, data, source_id, rules);
-                    self.kratos_attach_gift_effects(gift_id, data, Some(owner), source_id, rules);
-                    continue;
-                }
-                'search: for radius in 1..=3i32 {
-                    for dx in -radius..=radius {
-                        for dy in -radius..=radius {
-                            if dx.abs() != radius && dy.abs() != radius {
-                                continue;
-                            }
-                            let Some(x) = i32::from(rx).checked_add(dx) else {
-                                continue;
-                            };
-                            let Some(y) = i32::from(ry).checked_add(dy) else {
-                                continue;
-                            };
-                            if x < 0 || y < 0 || x > i32::from(u16::MAX) || y > i32::from(u16::MAX)
-                            {
-                                continue;
-                            }
-                            if let Some(gift_id) = self.spawn_object(
-                                type_name.as_str(),
-                                owner_name.as_str(),
-                                x as u16,
-                                y as u16,
-                                facing_byte,
-                                rules,
-                            ) {
-                                self.kratos_apply_gift_health(gift_id, data, source_health, rules);
-                                self.kratos_apply_gift_inheritance(gift_id, data, source_id, rules);
-                                self.kratos_attach_gift_effects(
-                                    gift_id,
-                                    data,
-                                    Some(owner),
-                                    source_id,
-                                    rules,
-                                );
-                                break 'search;
-                            }
-                        }
+        // `ReleaseGifts`: `RandomRange > 0` enumerates CellSpread offsets and
+        // picks one per attempt; `RandomRange <= 0` releases on the host cell.
+        let offsets: Vec<(i16, i16)> = if data.random_range > 0 {
+            crate::sim::cell_rect::cell_spread_offsets(data.random_range as usize).collect()
+        } else {
+            Vec::new()
+        };
+        for type_name in requests {
+            let placed = if offsets.is_empty() {
+                // `TryPutTechno` raises `IKnowWhatImDoing` around Unlimbo, so
+                // the gift is placed on the host cell even while occupied.
+                let obj = self
+                    .interner
+                    .key_object_type(
+                        crate::sim::intern::InternKey::Name(type_name.as_str()),
+                        rules,
+                    )
+                    .cloned();
+                let obj = obj;
+                obj.and_then(|obj| {
+                    let z = self.terrain_cell_level(rx, ry).unwrap_or(0);
+                    let mut local = crate::sim::world::FrameEffects::default();
+                    let stable_id = self.construct_resolved_object_limbo_at_height(
+                        &obj,
+                        owner_name.as_str(),
+                        rx,
+                        ry,
+                        facing_byte,
+                        z,
+                        rules,
+                        &mut local,
+                    )?;
+                    let bracket = self.object_placement_scope.open();
+                    let placed = self.reveal_constructed_object_at_height(
+                        stable_id,
+                        rx,
+                        ry,
+                        facing_byte,
+                        z,
+                        crate::sim::world::PlacementEvidence::EvaluateMark,
+                        rules,
+                        &mut local,
+                    );
+                    self.object_placement_scope.close(bracket);
+                    if placed.is_none() {
+                        let _ = self.discard_constructed_limbo(stable_id, rules, &mut local);
+                    } else {
+                        self.apply_world_follow_ups(rules, &mut local);
+                    }
+                    placed
+                })
+            } else {
+                let mut found = None;
+                for _ in 0..offsets.len() {
+                    let index = self
+                        .main_rng
+                        .next_range_i32_inclusive(0, offsets.len() as i32 - 1)
+                        as usize;
+                    let (ox, oy) = offsets[index];
+                    let (Some(x), Some(y)) = (
+                        i32::from(rx).checked_add(i32::from(ox)),
+                        i32::from(ry).checked_add(i32::from(oy)),
+                    ) else {
+                        continue;
+                    };
+                    if x < 0 || y < 0 || x > i32::from(u16::MAX) || y > i32::from(u16::MAX) {
+                        continue;
+                    }
+                    if let Some(gift_id) = self.spawn_object(
+                        type_name.as_str(),
+                        owner_name.as_str(),
+                        x as u16,
+                        y as u16,
+                        facing_byte,
+                        rules,
+                    ) {
+                        found = Some(gift_id);
+                        break;
                     }
                 }
+                found
+            };
+            if let Some(gift_id) = placed {
+                self.kratos_apply_gift_health(gift_id, data, source_health, rules);
+                self.kratos_apply_gift_inheritance(gift_id, data, source_id, rules);
+                self.kratos_attach_gift_effects(gift_id, data, Some(owner), source_id, rules);
             }
         }
     }
@@ -5313,7 +5437,11 @@ impl Simulation {
         source_id: Option<u64>,
         rules: &RuleSet,
     ) {
-        if !data.inherit_experience && !data.inherit_ammo {
+        if !(data.inherit_experience
+            || data.inherit_ammo
+            || data.inherit_rof
+            || (data.inherit_ae && data.remove))
+        {
             return;
         }
         let Some(source_id) = source_id else {
@@ -5355,6 +5483,82 @@ impl Simulation {
         {
             component.set_clamped_kratos(ammo, gift_max_ammo);
         }
+        let frame = self.session.binary_frame() as i32;
+        if data.inherit_rof {
+            let remaining = self
+                .substrate
+                .entities
+                .hot_of(source_id)
+                .map(|hot| hot.rearm_timer().remaining(frame))
+                .unwrap_or(0);
+            if remaining > 0
+                && let Some(timer) = self.substrate.entities.rearm_timer_mut(gift_id)
+            {
+                timer.start(frame, remaining);
+            }
+        }
+        // `InheritAE` (`Gift.cpp:424..484`, `GiftBox.cpp: data.Remove &&
+        // InheritAE`): the box's whole AttachEffect manager moves to the gift
+        // after discarding `DiscardOnTransform`, GiftBox and Transform
+        // instances and anything the gift's type filter rejects. A surviving
+        // instance whose source was the box rebinds to the gift and its owner.
+        if data.inherit_ae && data.remove {
+            let types = rules.kratos_attach_effect_types().types();
+            let gift_type = self.substrate.entities.get(gift_id).and_then(|entity| {
+                let owner = entity.owner();
+                let category = category_of(entity.category());
+                let type_id = self
+                    .interner
+                    .object_type(entity.type_ref(), rules)
+                    .map(|object| object.id.clone())?;
+                Some((owner, type_id, category))
+            });
+            if let Some((gift_owner, gift_type_id, gift_category)) = gift_type {
+                let host_state = self
+                    .substrate
+                    .entities
+                    .get_mut(source_id)
+                    .map(|entity| entity.take_kratos_attach_effects())
+                    .unwrap_or_default();
+                let gift_old = self
+                    .substrate
+                    .entities
+                    .get_mut(gift_id)
+                    .map(|entity| entity.take_kratos_attach_effects())
+                    .unwrap_or_default();
+                let mut inherited = host_state;
+                inherited.instances.retain(|instance| {
+                    if instance.ended {
+                        return false;
+                    }
+                    let Some(effect) = types.get(instance.type_index) else {
+                        return false;
+                    };
+                    if effect.discard_on_transform
+                        || effect.residual.gift_box.enabled
+                        || effect.residual.transform.enabled
+                    {
+                        return false;
+                    }
+                    effect
+                        .activation
+                        .filter
+                        .allows_techno_type(&gift_type_id, gift_category)
+                });
+                for instance in &mut inherited.instances {
+                    if instance.source.entity == Some(source_id) {
+                        instance.source.entity = Some(gift_id);
+                        instance.source.house = Some(gift_owner);
+                    }
+                }
+                if let Some(entity) = self.substrate.entities.get_mut(gift_id) {
+                    entity.set_kratos_attach_effects(inherited);
+                }
+                if let Some(entity) = self.substrate.entities.get_mut(source_id) {
+                    entity.set_kratos_attach_effects(gift_old);
+                }
+            }
+        }
     }
 
     fn kratos_attach_gift_effects(
@@ -5365,6 +5569,22 @@ impl Simulation {
         source_id: Option<u64>,
         rules: &RuleSet,
     ) {
+        if !data.remove_effects.is_empty() {
+            let types = rules.kratos_attach_effect_types().types();
+            if let Some(entity) = self.substrate.entities.get_mut(gift_id) {
+                let mut state = entity.take_kratos_attach_effects();
+                state.instances.retain(|instance| {
+                    let Some(effect) = types.get(instance.type_index) else {
+                        return true;
+                    };
+                    !data
+                        .remove_effects
+                        .iter()
+                        .any(|wanted| effect.name.eq_ignore_ascii_case(wanted))
+                });
+                entity.set_kratos_attach_effects(state);
+            }
+        }
         if data.attach_effects.is_empty() {
             return;
         }
