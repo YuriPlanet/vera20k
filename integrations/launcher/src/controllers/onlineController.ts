@@ -212,7 +212,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     return out;
   }
 
-  function buildHostOptionsPayload(): Record<string, unknown> {
+  function buildHostOptionsPayload(forStart = false): Record<string, unknown> {
     const r = state.activeRoom;
     const rm = state.online.room;
     const probe = rm.localMapProbe;
@@ -393,6 +393,17 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         hostRules.superweapon_limit = r.options.superweaponLimit;
       }
       if (r.options.buildingQueue) hostRules.building_production_queue = true;
+      if (r.options.fixOriginalBugs) hostRules.fix_original_bugs = true;
+      if (r.options.unitRebalance) hostRules.unit_rebalance = true;
+      if (r.options.retailPathfinding) hostRules.retail_pathfinding = true;
+      if (
+        Number.isInteger(r.options.wasmBudget) &&
+        r.options.wasmBudget > 0 &&
+        r.options.wasmBudget <= 0xffffffff
+      ) {
+        hostRules.wasm_budget = r.options.wasmBudget;
+      }
+      if (r.options.automationAllowed) hostRules.automation_allowed = true;
       if (Object.keys(hostRules).length > 0) {
         opts.host_rules = hostRules;
       }
@@ -428,6 +439,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       vacancies,
       watching: 'live',
     };
+    if (!forStart && !rm.isQuickMatch && !rm.autoReady && state.online.features.includes('auto_ready_option')) {
+      payload.auto_ready = false;
+    }
     if (rm.randomMapMeta && !rm.isQuickMatch) {
       payload.random_map = rm.randomMapMeta;
     }
@@ -565,7 +579,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       : {};
   }
 
-  async function publishHostOptions(uploadMapIfNeeded = false): Promise<void> {
+  async function publishHostOptions(uploadMapIfNeeded = false, forStart = false): Promise<void> {
     if (!isTauriRuntime() || !state.online.connected || !state.online.room.inRoom || !state.online.room.isHost) {
       return;
     }
@@ -577,7 +591,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (state.engine.veraBin && hadMapTarget && !probed) {
       return;
     }
-    const payload = buildHostOptionsPayload();
+    const payload = buildHostOptionsPayload(forStart);
     const accepted = state.online.room.hostOptions;
     state.online.room.hostOptions = payload;
     try {
@@ -827,9 +841,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       if (!current()) return;
       // The service broadcasts map and ready events to the other members only.
       reports[localName] = hasMap ? 1 : 0;
+      const roomAutoReady = rm.isQuickMatch || hostOptions.auto_ready !== false;
+      rm.autoReady = roomAutoReady;
+      const shouldAutoReady = rm.isHost || roomAutoReady;
       if (!issue) {
-        const rd = await sendLobbyCommand('ready', {
-          ready: true,
+        const readyPayload = {
           revision,
           version: verToSend,
           rules_digest: rulesToSend,
@@ -837,13 +853,32 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           map_digest: mapDigest,
           effective_map_digest: effDigest,
           staging_digest: stagingDigest,
-        });
-        applyLobbyEvents(rd);
-        if (!current()) return;
-        rm.readyMap[localName] = true;
+        };
+        rm.pendingReadyPayload = readyPayload;
+        if (shouldAutoReady) {
+          const rd = await sendLobbyCommand('ready', {
+            ready: true,
+            ...readyPayload,
+          });
+          applyLobbyEvents(rd);
+          if (!current()) return;
+          rm.readyMap[localName] = true;
+          const mySeat = state.activeRoom.seats.find(
+            (s) => s.name === localName || s.name.toLowerCase() === localName.toLowerCase()
+          );
+          if (mySeat) mySeat.ready = true;
+        } else {
+          rm.readyMap[localName] = false;
+          const mySeat = state.activeRoom.seats.find(
+            (s) => s.name === localName || s.name.toLowerCase() === localName.toLowerCase()
+          );
+          if (mySeat) mySeat.ready = false;
+        }
+      } else {
+        rm.pendingReadyPayload = null;
       }
       progress(issue);
-      if (!issue) maybeAutoStartQuickMatch();
+      if (!issue && shouldAutoReady) maybeAutoStartQuickMatch();
     } catch {
       if (current()) progress(issue ?? 'syncFailed');
     }
@@ -854,11 +889,58 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     }
   }
 
+  async function toggleGuestReady(): Promise<void> {
+    if (!isTauriRuntime() || !state.online.connected || !state.online.room.inRoom) return;
+    const rm = state.online.room;
+    if (rm.isHost || rm.isQuickMatch || rm.autoReady || rm.readyTogglePending) return;
+    const localName = state.online.nickname || state.user.name;
+    const payload = rm.pendingReadyPayload;
+    if (
+      !payload ||
+      payload.revision !== rm.revision ||
+      rm.localSync !== null ||
+      rm.mapStatusMap[localName] !== 1 ||
+      rm.compatibility.has(localName)
+    ) {
+      return;
+    }
+    const reports = rm.mapStatusMap;
+    const nextReady = rm.readyMap[localName] !== true;
+    rm.readyTogglePending = true;
+    applyLiveTickDomPatches({ roomLiveDirty: true });
+    try {
+      const rd = await sendLobbyCommand('ready', {
+        ready: nextReady,
+        ...payload,
+      });
+      applyLobbyEvents(rd);
+      if (reports === rm.mapStatusMap && rm.inRoom && state.online.connected && rm.revision === payload.revision) {
+        rm.readyMap[localName] = nextReady;
+        const mySeat = state.activeRoom.seats.find(
+          (s) => s.name === localName || s.name.toLowerCase() === localName.toLowerCase()
+        );
+        if (mySeat) mySeat.ready = nextReady;
+        if (!nextReady) rm.allReadyNotifiedKey = null;
+      }
+    } catch {
+      if (reports === rm.mapStatusMap && rm.inRoom && state.online.connected) {
+        rm.localSync = 'syncFailed';
+      }
+    } finally {
+      if (reports === rm.mapStatusMap) {
+        rm.readyTogglePending = false;
+        notices.observe();
+        applyLiveTickDomPatches({ roomLiveDirty: true });
+      }
+    }
+  }
+
   function hydrateActiveRoomFromHostOptions(revision: number, hostOptions: Record<string, unknown>): void {
     const r = state.activeRoom;
     const rm = state.online.room;
     rm.revision = revision;
     rm.hostOptions = hostOptions;
+    rm.autoReady = rm.isQuickMatch || hostOptions.auto_ready !== false;
     rm.randomMapMeta =
       hostOptions.random_map && typeof hostOptions.random_map === 'object'
         ? (hostOptions.random_map as Record<string, unknown>)
@@ -950,6 +1032,15 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     r.options.buildingQueue = Boolean(hostRules.building_production_queue ?? false);
     const swLim = Number(hostRules.superweapon_limit ?? 0);
     r.options.superweaponLimit = swLim >= 2 && swLim <= 20 ? swLim : 0;
+    r.options.fixOriginalBugs = Boolean(hostRules.fix_original_bugs ?? false);
+    r.options.unitRebalance = Boolean(hostRules.unit_rebalance ?? false);
+    r.options.retailPathfinding = Boolean(hostRules.retail_pathfinding ?? false);
+    const rawWasmBudget = Number(hostRules.wasm_budget ?? 0);
+    r.options.wasmBudget =
+      Number.isInteger(rawWasmBudget) && rawWasmBudget > 0 && rawWasmBudget <= 0xffffffff
+        ? rawWasmBudget
+        : 0;
+    r.options.automationAllowed = Boolean(hostRules.automation_allowed ?? false);
     r.allowSpectators =
       hostOptions.observer_row === undefined
         ? resolvedMode.observers_allowed
@@ -1172,7 +1263,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         ),
         'info'
       );
-      await publishHostOptions(false);
+      await publishHostOptions(false, true);
       return;
     }
 
@@ -1423,7 +1514,15 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     r.options.terrainDeformation = false;
     r.options.buildingQueue = false;
     r.options.superweaponLimit = 0;
+    r.options.fixOriginalBugs = false;
+    r.options.unitRebalance = false;
+    r.options.retailPathfinding = false;
+    r.options.wasmBudget = 0;
+    r.options.automationAllowed = false;
     r.options.bans = { yuri: false, france: false, spy: false, stolenTech: false };
+    rm.autoReady = true;
+    rm.pendingReadyPayload = null;
+    rm.readyTogglePending = false;
     rm.officialMapFileName = null;
     rm.roomEdition = 'yr';
     rm.randomMapMeta = null;
@@ -1662,6 +1761,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           } else {
             rm.officialMapFileName = null;
             rm.roomEdition = 'yr';
+            rm.autoReady = true;
             if (ev.kind === 'created') {
               rm.officialRuleset = null;
               rm.hostOptions = null;
@@ -3129,6 +3229,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     publishHostOptions,
     sendGuestChoice,
     syncGuestMapAndReady,
+    toggleGuestReady,
     hydrateActiveRoomFromHostOptions,
     resolveRoomRandomPicksBeforeStart,
     startOnlineRoomMatch,

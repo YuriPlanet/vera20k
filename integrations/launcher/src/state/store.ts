@@ -127,6 +127,17 @@ export interface LauncherReplayFilterState {
   onlyFavorites: boolean;
 }
 
+export interface PendingGuestReadyPayload {
+  revision: number;
+  version: string;
+  rules_digest: string;
+  official_rules_version?: string;
+  official_rules_digest?: string;
+  map_digest: string;
+  effective_map_digest: string;
+  staging_digest: string;
+}
+
 export interface LauncherOnlineRoomState {
   inRoom: boolean;
   channelName: string;
@@ -142,6 +153,9 @@ export interface LauncherOnlineRoomState {
   rankedByLobby: boolean | null;
   mapStatusMap: Record<string, number>;
   hostOptions: Record<string, unknown> | null;
+  autoReady: boolean;
+  pendingReadyPayload: PendingGuestReadyPayload | null;
+  readyTogglePending: boolean;
   localMapPath: string | null;
   officialMapFileName: string | null;
   localMapProbe: RoomMapProbeResult | null;
@@ -315,6 +329,11 @@ export interface ActiveRoomOptions {
   noHarvesterAutoAttack: boolean;
   terrainDeformation: boolean;
   buildingQueue: boolean;
+  fixOriginalBugs: boolean;
+  unitRebalance: boolean;
+  retailPathfinding: boolean;
+  wasmBudget: number;
+  automationAllowed: boolean;
   bans: ActiveRoomBans;
 }
 
@@ -341,6 +360,11 @@ export function freshRoomOptions(): ActiveRoomOptions {
     noHarvesterAutoAttack: true,
     terrainDeformation: true,
     buildingQueue: false,
+    fixOriginalBugs: false,
+    unitRebalance: false,
+    retailPathfinding: false,
+    wasmBudget: 0,
+    automationAllowed: false,
     bans: {
       yuri: false,
       france: false,
@@ -636,6 +660,9 @@ export function createInitialLauncherState(): LauncherState {
         rankedByLobby: null,
         mapStatusMap: {},
         hostOptions: null,
+        autoReady: true,
+        pendingReadyPayload: null,
+        readyTogglePending: false,
         localMapPath: null,
         officialMapFileName: null,
         localMapProbe: null,

@@ -2871,4 +2871,179 @@ describe('Online Room Studio & protocol parity', () => {
       'topsecret'
     );
   });
+
+  it('respects auto_ready: false for guests and toggles ready manually via #room-guest-ready-btn', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    const sha = 'a'.repeat(64);
+    const probe = { version: '0.5.0', sourceSha256: sha, effectiveDigest: 'b'.repeat(64), rulesDigest: 'd'.repeat(64) };
+    app.state.online.connected = true;
+    app.state.online.nickname = 'Kironix';
+    app.state.online.features = ['auto_ready_option'];
+    const r = app.state.activeRoom;
+    r.seats = r.seats.slice(0, 2);
+    for (const seat of r.seats) seat.isMe = seat.name === 'Kironix';
+    r.spectators = [];
+    const members = r.seats.map(({ name }) => ({ name, flags: 0, player_id: name }));
+    Object.assign(app.state.online.room, {
+      inRoom: true, isHost: false, hostName: 'Halvor', revision: 4, members,
+      localMapProbe: null, officialRuleset: null, autoReady: true,
+    });
+    Object.assign(app.state.engine, { veraBin: '/bin/vera20k', ra2Dir: '/game', liveProbeJson: sampleProbe() });
+    app.openActiveRoom();
+
+    const manualOpts = {
+      auto_ready: false,
+      launch: {
+        selected_map_file: 'test.map',
+        mode: { id: 1 },
+        humans: [
+          { name: 'Halvor', role: { Player: { group: 0 } }, slot: { country: 0, color_index: 0, start_position: 'Auto', team: 'None' } },
+          { name: 'Kironix', role: { Player: { group: 0 } }, slot: { country: 1, color_index: 1, start_position: 'Auto', team: 'None' } },
+        ],
+        opponents: [],
+        options: {},
+      },
+      map_metadata: { source_sha256: sha, effective_digest: probe.effectiveDigest },
+    };
+
+    mocks.downloadRoomMap.mockResolvedValueOnce({ path: '/maps/test.map' });
+    mocks.probeRoomMap.mockResolvedValueOnce(probe);
+    app.applyLobbyEvents({ cursor: 0, events: [{ kind: 'options', payload: { revision: 5, options: manualOpts } }] });
+    await vi.waitFor(() => expect(app.state.online.room.mapStatusMap.Kironix).toBe(1));
+
+    // Must NOT auto-send ready: true when host disabled Auto-Ready.
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('map_status', expect.objectContaining({ status: 1, revision: 5 }));
+    expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('ready', expect.anything());
+    expect(app.state.online.room.readyMap.Kironix).toBe(false);
+    expect(document.querySelector<HTMLElement>('[data-room-status-for="Kironix"]')?.textContent).toBe('Not ready');
+
+    const readyBtn = document.getElementById('room-guest-ready-btn') as HTMLButtonElement | null;
+    expect(readyBtn).not.toBeNull();
+    expect(readyBtn!.disabled).toBe(false);
+    expect(readyBtn!.textContent).toBe('READY');
+
+    // Manual click sends ready: true.
+    readyBtn!.click();
+    await vi.waitFor(() => expect(app.state.online.room.readyMap.Kironix).toBe(true));
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('ready', expect.objectContaining({
+      ready: true,
+      revision: 5,
+      map_digest: sha,
+      effective_map_digest: probe.effectiveDigest,
+    }));
+    expect(document.querySelector<HTMLElement>('[data-room-status-for="Kironix"]')?.textContent).toBe('');
+    expect(readyBtn!.textContent).toContain('READY');
+
+    // Second click cancels ready (sends ready: false).
+    readyBtn!.click();
+    await vi.waitFor(() => expect(app.state.online.room.readyMap.Kironix).toBe(false));
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('ready', expect.objectContaining({ ready: false, revision: 5 }));
+    expect(document.querySelector<HTMLElement>('[data-room-status-for="Kironix"]')?.textContent).toBe('Not ready');
+
+    // Final start options without auto_ready resume automatic ready.
+    const startOpts = { ...manualOpts };
+    delete (startOpts as Record<string, unknown>).auto_ready;
+    app.applyLobbyEvents({ cursor: 0, events: [{ kind: 'options', payload: { revision: 6, options: startOpts } }] });
+    await vi.waitFor(() => expect(app.state.online.room.readyMap.Kironix).toBe(true));
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('ready', expect.objectContaining({ ready: true, revision: 6 }));
+    expect(document.getElementById('room-guest-ready-btn')).toBeNull();
+  });
+
+  it('preserves all HostRules fields and auto_ready: false across host migration', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    const sha = 'e'.repeat(64);
+    const probe = {
+      version: '0.5.0',
+      sourceSha256: sha,
+      effectiveDigest: 'f'.repeat(64),
+      rulesDigest: 'c'.repeat(64),
+      mapDigest: 'e'.repeat(32),
+      byteLength: 1024,
+      displayName: 'Migrated Map',
+    };
+    app.state.online.connected = true;
+    app.state.online.nickname = 'Kironix';
+    app.state.online.features = ['auto_ready_option'];
+    const r = app.state.activeRoom;
+    r.seats = r.seats.slice(0, 2);
+    for (const seat of r.seats) seat.isMe = seat.name === 'Kironix';
+    r.spectators = [];
+    const members = r.seats.map(({ name }) => ({ name, flags: 0, player_id: name }));
+    Object.assign(app.state.online.room, {
+      inRoom: true, isHost: false, hostName: 'Halvor', revision: 1, members,
+      localMapPath: '/maps/migrated.map', localMapProbe: probe, localMapProbeModeId: 1,
+      officialRuleset: null, autoReady: true,
+    });
+    Object.assign(app.state.engine, { veraBin: '/bin/vera20k', ra2Dir: '/game', liveProbeJson: sampleProbe() });
+    app.openActiveRoom();
+
+    const incomingOptions = {
+      auto_ready: false,
+      launch: {
+        selected_map_file: 'migrated.map',
+        mode: { id: 1 },
+        humans: [
+          { name: 'Halvor', role: { Player: { group: 0 } }, slot: { country: 0, color_index: 0, start_position: 'Auto', team: 'None' } },
+          { name: 'Kironix', role: { Player: { group: 0 } }, slot: { country: 1, color_index: 1, start_position: 'Auto', team: 'None' } },
+        ],
+        opponents: [],
+        options: {
+          host_rules: {
+            terrain_deformation: true,
+            superweapon_limit: 5,
+            building_production_queue: true,
+            fix_original_bugs: true,
+            unit_rebalance: true,
+            retail_pathfinding: true,
+            wasm_budget: 250000,
+            automation_allowed: true,
+          },
+        },
+      },
+      map_metadata: { source_sha256: sha, effective_digest: probe.effectiveDigest },
+    };
+
+    app.applyLobbyEvents({ cursor: 0, events: [{ kind: 'options', payload: { revision: 2, options: incomingOptions } }] });
+    await vi.waitFor(() => expect(app.state.online.room.mapStatusMap.Kironix).toBe(1));
+    mocks.sendLobbyCommand.mockClear();
+
+    // Host leaves and Kironix becomes the new host.
+    app.applyLobbyEvents({
+      cursor: 0,
+      events: [{ kind: 'host_changed', payload: { member: { name: 'Kironix' } } }],
+    });
+    await vi.waitFor(() =>
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('options', expect.anything())
+    );
+
+    const optCall = (mocks.sendLobbyCommand.mock.calls as unknown as [string, Record<string, unknown>][]).find(
+      ([cmd]) => cmd === 'options'
+    );
+    expect(optCall).toBeDefined();
+    const published = optCall![1].options as {
+      auto_ready?: boolean;
+      launch: { options: { host_rules?: Record<string, unknown> } };
+    };
+    expect(published.auto_ready).toBe(false);
+    expect(published.launch.options.host_rules).toEqual({
+      terrain_deformation: true,
+      superweapon_limit: 5,
+      building_production_queue: true,
+      fix_original_bugs: true,
+      unit_rebalance: true,
+      retail_pathfinding: true,
+      wasm_budget: 250000,
+      automation_allowed: true,
+    });
+
+    // Without auto_ready_option on the lobby, auto_ready must not be emitted.
+    app.state.online.features = [];
+    const withoutFeature = app.buildHostOptionsPayload(false);
+    expect('auto_ready' in withoutFeature).toBe(false);
+
+    // Start's resolved publish must omit auto_ready even when auto_ready_option is supported.
+    app.state.online.features = ['auto_ready_option'];
+    const forStart = app.buildHostOptionsPayload(true);
+    expect('auto_ready' in forStart).toBe(false);
+  });
 });

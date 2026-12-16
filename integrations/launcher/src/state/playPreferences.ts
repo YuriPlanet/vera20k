@@ -29,6 +29,11 @@ export function roomPreferences(saved: unknown): ActiveRoomOptions {
   for (const key of Object.keys(clean.bans) as (keyof typeof clean.bans)[]) {
     clean.bans[key] = source.bans?.[key] === true;
   }
+  clean.fixOriginalBugs = false;
+  clean.unitRebalance = false;
+  clean.retailPathfinding = false;
+  clean.wasmBudget = 0;
+  clean.automationAllowed = false;
   return clean;
 }
 
