@@ -337,6 +337,243 @@ fn immune_anti_warheads_stops_detonation_damage() {
     assert_eq!(after, before);
 }
 
+fn ae_name_count(sim: &Simulation, rules: &RuleSet, id: u64, name: &str) -> usize {
+    let Some(index) = rules.kratos_attach_effect_types().index_of(name) else {
+        return 0;
+    };
+    sim.entities()
+        .get(id)
+        .map(|entity| {
+            entity
+                .kratos_attach_effects()
+                .instances
+                .iter()
+                .filter(|instance| instance.type_index == index)
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+fn ammo_now(sim: &Simulation, id: u64) -> i32 {
+    sim.entities()
+        .get(id)
+        .and_then(|entity| entity.ammo())
+        .map(|ammo| ammo.current())
+        .unwrap_or(-1)
+}
+
+#[test]
+fn counter_count_trigger_modifies_counter_and_attaches() {
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "AttachEffectTypes=Cnt,Trig\n\
+         [Cnt]\nDuration=-1\nCounter.Mark=pool\nCounter.Num=5\nCounter.Max=10\n\
+         [Trig]\nDuration=-1\nCountTrigger.Mark=pool\nCountTrigger.TriggeredTimes=1\n\
+         CountTrigger.Num=4\nCountTrigger.Action=ADD\nCountTrigger.AttachEffects=Marked\n\
+         [Marked]\nDuration=-1\nStatus.ArmorMultiplier=0.5\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(ae_name_count(&sim, &rules, target, "Cnt"), 1);
+    assert_eq!(ae_name_count(&sim, &rules, target, "Marked"), 1);
+    assert_eq!(ae_name_count(&sim, &rules, target, "Trig"), 0);
+    let counter = sim
+        .entities()
+        .get(target)
+        .unwrap()
+        .kratos_attach_effects()
+        .instances
+        .iter()
+        .find(|instance| {
+            instance.type_index == rules.kratos_attach_effect_types().index_of("Cnt").unwrap()
+        })
+        .and_then(|instance| instance.counter_value);
+    assert_eq!(counter, Some(9.0));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(ae_name_count(&sim, &rules, target, "Trig"), 0);
+    assert_eq!(ae_name_count(&sim, &rules, target, "Marked"), 1);
+}
+
+#[test]
+fn ammo_trigger_changes_ammo_and_ends_after_triggered_times() {
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "AttachEffectTypes=Trig\nAmmo=10\n\
+         [Trig]\nDuration=-1\nAmmoTrigger.Range=0,10\nAmmoTrigger.TriggeredTimes=1\n\
+         AmmoTrigger.Num=-4\nAmmoTrigger.Action=ADD\nAmmoTrigger.AttachEffects=Marked\n\
+         [Marked]\nDuration=-1\nStatus.ArmorMultiplier=0.5\n",
+    );
+    assert_eq!(ammo_now(&sim, target), 10);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(ammo_now(&sim, target), 6);
+    assert_eq!(ae_name_count(&sim, &rules, target, "Marked"), 1);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(ae_name_count(&sim, &rules, target, "Trig"), 0);
+}
+
+#[test]
+fn ammo_module_subtracts_max_ammo_and_watch_removes() {
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "AttachEffectTypes=UseAll\nAmmo=10\n\
+         [UseAll]\nDuration=-1\nAmmo.Num=MAXAMMO\nAmmo.Action=SUB\nAmmo.RemoveWhenNum=0,0\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(ammo_now(&sim, target), 0);
+    assert_eq!(ae_name_count(&sim, &rules, target, "UseAll"), 0);
+}
+
+#[test]
+fn stack_watch_triggers_attach_and_removes_watched_effect() {
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "AttachEffectTypes=Watch,Stacker\n\
+         [Watch]\nDuration=-1\nStatus.ArmorMultiplier=0.5\n\
+         [Stacker]\nDuration=-1\nStack.Watch=Watch\nStack.Level=1\nStack.Condition=eq\n\
+         Stack.TriggeredTimes=1\nStack.AttachEffects=Bonus\nStack.RemoveAll=yes\n\
+         [Bonus]\nDuration=-1\nStatus.ArmorMultiplier=0.5\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(ae_name_count(&sim, &rules, target, "Bonus"), 1);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(ae_name_count(&sim, &rules, target, "Watch"), 0);
+    assert_eq!(ae_name_count(&sim, &rules, target, "Stacker"), 0);
+    assert_eq!(ae_name_count(&sim, &rules, target, "Bonus"), 1);
+}
+
+#[test]
+fn counter_shield_reaction_consumes_count_and_zeroes_damage() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AttachEffectTypes=Shield\n\
+         [Shield]\nDuration=-1\nCounter.Mark=shield\nCounter.Num=5\n\
+         Counter.Reaction=SHIELD\nCounter.Reaction.Protect=1\nCounter.Reaction.Percent=1\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let before = sim
+        .entities()
+        .health(target)
+        .map(|health| health.current())
+        .unwrap();
+    detonate(&mut sim, &rules, firer, target);
+    let after = sim
+        .entities()
+        .health(target)
+        .map(|health| health.current())
+        .unwrap();
+    assert_eq!(after, before);
+    let counter = sim
+        .entities()
+        .get(target)
+        .unwrap()
+        .kratos_attach_effects()
+        .instances
+        .iter()
+        .find(|instance| {
+            instance.type_index
+                == rules
+                    .kratos_attach_effect_types()
+                    .index_of("Shield")
+                    .unwrap()
+        })
+        .and_then(|instance| instance.counter_value);
+    assert_eq!(counter, Some(4.0));
+}
+
+#[test]
+fn copy_takes_watched_effects_from_host_and_attaches_to_source() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FIRER\n1=TARGET\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
+         [Warheads]\n0=WH\n\
+         [WH]\nCellSpread=1\nAttachEffectTypes=Copier\nAffectShooter=no\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\nAttachEffectTypes=Gift\n\
+         [TARGET]\nStrength=500\nArmor=none\nSpeed=6\nAttachEffectTypes=Gift\n\
+         [Gift]\nDuration=-1\nStatus.ArmorMultiplier=0.5\n\
+         [Copier]\nDuration=-1\nCopy.Enable=yes\nCopy.From=Target\n\
+         Copy.AttachTo=Source\nCopy.Watch=Gift\nCopy.TriggeredTimes=1\n",
+    ))
+    .expect("rules");
+    let copier_index = rules
+        .kratos_attach_effect_types()
+        .index_of("Copier")
+        .unwrap();
+    let copier = &rules.kratos_attach_effect_types().types()[copier_index];
+    assert!(copier.copy.activation.enabled, "Copy.Enable=yes");
+    assert_eq!(copier.copy.watch.watch, vec!["Gift".to_string()]);
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_31);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let firer = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("firer");
+    let target = sim
+        .spawn_object("TARGET", "Russians", 21, 20, 0, &rules)
+        .expect("target");
+    // FIRER has a different source for its own Gift; copying must land on firer.
+    let _ = firer;
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(ae_name_count(&sim, &rules, target, "Gift"), 1);
+    // Detonate attaches Copier to TARGET with FIRER as source (AffectShooter=no).
+    detonate(&mut sim, &rules, firer, target);
+    assert_eq!(ae_name_count(&sim, &rules, target, "Copier"), 1);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(ae_name_count(&sim, &rules, target, "Copier"), 0);
+    assert!(ae_name_count(&sim, &rules, firer, "Gift") >= 1);
+}
+
+#[test]
+fn trace_attaches_effect_and_removes_target_effect() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FIRER\n1=TARGET\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
+         [Warheads]\n0=WH\n\
+         [WH]\nCellSpread=1\nAttachEffectTypes=Tracker\nAffectShooter=no\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n\
+         [TARGET]\nStrength=500\nArmor=none\nSpeed=6\nAttachEffectTypes=Gift\n\
+         [Gift]\nDuration=-1\nStatus.ArmorMultiplier=0.5\n\
+         [Seen]\nDuration=-1\nStatus.ArmorMultiplier=0.5\n\
+         [Tracker]\nDuration=-1\nTrace.Enable=yes\nTrace.From=Target\n\
+         Trace.AttachTo=Source\nTrace.AttachFrom=InitialSource\nTrace.AttachEffects=Seen\n\
+         Trace.RemoveEffectsTarget=Gift\nTrace.TriggeredTimes=1\n",
+    ))
+    .expect("rules");
+    let tracker_index = rules
+        .kratos_attach_effect_types()
+        .index_of("Tracker")
+        .unwrap();
+    let tracker = &rules.kratos_attach_effect_types().types()[tracker_index];
+    assert!(tracker.trace.activation.enabled, "Trace.Enable=yes");
+    assert_eq!(tracker.trace.attach_effects, vec!["Seen".to_string()]);
+    assert_eq!(
+        tracker.trace.remove_effects_target,
+        vec!["Gift".to_string()]
+    );
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_32);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let firer = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("firer");
+    let target = sim
+        .spawn_object("TARGET", "Russians", 21, 20, 0, &rules)
+        .expect("target");
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(ae_name_count(&sim, &rules, target, "Gift"), 1);
+    detonate(&mut sim, &rules, firer, target);
+    assert_eq!(ae_name_count(&sim, &rules, target, "Tracker"), 1);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(ae_name_count(&sim, &rules, firer, "Seen"), 1);
+    assert_eq!(ae_name_count(&sim, &rules, target, "Tracker"), 0);
+    // The pending removal lands after the pass; the ended instance is retained
+    // until the next pass and is then dropped.
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(ae_name_count(&sim, &rules, target, "Gift"), 0);
+}
+
 #[test]
 fn immune_emp_clears_the_lock_counter() {
     let (mut sim, rules, _firer, target) = scene(

@@ -146,6 +146,13 @@ impl TechnoAmmo {
         self.current = X::ftol_i32_low_masked(X::sub(X::load_i32(self.current), reduction)).max(0);
     }
 
+    /// Kratos AE `Ammo`/`AmmoTrigger` writes: clamp to `0..=maximum`.
+    pub(crate) fn set_clamped_kratos(&mut self, count: i32, maximum: i32) {
+        if maximum > 0 {
+            self.current = count.clamp(0, maximum);
+        }
+    }
+
     /// A Wasm module's `Ammo` write and `AddAmmo` action (RFC 0001 appendix
     /// 5.3, 7.1; VERA's own, no native body): the count, clamped to
     /// `0..=maximum` (the type's `Ammo=`). False, writing nothing, for a type

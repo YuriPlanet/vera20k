@@ -245,11 +245,18 @@ Verdrahtete Effekt-/Statusmodule: `Status.FirepowerMultiplier`, `ArmorMultiplier
 (`Damage`, `ROF`, `Warhead`, `IgnoreArmor`, `FirepowerMultiplier`, `Peaceful`,
 `TriggeredTimes`); `DestroySelf` (`Delay`, `Peaceful`, `InTransport`); `Immune`
 (`AntiWarheads`, `AcceptWarheads`, `Radiation`, `Poison`, `PsionicWeapons`, `EMP` — die
-Konsumenten für Psionik, Parasit, Temporal und Magnetron fehlen noch).
+Konsumenten für Psionik, Parasit, Temporal und Magnetron fehlen noch); `Counter`/`CountTrigger`
+(`Mark`, `Num`/`Max`/`Min`, `RemoveWhenNums`, `ReactionMode`/`Reaction.*`-Schild und
+Trefferpunkt-Verbrauch im Schadensempfänger); `Stack` (`Watch`, `WatchMission`,
+`Level`/`Condition`, Anhängen/Quell-Abruf und Entfernen); `Ammo`/`AmmoTrigger` (`Num`/`NumType`/
+`NumFromSource`, `Action`, `ResetNum`, `RemoveWhenNums`, Trefferreaktion); `Copy` (`From`,
+`Watch`, `AttachTo`, `AttachFrom`, `Cut`, `Delay`, `TriggeredTimes`) und `Trace`
+(Watch-Filter, Anhanglisten, Ziel-/Quell-/Initialquell-Entfernung, `AttachTo`/`AttachFrom`,
+`Delay`, `TriggeredTimes`).
 
 Residuen: Die übrigen Effekt-/Statusmodule (`Animation` Idle/Active/Hit/Done,
 `Deselect`- und `Paintball`-UI-/Render-Konsumenten, `OverrideWeapon`-Ausführung,
-`Ammo`/`AmmoTrigger` und Ammo-Reaktion, `Stack`, `Stand`, `Revenge`, `Vampire`, `FireSuper`,
+`Stand`, `Revenge`, `Vampire`, `FireSuper`,
 `GiftBox`, `Transform`, `Teleport`, `ECM`, `BlackHole`, `TurretSpin`, `BodySpin`,
 `AttackBeacon`, `ExtraFire`, `AutoWeapon`, `Broadcast`, `Host`, `Info`,
 `DamageSelf.Decloak`/`WarheadAnim`, `AttachNeedMoney`/`ReceiverNeedMoney`,

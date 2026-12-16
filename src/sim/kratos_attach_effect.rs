@@ -14,8 +14,11 @@
 //! these multipliers, because both extension families describe the same
 //! gameplay stats and Kratos stays off unless its data turns its switch on.
 
+use std::collections::BTreeMap;
+
 use crate::rules::kratos_attach_effect::{
-    KratosAeCategory, KratosAeImmune, KratosAeType, KratosAeWarhead, KratosCumulativeMode,
+    KratosAeCategory, KratosAeImmune, KratosAeModifyAction, KratosAeNumberType,
+    KratosAeReactionMode, KratosAeType, KratosAeWarhead, KratosCumulativeMode,
 };
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -69,6 +72,20 @@ pub struct KratosAeInstance {
     /// Per-instance `TriggeredTimes` counter.
     #[serde(default)]
     pub trigger_count: i32,
+    /// Per-module / per-action trigger counters.
+    #[serde(default)]
+    pub counters: BTreeMap<String, i32>,
+    /// `CounterEffect::CountNum` and the clamping bounds captured at reset.
+    #[serde(default)]
+    pub counter_value: Option<f64>,
+    #[serde(default)]
+    pub counter_min: f64,
+    #[serde(default)]
+    pub counter_max: f64,
+    #[serde(default)]
+    pub copy_timer: i32,
+    #[serde(default)]
+    pub trace_timer: i32,
 }
 
 impl KratosAeInstance {
@@ -90,7 +107,19 @@ impl KratosAeInstance {
             anims: [None; 4],
             damage_self_amount: 0,
             trigger_count: 0,
+            counters: BTreeMap::new(),
+            counter_value: None,
+            counter_min: 0.0,
+            counter_max: -1.0,
+            copy_timer: 0,
+            trace_timer: 0,
         }
+    }
+
+    fn bump_counter(&mut self, key: &str) -> i32 {
+        let entry = self.counters.entry(key.to_owned()).or_insert(0);
+        *entry += 1;
+        *entry
     }
 }
 
@@ -207,11 +236,99 @@ impl KratosAeState {
         self.instances
             .iter()
             .filter(|instance| {
-                types
-                    .get(instance.type_index)
-                    .is_some_and(|entry| entry.name.eq_ignore_ascii_case(name))
+                !instance.ended
+                    && types
+                        .get(instance.type_index)
+                        .is_some_and(|entry| entry.name.eq_ignore_ascii_case(name))
             })
             .count()
+    }
+
+    fn live_stacks(&self, types: &[KratosAeType]) -> BTreeMap<String, i32> {
+        let mut stacks = BTreeMap::new();
+        for instance in &self.instances {
+            if instance.ended {
+                continue;
+            }
+            let Some(effect) = types.get(instance.type_index) else {
+                continue;
+            };
+            *stacks.entry(effect.name.to_ascii_lowercase()).or_insert(0) += 1;
+        }
+        stacks
+    }
+
+    /// `AttachEffect::DetachByName(map)`: level < 0 removes every copy,
+    /// otherwise the first `level` attachment-order copies of each name.
+    fn detach_by_names(
+        &mut self,
+        types: &[KratosAeType],
+        names: &[(String, i32)],
+        skip_next: bool,
+    ) {
+        if names.is_empty() {
+            return;
+        }
+        let mut counts: BTreeMap<String, i32> = BTreeMap::new();
+        for instance in &mut self.instances {
+            if instance.ended {
+                continue;
+            }
+            let Some(effect) = types.get(instance.type_index) else {
+                continue;
+            };
+            let Some((_, level)) = names
+                .iter()
+                .find(|(name, _)| effect.name.eq_ignore_ascii_case(name))
+            else {
+                continue;
+            };
+            let key = effect.name.to_ascii_lowercase();
+            let count = counts.entry(key).or_insert(0);
+            if *level < 0 || *count < *level {
+                instance.skip_next = skip_next;
+                instance.ended = true;
+                *count += 1;
+            }
+        }
+    }
+
+    /// `AttachEffect::DetachByMarks`.
+    fn detach_by_marks(&mut self, types: &[KratosAeType], marks: &[String], skip_next: bool) {
+        if marks.is_empty() {
+            return;
+        }
+        for instance in &mut self.instances {
+            if instance.ended {
+                continue;
+            }
+            let Some(effect) = types.get(instance.type_index) else {
+                continue;
+            };
+            if !effect.mark.activation.enabled {
+                continue;
+            }
+            if effect.mark.names.iter().any(|owned| {
+                marks
+                    .iter()
+                    .any(|wanted| owned.eq_ignore_ascii_case(wanted))
+            }) {
+                instance.skip_next = skip_next;
+                instance.ended = true;
+            }
+        }
+    }
+
+    fn counter_index(&self, types: &[KratosAeType], watch: &str) -> Option<usize> {
+        self.instances.iter().rposition(|instance| {
+            !instance.ended
+                && instance.started
+                && instance.counter_value.is_some()
+                && types.get(instance.type_index).is_some_and(|effect| {
+                    effect.counter.activation.enabled
+                        && effect.counter.mark.eq_ignore_ascii_case(watch)
+                })
+        })
     }
 
     fn delay_active(&self, name: &str) -> bool {
@@ -671,6 +788,351 @@ pub(crate) struct KratosAeFrameActions {
     damage_self: Vec<KratosAeDamageTrigger>,
 }
 
+struct KratosAePendingAttach {
+    target: u64,
+    types: Vec<String>,
+    chances: Vec<f64>,
+    ctx: KratosAeAttachContext,
+    times: i32,
+}
+
+struct KratosAePendingDetach {
+    target: u64,
+    names: Vec<(String, i32)>,
+    marks: Vec<String>,
+    skip_next: bool,
+    times: i32,
+}
+
+#[derive(Clone)]
+struct KratosAeCopyClue {
+    name: String,
+    source_entity: Option<u64>,
+    marks: Vec<String>,
+    has_copy: bool,
+}
+
+fn collect_clue_from_instance(
+    instance: &KratosAeInstance,
+    types: &[KratosAeType],
+) -> Option<KratosAeCopyClue> {
+    if instance.ended || !instance.started {
+        return None;
+    }
+    let effect = types.get(instance.type_index)?;
+    Some(KratosAeCopyClue {
+        name: effect.name.clone(),
+        source_entity: instance.source.entity,
+        marks: effect.mark.names.clone(),
+        has_copy: effect.copy.activation.enabled,
+    })
+}
+
+fn collect_clues_from_state(
+    state: &KratosAeState,
+    types: &[KratosAeType],
+) -> Vec<KratosAeCopyClue> {
+    state
+        .instances
+        .iter()
+        .filter_map(|instance| collect_clue_from_instance(instance, types))
+        .collect()
+}
+
+fn collect_live_ae_clues(
+    entities: &mut EntityStore,
+    types: &[KratosAeType],
+    id: u64,
+) -> Vec<KratosAeCopyClue> {
+    let Some(entity) = entities.get_mut(id) else {
+        return Vec::new();
+    };
+    let state = entity.take_kratos_attach_effects();
+    let clues: Vec<KratosAeCopyClue> = state
+        .instances
+        .iter()
+        .filter_map(|instance| collect_clue_from_instance(instance, types))
+        .collect();
+    put_state(entities, id, state);
+    clues
+}
+
+fn copy_mark_matches(wanted: &[String], marks: &[String]) -> bool {
+    marks.iter().any(|mark| {
+        wanted
+            .iter()
+            .any(|wanted_mark| mark.eq_ignore_ascii_case(wanted_mark))
+    })
+}
+
+fn copy_clue_allowed(
+    watch: &crate::rules::kratos_attach_effect::KratosAeCopyWatch,
+    clue: &KratosAeCopyClue,
+) -> bool {
+    if clue.has_copy {
+        return false;
+    }
+    if watch
+        .ignore_types
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(&clue.name))
+    {
+        return false;
+    }
+    if !watch.ignore_marks.is_empty() && copy_mark_matches(&watch.ignore_marks, &clue.marks) {
+        return false;
+    }
+    if !watch.watch.is_empty()
+        && !watch
+            .watch
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(&clue.name))
+    {
+        return false;
+    }
+    if !watch.watch_marks.is_empty() && !copy_mark_matches(&watch.watch_marks, &clue.marks) {
+        return false;
+    }
+    true
+}
+
+fn copy_target_allowed(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    types: &[KratosAeType],
+    filter: &crate::rules::kratos_attach_effect::KratosAeFilter,
+    target: u64,
+    local_state: Option<&KratosAeState>,
+) -> bool {
+    let Some(entity) = entities.get(target) else {
+        return false;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return false;
+    };
+    let type_id = object.id.clone();
+    let category = category_of(entity.category());
+    if !filter.allows_techno_type(&type_id, category) {
+        return false;
+    }
+    let marks = if let Some(state) = local_state {
+        state.mark_names(types)
+    } else {
+        let state = entities
+            .get_mut(target)
+            .expect("target checked above")
+            .take_kratos_attach_effects();
+        let marks = state.mark_names(types);
+        put_state(entities, target, state);
+        marks
+    };
+    filter.allows_marks(&marks)
+}
+
+fn copy_resolve_source(
+    mode: crate::rules::kratos_attach_effect::KratosAeCopyAttachFrom,
+    initial: Option<u64>,
+    copy_source: Option<u64>,
+    host: u64,
+    entities: &EntityStore,
+) -> u64 {
+    use crate::rules::kratos_attach_effect::KratosAeCopyAttachFrom as From;
+    match mode {
+        From::Source => {
+            if copy_source.is_some_and(|id| kratos_entity_alive(entities, id)) {
+                copy_source.unwrap_or(host)
+            } else {
+                host
+            }
+        }
+        From::Target => host,
+        From::InitialSource => {
+            if initial.is_some_and(|id| kratos_entity_alive(entities, id)) {
+                initial.unwrap_or(host)
+            } else if copy_source.is_some_and(|id| kratos_entity_alive(entities, id)) {
+                copy_source.unwrap_or(host)
+            } else {
+                host
+            }
+        }
+    }
+}
+
+const KRATOS_TRIGGER_REPEAT_CAP: i32 = 4096;
+
+fn kratos_entity_alive(entities: &EntityStore, id: u64) -> bool {
+    entities
+        .get_with_core(id)
+        .is_some_and(|(entity, core)| entity_alive(entity, &core))
+}
+
+fn resolve_kratos_number(
+    kind: KratosAeNumberType,
+    number: f64,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+) -> f64 {
+    if kind == KratosAeNumberType::Number || !kratos_entity_alive(entities, id) {
+        return number;
+    }
+    let Some(entity) = entities.get(id) else {
+        return number;
+    };
+    let object = interner.object_type(entity.type_ref(), rules);
+    match kind {
+        KratosAeNumberType::Number => number,
+        KratosAeNumberType::Hp => entities
+            .health(id)
+            .map(|health| f64::from(health.current()))
+            .unwrap_or(number),
+        KratosAeNumberType::MaxHp => object
+            .map(|object| f64::from(object.strength))
+            .unwrap_or(number),
+        KratosAeNumberType::Ammo => entity
+            .ammo()
+            .map(|ammo| f64::from(ammo.current()))
+            .unwrap_or(number),
+        KratosAeNumberType::MaxAmmo => object
+            .map(|object| f64::from(object.ammo))
+            .unwrap_or(number),
+    }
+}
+
+fn modify_kratos_value(value: f64, action: KratosAeModifyAction, num: f64) -> f64 {
+    match action {
+        KratosAeModifyAction::Init => num,
+        KratosAeModifyAction::Add => value + num,
+        KratosAeModifyAction::Sub => value - num,
+        KratosAeModifyAction::Mul => value * num,
+    }
+}
+
+fn modify_kratos_ammo(value: i32, action: KratosAeModifyAction, num: f64) -> i32 {
+    match action {
+        KratosAeModifyAction::Init => num as i32,
+        KratosAeModifyAction::Add => value.wrapping_add(num as i32),
+        KratosAeModifyAction::Sub => value.wrapping_sub(num as i32),
+        KratosAeModifyAction::Mul => (f64::from(value) * num) as i32,
+    }
+}
+
+fn modify_kratos_counter(instance: &mut KratosAeInstance, action: KratosAeModifyAction, num: f64) {
+    let current = instance.counter_value.unwrap_or(0.0);
+    let mut value = modify_kratos_value(current, action, num);
+    if value < instance.counter_min {
+        value = instance.counter_min;
+    }
+    if instance.counter_max >= 0.0 && value > instance.counter_max {
+        value = instance.counter_max;
+    }
+    instance.counter_value = Some(value);
+}
+
+fn reset_kratos_counter(
+    instance: &mut KratosAeInstance,
+    effect: &KratosAeType,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    self_id: u64,
+) {
+    let counter = &effect.counter;
+    let mut value = counter.num;
+    let mut min = counter.min;
+    let mut max = counter.max;
+    if counter.num_type != KratosAeNumberType::Number {
+        let from_id = if counter.num_from_source {
+            instance.source.entity.unwrap_or(self_id)
+        } else {
+            self_id
+        };
+        if kratos_entity_alive(entities, from_id) {
+            value =
+                resolve_kratos_number(counter.num_type, value, entities, interner, rules, from_id);
+            if counter.num_type == KratosAeNumberType::MaxHp {
+                min = 0.0;
+                max = value;
+            }
+        }
+    }
+    instance.counter_min = min;
+    instance.counter_max = max;
+    instance.counter_value = Some(value);
+}
+
+fn kratos_range_matches(value: f64, range: [i32; 2]) -> bool {
+    if range[1] >= range[0] {
+        value >= f64::from(range[0]) && (range[1] < 0 || value <= f64::from(range[1]))
+    } else {
+        true
+    }
+}
+
+fn kratos_stack_matches(
+    stacks: &BTreeMap<String, i32>,
+    stack: &crate::rules::kratos_attach_effect::KratosAeStack,
+) -> bool {
+    let mut action = false;
+    let mut index = 0usize;
+    for watch in &stack.watch {
+        if index > 0 {
+            if stack.action_mode_and {
+                if !action {
+                    break;
+                }
+            } else if action {
+                break;
+            }
+        }
+        let level = stack.level.get(index).copied().unwrap_or(0);
+        let condition = stack
+            .condition
+            .get(index)
+            .copied()
+            .unwrap_or(crate::rules::kratos_attach_effect::KratosAeStackCondition::Eq);
+        let count = stacks
+            .get(&watch.to_ascii_lowercase())
+            .copied()
+            .unwrap_or(0);
+        action = count > 0 && condition.matches(count, level);
+        index += 1;
+    }
+    action
+}
+
+fn mission_name_matches(mission: crate::rules::mission_data::MissionType, canonical: &str) -> bool {
+    format!("{mission:?}").eq_ignore_ascii_case(canonical)
+}
+
+fn kratos_remove_map(effects: &[String], levels: &[i32]) -> Vec<(String, i32)> {
+    if levels.is_empty() {
+        return effects.iter().map(|name| (name.clone(), -1)).collect();
+    }
+    let count = effects.len();
+    let mut map: Vec<(String, i32)> = Vec::new();
+    for (idx, name) in effects.iter().enumerate() {
+        let level = if idx < count {
+            levels.get(idx).copied().unwrap_or(-1)
+        } else {
+            -1
+        };
+        if level > 0 {
+            if let Some(existing) = map
+                .iter_mut()
+                .find(|(owned, _)| owned.eq_ignore_ascii_case(name))
+            {
+                existing.1 = level;
+            } else {
+                map.push((name.clone(), level));
+            }
+        }
+    }
+    map
+}
+
 /// Per-frame `AttachEffect::CheckDurationAndDisable`: advance initial delays
 /// and lifetime, run `Next` hand-off and fold the status cache.
 pub(crate) fn update_entity(
@@ -713,39 +1175,51 @@ pub(crate) fn update_entity(
         .take_kratos_attach_effects();
     let types = rules.kratos_attach_effect_types().types();
     state.ticks_delays();
+    let stacks = state.live_stacks(types);
+    let mut pending_attach: Vec<KratosAePendingAttach> = Vec::new();
+    let mut pending_detach: Vec<KratosAePendingDetach> = Vec::new();
     let mut next_to_attach: Vec<String> = Vec::new();
     let mut names_to_delay: Vec<(String, i32)> = Vec::new();
-    for instance in &mut state.instances {
-        let Some(effect) = types.get(instance.type_index) else {
-            instance.ended = true;
+    for idx in 0..state.instances.len() {
+        let Some(effect) = types.get(state.instances[idx].type_index) else {
+            state.instances[idx].ended = true;
             continue;
         };
-        if instance.ended {
+        let mut started_now = false;
+        if state.instances[idx].ended {
+            names_to_delay.push((
+                effect.name.clone(),
+                random_range(rng, effect.random_delay, effect.delay),
+            ));
+            if !state.instances[idx].skip_next {
+                next_to_attach.extend(effect.next.iter().cloned());
+            }
             continue;
         }
-        if !instance.started {
-            if instance.initial_delay > 0 {
-                instance.initial_delay -= 1;
-                if instance.initial_delay > 0 {
+        if !state.instances[idx].started {
+            if state.instances[idx].initial_delay > 0 {
+                state.instances[idx].initial_delay -= 1;
+                if state.instances[idx].initial_delay > 0 {
                     continue;
                 }
             }
-            instance.started = true;
-            if !instance.hold {
-                instance.remaining = instance.duration_total;
+            state.instances[idx].started = true;
+            started_now = true;
+            if !state.instances[idx].hold {
+                state.instances[idx].remaining = state.instances[idx].duration_total;
             }
-            instance.destroy_timer = if effect.destroy_self.activation.enabled {
+            state.instances[idx].destroy_timer = if effect.destroy_self.activation.enabled {
                 effect.destroy_self.delay.max(0)
             } else {
                 -1
             };
-            instance.damage_timer = if effect.damage_self.activation.enabled {
+            state.instances[idx].damage_timer = if effect.damage_self.activation.enabled {
                 0
             } else {
                 -1
             };
-            instance.damage_self_amount = if effect.damage_self.activation.enabled {
-                let source_id = instance.source.entity.unwrap_or(id);
+            state.instances[idx].damage_self_amount = if effect.damage_self.activation.enabled {
+                let source_id = state.instances[idx].source.entity.unwrap_or(id);
                 let firepower = if effect.damage_self.firepower_multiplier
                     && entities
                         .get_with_core(source_id)
@@ -766,54 +1240,914 @@ pub(crate) fn update_entity(
             } else {
                 0
             };
+            if effect.counter.activation.enabled {
+                reset_kratos_counter(
+                    &mut state.instances[idx],
+                    effect,
+                    entities,
+                    interner,
+                    rules,
+                    id,
+                );
+            }
+            if effect.ammo.activation.enabled {
+                let source_id = state.instances[idx].source.entity;
+                let from_id = if effect.ammo.num_from_source {
+                    source_id.unwrap_or(id)
+                } else {
+                    id
+                };
+                let num = resolve_kratos_number(
+                    effect.ammo.num_type,
+                    effect.ammo.num,
+                    entities,
+                    interner,
+                    rules,
+                    from_id,
+                );
+                let max_ammo = entities
+                    .get(id)
+                    .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+                    .map(|object| object.ammo)
+                    .unwrap_or(0);
+                if max_ammo <= 0 {
+                    state.instances[idx].ended = true;
+                } else if let Some(ammo) = entities.get_mut(id).and_then(|e| e.ammo_mut()) {
+                    let next = modify_kratos_ammo(ammo.current(), effect.ammo.action, num);
+                    ammo.set_clamped_kratos(next, max_ammo);
+                }
+            }
         }
-        if !instance.hold {
-            if instance.remaining > 0 {
-                instance.remaining -= 1;
+        if !state.instances[idx].hold {
+            if state.instances[idx].remaining > 0 {
+                state.instances[idx].remaining -= 1;
             }
-            if instance.remaining <= 0 {
-                instance.ended = true;
+            if state.instances[idx].remaining <= 0 {
+                state.instances[idx].ended = true;
             }
         }
-        if effect.destroy_self.activation.enabled && instance.destroy_timer >= 0 {
-            if instance.destroy_timer > 0 {
-                instance.destroy_timer -= 1;
+        if effect.destroy_self.activation.enabled && state.instances[idx].destroy_timer >= 0 {
+            if state.instances[idx].destroy_timer > 0 {
+                state.instances[idx].destroy_timer -= 1;
             }
-            if instance.destroy_timer == 0 && (effect.destroy_self.in_transport || !in_transport) {
-                instance.destroy_timer = -1;
+            if state.instances[idx].destroy_timer == 0
+                && (effect.destroy_self.in_transport || !in_transport)
+            {
+                state.instances[idx].destroy_timer = -1;
                 actions.destroy_self.push(KratosAeDestroyTrigger {
                     peaceful: effect.destroy_self.peaceful,
                 });
             }
         }
-        if effect.damage_self.activation.enabled && instance.damage_timer >= 0 {
-            if instance.damage_timer > 0 {
-                instance.damage_timer -= 1;
+        if effect.damage_self.activation.enabled && state.instances[idx].damage_timer >= 0 {
+            if state.instances[idx].damage_timer > 0 {
+                state.instances[idx].damage_timer -= 1;
             }
-            if instance.damage_timer <= 0 {
+            if state.instances[idx].damage_timer <= 0 {
                 actions.damage_self.push(KratosAeDamageTrigger {
-                    source: instance.source.entity,
-                    source_house: instance.source.house,
-                    damage: instance.damage_self_amount,
+                    source: state.instances[idx].source.entity,
+                    source_house: state.instances[idx].source.house,
+                    damage: state.instances[idx].damage_self_amount,
                     warhead: effect.damage_self.warhead.clone(),
                     ignore_armor: effect.damage_self.ignore_armor,
                     peaceful: effect.damage_self.peaceful,
                 });
-                instance.trigger_count += 1;
+                state.instances[idx].trigger_count += 1;
                 let triggered_times = effect.damage_self.activation.triggered_times;
-                if triggered_times > 0 && instance.trigger_count >= triggered_times {
-                    instance.ended = true;
+                if triggered_times > 0 && state.instances[idx].trigger_count >= triggered_times {
+                    state.instances[idx].ended = true;
                 } else {
-                    instance.damage_timer = effect.damage_self.rof.max(0);
+                    state.instances[idx].damage_timer = effect.damage_self.rof.max(0);
                 }
             }
         }
-        if instance.ended {
+        if !state.instances[idx].ended && effect.counter.activation.enabled {
+            if let Some(value) = state.instances[idx].counter_value {
+                if effect.counter.remove_when_nums.values().any(|range| {
+                    range[1] >= range[0]
+                        && value >= f64::from(range[0])
+                        && (range[1] < 0 || value <= f64::from(range[1]))
+                }) {
+                    state.instances[idx].ended = true;
+                }
+            }
+        }
+        if !state.instances[idx].ended && effect.ammo.activation.enabled {
+            let current_ammo = entities
+                .get(id)
+                .and_then(|entity| entity.ammo())
+                .map(|ammo| ammo.current())
+                .unwrap_or(0);
+            if effect.ammo.remove_when_nums.values().any(|range| {
+                range[1] >= range[0]
+                    && current_ammo >= range[0]
+                    && (range[1] < 0 || current_ammo <= range[1])
+            }) {
+                state.instances[idx].ended = true;
+            }
+        }
+        if !state.instances[idx].ended && effect.stack.activation.enabled {
+            let current_source = state.instances[idx].source.entity;
+            let current_source_house = state.instances[idx].source.house;
+            let mission_ok = match &effect.stack.watch_mission {
+                Some(canonical) => entities
+                    .current_mission(id)
+                    .is_some_and(|mission| mission_name_matches(mission, canonical)),
+                None => true,
+            };
+            if mission_ok {
+                let matched =
+                    if effect.stack.watch_mission.is_some() && effect.stack.watch.is_empty() {
+                        true
+                    } else {
+                        kratos_stack_matches(&stacks, &effect.stack)
+                    };
+                if matched {
+                    let count = state.instances[idx].bump_counter("stack");
+                    if !effect.stack.attach_effects.is_empty() {
+                        if effect.stack.attach_to_source {
+                            if let Some(target) = current_source
+                                && kratos_entity_alive(entities, target)
+                            {
+                                pending_attach.push(KratosAePendingAttach {
+                                    target,
+                                    types: effect.stack.attach_effects.clone(),
+                                    chances: effect.stack.attach_chances.clone(),
+                                    ctx: KratosAeAttachContext {
+                                        source_entity: Some(id),
+                                        source_house: entities.get(id).map(|e| e.owner()),
+                                        from_passenger: state.instances[idx].from_passenger,
+                                        ae_mode: state.instances[idx].ae_mode,
+                                        once_check: false,
+                                    },
+                                    times: 1,
+                                });
+                            }
+                        } else {
+                            pending_attach.push(KratosAePendingAttach {
+                                target: id,
+                                types: effect.stack.attach_effects.clone(),
+                                chances: effect.stack.attach_chances.clone(),
+                                ctx: KratosAeAttachContext {
+                                    source_entity: current_source,
+                                    source_house: current_source_house,
+                                    from_passenger: state.instances[idx].from_passenger,
+                                    ae_mode: state.instances[idx].ae_mode,
+                                    once_check: false,
+                                },
+                                times: 1,
+                            });
+                        }
+                    }
+                    if !effect.stack.remove_effects.is_empty()
+                        || !effect.stack.remove_effects_with_marks.is_empty()
+                    {
+                        let target = if effect.stack.remove_to_source {
+                            current_source
+                        } else {
+                            Some(id)
+                        };
+                        if let Some(target) = target
+                            && entities.get(target).is_some()
+                        {
+                            let names = kratos_remove_map(
+                                &effect.stack.remove_effects,
+                                &effect.stack.remove_effects_level,
+                            );
+                            if !names.is_empty()
+                                || !effect.stack.remove_effects_with_marks.is_empty()
+                            {
+                                pending_detach.push(KratosAePendingDetach {
+                                    target,
+                                    names,
+                                    marks: effect.stack.remove_effects_with_marks.clone(),
+                                    skip_next: effect.stack.remove_effects_skip_next,
+                                    times: 1,
+                                });
+                            }
+                        }
+                    }
+                    if !effect.stack.source_get_effects.is_empty()
+                        && let Some(target) = current_source
+                        && kratos_entity_alive(entities, target)
+                    {
+                        pending_attach.push(KratosAePendingAttach {
+                            target,
+                            types: effect.stack.source_get_effects.clone(),
+                            chances: effect.stack.source_get_effect_chances.clone(),
+                            ctx: KratosAeAttachContext {
+                                source_entity: Some(id),
+                                source_house: entities.get(id).map(|e| e.owner()),
+                                from_passenger: state.instances[idx].from_passenger,
+                                ae_mode: state.instances[idx].ae_mode,
+                                once_check: false,
+                            },
+                            times: 1,
+                        });
+                    }
+                    if !effect.stack.source_remove_effects.is_empty()
+                        && let Some(target) = current_source
+                        && entities.get(target).is_some()
+                    {
+                        pending_detach.push(KratosAePendingDetach {
+                            target,
+                            names: effect
+                                .stack
+                                .source_remove_effects
+                                .iter()
+                                .map(|name| (name.clone(), -1))
+                                .collect(),
+                            marks: Vec::new(),
+                            skip_next: false,
+                            times: 1,
+                        });
+                    }
+                    if !effect.stack.watch.is_empty() {
+                        let mut removed = false;
+                        if !effect.stack.remove_level.is_empty() {
+                            let names =
+                                kratos_remove_map(&effect.stack.watch, &effect.stack.remove_level);
+                            if !names.is_empty() {
+                                pending_detach.push(KratosAePendingDetach {
+                                    target: id,
+                                    names,
+                                    marks: Vec::new(),
+                                    skip_next: effect.stack.remove_skip_next,
+                                    times: 1,
+                                });
+                                removed = true;
+                            }
+                        }
+                        if !removed && effect.stack.remove_all {
+                            pending_detach.push(KratosAePendingDetach {
+                                target: id,
+                                names: effect
+                                    .stack
+                                    .watch
+                                    .iter()
+                                    .map(|name| (name.clone(), -1))
+                                    .collect(),
+                                marks: Vec::new(),
+                                skip_next: effect.stack.remove_skip_next,
+                                times: 1,
+                            });
+                        }
+                    }
+                    let triggered = effect.stack.activation.triggered_times;
+                    if triggered > 0 && count >= triggered {
+                        state.instances[idx].ended = true;
+                    }
+                }
+            }
+        }
+        if !state.instances[idx].ended && effect.count_trigger.activation.enabled {
+            let watch = effect.count_trigger.watch.clone();
+            if let Some(counter_idx) = state.counter_index(types, &watch) {
+                for (action_idx, action) in &effect.count_trigger.actions {
+                    let count_num = state.instances[counter_idx].counter_value.unwrap_or(0.0);
+                    if !kratos_range_matches(count_num, action.range) {
+                        continue;
+                    }
+                    let times = if action.trigger_num_times {
+                        count_num as i32
+                    } else {
+                        1
+                    }
+                    .clamp(0, KRATOS_TRIGGER_REPEAT_CAP);
+                    let current_source = state.instances[idx].source.entity;
+                    let current_source_house = state.instances[idx].source.house;
+                    let counter_source = state.instances[counter_idx].source.entity;
+                    let counter_source_house = state.instances[counter_idx].source.house;
+                    if action.num != 0.0 {
+                        let from_id = match action.num_from {
+                            crate::rules::kratos_attach_effect::KratosAeCounterWho::Me => Some(id),
+                            crate::rules::kratos_attach_effect::KratosAeCounterWho::Source => {
+                                current_source
+                            }
+                            crate::rules::kratos_attach_effect::KratosAeCounterWho::Counter => {
+                                counter_source
+                            }
+                        };
+                        let resolved = resolve_kratos_number(
+                            action.num_type,
+                            action.num,
+                            entities,
+                            interner,
+                            rules,
+                            from_id.unwrap_or(0),
+                        );
+                        modify_kratos_counter(
+                            &mut state.instances[counter_idx],
+                            action.action,
+                            resolved,
+                        );
+                    }
+                    if action.reset_num {
+                        let counter_type = state.instances[counter_idx].type_index;
+                        let counter_effect = &types[counter_type];
+                        reset_kratos_counter(
+                            &mut state.instances[counter_idx],
+                            counter_effect,
+                            entities,
+                            interner,
+                            rules,
+                            id,
+                        );
+                    }
+                    if !action.attach_effects.is_empty() {
+                        let target = match action.attach_to {
+                            crate::rules::kratos_attach_effect::KratosAeCounterWho::Me => Some(id),
+                            crate::rules::kratos_attach_effect::KratosAeCounterWho::Source => {
+                                current_source
+                            }
+                            crate::rules::kratos_attach_effect::KratosAeCounterWho::Counter => {
+                                counter_source
+                            }
+                        };
+                        if let Some(target) = target
+                            && kratos_entity_alive(entities, target)
+                        {
+                            let (source_entity, source_house) = match action.attach_from {
+                                crate::rules::kratos_attach_effect::KratosAeCounterWho::Me => {
+                                    (None, None)
+                                }
+                                crate::rules::kratos_attach_effect::KratosAeCounterWho::Source => {
+                                    (current_source, current_source_house)
+                                }
+                                crate::rules::kratos_attach_effect::KratosAeCounterWho::Counter => {
+                                    (counter_source, counter_source_house)
+                                }
+                            };
+                            pending_attach.push(KratosAePendingAttach {
+                                target,
+                                types: action.attach_effects.clone(),
+                                chances: action.attach_chances.clone(),
+                                ctx: KratosAeAttachContext {
+                                    source_entity,
+                                    source_house,
+                                    from_passenger: state.instances[idx].from_passenger,
+                                    ae_mode: state.instances[idx].ae_mode,
+                                    once_check: false,
+                                },
+                                times,
+                            });
+                        }
+                    }
+                    if !action.remove_effects.is_empty()
+                        || !action.remove_effects_with_marks.is_empty()
+                    {
+                        let target = match action.remove_who {
+                            crate::rules::kratos_attach_effect::KratosAeCounterWho::Me => Some(id),
+                            crate::rules::kratos_attach_effect::KratosAeCounterWho::Source => {
+                                current_source
+                            }
+                            crate::rules::kratos_attach_effect::KratosAeCounterWho::Counter => {
+                                counter_source
+                            }
+                        };
+                        if let Some(target) = target
+                            && entities.get(target).is_some()
+                        {
+                            let names = kratos_remove_map(
+                                &action.remove_effects,
+                                &action.remove_effects_level,
+                            );
+                            if !names.is_empty() || !action.remove_effects_with_marks.is_empty() {
+                                pending_detach.push(KratosAePendingDetach {
+                                    target,
+                                    names,
+                                    marks: action.remove_effects_with_marks.clone(),
+                                    skip_next: action.remove_effects_skip_next,
+                                    times,
+                                });
+                            }
+                        }
+                    }
+                    if action.remove_counter {
+                        state.instances[counter_idx].ended = true;
+                        if counter_idx == idx {
+                            state.instances[idx].ended = true;
+                        }
+                    }
+                    if action.triggered_times > 0 {
+                        let key = format!("ct:{action_idx}");
+                        let count = state.instances[idx].bump_counter(&key);
+                        if count >= action.triggered_times {
+                            state.instances[idx].ended = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if !state.instances[idx].ended && effect.ammo_trigger.activation.enabled {
+            let ammo_value = entities
+                .get(id)
+                .and_then(|entity| entity.ammo())
+                .map(|ammo| ammo.current())
+                .unwrap_or(0);
+            let max_ammo = entities
+                .get(id)
+                .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+                .map(|object| object.ammo)
+                .unwrap_or(0);
+            for (action_idx, action) in &effect.ammo_trigger.actions {
+                if !kratos_range_matches(f64::from(ammo_value), action.range) {
+                    continue;
+                }
+                let times = if action.trigger_num_times {
+                    ammo_value
+                } else {
+                    1
+                }
+                .clamp(0, KRATOS_TRIGGER_REPEAT_CAP);
+                let current_source = state.instances[idx].source.entity;
+                let current_source_house = state.instances[idx].source.house;
+                if action.num != 0.0 {
+                    let from_id = match action.num_from {
+                        crate::rules::kratos_attach_effect::KratosAeAmmoWho::Me => Some(id),
+                        crate::rules::kratos_attach_effect::KratosAeAmmoWho::Source => {
+                            current_source
+                        }
+                    };
+                    let resolved = resolve_kratos_number(
+                        action.num_type,
+                        action.num,
+                        entities,
+                        interner,
+                        rules,
+                        from_id.unwrap_or(0),
+                    );
+                    if max_ammo > 0
+                        && let Some(ammo) = entities.get_mut(id).and_then(|e| e.ammo_mut())
+                    {
+                        let kind = if action.reset_num {
+                            KratosAeModifyAction::Init
+                        } else {
+                            action.action
+                        };
+                        let next = modify_kratos_ammo(ammo.current(), kind, resolved);
+                        ammo.set_clamped_kratos(next, max_ammo);
+                    }
+                }
+                if !action.attach_effects.is_empty() {
+                    let target = match action.attach_to {
+                        crate::rules::kratos_attach_effect::KratosAeAmmoWho::Me => Some(id),
+                        crate::rules::kratos_attach_effect::KratosAeAmmoWho::Source => {
+                            current_source
+                        }
+                    };
+                    if let Some(target) = target
+                        && kratos_entity_alive(entities, target)
+                    {
+                        let (source_entity, source_house) = match action.attach_from {
+                            crate::rules::kratos_attach_effect::KratosAeAmmoWho::Me => (None, None),
+                            crate::rules::kratos_attach_effect::KratosAeAmmoWho::Source => {
+                                (current_source, current_source_house)
+                            }
+                        };
+                        pending_attach.push(KratosAePendingAttach {
+                            target,
+                            types: action.attach_effects.clone(),
+                            chances: action.attach_chances.clone(),
+                            ctx: KratosAeAttachContext {
+                                source_entity,
+                                source_house,
+                                from_passenger: state.instances[idx].from_passenger,
+                                ae_mode: state.instances[idx].ae_mode,
+                                once_check: false,
+                            },
+                            times,
+                        });
+                    }
+                }
+                if !action.remove_effects.is_empty() || !action.remove_effects_with_marks.is_empty()
+                {
+                    let target = match action.remove_who {
+                        crate::rules::kratos_attach_effect::KratosAeAmmoWho::Me => Some(id),
+                        crate::rules::kratos_attach_effect::KratosAeAmmoWho::Source => {
+                            current_source
+                        }
+                    };
+                    if let Some(target) = target
+                        && entities.get(target).is_some()
+                    {
+                        let names =
+                            kratos_remove_map(&action.remove_effects, &action.remove_effects_level);
+                        if !names.is_empty() || !action.remove_effects_with_marks.is_empty() {
+                            pending_detach.push(KratosAePendingDetach {
+                                target,
+                                names,
+                                marks: action.remove_effects_with_marks.clone(),
+                                skip_next: action.remove_effects_skip_next,
+                                times,
+                            });
+                        }
+                    }
+                }
+                if action.triggered_times > 0 {
+                    let key = format!("at:{action_idx}");
+                    let count = state.instances[idx].bump_counter(&key);
+                    if count >= action.triggered_times {
+                        state.instances[idx].ended = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if !state.instances[idx].ended && effect.copy.activation.enabled {
+            let delay = effect.copy.delay.max(1);
+            let should_exec = if started_now {
+                true
+            } else {
+                if state.instances[idx].copy_timer > 0 {
+                    state.instances[idx].copy_timer -= 1;
+                }
+                state.instances[idx].copy_timer <= 0
+            };
+            if should_exec {
+                let copy_source = state.instances[idx].source.entity;
+                let from_object = if effect.copy.from
+                    == crate::rules::kratos_attach_effect::KratosAeCopyFrom::Source
+                {
+                    copy_source
+                } else {
+                    Some(id)
+                };
+                if let Some(from_obj) = from_object
+                    && kratos_entity_alive(entities, from_obj)
+                {
+                    let clues = if from_obj == id {
+                        collect_clues_from_state(&state, types)
+                    } else {
+                        collect_live_ae_clues(entities, types, from_obj)
+                    };
+                    let mut list: Vec<KratosAeCopyClue> = clues
+                        .into_iter()
+                        .filter(|clue| copy_clue_allowed(&effect.copy.watch, clue))
+                        .collect();
+                    if effect.copy.discard_on_initial_source_dead {
+                        list.retain(|clue| {
+                            clue.source_entity
+                                .is_some_and(|source| kratos_entity_alive(entities, source))
+                        });
+                    }
+                    if !list.is_empty() {
+                        if effect.copy.cut {
+                            let mut names: Vec<(String, i32)> = Vec::new();
+                            for clue in &list {
+                                if clue.has_copy {
+                                    continue;
+                                }
+                                if !names
+                                    .iter()
+                                    .any(|(name, _)| name.eq_ignore_ascii_case(&clue.name))
+                                {
+                                    names.push((clue.name.clone(), -1));
+                                }
+                            }
+                            if !names.is_empty() {
+                                pending_detach.push(KratosAePendingDetach {
+                                    target: from_obj,
+                                    names,
+                                    marks: Vec::new(),
+                                    skip_next: true,
+                                    times: 1,
+                                });
+                            }
+                        }
+                        let all_items: Vec<usize> = (0..list.len()).collect();
+                        let mut dispatches: Vec<(u64, Vec<usize>)> = Vec::new();
+                        match effect.copy.attach_to {
+                            crate::rules::kratos_attach_effect::KratosAeCopyAttachTo::Source => {
+                                if let Some(source) = copy_source
+                                    && kratos_entity_alive(entities, source)
+                                {
+                                    dispatches.push((source, all_items));
+                                }
+                            }
+                            crate::rules::kratos_attach_effect::KratosAeCopyAttachTo::Target => {
+                                dispatches.push((id, all_items));
+                            }
+                            crate::rules::kratos_attach_effect::KratosAeCopyAttachTo::InitialSource => {
+                                let mut sources: Vec<u64> = Vec::new();
+                                for clue in &list {
+                                    if let Some(source) = clue.source_entity
+                                        && kratos_entity_alive(entities, source)
+                                        && !sources.contains(&source)
+                                    {
+                                        sources.push(source);
+                                    }
+                                }
+                                for source in sources {
+                                    dispatches.push((source, all_items.clone()));
+                                }
+                            }
+                            crate::rules::kratos_attach_effect::KratosAeCopyAttachTo::Return => {
+                                for (item, clue) in list.iter().enumerate() {
+                                    let Some(source) = clue.source_entity else {
+                                        continue;
+                                    };
+                                    if !kratos_entity_alive(entities, source) {
+                                        continue;
+                                    }
+                                    if let Some(entry) = dispatches
+                                        .iter_mut()
+                                        .find(|(target, _)| *target == source)
+                                    {
+                                        entry.1.push(item);
+                                    } else {
+                                        dispatches.push((source, vec![item]));
+                                    }
+                                }
+                            }
+                        }
+                        let mut has_attached = false;
+                        for (target, items) in dispatches {
+                            if !copy_target_allowed(
+                                entities,
+                                interner,
+                                rules,
+                                types,
+                                &effect.copy.activation.filter,
+                                target,
+                                if target == id { Some(&state) } else { None },
+                            ) {
+                                continue;
+                            }
+                            for item in items {
+                                let clue = &list[item];
+                                let resolved = copy_resolve_source(
+                                    effect.copy.attach_from,
+                                    clue.source_entity,
+                                    copy_source,
+                                    id,
+                                    entities,
+                                );
+                                pending_attach.push(KratosAePendingAttach {
+                                    target,
+                                    types: vec![clue.name.clone()],
+                                    chances: Vec::new(),
+                                    ctx: KratosAeAttachContext {
+                                        source_entity: Some(resolved),
+                                        source_house: entities
+                                            .get(resolved)
+                                            .map(|entity| entity.owner()),
+                                        from_passenger: false,
+                                        ae_mode: -1,
+                                        once_check: false,
+                                    },
+                                    times: 1,
+                                });
+                                has_attached = true;
+                            }
+                        }
+                        if has_attached {
+                            let count = state.instances[idx].bump_counter("copy:exec");
+                            let limit = effect.copy.activation.triggered_times;
+                            if limit > 0 && count >= limit {
+                                state.instances[idx].ended = true;
+                            }
+                        }
+                    }
+                }
+                if !state.instances[idx].ended {
+                    state.instances[idx].copy_timer = delay;
+                }
+            }
+        }
+        if !state.instances[idx].ended && effect.trace.activation.enabled {
+            let delay = effect.trace.delay.max(1);
+            let should_exec = if started_now {
+                true
+            } else {
+                if state.instances[idx].trace_timer > 0 {
+                    state.instances[idx].trace_timer -= 1;
+                }
+                state.instances[idx].trace_timer <= 0
+            };
+            if should_exec {
+                let copy_source = state.instances[idx].source.entity;
+                let mut has_attach = !effect.trace.attach_effects.is_empty();
+                let has_remove_target = !effect.trace.remove_effects_target.is_empty()
+                    || !effect.trace.remove_effects_target_marks.is_empty();
+                let has_remove_source = !effect.trace.remove_effects_source.is_empty()
+                    || !effect.trace.remove_effects_source_marks.is_empty();
+                let mut has_remove_init = !effect.trace.remove_effects_initial_source.is_empty()
+                    || !effect.trace.remove_effects_initial_source_marks.is_empty();
+                if has_attach || has_remove_target || has_remove_source || has_remove_init {
+                    let need_observe = has_attach || has_remove_init;
+                    let mut observed = false;
+                    let mut clues: Vec<KratosAeCopyClue> = Vec::new();
+                    if need_observe {
+                        let from_object = if effect.trace.from
+                            == crate::rules::kratos_attach_effect::KratosAeCopyFrom::Source
+                        {
+                            copy_source
+                        } else {
+                            Some(id)
+                        };
+                        if let Some(from_obj) = from_object
+                            && kratos_entity_alive(entities, from_obj)
+                        {
+                            clues = if from_obj == id {
+                                collect_clues_from_state(&state, types)
+                            } else {
+                                collect_live_ae_clues(entities, types, from_obj)
+                            };
+                            observed = true;
+                        }
+                    }
+                    if need_observe && !observed {
+                        has_attach = false;
+                        has_remove_init = false;
+                    }
+                    let skip_all =
+                        need_observe && !observed && !has_remove_target && !has_remove_source;
+                    let mut sources: Vec<u64> = Vec::new();
+                    if observed {
+                        let filtered: Vec<KratosAeCopyClue> = clues
+                            .into_iter()
+                            .filter(|clue| copy_clue_allowed(&effect.trace.watch, clue))
+                            .collect();
+                        clues = filtered;
+                        for clue in &clues {
+                            if let Some(source) = clue.source_entity
+                                && kratos_entity_alive(entities, source)
+                                && !sources.contains(&source)
+                            {
+                                sources.push(source);
+                            }
+                        }
+                    }
+                    if !skip_all {
+                        let skip_next = effect.trace.remove_effects_skip_next;
+                        if has_remove_target && kratos_entity_alive(entities, id) {
+                            pending_detach.push(KratosAePendingDetach {
+                                target: id,
+                                names: effect
+                                    .trace
+                                    .remove_effects_target
+                                    .iter()
+                                    .map(|name| (name.clone(), -1))
+                                    .collect(),
+                                marks: effect.trace.remove_effects_target_marks.clone(),
+                                skip_next,
+                                times: 1,
+                            });
+                        }
+                        if has_remove_source
+                            && copy_source
+                                .is_some_and(|source| kratos_entity_alive(entities, source))
+                        {
+                            pending_detach.push(KratosAePendingDetach {
+                                target: copy_source.unwrap_or(id),
+                                names: effect
+                                    .trace
+                                    .remove_effects_source
+                                    .iter()
+                                    .map(|name| (name.clone(), -1))
+                                    .collect(),
+                                marks: effect.trace.remove_effects_source_marks.clone(),
+                                skip_next,
+                                times: 1,
+                            });
+                        }
+                        if has_remove_init && !sources.is_empty() {
+                            for source in &sources {
+                                if !kratos_entity_alive(entities, *source) {
+                                    continue;
+                                }
+                                pending_detach.push(KratosAePendingDetach {
+                                    target: *source,
+                                    names: effect
+                                        .trace
+                                        .remove_effects_initial_source
+                                        .iter()
+                                        .map(|name| (name.clone(), -1))
+                                        .collect(),
+                                    marks: effect.trace.remove_effects_initial_source_marks.clone(),
+                                    skip_next,
+                                    times: 1,
+                                });
+                            }
+                        }
+                        let has_removed = has_remove_target
+                            || has_remove_source
+                            || (has_remove_init && !sources.is_empty());
+                        if has_attach && observed {
+                            let need_list = effect.trace.attach_to
+                                == crate::rules::kratos_attach_effect::KratosAeCopyAttachTo::InitialSource
+                                || effect.trace.attach_from
+                                    == crate::rules::kratos_attach_effect::KratosAeCopyAttachFrom::InitialSource;
+                            if need_list && sources.is_empty() {
+                                has_attach = false;
+                            }
+                        }
+                        let mut has_attached = false;
+                        if has_attach && observed {
+                            let targets: Vec<u64> = match effect.trace.attach_to {
+                                crate::rules::kratos_attach_effect::KratosAeCopyAttachTo::Source => {
+                                    copy_source
+                                        .filter(|source| kratos_entity_alive(entities, *source))
+                                        .into_iter()
+                                        .collect()
+                                }
+                                crate::rules::kratos_attach_effect::KratosAeCopyAttachTo::Target => {
+                                    vec![id]
+                                }
+                                crate::rules::kratos_attach_effect::KratosAeCopyAttachTo::InitialSource => {
+                                    sources.clone()
+                                }
+                                crate::rules::kratos_attach_effect::KratosAeCopyAttachTo::Return => {
+                                    Vec::new()
+                                }
+                            };
+                            let per_source = effect.trace.attach_from
+                                == crate::rules::kratos_attach_effect::KratosAeCopyAttachFrom::InitialSource;
+                            let froms: Vec<u64> = if per_source {
+                                sources.clone()
+                            } else {
+                                vec![copy_resolve_source(
+                                    effect.trace.attach_from,
+                                    None,
+                                    copy_source,
+                                    id,
+                                    entities,
+                                )]
+                            };
+                            for target in targets {
+                                if !kratos_entity_alive(entities, target) {
+                                    continue;
+                                }
+                                if !copy_target_allowed(
+                                    entities,
+                                    interner,
+                                    rules,
+                                    types,
+                                    &effect.trace.activation.filter,
+                                    target,
+                                    if target == id { Some(&state) } else { None },
+                                ) {
+                                    continue;
+                                }
+                                for share in &froms {
+                                    if per_source
+                                        && effect.trace.discard_on_initial_source_dead
+                                        && !kratos_entity_alive(entities, *share)
+                                    {
+                                        continue;
+                                    }
+                                    let resolved = if per_source {
+                                        copy_resolve_source(
+                                            crate::rules::kratos_attach_effect::KratosAeCopyAttachFrom::InitialSource,
+                                            Some(*share),
+                                            copy_source,
+                                            id,
+                                            entities,
+                                        )
+                                    } else {
+                                        *share
+                                    };
+                                    pending_attach.push(KratosAePendingAttach {
+                                        target,
+                                        types: effect.trace.attach_effects.clone(),
+                                        chances: Vec::new(),
+                                        ctx: KratosAeAttachContext {
+                                            source_entity: Some(resolved),
+                                            source_house: entities
+                                                .get(resolved)
+                                                .map(|entity| entity.owner()),
+                                            from_passenger: false,
+                                            ae_mode: -1,
+                                            once_check: false,
+                                        },
+                                        times: 1,
+                                    });
+                                    has_attached = true;
+                                }
+                            }
+                        }
+                        if has_attached || has_removed {
+                            let count = state.instances[idx].bump_counter("trace:exec");
+                            let limit = effect.trace.activation.triggered_times;
+                            if limit > 0 && count >= limit {
+                                state.instances[idx].ended = true;
+                            }
+                        }
+                    }
+                }
+                if !state.instances[idx].ended {
+                    state.instances[idx].trace_timer = delay;
+                }
+            }
+        }
+        if state.instances[idx].ended {
             names_to_delay.push((
                 effect.name.clone(),
                 random_range(rng, effect.random_delay, effect.delay),
             ));
-            if !instance.skip_next {
+            if !state.instances[idx].skip_next {
                 next_to_attach.extend(effect.next.iter().cloned());
             }
         }
@@ -824,6 +2158,45 @@ pub(crate) fn update_entity(
     }
     state.stats = fold_kratos_stats(&state, types);
     put_state(entities, id, state);
+    for command in pending_attach {
+        if command.times <= 0 {
+            continue;
+        }
+        if entities.get(command.target).is_none() || !kratos_entity_alive(entities, command.target)
+        {
+            continue;
+        }
+        for _ in 0..command.times.min(KRATOS_TRIGGER_REPEAT_CAP) {
+            attach_types(
+                entities,
+                interner,
+                rng,
+                command.target,
+                &command.types,
+                &command.chances,
+                command.ctx,
+                rules,
+            );
+        }
+    }
+    for command in pending_detach {
+        if command.times <= 0 || entities.get(command.target).is_none() {
+            continue;
+        }
+        let mut target_state = entities
+            .get_mut(command.target)
+            .expect("target checked above")
+            .take_kratos_attach_effects();
+        for _ in 0..command.times.min(KRATOS_TRIGGER_REPEAT_CAP) {
+            if !command.names.is_empty() {
+                target_state.detach_by_names(types, &command.names, command.skip_next);
+            }
+            if !command.marks.is_empty() {
+                target_state.detach_by_marks(types, &command.marks, command.skip_next);
+            }
+        }
+        put_state(entities, command.target, target_state);
+    }
     // `Next` attaches after the old instance is removed and the old state is
     // back on the entity, so group/delay checks see it.
     let source_house = entities.get(id).map(|entity| entity.owner());
@@ -920,6 +2293,109 @@ pub(crate) fn feedback(
             rules,
         );
     }
+}
+
+/// Kratos `CounterEffect` / `AmmoEffect` `OnReceiveDamageReal`: consume the
+/// counter/ammo pool on the target's live instances. `HitPoint` reactions only
+/// consume the pool; `Shield` reactions also replace the packet.
+pub(crate) fn apply_damage_reaction(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    target_id: u64,
+    mut damage: i32,
+    warhead_id: &str,
+) -> i32 {
+    if !rules.kratos() || entities.get(target_id).is_none() {
+        return damage;
+    }
+    let types = rules.kratos_attach_effect_types().types();
+    let mut state = entities
+        .get_mut(target_id)
+        .expect("target checked above")
+        .take_kratos_attach_effects();
+    for instance in &mut state.instances {
+        if !instance.started || instance.ended {
+            continue;
+        }
+        let Some(effect) = types.get(instance.type_index) else {
+            continue;
+        };
+        if effect.counter.activation.enabled
+            && effect.counter.reaction_mode != KratosAeReactionMode::Normal
+            && effect.counter.reaction.warhead_on_mark(warhead_id)
+        {
+            let reaction = &effect.counter.reaction;
+            let remaining = if damage <= 0 {
+                0
+            } else if reaction.protect <= 0.0 || reaction.percent <= 0.0 {
+                damage
+            } else {
+                let mut damage_to_protect = damage;
+                if reaction.limit > 0 && damage_to_protect > reaction.limit {
+                    damage_to_protect = reaction.limit;
+                }
+                let protected_part = f64::from(damage_to_protect) * reaction.protect;
+                let required_count = protected_part * reaction.percent;
+                let count_num = instance.counter_value.unwrap_or(0.0);
+                let actual_used = count_num.min(required_count);
+                modify_kratos_counter(instance, KratosAeModifyAction::Sub, actual_used);
+                let actual_protected = actual_used / reaction.percent;
+                let int_protected = actual_protected.round() as i32;
+                (damage - int_protected).max(0)
+            };
+            if effect.counter.reaction_mode == KratosAeReactionMode::Shield {
+                damage = remaining;
+            }
+        }
+        if effect.ammo.activation.enabled
+            && effect.ammo.reaction_mode != KratosAeReactionMode::Normal
+            && effect.ammo.reaction.warhead_on_mark(warhead_id)
+        {
+            let reaction = &effect.ammo.reaction;
+            let remaining = if damage <= 0 {
+                0
+            } else if reaction.protect <= 0.0 || reaction.percent <= 0.0 {
+                damage
+            } else {
+                let mut damage_to_protect = damage;
+                if reaction.limit > 0 && damage_to_protect > reaction.limit {
+                    damage_to_protect = reaction.limit;
+                }
+                let protected_part = f64::from(damage_to_protect) * reaction.protect;
+                let required_count = protected_part * reaction.percent;
+                let max_ammo = entities
+                    .get(target_id)
+                    .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+                    .map(|object| object.ammo)
+                    .unwrap_or(0);
+                let current_ammo = entities
+                    .get(target_id)
+                    .and_then(|entity| entity.ammo())
+                    .map(|ammo| ammo.current())
+                    .unwrap_or(0);
+                let mut actual_used = required_count.ceil() as i32;
+                if actual_used < 1 {
+                    actual_used = 1;
+                }
+                actual_used = actual_used.min(current_ammo);
+                if max_ammo > 0
+                    && let Some(ammo) = entities.get_mut(target_id).and_then(|e| e.ammo_mut())
+                {
+                    let next = ammo.current().wrapping_sub(actual_used);
+                    ammo.set_clamped_kratos(next, max_ammo);
+                }
+                let actual_protected = actual_used as f64 / reaction.percent;
+                let int_protected = actual_protected.round() as i32;
+                (damage - int_protected).max(0)
+            };
+            if effect.ammo.reaction_mode == KratosAeReactionMode::Shield {
+                damage = remaining;
+            }
+        }
+    }
+    put_state(entities, target_id, state);
+    damage
 }
 
 /// Fold active modules into the cache read by combat/movement owners.

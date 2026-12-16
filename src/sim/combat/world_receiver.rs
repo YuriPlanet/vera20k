@@ -1913,7 +1913,7 @@ fn commit_entity(
             || shield_receipt
                 .as_ref()
                 .is_some_and(|receipt| receipt.remaining == 0);
-        let receiver_outcome = resolve_receive_damage_with_input(
+        let mut receiver_outcome = resolve_receive_damage_with_input(
             event,
             &world.substrate.entities,
             rules,
@@ -1926,7 +1926,30 @@ fn commit_entity(
             receiver_input,
             skip_low_damage_check,
             receiver_ae_armor,
-        ); // Techno701ADB..701B62 precedes bunker/warhead/Object gates, even
+        );
+        // Kratos `CounterEffect` / `AmmoEffect` `OnReceiveDamageReal` hook
+        // (`TechnoExtHook.cpp` 0x701DFF, resumes 0x5F546A): the real damage
+        // packet is rewritten on `Shield` after consuming the pool.
+        if rules.kratos()
+            && let Some(warhead) = receiver_warhead
+            && let Some(resolved) = receiver_outcome.as_mut()
+            && resolved.outcome.apply_object_damage
+            && resolved.outcome.hp_delta != 0
+        {
+            let before = resolved.outcome.hp_delta;
+            let after = crate::sim::kratos_attach_effect::apply_damage_reaction(
+                &mut world.substrate.entities,
+                &world.interner,
+                rules,
+                target_id,
+                before,
+                &warhead.id,
+            );
+            if after != before {
+                resolved.outcome.hp_delta = after;
+                resolved.outcome.post_object_damage = Some(after);
+            }
+        } // Techno701ADB..701B62 precedes bunker/warhead/Object gates, even
         // when those gates suppress the HP write. It also runs for healing
         // and IgnoreDefenses; only the earlier receiver exits skip it.
         if let Some(damage) =

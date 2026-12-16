@@ -229,16 +229,22 @@ Kratos 的 AttachEffectTypes 没有独立的类型注册表：规则中任意段
 `NoMoneyNoTalk` 供给值；`Freeze.Enable`；`DamageSelf`（`Damage`、`ROF`、`Warhead`、
 `IgnoreArmor`、`FirepowerMultiplier`、`Peaceful`、`TriggeredTimes`）；`DestroySelf`
 （`Delay`、`Peaceful`、`InTransport`）；`Immune`（`AntiWarheads`、`AcceptWarheads`、
-`Radiation`、`Poison`、`PsionicWeapons`、`EMP`——“对开火者同方无效”的免疫粒子等尚未接入）。
+`Radiation`、`Poison`、`PsionicWeapons`、`EMP`——“对开火者同方无效”的免疫粒子等尚未接入）；
+`Counter`/`CountTrigger`（`Mark`、`Num`/`Max`/`Min`、`RemoveWhenNums`，以及伤害接收处的
+`ReactionMode`/`Reaction.*` 护盾与扣点数反应）；`Stack`（`Watch`、`WatchMission`、
+`Level`/`Condition`、附着/来源获取与移除动作）；`Ammo`/`AmmoTrigger`（`Num`/`NumType`/
+`NumFromSource`、`Action`、`ResetNum`、`RemoveWhenNums` 与受击反应）；`Copy`（`From`、
+`Watch`、`AttachTo`、`AttachFrom`、`Cut`、`Delay`、`TriggeredTimes`）与 `Trace`
+（观察过滤、附着列表、目标/来源/初始来源移除、`AttachTo`/`AttachFrom`、`Delay`、
+`TriggeredTimes`）。
 
 残差：其余 Kratos 效果/状态模块（`Animation` 的 Idle/Active/Hit/Done 动画、`Deselect` 与
-`Paintball` 的界面/绘制消费者、`OverrideWeapon` 的武器替换执行、`Ammo`/`AmmoTrigger`、
-`Ammo` 受击反应、`Stack`、`Stand`、`Revenge`、`Vampire`、`Ammo`/`FireSuper`、`GiftBox`、
-`Transform`、`Teleport`、`ECM`、`BlackHole`、`TurretSpin`、`BodySpin`、`AttackBeacon`、
-`ExtraFire`、`AutoWeapon`、`Broadcast`、`Host`、`Info`、`Immune` 的心灵控制/寄生/超时空/
-磁电消费者、`DamageSelf.Decloak`/`WarheadAnim`、`AttachNeedMoney`/`ReceiverNeedMoney`、
-`PenetratesIronCurtain`、Bullet 目标附着及 `EffectData` 的动态激活条件）尚未实现，规则键大多
-已读入结构但未消费；这些是后续链条。
+`Paintball` 的界面/绘制消费者、`OverrideWeapon` 的武器替换执行、`Stand`、`Revenge`、
+`Vampire`、`FireSuper`、`GiftBox`、`Transform`、`Teleport`、`ECM`、`BlackHole`、
+`TurretSpin`、`BodySpin`、`AttackBeacon`、`ExtraFire`、`AutoWeapon`、`Broadcast`、`Host`、
+`Info`、`Immune` 的心灵控制/寄生/超时空/磁电消费者、`DamageSelf.Decloak`/`WarheadAnim`、
+`AttachNeedMoney`/`ReceiverNeedMoney`、`PenetratesIronCurtain`、Bullet 目标附着及
+`EffectData` 的动态激活条件）尚未实现，规则键大多已读入结构但未消费；这些是后续链条。
 
 源码：
 [AttachEffectData.h](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/EffectType/AttachEffectData.h)、

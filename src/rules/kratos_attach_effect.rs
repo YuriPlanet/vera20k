@@ -1068,6 +1068,1394 @@ impl KratosAeOverrideWeapon {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[repr(u8)]
+pub enum KratosAeModifyAction {
+    #[default]
+    Init = 0,
+    Add = 1,
+    Sub = 2,
+    Mul = 3,
+}
+
+impl KratosAeModifyAction {
+    fn parse(raw: &str) -> Self {
+        match raw.trim().chars().next().map(|c| c.to_ascii_uppercase()) {
+            Some('I') => Self::Init,
+            Some('S') => Self::Sub,
+            Some('M') => Self::Mul,
+            _ => Self::Add,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[repr(u8)]
+pub enum KratosAeReactionMode {
+    #[default]
+    Normal = 0,
+    HitPoint = 1,
+    Shield = 2,
+}
+
+impl KratosAeReactionMode {
+    fn parse(raw: &str) -> Self {
+        match raw.trim().chars().next().map(|c| c.to_ascii_uppercase()) {
+            Some('H') => Self::HitPoint,
+            Some('S') => Self::Shield,
+            _ => Self::Normal,
+        }
+    }
+}
+
+/// `CounterType` / `AmmoType` union of the two numbered-source parsers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[repr(u8)]
+pub enum KratosAeNumberType {
+    #[default]
+    Number = 0,
+    Hp = 1,
+    MaxHp = 2,
+    Ammo = 3,
+    MaxAmmo = 4,
+}
+
+fn read_special_number(
+    section: &IniSection,
+    key: &str,
+    num: &mut f64,
+    kind: &mut KratosAeNumberType,
+    ammo: bool,
+) {
+    let Some(raw) = section.read_name(key, NAME_CAP) else {
+        return;
+    };
+    let raw = raw.trim();
+    if raw.is_empty() || raw.eq_ignore_ascii_case("none") {
+        return;
+    }
+    if let Ok(value) = raw.parse::<i32>() {
+        *num = f64::from(value);
+        *kind = KratosAeNumberType::Number;
+        return;
+    }
+    let upper = raw.to_ascii_uppercase();
+    if ammo && upper.starts_with("MAXAMM") {
+        *num = 0.0;
+        *kind = KratosAeNumberType::MaxAmmo;
+        return;
+    }
+    *kind = match upper.chars().next() {
+        Some('H') => {
+            *num = 0.0;
+            KratosAeNumberType::Hp
+        }
+        Some('M') => {
+            *num = 0.0;
+            KratosAeNumberType::MaxHp
+        }
+        Some('A') if ammo => {
+            *num = 0.0;
+            KratosAeNumberType::Ammo
+        }
+        _ => return,
+    };
+}
+
+fn read_chance_list(section: &IniSection, key: &str, current: &[f64]) -> Vec<f64> {
+    let Some(tokens) = section.read_list(key, LIST_CAP) else {
+        return current.to_vec();
+    };
+    tokens
+        .into_iter()
+        .map(|token| token.trim().parse::<f64>().unwrap_or(1.0).clamp(0.0, 1.0))
+        .collect()
+}
+
+fn read_int_pair(section: &IniSection, key: &str, current: [i32; 2]) -> [i32; 2] {
+    let Some(raw) = section.read_name(key, 128) else {
+        return current;
+    };
+    let mut out = [0, 0];
+    let mut any = false;
+    for (index, part) in raw.split(',').take(2).enumerate() {
+        if let Ok(value) = part.trim().parse::<i32>() {
+            out[index] = value;
+            any = true;
+        }
+    }
+    if any { out } else { current }
+}
+
+fn read_warhead_list(section: &IniSection, key: &str, current: &[String]) -> Vec<String> {
+    let Some(tokens) = section.read_list(key, LIST_CAP) else {
+        return current.to_vec();
+    };
+    tokens
+        .into_iter()
+        .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("none"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `CounterReactionEntity` / `AmmoReactionEntity`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeReaction {
+    pub limit: i32,
+    pub protect: f64,
+    pub percent: f64,
+    pub only_warheads: Vec<String>,
+    pub not_warheads: Vec<String>,
+}
+
+impl Default for KratosAeReaction {
+    fn default() -> Self {
+        Self {
+            limit: -1,
+            protect: 1.0,
+            percent: 1.0,
+            only_warheads: Vec::new(),
+            not_warheads: Vec::new(),
+        }
+    }
+}
+
+impl KratosAeReaction {
+    fn read(&self, section: &IniSection, title: &str) -> Self {
+        Self {
+            limit: section.read_int(&format!("{title}Limit"), self.limit),
+            protect: section
+                .read_double(&format!("{title}Protect"), self.protect)
+                .clamp(0.0, 1.0),
+            percent: section
+                .read_double(&format!("{title}Percent"), self.percent)
+                .max(0.0),
+            only_warheads: read_warhead_list(
+                section,
+                &format!("{title}OnlyReactionWarheads"),
+                &self.only_warheads,
+            ),
+            not_warheads: read_warhead_list(
+                section,
+                &format!("{title}NotReactionWarheads"),
+                &self.not_warheads,
+            ),
+        }
+    }
+
+    pub fn warhead_on_mark(&self, warhead_id: &str) -> bool {
+        let has_white = !self.only_warheads.is_empty();
+        let has_black = !self.not_warheads.is_empty();
+        let mut mark = !has_white;
+        if has_white {
+            for id in &self.only_warheads {
+                if id.eq_ignore_ascii_case(warhead_id) {
+                    mark = true;
+                    break;
+                }
+            }
+        }
+        if (!mark || !has_white) && has_black {
+            for id in &self.not_warheads {
+                if id.eq_ignore_ascii_case(warhead_id) {
+                    mark = false;
+                    break;
+                }
+            }
+        }
+        mark
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeCounter {
+    pub activation: KratosAeActivation,
+    pub mark: String,
+    pub num: f64,
+    pub num_type: KratosAeNumberType,
+    pub num_from_source: bool,
+    pub min: f64,
+    pub max: f64,
+    pub action: KratosAeModifyAction,
+    pub attach_if_not_found: bool,
+    pub remove_when_nums: BTreeMap<i32, [i32; 2]>,
+    pub reaction_mode: KratosAeReactionMode,
+    pub reaction: KratosAeReaction,
+}
+
+impl Default for KratosAeCounter {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            mark: String::new(),
+            num: 0.0,
+            num_type: KratosAeNumberType::Number,
+            num_from_source: false,
+            min: 0.0,
+            max: -1.0,
+            action: KratosAeModifyAction::Add,
+            attach_if_not_found: true,
+            remove_when_nums: BTreeMap::new(),
+            reaction_mode: KratosAeReactionMode::Normal,
+            reaction: KratosAeReaction::default(),
+        }
+    }
+}
+
+impl KratosAeCounter {
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "Counter.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let mark = section.read_string(&format!("{title}Mark"), &self.mark, NAME_CAP);
+        let mut num = self.num;
+        let mut num_type = self.num_type;
+        read_special_number(
+            section,
+            &format!("{title}Num"),
+            &mut num,
+            &mut num_type,
+            false,
+        );
+        let mut remove_when_nums = self.remove_when_nums.clone();
+        for index in std::iter::once(0).chain(1..128) {
+            let prefix = if index == 0 {
+                title.to_owned()
+            } else {
+                format!("Counter{index}.")
+            };
+            if let Some(pair) = read_range_if_present(section, &format!("{prefix}RemoveWhenNum")) {
+                if pair[1] >= 0 && pair[1] >= pair[0] {
+                    remove_when_nums.insert(index, pair);
+                }
+            }
+        }
+        let reaction_mode_raw = section.read_string(&format!("{title}Reaction"), "", NAME_CAP);
+        let mut reaction_mode = if reaction_mode_raw.trim().is_empty() {
+            self.reaction_mode
+        } else {
+            KratosAeReactionMode::parse(&reaction_mode_raw)
+        };
+        let reaction_mode_alias =
+            section.read_string(&format!("{title}ReactionMode"), "", NAME_CAP);
+        if !reaction_mode_alias.trim().is_empty() {
+            reaction_mode = KratosAeReactionMode::parse(&reaction_mode_alias);
+        }
+        let reaction = self.reaction.read(section, &format!("{title}Reaction."));
+        Self {
+            activation: KratosAeActivation {
+                enabled: !mark.is_empty(),
+                ..activation
+            },
+            mark,
+            num,
+            num_type,
+            num_from_source: section
+                .read_bool(&format!("{title}NumFromSource"), self.num_from_source),
+            min: section.read_double(&format!("{title}Min"), self.min),
+            max: section.read_double(&format!("{title}Max"), self.max),
+            action: section.read_string_with(
+                &format!("{title}Action"),
+                NAME_CAP,
+                self.action,
+                |_prior, raw| KratosAeModifyAction::parse(raw),
+            ),
+            attach_if_not_found: section.read_bool(
+                &format!("{title}AttachIfNotFound"),
+                self.attach_if_not_found,
+            ),
+            remove_when_nums,
+            reaction_mode,
+            reaction,
+        }
+    }
+}
+
+fn read_range_if_present(section: &IniSection, key: &str) -> Option<[i32; 2]> {
+    let raw = section.read_name(key, 128)?;
+    let mut out = [0, 0];
+    let mut any = false;
+    for (index, part) in raw.split(',').take(2).enumerate() {
+        if let Ok(value) = part.trim().parse::<i32>() {
+            out[index] = value;
+            any = true;
+        }
+    }
+    any.then_some(out)
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[repr(u8)]
+pub enum KratosAeCounterWho {
+    #[default]
+    Me = 0,
+    Source = 1,
+    Counter = 2,
+}
+
+impl KratosAeCounterWho {
+    fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().chars().next()?.to_ascii_uppercase() {
+            'S' => Some(Self::Source),
+            'C' => Some(Self::Counter),
+            'M' => Some(Self::Me),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeCountTriggerAction {
+    pub enabled: bool,
+    pub range: [i32; 2],
+    pub triggered_times: i32,
+    pub num: f64,
+    pub num_type: KratosAeNumberType,
+    pub num_from: KratosAeCounterWho,
+    pub action: KratosAeModifyAction,
+    pub reset_num: bool,
+    pub remove_counter: bool,
+    pub attach_effects: Vec<String>,
+    pub attach_chances: Vec<f64>,
+    pub attach_to: KratosAeCounterWho,
+    pub attach_from: KratosAeCounterWho,
+    pub remove_effects: Vec<String>,
+    pub remove_effects_level: Vec<i32>,
+    pub remove_effects_with_marks: Vec<String>,
+    pub remove_effects_skip_next: bool,
+    pub remove_who: KratosAeCounterWho,
+    pub trigger_num_times: bool,
+}
+
+impl Default for KratosAeCountTriggerAction {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            range: [0, -1],
+            triggered_times: -1,
+            num: 0.0,
+            num_type: KratosAeNumberType::Number,
+            num_from: KratosAeCounterWho::Me,
+            action: KratosAeModifyAction::Add,
+            reset_num: false,
+            remove_counter: false,
+            attach_effects: Vec::new(),
+            attach_chances: Vec::new(),
+            attach_to: KratosAeCounterWho::Me,
+            attach_from: KratosAeCounterWho::Source,
+            remove_effects: Vec::new(),
+            remove_effects_level: Vec::new(),
+            remove_effects_with_marks: Vec::new(),
+            remove_effects_skip_next: false,
+            remove_who: KratosAeCounterWho::Me,
+            trigger_num_times: false,
+        }
+    }
+}
+
+impl KratosAeCountTriggerAction {
+    fn read(&self, section: &IniSection, title: &str) -> Self {
+        let range = read_int_pair(section, &format!("{title}Range"), self.range);
+        let triggered_times =
+            section.read_int(&format!("{title}TriggeredTimes"), self.triggered_times);
+        let mut num = self.num;
+        let mut num_type = self.num_type;
+        read_special_number(
+            section,
+            &format!("{title}Num"),
+            &mut num,
+            &mut num_type,
+            false,
+        );
+        let num_from = section.read_string_with(
+            &format!("{title}NumFrom"),
+            NAME_CAP,
+            self.num_from,
+            |prior, raw| KratosAeCounterWho::parse(raw).unwrap_or(prior),
+        );
+        let action = section.read_string_with(
+            &format!("{title}Action"),
+            NAME_CAP,
+            self.action,
+            |_prior, raw| KratosAeModifyAction::parse(raw),
+        );
+        let reset_num = section.read_bool(&format!("{title}ResetNum"), self.reset_num);
+        let remove_counter =
+            section.read_bool(&format!("{title}RemoveCounter"), self.remove_counter);
+        let attach_effects = read_effect_list(
+            section,
+            &format!("{title}AttachEffects"),
+            &self.attach_effects,
+        );
+        let attach_chances = read_chance_list(
+            section,
+            &format!("{title}AttachChances"),
+            &self.attach_chances,
+        );
+        let attach = !attach_effects.is_empty();
+        let attach_to = section.read_string_with(
+            &format!("{title}AttachTo"),
+            NAME_CAP,
+            self.attach_to,
+            |prior, raw| KratosAeCounterWho::parse(raw).unwrap_or(prior),
+        );
+        let attach_from = section.read_string_with(
+            &format!("{title}AttachFrom"),
+            NAME_CAP,
+            self.attach_from,
+            |prior, raw| KratosAeCounterWho::parse(raw).unwrap_or(prior),
+        );
+        let remove_effects = read_effect_list(
+            section,
+            &format!("{title}RemoveEffects"),
+            &self.remove_effects,
+        );
+        let remove_effects_level = section
+            .read_int_list(&format!("{title}RemoveEffectsLevel"))
+            .unwrap_or_else(|| self.remove_effects_level.clone());
+        let remove_effects_with_marks = read_effect_list(
+            section,
+            &format!("{title}RemoveEffectsWithMarks"),
+            &self.remove_effects_with_marks,
+        );
+        let remove = !remove_effects.is_empty() || !remove_effects_with_marks.is_empty();
+        let remove_effects_skip_next = section.read_bool(
+            &format!("{title}RemoveEffectsSkipNext"),
+            self.remove_effects_skip_next,
+        );
+        let remove_who = section.read_string_with(
+            &format!("{title}RemoveWho"),
+            NAME_CAP,
+            self.remove_who,
+            |prior, raw| KratosAeCounterWho::parse(raw).unwrap_or(prior),
+        );
+        let trigger_num_times =
+            section.read_bool(&format!("{title}TriggerNumTimes"), self.trigger_num_times);
+        Self {
+            enabled: num != 0.0
+                || num_type != KratosAeNumberType::Number
+                || reset_num
+                || remove_counter
+                || attach
+                || remove,
+            range,
+            triggered_times,
+            num,
+            num_type,
+            num_from,
+            action,
+            reset_num,
+            remove_counter,
+            attach_effects,
+            attach_chances,
+            attach_to,
+            attach_from,
+            remove_effects,
+            remove_effects_level,
+            remove_effects_with_marks,
+            remove_effects_skip_next,
+            remove_who,
+            trigger_num_times,
+        }
+    }
+}
+
+fn read_effect_list(section: &IniSection, key: &str, current: &[String]) -> Vec<String> {
+    let Some(tokens) = section.read_list(key, LIST_CAP) else {
+        return current.to_vec();
+    };
+    tokens
+        .into_iter()
+        .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("none"))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeCountTrigger {
+    pub activation: KratosAeActivation,
+    pub watch: String,
+    pub actions: BTreeMap<i32, KratosAeCountTriggerAction>,
+}
+
+impl Default for KratosAeCountTrigger {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            watch: String::new(),
+            actions: BTreeMap::new(),
+        }
+    }
+}
+
+impl KratosAeCountTrigger {
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "CountTrigger.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let mut watch = section.read_string(&format!("{title}Mark"), &self.watch, NAME_CAP);
+        watch = section.read_string(&format!("{title}Watch"), &watch, NAME_CAP);
+        let mut actions = self.actions.clone();
+        for index in std::iter::once(0).chain(1..128) {
+            let prefix = if index == 0 {
+                title.to_owned()
+            } else {
+                format!("CountTrigger{index}.")
+            };
+            let action = KratosAeCountTriggerAction::default().read(section, &prefix);
+            if action.enabled {
+                actions.insert(index, action);
+            }
+        }
+        let enabled = !watch.is_empty() && !actions.is_empty();
+        Self {
+            activation: KratosAeActivation {
+                enabled,
+                ..activation
+            },
+            watch,
+            actions,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum KratosAeStackCondition {
+    Eq,
+    Ne,
+    Gt,
+    Lt,
+    Ge,
+    Le,
+}
+
+impl KratosAeStackCondition {
+    fn parse(raw: &str) -> Option<Self> {
+        Some(match raw.trim().to_ascii_lowercase().as_str() {
+            "eq" => Self::Eq,
+            "ne" => Self::Ne,
+            "gt" => Self::Gt,
+            "lt" => Self::Lt,
+            "ge" => Self::Ge,
+            "le" => Self::Le,
+            _ => return None,
+        })
+    }
+
+    pub fn matches(self, stacks: i32, level: i32) -> bool {
+        if level < 0 {
+            return true;
+        }
+        match self {
+            Self::Eq => stacks == level,
+            Self::Ne => stacks != level,
+            Self::Gt => stacks > level,
+            Self::Lt => stacks < level,
+            Self::Ge => stacks >= level,
+            Self::Le => stacks <= level,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeStack {
+    pub activation: KratosAeActivation,
+    pub watch: Vec<String>,
+    /// Parsed mission discriminant; `None` is `Mission::None`.
+    pub watch_mission: Option<String>,
+    pub level: Vec<i32>,
+    pub condition: Vec<KratosAeStackCondition>,
+    pub action_mode_and: bool,
+    pub attach_effects: Vec<String>,
+    pub attach_chances: Vec<f64>,
+    pub attach_to_source: bool,
+    pub source_get_effects: Vec<String>,
+    pub source_get_effect_chances: Vec<f64>,
+    pub remove_effects: Vec<String>,
+    pub remove_effects_level: Vec<i32>,
+    pub remove_effects_with_marks: Vec<String>,
+    pub remove_effects_skip_next: bool,
+    pub remove_to_source: bool,
+    pub source_remove_effects: Vec<String>,
+    pub remove_level: Vec<i32>,
+    pub remove_all: bool,
+    pub remove_skip_next: bool,
+}
+
+impl Default for KratosAeStack {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            watch: Vec::new(),
+            watch_mission: None,
+            level: Vec::new(),
+            condition: Vec::new(),
+            action_mode_and: false,
+            attach_effects: Vec::new(),
+            attach_chances: Vec::new(),
+            attach_to_source: false,
+            source_get_effects: Vec::new(),
+            source_get_effect_chances: Vec::new(),
+            remove_effects: Vec::new(),
+            remove_effects_level: Vec::new(),
+            remove_effects_with_marks: Vec::new(),
+            remove_effects_skip_next: false,
+            remove_to_source: false,
+            source_remove_effects: Vec::new(),
+            remove_level: Vec::new(),
+            remove_all: true,
+            remove_skip_next: false,
+        }
+    }
+}
+
+fn mission_discriminant(raw: &str) -> Option<String> {
+    let key = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect::<String>();
+    if key.is_empty() || key == "none" {
+        return None;
+    }
+    let canonical = match key.as_str() {
+        "sleep" => "Sleep",
+        "attack" => "Attack",
+        "move" => "Move",
+        "qmove" => "QMove",
+        "retreat" => "Retreat",
+        "guard" => "Guard",
+        "sticky" => "Sticky",
+        "enter" => "Enter",
+        "capture" => "Capture",
+        "eaten" => "Eaten",
+        "harvest" => "Harvest",
+        "areaguard" => "AreaGuard",
+        "return" => "Return",
+        "stop" => "Stop",
+        "ambush" => "Ambush",
+        "hunt" => "Hunt",
+        "unload" => "Unload",
+        "sabotage" => "Sabotage",
+        "construction" => "Construction",
+        "selling" => "Selling",
+        "repair" => "Repair",
+        "rescue" => "Rescue",
+        "missile" => "Missile",
+        "harmless" => "Harmless",
+        "open" => "Open",
+        "patrol" => "Patrol",
+        "paradropapproach" => "ParadropApproach",
+        "paradropoverfly" => "ParadropOverfly",
+        "deliberate" | "wait" => "Deliberate",
+        "attackmove" => "AttackMove",
+        "spyplaneapproach" => "SpyplaneApproach",
+        "spyplaneoverfly" => "SpyplaneOverfly",
+        _ => return None,
+    };
+    Some(canonical.to_owned())
+}
+
+impl KratosAeStack {
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "Stack.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let watch = section
+            .read_list(&format!("{title}Watch"), LIST_CAP)
+            .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+            .unwrap_or_else(|| self.watch.clone());
+        let watch_mission = section
+            .read_name(&format!("{title}WatchMission"), NAME_CAP)
+            .and_then(|raw| mission_discriminant(raw.trim()))
+            .or_else(|| self.watch_mission.clone());
+        let level = section
+            .read_int_list(&format!("{title}Level"))
+            .unwrap_or_else(|| self.level.clone());
+        let condition =
+            if let Some(tokens) = section.read_list(&format!("{title}Condition"), LIST_CAP) {
+                tokens
+                    .into_iter()
+                    .filter_map(|token| KratosAeStackCondition::parse(token))
+                    .collect()
+            } else {
+                self.condition.clone()
+            };
+        let action_mode_and = section.read_string_with(
+            &format!("{title}ActionMode"),
+            NAME_CAP,
+            self.action_mode_and,
+            |_prior, raw| {
+                matches!(
+                    raw.trim().chars().next().map(|c| c.to_ascii_uppercase()),
+                    Some('1' | 'T' | 'Y' | 'A')
+                )
+            },
+        );
+        let attach_effects = read_effect_list(
+            section,
+            &format!("{title}AttachEffects"),
+            &self.attach_effects,
+        );
+        let attach_chances = read_chance_list(
+            section,
+            &format!("{title}AttachChances"),
+            &self.attach_chances,
+        );
+        let attach = !attach_effects.is_empty();
+        let attach_to_source =
+            section.read_bool(&format!("{title}AttachToSource"), self.attach_to_source);
+        let source_get_effects = read_effect_list(
+            section,
+            &format!("{title}SourceGetEffects"),
+            &self.source_get_effects,
+        );
+        let source_get_effect_chances = read_chance_list(
+            section,
+            &format!("{title}SourceGetEffectChances"),
+            &self.source_get_effect_chances,
+        );
+        let remove_effects = read_effect_list(
+            section,
+            &format!("{title}RemoveEffects"),
+            &self.remove_effects,
+        );
+        let remove_effects_level = section
+            .read_int_list(&format!("{title}RemoveEffectsLevel"))
+            .unwrap_or_else(|| self.remove_effects_level.clone());
+        let remove_effects_with_marks = read_effect_list(
+            section,
+            &format!("{title}RemoveEffectsWithMarks"),
+            &self.remove_effects_with_marks,
+        );
+        let remove = !remove_effects.is_empty() || !remove_effects_with_marks.is_empty();
+        let remove_effects_skip_next = section.read_bool(
+            &format!("{title}RemoveEffectsSkipNext"),
+            self.remove_effects_skip_next,
+        );
+        let remove_to_source =
+            section.read_bool(&format!("{title}RemoveToSource"), self.remove_to_source);
+        let source_remove_effects = read_effect_list(
+            section,
+            &format!("{title}SourceRemoveEffects"),
+            &self.source_remove_effects,
+        );
+        let remove_level = section
+            .read_int_list(&format!("{title}RemoveLevel"))
+            .unwrap_or_else(|| self.remove_level.clone());
+        let remove_all = section.read_bool(&format!("{title}RemoveAll"), self.remove_all);
+        let remove_skip_next =
+            section.read_bool(&format!("{title}RemoveSkipNext"), self.remove_skip_next);
+        let enabled = (!watch.is_empty() || watch_mission.is_some())
+            && (attach
+                || remove
+                || !source_get_effects.is_empty()
+                || !source_remove_effects.is_empty());
+        Self {
+            activation: KratosAeActivation {
+                enabled,
+                ..activation
+            },
+            watch,
+            watch_mission,
+            level,
+            condition,
+            action_mode_and,
+            attach_effects,
+            attach_chances,
+            attach_to_source,
+            source_get_effects,
+            source_get_effect_chances,
+            remove_effects,
+            remove_effects_level,
+            remove_effects_with_marks,
+            remove_effects_skip_next,
+            remove_to_source,
+            source_remove_effects,
+            remove_level,
+            remove_all,
+            remove_skip_next,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeAmmo {
+    pub activation: KratosAeActivation,
+    pub num: f64,
+    pub num_type: KratosAeNumberType,
+    pub num_from_source: bool,
+    pub min: f64,
+    pub max: f64,
+    pub action: KratosAeModifyAction,
+    pub remove_when_nums: BTreeMap<i32, [i32; 2]>,
+    pub reaction_mode: KratosAeReactionMode,
+    pub reaction: KratosAeReaction,
+}
+
+impl Default for KratosAeAmmo {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            num: 0.0,
+            num_type: KratosAeNumberType::Number,
+            num_from_source: false,
+            min: 0.0,
+            max: -1.0,
+            action: KratosAeModifyAction::Add,
+            remove_when_nums: BTreeMap::new(),
+            reaction_mode: KratosAeReactionMode::Normal,
+            reaction: KratosAeReaction::default(),
+        }
+    }
+}
+
+impl KratosAeAmmo {
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "Ammo.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let mut num = self.num;
+        let mut num_type = self.num_type;
+        read_special_number(
+            section,
+            &format!("{title}Num"),
+            &mut num,
+            &mut num_type,
+            true,
+        );
+        let mut remove_when_nums = self.remove_when_nums.clone();
+        for index in std::iter::once(0).chain(1..128) {
+            let prefix = if index == 0 {
+                title.to_owned()
+            } else {
+                format!("Ammo{index}.")
+            };
+            if let Some(pair) = read_range_if_present(section, &format!("{prefix}RemoveWhenNum")) {
+                if pair[1] >= 0 && pair[1] >= pair[0] {
+                    remove_when_nums.insert(index, pair);
+                }
+            }
+        }
+        let mut reaction_mode = self.reaction_mode;
+        let raw = section.read_name(&format!("{title}Reaction"), NAME_CAP);
+        let raw_alias = section.read_name(&format!("{title}ReactionMode"), NAME_CAP);
+        if let Some(raw) = raw.as_deref().or(raw_alias.as_deref()) {
+            if !raw.trim().is_empty() {
+                reaction_mode = KratosAeReactionMode::parse(raw);
+            }
+        }
+        let reaction = self.reaction.read(section, &format!("{title}Reaction."));
+        let enabled = num_type != KratosAeNumberType::Number
+            || reaction_mode != KratosAeReactionMode::Normal
+            || !remove_when_nums.is_empty();
+        Self {
+            activation: KratosAeActivation {
+                enabled,
+                ..activation
+            },
+            num,
+            num_type,
+            num_from_source: section
+                .read_bool(&format!("{title}NumFromSource"), self.num_from_source),
+            min: section.read_double(&format!("{title}Min"), self.min),
+            max: section.read_double(&format!("{title}Max"), self.max),
+            action: section.read_string_with(
+                &format!("{title}Action"),
+                NAME_CAP,
+                self.action,
+                |_prior, raw| KratosAeModifyAction::parse(raw),
+            ),
+            remove_when_nums,
+            reaction_mode,
+            reaction,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[repr(u8)]
+pub enum KratosAeAmmoWho {
+    #[default]
+    Me = 0,
+    Source = 1,
+}
+
+impl KratosAeAmmoWho {
+    fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().chars().next()?.to_ascii_uppercase() {
+            'S' => Some(Self::Source),
+            'M' => Some(Self::Me),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeAmmoTriggerAction {
+    pub enabled: bool,
+    pub range: [i32; 2],
+    pub triggered_times: i32,
+    pub num: f64,
+    pub num_type: KratosAeNumberType,
+    pub num_from: KratosAeAmmoWho,
+    pub action: KratosAeModifyAction,
+    pub reset_num: bool,
+    pub attach_effects: Vec<String>,
+    pub attach_chances: Vec<f64>,
+    pub attach_to: KratosAeAmmoWho,
+    pub attach_from: KratosAeAmmoWho,
+    pub remove_effects: Vec<String>,
+    pub remove_effects_level: Vec<i32>,
+    pub remove_effects_with_marks: Vec<String>,
+    pub remove_effects_skip_next: bool,
+    pub remove_who: KratosAeAmmoWho,
+    pub trigger_num_times: bool,
+}
+
+impl Default for KratosAeAmmoTriggerAction {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            range: [0, -1],
+            triggered_times: -1,
+            num: 0.0,
+            num_type: KratosAeNumberType::Number,
+            num_from: KratosAeAmmoWho::Me,
+            action: KratosAeModifyAction::Add,
+            reset_num: false,
+            attach_effects: Vec::new(),
+            attach_chances: Vec::new(),
+            attach_to: KratosAeAmmoWho::Me,
+            attach_from: KratosAeAmmoWho::Source,
+            remove_effects: Vec::new(),
+            remove_effects_level: Vec::new(),
+            remove_effects_with_marks: Vec::new(),
+            remove_effects_skip_next: false,
+            remove_who: KratosAeAmmoWho::Me,
+            trigger_num_times: false,
+        }
+    }
+}
+
+impl KratosAeAmmoTriggerAction {
+    fn read(&self, section: &IniSection, title: &str) -> Self {
+        let range = read_int_pair(section, &format!("{title}Range"), self.range);
+        let triggered_times =
+            section.read_int(&format!("{title}TriggeredTimes"), self.triggered_times);
+        let mut num = self.num;
+        let mut num_type = self.num_type;
+        read_special_number(
+            section,
+            &format!("{title}Num"),
+            &mut num,
+            &mut num_type,
+            true,
+        );
+        let num_from = section.read_string_with(
+            &format!("{title}NumFrom"),
+            NAME_CAP,
+            self.num_from,
+            |prior, raw| KratosAeAmmoWho::parse(raw).unwrap_or(prior),
+        );
+        let action = section.read_string_with(
+            &format!("{title}Action"),
+            NAME_CAP,
+            self.action,
+            |_prior, raw| KratosAeModifyAction::parse(raw),
+        );
+        let reset_num = section.read_bool(&format!("{title}ResetNum"), self.reset_num);
+        let attach_effects = read_effect_list(
+            section,
+            &format!("{title}AttachEffects"),
+            &self.attach_effects,
+        );
+        let attach_chances = read_chance_list(
+            section,
+            &format!("{title}AttachChances"),
+            &self.attach_chances,
+        );
+        let attach = !attach_effects.is_empty();
+        let attach_to = section.read_string_with(
+            &format!("{title}AttachTo"),
+            NAME_CAP,
+            self.attach_to,
+            |prior, raw| KratosAeAmmoWho::parse(raw).unwrap_or(prior),
+        );
+        let attach_from = section.read_string_with(
+            &format!("{title}AttachFrom"),
+            NAME_CAP,
+            self.attach_from,
+            |prior, raw| KratosAeAmmoWho::parse(raw).unwrap_or(prior),
+        );
+        let remove_effects = read_effect_list(
+            section,
+            &format!("{title}RemoveEffects"),
+            &self.remove_effects,
+        );
+        let remove_effects_level = section
+            .read_int_list(&format!("{title}RemoveEffectsLevel"))
+            .unwrap_or_else(|| self.remove_effects_level.clone());
+        let remove_effects_with_marks = read_effect_list(
+            section,
+            &format!("{title}RemoveEffectsWithMarks"),
+            &self.remove_effects_with_marks,
+        );
+        let remove = !remove_effects.is_empty() || !remove_effects_with_marks.is_empty();
+        let remove_effects_skip_next = section.read_bool(
+            &format!("{title}RemoveEffectsSkipNext"),
+            self.remove_effects_skip_next,
+        );
+        let remove_who = section.read_string_with(
+            &format!("{title}RemoveWho"),
+            NAME_CAP,
+            self.remove_who,
+            |prior, raw| KratosAeAmmoWho::parse(raw).unwrap_or(prior),
+        );
+        let trigger_num_times =
+            section.read_bool(&format!("{title}TriggerNumTimes"), self.trigger_num_times);
+        Self {
+            enabled: num != 0.0
+                || num_type != KratosAeNumberType::Number
+                || reset_num
+                || attach
+                || remove,
+            range,
+            triggered_times,
+            num,
+            num_type,
+            num_from,
+            action,
+            reset_num,
+            attach_effects,
+            attach_chances,
+            attach_to,
+            attach_from,
+            remove_effects,
+            remove_effects_level,
+            remove_effects_with_marks,
+            remove_effects_skip_next,
+            remove_who,
+            trigger_num_times,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeAmmoTrigger {
+    pub activation: KratosAeActivation,
+    pub actions: BTreeMap<i32, KratosAeAmmoTriggerAction>,
+}
+
+impl Default for KratosAeAmmoTrigger {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            actions: BTreeMap::new(),
+        }
+    }
+}
+
+impl KratosAeAmmoTrigger {
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "AmmoTrigger.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let mut actions = self.actions.clone();
+        for index in std::iter::once(0).chain(1..128) {
+            let prefix = if index == 0 {
+                title.to_owned()
+            } else {
+                format!("AmmoTrigger{index}.")
+            };
+            let action = KratosAeAmmoTriggerAction::default().read(section, &prefix);
+            if action.enabled {
+                actions.insert(index, action);
+            }
+        }
+        let enabled = !actions.is_empty();
+        Self {
+            activation: KratosAeActivation {
+                enabled,
+                ..activation
+            },
+            actions,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[repr(u8)]
+pub enum KratosAeCopyFrom {
+    #[default]
+    Target = 0,
+    Source = 1,
+}
+
+impl KratosAeCopyFrom {
+    fn parse(raw: &str) -> Self {
+        match raw.trim().chars().next().map(|c| c.to_ascii_uppercase()) {
+            Some('S') => Self::Source,
+            _ => Self::Target,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[repr(u8)]
+pub enum KratosAeCopyAttachTo {
+    #[default]
+    Source = 0,
+    Target = 1,
+    InitialSource = 2,
+    Return = 3,
+}
+
+impl KratosAeCopyAttachTo {
+    fn parse(raw: &str, allow_return: bool) -> Self {
+        match raw.trim().chars().next().map(|c| c.to_ascii_uppercase()) {
+            Some('T') => Self::Target,
+            Some('I') => Self::InitialSource,
+            Some('R') if allow_return => Self::Return,
+            _ => Self::Source,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[repr(u8)]
+pub enum KratosAeCopyAttachFrom {
+    #[default]
+    InitialSource = 0,
+    Source = 1,
+    Target = 2,
+}
+
+impl KratosAeCopyAttachFrom {
+    fn parse(raw: &str) -> Self {
+        match raw.trim().chars().next().map(|c| c.to_ascii_uppercase()) {
+            Some('S') => Self::Source,
+            Some('T') => Self::Target,
+            _ => Self::InitialSource,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeCopyWatch {
+    pub watch: Vec<String>,
+    pub watch_marks: Vec<String>,
+    pub ignore_types: Vec<String>,
+    pub ignore_marks: Vec<String>,
+}
+
+impl KratosAeCopyWatch {
+    fn read(&self, section: &IniSection, title: &str) -> Self {
+        Self {
+            watch: read_effect_list(section, &format!("{title}Watch"), &self.watch),
+            watch_marks: read_effect_list(
+                section,
+                &format!("{title}WatchMarks"),
+                &self.watch_marks,
+            ),
+            ignore_types: read_effect_list(
+                section,
+                &format!("{title}IgnoreTypes"),
+                &self.ignore_types,
+            ),
+            ignore_marks: read_effect_list(
+                section,
+                &format!("{title}IgnoreMarks"),
+                &self.ignore_marks,
+            ),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeCopy {
+    pub activation: KratosAeActivation,
+    pub from: KratosAeCopyFrom,
+    pub watch: KratosAeCopyWatch,
+    pub attach_to: KratosAeCopyAttachTo,
+    pub attach_from: KratosAeCopyAttachFrom,
+    pub discard_on_initial_source_dead: bool,
+    pub cut: bool,
+    pub delay: i32,
+}
+
+impl Default for KratosAeCopy {
+    fn default() -> Self {
+        let mut activation = KratosAeActivation::default();
+        activation.triggered_times = 1;
+        Self {
+            activation,
+            from: KratosAeCopyFrom::Target,
+            watch: KratosAeCopyWatch::default(),
+            attach_to: KratosAeCopyAttachTo::Source,
+            attach_from: KratosAeCopyAttachFrom::InitialSource,
+            discard_on_initial_source_dead: false,
+            cut: false,
+            delay: 0,
+        }
+    }
+}
+
+impl KratosAeCopy {
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "Copy.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let from = section.read_string_with(
+            &format!("{title}From"),
+            NAME_CAP,
+            self.from,
+            |_prior, raw| KratosAeCopyFrom::parse(raw),
+        );
+        let watch = self.watch.read(section, title);
+        let attach_to = section.read_string_with(
+            &format!("{title}AttachTo"),
+            NAME_CAP,
+            self.attach_to,
+            |_prior, raw| KratosAeCopyAttachTo::parse(raw, true),
+        );
+        let attach_from = section.read_string_with(
+            &format!("{title}AttachFrom"),
+            NAME_CAP,
+            self.attach_from,
+            |_prior, raw| KratosAeCopyAttachFrom::parse(raw),
+        );
+        Self {
+            activation,
+            from,
+            watch,
+            attach_to,
+            attach_from,
+            discard_on_initial_source_dead: section.read_bool(
+                &format!("{title}DiscardOnInitialSourceDead"),
+                self.discard_on_initial_source_dead,
+            ),
+            cut: section.read_bool(&format!("{title}Cut"), self.cut),
+            delay: section.read_int(&format!("{title}Delay"), self.delay),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeTrace {
+    pub activation: KratosAeActivation,
+    pub from: KratosAeCopyFrom,
+    pub watch: KratosAeCopyWatch,
+    pub attach_to: KratosAeCopyAttachTo,
+    pub attach_from: KratosAeCopyAttachFrom,
+    pub discard_on_initial_source_dead: bool,
+    pub attach_effects: Vec<String>,
+    pub delay: i32,
+    pub remove_effects_skip_next: bool,
+    pub remove_effects_target: Vec<String>,
+    pub remove_effects_target_marks: Vec<String>,
+    pub remove_effects_source: Vec<String>,
+    pub remove_effects_source_marks: Vec<String>,
+    pub remove_effects_initial_source: Vec<String>,
+    pub remove_effects_initial_source_marks: Vec<String>,
+}
+
+impl Default for KratosAeTrace {
+    fn default() -> Self {
+        let mut activation = KratosAeActivation::default();
+        activation.triggered_times = 1;
+        Self {
+            activation,
+            from: KratosAeCopyFrom::Target,
+            watch: KratosAeCopyWatch::default(),
+            attach_to: KratosAeCopyAttachTo::Source,
+            attach_from: KratosAeCopyAttachFrom::InitialSource,
+            discard_on_initial_source_dead: false,
+            attach_effects: Vec::new(),
+            delay: 0,
+            remove_effects_skip_next: false,
+            remove_effects_target: Vec::new(),
+            remove_effects_target_marks: Vec::new(),
+            remove_effects_source: Vec::new(),
+            remove_effects_source_marks: Vec::new(),
+            remove_effects_initial_source: Vec::new(),
+            remove_effects_initial_source_marks: Vec::new(),
+        }
+    }
+}
+
+impl KratosAeTrace {
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "Trace.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let from = section.read_string_with(
+            &format!("{title}From"),
+            NAME_CAP,
+            self.from,
+            |_prior, raw| KratosAeCopyFrom::parse(raw),
+        );
+        let watch = self.watch.read(section, title);
+        let attach_to = section.read_string_with(
+            &format!("{title}AttachTo"),
+            NAME_CAP,
+            self.attach_to,
+            |_prior, raw| KratosAeCopyAttachTo::parse(raw, false),
+        );
+        let attach_from = section.read_string_with(
+            &format!("{title}AttachFrom"),
+            NAME_CAP,
+            self.attach_from,
+            |_prior, raw| KratosAeCopyAttachFrom::parse(raw),
+        );
+        let attach_effects = read_effect_list(
+            section,
+            &format!("{title}AttachEffects"),
+            &self.attach_effects,
+        );
+        Self {
+            activation,
+            from,
+            watch,
+            attach_to,
+            attach_from,
+            discard_on_initial_source_dead: section.read_bool(
+                &format!("{title}DiscardOnInitialSourceDead"),
+                self.discard_on_initial_source_dead,
+            ),
+            attach_effects,
+            delay: section.read_int(&format!("{title}Delay"), self.delay),
+            remove_effects_skip_next: section.read_bool(
+                &format!("{title}RemoveEffectsSkipNext"),
+                self.remove_effects_skip_next,
+            ),
+            remove_effects_target: read_effect_list(
+                section,
+                &format!("{title}RemoveEffectsTarget"),
+                &self.remove_effects_target,
+            ),
+            remove_effects_target_marks: read_effect_list(
+                section,
+                &format!("{title}RemoveEffectsTargetMarks"),
+                &self.remove_effects_target_marks,
+            ),
+            remove_effects_source: read_effect_list(
+                section,
+                &format!("{title}RemoveEffectsSource"),
+                &self.remove_effects_source,
+            ),
+            remove_effects_source_marks: read_effect_list(
+                section,
+                &format!("{title}RemoveEffectsSourceMarks"),
+                &self.remove_effects_source_marks,
+            ),
+            remove_effects_initial_source: read_effect_list(
+                section,
+                &format!("{title}RemoveEffectsInitialSource"),
+                &self.remove_effects_initial_source,
+            ),
+            remove_effects_initial_source_marks: read_effect_list(
+                section,
+                &format!("{title}RemoveEffectsInitialSourceMarks"),
+                &self.remove_effects_initial_source_marks,
+            ),
+        }
+    }
+}
+
 /// One Kratos AE type, the merged read of every Rules pass's section of this
 /// name.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -1112,6 +2500,13 @@ pub struct KratosAeType {
     pub no_money_no_talk: KratosAeNoMoneyNoTalk,
     pub paintball: KratosAePaintball,
     pub override_weapon: KratosAeOverrideWeapon,
+    pub counter: KratosAeCounter,
+    pub count_trigger: KratosAeCountTrigger,
+    pub stack: KratosAeStack,
+    pub ammo: KratosAeAmmo,
+    pub ammo_trigger: KratosAeAmmoTrigger,
+    pub copy: KratosAeCopy,
+    pub trace: KratosAeTrace,
 }
 
 impl KratosAeType {
@@ -1157,6 +2552,13 @@ impl KratosAeType {
             no_money_no_talk: KratosAeNoMoneyNoTalk::default(),
             paintball: KratosAePaintball::default(),
             override_weapon: KratosAeOverrideWeapon::default(),
+            counter: KratosAeCounter::default(),
+            count_trigger: KratosAeCountTrigger::default(),
+            stack: KratosAeStack::default(),
+            ammo: KratosAeAmmo::default(),
+            ammo_trigger: KratosAeAmmoTrigger::default(),
+            copy: KratosAeCopy::default(),
+            trace: KratosAeTrace::default(),
         }
     }
 
@@ -1235,6 +2637,13 @@ impl KratosAeType {
         value.no_money_no_talk = value.no_money_no_talk.read(section);
         value.paintball = value.paintball.read(section);
         value.override_weapon = value.override_weapon.read(section);
+        value.counter = value.counter.read(section);
+        value.count_trigger = value.count_trigger.read(section);
+        value.stack = value.stack.read(section);
+        value.ammo = value.ammo.read(section);
+        value.ammo_trigger = value.ammo_trigger.read(section);
+        value.copy = value.copy.read(section);
+        value.trace = value.trace.read(section);
         // `Inheritable=` is applied after `DiscardOnTransform=`, as in
         // `AttachEffectData::Read`: the key wins with its negated value.
         if let Some(inheritable) = section.read_bool_value("Inheritable") {
@@ -1258,6 +2667,13 @@ impl KratosAeType {
             || self.no_money_no_talk.activation.enabled
             || self.paintball.activation.enabled
             || self.override_weapon.activation.enabled
+            || self.counter.activation.enabled
+            || self.count_trigger.activation.enabled
+            || self.stack.activation.enabled
+            || self.ammo.activation.enabled
+            || self.ammo_trigger.activation.enabled
+            || self.copy.activation.enabled
+            || self.trace.activation.enabled
     }
 
     pub fn effective_duration(&self) -> i32 {

@@ -397,11 +397,17 @@ Wired effect/status modules: `Status.FirepowerMultiplier`, `ArmorMultiplier`,
 (`Damage`, `ROF`, `Warhead`, `IgnoreArmor`, `FirepowerMultiplier`, `Peaceful`,
 `TriggeredTimes`); `DestroySelf` (`Delay`, `Peaceful`, `InTransport`); `Immune`
 (`AntiWarheads`, `AcceptWarheads`, `Radiation`, `Poison`, `PsionicWeapons`, `EMP` — psionics,
-parasite, temporal and magnetron immunity consumers are not wired yet).
+parasite, temporal and magnetron immunity consumers are not wired yet); `Counter` / `CountTrigger`
+(`Mark`, `Num`/`Max`/`Min`, `ReactionMode`/`Reaction.*` shield and hit-point consumption in the
+damage receiver, `RemoveWhenNums`); `Stack` (`Watch`, `WatchMission`, `Level`/`Condition`,
+attach/source-get and remove actions); `Ammo` / `AmmoTrigger` (`Num`/`NumType`/`NumFromSource`,
+`Action`, `ResetNum`, `RemoveWhenNums`, hit reaction); `Copy` (`From`, `Watch`, `AttachTo`,
+`AttachFrom`, `Cut`, `Delay`, `TriggeredTimes`) and `Trace` (watch filtering, attach lists,
+target/source/initial-source removal, `AttachTo`/`AttachFrom`, `Delay`, `TriggeredTimes`).
 
 Residual: the remaining effect/status modules (`Animation` Idle/Active/Hit/Done playback,
-`Deselect` and `Paintball` UI/render consumers, `OverrideWeapon` execution, `Ammo`/
-`AmmoTrigger` and Ammo reaction, `Stack`, `Stand`, `Revenge`, `Vampire`, `FireSuper`,
+`Deselect` and `Paintball` UI/render consumers, `OverrideWeapon` execution,
+`Stand`, `Revenge`, `Vampire`, `FireSuper`,
 `GiftBox`, `Transform`, `Teleport`, `ECM`, `BlackHole`, `TurretSpin`, `BodySpin`,
 `AttackBeacon`, `ExtraFire`, `AutoWeapon`, `Broadcast`, `Host`, `Info`,
 `DamageSelf.Decloak`/`WarheadAnim`, `AttachNeedMoney`/`ReceiverNeedMoney`,
