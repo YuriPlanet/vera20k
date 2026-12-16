@@ -1041,7 +1041,10 @@ impl Client {
                 // Its relay CONFIRM carries a federation roster. A browser
                 // game does not say so, and its gateway would not forward it
                 // (FORWARDED_HEADERS), so its matches stay on one relay.
-                request = request.header("Vera-Relay-Federation", "1");
+                // The gateway already identifies browser sessions to the lobby.
+                request = request
+                    .header("Vera-Relay-Federation", "1")
+                    .header("Vera-Platform", std::env::consts::OS);
                 for (name, value) in sign_in_headers(&self.build_version, &self.changes) {
                     request = request.header(name, value);
                 }
@@ -2019,6 +2022,14 @@ mod tests {
         drop(requests);
         worker.join().unwrap();
         let seen = close_lobby(address, lobby);
+        let os = format!("vera-platform: {}", std::env::consts::OS);
+        for (head, _) in &seen {
+            assert_eq!(
+                head.lines().any(|line| line.eq_ignore_ascii_case(&os)),
+                request_path(head) == "/v1/sessions",
+                "only sign-in advertises the platform"
+            );
+        }
         let held: Vec<_> = seen
             .iter()
             .filter_map(|(_, body)| body["request_id"].as_str().zip(Some(&body["payload"])))

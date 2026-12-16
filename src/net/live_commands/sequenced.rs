@@ -482,6 +482,9 @@ struct RelayDesync {
 #[derive(Debug, Default)]
 struct CommittedFrame {
     frame: u32,
+    // Socket time at which this frame became contiguous. Later turns drained
+    // in the same service pass must not move this diagnostic timestamp.
+    received_at: Option<Instant>,
     records: Vec<CommandRecord>,
     // The first of `records`, from the markers after the previous frame: the
     // GAMESPEED events of game speeds players set.
@@ -856,6 +859,13 @@ pub(super) struct SequencedSession {
     lag_changes: Vec<MatchLagChange>,
 }
 
+impl super::LiveCommandSession {
+    /// When a buffered frame became contiguous, for stall diagnostics.
+    pub fn frame_received_at(&self, frame: u32) -> Option<Instant> {
+        self.sequenced.as_ref()?.frame_received_at(frame)
+    }
+}
+
 impl SequencedSession {
     /// `cert` is the transport's certificate, as `super::relay_clock` read it.
     pub(super) fn new(
@@ -1171,6 +1181,14 @@ impl SequencedSession {
         {
             trace.assigned.get_or_insert((frame, received_at));
         }
+    }
+
+    fn frame_received_at(&self, frame: u32) -> Option<Instant> {
+        let offset = frame.checked_sub(self.frames.front()?.frame)?;
+        self.frames
+            .get(offset as usize)
+            .filter(|item| item.frame == frame)?
+            .received_at
     }
 
     pub(super) fn timing(&self) -> Option<SequencedTiming> {
@@ -2038,6 +2056,7 @@ impl SequencedSession {
                     let next = frame
                         .checked_add(1)
                         .ok_or(SequencedError::InvalidTimeline)?;
+                    self.assembling.received_at = Some(received_at);
                     self.frames.push_back(std::mem::replace(
                         &mut self.assembling,
                         CommittedFrame {
@@ -3145,6 +3164,27 @@ mod stall_tests {
 mod delivery_counter_tests {
     use super::fixtures::session_for;
     use super::*;
+
+    #[test]
+    fn one_drain_retains_each_contiguous_frame_receipt() {
+        let mut session = session_for(&[0, 1]);
+        let start = Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let end = |sequence, frame| OrderEvent::Entry(OrderEntry::FrameEnd { sequence, frame });
+        // The hole at frame 2 also blocks frame 3, which arrived earlier.
+        session.receive(end(1, 1), at(20)).unwrap();
+        session.receive(end(3, 3), at(40)).unwrap();
+        session.receive(end(2, 2), at(70)).unwrap();
+        session.receive(end(4, 4), at(90)).unwrap();
+        session.assemble().unwrap();
+        assert_eq!(session.frame_received_at(0), None);
+        assert_eq!(session.frame_received_at(1), Some(at(20)));
+        assert_eq!(session.frame_received_at(2), Some(at(70)));
+        assert_eq!(session.frame_received_at(3), Some(at(70)));
+        assert_eq!(session.frame_received_at(4), Some(at(90)));
+        assert_eq!(session.frame_received_at(5), None);
+        assert_eq!(session.timing().unwrap().received_at, at(90));
+    }
 
     /// A local batch's round trip runs from its first transmission to the
     /// receipt of the frame the relay sealed it into, counted once.

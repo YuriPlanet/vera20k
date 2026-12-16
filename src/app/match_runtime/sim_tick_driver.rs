@@ -2068,7 +2068,7 @@ pub(crate) fn online_pacing_inputs(
     match_state: &MatchState,
     frame: u32,
     now_ms: u64,
-) -> Option<(crate::net::live_commands::SequencedTiming, bool)> {
+) -> Option<super::frame_pacer::OnlinePacingInputs> {
     let live = match_state.live_network.as_ref()?;
     let session = match_state.sim_runtime.runtime()?.simulation.session();
     if match_state.paused()
@@ -2079,8 +2079,11 @@ pub(crate) fn online_pacing_inputs(
     {
         return None;
     }
-    let timing = live.sequenced_timing()?;
-    Some((timing, live.recovery_status(now_ms as u32, frame).is_some()))
+    Some(super::frame_pacer::OnlinePacingInputs {
+        timing: live.sequenced_timing()?,
+        recovery: live.recovery_status(now_ms as u32, frame),
+        frame_received_at: live.frame_received_at(frame),
+    })
 }
 
 /// Whether the current tick is part of a watcher's fast-forward catch-up slice.
@@ -3333,7 +3336,10 @@ fn finish_simulation_frame(
                 // thread and `home_runtime()` is None.
                 #[cfg(feature = "perf")]
                 state.diag.perf_recorder.note_committed_tick(&rt.simulation);
-                state.match_state.network_quality.record_tick(tick_ms);
+                state
+                    .match_state
+                    .network_quality
+                    .record_tick(tick_ms, &rt.simulation);
                 // The relay's pace reports carry the simulation's own cost.
                 if let Some(live) = state.match_state.live_network.as_mut() {
                     live.record_tick_cost(tick_cost);
