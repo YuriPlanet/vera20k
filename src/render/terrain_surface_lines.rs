@@ -23,8 +23,8 @@ impl SurfaceLineBatch {
     }
 }
 
-/// One ordered store. `a_sample` addresses the logical pixel whose tactical
-/// A the GPU reads ([`a_sample`]); a point (mode 6) carries its signed
+/// Whole-map views can span more than 32767 world pixels. Keep both A
+/// coordinates intact. A point (mode 6) carries its signed
 /// channels in `strength`, `destination_weight` and `source_x`.
 #[repr(C)]
 #[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
@@ -32,7 +32,7 @@ struct Operation {
     z: u32,
     strength: i32,
     rgb: u32,
-    a_sample: u32,
+    a_sample: [i32; 2],
     mode: u32,
     destination_weight: i32,
     gate_x: i32,
@@ -41,19 +41,12 @@ struct Operation {
     source_y: i32,
 }
 
-// Ten scalars:40-byte storage-array stride in Rust and WGSL, without hidden
+// Eleven scalars: 44-byte storage-array stride in Rust and WGSL, without hidden
 // vec2 padding. https://www.w3.org/TR/WGSL/#alignment-and-size
-const _: () = assert!(std::mem::size_of::<Operation>() == 40);
+const _: () = assert!(std::mem::size_of::<Operation>() == 44);
 
 fn packed_rgb(rgb: [u8; 3]) -> u32 {
     u32::from(rgb[0]) | (u32::from(rgb[1]) << 8) | (u32::from(rgb[2]) << 16)
-}
-
-/// A logical pixel as the shader's A address, two i16. Pixels beyond i16
-/// clamp to pixels that are still off the plane, which read 127.
-fn a_sample(point: [i32; 2]) -> u32 {
-    let [x, y] = point.map(|v| v.clamp(i16::MIN.into(), i16::MAX.into()) as i16 as u16);
-    u32::from(x) | (u32::from(y) << 16)
 }
 
 /// Opaque stores over a rectangle clipped to the logical surface; with an A
@@ -71,8 +64,8 @@ fn opaque_rect(
     for py in y..y + h {
         for px in x..x + w {
             let (mode, sample) = match a_offset {
-                Some([dx, dy]) => (10, a_sample([px + dx, py + dy])),
-                None => (4, 0),
+                Some([dx, dy]) => (10, [px + dx, py + dy]),
+                None => (4, [0; 2]),
             };
             emit(&[(
                 [px, py],
@@ -141,7 +134,7 @@ fn raster_draw(
                         Operation {
                             mode: 11,
                             rgb: added[0] as u32,
-                            a_sample: added[1] as u32,
+                            a_sample: [added[1], 0],
                             gate_y: added[2],
                             strength: scale[0],
                             destination_weight: scale[1],
@@ -178,7 +171,7 @@ fn raster_draw(
                     strength: point.rgb[0],
                     destination_weight: point.rgb[1],
                     source_x: point.rgb[2],
-                    a_sample: a_sample(screen),
+                    a_sample: screen,
                     mode: 6,
                     ..Default::default()
                 },
@@ -218,7 +211,7 @@ fn raster_draw(
             viewport.z_origin_y,
             |pair| {
                 // Both stores read the primary's A, and skip together on 0.
-                let sample = a_sample(pair[0].primary);
+                let sample = pair[0].primary;
                 // A pair must use the SAME primary depth sample. Sample the
                 // logical primary's center after presentation zoom, never the
                 // secondary output's depth. Native parity is zoom1.
@@ -274,7 +267,7 @@ fn raster_draw(
                 z: u32::from(pixel.z),
                 rgb,
                 strength,
-                a_sample: a_sample(sample),
+                a_sample: sample,
                 mode,
                 ..Default::default()
             },
@@ -348,12 +341,13 @@ fn operation_word(index: u32) -> u32 {
     return textureLoad(operation_table, fallback_table_texel(index), 0).r;
 }
 fn operation_at(index: u32) -> Operation {
-    let base = index * 10u;
+    let base = index * 11u;
     return Operation(operation_word(base), bitcast<i32>(operation_word(base + 1u)),
-        operation_word(base + 2u), operation_word(base + 3u), operation_word(base + 4u),
-        bitcast<i32>(operation_word(base + 5u)), bitcast<i32>(operation_word(base + 6u)),
-        bitcast<i32>(operation_word(base + 7u)), bitcast<i32>(operation_word(base + 8u)),
-        bitcast<i32>(operation_word(base + 9u)));
+        operation_word(base + 2u), bitcast<i32>(operation_word(base + 3u)),
+        bitcast<i32>(operation_word(base + 4u)), operation_word(base + 5u),
+        bitcast<i32>(operation_word(base + 6u)), bitcast<i32>(operation_word(base + 7u)),
+        bitcast<i32>(operation_word(base + 8u)), bitcast<i32>(operation_word(base + 9u)),
+        bitcast<i32>(operation_word(base + 10u)));
 }",
     );
     // GLSL ES 3.00 has no integer mix(), naga's lowering of vector select.
