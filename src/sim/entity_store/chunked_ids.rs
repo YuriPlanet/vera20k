@@ -22,24 +22,6 @@ impl ChunkedIdVec {
         self.len
     }
 
-    pub(super) fn from_sorted_iter(iter: impl IntoIterator<Item = u64>) -> Self {
-        let mut chunks = Vec::new();
-        let mut current = Vec::with_capacity(CHUNK_TARGET);
-        let mut len = 0usize;
-        for id in iter {
-            if current.len() == CHUNK_TARGET {
-                chunks.push(current);
-                current = Vec::with_capacity(CHUNK_TARGET);
-            }
-            current.push(id);
-            len += 1;
-        }
-        if !current.is_empty() {
-            chunks.push(current);
-        }
-        Self { chunks, len }
-    }
-
     pub(super) fn insert_sorted(&mut self, id: u64) {
         if let Some(last_chunk) = self.chunks.last_mut()
             && last_chunk.last().is_some_and(|&last| last < id)
@@ -108,31 +90,6 @@ impl ChunkedIdVec {
         }
         None
     }
-
-    #[inline]
-    pub(super) fn iter(&self) -> impl Iterator<Item = u64> + '_ {
-        self.chunks.iter().flat_map(|chunk| chunk.iter().copied())
-    }
-}
-
-impl PartialEq for ChunkedIdVec {
-    fn eq(&self, other: &Self) -> bool {
-        self.len == other.len && self.iter().eq(other.iter())
-    }
-}
-
-impl Eq for ChunkedIdVec {}
-
-impl PartialEq<[u64]> for ChunkedIdVec {
-    fn eq(&self, other: &[u64]) -> bool {
-        self.len == other.len() && self.iter().eq(other.iter().copied())
-    }
-}
-
-impl<const N: usize> PartialEq<[u64; N]> for ChunkedIdVec {
-    fn eq(&self, other: &[u64; N]) -> bool {
-        self.eq(other.as_slice())
-    }
 }
 
 #[cfg(all(test, tests_sim_c_g))]
@@ -165,8 +122,7 @@ mod tests {
         }
         assert!(!chunked.remove(999_999));
         assert_eq!(chunked.len(), expected.len());
-        let collected: Vec<u64> = chunked.iter().collect();
-        assert_eq!(collected, expected);
+        assert_eq!(chunked.len(), expected.len());
         for (idx, &val) in expected.iter().enumerate() {
             assert_eq!(chunked.get(idx), Some(val));
         }

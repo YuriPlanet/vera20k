@@ -11,9 +11,9 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::{MissionCom, MissionType};
 use crate::sim::movement::FacingClass;
 
-use super::EntityStore;
-use super::components::{EntitySlot, HotComponents, HotCore, HotRow};
+use super::components::{HotComponents, HotCore, HotRow};
 use super::hot_status::HotStatus;
+use super::{EntitySlot, EntityStore};
 
 /// The checksum visits live entities in ascending stable ID order.
 #[derive(Clone, Copy)]
@@ -274,7 +274,8 @@ impl EntityStore {
     ) -> impl DoubleEndedIterator<Item = (u64, &GameEntity, HotCore)> {
         self.check_attached();
         self.cols
-            .ids
+            .slots
+            .ids()
             .iter()
             .zip(&self.cols.entities)
             .zip(self.cols.hot.core_slice())
@@ -287,10 +288,17 @@ impl EntityStore {
     pub fn iter_with_hot(&self) -> impl DoubleEndedIterator<Item = (u64, &GameEntity, HotRow)> {
         self.check_attached();
         self.cols
-            .ids
+            .slots
+            .ids()
             .iter()
             .enumerate()
-            .filter_map(|(slot, &id)| Some((id, self.cols.entities[slot].as_ref()?, self.cols.hot.row(slot))))
+            .filter_map(|(slot, &id)| {
+                Some((
+                    id,
+                    self.cols.entities[slot].as_ref()?,
+                    self.cols.hot.row(slot),
+                ))
+            })
     }
 
     /// Iterate live entities paired with their packed [`HotStatus`] in
@@ -301,7 +309,8 @@ impl EntityStore {
     ) -> impl DoubleEndedIterator<Item = (u64, &GameEntity, HotStatus)> {
         self.check_attached();
         self.cols
-            .ids
+            .slots
+            .ids()
             .iter()
             .zip(&self.cols.entities)
             .zip(self.cols.hot.core_slice())

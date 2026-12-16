@@ -15,7 +15,6 @@ fn rebuild_load_caches(sim: &mut Simulation, terrain: ResolvedTerrainGrid) {
     // Synthetic fixtures use unchecked snapshots and often bypass the
     // monotonic allocators. Rebuild their substrate caches directly; the
     // production path uses `restore_after_snapshot_load`.
-    sim.substrate.entities.rebuild_class_registries();
     rebuild_logic_membership(
         &mut sim.substrate,
         &mut sim.terrain_objects,

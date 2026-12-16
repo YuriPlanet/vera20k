@@ -10,5 +10,6 @@
 #[path = "."]
 pub mod sim {
     pub mod paged_index;
+    pub mod slots;
     pub mod touch_log;
 }

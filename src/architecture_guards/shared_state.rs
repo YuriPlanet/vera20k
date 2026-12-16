@@ -120,10 +120,13 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/entity_store.rs",
-        7,
-        "Defines `par_select`, `par_map` and `par_filter_map` for their callers. \
-         The paired picture columns read the same components in app/presentation/frame.rs. \
-         Its own debug check reads held Anims only.",
+        6,
+        "Defines the three parallel entity walks. The paired picture columns read the same components.",
+    ),
+    (
+        "sim/entity_store/indexes.rs",
+        1,
+        "The debug membership check reads held animations only.",
     ),
     (
         "sim/entity_store/ground_motion.rs",

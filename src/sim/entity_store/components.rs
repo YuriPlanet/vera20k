@@ -2,7 +2,7 @@
 //! reads the core, mission, and running clocks without fetching event
 //! state. The store owns every column and handles wakeups on mutation.
 
-use std::num::NonZeroU32;
+use vera20k_sim_storage::sim::slots::Placement;
 
 use crate::map::entities::EntityCategory;
 use crate::sim::animation::{BodyFrameCounter, UnitDeathCounter, UnitFiringCounter};
@@ -24,45 +24,6 @@ use crate::sim::world::{MoveSoundState, MoverFacts, PassiveScan, TurretRotateLat
 
 use super::hot_status::HotStatus;
 use super::mut_views::{HotMut, MovementHotMut};
-
-/// Generational storage slot handle within [`super::EntityStore`].
-///
-/// Pairs a dense column index with a unique nonzero generation assigned on
-/// insertion so stale references (after removal, replacement, or compaction)
-/// are detected instead of aliasing a reused slot. Saves and network commands
-/// always use `u64` stable IDs; `EntitySlot` is strictly transient in-memory.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct EntitySlot {
-    index: u32,
-    generation: NonZeroU32,
-}
-
-const _: () = {
-    assert!(std::mem::size_of::<EntitySlot>() == 8);
-    assert!(std::mem::size_of::<Option<EntitySlot>>() == 8);
-};
-
-impl EntitySlot {
-    #[inline]
-    pub(super) const fn new(index: u32, generation: NonZeroU32) -> Self {
-        Self { index, generation }
-    }
-
-    #[inline]
-    pub(crate) const fn index(self) -> usize {
-        self.index as usize
-    }
-
-    #[inline]
-    pub(super) const fn raw(self) -> u32 {
-        self.index
-    }
-
-    #[inline]
-    pub(crate) const fn generation(self) -> NonZeroU32 {
-        self.generation
-    }
-}
 
 /// All the components at one slot, used to construct or restore an actor.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -558,26 +519,11 @@ impl HotComponents {
         self.missions.reserve(additional);
     }
 
-    pub(super) fn push(&mut self, row: HotRow) {
-        self.core.push(row.core);
-        self.aux.push(row.aux);
-        self.events.push(row.events);
-        self.missions.push(row.mission);
-    }
-
-    pub(super) fn insert(&mut self, slot: usize, row: HotRow) {
-        self.core.insert(slot, row.core);
-        self.aux.insert(slot, row.aux);
-        self.events.insert(slot, row.events);
-        self.missions.insert(slot, row.mission);
-    }
-
-    #[inline]
-    pub(super) fn write_row(&mut self, slot: usize, row: HotRow) {
-        self.core[slot] = row.core;
-        self.aux[slot] = row.aux;
-        self.events[slot] = row.events;
-        self.missions[slot] = row.mission;
+    pub(super) fn write(&mut self, edit: Placement, row: HotRow) {
+        edit.write(&mut self.core, row.core);
+        edit.write(&mut self.aux, row.aux);
+        edit.write(&mut self.events, row.events);
+        edit.write(&mut self.missions, row.mission);
     }
 
     #[inline]
@@ -590,11 +536,11 @@ impl HotComponents {
         }
     }
 
-    pub(super) fn swap(&mut self, a: usize, b: usize) {
-        self.core.swap(a, b);
-        self.aux.swap(a, b);
-        self.events.swap(a, b);
-        self.missions.swap(a, b);
+    pub(super) fn move_row(&mut self, src: usize, dest: usize) {
+        self.core[dest] = self.core[src];
+        self.aux[dest] = self.aux[src];
+        self.events[dest] = self.events[src];
+        self.missions[dest] = self.missions[src];
     }
 
     pub(super) fn truncate(&mut self, len: usize) {

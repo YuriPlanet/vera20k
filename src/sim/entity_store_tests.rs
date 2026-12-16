@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::GameEntityWireRef;
+use std::collections::BTreeMap;
 
 #[test]
 fn picture_records_and_their_index_share_live_slots_across_holes() {
@@ -57,7 +59,10 @@ fn the_descending_cursor_walks_as_a_snapshot_would() {
             store.insert(GameEntity::test_default(200, "MTNK", "Americans", 5, 5));
         }
     }
-    assert!(store.cols.ids.len() < 100, "the walk crossed a compaction");
+    assert!(
+        store.slot_ids().len() < 100,
+        "the walk crossed a compaction"
+    );
     let expected: Vec<u64> = (80..=100).rev().chain([1]).collect();
     assert_eq!(visited, expected);
 }
@@ -286,7 +291,10 @@ fn saved_form_is_the_ordered_map_form() {
     assert_eq!(saved, crate::util::save_codec::serialize(&map).unwrap());
     let restored: EntityStore = crate::util::save_codec::deserialize(&saved).unwrap();
     assert_eq!(restored.keys_sorted(), [2, 4, 7]);
-    assert_eq!(restored.cols.techno_registry, [2, 4, 7]);
+    assert_eq!(
+        registry_ids(&restored, EntityStore::techno_registry_at),
+        [2, 4, 7]
+    );
     for id in [2, 4, 7] {
         assert_eq!(restored.owner_of(id), Some(store.get(id).unwrap().owner()));
         assert_eq!(restored.hot_of(id), store.hot_of(id));
@@ -311,6 +319,10 @@ fn saved_form_is_the_ordered_map_form() {
     );
 }
 
+fn registry_ids(store: &EntityStore, at: fn(&EntityStore, usize) -> Option<u64>) -> Vec<u64> {
+    (0..=store.len()).map_while(|i| at(store, i)).collect()
+}
+
 #[test]
 fn building_registry_tracks_class_replacement_removal_clone_and_restore() {
     let mut store = EntityStore::new();
@@ -327,12 +339,12 @@ fn building_registry_tracks_class_replacement_removal_clone_and_restore() {
         .lifecycle_mut_for_test()
         .set_object_alive_for_test(false);
     assert_eq!(
-        store.cols.building_registry,
+        registry_ids(&store, EntityStore::building_registry_at),
         [3, 7],
         "UnInit does not remove a class row"
     );
     store.insert(make_entity(3));
-    assert_eq!(store.cols.building_registry, [7]);
+    assert_eq!(registry_ids(&store, EntityStore::building_registry_at), [7]);
     let mut replacement = make_entity(2);
     replacement.set_category_for_test(EntityCategory::Structure);
     store.insert(replacement);
@@ -344,12 +356,12 @@ fn building_registry_tracks_class_replacement_removal_clone_and_restore() {
         crate::util::save_codec::deserialize(&crate::util::save_codec::serialize(&store).unwrap())
             .unwrap();
     assert_eq!(
-        restored.cols.building_registry,
-        store.cols.building_registry
+        registry_ids(&restored, EntityStore::building_registry_at),
+        registry_ids(&store, EntityStore::building_registry_at)
     );
     assert_eq!(
-        store.clone().cols.building_registry,
-        store.cols.building_registry
+        registry_ids(&store.clone(), EntityStore::building_registry_at),
+        registry_ids(&store, EntityStore::building_registry_at)
     );
 }
 
@@ -382,17 +394,29 @@ fn infantry_registry_retains_uninit_compacts_and_rebuilds_after_restore() {
     assert_eq!(store.infantry_registry_at(2), Some(4));
     // Replacement through the store updates category membership too.
     store.insert(make_entity(3));
-    assert_eq!(store.cols.infantry_registry, [2, 4]);
+    assert_eq!(
+        registry_ids(&store, EntityStore::infantry_registry_at),
+        [2, 4]
+    );
     let restored: EntityStore =
         serde_json::from_str(&serde_json::to_string(&store).unwrap()).unwrap();
-    assert_eq!(restored.cols.infantry_registry, [2, 4]);
+    assert_eq!(
+        registry_ids(&restored, EntityStore::infantry_registry_at),
+        [2, 4]
+    );
     assert_eq!(restored.infantry_registry_at(2), None);
-    assert_eq!(store.cols.foot_registry, [2, 3, 4]);
-    assert_eq!(restored.cols.foot_registry, store.cols.foot_registry);
+    assert_eq!(
+        registry_ids(&store, EntityStore::foot_registry_at),
+        [2, 3, 4]
+    );
+    assert_eq!(
+        registry_ids(&restored, EntityStore::foot_registry_at),
+        registry_ids(&store, EntityStore::foot_registry_at)
+    );
     let mut building = make_entity(3);
     building.set_category_for_test(EntityCategory::Structure);
     store.insert(building);
-    assert_eq!(store.cols.foot_registry, [2, 4]);
+    assert_eq!(registry_ids(&store, EntityStore::foot_registry_at), [2, 4]);
 }
 
 /// The store's saved form.
@@ -847,10 +871,7 @@ fn warming_by_slot_reads_and_wakes_nothing() {
     let left = [2, 5, 8];
     let before = (reads(&store, &left), save(&store));
     let counts = (store.hand_outs(), store.lookups_for_test());
-    warm_all(
-        &store,
-        &[slots[1], EntitySlot::new(u32::MAX, NonZeroU32::MIN)],
-    );
+    warm_all(&store, &[slots[1], store_of(1..=5).slot_of(5).unwrap()]);
     assert_eq!((store.hand_outs(), store.lookups_for_test()), counts);
     assert_eq!((reads(&store, &left), save(&store)), before);
     assert_eq!(logged(&mut store), <[BTreeSet<u64>; 3]>::default());

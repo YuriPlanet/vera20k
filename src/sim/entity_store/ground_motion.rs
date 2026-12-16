@@ -88,7 +88,7 @@ impl<'a> GroundSteps<'a> {
         debug_assert_ne!(step, EMPTY_EDIT);
         let index = slot.index();
         debug_assert!(entities.slot_matches(slot));
-        debug_assert_eq!(entities.cols.ids[index], id);
+        debug_assert_eq!(entities.cols.slots.ids()[index], id);
         debug_assert_eq!(self.edits[index], EMPTY_EDIT);
         entities.note_hand_out_without_expiry(id, index);
         entities.wake_slot_preserving_steady(index);
