@@ -272,9 +272,10 @@ reboot, check and go live. After a reboot the relay starts by itself.
 
 ### A new key
 
-If the key may have leaked, or is lost: the admin pauses the relay, waits until
-its Matches count is 0 and chooses **More actions** then **New key**, which shows another key once and
-puts the relay back in testing. Install it with step 4 and run
+If the key is lost or may have leaked, pause a live relay and wait for its
+Matches count to reach 0. For a relay already in testing, skip the pause.
+Choose **More actions** then **New key**. The dashboard shows the new key
+once and puts the relay back in testing. Install it with step 4 and run
 `sudo systemctl restart vera20k-relay`. Once players reach it with the new key,
 the admin presses `Go live` (step 6).
 
