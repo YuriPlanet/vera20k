@@ -41,7 +41,8 @@ impl RuleSet {
     /// Only player saves may use the digest from before the Phobos debris
     /// settings were included. All other rules and bound assets must match.
     pub fn matches_previous_simulation_save(&self, ini: &super::IniFile, saved: u64) -> bool {
-        let pathfinder: Option<&[u8]> = self.general.astar_corridor.then_some(b"astar-corridor-v20");
+        let pathfinder: Option<&[u8]> =
+            self.general.astar_corridor.then_some(b"astar-corridor-v20");
         (self.phobos() && self.config_hash_for_save(pathfinder, false) == saved)
             || self.matches_previous_pathfinder_save(ini, saved)
     }
@@ -2480,7 +2481,7 @@ impl RuleSet {
                         targeting.hash_state(&mut hasher);
                     }
                 }
-                if self.phobos() {
+if self.phobos() {
                     let ambient_damage = Self::by_upper_id(
                         self.weapon_entries()
                             .filter(|(_, weapon)| {
@@ -2509,6 +2510,43 @@ impl RuleSet {
                         b"phobos-weapon-combat-settings-v1".hash(&mut hasher);
                         ambient_damage.hash(&mut hasher);
                     }
+                }
+                // FireOnce.ResetSequence changes whether a FireOnce infantry
+                // shot resets its firing sequence (Do_Action). Only a
+                // FireOnce weapon that turns the default off changes play.
+                let fire_once_reset = Self::by_upper_id(
+                    self.weapon_entries()
+                        .filter(|(_, weapon)| {
+                            weapon.fire_once && !weapon.phobos_fire_once_reset_sequence
+                        })
+                        .map(|(id, weapon)| (id, weapon.fire_once_reset_sequence(true))),
+                );
+                if !fire_once_reset.is_empty() {
+                    b"phobos-weapon-fireonce-reset-sequence-v1".hash(&mut hasher);
+                    fire_once_reset.hash(&mut hasher);
+                }
+                // ChargeTurret.Delays only times the turret charge animation,
+                // like TurretRecoil.Suppress and RadialIndicatorVisibility, so
+                // it stays out of the multiplayer rules digest.
+                // KickOutPassengers changes whether an aircraft drops its
+                // passenger before firing. Unset inherits the global default
+                // true, so only a non-default global or an authored effective
+                // value adds a tag.
+                let kick_out_values: BTreeMap<String, _> = self
+                    .weapon_entries()
+                    .filter(|(_, weapon)| weapon.phobos_kick_out_passengers.is_some())
+                    .map(|(id, weapon)| {
+                        (id.to_ascii_uppercase(), weapon.phobos_kick_out_passengers)
+                    })
+                    .collect();
+                if !self.general.aircraft_weapon_kick_out_passengers
+                    || kick_out_values.values().any(|value| *value == Some(false))
+                {
+                    b"phobos-aircraft-weapon-kick-out-passengers-v1".hash(&mut hasher);
+                    self.general
+                        .aircraft_weapon_kick_out_passengers
+                        .hash(&mut hasher);
+                    kick_out_values.hash(&mut hasher);
                 }
             }
         }
@@ -3831,7 +3869,10 @@ mod tests {
             assert!(rules.matches_previous_simulation_save(&ini, old));
             assert!(!rules.matches_previous_simulation_save(&ini, old ^ 1));
             let previous = rules.config_hash_for_save(Some(b"astar-corridor-v19"), false);
-            assert_eq!(rules.matches_previous_simulation_save(&ini, previous), corridor);
+            assert_eq!(
+                rules.matches_previous_simulation_save(&ini, previous),
+                corridor
+            );
         }
     }
 }

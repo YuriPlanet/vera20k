@@ -42,8 +42,17 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::COMMANDER_TEAM_FIELD,
                 super::migration::DROP_POD_START_FRAME_FIELD,
                 super::migration::PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+                super::migration::CHARGE_TURRET_TIMER_FIELD,
+                super::migration::SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             ],
-            absent_fills: &[("BuildingPart", "grinding_weapon", &[0; 12])],
+            absent_fills: &[
+                (
+                    "TurretSelection",
+                    "charge_turret_timer",
+                    &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0],
+                ),
+                ("BuildingPart", "grinding_weapon", &[0; 12]),
+            ],
             removed_fields: &[],
             absent_variants: &[],
         },
@@ -67,10 +76,17 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::COMMANDER_TEAM_FIELD,
                 super::migration::DROP_POD_START_FRAME_FIELD,
                 super::migration::PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+                super::migration::CHARGE_TURRET_TIMER_FIELD,
+                super::migration::SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             ],
             absent_fills: &[
                 ("PathBatch", "paced", &[0; 8]),
                 ("BuildingPart", "grinding_weapon", &[0; 12]),
+                (
+                    "TurretSelection",
+                    "charge_turret_timer",
+                    &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0],
+                ),
             ],
             removed_fields: &[],
             absent_variants: &[],
@@ -154,8 +170,15 @@ fn initial_layout() -> save_codec::PreviousLayout {
             super::migration::COMMANDER_TEAM_FIELD,
             super::migration::DROP_POD_START_FRAME_FIELD,
             super::migration::PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+            super::migration::CHARGE_TURRET_TIMER_FIELD,
+            super::migration::SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
         ],
         absent_fills: &[
+            (
+                "TurretSelection",
+                "charge_turret_timer",
+                &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0],
+            ),
             (
                 "NativeRulesRegistryState",
                 "rules_timer_blink_color_scheme",

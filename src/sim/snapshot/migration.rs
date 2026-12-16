@@ -514,6 +514,19 @@ const PHOBOS_DROP_POD: u32 = 0xA9AA_2420;
 pub(super) const DROP_POD_START_FRAME_FIELD: (&str, &[&str]) = ("DropPodFlight", &["start_frame"]);
 pub(super) const PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD: (&str, &[&str]) =
     ("ProcessedType", &["phobos_drop_pod"]);
+
+// The Phobos weapon-firing writer stores the charge-turret countdown that
+// overrides the rearm timer and the infantry latch that skips the target-change
+// `Do_Action` after a `FireOnce.ResetSequence=no` shot. Every earlier writer
+// lacked both: an unstarted timer keeps the stock rearm-countdown behavior,
+// and a clear latch keeps every mission-target change.
+const PHOBOS_WEAPON_FIRING: u32 = 0xE1DC_533C;
+pub(super) const CHARGE_TURRET_TIMER_FIELD: (&str, &[&str]) =
+    ("TurretSelection", &["charge_turret_timer"]);
+pub(super) const SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD: (&str, &[&str]) = (
+    "InfantryMissionLeaf",
+    &["skip_target_change_reset_sequence"],
+);
 const BEFORE_CLASSIFIED_CAMEOS: &[(&str, &str)] = &[
     CAMEO_CLASS,
     SCOPED_CAMEO,
@@ -635,7 +648,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_DROP_POD
+        && snapshot_layout() == PHOBOS_WEAPON_FIRING
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2888,16 +2901,25 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     };
     let always_absent_fields: &'static [(&'static str, &'static [&'static str])] =
-        if source == VERA_TEAM_COMMAND {
+        if source == PHOBOS_DROP_POD {
+            &[
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+            ]
+        } else if source == VERA_TEAM_COMMAND {
             &[
                 DROP_POD_START_FRAME_FIELD,
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             ]
         } else if source == PHOBOS_TERRAIN_RADAR_COLOR {
             &[
                 COMMANDER_TEAM_FIELD,
                 DROP_POD_START_FRAME_FIELD,
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             ]
         } else if source == MODULE_ATTACH_ROUTINES {
             &[
@@ -2908,6 +2930,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 COMMANDER_TEAM_FIELD,
                 DROP_POD_START_FRAME_FIELD,
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             ]
         } else if source == OVERLAY_IDS_ABOVE_A_BYTE {
             &[
@@ -2919,6 +2943,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 COMMANDER_TEAM_FIELD,
                 DROP_POD_START_FRAME_FIELD,
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             ]
         } else if source == PHOBOS_FACTORY_RESTRICTIONS {
             &[
@@ -2931,6 +2957,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 COMMANDER_TEAM_FIELD,
                 DROP_POD_START_FRAME_FIELD,
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             ]
         } else if source == PHOBOS_TERRAIN_OBJECTS {
             &[
@@ -2947,6 +2975,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 COMMANDER_TEAM_FIELD,
                 DROP_POD_START_FRAME_FIELD,
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             ]
         } else if matches!(source, PLAN_ORDERS | PHOBOS_CHRONO_TELEPORT) {
             &[
@@ -2966,6 +2996,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 COMMANDER_TEAM_FIELD,
                 DROP_POD_START_FRAME_FIELD,
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             ]
         } else if source == PHOBOS_TERRAIN_ANIMATION {
             &[
@@ -2986,6 +3018,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 COMMANDER_TEAM_FIELD,
                 DROP_POD_START_FRAME_FIELD,
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             ]
         } else if source == PHOBOS_GRINDING_EXTRAS {
             &[
@@ -3008,6 +3042,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 COMMANDER_TEAM_FIELD,
                 DROP_POD_START_FRAME_FIELD,
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             ]
         } else if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
             &[
@@ -3031,6 +3067,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 COMMANDER_TEAM_FIELD,
                 DROP_POD_START_FRAME_FIELD,
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             ]
         } else {
             &[
@@ -3055,6 +3093,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 COMMANDER_TEAM_FIELD,
                 DROP_POD_START_FRAME_FIELD,
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             ]
         };
     Some(save_codec::PreviousLayout {
@@ -3073,6 +3113,12 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             ),
             ("Seldom", "auto_death_timer", UNSTARTED_TIMER),
             ("Seldom", "passenger_deletion_timer", UNSTARTED_TIMER),
+            ("TurretSelection", "charge_turret_timer", UNSTARTED_TIMER),
+            (
+                "InfantryMissionLeaf",
+                "skip_target_change_reset_sequence",
+                &[0],
+            ),
             ("Seldom", "phobos_attach_effects", EMPTY_ATTACH_EFFECT_LIST),
             ("SavedSidebarOrder", "sw_sidebar_expanded", &[1]),
             (
@@ -3287,7 +3333,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_DROP_POD {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_WEAPON_FIRING {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -3424,7 +3470,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_DROP_POD
+            || snapshot_layout() != PHOBOS_WEAPON_FIRING
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -3495,6 +3541,18 @@ mod tests {
 
     /// `fields` followed by the groups later writers added, so a test names
     /// only the fields the writer under test itself missed.
+    fn then_weapon_firing(
+        fields: &[(&'static str, &'static [&'static str])],
+    ) -> Vec<(&'static str, &'static [&'static str])> {
+        then_drop_pod(fields)
+            .into_iter()
+            .chain([
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+            ])
+            .collect()
+    }
+
     fn then_drop_pod(
         fields: &[(&'static str, &'static [&'static str])],
     ) -> Vec<(&'static str, &'static [&'static str])> {
@@ -3596,7 +3654,19 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_DROP_POD);
+        assert_eq!(snapshot_layout(), PHOBOS_WEAPON_FIRING);
+        let drop_pod = previous_layout(PHOBOS_DROP_POD).expect("the drop-pod writer");
+        assert!(drop_pod.absent_fields.is_empty());
+        assert!(drop_pod.common_absent_fields.is_empty());
+        assert_eq!(
+            drop_pod.always_absent_fields,
+            [
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+            ]
+        );
+        assert!(drop_pod.removed_fields.is_empty());
+        assert!(drop_pod.absent_variants.is_empty());
         let team_command = previous_layout(VERA_TEAM_COMMAND).expect("the team-command writer");
         assert!(team_command.absent_fields.is_empty());
         assert!(team_command.common_absent_fields.is_empty());
@@ -3605,6 +3675,8 @@ mod tests {
             [
                 DROP_POD_START_FRAME_FIELD,
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             ]
         );
         assert!(team_command.removed_fields.is_empty());
@@ -3619,6 +3691,8 @@ mod tests {
                 COMMANDER_TEAM_FIELD,
                 DROP_POD_START_FRAME_FIELD,
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             ]
         );
         assert!(radar_color.removed_fields.is_empty());
@@ -3637,6 +3711,8 @@ mod tests {
                 COMMANDER_TEAM_FIELD,
                 DROP_POD_START_FRAME_FIELD,
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             ]
         );
         assert!(attach_routines.removed_fields.is_empty());
@@ -3644,7 +3720,7 @@ mod tests {
         let previous = previous_layout(PHOBOS_GRINDING_EXTRAS).expect("the grinder-extras writer");
         assert_eq!(
             previous.always_absent_fields,
-            then_drop_pod(&[
+            then_weapon_firing(&[
                 WARP_IN_EXTRA_DELAY_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
                 TERRAIN_ANIMATION_STATE_FIELDS,
@@ -3656,7 +3732,7 @@ mod tests {
         assert!(landed.common_absent_fields.is_empty());
         assert_eq!(
             landed.always_absent_fields,
-            then_drop_pod(&[WARP_IN_EXTRA_DELAY_FIELD])
+            then_weapon_firing(&[WARP_IN_EXTRA_DELAY_FIELD])
         );
         assert!(landed.removed_fields.is_empty());
         assert_eq!(landed.absent_variants, BEFORE_PLAN_ORDERS);
@@ -3678,13 +3754,15 @@ mod tests {
                 COMMANDER_TEAM_FIELD,
                 DROP_POD_START_FRAME_FIELD,
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             ]
         );
         assert!(terrain_objects.removed_fields.is_empty());
         let orders = previous_layout(PLAN_ORDERS).expect("the plan-orders writer");
         assert!(orders.absent_fields.is_empty());
         assert!(orders.common_absent_fields.is_empty());
-        assert_eq!(orders.always_absent_fields, then_drop_pod(&[]));
+        assert_eq!(orders.always_absent_fields, then_weapon_firing(&[]));
         assert!(orders.removed_fields.is_empty());
         assert!(orders.absent_variants.is_empty());
         let restrictions =
@@ -3703,6 +3781,8 @@ mod tests {
                 COMMANDER_TEAM_FIELD,
                 DROP_POD_START_FRAME_FIELD,
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             ]
         );
         assert!(restrictions.removed_fields.is_empty());
@@ -3722,6 +3802,8 @@ mod tests {
                 COMMANDER_TEAM_FIELD,
                 DROP_POD_START_FRAME_FIELD,
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
+                CHARGE_TURRET_TIMER_FIELD,
+                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             ]
         );
         assert!(wide_overlays.removed_fields.is_empty());
@@ -3754,7 +3836,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_DROP_POD
+                PHOBOS_WEAPON_FIRING
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -3785,7 +3867,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_DROP_POD
+                PHOBOS_WEAPON_FIRING
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -3840,7 +3922,7 @@ mod tests {
         let previous = previous_layout(PHOBOS_CHRONO_TELEPORT).expect("the chrono-teleport writer");
         assert!(previous.absent_fields.is_empty());
         assert!(previous.common_absent_fields.is_empty());
-        assert_eq!(previous.always_absent_fields, then_drop_pod(&[]));
+        assert_eq!(previous.always_absent_fields, then_weapon_firing(&[]));
         assert!(previous.removed_fields.is_empty());
         assert_eq!(previous.absent_variants, BEFORE_PLAN_ORDERS);
         let order = |command| PendingOrder {
@@ -3878,7 +3960,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_DROP_POD
+                PHOBOS_WEAPON_FIRING
             );
             // This writer's overlay high byte and terrain radar defaults sit
             // inside the converted world, so the body grows by their bytes;
@@ -3949,7 +4031,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_DROP_POD
+                PHOBOS_WEAPON_FIRING
             );
             // Eight bytes of empty attached-routine map, plus the radar color's four
             // Option fields over this fixture's saved terrain types and cells, plus
@@ -3967,7 +4049,7 @@ mod tests {
         assert!(previous.common_absent_fields.is_empty());
         assert_eq!(
             previous.always_absent_fields,
-            then_drop_pod(&[
+            then_weapon_firing(&[
                 WARP_IN_EXTRA_DELAY_FIELD,
                 GRINDING_WEAPON_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
@@ -3983,7 +4065,7 @@ mod tests {
         let converted = migrate_named(source, "converted").unwrap();
         assert_eq!(
             GameSnapshot::read_header(&converted).unwrap().layout,
-            PHOBOS_DROP_POD
+            PHOBOS_WEAPON_FIRING
         );
     }
 
@@ -3993,7 +4075,7 @@ mod tests {
         assert_eq!(previous.absent_fields, &[]);
         assert_eq!(
             previous.always_absent_fields,
-            then_drop_pod(&[
+            then_weapon_firing(&[
                 WARP_IN_EXTRA_DELAY_FIELD,
                 AI_BUILDING_QUEUE_FIELDS,
                 GRINDING_WEAPON_FIELD,
@@ -4017,7 +4099,7 @@ mod tests {
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.always_absent_fields,
-            then_drop_pod(&[
+            then_weapon_firing(&[
                 WARP_IN_EXTRA_DELAY_FIELD,
                 GRINDING_WEAPON_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
@@ -4060,7 +4142,7 @@ mod tests {
             .to_vec();
             migrate(&mut bytes).unwrap();
             let header = GameSnapshot::read_header(&bytes).unwrap();
-            assert_eq!(header.layout, PHOBOS_DROP_POD);
+            assert_eq!(header.layout, PHOBOS_WEAPON_FIRING);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -4082,7 +4164,7 @@ mod tests {
         assert_eq!(previous.common_absent_fields, &[]);
         assert_eq!(
             previous.always_absent_fields,
-            then_drop_pod(&[
+            then_weapon_firing(&[
                 WARP_IN_EXTRA_DELAY_FIELD,
                 GRINDING_WEAPON_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
@@ -4163,7 +4245,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                PHOBOS_DROP_POD
+                PHOBOS_WEAPON_FIRING
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -5540,7 +5622,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_DROP_POD);
+            assert_eq!(migrated.layout, PHOBOS_WEAPON_FIRING);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -5632,7 +5714,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_DROP_POD
+            || snapshot_layout() != PHOBOS_WEAPON_FIRING
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -5895,5 +5977,103 @@ mod tests {
         };
         assert!(decode(V0_3_8_AND_0_3_9).is_err());
         assert_eq!(decode(V0_4_0).unwrap(), (LocomotorKind::Mech, &[][..]));
+    }
+
+    #[test]
+    fn team_command_save_converts_with_weapon_firing_defaults() {
+        let previous = previous_layout(VERA_TEAM_COMMAND).expect("the team-command writer");
+        assert!(previous.absent_fills.iter().any(|&(owner, field, fill)| {
+            (owner, field, fill) == ("TurretSelection", "charge_turret_timer", UNSTARTED_TIMER)
+        }));
+        assert!(
+            previous
+                .absent_fills
+                .iter()
+                .any(|&(owner, field, fill)| (owner, field, fill)
+                    == (
+                        "InfantryMissionLeaf",
+                        "skip_target_change_reset_sequence",
+                        &[0][..],
+                    ))
+        );
+        crate::test_fixture::on_game_stack(|| {
+            let mut bytes = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/vera-team-command.sav",
+            )
+            .to_vec();
+            migrate(&mut bytes).unwrap();
+            assert_eq!(
+                GameSnapshot::read_header(&bytes).unwrap().layout,
+                PHOBOS_WEAPON_FIRING
+            );
+            GameSnapshot::load_with_resources(&bytes).unwrap();
+        });
+    }
+
+    #[test]
+    fn drop_pod_entity_converts_with_stopped_charge_timer_and_clear_fire_once_flag() {
+        use crate::sim::game_entity::GameEntity;
+        use crate::sim::timer::CdTimer;
+
+        let mut entity = GameEntity::test_default_of_category(
+            1,
+            "E1",
+            "Americans",
+            5,
+            5,
+            crate::map::entities::EntityCategory::Infantry,
+        );
+        entity.set_charge_turret_state_for_test(42, CdTimer::started(10, 15));
+        entity
+            .mission_leaf
+            .arm_infantry_skip_target_change_reset_sequence();
+
+        let previous = previous_layout(PHOBOS_DROP_POD).expect("the drop-pod writer");
+        let old = save_codec::serialize_previous(&entity, &previous).unwrap();
+        let current = save_codec::serialize(&entity).unwrap();
+        assert_eq!(
+            current.len(),
+            old.len() + 8 + 1,
+            "the two new entity fields add their wire bytes"
+        );
+
+        let mut missing = Vec::new();
+        let (restored, rest) =
+            save_codec::deserialize_previous::<GameEntity>(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(
+            restored.charge_turret_state_for_test(),
+            (42, CdTimer::default()),
+            "the missing ChargeTurretTimer converts to stopped; the existing rearm delay stays"
+        );
+        assert!(
+            !restored
+                .mission_leaf
+                .infantry_skip_target_change_reset_sequence(),
+            "the missing FireOnce skip latch converts clear"
+        );
+        assert!(
+            missing.iter().any(|&(_, fill)| fill == UNSTARTED_TIMER),
+            "the timer conversion emits the stopped-timer fill"
+        );
+        assert!(
+            missing.iter().any(|&(_, fill)| fill == &[0][..]),
+            "the FireOnce latch conversion emits a zero fill"
+        );
+    }
+
+    #[test]
+    fn drop_pod_save_converts_with_weapon_firing_defaults() {
+        crate::test_fixture::on_game_stack(|| {
+            let mut bytes =
+                crate::test_fixture::bytes("tools/save_compatibility/fixtures/phobos-drop-pod.sav")
+                    .to_vec();
+            migrate(&mut bytes).unwrap();
+            assert_eq!(
+                GameSnapshot::read_header(&bytes).unwrap().layout,
+                PHOBOS_WEAPON_FIRING
+            );
+            GameSnapshot::load_with_resources(&bytes).unwrap();
+        });
     }
 }

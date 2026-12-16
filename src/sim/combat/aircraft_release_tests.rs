@@ -22,10 +22,11 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
         .as_bool()
         .map(|value| format!("CurleyShuffle={}\n", if value { "yes" } else { "no" }))
         .unwrap_or_default();
+    let weapon_extra = input["weapon_extra"].as_str().unwrap_or("");
     let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "[AircraftTypes]\n0=ORCA\n[ORCA]\nStrength=150\nSpeed=8\nAmmo=2\nROT=5\n\
          Primary=Gun\n{}Fighter={}\n{}{}Locomotor={{4A582746-9839-11d1-B709-00A024DDAFD1}}\n{}\
-         [Gun]\nDamage=10\nROF=20\nRange=20\nBurst={}\nOmniFire={}\nProjectile=Shell\nWarhead=WH\n{}{}\
+         [Gun]\nDamage=10\nROF=20\nRange=20\nBurst={}\nOmniFire={}\nProjectile=Shell\nWarhead=WH\n{}{}{}\
          [EliteGun]\nDamage=10\nROF=37\nRange=20\nBurst={}\nProjectile=Shell\nWarhead=WH\n\
          [Shell]\nROT={}\nInviso={}\nAG=yes\nAA=yes\n\
          [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n{}{}",
@@ -40,6 +41,7 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
         },
         input["burst"].as_i64().unwrap_or(2),
         input["omni_fire"].as_bool().unwrap_or(false),
+        weapon_extra,
         input["speed"]
             .as_i64()
             .map_or(String::new(), |speed| format!("Speed={speed}\n")),
@@ -173,7 +175,8 @@ fn aircraft_release_control_matches_316_original_mission_suffixes() {
             row["input"]["ammo"].as_i64().unwrap() as i32,
             "{row}"
         );
-        let Some(sub_state) = crate::sim::aircraft::attack_state(entity, entity_hot.mission()) else {
+        let Some(sub_state) = crate::sim::aircraft::attack_state(entity, entity_hot.mission())
+        else {
             panic!("{row}")
         };
         assert_eq!(sub_state as u64, row["state"].as_u64().unwrap(), "{row}");
@@ -392,6 +395,46 @@ fn an_aircraft_carrying_a_passenger_drops_it_instead_of_firing() {
     );
     let dropped = sim.substrate.entities.get(2).unwrap();
     assert!(!dropped.passenger_role().is_inside_transport(), "dropped");
+}
+
+/// Phobos `AircraftClass_Fire_KickOutPassengers @ 0x00415EEE`: a weapon or
+/// global `[General] AircraftWeapon.KickOutPassengers=no` keeps the aircraft's
+/// passenger aboard and lets Fire_At run the shot; an explicit weapon value
+/// overrides the global default in either direction.
+#[test]
+fn kick_out_passengers_key_controls_the_passenger_branch() {
+    for (global, weapon, expect_kick) in [
+        ("no", None, false),
+        ("no", Some("yes"), true),
+        ("yes", Some("no"), false),
+        ("yes", None, true),
+    ] {
+        let (mut sim, rules) = fixture(&serde_json::json!({
+            "burst": 1,
+            "passenger": true,
+            "extra_ini": format!("[General]\nAircraftWeapon.KickOutPassengers={global}\n"),
+            "weapon_extra": weapon.map_or(String::new(), |value| {
+                format!("KickOutPassengers={value}\n")
+            }),
+        }));
+        assert_eq!(
+            rules
+                .weapon("Gun")
+                .unwrap()
+                .kick_out_passengers(true, rules.general.aircraft_weapon_kick_out_passengers),
+            expect_kick,
+            "global={global} weapon={weapon:?}"
+        );
+        let result = dispatch(&mut sim, &rules);
+        let (aircraft, _) = sim.substrate.entities.get_with_hot(1).unwrap();
+        let empty = aircraft.passenger_role().cargo().unwrap().is_empty();
+        assert_eq!(empty, expect_kick, "global={global} weapon={weapon:?}");
+        assert_eq!(
+            result.is_empty(),
+            expect_kick,
+            "global={global} weapon={weapon:?}"
+        );
+    }
 }
 
 /// `0x00418506`: state 4 reads Ammo again after the release, so a fighter
@@ -640,11 +683,14 @@ fn per_aircraft_curley_shuffle_decides_the_state_five_branch() {
         sim.substrate
             .entities
             .mission_mut(1)
-        .unwrap()
-        .set_handler_state(5);
+            .unwrap()
+            .set_handler_state(5);
         assert_eq!(dispatch(&mut sim, &rules).len(), 1);
         assert_eq!(
-            crate::sim::aircraft::attack_state(sim.substrate.entities.get(1).unwrap(), sim.substrate.entities.mission(1).unwrap()),
+            crate::sim::aircraft::attack_state(
+                sim.substrate.entities.get(1).unwrap(),
+                sim.substrate.entities.mission(1).unwrap()
+            ),
             Some(if shuffle { 1 } else { 4 }),
             "type={type_value:?}, global={global}"
         );
@@ -668,7 +714,10 @@ fn per_aircraft_curley_shuffle_decides_the_state_five_branch() {
         .set_handler_state(5);
     assert_eq!(dispatch(&mut sim, &rules).len(), 1);
     assert_eq!(
-        crate::sim::aircraft::attack_state(sim.substrate.entities.get(1).unwrap(), sim.substrate.entities.mission(1).unwrap()),
+        crate::sim::aircraft::attack_state(
+            sim.substrate.entities.get(1).unwrap(),
+            sim.substrate.entities.mission(1).unwrap()
+        ),
         Some(1)
     );
 }

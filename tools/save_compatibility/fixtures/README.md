@@ -102,7 +102,8 @@ and executes the saved command before it accepts the fixture.
 | `module-attach-routines.sav` | converted from `wide-overlay-ids` | `skirmish` |
 | `phobos-terrain-radar-color.sav` | converted from `module-attach-routines` | `skirmish` |
 | `vera-team-command.sav` | converted from `phobos-terrain-radar-color` | `skirmish` |
-| `phobos-drop-pod.sav` | current writer (converted from `vera-team-command`) | `skirmish` |
+| `phobos-drop-pod.sav` | converted from `vera-team-command` | `skirmish` |
+| `phobos-weapon-firing.sav` | current writer (converted from `phobos-drop-pod`) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -392,8 +393,18 @@ through the drop-pod writer's migration, layout `0xA9AA2420`. It adds
 `DropPodFlight::start_frame`, storing the frame the pod locomotor began
 carrying its Foot, and `ProcessedType::phobos_drop_pod`, storing each non-Building
 TechnoType's Phobos `DropPod.*` overrides. Every earlier world converts with
-frame 0 and unset overrides, so its pods use the Ares/stock globals. It is the
-current writer's frozen player save until the next layout change adds another.
+frame 0 and unset overrides, so its pods use the Ares/stock globals. It was
+the current writer's frozen player save until the next layout change added
+another.
+
+The `phobos-weapon-firing` fixture is the `phobos-drop-pod` world converted
+through the weapon-firing writer's migration, layout `0xE1DC533C`. It adds
+`TurretSelection::charge_turret_timer` for Phobos `ChargeTurret.Delays=` and
+`InfantryMissionLeaf::skip_target_change_reset_sequence` for Phobos
+`FireOnce.ResetSequence=no`. Every earlier world converts with an unstarted
+charge-turret timer (keeping its saved rearm countdown) and a clear skip latch
+(keeping every mission-target reset). It is the current writer's frozen player
+save until the next layout change adds another.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

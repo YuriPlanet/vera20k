@@ -544,7 +544,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
         .entities
         .get_mut_with_rearm_timer(scanner)
         .unwrap();
-    entity.rearm_after_fire(rearm_timer, 100, 30);
+    entity.rearm_after_fire(rearm_timer, 100, 30, &[], 0);
     run_direct(&mut sim);
     let rearm_unmoved = take_batched_scan(
         &sim.substrate.occupancy,
@@ -682,9 +682,10 @@ fn rearming_scanner_rejects_moved_batched_pick_beyond_weapon_range() {
         .spawn_object_at_height("FLYER", "Russians", 30, 20, 0, 5, &rules)
         .unwrap();
     Simulation::aircraft_tracker_add(&sim.session, &mut sim.substrate, flyer);
-    sim.substrate
-        .display
-        .submit(flyer, Some(crate::sim::world::display_layers::DisplayLayer::TOP));
+    sim.substrate.display.submit(
+        flyer,
+        Some(crate::sim::world::display_layers::DisplayLayer::TOP),
+    );
     on_mission(&mut sim, turret, MissionType::Guard);
     on_mission(&mut sim, flyer, MissionType::Sleep);
     // Keep the turret actively rearming so GetFireError returns Rearm before T61.
@@ -693,7 +694,7 @@ fn rearming_scanner_rejects_moved_batched_pick_beyond_weapon_range() {
         .entities
         .get_mut_with_rearm_timer(turret)
         .unwrap();
-    entity.rearm_after_fire(rearm_timer, 100, 16);
+    entity.rearm_after_fire(rearm_timer, 100, 16, &[], 0);
     batch_target_scans(&mut sim.scan_batch);
     let scan_coord = {
         let (e, status) = sim.substrate.entities.get_with_status(turret).unwrap();

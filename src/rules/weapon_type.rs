@@ -378,7 +378,7 @@ pub struct WeaponType {
     /// clamp of a building's positive initial EBolt depth (`Ext/EBolt/Hooks.cpp:189-205`,
     /// hook `0x6FD4E4`).
     pub phobos_ebolt_z_adjust_clamp_initial_depth_for_building: Option<bool>,
-    /// Phobos `WeaponTypeExt::AmbientDamage_Warhead` (`AmbientDamage.Warhead=`,
+/// Phobos `WeaponTypeExt::AmbientDamage_Warhead` (`AmbientDamage.Warhead=`,
     /// `Nullable<WarheadTypeClass*>`, default unset): the warhead ambient
     /// damage uses instead of `Warhead=` (`Ext/Techno/Hooks.WeaponEffects.cpp`,
     /// hooks `0x70CBDA` and `0x75F39D`).
@@ -388,6 +388,22 @@ pub struct WeaponType {
     /// the ambient damage off the weapon's main target; `None` inherits
     /// `[General] AmbientDamage.IgnoreTarget`.
     pub phobos_ambient_damage_ignore_target: Option<bool>,
+    /// Phobos `FireOnce.ResetSequence=` (`Ext/WeaponType/Body.cpp:137`,
+    /// `Valueable<bool>` default `true`): a `FireOnce=` shot by an infantryman
+    /// with a team clears its target without `Do_Action` resetting the firing
+    /// sequence (`Ext/Infantry/Body.h` `SkipTargetChangeResetSequence`,
+    /// hook `0x6FF905` -> `0x51B20E`). Only a Phobos game honors it.
+    pub phobos_fire_once_reset_sequence: bool,
+    /// Phobos `ChargeTurret.Delays=` (`Ext/WeaponType/Body.cpp:135`,
+    /// `ValueableVector<int>` default empty): per-burst-slot intervals in
+    /// frames replacing the `IsChargeTurret=` rearm timer; a zero or negative
+    /// entry leaves the rearm interval in place. Only a Phobos game honors it.
+    pub phobos_charge_turret_delays: Vec<i32>,
+    /// Phobos `KickOutPassengers=` (`Ext/WeaponType/Body.cpp:193`,
+    /// `Nullable<bool>`): whether an aircraft firing this weapon drops a
+    /// passenger first; `None` inherits
+    /// `[General] AircraftWeapon.KickOutPassengers`.
+    pub phobos_kick_out_passengers: Option<bool>,
     /// Kratos `NoMoneyNoTalk` (`WeaponTypeExt::TypeData`): the shot needs this
     /// much available money (`can_fire` in `sim::combat::fire_error`); a
     /// negative value refuses while the house holds more than its magnitude.
@@ -485,7 +501,7 @@ impl WeaponType {
         phobos && self.phobos_turret_recoil_suppress
     }
 
-    /// Phobos `DiskLaser.Radius=` (`Ext/WeaponType/Body.cpp:82`); the stock
+/// Phobos `DiskLaser.Radius=` (`Ext/WeaponType/Body.cpp:82`); the stock
     /// ring radius 240.0 when the switch is off.
     pub fn disk_laser_radius(&self, phobos: bool) -> f64 {
         if phobos {
@@ -521,6 +537,32 @@ impl WeaponType {
                 Some(value) => value,
                 None => global,
             }
+    }
+
+    /// Phobos `FireOnce.ResetSequence=`: default `true`; only a Phobos game
+    /// honors `no`.
+    pub const fn fire_once_reset_sequence(&self, phobos: bool) -> bool {
+        !phobos || self.phobos_fire_once_reset_sequence
+    }
+
+    /// Phobos `ChargeTurret.Delays=`: empty unless Phobos is on.
+    pub fn charge_turret_delays(&self, phobos: bool) -> &[i32] {
+        if phobos {
+            &self.phobos_charge_turret_delays
+        } else {
+            &[]
+        }
+    }
+
+    /// Phobos `KickOutPassengers=`: unset inherits `global`
+    /// (`[General] AircraftWeapon.KickOutPassengers`), and a stock game keeps
+    /// the original drop.
+    pub fn kick_out_passengers(&self, phobos: bool, global: bool) -> bool {
+        if phobos {
+            self.phobos_kick_out_passengers.unwrap_or(global)
+        } else {
+            true
+        }
     }
 
     pub fn ammo_cost(&self) -> i32 {
@@ -746,13 +788,24 @@ impl WeaponType {
                         None,
                     )
                 }),
-            phobos_ambient_damage_warhead: crate::rules::phobos_switch::phobos_read(|| {
+phobos_ambient_damage_warhead: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_with("AmbientDamage.Warhead", None, |raw| {
                     Some(raw.to_owned())
                 })
             }),
             phobos_ambient_damage_ignore_target: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("AmbientDamage.IgnoreTarget", None)
+            }),
+            phobos_fire_once_reset_sequence: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_bool("FireOnce.ResetSequence", true)
+            }),
+            phobos_charge_turret_delays: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_phobos_int_list("ChargeTurret.Delays")
+                    .unwrap_or_default()
+            }),
+            phobos_kick_out_passengers: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("KickOutPassengers", None)
             }),
 
             // The constructor's nulls and empty list (`0x00771C70`); the

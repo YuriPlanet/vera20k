@@ -13,6 +13,7 @@ use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::aircraft::attack_mission::{StrikeFacts, StrikeHost, strike_visit};
 use crate::sim::aircraft::fire_at::{AircraftShot, FireAtHost};
+use crate::sim::combat::combat_weapon::SelectedWeapon;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::intern::StringInterner;
@@ -29,6 +30,40 @@ use crate::sim::world::sight_reveal_config;
 #[path = "aircraft_release_tests.rs"]
 mod tests;
 
+/// `SelectWeapon(Target)` as the aircraft's strike loop and `Fire_At`'s
+/// `weaponIdx` argument read it: the chosen weapon array index and its
+/// resolved shot when a warhead/projectile pair exists.
+#[allow(clippy::too_many_arguments)]
+fn select_shot_against<'r>(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    rules: &'r RuleSet,
+    id: u64,
+) -> Option<(i32, Option<SelectedWeapon<'r>>)> {
+    let (slot, entity) = entities.get_in_hot_slot(id)?;
+    let obj = interner.object_type(entity.type_ref(), rules)?;
+    let target = entities.attack_target_at(slot).target();
+    combat_weapon::select_weapon_against(
+        rules,
+        entity,
+        obj,
+        &combat_weapon::attacker_facts(entity, entities.mission_at(slot), obj),
+        target.as_ref(),
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
+        interner,
+        resolved_terrain,
+        Some(alliances),
+    )
+}
+
 /// Re-read Target, selection facts and weapon tier after each synchronous shot.
 /// A detached/null target still participates in SelectWeapon and the loop bound,
 /// but Techno FireAt6FDDAE returns without emitting or rearming.
@@ -43,23 +78,20 @@ fn live_shot<'r>(
     rules: &'r RuleSet,
     id: u64,
 ) -> Option<(i32, Option<AdmittedFire<'r>>)> {
+    let (_, selected) = select_shot_against(
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        resolved_terrain,
+        overlays,
+        binary_frame,
+        rules,
+        id,
+    )?;
     let (slot, entity) = entities.get_in_hot_slot(id)?;
     let obj = interner.object_type(entity.type_ref(), rules)?;
     let target = entities.attack_target_at(slot).target();
-    let (_, selected) = combat_weapon::select_weapon_against(
-        rules,
-        entity,
-        obj,
-        &combat_weapon::attacker_facts(entity, entities.mission_at(slot), obj),
-        target.as_ref(),
-        entities,
-        terrain_objects,
-        overlays,
-        binary_frame,
-        interner,
-        resolved_terrain,
-        Some(alliances),
-    )?;
     let selected = selected?;
     let burst = selected.weapon.burst;
     let coordinates = match target {
@@ -115,11 +147,9 @@ pub(super) fn visit(
     let Some((slot, entity)) = world.substrate.entities.get_in_hot_slot(id) else {
         return;
     };
-    let Some(state) = crate::sim::aircraft::attack_state(
-        entity,
-        world.substrate.entities.mission_at(slot),
-    )
-    .filter(|state| (4..=9).contains(state))
+    let Some(state) =
+        crate::sim::aircraft::attack_state(entity, world.substrate.entities.mission_at(slot))
+            .filter(|state| (4..=9).contains(state))
     else {
         return;
     };
@@ -287,6 +317,49 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
         self.entity()
             .and_then(|entity| entity.passenger_role().cargo())
             .is_some_and(|cargo| !cargo.is_empty())
+    }
+
+    /// Phobos `AircraftClass_Fire_KickOutPassengers` (`Ext/Aircraft/Hooks.cpp:455`):
+    /// `GetWeapon(weaponIdx)` at Fire_At's `SelectWeapon(Target)` index; a
+    /// missing weapon or a stock game keeps the passenger drop.
+    fn kick_out_passengers(&mut self) -> bool {
+        let strike = &*self.strike;
+        if !strike.rules.phobos() {
+            return true;
+        }
+        let world = &*strike.world;
+        let Some((index, _)) = select_shot_against(
+            &world.substrate.entities,
+            &world.interner,
+            &world.terrain_objects,
+            &world.house_alliances,
+            world.map.resolved_terrain.as_ref(),
+            world.map.overlay_grid.as_ref(),
+            strike.binary_frame,
+            strike.rules,
+            strike.id(),
+        ) else {
+            return true;
+        };
+        let Some((_, firer)) = world.substrate.entities.get_in_hot_slot(strike.id()) else {
+            return true;
+        };
+        let Some(weapon) = combat_weapon::get_weapon_record(
+            firer,
+            strike.obj,
+            index,
+            &world.substrate.entities,
+            strike.rules,
+            &world.interner,
+        )
+        .and_then(|record| record.weapon_id)
+        .and_then(|id| strike.rules.weapon(id)) else {
+            return true;
+        };
+        weapon.kick_out_passengers(
+            true,
+            strike.rules.general.aircraft_weapon_kick_out_passengers,
+        )
     }
 
     fn drop_payload(&mut self) {
