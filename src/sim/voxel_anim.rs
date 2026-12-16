@@ -531,6 +531,18 @@ pub trait ShpDebrisHost {
         source: ShpDebrisSource,
         index: usize,
     ) -> Result<(), NativeX87Error>;
+
+    /// Kratos `ExpandAnimsManager::PlayExpandDebirs` creates its metallic
+    /// remainder at the raw `location` with the firing/dying house as owner.
+    /// Numeric fixtures keep the stock `construct_anim` record; live hosts
+    /// override this to use that coordinate and owner.
+    fn construct_kratos_metallic(
+        &mut self,
+        index: usize,
+        _owner_house: Option<InternedId>,
+    ) -> Result<(), NativeX87Error> {
+        self.construct_anim(ShpDebrisSource::RulesMetallicDebris, index)
+    }
 }
 
 /// Shared typed debris construction. The host supplies each live origin and
@@ -563,6 +575,134 @@ pub(crate) fn debris_budget_phobos(minimum: i32, maximum: i32, rng: &mut SimRng)
         return 0;
     }
     rng.next_range_i32_inclusive(minimum, maximum)
+}
+
+/// Kratos `TechnoClass_Destroy_VxlDebris_Remap` (`0x702299` hook): negative
+/// `MinDebris` becomes 0, `MaxDebris < MinDebris` becomes `MinDebris`, then
+/// `RandomRanged(min, max)` including both ends.
+pub(crate) fn debris_budget_kratos(minimum: i32, maximum: i32, rng: &mut SimRng) -> i32 {
+    if maximum <= 0 {
+        return 0;
+    }
+    let minimum = minimum.max(0);
+    let maximum = maximum.max(minimum);
+    rng.next_range_i32_inclusive(minimum, maximum)
+}
+
+/// Recovery bound for Kratos' weighted retry loop on malformed zero-capacity
+/// lists; well-formed lists whose caps sum above `times` have spare capacity
+/// and drain linearly in expectation.
+const KRATOS_WEIGHTED_RECOVERY_CEILING: u64 = 1_000_000;
+
+/// KratosPP v0.2.4 `ExpandAnimsManager::PlayExpandDebirs`
+/// (`src/Ext/Common/ExpandAnimsManager.cpp`), shared by the techno-death hook
+/// at `0x702299` and warhead-detection hook at `0x469D5C`.
+///
+/// Entries pair `DebrisTypes[i]` with `DebrisMaximums[i]` up to the shorter
+/// list, keeping the raw Kratos `count` (including zero and negative values).
+/// When the raw maximums sum at most `times`, every positive typed cap is
+/// created first (same origin snapshot) and `times - sum` metallic pieces are
+/// drawn uniformly from `[General] MetallicDebris=`; a negative cap therefore
+/// increases that remainder. When the raw sum exceeds `times`, each piece
+/// picks an entry whose weight is its positive maximum (one for a nonpositive
+/// entry, as Kratos' `MakeTargetPad` does) over `RandomRanged(0, sum)`: the
+/// inclusive top draw falls back to index 0, and a first hit on an entry
+/// always creates one piece even when its cap is zero or negative; later hits
+/// create until the raw cap is reached, otherwise they retry the same slot.
+/// The retry ceiling and the remainder spillover bound keep malformed lists
+/// from hanging.
+pub(crate) fn kratos_play_expand_debris(
+    times: i32,
+    types: &[Option<VoxelAnimTypeId>],
+    maximums: &[i32],
+    metallic_debris_count: usize,
+    owner_house: Option<InternedId>,
+    host: &mut impl VoxelDebrisHost,
+) -> Result<(), NativeX87Error> {
+    if times <= 0 {
+        return Ok(());
+    }
+    // Kratos reads PlayExpandDebirs' location once before the whole loop;
+    // every typed piece uses that same snapshot.
+    let origin = host.voxel_origin();
+    let entries = typed_debris_count(types.len(), maximums.len());
+    let cached: Vec<(Option<VoxelAnimTypeId>, i32)> = (0..entries)
+        .map(|index| (types[index], maximums[index]))
+        .collect();
+    let maximum_sum: i64 = cached.iter().map(|&(_, maximum)| i64::from(maximum)).sum();
+    if maximum_sum <= i64::from(times) {
+        for &(type_id, maximum) in &cached {
+            if let Some(type_id) = type_id {
+                for _ in 0..maximum.max(0) {
+                    host.construct_voxel(type_id, owner_house, origin)?;
+                }
+            }
+        }
+        // Raw negative caps can inflate `times - sum`; cap only that spillover
+        // so well-formed remainders keep their exact count.
+        let remaining = (i64::from(times) - maximum_sum).clamp(
+            0,
+            i64::from(times) + i64::from(DEBRIS_LOOP_ITERATION_CEILING),
+        );
+        if remaining > 0 && metallic_debris_count > 0 {
+            for _ in 0..remaining {
+                let index = host
+                    .rng()
+                    .next_range_i32_inclusive(0, metallic_debris_count as i32 - 1)
+                    as usize;
+                host.construct_kratos_metallic(index, owner_house)?;
+            }
+        }
+        return Ok(());
+    }
+
+    let weights: Vec<i64> = cached
+        .iter()
+        .map(|&(_, maximum)| if maximum > 0 { i64::from(maximum) } else { 1 })
+        .collect();
+    let total_weight: i64 = weights.iter().sum();
+    let draw_high = i32::try_from(total_weight).unwrap_or(i32::MAX);
+    let mut seen = vec![false; cached.len()];
+    let mut marks = vec![0i32; cached.len()];
+    let mut spawned = 0i32;
+    let mut attempts = 0u64;
+    while spawned < times {
+        if attempts >= KRATOS_WEIGHTED_RECOVERY_CEILING {
+            break;
+        }
+        attempts += 1;
+        let draw = i64::from(host.rng().next_range_i32_inclusive(0, draw_high));
+        let mut start = 0i64;
+        let mut selected = 0usize;
+        for (index, &weight) in weights.iter().enumerate() {
+            let end = start + weight;
+            if draw >= start && draw < end {
+                selected = index;
+                break;
+            }
+            start = end;
+        }
+        let (type_id, maximum) = cached[selected];
+        let spawn = if !seen[selected] {
+            // Kratos pushes the index and spawns on the first hit without
+            // comparing against `cache.count` (`ExpandAnimsManager.cpp:154-175`).
+            seen[selected] = true;
+            marks[selected] = 1;
+            true
+        } else if marks[selected] < maximum {
+            marks[selected] = marks[selected].saturating_add(1);
+            true
+        } else {
+            false
+        };
+        if spawn {
+            if let Some(type_id) = type_id {
+                host.construct_voxel(type_id, owner_house, origin)?;
+            }
+            spawned += 1;
+        }
+    }
+    Ok(())
 }
 
 /// Ordered list-pick/constructor loop shared by Techno702403..70256C and
@@ -631,6 +771,10 @@ pub struct DebrisTypeData<'a> {
     pub debris_anim_count: usize,
     /// `RulesClass+0x14C`.
     pub metallic_debris_count: usize,
+    /// Kratos `[AudioVisual] AllowMakeVoxelDebrisByKratos=` with Kratos on:
+    /// both `0x702299` and `0x469D5C` hand voxel selection to
+    /// `kratos_play_expand_debris`.
+    pub kratos: bool,
 }
 
 /// Recovery bound only for malformed or non-draining lists. Missing entries
@@ -908,6 +1052,14 @@ pub fn throw_death_debris(
     if data.phobos && data.transported {
         return Ok(());
     }
+    if data.kratos {
+        let times = debris_budget_kratos(data.min_debris, data.max_debris, host.rng());
+        if times > 0 {
+            return throw_death_debris_kratos(times, data, owner_house, host);
+        }
+        // Kratos' `0x702299` hook returns 0 for a zero draw, replaying the
+        // original block (which draws its own stock `Min..=Max-1` budget).
+    }
     // `Random__RandomRanged` sorts reversed bounds and consumes no draw when
     // they coincide; `next_range_i32_inclusive` models that helper directly.
     // The signed form is what native computes: `DEC EDI` at `0x007022AD` puts
@@ -995,6 +1147,47 @@ pub fn throw_death_debris(
     Ok(())
 }
 
+/// Kratos techno-death branch of `0x702299`: the hook calls
+/// `PlayExpandDebirs` only when `DebrisTypes.Count > 0`, then returns to
+/// `0x7023E5` with `budget = times`, so a type with `DebrisAnims=` still runs
+/// that arm and a type without typed entries reaches the stock metallic arm.
+fn throw_death_debris_kratos(
+    times: i32,
+    data: &DebrisTypeData<'_>,
+    owner_house: Option<InternedId>,
+    host: &mut impl VoxelDebrisHost,
+) -> Result<(), NativeX87Error> {
+    if times <= 0 {
+        return Ok(());
+    }
+    if !data.debris_types.is_empty() {
+        kratos_play_expand_debris(
+            times,
+            data.debris_types,
+            data.debris_maximums,
+            data.metallic_debris_count,
+            owner_house,
+            host,
+        )?;
+    }
+    if data.debris_anim_count > 0 {
+        throw_shp_debris(
+            times,
+            ShpDebrisSource::TypeDebrisAnims,
+            data.debris_anim_count,
+            host,
+        )?;
+    } else if data.debris_types.is_empty() {
+        throw_shp_debris(
+            times,
+            ShpDebrisSource::RulesMetallicDebris,
+            data.metallic_debris_count,
+            host,
+        )?;
+    }
+    Ok(())
+}
+
 #[cfg(all(test, tests_sim_t_z))]
 mod tests {
     use super::*;
@@ -1030,6 +1223,7 @@ mod tests {
             transported: false,
             debris_anim_count,
             metallic_debris_count,
+            kratos: false,
         }
     }
 
@@ -1052,6 +1246,7 @@ mod tests {
             transported: false,
             debris_anim_count: 0,
             metallic_debris_count: 0,
+            kratos: false,
         }
     }
 
@@ -1529,5 +1724,144 @@ mod tests {
         let mut rng = SimRng::new(9);
         assert!(throw(&input, &mut rng).is_empty());
         assert_eq!(rng.logical_view(), SimRng::new(9).logical_view());
+    }
+
+    /// Kratos `0x702299`: `RandomRanged(MinDebris, MaxDebris)` is inclusive;
+    /// when the caps sum within the budget every typed piece is created and
+    /// the remainder comes from `[General] MetallicDebris=` with the dying
+    /// house as owner.
+    #[test]
+    fn kratos_death_debris_spawns_all_capped_types_then_metallic_remainder() {
+        let types = [Some(VoxelAnimTypeId(0)), Some(VoxelAnimTypeId(1))];
+        let mut input = data(3, 3, &types, &[1, 1], 0, 3);
+        input.kratos = true;
+        let mut rng = SimRng::new(9);
+        let thrown = throw(&input, &mut rng);
+        assert_eq!(thrown.voxels.len(), 2);
+        assert_eq!(thrown.voxels[0].object.type_id(), VoxelAnimTypeId(0));
+        assert_eq!(thrown.voxels[1].object.type_id(), VoxelAnimTypeId(1));
+        assert_eq!(thrown.anims.len(), 1);
+        assert_eq!(thrown.anims[0].source, ShpDebrisSource::RulesMetallicDebris);
+        assert!(thrown.anims[0].index < 3);
+
+        let mut negative = SimRng::new(4);
+        assert_eq!(debris_budget_kratos(-3, -1, &mut negative), 0);
+        assert_eq!(
+            negative.logical_view(),
+            SimRng::new(4).logical_view(),
+            "MaxDebris <= 0 returns without a draw"
+        );
+    }
+
+    /// Kratos `PlayExpandDebirs` weighted arm: when `DebrisMaximums` sums
+    /// above the budget, each draw picks a type by its cap weight and never
+    /// exceeds that type's cap; a capped pick retries instead of spawning.
+    #[test]
+    fn kratos_death_debris_weighted_selection_respects_each_cap() {
+        let types = [Some(VoxelAnimTypeId(0)), Some(VoxelAnimTypeId(1))];
+        let mut input = data(2, 2, &types, &[1, 3], 0, 4);
+        input.kratos = true;
+        let mut rng = SimRng::new(5);
+        let thrown = throw(&input, &mut rng);
+        assert_eq!(thrown.voxels.len(), 2);
+        assert!(
+            thrown.anims.is_empty(),
+            "the weighted arm spends no metallic remainder"
+        );
+        let first = thrown
+            .voxels
+            .iter()
+            .filter(|piece| piece.object.type_id() == VoxelAnimTypeId(0))
+            .count();
+        let second = thrown
+            .voxels
+            .iter()
+            .filter(|piece| piece.object.type_id() == VoxelAnimTypeId(1))
+            .count();
+        assert!(first <= 1, "DebrisMaximums[0] caps the first type");
+        assert!(second <= 3, "DebrisMaximums[1] caps the second type");
+        assert_eq!(first + second, 2);
+    }
+
+    /// Kratos' weighted arm pushes a selected index on its first hit and
+    /// spawns one piece before checking `cache.count`, so a zero-cap entry
+    /// still produces one piece when first selected.
+    #[test]
+    fn kratos_weighted_first_hit_spawns_zero_cap_type_once() {
+        let types = [Some(VoxelAnimTypeId(0)), Some(VoxelAnimTypeId(1))];
+        let mut input = data(2, 2, &types, &[0, 5], 0, 4);
+        input.kratos = true;
+        let mut saw_zero_cap_piece = false;
+        for seed in 0..128 {
+            let mut rng = SimRng::new(seed);
+            let thrown = throw(&input, &mut rng);
+            assert_eq!(thrown.voxels.len(), 2, "seed {seed}");
+            assert!(thrown.anims.is_empty(), "seed {seed}");
+            let zero = thrown
+                .voxels
+                .iter()
+                .filter(|piece| piece.object.type_id() == VoxelAnimTypeId(0))
+                .count();
+            let five = thrown
+                .voxels
+                .iter()
+                .filter(|piece| piece.object.type_id() == VoxelAnimTypeId(1))
+                .count();
+            assert!(zero <= 1, "a zero cap spawns at most once: seed {seed}");
+            assert_eq!(zero + five, 2, "seed {seed}");
+            saw_zero_cap_piece |= zero == 1;
+        }
+        assert!(
+            saw_zero_cap_piece,
+            "some seed first-selects the zero-cap entry"
+        );
+    }
+
+    /// Kratos compares the raw sum of `DebrisMaximums` with `times`: a
+    /// negative cap lowers that sum, keeping the capped branch and inflating
+    /// the metallic remainder instead of clamping the cap to zero first.
+    #[test]
+    fn kratos_negative_cap_uses_raw_sum_and_adds_metallic_remainder() {
+        let types = [Some(VoxelAnimTypeId(0)), Some(VoxelAnimTypeId(1))];
+        let mut input = data(4, 4, &types, &[-2, 5], 0, 3);
+        input.kratos = true;
+        let mut rng = SimRng::new(5);
+        let thrown = throw(&input, &mut rng);
+        assert_eq!(thrown.voxels.len(), 5);
+        assert!(
+            thrown
+                .voxels
+                .iter()
+                .all(|piece| piece.object.type_id() == VoxelAnimTypeId(1)),
+            "the negative-cap type spawns nothing in the capped branch"
+        );
+        assert_eq!(thrown.anims.len(), 1);
+        assert_eq!(thrown.anims[0].source, ShpDebrisSource::RulesMetallicDebris);
+    }
+
+    /// Kratos' `0x702299` hook returns 0 when its inclusive draw is zero, so
+    /// the original block replays and draws its own `Min..=Max-1` budget with
+    /// the shared stream already advanced by the Kratos draw.
+    #[test]
+    fn kratos_zero_draw_replays_the_stock_budget() {
+        let types = [Some(VoxelAnimTypeId(0))];
+        let mut input = data(3, 0, &types, &[10], 0, 0);
+        input.kratos = true;
+        let seed = (0..64)
+            .find(|&seed| {
+                let mut rng = SimRng::new(seed);
+                debris_budget_kratos(0, 3, &mut rng) == 0
+            })
+            .expect("a seed draws zero from 0..=3");
+        let mut rng = SimRng::new(seed);
+        let mut expected = rng.clone();
+        assert_eq!(debris_budget_kratos(0, 3, &mut expected), 0);
+        let stock_budget = debris_budget(0, 3, &mut expected);
+        let thrown = throw(&input, &mut rng);
+        assert_eq!(
+            thrown.voxels.len(),
+            usize::try_from(stock_budget).unwrap(),
+            "the stock block replays after the zero Kratos draw"
+        );
     }
 }

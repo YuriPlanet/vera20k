@@ -559,6 +559,27 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
             }
         }
     }
+    // Kratos `AnimType [WakeAnimOnWater=]`/`ExpireAnimOnWater=` replace the
+    // stock landing anims with a Kratos-only constructor when Kratos is on;
+    // keep their registered types bound even when no rules list names them.
+    if rules.kratos() {
+        for anim_type in &rules.anim_type_names {
+            let Some(config) = rules.art().anim_runtime_config(anim_type) else {
+                continue;
+            };
+            for name in [
+                config.kratos_wake_anim_on_water.as_deref(),
+                config.kratos_expire_anim_on_water.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if rules.has_anim_type(name) {
+                    insert(name);
+                }
+            }
+        }
+    }
     for name in &rules.combat_damage.splash_list {
         insert(name);
     }

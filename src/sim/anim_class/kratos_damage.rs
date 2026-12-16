@@ -11,6 +11,7 @@
 
 use super::AnimId;
 use super::AnimStore;
+use super::AnimWorldCoord;
 use super::ai::anim_weapon_detonation;
 use super::lifecycle::anim_absolute_coord;
 use super::spawn::spawn_anim_at_world;
@@ -110,6 +111,39 @@ pub(super) fn kratos_anim_damage_pre_update(
     }
 }
 
+/// The landing chunk's owner/creator and damage state captured before the
+/// `Stopped` arm destroys the anim (`0x00423976`), so the following landing
+/// arm can still run Kratos' `Explosion_Damage` and owner-preserving spawns.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct KratosAnimSnapshot {
+    type_id: crate::sim::intern::InternedId,
+    owner_house: Option<crate::sim::intern::InternedId>,
+    creator: Option<u64>,
+    timer: CdTimer,
+    timer_started: bool,
+    stored_coord: AnimWorldCoord,
+    bounce_coord: Option<glam::IVec3>,
+}
+
+impl KratosAnimSnapshot {
+    pub(super) fn capture(anims: &AnimStore, id: AnimId) -> Option<Self> {
+        let anim = anims.get(id)?;
+        Some(Self {
+            type_id: anim.type_id,
+            owner_house: anim.owner_house,
+            creator: anim.kratos_creator,
+            timer: anim.kratos_damage_timer,
+            timer_started: anim.kratos_damage_timer_started,
+            stored_coord: anim.world_coord,
+            bounce_coord: anim.bounce.as_ref().map(|bounce| bounce.position_leptons()),
+        })
+    }
+
+    pub(super) fn owner_house(self) -> Option<crate::sim::intern::InternedId> {
+        self.owner_house
+    }
+}
+
 impl Simulation {
     /// Kratos `AnimStatus::Explosion_Damage(isBounce, bright)`.
     ///
@@ -127,18 +161,57 @@ impl Simulation {
         overlay_registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(anim) = self.substrate.anims.get(id) else {
-            return false;
-        };
-        let owner_house = anim.owner_house;
-        let creator = anim.kratos_creator;
-        let timer = anim.kratos_damage_timer;
-        let timer_started = anim.kratos_damage_timer_started;
-        let stored_coord = anim.world_coord;
-        let bounce_coord = anim
-            .bounce
-            .as_ref()
-            .and_then(|bounce| Some(bounce.position_leptons()));
+        self.kratos_anim_damage_with_snapshot(
+            id,
+            config,
+            rules,
+            is_bounce,
+            bright,
+            overlay_registry,
+            effects,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn kratos_anim_damage_with_snapshot(
+        &mut self,
+        id: AnimId,
+        config: &AnimTypeRuntimeConfig,
+        rules: &RuleSet,
+        is_bounce: bool,
+        bright: bool,
+        overlay_registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+        snapshot: Option<KratosAnimSnapshot>,
+    ) -> bool {
+        let live = self.substrate.anims.get(id).map(|anim| {
+            (
+                anim.type_id,
+                anim.owner_house,
+                anim.kratos_creator,
+                anim.kratos_damage_timer,
+                anim.kratos_damage_timer_started,
+                anim.world_coord,
+                anim.bounce.as_ref().map(|bounce| bounce.position_leptons()),
+            )
+        });
+        let (type_id, owner_house, creator, timer, timer_started, stored_coord, bounce_coord) =
+            if let Some(state) = live {
+                state
+            } else if let Some(snapshot) = snapshot {
+                (
+                    snapshot.type_id,
+                    snapshot.owner_house,
+                    snapshot.creator,
+                    snapshot.timer,
+                    snapshot.timer_started,
+                    snapshot.stored_coord,
+                    snapshot.bounce_coord,
+                )
+            } else {
+                return false;
+            };
         // Kratos `Explosion_Damage`: `pAnim->GetCoords()` first, then
         // `pAnim->Bounce.GetCoords()` when `isBounce` is set.
         let absolute = anim_absolute_coord(
@@ -149,7 +222,7 @@ impl Simulation {
         )
         .unwrap_or(stored_coord);
         let location = if is_bounce {
-            bounce_coord.map_or(absolute, |position| super::AnimWorldCoord {
+            bounce_coord.map_or(absolute, |position| AnimWorldCoord {
                 x: position.x,
                 y: position.y,
                 z: position.z,
@@ -174,7 +247,7 @@ impl Simulation {
             let Some(weapon) = rules.weapon(weapon_name) else {
                 log::warn!(
                     "Kratos anim [{}] weapon [{weapon_name}] was not found",
-                    self.interner.resolve(anim.type_id)
+                    self.interner.resolve(type_id)
                 );
                 return false;
             };
@@ -194,7 +267,7 @@ impl Simulation {
             {
                 log::warn!(
                     "Kratos anim [{}] weapon [{weapon_name}] has no Warhead",
-                    self.interner.resolve(anim.type_id)
+                    self.interner.resolve(type_id)
                 );
                 return false;
             }
@@ -223,7 +296,7 @@ impl Simulation {
             } else {
                 log::warn!(
                     "Kratos anim [{}] weapon [{weapon_name}] has no Projectile",
-                    self.interner.resolve(anim.type_id)
+                    self.interner.resolve(type_id)
                 );
             }
             // Kratos restarts the timer after either bullet outcome.
