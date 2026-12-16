@@ -2133,6 +2133,12 @@ pub struct GeneralRules {
     /// view skips screen shake and its Main RNG draws. Read in every build
     /// through the Phobos switch.
     pub shake_is_local: bool,
+    /// Phobos `[General] Debris.Conventional` (`RulesExt`, default false):
+    /// the fallback for a warhead's `Nullable<bool>` `Debris.Conventional=`
+    /// when that section leaves it unset. While true, a detonation on a water
+    /// cell skips the warhead's debris block before its budget draw. Read in
+    /// every build through the Phobos switch and applied only while it is on.
+    pub debris_conventional: bool,
     /// Phobos `[General] BuildingStartFacing` (`RulesExt`, default 0): the
     /// direction a BuildingClass starts in, in 256ths of a circle (0 is north;
     /// the Phobos key is not Tiberian Sun's 8-point one). gamemd takes the
@@ -2965,6 +2971,7 @@ impl Default for GeneralRules {
             allow_damage_on_self: false,
             decloak_damaged_targets: true,
             shake_is_local: false,
+            debris_conventional: false,
             building_start_facing: 0,
             building_start_facing_random: false,
             disable_overoptimization_in_targeting: false,
@@ -4672,6 +4679,9 @@ impl GeneralRules {
             }),
             shake_is_local: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_bool("ShakeIsLocal", false)
+            }),
+            debris_conventional: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_bool("Debris.Conventional", false)
             }),
             building_start_facing: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_int("BuildingStartFacing", 0)
