@@ -2047,6 +2047,15 @@ fn placement_grid_alpha(
     }
 }
 
+/// The live armed building type that owns the placement ghost.
+/// Product pointer expiry leaves an orphan type in the input state (matching
+/// `build_area_lines::active_building_target`), so only a placement with a
+/// live issuer may draw a ghost.
+fn active_placement_ghost_type(input: &crate::app::input::state::MatchInputState) -> Option<&str> {
+    input.building_placement_issuer()?;
+    input.armed_building_type()
+}
+
 /// Phobos `TacticalClass_DrawPlacement_PlacementPreview 0x6D528A`: the
 /// per-type preview image at the current placement cell. The rules global,
 /// the client switch and the type's own `PlacementPreview=` must all admit it;
@@ -2071,7 +2080,7 @@ fn build_placement_ghost(
     if !globals.enabled || !match_presentation.toggles().show_placement_preview() {
         return Vec::new();
     }
-    let Some(type_id) = input.armed_building_type() else {
+    let Some(type_id) = active_placement_ghost_type(input) else {
         return Vec::new();
     };
     let Some(object) = rules.object(type_id) else {
@@ -3024,5 +3033,27 @@ mod tests {
             .expect("enabled rules");
         assert_eq!(placement_grid_alpha(Some(&enabled), false), 0.25);
         assert_eq!(placement_grid_alpha(Some(&enabled), true), 0.75);
+    }
+
+    #[test]
+    fn placement_ghost_type_drops_on_cancel_and_pointer_expiry() {
+        let mut interner = crate::sim::intern::StringInterner::new();
+        let owner = interner.intern("Americans");
+        let mut input = crate::app::input::state::MatchInputState::new(Default::default());
+        assert_eq!(active_placement_ghost_type(&input), None);
+        assert!(input.begin_building_placement("GAPOWR", 7, owner));
+        assert_eq!(active_placement_ghost_type(&input), Some("GAPOWR"));
+
+        // ObjectPointerExpired clears product_id while leaving the orphan type
+        // in targeting_mode; the placement ghost must drop immediately.
+        input.building_placement_pointer_expired(7);
+        assert_eq!(active_placement_ghost_type(&input), None);
+
+        // Normal cancellation also drops the ghost immediately.
+        assert!(input.clear_building_placement());
+        assert!(input.begin_building_placement("GAPOWR", 8, owner));
+        assert_eq!(active_placement_ghost_type(&input), Some("GAPOWR"));
+        assert!(input.cancel_building_placement());
+        assert_eq!(active_placement_ghost_type(&input), None);
     }
 }
