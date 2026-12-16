@@ -264,18 +264,24 @@ ausgelöste AE-Anhänge) vor Rüstung/Verses; `Revenge` (`DamageSelfPercent`,
 Bereichsscan mit `Types`/`GetTypes`, Filtern, Entfernungssortierung und `MaxAttachTechno`);
 `Teleport` (`MoveTo`/`Offset` als ausrichtungsrelative FLH, `RangeMin`/`RangeMax`,
 `Distance`, `Delay`, `ClearTarget` und `TriggeredTimes` versetzen den Host), `Scatter`
-(erster Frame wandelt `MoveToFLH` in eine Zielzelle um, danach Scatter-Follow-up) und
+(erster Frame wandelt `MoveToFLH` in eine Zielzelle um, danach Scatter-Follow-up),
 `BlackHole` (frame-weiser `Range`/Filter-/Entfernungsscan zieht Nicht-Host-Einheiten mit
-`CaptureSpeed`, `FullAirspace`/`ClearTarget` zum Host).
+`CaptureSpeed`, `FullAirspace`/`ClearTarget` zum Host), `GiftBox` (spawnt beim Host-Tod
+Geschenke über `OpenWhenDestroyed`, `Types`/`RandomType`/Gewichte, `Chances` und `Nums`,
+mit Ring-Suche nach einer freien Zelle) und `DestroyAnim` (spielt beim Host-Tod die
+konfigurierte `Types`/`Random`-Animation).
 
 Residuen: Die übrigen Effekt-/Statusmodule werden in `KratosAeType` gelesen, ihre
 Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Animation` Idle/Active/Hit/Done,
 `Deselect`- und `Paintball`-UI-/Render-Konsumenten, `OverrideWeapon`-Ausführung,
-`Stand`, `FireSuper`, `GiftBox`, `Transform`, `ECM`,
-`AttackBeacon`, `ExtraFire`, `AutoWeapon`, `Host`, `Info`, `DestroyAnim`, `Pump`,
+`Stand`, `FireSuper`, `Transform`, `ECM`,
+`AttackBeacon`, `ExtraFire`, `AutoWeapon`, `Host`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, `Offset`, `DamageSelf.Decloak`/`WarheadAnim`,
 `AttachNeedMoney`/`ReceiverNeedMoney`, `PenetratesIronCurtain`, Bullet-Zielanbringung
-und dynamische `EffectData`-Aktivierungsgates); `DamageReaction`/`DamageControl`-Tödlichkeitsprüfungen vergleichen
+und dynamische `EffectData`-Aktivierungsgates); `GiftBox` implementiert derzeit nur
+das einfache Spawnen beim Tod; `OpenWhenHealthPercent`, `EliteData`, Verzögerung,
+Vererbung von Gesundheit/Passagieren/Waffen/AE und das volle `Host`-Verhalten folgen
+noch; `DamageReaction`/`DamageControl`-Tödlichkeitsprüfungen vergleichen
 eingehenden Schaden mit aktueller Gesundheit statt mit rüstungsgeschätztem Realschaden;
 Reaktionsanimationen/DamageText-UI und Elite-`ResetTimes` sind nicht angeschlossen;
 `Revenge`-Waffenkonter (`Types`/`WeaponIndex`) werden gelesen, aber nicht abgefeuert;

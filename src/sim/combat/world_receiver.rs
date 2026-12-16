@@ -2158,6 +2158,9 @@ fn commit_entity(
         // Object Tags, Kill and Destroy have already returned, followed by
         // the immediate live-owner House anger update at Techno701E68.
         let _ = house_threat_delta;
+        if rules.kratos() && entered_techno_death && postmortem_candidate.is_none() {
+            world.apply_kratos_ae_death(target_id, rules, run.effects());
+        }
         #[cfg(any(test, feature = "test-support"))]
         if let Some(delta) = house_threat_delta {
             death

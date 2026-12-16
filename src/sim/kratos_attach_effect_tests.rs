@@ -7,17 +7,25 @@ use crate::sim::projectile::ProjectileCoord;
 use crate::sim::world::{FrameEffects, Simulation};
 
 fn rules_with(wh_ini: &str, extra: &str) -> RuleSet {
-    RuleSet::from_ini(&IniFile::from_str(&format!(
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "[Countries]\n0=Americans\n1=Russians\n\
-         [VehicleTypes]\n0=FIRER\n1=TARGET\n\
+         [VehicleTypes]\n0=FIRER\n1=TARGET\n2=GIFT\n\
+         [AnimTypes]\n0=BOOM\n\
+         [BOOM]\nLoopCount=1\nRate=450\n\
          [WeaponTypes]\n0=GUN\n\
          [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
          [Warheads]\n0=WH\n\
          [WH]\nCellSpread=1\n{wh_ini}\
+         [GIFT]\nStrength=100\nArmor=none\nSpeed=6\n\
          [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n\
          [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n{extra}"
     )))
-    .expect("rules")
+    .expect("rules");
+    let mut art =
+        crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str("[BOOM]\nEnd=10\n"));
+    art.bind_anim_frame_count_for_test("BOOM", 10);
+    rules.replace_art_registry_for_test(art);
+    rules
 }
 
 fn scene(wh_ini: &str, extra: &str) -> (Simulation, RuleSet, u64, u64) {
@@ -999,4 +1007,55 @@ fn black_hole_pulls_enemy_units_toward_the_host() {
     );
     assert!(after.x < before.x, "enemy target is pulled toward the host");
     assert_eq!(after.y, before.y);
+}
+
+#[test]
+fn gift_box_spawns_its_gift_when_the_host_dies() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "[Box]\nDuration=-1\nGiftBox.OpenWhenDestroyed=yes\nGiftBox.Types=GIFT\nGiftBox.Nums=1\n",
+    );
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "Box",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 1000);
+    let gifts = sim
+        .entities()
+        .iter_sorted()
+        .filter(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "GIFT")
+        .count();
+    assert_eq!(gifts, 1, "death opens the gift box and spawns its carrier");
+}
+
+#[test]
+fn destroy_anim_plays_its_animation_when_the_host_dies() {
+    let (mut sim, rules, firer, target) =
+        scene("", "[Kaboom]\nDuration=-1\nDestroyAnim.Types=BOOM\n");
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "Kaboom",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 1000);
+    assert_eq!(
+        sim.anims().count(),
+        1,
+        "death spawns the configured destroy animation"
+    );
 }

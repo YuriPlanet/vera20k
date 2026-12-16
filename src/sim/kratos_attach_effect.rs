@@ -4132,6 +4132,165 @@ impl Simulation {
         }
     }
 
+    /// Kratos `GiftBox` / `Host` death opening (`GiftBoxState::OnDestroy`):
+    /// spawns each configured gift at the dying object's cell.
+    pub(crate) fn apply_kratos_ae_death(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        _effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) {
+        let Some(entity) = self.substrate.entities.get(id) else {
+            return;
+        };
+        let state = entity.kratos_attach_effects().clone();
+        if state.instances.is_empty() {
+            return;
+        }
+        let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+        let owner = entity.owner();
+        let facing = entity
+            .barrel_facing
+            .map(|facing| facing.destination())
+            .unwrap_or(0);
+        let types = rules.kratos_attach_effect_types().types();
+        let mut requests: Vec<(String, i32)> = Vec::new();
+        let mut anims: Vec<String> = Vec::new();
+        for instance in &state.instances {
+            if !instance.started || instance.ended {
+                continue;
+            }
+            let Some(effect) = types.get(instance.type_index) else {
+                continue;
+            };
+            if effect.residual.destroy_anim.enabled
+                && !effect.residual.destroy_anim.anims.is_empty()
+            {
+                if effect.residual.destroy_anim.random {
+                    let index = self.main_rng.next_range_i32_inclusive(
+                        0,
+                        effect.residual.destroy_anim.anims.len() as i32 - 1,
+                    ) as usize;
+                    if let Some(name) = effect.residual.destroy_anim.anims.get(index) {
+                        anims.push(name.clone());
+                    }
+                } else {
+                    anims.extend(effect.residual.destroy_anim.anims.iter().cloned());
+                }
+            }
+            for data in [&effect.residual.gift_box, &effect.residual.host] {
+                if !data.enabled || !data.open_when_destroyed || data.gifts.is_empty() {
+                    continue;
+                }
+                let mut selected = Vec::new();
+                if data.random_type {
+                    let total: i64 = data
+                        .random_weights
+                        .iter()
+                        .map(|w| i64::from((*w).max(0)))
+                        .sum();
+                    if total > 0 && data.random_weights.len() == data.gifts.len() {
+                        let roll = self.main_rng.next_range_i32_inclusive(
+                            0,
+                            total.saturating_sub(1).min(i64::from(i32::MAX)) as i32,
+                        );
+                        let mut cursor = i64::from(roll);
+                        for (index, weight) in data.random_weights.iter().enumerate() {
+                            cursor -= i64::from((*weight).max(0));
+                            if cursor < 0 {
+                                selected.push(index);
+                                break;
+                            }
+                        }
+                    } else if !data.gifts.is_empty() {
+                        selected.push(
+                            self.main_rng
+                                .next_range_i32_inclusive(0, data.gifts.len() as i32 - 1)
+                                as usize,
+                        );
+                    }
+                } else {
+                    selected.extend(0..data.gifts.len());
+                }
+                for index in selected {
+                    if index >= data.gifts.len() {
+                        continue;
+                    }
+                    let chance = data.chances.get(index).copied().unwrap_or(1.0);
+                    if chance > 0.0 && !kratos_bingo(&mut self.main_rng, chance) {
+                        continue;
+                    }
+                    let count = data.nums.get(index).copied().unwrap_or(1).max(0);
+                    if count > 0 {
+                        requests.push((data.gifts[index].clone(), count));
+                    }
+                }
+            }
+        }
+        if requests.is_empty() && anims.is_empty() {
+            return;
+        }
+        let rx = crate::util::lepton::lepton_to_cell(coord.x).clamp(0, i32::from(u16::MAX)) as u16;
+        let ry = crate::util::lepton::lepton_to_cell(coord.y).clamp(0, i32::from(u16::MAX)) as u16;
+        let owner_name = self.interner.resolve(owner).to_owned();
+        let anim_coord: crate::sim::anim_class::AnimWorldCoord = coord.into();
+        for anim_name in anims {
+            let type_id = self.interner.intern(anim_name.as_str());
+            let _ =
+                self.spawn_owned_anim(rules, type_id, anim_coord, 0, 0, owner, Some(id), Some(id));
+        }
+        let facing_byte = ((i32::from(facing) + 0x800) >> 12) as u8 & 0x1F;
+        for (type_name, count) in requests {
+            for _ in 0..count.min(64) {
+                let spawned = self
+                    .spawn_object(
+                        type_name.as_str(),
+                        owner_name.as_str(),
+                        rx,
+                        ry,
+                        facing_byte,
+                        rules,
+                    )
+                    .is_some();
+                if spawned {
+                    continue;
+                }
+                'search: for radius in 1..=3i32 {
+                    for dx in -radius..=radius {
+                        for dy in -radius..=radius {
+                            if dx.abs() != radius && dy.abs() != radius {
+                                continue;
+                            }
+                            let Some(x) = i32::from(rx).checked_add(dx) else {
+                                continue;
+                            };
+                            let Some(y) = i32::from(ry).checked_add(dy) else {
+                                continue;
+                            };
+                            if x < 0 || y < 0 || x > i32::from(u16::MAX) || y > i32::from(u16::MAX)
+                            {
+                                continue;
+                            }
+                            if self
+                                .spawn_object(
+                                    type_name.as_str(),
+                                    owner_name.as_str(),
+                                    x as u16,
+                                    y as u16,
+                                    facing_byte,
+                                    rules,
+                                )
+                                .is_some()
+                            {
+                                break 'search;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn apply_kratos_black_hole_action(&mut self, action: KratosAeBlackHoleAction, rules: &RuleSet) {
         if !kratos_entity_alive(&self.substrate.entities, action.host) {
             return;
