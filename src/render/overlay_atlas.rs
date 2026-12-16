@@ -2105,6 +2105,16 @@ struct PackedOverlaySprites {
 
 /// One placement/copy owner for both atlas planes, used by the real GPU upload.
 fn pack_overlay_pixels(sprites: &[RenderedOverlay], max_texture_dim: u32) -> PackedOverlaySprites {
+    // The shelf plan preserves input order for equal heights. Break those
+    // ties consistently so fractional zoom samples the same texel even when
+    // a sprite lands very close to a pixel boundary.
+    let mut sprites: Vec<_> = sprites.iter().collect();
+    sprites.sort_by(|a, b| {
+        a.key
+            .name
+            .cmp(&b.key.name)
+            .then(a.key.frame.cmp(&b.key.frame))
+    });
     let sizes: Vec<[u32; 2]> = sprites
         .iter()
         .map(|sprite| [sprite.width, sprite.height])
@@ -2143,7 +2153,7 @@ fn pack_overlay_pixels(sprites: &[RenderedOverlay], max_texture_dim: u32) -> Pac
 
     for placed in &plan.placements {
         let [px, py] = placed.origin;
-        let spr: &RenderedOverlay = &sprites[placed.index];
+        let spr = sprites[placed.index];
         let w: u32 = spr.width;
         let h: u32 = spr.height;
         if py.saturating_add(h) > atlas_height || px.saturating_add(w) > atlas_width {
@@ -2210,6 +2220,42 @@ impl OverlayAtlas {
 
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
+    #[test]
+    fn equal_height_overlays_keep_their_texels_when_input_order_changes() {
+        use super::*;
+        let sprite = |name: &str, frame, pixel| RenderedOverlay {
+            key: OverlaySpriteKey {
+                name: name.into(),
+                frame,
+            },
+            rgba: vec![pixel, 0, 0, 255],
+            source_indices: vec![pixel],
+            width: 1,
+            height: 1,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            draw_point_offset: [0; 2],
+            extended: false,
+            source: None,
+        };
+        let mut sprites = [
+            sprite("ORE", 2, 1),
+            sprite("GEM", 0, 2),
+            sprite("ORE", 0, 3),
+        ];
+        let a = pack_overlay_pixels(&sprites, 64);
+        sprites.reverse();
+        let b = pack_overlay_pixels(&sprites, 64);
+        assert_eq!(a.rgba, b.rgba);
+        assert_eq!(a.source_indices, b.source_indices);
+        for sprite in sprites {
+            assert_eq!(
+                a.entries[&sprite.key].uv_origin,
+                b.entries[&sprite.key].uv_origin
+            );
+        }
+    }
+
     #[test]
     fn static_extended_pair_preserves_source_indices_through_decode_and_atlas_copy() {
         use super::*;
