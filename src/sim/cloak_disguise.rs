@@ -614,6 +614,15 @@ impl CloakStore {
     pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, CloakRuntime>) {
         self.records = records;
     }
+
+    /// Kratos `AnimationEffect::OnUpdate` (`AnimationEffect.cpp:194..228`)
+    /// treats any non-`Uncloaked` state, including cloaking and uncloaking
+    /// transitions, as cloaked.
+    pub(crate) fn is_cloaked_or_changing(&self, id: u64) -> bool {
+        self.records
+            .get(&id)
+            .is_some_and(|cloak| cloak.state != 0)
+    }
 }
 
 impl ObjectSubstrate {

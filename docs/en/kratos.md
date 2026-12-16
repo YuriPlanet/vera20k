@@ -444,7 +444,8 @@ warhead-armor versus + `GetFireError` `CanAttack`), and `Animation` (plays
 `ActiveAnim` at start, keeps `IdleAnim` alongside the host and retires it synchronously
 on end, then plays `DoneAnim`; the slot `Offset` rotates with the host's body
 facing, `IsOnWorld` fixes it to the world axes, and `IsOnTurret` adds the art
-`TurretOffset` and rotates with the turret facing),
+`TurretOffset` and rotates with the turret facing; `Anim.Idle.RemoveInCloak` kills the
+idle animation while the host is cloaked or transitioning and recreates it when visible),
 `DamageSelf.WarheadAnim` (plays the warhead's impact animation on each trigger) and
 `DamageSelf.Decloak` (without it a cloaked host takes direct health loss instead of
 `ReceiveDamage` unless the hit is lethal; with it damage uses the normal receiver),
@@ -471,7 +472,7 @@ under an active curtain/invulnerability unless set) and `AttachNeedMoney`/`Recei
 negative rejects money above its absolute value).
 
 Residual: the remaining effect/status modules are parsed into `KratosAeType` but their
-runtime consumers are not wired (`Animation` cloak remove/translucent/visibility,
+runtime consumers are not wired (`Animation` `TranslucentInCloak`/`Visibility`,
 `OverrideWeapon` execution,
 `Stand`, `ECM`, `ExtraFire`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, the "same side as firer" immunity particles, bullet-target

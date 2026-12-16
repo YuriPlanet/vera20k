@@ -1428,6 +1428,41 @@ fn animation_idle_is_killed_and_done_plays_when_the_effect_ends() {
 }
 
 #[test]
+fn animation_idle_remove_in_cloak_hides_and_respawns() {
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "[CloakAnim]\nDuration=-1\nAnim.Idle.Type=BOOM\nAnim.Idle.RemoveInCloak=yes\n",
+    );
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "CloakAnim",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(sim.anims().count(), 1, "idle animation shows while visible");
+    sim.substrate.install_cloak_state(target, 10, true);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        sim.anims().count(),
+        0,
+        "cloaking kills the idle animation with RemoveInCloak"
+    );
+    sim.substrate.remove_cloak(target);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        sim.anims().count(),
+        1,
+        "uncloaking recreates the idle animation"
+    );
+}
+
+#[test]
 fn animation_offset_uses_body_facing_or_world_axes() {
     for (is_on_world, body_facing) in [(false, 0x8000), (true, 0x8000)] {
         let (mut sim, rules, _firer, target) = scene(

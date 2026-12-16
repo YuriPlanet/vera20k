@@ -1487,6 +1487,7 @@ pub(crate) fn update_entity(
     rules: &RuleSet,
     frame: u32,
     host_power_off: bool,
+    host_cloaked: bool,
 ) -> KratosAeFrameActions {
     let mut actions = KratosAeFrameActions::default();
     if entities.get(id).is_none() {
@@ -1623,10 +1624,20 @@ pub(crate) fn update_entity(
                     .insert("gift:elite".to_owned(), 0);
             }
             if effect.animation.enabled() {
+                let idle_remove_in_cloak =
+                    effect.animation.idle.enabled && effect.animation.idle.remove_in_cloak;
+                if idle_remove_in_cloak {
+                    state.instances[idx]
+                        .counters
+                        .insert("anim:owner_cloak".to_owned(), i32::from(host_cloaked));
+                }
                 for (slot, anim_slot) in [
                     (1usize, &effect.animation.active),
                     (0usize, &effect.animation.idle),
                 ] {
+                    if slot == 0 && idle_remove_in_cloak && host_cloaked {
+                        continue;
+                    }
                     if anim_slot.enabled && !anim_slot.type_name.is_empty() {
                         if let Some(coord) = kratos_offset_world(
                             entities,
@@ -1723,6 +1734,55 @@ pub(crate) fn update_entity(
             }
         }
         sync_kratos_veterancy_counters(effect, &mut state.instances[idx], host_elite);
+        // Kratos `AnimationEffect::OnUpdate` (`AnimationEffect.cpp:190..229`):
+        // a transition between uncloaked and any hidden/transition cloak state
+        // kills the idle animation with `RemoveInCloak`, or recreates it when
+        // the host becomes visible again.
+        let idle_anim = &effect.animation.idle;
+        if !state.instances[idx].ended
+            && (state.instances[idx].hold || state.instances[idx].remaining > 1)
+            && effect.animation.enabled()
+            && idle_anim.enabled
+            && idle_anim.remove_in_cloak
+        {
+            let was_cloaked = state.instances[idx]
+                .counters
+                .get("anim:owner_cloak")
+                .copied()
+                .unwrap_or(0)
+                != 0;
+            if was_cloaked != host_cloaked {
+                state.instances[idx]
+                    .counters
+                    .insert("anim:owner_cloak".to_owned(), i32::from(host_cloaked));
+                if host_cloaked {
+                    if let Some(anim_id) = state.instances[idx].anims[0].take() {
+                        actions.animation.push(KratosAeAnimAction {
+                            host: id,
+                            kind: KratosAeAnimActionKind::Kill { anim_id },
+                        });
+                    }
+                } else if let Some(coord) =
+                    kratos_offset_world(entities, interner, rules, id, &idle_anim.offset, frame)
+                {
+                    if let Some(anim_id) = state.instances[idx].anims[0].take() {
+                        actions.animation.push(KratosAeAnimAction {
+                            host: id,
+                            kind: KratosAeAnimActionKind::Kill { anim_id },
+                        });
+                    }
+                    actions.animation.push(KratosAeAnimAction {
+                        host: id,
+                        kind: KratosAeAnimActionKind::Spawn {
+                            type_name: idle_anim.type_name.clone(),
+                            coord,
+                            slot: 0,
+                            type_index: state.instances[idx].type_index,
+                        },
+                    });
+                }
+            }
+        }
         if !state.instances[idx].hold {
             if state.instances[idx].remaining > 0 {
                 state.instances[idx].remaining -= 1;
@@ -4750,6 +4810,7 @@ impl Simulation {
             return;
         }
         let frame = self.session.binary_frame();
+        let host_cloaked = self.substrate.cloaks.is_cloaked_or_changing(id);
         let host_power_off = self.substrate.entities.get(id).is_some_and(|entity| {
             let owner = entity.owner();
             let low_power = self
@@ -4779,6 +4840,7 @@ impl Simulation {
                 rules,
                 frame,
                 host_power_off,
+                host_cloaked,
             )
         };
         let immune_emp = self
