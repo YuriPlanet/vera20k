@@ -1203,6 +1203,7 @@ fn play_startup_personal_rules(
             let mut rules = process_assets.personal_rules().clone();
             rules.set_retail_pathfinding(false);
             rules.set_unit_rebalance(false);
+            rules.set_production_queue_limit(0);
             rules.set_automation_allowed(false);
             rules
         }

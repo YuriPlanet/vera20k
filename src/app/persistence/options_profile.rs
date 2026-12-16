@@ -315,6 +315,8 @@ pub struct RetailOptionsProfile {
     /// 0, off, by default; read as
     /// [`crate::rules::personal_rules::admitted_superweapon_limit`] admits it.
     superweapon_limit: u8,
+    /// Optional Skirmish production queue size, including the active item.
+    production_queue_limit: i32,
     /// `[VERA] SuperweaponLimits=`: the Game Options' Superweapons page, the
     /// most of each superweapon one house may hold and 0 to keep that
     /// superweapon out of the game. `Name=Value` pairs, read by
@@ -660,6 +662,7 @@ impl Default for RetailOptionsProfile {
             retail_pathfinding: false,
             skirmish_cheats: false,
             superweapon_limit: 0,
+            production_queue_limit: 0,
         superweapon_limits: std::collections::BTreeMap::new(),
             wasm_budget: 0,
             automation_allowed: false,
@@ -722,7 +725,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 85 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 86 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -1041,6 +1044,9 @@ impl RetailOptionsProfile {
             );
             self.fix_original_bugs = vera.read_bool("FixOriginalBugs", self.fix_original_bugs);
             self.unit_rebalance = vera.read_bool("UnitRebalance", self.unit_rebalance);
+            self.set_production_queue_limit(
+                vera.read_int("ProductionQueueLimit", self.production_queue_limit),
+            );
             self.retail_pathfinding = vera.read_bool("RetailPathfinding", self.retail_pathfinding);
             self.wasm_budget =
                 u32::try_from(vera.read_int("WasmBudget", self.wasm_budget as i32)).unwrap_or(0);
@@ -1454,6 +1460,10 @@ impl RetailOptionsProfile {
                 ),
                 ("SuperweaponLimit", self.superweapon_limit.to_string()),
                 (
+                    "ProductionQueueLimit",
+                    self.production_queue_limit.to_string(),
+                ),
+                (
                     "SuperweaponLimits",
                     crate::rules::personal_rules::format_superweapon_limits(
                         &self.superweapon_limits,
@@ -1858,6 +1868,7 @@ impl RetailOptionsProfile {
         }
         rules.set_fix_original_bugs(self.fix_original_bugs());
         rules.set_unit_rebalance(self.unit_rebalance());
+        rules.set_production_queue_limit(self.production_queue_limit());
         rules.set_retail_pathfinding(self.retail_pathfinding());
         rules.set_building_production_queue(self.building_production_queue());
         rules.set_original_ai(self.original_ai());
@@ -1891,6 +1902,16 @@ impl RetailOptionsProfile {
     pub fn fix_original_bugs(&self) -> bool {
         self.fix_original_bugs
     }
+
+    pub fn production_queue_limit(&self) -> i32 {
+        self.production_queue_limit
+    }
+
+    pub fn set_production_queue_limit(&mut self, total: i32) {
+        self.production_queue_limit =
+            crate::util::play_profiles::admitted_production_queue_limit(total);
+    }
+
     pub fn unit_rebalance(&self) -> bool {
         self.unit_rebalance
     }
@@ -3870,6 +3891,35 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let reloaded_off = read(&compact_off.transform_settings(b""));
         assert!(!reloaded_off.touch_hud_compact_drawers);
         assert!(!reloaded_off.effective_compact_non_build_drawers());
+    }
+
+    #[test]
+    fn production_queue_limit_is_optional_and_round_trips_as_a_total() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        assert_eq!(read(b"").personal_rules().production_queue_limit(), None);
+        for (value, total) in [
+            ("50", 50),
+            ("1000", 1000),
+            ("bad", 0),
+            ("-1", 0),
+            ("1001", 0),
+        ] {
+            let mut profile = read(format!("[VERA]\nProductionQueueLimit={value}\n").as_bytes());
+            assert_eq!(profile.production_queue_limit(), total);
+            let saved = read(&profile.transform_settings(b""));
+            assert_eq!(saved.production_queue_limit(), total);
+            assert_eq!(
+                saved.personal_rules().production_queue_limit(),
+                (total > 0).then_some(total)
+            );
+            assert!(!saved.building_production_queue());
+            profile.set_production_queue_limit(0);
+            assert_eq!(
+                read(&profile.transform_settings(b"")).production_queue_limit(),
+                0
+            );
+        }
     }
 
     #[test]

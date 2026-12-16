@@ -32,6 +32,10 @@ pub struct PersonalRules {
     /// reads it from the rules every peer, save and replay reads. A network
     /// room shares its host's ([`HostRules`](crate::skirmish_launch::HostRules)).
     building_production_queue: bool,
+    /// Optional total items per offline Skirmish queue, including the active
+    /// order. Older saves and replays have no override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    production_queue_limit: Option<i32>,
     /// The per-superweapon limits (`[VERA] SuperweaponLimits=` in VERA.INI and
     /// the Game Options' Superweapons page). Keyed by the name
     /// `SuperWeapon=`/`SuperWeapon2=` writes, so a mod's own supers are
@@ -171,6 +175,17 @@ impl PersonalRules {
         self.fix_original_bugs
     }
 
+    pub fn set_production_queue_limit(&mut self, total: i32) {
+        let total = crate::util::play_profiles::admitted_production_queue_limit(total);
+        self.production_queue_limit = (total > 0).then_some(total);
+    }
+
+    pub fn production_queue_limit(&self) -> Option<i32> {
+        // A replay can supply this field directly, bypassing the setter.
+        self.production_queue_limit
+            .filter(|&total| crate::util::play_profiles::admitted_production_queue_limit(total) > 0)
+    }
+
     pub fn set_unit_rebalance(&mut self, on: bool) {
         self.unit_rebalance = on;
     }
@@ -219,6 +234,7 @@ impl PersonalRules {
             || self.superweapon_limit != 0
             || !self.superweapon_limits.is_empty()
             || self.building_production_queue
+            || self.production_queue_limit().is_some()
             || self.original_ai
             || self.fix_original_bugs
             || self.unit_rebalance
@@ -272,6 +288,17 @@ impl PersonalRules {
         if self.building_production_queue {
             general.push_str("BuildingProductionQueue=yes\n");
         }
+        if let Some(total) = self.production_queue_limit() {
+            // The factory counts waiting orders only. Respect a mod that
+            // disables queues or already allows more. Modes and maps load later.
+            let waiting = total - 1;
+            let existing = root
+                .section("General")
+                .map_or(5, |section| section.read_int("MaximumQueuedObjects", 5));
+            if (1..waiting).contains(&existing) {
+                general.push_str(&format!("MaximumQueuedObjects={waiting}\n"));
+            }
+        }
         if self.original_ai {
             general.push_str("VeraAI=no\n");
         }
@@ -314,6 +341,9 @@ impl PersonalRules {
         }
         if self.building_production_queue {
             header.push_str("BuildingProductionQueue=yes\n");
+        }
+        if let Some(total) = self.production_queue_limit() {
+            header.push_str(&format!("ProductionQueueLimit={total}\n"));
         }
         if self.per_factory_queues {
             header.push_str("PerFactoryQueues=yes\n");
@@ -1173,6 +1203,91 @@ mod tests {
         let ultra_ape = rules.warhead("UltraAPE").unwrap();
         assert_eq!((ultra_ape.verses_f64[4] * 100.0).round() as i32, 50);
         assert_eq!((ultra_ape.verses_f64[9] * 100.0).round() as i32, 100);
+    }
+
+    #[test]
+    fn production_queue_limit_preserves_default_and_serializes_only_when_enabled() {
+        let mut personal = PersonalRules::default();
+        let old = serde_json::to_value(&personal).unwrap();
+        assert!(old.get("production_queue_limit").is_none());
+        assert_eq!(
+            serde_json::from_value::<PersonalRules>(old.clone()).unwrap(),
+            personal
+        );
+        assert!(personal.compatibility_crc().is_none());
+        let mut digests = std::collections::BTreeSet::new();
+        for total in [50, 100, 250, 500, 1000] {
+            personal.set_production_queue_limit(total);
+            let encoded = serde_json::to_value(&personal).unwrap();
+            assert_eq!(encoded["production_queue_limit"], total);
+            let restored: PersonalRules = serde_json::from_value(encoded).unwrap();
+            assert_eq!(restored, personal);
+            assert!(digests.insert(restored.compatibility_crc().unwrap()));
+        }
+        for total in [0, -1, 1, 30, 99, 1001, i32::MAX] {
+            personal.set_production_queue_limit(total);
+            assert_eq!(serde_json::to_value(&personal).unwrap(), old);
+            let mut raw = old.clone();
+            raw["production_queue_limit"] = total.into();
+            let restored: PersonalRules = serde_json::from_value(raw).unwrap();
+            assert_eq!(restored.production_queue_limit(), None);
+            assert!(!restored.in_effect());
+        }
+    }
+
+    #[test]
+    fn production_queue_limit_counts_the_active_item_and_respects_authored_limits() {
+        for (root, total, expected) in [
+            (29, 0, 29),
+            (29, 50, 49),
+            (29, 1000, 999),
+            (0, 100, 0),
+            (-1, 100, -1),
+            (999, 100, 999),
+        ] {
+            let data = format!("[General]\nMaximumQueuedObjects={root}\n");
+            let mut owner = sources(data.as_bytes())
+                .into_owner(Default::default(), Default::default())
+                .unwrap();
+            owner.set_production_queue_limit(total);
+            let (rules, _, _, _) = owner
+                .load_scenario(
+                    NativeScenarioRulesPrefix::NonCampaign(None),
+                    &IniFile::empty(),
+                )
+                .unwrap()
+                .into_parts();
+            assert_eq!(rules.general.maximum_queued_objects, expected);
+            assert!(!rules.general.building_production_queue);
+            assert!(!rules.general.per_factory_queues);
+        }
+        let mut owner = sources(b"[General]\nMaximumQueuedObjects=29\n")
+            .into_owner(Default::default(), Default::default())
+            .unwrap();
+        owner.set_production_queue_limit(250);
+        owner.set_building_production_queue(true);
+        owner.set_per_factory_queues(true);
+        let mode = IniFile::from_str("[General]\nMaximumQueuedObjects=17\n");
+        let map = IniFile::from_str("[General]\nMaximumQueuedObjects=7\n");
+        let empty = IniFile::empty();
+        for (prefix, overrides, expected) in [
+            (None, &empty, 249),
+            (Some(&mode), &empty, 17),
+            (Some(&mode), &map, 7),
+        ] {
+            let (rules, _, _, _) = owner
+                .load_scenario(NativeScenarioRulesPrefix::NonCampaign(prefix), overrides)
+                .unwrap()
+                .into_parts();
+            assert_eq!(rules.general.maximum_queued_objects, expected);
+            assert!(rules.general.building_production_queue && rules.general.per_factory_queues);
+        }
+        owner.set_production_queue_limit(0);
+        let (rules, _, _, _) = owner
+            .load_scenario(NativeScenarioRulesPrefix::NonCampaign(None), &empty)
+            .unwrap()
+            .into_parts();
+        assert_eq!(rules.general.maximum_queued_objects, 29);
     }
 
     /// The experimental per-factory queues reach the simulation as the
