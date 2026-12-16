@@ -819,6 +819,25 @@ pub(crate) struct KratosAeAttackBeaconAction {
 }
 
 #[derive(Clone)]
+pub(crate) enum KratosAeAnimActionKind {
+    Spawn {
+        type_name: String,
+        coord: DriveCoord,
+        slot: usize,
+        type_index: usize,
+    },
+    Kill {
+        anim_id: u64,
+    },
+}
+
+#[derive(Clone)]
+pub(crate) struct KratosAeAnimAction {
+    host: u64,
+    kind: KratosAeAnimActionKind,
+}
+
+#[derive(Clone)]
 pub(crate) struct KratosAeTeleportAction {
     id: u64,
     destination: DriveCoord,
@@ -848,6 +867,7 @@ pub(crate) struct KratosAeFrameActions {
     damage_self: Vec<KratosAeDamageTrigger>,
     broadcast: Vec<KratosAeBroadcastAction>,
     attack_beacon: Vec<KratosAeAttackBeaconAction>,
+    animation: Vec<KratosAeAnimAction>,
     teleport: Vec<KratosAeTeleportAction>,
     scatter: Vec<KratosAeScatterAction>,
     black_hole: Vec<KratosAeBlackHoleAction>,
@@ -1282,6 +1302,37 @@ pub(crate) fn update_entity(
             }
             state.instances[idx].started = true;
             started_now = true;
+            if effect.animation.enabled() {
+                let facing = entities
+                    .get_mut_with_body_facing(id)
+                    .map(|(_, facing)| facing.current(frame))
+                    .unwrap_or(0);
+                let host_coord = entities.get(id).map(|entity| {
+                    crate::sim::movement::ground_pose::position_world_coord(&entity.position)
+                });
+                if let Some(host_coord) = host_coord {
+                    for (slot, anim_slot) in [
+                        (1usize, &effect.animation.active),
+                        (0usize, &effect.animation.idle),
+                    ] {
+                        if anim_slot.enabled && !anim_slot.type_name.is_empty() {
+                            actions.animation.push(KratosAeAnimAction {
+                                host: id,
+                                kind: KratosAeAnimActionKind::Spawn {
+                                    type_name: anim_slot.type_name.clone(),
+                                    coord: kratos_flh_world(
+                                        host_coord,
+                                        anim_slot.offset.offset,
+                                        facing,
+                                    ),
+                                    slot,
+                                    type_index: state.instances[idx].type_index,
+                                },
+                            });
+                        }
+                    }
+                }
+            }
             if !state.instances[idx].hold {
                 state.instances[idx].remaining = state.instances[idx].duration_total;
             }
@@ -2449,6 +2500,36 @@ pub(crate) fn update_entity(
             }
         }
         if state.instances[idx].ended {
+            if let Some(idle) = state.instances[idx].anims[0].take() {
+                actions.animation.push(KratosAeAnimAction {
+                    host: id,
+                    kind: KratosAeAnimActionKind::Kill { anim_id: idle },
+                });
+            }
+            if effect.animation.done.enabled && !effect.animation.done.type_name.is_empty() {
+                let facing = entities
+                    .get_mut_with_body_facing(id)
+                    .map(|(_, facing)| facing.current(frame))
+                    .unwrap_or(0);
+                let host_coord = entities.get(id).map(|entity| {
+                    crate::sim::movement::ground_pose::position_world_coord(&entity.position)
+                });
+                if let Some(host_coord) = host_coord {
+                    actions.animation.push(KratosAeAnimAction {
+                        host: id,
+                        kind: KratosAeAnimActionKind::Spawn {
+                            type_name: effect.animation.done.type_name.clone(),
+                            coord: kratos_flh_world(
+                                host_coord,
+                                effect.animation.done.offset.offset,
+                                facing,
+                            ),
+                            slot: 3,
+                            type_index: state.instances[idx].type_index,
+                        },
+                    });
+                }
+            }
             names_to_delay.push((
                 effect.name.clone(),
                 random_range(rng, effect.random_delay, effect.delay),
@@ -4166,6 +4247,58 @@ impl Simulation {
         }
     }
 
+    /// Kratos `AnimationEffect` (`AnimationEffect.cpp:94`): `ActiveAnim` plays
+    /// at start, `IdleAnim` persists until the effect ends, and `DoneAnim`
+    /// plays when the effect ends. Hit playback is not wired yet.
+    fn apply_kratos_animation_action(&mut self, action: KratosAeAnimAction, rules: &RuleSet) {
+        match action.kind {
+            KratosAeAnimActionKind::Kill { anim_id } => {
+                // `AnimationEffect::KillIdleAnim` calls `AnimClass::UnInit`
+                // directly, so retire the anim synchronously.
+                self.scalar_delete_anim(anim_id);
+            }
+            KratosAeAnimActionKind::Spawn {
+                type_name,
+                coord,
+                slot,
+                type_index,
+            } => {
+                let Some(owner) = self
+                    .substrate
+                    .entities
+                    .get(action.host)
+                    .map(|entity| entity.owner())
+                else {
+                    return;
+                };
+                let type_id = self.interner.intern(type_name.as_str());
+                let Some(anim_id) = self.spawn_owned_anim(
+                    rules,
+                    type_id,
+                    coord.into(),
+                    0,
+                    0,
+                    owner,
+                    Some(action.host),
+                    Some(action.host),
+                ) else {
+                    return;
+                };
+                if slot == 0 {
+                    if let Some(entity) = self.substrate.entities.get_mut(action.host) {
+                        let mut state = entity.take_kratos_attach_effects();
+                        if let Some(instance) = state.instances.iter_mut().find(|instance| {
+                            instance.started && !instance.ended && instance.type_index == type_index
+                        }) {
+                            instance.anims[slot] = Some(anim_id);
+                        }
+                        entity.set_kratos_attach_effects(state);
+                    }
+                }
+            }
+        }
+    }
+
     /// Kratos `AttackBeaconEffect::OnUpdate` (`AttackBeaconEffect.cpp:33`):
     /// nearby idle/guard technos are recruited by setting their attack target
     /// to the beacon host (or its cell), with per-type and total limits.
@@ -4628,6 +4761,9 @@ impl Simulation {
         }
         for action in actions.attack_beacon {
             self.apply_kratos_attack_beacon_action(action, rules);
+        }
+        for action in actions.animation {
+            self.apply_kratos_animation_action(action, rules);
         }
         for action in actions.teleport {
             if let Some((entity, attack_target)) = self

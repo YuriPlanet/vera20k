@@ -458,7 +458,7 @@ pub struct KratosAeAnimation {
 }
 
 impl KratosAeAnimation {
-    fn enabled(&self) -> bool {
+    pub fn enabled(&self) -> bool {
         self.idle.enabled || self.active.enabled || self.hit.enabled || self.done.enabled
     }
 

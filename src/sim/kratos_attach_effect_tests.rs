@@ -10,8 +10,9 @@ fn rules_with(wh_ini: &str, extra: &str) -> RuleSet {
     let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "[Countries]\n0=Americans\n1=Russians\n\
          [VehicleTypes]\n0=FIRER\n1=TARGET\n2=GIFT\n\
-         [AnimTypes]\n0=BOOM\n\
+         [AnimTypes]\n0=BOOM\n1=FLASH\n\
          [BOOM]\nLoopCount=1\nRate=450\n\
+         [FLASH]\nLoopCount=1\nRate=450\n\
          [WeaponTypes]\n0=GUN\n\
          [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
          [Warheads]\n0=WH\n\
@@ -21,9 +22,11 @@ fn rules_with(wh_ini: &str, extra: &str) -> RuleSet {
          [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n{extra}"
     )))
     .expect("rules");
-    let mut art =
-        crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str("[BOOM]\nEnd=10\n"));
+    let mut art = crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(
+        "[BOOM]\nEnd=10\n[FLASH]\nEnd=10\n",
+    ));
     art.bind_anim_frame_count_for_test("BOOM", 10);
+    art.bind_anim_frame_count_for_test("FLASH", 10);
     rules.replace_art_registry_for_test(art);
     rules
 }
@@ -1093,5 +1096,58 @@ fn attack_beacon_recruits_a_nearby_idle_unit_to_target_the_host() {
         target_kind,
         Some(crate::sim::combat::TargetKind::Entity(target)),
         "recruited unit targets the beacon host"
+    );
+}
+
+#[test]
+fn animation_active_plays_on_start() {
+    let (mut sim, rules, _firer, target) = scene("", "[Glow]\nDuration=-1\nActiveAnim=FLASH\n");
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "Glow",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        sim.anims().count(),
+        1,
+        "ActiveAnim spawns when the effect starts"
+    );
+}
+
+#[test]
+fn animation_idle_is_killed_and_done_plays_when_the_effect_ends() {
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "[Ring]\nDuration=2\nAnim.Idle.Type=FLASH\nDoneAnim=BOOM\n",
+    );
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "Ring",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        sim.anims().count(),
+        1,
+        "IdleAnim spawns while the effect runs"
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        sim.anims().count(),
+        1,
+        "ending kills IdleAnim and leaves only DoneAnim"
     );
 }

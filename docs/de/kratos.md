@@ -272,10 +272,12 @@ mit Ring-Suche nach einer freien Zelle) und `DestroyAnim` (spielt beim Host-Tod 
 konfigurierte `Types`/`Random`-Animation) und `AttackBeacon` (`Rate`/`TriggeredTimes`-
 getakteter Scan nach wartenden/Wach-Einheiten in Reichweite; `Types`/`Nums` und
 Gesamt-`Count` begrenzen die Rekrutierung auf Host bzw. Host-Zelle, standardmäßig nur
-das eigene Haus und bei zivilen Hosts deaktiviert).
+das eigene Haus und bei zivilen Hosts deaktiviert) und `Animation` (spielt beim Start
+`ActiveAnim`, hält `IdleAnim` am Host und entfernt sie beim Ende synchron, danach
+`DoneAnim`, mit Slot-`Offset` als hostrelativem FLH).
 
 Residuen: Die übrigen Effekt-/Statusmodule werden in `KratosAeType` gelesen, ihre
-Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Animation` Idle/Active/Hit/Done,
+Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Animation`-Trefferanimation,
 `Deselect`- und `Paintball`-UI-/Render-Konsumenten, `OverrideWeapon`-Ausführung,
 `Stand`, `FireSuper`, `Transform`, `ECM`,
 `ExtraFire`, `AutoWeapon`, `Host`, `Info`, `Pump`,

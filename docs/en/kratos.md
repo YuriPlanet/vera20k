@@ -424,10 +424,12 @@ ring search for a free cell when the host cell is occupied), `DestroyAnim` (play
 the configured `Types`/`Random` animation on host death) and `AttackBeacon`
 (`Rate`/`TriggeredTimes`-paced scan of idle/guard units in range, recruiting them by
 `Types`/`Nums` and total `Count` to attack the host or its cell; defaults to the
-host's own house and deactivates on civilian hosts).
+host's own house and deactivates on civilian hosts), and `Animation` (plays
+`ActiveAnim` at start, keeps `IdleAnim` alongside the host and retires it synchronously
+on end, then plays `DoneAnim`, using the slot `Offset` as host-relative FLH).
 
 Residual: the remaining effect/status modules are parsed into `KratosAeType` but their
-runtime consumers are not wired (`Animation` Idle/Active/Hit/Done playback,
+runtime consumers are not wired (`Animation` hit playback,
 `Deselect` and `Paintball` UI/render consumers, `OverrideWeapon` execution,
 `Stand`, `FireSuper`, `Transform`, `ECM`,
 `ExtraFire`, `AutoWeapon`, `Host`, `Info`, `Pump`,
