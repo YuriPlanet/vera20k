@@ -233,14 +233,18 @@ pub fn sync(
 }
 
 fn localized(strings: &Strings, key: &str, parameter: Option<u8>) -> String {
-    // Ares supplies these labels with its own string table. An original
-    // installation can expose the commands without that table.
+    // Extension commands can be available without the matching string table.
+    // Keep an installed or mod-supplied command name whenever one exists.
     let fallback = match key {
         "TXT_TOGGLE_POWER" => Some("VERA:TogglePower"),
         "TXT_TOGGLE_POWER_DESC" => Some("VERA:TogglePowerDesc"),
         "TXT_FPS_COUNTER" => Some("VERA:AresFpsCounter"),
         "TXT_FPS_COUNTER_DESC" => Some("VERA:AresFpsCounterDesc"),
         "TXT_DEVELOPMENT" => Some(hotkeys::catalog::VERA_CATEGORY_KEY),
+        "TXT_FIRE_TACTICAL_SW_XX" => Some("VERA:SidebarSlot"),
+        "TXT_FIRE_TACTICAL_SW_XX_DESC" => Some("VERA:SidebarSlotDesc"),
+        "TXT_TOGGLE_SW_SIDEBAR" => Some("VERA:ToggleLeftSidebar"),
+        "TXT_TOGGLE_SW_SIDEBAR_DESC" => Some("VERA:ToggleLeftSidebarDesc"),
         _ => None,
     };
     let text = match fallback {
@@ -879,6 +883,47 @@ mod tests {
         for (key, label) in labels {
             assert_eq!(localized(&custom, key, None), label);
         }
+    }
+
+    #[test]
+    fn sidebar_shortcut_names_keep_slot_numbers_and_custom_text() {
+        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "[General]\nPhobos=yes\n[GlobalControls]\nSuperWeaponSidebarKeysEnabled=yes\n",
+        ))
+        .unwrap();
+        let fallback = Strings::new(Some(vera20k_rules::assets::csf_file::test_csf(&[(
+            "TXT_INTERFACE",
+            "Interface",
+        )])));
+        let rows = command_rows(Some(&rules), &fallback);
+        let catalog = registered_commands();
+        let by_name = |name: &str| {
+            rows.iter()
+                .find(|row| catalog[row.command_index].ini_name == name)
+                .unwrap()
+        };
+        for number in 1..=10 {
+            let item = by_name(&format!("FireTacticalSW{number}"));
+            for text in [&item.name, &item.description] {
+                assert!(text.contains(&number.to_string()));
+                assert!(!text.contains("%d") && !text.starts_with("MISSING:"));
+            }
+        }
+        let toggle = by_name("Toggle Super Weapon Sidebar");
+        assert!(!toggle.name.starts_with("MISSING:"));
+        assert!(!toggle.description.starts_with("MISSING:"));
+        let custom = Strings::new(Some(vera20k_rules::assets::csf_file::test_csf(&[
+            ("TXT_FIRE_TACTICAL_SW_XX", "Custom %2d"),
+            ("TXT_TOGGLE_SW_SIDEBAR", "Custom bar"),
+        ])));
+        assert_eq!(
+            localized(&custom, "TXT_FIRE_TACTICAL_SW_XX", Some(3)),
+            "Custom  3"
+        );
+        assert_eq!(
+            localized(&custom, "TXT_TOGGLE_SW_SIDEBAR", None),
+            "Custom bar"
+        );
     }
 
     #[cfg(not(windows))]
