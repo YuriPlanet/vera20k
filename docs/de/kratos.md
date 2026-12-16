@@ -81,6 +81,27 @@ NoMoneyNoTalk=1000
 
 Kratos führt es in `TechnoStatus::CanFire_CheckWeapon` an seinem `TechnoClass::CanFire` Hook aus (`0x6FC339`, Ablehnung `0x6FCB7E` = ILLEGAL), und seine AE kann stattdessen den Wert liefern (`src/Ext/TechnoType/Status/CanFireCheck.cpp`). VERA liest die beiden Waffenschlüssel in `kratos_read` und beantwortet sie in `sim::combat::fire_error` neben den anderen Zweigen dieses Hakens. Der AttachEffect, der einen Wert liefert, wird nicht portiert: Es zählt nur der eigene Schlüssel der Waffe.
 
+## KI darf Freunde angreifen
+
+`[CombatDamage] AllowAIAttackFriendlies=` (Boolean, Standard nein) verhindert, dass
+`TechnoClass::AI_Update` eines Computerhauses ein Ziel gewaltsam entfernt, das einem Verbündeten
+gehört. Es lässt Zielscans keine Verbündeten auswählen; es hält nur ein bereits ausgewähltes
+verbündetes Ziel zugewiesen.
+
+```ini
+[CombatDamage]
+AllowAIAttackFriendlies=yes
+```
+
+Kratos definiert den Wert auf `CombatDamageData` (`src/Ext/Common/CommonStatus.h`, Standard
+false) und hakt `TechnoClass_Update_NotHuman_ClearTarget_Stand` bei `0x6FA45D` ein
+(`src/Hooks/StandExtHook.cpp`). Bei aktivem Schalter springt die Steuerung nach `0x6FA472` und
+überspringt das `Assign_Target(NULL)` am Ende des Computerhaus-Drops
+(`0x006FA30C..0x006FA46C`). VERA liest den Schlüssel in `rules::kratos_ai_attack_friendlies`
+(innerhalb `kratos_read`, sodass sein Vorhandensein Kratos im Auto-Modus einschaltet) und
+überspringt den Drop in `world::techno_ai::allied_target_drop_step`. Die separate
+Kratos-Stand-Bedingung am selben Hook wird nicht portiert.
+
 ## Originalprojekt und Autoren
 
 VERA20K implementiert das Verhalten in Rust. `Kratos.dll` wird nicht geladen und Kratos-Binärdateien werden nicht neu verteilt; jedes portierte Stück ist aus der daneben genannten Kratos-Quelle übersetzt.
@@ -94,12 +115,14 @@ Die hier portierten Funktionen stammen aus:
 - Infanteriefeuer-Offsets (`CrawlingFLH`) – **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/CrawlingFLH.cpp` und `CrawlingFLHData.h`.
 - Reine Luftabwehrprojektile (`AAOnly`) – **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/Status/CanFireCheck.cpp`.
 - Waffengeldtor (`NoMoneyNoTalk`) – **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/Status/CanFireCheck.cpp`.
+- KI greift Verbündete an (`AllowAIAttackFriendlies`) – **双杀步枪 (ChrisLv_CN)**,
+  `src/Ext/Common/CommonStatus.h` und `src/Hooks/StandExtHook.cpp`.
 
 ## VERA20K-Portierungsguthaben
 
 Bei den Rust-Ports handelt es sich um einzelne VERA20K-Beiträge; GitHub-Benutzernamen benennen die zusammengeführten Pull-Anfragen, die jede Kette trugen:
 
-- **1372704087** – der Kratos-Schalter, der Liegendschuss-Offset (`CrawlingFLH`), das Nur-Luft-Projektil (`AAOnly`) und das Waffengeldtor (`NoMoneyNoTalk`).
+- **1372704087** – der Kratos-Schalter, der Liegendschuss-Offset (`CrawlingFLH`), das Nur-Luft-Projektil (`AAOnly`), das Waffengeldtor (`NoMoneyNoTalk`) und der Schalter für KI-Angriffe auf Verbündete (`AllowAIAttackFriendlies`).
 
 简体中文:[Kratos-Erweiterungsunterstützung](../zh-CN/kratos.md) · [Erweiterungsunterstützung und ursprüngliche Autoren](../zh-CN/credits.md).
 
