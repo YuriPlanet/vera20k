@@ -166,6 +166,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Local-only screen shake](phobos-local-screen-shake.md) (`ShakeIsLocal` per warhead and globally)
 - [Warhead debris animations and limits](phobos-warhead-debris-anims.md) (`DebrisAnims`, `Debris.Conventional`, `DebrisTypes.Limit` and `DebrisMinimums` per warhead, with the global `Debris.Conventional`)
 - [Rocker amplitude](phobos-rocker-amplitude.md) (`Rocker.AmplitudeMultiplier` and `Rocker.AmplitudeOverride` per warhead)
+- [Parasite grapple and particle overrides](phobos-parasite-grapple.md) (`Parasite.GrappleAnim`, `Parasite.ParticleSystem`, `Parasite.DisableParticleSystem` and `Parasite.CullingTarget`, globally and per warhead)
 - [Airstrike flare](phobos-airstrike-flare.md) (`LaserTargetColor` and `AirstrikeLineColor` per TechnoType, and the line depth fix)
 - [AttachEffect](phobos-attach-effect.md) (`[AttachEffectTypes]` catalog, warhead and TechnoType attach lists, stat multipliers, tint, discard conditions, expire/revenge/reflect weapons and the weapon-side gates)
 - [Critical hits](phobos-critical-hit.md) (per-warhead `Crit.*` chance, extra damage, second warhead and animations, `ImmuneToCrit`, rank abilities)

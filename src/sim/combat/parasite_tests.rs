@@ -333,6 +333,291 @@ fn squid_grapple_wake_uses_the_victim_type_animation() {
     });
 }
 
+/// `RULES` with Phobos parasite overrides inserted and the two empty
+/// particle systems the bite's spark lookup needs.
+fn rules_with_parasite_particle(general: &str, combat_damage: &str, warhead: &str) -> RuleSet {
+    let text = RULES
+        .replace("[General]\n", &format!("[General]\n{general}\n"))
+        .replace(
+            "[CombatDamage]\n",
+            &format!("[CombatDamage]\n{combat_damage}\n"),
+        )
+        .replace("[Parasite]\n", &format!("[Parasite]\n{warhead}\n"))
+        + "\n[ParticleSystems]\n0=SPARKS\n1=CUSTOM\n[SPARKS]\n[CUSTOM]\n";
+    rules_with_ini(&IniFile::from_str(&text))
+}
+
+/// `RULES` plus a squid, its grapple weapon and three registered grapple
+/// animations with bound frame counts.
+fn rules_with_parasite_anim(general: &str, audio: &str, warhead: &str) -> RuleSet {
+    let text = RULES
+        .replace(
+            "[VehicleTypes]\n0=DRON\n1=MTNK\n2=DLPH\n3=MCV\n4=TRAN\n",
+            "[VehicleTypes]\n0=DRON\n1=MTNK\n2=DLPH\n3=MCV\n4=TRAN\n5=SQD\n",
+        )
+        .replace("[General]\n", &format!("[General]\n{general}\n"))
+        .replace("[Parasite]\n", &format!("[Parasite]\n{warhead}\n"))
+        + &format!(
+            "\n[AudioVisual]\n{audio}\n\
+             [SQD]\nStrength=300\nArmor=heavy\nSpeed=8\nSight=4\nNaval=yes\nOrganic=yes\n\
+             MovementZone=Water\nLocomotor={{4A582741-9839-11d1-B709-00A024DDAFD1}}\n\
+             Primary=SquidGrab\n\
+             [SquidGrab]\nDamage=50\nROF=60\nRange=1.5\nProjectile=Invisible\nSpeed=30\n\
+             Warhead=Parasite\nLimboLaunch=yes\n\
+             [Animations]\n0=SQDG\n1=GLOBAL_G\n2=WH_G\n"
+        );
+    let art = "[DRON]\nPrimaryFireFLH=0,0,30\n\
+               [SQDG]\nEnd=240\nRate=100\nAltPalette=yes\n\
+               [GLOBAL_G]\nEnd=30\nRate=100\n[WH_G]\nEnd=30\nRate=100\n";
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(&text),
+        &IniFile::from_str(art),
+    )
+    .expect("parasite animation rules");
+    rules.replace_art_registry_for_test(crate::rules::art_data::ArtRegistry::from_ini(
+        &IniFile::from_str(art),
+    ));
+    rules.bind_anim_frame_count_for_test("SQDG", 240);
+    rules.bind_anim_frame_count_for_test("GLOBAL_G", 30);
+    rules.bind_anim_frame_count_for_test("WH_G", 30);
+    rules
+}
+
+/// Run one real drone-versus-tank bite and return the particle systems left
+/// alive in the simulation fixture (their lifetime is infinite by default).
+fn parasite_bite_particles(rules: &RuleSet) -> Vec<String> {
+    let mut arena = Arena::new(rules);
+    let drone = arena.spawn(rules, "DRON", "Russians", (10, 10));
+    let tank = arena.spawn(rules, "MTNK", "Americans", (11, 10));
+    arena.infect(rules, drone, tank);
+    arena.until(rules, 90, |sim| {
+        sim.substrate
+            .entities
+            .health(tank)
+            .is_none_or(|health| health.current() < 300)
+    });
+    arena
+        .sim
+        .particle_systems()
+        .iter()
+        .map(|(_, system)| rules.particle_system_type(system.type_id()).name.clone())
+        .collect()
+}
+
+/// Run a squid grapple and return the grapple animation type name chosen for
+/// the dolphin, after the grapple phase has started.
+fn parasite_grapple_anim_name(rules: &RuleSet) -> Option<String> {
+    let mut arena = squid_arena(rules);
+    let squid = arena.spawn(rules, "SQD", "Russians", (10, 10));
+    let dolphin = arena.spawn(rules, "DLPH", "Americans", (11, 10));
+    arena.infect(rules, squid, dolphin);
+    arena.until(rules, 20, |sim| {
+        sim.substrate
+            .entities
+            .get(squid)
+            .and_then(|entity| entity.parasite().class())
+            .is_some_and(|class| class.grapple().phase() != 0)
+    });
+    let anim = arena
+        .sim
+        .substrate
+        .entities
+        .get(squid)
+        .and_then(|entity| entity.parasite().class())
+        .and_then(|class| class.grapple().anim());
+    anim.map(|id| {
+        arena
+            .sim
+            .interner
+            .resolve(arena.sim.anim(id).expect("grapple anim is live").type_id())
+            .to_string()
+    })
+}
+
+/// Phobos `Parasite.CullingTarget`: widening to `units` culls a tank on the
+/// first bite, `none` leaves an infantry victim on normal damage, and
+/// `[General] Phobos=no` restores the stock Infantry culling.
+#[test]
+fn parasite_culling_target_culls_units_and_none_spares_infantry() {
+    let rules = rules_with_parasite_particle(
+        "Phobos=yes",
+        "DefaultSparkSystem=SPARKS",
+        "Parasite.CullingTarget=units",
+    );
+    let mut arena = Arena::new(&rules);
+    let drone = arena.spawn(&rules, "DRON", "Russians", (10, 10));
+    let tank = arena.spawn(&rules, "MTNK", "Americans", (11, 10));
+    arena.infect(&rules, drone, tank);
+    arena.until(&rules, 90, |sim| {
+        sim.substrate
+            .entities
+            .health(tank)
+            .is_none_or(|health| health.current() == 0)
+    });
+
+    let rules = rules_with_parasite_particle(
+        "Phobos=yes",
+        "DefaultSparkSystem=SPARKS",
+        "Parasite.CullingTarget=none",
+    );
+    let mut arena = Arena::new(&rules);
+    let drone = arena.spawn(&rules, "DRON", "Russians", (10, 10));
+    let gi = arena.spawn(&rules, "E1", "Americans", (11, 10));
+    arena.infect(&rules, drone, gi);
+    let mut hp = arena
+        .sim
+        .substrate
+        .entities
+        .health(gi)
+        .map(|health| health.current());
+    if hp == Some(125) {
+        // The bite takes its non-culling branch without advancing the world
+        // tick; the arena fixture has no native house for surviving infantry
+        // fear on the following frame.
+        arena.sim.parasite_ai_for_victim(
+            gi,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        hp = arena
+            .sim
+            .substrate
+            .entities
+            .health(gi)
+            .map(|health| health.current());
+    }
+    assert_eq!(
+        hp,
+        Some(75),
+        "without culling the infantry victim takes DroneJump's 50 damage"
+    );
+
+    let rules = rules_with_parasite_particle(
+        "Phobos=no",
+        "DefaultSparkSystem=SPARKS",
+        "Parasite.CullingTarget=units",
+    );
+    let mut arena = Arena::new(&rules);
+    let drone = arena.spawn(&rules, "DRON", "Russians", (10, 10));
+    let tank = arena.spawn(&rules, "MTNK", "Americans", (11, 10));
+    arena.infect(&rules, drone, tank);
+    arena.until(&rules, 90, |sim| {
+        sim.substrate
+            .entities
+            .health(tank)
+            .is_some_and(|health| health.current() < 300)
+    });
+    assert_eq!(
+        arena
+            .sim
+            .substrate
+            .entities
+            .health(tank)
+            .map(|health| health.current()),
+        Some(250),
+        "[General] Phobos=no ignores the custom culling target"
+    );
+}
+
+/// Phobos `Parasite.ParticleSystem` and `Parasite.DisableParticleSystem`:
+/// warhead overrides, the global `[CombatDamage]` disable and the Phobos
+/// switch all select whether and which spark system the bite creates.
+#[test]
+fn parasite_particle_overrides_follow_warhead_global_and_phobos_switch() {
+    let names = [String::from("SPARKS")];
+    let custom = [String::from("CUSTOM")];
+    let none: [String; 0] = [];
+
+    let rules = rules_with_parasite_particle(
+        "Phobos=yes",
+        "DefaultSparkSystem=SPARKS",
+        "Parasite.ParticleSystem=CUSTOM",
+    );
+    assert_eq!(parasite_bite_particles(&rules), custom);
+
+    let rules = rules_with_parasite_particle(
+        "Phobos=yes",
+        "DefaultSparkSystem=SPARKS\nParasite.DisableParticleSystem=yes",
+        "Parasite.DisableParticleSystem=no",
+    );
+    assert_eq!(parasite_bite_particles(&rules), names);
+
+    let rules = rules_with_parasite_particle(
+        "Phobos=yes",
+        "DefaultSparkSystem=SPARKS\nParasite.DisableParticleSystem=yes",
+        "",
+    );
+    assert_eq!(parasite_bite_particles(&rules), none);
+
+    let rules = rules_with_parasite_particle(
+        "Phobos=yes",
+        "DefaultSparkSystem=SPARKS",
+        "Parasite.ParticleSystem=MISSING",
+    );
+    assert_eq!(parasite_bite_particles(&rules), names);
+
+    let rules = rules_with_parasite_particle(
+        "Phobos=yes",
+        "DefaultSparkSystem=SPARKS",
+        "Parasite.ParticleSystem=none",
+    );
+    assert_eq!(parasite_bite_particles(&rules), names);
+
+    let rules = rules_with_parasite_particle(
+        "Phobos=no",
+        "DefaultSparkSystem=SPARKS",
+        "Parasite.ParticleSystem=CUSTOM",
+    );
+    assert_eq!(parasite_bite_particles(&rules), names);
+}
+
+/// Phobos `Parasite.GrappleAnim`: warhead override, `[AudioVisual]` fallback,
+/// explicit `none`, unknown-value retention and the stock `SQDG` default.
+#[test]
+fn parasite_grapple_anim_priority_and_phobos_switch() {
+    let rules = rules_with_parasite_anim(
+        "Phobos=yes",
+        "Parasite.GrappleAnim=GLOBAL_G",
+        "Parasite.GrappleAnim=WH_G",
+    );
+    assert_eq!(parasite_grapple_anim_name(&rules).as_deref(), Some("WH_G"));
+
+    let rules = rules_with_parasite_anim("Phobos=yes", "Parasite.GrappleAnim=GLOBAL_G", "");
+    assert_eq!(
+        parasite_grapple_anim_name(&rules).as_deref(),
+        Some("GLOBAL_G")
+    );
+
+    let rules = rules_with_parasite_anim(
+        "Phobos=yes",
+        "Parasite.GrappleAnim=GLOBAL_G",
+        "Parasite.GrappleAnim=MISSING\nParasite.GrappleAnim=<default>",
+    );
+    assert_eq!(
+        parasite_grapple_anim_name(&rules).as_deref(),
+        Some("GLOBAL_G"),
+        "an unknown name and <default> leave the global animation in force"
+    );
+
+    let rules = rules_with_parasite_anim(
+        "Phobos=yes",
+        "Parasite.GrappleAnim=GLOBAL_G",
+        "Parasite.GrappleAnim=none",
+    );
+    assert_eq!(parasite_grapple_anim_name(&rules), None);
+
+    let rules = rules_with_parasite_anim("Phobos=yes", "", "");
+    assert_eq!(parasite_grapple_anim_name(&rules).as_deref(), Some("SQDG"));
+
+    let rules = rules_with_parasite_anim("Phobos=no", "Parasite.GrappleAnim=GLOBAL_G", "");
+    assert_eq!(
+        parasite_grapple_anim_name(&rules).as_deref(),
+        Some("SQDG"),
+        "[General] Phobos=no keeps the stock SQDG animation"
+    );
+}
+
 #[test]
 fn dog_bite_kills_the_infantry_and_releases_the_dog_where_it_stood() {
     let rules = rules();
@@ -744,7 +1029,12 @@ fn npatch_a_drone_ejected_in_flight_stays_at_the_air_position_and_crashes_with(
     }
     // The drone rides inside the victim: limboed, like the native host ride.
     {
-        let status = arena.sim.substrate.entities.status_mut_for_test(drone).unwrap();
+        let status = arena
+            .sim
+            .substrate
+            .entities
+            .status_mut_for_test(drone)
+            .unwrap();
         status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
         status
             .lifecycle_mut_for_test()
@@ -820,7 +1110,12 @@ fn stock_keeps_the_in_flight_eject_on_the_ground() {
         entity.position.set_exact_z_leptons_for_test(Some(3000));
     }
     {
-        let status = arena.sim.substrate.entities.status_mut_for_test(drone).unwrap();
+        let status = arena
+            .sim
+            .substrate
+            .entities
+            .status_mut_for_test(drone)
+            .unwrap();
         status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
         status
             .lifecycle_mut_for_test()

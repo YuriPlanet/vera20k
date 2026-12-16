@@ -175,6 +175,60 @@ pub(super) struct WarheadAnimReadState {
     pub(super) web: Option<crate::rules::warhead_type::WarheadWeb>,
 }
 
+/// Phobos `WarheadTypeExt::Parasite.*` fields (`Body.cpp:350..353`) after the
+/// reached Rules passes, retaining each earlier valid value when a later layer
+/// omits the key or gives a value the Phobos reader rejects.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct WarheadParasiteReadState {
+    pub(super) particle_system: Option<String>,
+    pub(super) disable_particle_system: Option<bool>,
+    pub(super) culling_target: crate::rules::phobos_crit::AffectedTarget,
+    pub(super) grapple_anim: Option<Option<String>>,
+}
+
+impl Default for WarheadParasiteReadState {
+    fn default() -> Self {
+        Self {
+            particle_system: None,
+            disable_particle_system: None,
+            culling_target: crate::rules::phobos_crit::AffectedTarget::INFANTRY,
+            grapple_anim: None,
+        }
+    }
+}
+
+impl WarheadParasiteReadState {
+    pub(super) fn read_pass(
+        &mut self,
+        raw: &IniSection,
+        mut find_particle_system: impl FnMut(&str) -> Option<String>,
+        mut find_anim: impl FnMut(&str) -> Option<String>,
+    ) {
+        self.particle_system = raw.read_phobos_nullable_with(
+            "Parasite.ParticleSystem",
+            self.particle_system.take(),
+            |name| find_particle_system(name),
+        );
+        self.disable_particle_system = raw.read_phobos_nullable_bool(
+            "Parasite.DisableParticleSystem",
+            self.disable_particle_system,
+        );
+        self.culling_target = raw.read_string_with(
+            "Parasite.CullingTarget",
+            2048,
+            self.culling_target,
+            |current, value| {
+                crate::rules::phobos_crit::AffectedTarget::parse(value).unwrap_or(current)
+            },
+        );
+        self.grapple_anim = raw.read_phobos_nullable_index(
+            "Parasite.GrappleAnim",
+            self.grapple_anim.take(),
+            |name| find_anim(name),
+        );
+    }
+}
+
 /// Installed Ares TechnoTypeExt ctor1003CB1D..1003CB41: empty Country
 /// vectors+308/+314 and false bytes+320/+321. Common reader1003E973..1003E9DC
 /// uses current Rules INI, including both aliases for the same+320 field.
@@ -430,6 +484,11 @@ pub struct ProcessedType {
     pub(super) techno_references: TechnoTypeReferences,
     pub weapon: WeaponReadState,
     pub(super) warhead_anim: WarheadAnimReadState,
+    /// Phobos `WarheadTypeExt::Parasite.*` retained across the ordered Rules
+    /// passes. The fields are read again in every pass that names the warhead
+    /// section, with the prior state as the reader's current value.
+    #[serde(default)]
+    pub(super) warhead_parasite: WarheadParasiteReadState,
     /// WarheadTypeClass+0x140 `Particle=`. Constructor75CF4D starts null;
     /// ReadINI75D4BE uses ReadString's empty default and then
     /// ParticleSystemTypeClass::FindOrAllocate @0x00644890, so empty keeps
@@ -1194,6 +1253,7 @@ impl ProcessedType {
             ra2_base_defense: [0; 3],
             weapon: WeaponReadState::default(),
             warhead_anim: WarheadAnimReadState::default(),
+            warhead_parasite: WarheadParasiteReadState::default(),
             warhead_particle: None,
             warhead_verses: [NativeF64Bits::ONE; 11],
             ares_verses: None,
