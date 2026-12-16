@@ -623,6 +623,7 @@ export function clearLiveRoomState(): void {
   resetRoomReports(rm);
   rm.hostOptions = null;
   rm.autoReady = true;
+  rm.startSentAsAutoReady = false;
   rm.officialMapFileName = null;
   rm.officialRuleset = null;
   rm.roomEdition = 'yr';

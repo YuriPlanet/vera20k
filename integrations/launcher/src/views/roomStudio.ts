@@ -169,7 +169,7 @@ function paintReadiness(stage: HTMLElement, live: boolean) {
     readyBtn.classList.toggle('opacity-65', !canToggle);
     readyBtn.textContent = isReady
       ? readyBtn.dataset.cancelReady!
-      : canToggle
+      : canToggle || (rm.readyTogglePending && self === 'notReady')
         ? readyBtn.dataset.acceptReady!
         : statusText(self);
     readyBtn.title = self === 'rulesMismatch' ? playText('roomDataHint') : '';

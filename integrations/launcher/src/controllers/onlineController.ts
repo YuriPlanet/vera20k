@@ -602,6 +602,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         if (state.online.room.hostOptions === payload) state.online.room.hostOptions = accepted;
         throw err;
       }
+      if (state.online.room.hostOptions === payload) {
+        rm.startSentAsAutoReady = Boolean(forStart && !rm.isQuickMatch && !rm.autoReady);
+      }
       applyLobbyEvents(res);
       if (uploadMapIfNeeded && state.online.room.localMapPath) {
         state.online.room.mapUploading = true;
@@ -653,6 +656,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       // wait for the host's next publication before counting as ready.
       if (reports === state.online.room.readyMap) {
         reports[name] = false;
+        state.online.room.pendingReadyPayload = null;
         if (me) me.ready = false;
         notices.observe();
         applyLiveTickDomPatches({ roomLiveDirty: true });
@@ -842,7 +846,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       // The service broadcasts map and ready events to the other members only.
       reports[localName] = hasMap ? 1 : 0;
       const roomAutoReady = rm.isQuickMatch || hostOptions.auto_ready !== false;
-      rm.autoReady = roomAutoReady;
+      if (!rm.isHost || rm.isQuickMatch) {
+        rm.autoReady = roomAutoReady;
+      }
       const shouldAutoReady = rm.isHost || roomAutoReady;
       if (!issue) {
         const readyPayload = {
@@ -940,7 +946,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     const rm = state.online.room;
     rm.revision = revision;
     rm.hostOptions = hostOptions;
-    rm.autoReady = rm.isQuickMatch || hostOptions.auto_ready !== false;
+    if (!rm.isHost || rm.isQuickMatch) {
+      rm.autoReady = rm.isQuickMatch || hostOptions.auto_ready !== false;
+    }
     rm.randomMapMeta =
       hostOptions.random_map && typeof hostOptions.random_map === 'object'
         ? (hostOptions.random_map as Record<string, unknown>)
@@ -1250,6 +1258,31 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       return;
     }
 
+    if (!rm.isQuickMatch && !rm.autoReady) {
+      const participants = participantReadiness(rm, r, true);
+      const accounted = new Set([...participants.keys()].map((name) => name.toLowerCase()));
+      const everyoneReady =
+        rm.compatibility.size === 0 &&
+        [...participants.values()].every((status) => status === 'ready') &&
+        rm.members.every(
+          (member) =>
+            member.name.toLowerCase() === 'matchbot' || accounted.has(member.name.toLowerCase())
+        );
+      if (!everyoneReady) {
+        showToast(
+          L(
+            'Wait for all players to ready up before starting.',
+            '请等待所有玩家准备就绪后再开始。',
+            'Warte, bis alle Spieler bereit sind, bevor du startest.',
+            'รอให้ผู้เล่นทุกคนพร้อมก่อนเริ่มเกม',
+            'Hãy chờ tất cả người chơi sẵn sàng trước khi bắt đầu.'
+          ),
+          'warning'
+        );
+        return;
+      }
+    }
+
     if (!rm.isQuickMatch && resolveRoomRandomPicksBeforeStart()) {
       r.revision++;
       renderAll();
@@ -1300,6 +1333,10 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     } catch (err) {
       rm.startPending = false;
       rm.qmAutoStarted = false;
+      if (rm.isHost && rm.startSentAsAutoReady && !rm.isQuickMatch && !rm.autoReady) {
+        rm.startSentAsAutoReady = false;
+        void publishHostOptions(false, false);
+      }
       showToast(String(err), 'warning');
       applyLiveTickDomPatches({ roomLiveDirty: true });
     }
@@ -1308,6 +1345,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   async function handleGameStartedEvent(payload: Record<string, unknown>): Promise<void> {
     const rm = state.online.room;
     rm.startPending = false;
+    rm.startSentAsAutoReady = false;
     rm.visitingLobby = false;
     rm.visitLobbyPending = false;
     const matchId = String(payload.match_id || '');
@@ -1521,6 +1559,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     r.options.automationAllowed = false;
     r.options.bans = { yuri: false, france: false, spy: false, stolenTech: false };
     rm.autoReady = true;
+    rm.startSentAsAutoReady = false;
     rm.pendingReadyPayload = null;
     rm.readyTogglePending = false;
     rm.officialMapFileName = null;
@@ -1743,6 +1782,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           resetRoomReports(rm);
           rm.activeMatchId = null;
           rm.startPending = false;
+          rm.startSentAsAutoReady = false;
           rm.visitingLobby = false;
           rm.visitLobbyPending = false;
           if (ev.kind === 'room_reopened') {
@@ -2005,6 +2045,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           notices.reset();
           resetRoomReports(rm);
           rm.startPending = false;
+          rm.startSentAsAutoReady = false;
           rm.allReadyNotifiedKey = null;
           if (ch && typeof ch.name === 'string' && ch.name.trim()) {
             rm.channelName = ch.name;
@@ -2391,8 +2432,13 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         showToast(msgText, 'success');
         roomLiveDirty = true;
       } else if (ev.kind === 'start_rejected') {
-        state.online.room.startPending = false;
-        state.online.room.qmAutoStarted = false;
+        const rm = state.online.room;
+        rm.startPending = false;
+        rm.qmAutoStarted = false;
+        if (rm.isHost && rm.startSentAsAutoReady && !rm.isQuickMatch && !rm.autoReady) {
+          rm.startSentAsAutoReady = false;
+          void publishHostOptions(false, false);
+        }
         const reason = String(p.message || 'Match start was rejected.');
         triggerLobbyCue(
           'roomAlert',

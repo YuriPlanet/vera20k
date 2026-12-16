@@ -154,6 +154,7 @@ export interface LauncherOnlineRoomState {
   mapStatusMap: Record<string, number>;
   hostOptions: Record<string, unknown> | null;
   autoReady: boolean;
+  startSentAsAutoReady: boolean;
   pendingReadyPayload: PendingGuestReadyPayload | null;
   readyTogglePending: boolean;
   localMapPath: string | null;
@@ -661,6 +662,7 @@ export function createInitialLauncherState(): LauncherState {
         mapStatusMap: {},
         hostOptions: null,
         autoReady: true,
+        startSentAsAutoReady: false,
         pendingReadyPayload: null,
         readyTogglePending: false,
         localMapPath: null,

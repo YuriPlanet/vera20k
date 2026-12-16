@@ -246,6 +246,7 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.online.room.inRoom = false;
   resetRoomReports(app.state.online.room);
   app.state.online.room.autoReady = true;
+  app.state.online.room.startSentAsAutoReady = false;
   app.state.online.room.roomProbe = null;
   app.state.online.room.localMapPath = null;
   app.state.online.room.localMapProbe = null;
