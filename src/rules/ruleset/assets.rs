@@ -12,6 +12,20 @@ use crate::rules::weapon_type::WeaponType;
 use super::{RuleSet, TypeHandle};
 
 impl RuleSet {
+    /// Whether Kratos plays once the fixed ART snapshot `art` is installed:
+    /// the same ART-only automatic switch [`Self::install_art_data`] applies
+    /// when the match binds ART, evaluated before that for startup settings
+    /// (multiplayer rules digest and rules parts).
+    pub fn kratos_with_art_ini(&self, art: &crate::rules::ini_parser::IniFile) -> bool {
+        self.kratos
+            || (self.kratos_auto_from_art
+                && crate::rules::art_data::ArtRegistry::kratos_anim_damage_key_in_ini(
+                    art,
+                    &self.anim_type_names,
+                )
+                .is_some())
+    }
+
     /// Bind ART metadata and project QueueingCell/DockingOffset and presentation.
     /// Building Foundation already came from the ordered native rules processor;
     /// binding assets cannot execute a ReadINI for a constructor-only type.

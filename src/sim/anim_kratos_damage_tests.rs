@@ -18,6 +18,15 @@ struct Scene {
 }
 
 fn scene_with(anim_props: &str, general_extra: &str, combat_damage: &str) -> Scene {
+    scene_with_warhead(anim_props, general_extra, combat_damage, "")
+}
+
+fn scene_with_warhead(
+    anim_props: &str,
+    general_extra: &str,
+    combat_damage: &str,
+    warhead_extra: &str,
+) -> Scene {
     let rules_ini = IniFile::from_str(&format!(
         "[General]\nKratos=yes\n{general_extra}\
          [CombatDamage]\n{combat_damage}\
@@ -26,7 +35,7 @@ fn scene_with(anim_props: &str, general_extra: &str, combat_damage: &str) -> Sce
          [WeaponTypes]\n0=KRATWEAPON\n\
          [KRATWEAPON]\nDamage=25\nROF=10\nRange=5\nProjectile=INVISIBLE\nWarhead=KRATWH\n\
          [Warheads]\n0=KRATWH\n\
-         [KRATWH]\nCellSpread=0\nPercentAtMax=1\n\
+         [KRATWH]\nCellSpread=0\nPercentAtMax=1\n{warhead_extra}\
          [Animations]\n0=KRAT\n\
          [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=KRATWEAPON\n\
          [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n"
@@ -143,11 +152,19 @@ fn kratos_anim_art_keys_turn_the_switch_on_unless_disabled() {
     )
     .unwrap();
     assert!(!rules.kratos(), "the key is not a Rules-layer key");
+    assert!(
+        rules.kratos_with_art_ini(&art_ini),
+        "the startup ART scan matches the registry decision"
+    );
     let art = ArtRegistry::from_ini(&art_ini);
     assert_eq!(
         art.kratos_anim_damage_key(&rules.anim_type_names),
         Some(("KRAT", "Damage.KillByCreater")),
         "the log names the deciding AnimType section and key"
+    );
+    assert_eq!(
+        ArtRegistry::kratos_anim_damage_key_in_ini(&art_ini, &rules.anim_type_names),
+        Some(("KRAT", "Damage.KillByCreater"))
     );
     rules.install_art_data(art);
     assert!(rules.kratos(), "the ART-only key turns Kratos on");
@@ -157,6 +174,7 @@ fn kratos_anim_art_keys_turn_the_switch_on_unless_disabled() {
         &art_ini,
     )
     .unwrap();
+    assert!(!off.kratos_with_art_ini(&art_ini));
     off.install_art_data(ArtRegistry::from_ini(&art_ini));
     assert!(!off.kratos(), "[General] Kratos=no keeps it off");
 
@@ -171,6 +189,7 @@ fn kratos_anim_art_keys_turn_the_switch_on_unless_disabled() {
         unrelated_art.kratos_anim_damage_key(&unrelated_rules.anim_type_names),
         None
     );
+    assert!(!unrelated_rules.kratos_with_art_ini(&unrelated));
     unrelated_rules.install_art_data(unrelated_art);
     assert!(
         !unrelated_rules.kratos(),
@@ -186,10 +205,12 @@ fn kratos_warhead_damage_waits_for_init_delay_then_restarts_after_delay() {
     let config = anim_config(&scene);
     let anim = spawn_anim_at_target(&mut scene);
     scene.sim.kratos_anim_damage_pre_update(anim, &config);
+    let stored = scene.sim.anim(anim).unwrap();
     assert_eq!(
-        scene.sim.anim(anim).unwrap().kratos_creator,
-        Some(scene.firer)
+        stored.kratos_creator, None,
+        "owner-only animation keeps no stored creator"
     );
+    assert!(!stored.kratos_creator_dead, "the live owner is not dead");
 
     let mut effects = FrameEffects::empty();
     scene.sim.kratos_anim_damage(
@@ -259,7 +280,12 @@ fn kratos_kill_by_creater_controls_creator_attribution() {
     let yes_config = anim_config(&yes);
     let anim = spawn_anim_at_target(&mut yes);
     yes.sim.kratos_anim_damage_pre_update(anim, &yes_config);
-    assert_eq!(yes.sim.anim(anim).unwrap().kratos_creator, Some(yes.firer));
+    let stored = yes.sim.anim(anim).unwrap();
+    assert_eq!(
+        stored.kratos_creator, None,
+        "Kratos's local pCreater never stores the owner as creator"
+    );
+    assert!(!stored.kratos_creator_dead, "the live owner is not dead");
     yes.sim
         .entities_mut_for_test()
         .health_mut_for_test(yes.firer)
@@ -267,6 +293,34 @@ fn kratos_kill_by_creater_controls_creator_attribution() {
         .set_for_test(0);
     yes.sim.kratos_anim_damage_pre_update(anim, &yes_config);
     let stored = yes.sim.anim(anim).unwrap();
+    assert_eq!(stored.kratos_creator, None);
+    assert!(stored.kratos_creator_dead, "the dead owner sets the latch");
+
+    // A creator installed explicitly (`SetAnimCreater`, as the bullet hooks
+    // do) stays attributed and clears once it dies.
+    let mut explicit = scene("Damage=10\nDamage.KillByCreater=yes\n");
+    let explicit_config = anim_config(&explicit);
+    let explicit_anim = spawn_anim_at_target(&mut explicit);
+    explicit
+        .sim
+        .substrate
+        .set_anim_kratos_creator(explicit_anim, Some(explicit.firer));
+    explicit
+        .sim
+        .kratos_anim_damage_pre_update(explicit_anim, &explicit_config);
+    let stored = explicit.sim.anim(explicit_anim).unwrap();
+    assert_eq!(stored.kratos_creator, Some(explicit.firer));
+    assert!(!stored.kratos_creator_dead);
+    explicit
+        .sim
+        .entities_mut_for_test()
+        .health_mut_for_test(explicit.firer)
+        .unwrap()
+        .set_for_test(0);
+    explicit
+        .sim
+        .kratos_anim_damage_pre_update(explicit_anim, &explicit_config);
+    let stored = explicit.sim.anim(explicit_anim).unwrap();
     assert_eq!(stored.kratos_creator, None, "dead creator is cleared");
     assert!(stored.kratos_creator_dead);
 
@@ -366,7 +420,7 @@ fn kratos_frame_damage_runs_through_visit_anim_and_respects_takeover_switch() {
         2,
         "the pulse restarts the Damage.Delay timer"
     );
-    assert_eq!(stored.kratos_creator, Some(on.firer));
+    assert_eq!(stored.kratos_creator, None);
 
     let mut off = scene_with(
         "Damage=10\nWarhead=KRATWH\nDamage.InitDelay=0\n",
@@ -392,6 +446,37 @@ fn kratos_frame_damage_runs_through_visit_anim_and_respects_takeover_switch() {
         (before, after_first, health(&off)),
         (500, 500, 489),
         "stock animation damage starts from accumulator 1 and deals 11 with takeover off"
+    );
+}
+
+#[test]
+fn kratos_warhead_play_anim_uses_default_anim_constructor() {
+    let mut scene = scene_with_warhead(
+        "Damage=10\nWarhead=KRATWH\nWarhead.PlayAnim=yes\nDamage.InitDelay=0\n",
+        "",
+        "",
+        "AnimList=KRAT\n",
+    );
+    let config = anim_config(&scene);
+    let anim = spawn_anim_at_target(&mut scene);
+    scene.sim.kratos_anim_damage_pre_update(anim, &config);
+    let before: Vec<AnimId> = scene.sim.anims().map(|(id, _)| *id).collect();
+    let mut effects = FrameEffects::empty();
+    scene
+        .sim
+        .kratos_anim_damage(anim, &config, &scene.rules, false, true, None, &mut effects);
+    let spawned: Vec<_> = scene
+        .sim
+        .anims()
+        .filter(|(id, _)| !before.contains(id))
+        .map(|(_, anim)| anim)
+        .collect();
+    assert_eq!(spawned.len(), 1, "PlayWarheadAnim plays AnimList[0]");
+    assert_eq!(spawned[0].draw_flags, 0x600);
+    assert_eq!(spawned[0].z_adjust, 0);
+    assert_eq!(
+        spawned[0].owner_entity, None,
+        "PlayWarheadAnim creates an unowned AnimClass"
     );
 }
 

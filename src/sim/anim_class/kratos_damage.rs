@@ -9,16 +9,17 @@
 //! frame and landing hooks replace stock/Ares animation damage while
 //! `[CombatDamage] AllowAnimDamageTakeOverByKratos=` is on.
 
+use super::AnimId;
 use super::ai::anim_weapon_detonation;
 use super::lifecycle::anim_absolute_coord;
-use super::spawn::spawn_combat_explosion_anim_with_z_adjust;
-use super::{AnimId, COMBAT_EXPLOSION_Z_ADJUST};
+use super::spawn::spawn_anim_at_world;
 use crate::rules::art_data::AnimTypeRuntimeConfig;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::warhead_type::WarheadType;
 use crate::sim::combat::detonation_anim;
 use crate::sim::combat::{CombatLightRequest, RAD_NO_ATTACKER};
+use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::{FrameEffects, Simulation};
@@ -65,22 +66,21 @@ impl Simulation {
         if !creator_dead {
             if creator.is_none() {
                 // Kratos: `_createrIsDeadth = !KillByCreater`; when enabled,
-                // resolve the attached/owner ObjectClass (Techno or Bullet)
-                // to its Techno creator and test `IsDead`.
+                // `OnUpdate_Damage` resolves the attached/owner ObjectClass
+                // to a local `pCreater` that shadows the stored member. The
+                // owner only decides the dead latch; it is never written into
+                // the stored creator (only `SetAnimCreater` paths do that).
                 creator_dead = !config.kratos_damage_kill_by_creater;
                 if !creator_dead {
                     // A terrain owner is not a Techno; anything else in
                     // `owner_entity` is an EntityStore object.
-                    creator = if owner_terrain.is_some() {
+                    let resolved_creator = if owner_terrain.is_some() {
                         None
                     } else {
                         owner_entity
                     };
-                    creator_dead =
-                        creator.is_none_or(|id| kratos_techno_dead(&self.substrate.entities, id));
-                    if creator_dead {
-                        creator = None;
-                    }
+                    creator_dead = resolved_creator
+                        .is_none_or(|id| kratos_techno_dead(&self.substrate.entities, id));
                 }
             } else if creator.is_some_and(|id| kratos_techno_dead(&self.substrate.entities, id)) {
                 creator_dead = true;
@@ -270,8 +270,9 @@ impl Simulation {
 
     /// Kratos `PlayWarheadAnim` (`Ext/Helper/Status.cpp`): pick the damage
     /// animation for the impact cell's land type and construct it with the
-    /// default `AnimClass` arguments `(delay 0, loopCount 1, drawFlags 0x2600,
-    /// zAdjust -15, reverse false)`, without an owner.
+    /// default `AnimClass` arguments `(delay 0, loopCount 1, drawFlags 0x600,
+    /// zAdjust 0, reverse false)`, without an owner or the presentation-only
+    /// fast path.
     fn kratos_play_warhead_anim(
         &mut self,
         rules: &RuleSet,
@@ -301,7 +302,19 @@ impl Simulation {
         };
         let (rx, ry, sub_x, sub_y, world_z) = crate::sim::combat::projectile_impact_cell(location);
         let z = detonation_anim::impact_z_byte(world_z.div_euclid(LEPTONS_PER_LEVEL as i32));
-        spawn_combat_explosion_anim_with_z_adjust(
+        let descriptor = AnimClassSpawnDescriptor {
+            delay: 0,
+            loop_count: 1,
+            draw_flags: 0x600,
+            z_adjust: 0,
+            reverse: false,
+            ..AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, z)
+        };
+        let world_coord = super::AnimWorldCoord {
+            z: world_z,
+            ..super::AnimWorldCoord::from_cell_sub_z(rx, ry, sub_x, sub_y, z)
+        };
+        if let Err(error) = spawn_anim_at_world(
             self.object_placement_scope_depth(),
             &mut self.substrate,
             &mut self.interner,
@@ -315,8 +328,6 @@ impl Simulation {
             &mut self.sound_events,
             &mut self.projectiles,
             &mut self.waves,
-            &self.houses,
-            &self.effect_anims,
             &mut self.map.resolved_terrain,
             &self.map.shared_cell_dummy,
             &mut self.map.overlay_grid,
@@ -324,16 +335,13 @@ impl Simulation {
             &mut self.dirty_cells,
             &mut self.alpha_shapes,
             rules,
-            type_name,
-            rx,
-            ry,
-            sub_x,
-            sub_y,
-            z,
-            world_z,
-            COMBAT_EXPLOSION_Z_ADJUST,
-            None,
-            false,
-        );
+            descriptor,
+            world_coord,
+        ) {
+            log::debug!(
+                "Kratos warhead anim [{}] did not construct: {error}",
+                self.interner.resolve(type_name)
+            );
+        }
     }
 }

@@ -2223,6 +2223,22 @@ impl ArtRegistry {
         })
     }
 
+    /// [`Self::kratos_anim_damage_key`] straight from an ART INI, without
+    /// building the full registry. Startup rules use it so the multiplayer
+    /// digest and rules parts see the same ART-only automatic switch that
+    /// [`Self::from_ini`] later hands to `RuleSet::install_art_data`.
+    pub fn kratos_anim_damage_key_in_ini<'a>(
+        ini: &'a IniFile,
+        anim_type_names: &BTreeSet<String>,
+    ) -> Option<(&'a str, &'static str)> {
+        ini.section_names().into_iter().find_map(|section_name| {
+            let section = ini.section(section_name)?;
+            let key = anim_section_kratos_only_key(section)?;
+            with_ascii_uppercase(&section.name, |name| anim_type_names.contains(name))
+                .then_some((section.name.as_str(), key))
+        })
+    }
+
     /// VERA: what an AnimType's SHP decides for the simulation once bound:
     /// its frame count and the End, LoopEnd and middle frame taken from it,
     /// for every type that affects play ([`Self::anim_presentation_only`]

@@ -11,7 +11,9 @@ Kratos plays in a game whose rules, art, mode or map hold a key that only a Krat
 travel with the processed rules; the dedicated AnimType ART keys (`Damage.InitDelay`,
 `Damage.KillByCreater`, `Warhead.PlayAnim`, `Weapon.AllowDamage`) are read when the ART registry
 is installed, after the Rules projection, and can still turn Auto on unless `[General] Kratos=`
-or the launch setting decides. The answer is stored with the Rules, so a save, a replay and
+or the launch setting decides. Startup rules also scan the fixed ART snapshot for these keys, so
+the multiplayer rules digest and rules parts carry that answer before a match installs the
+registry. The answer is stored with the Rules, so a save, a replay and
 every player in an online match reach it again from the same files. The log names the deciding
 key, e.g.
 `Kratos plays in this game: [GI] PrimaryCrawlingFLH is a Kratos key`, so a modder can see why.
@@ -206,12 +208,16 @@ On an `[AnimType]` section:
   each pulse (default `0`). `Damage.Delay=` and `Weapon=` are shared with Ares' AnimType reader,
   so they do not turn Kratos on by themselves; set `[General] Kratos=yes` (or another Kratos
   key) when a Kratos game uses only those two.
-- `Damage.KillByCreater=yes` resolves the animation's owning/attached Techno as its creator so
-  that Techno receives credit for kills and the owner house is carried with the damage. A dead or
-  missing creator is cleared and later damage has no attacker. With `no` (the default) no creator
-  is attributed.
+- `Damage.KillByCreater=yes` makes the pre-update check whether the animation's owning/attached
+  Techno is dead, reproducing Kratos' `OnUpdate_Damage`: that check's local `pCreater` shadows
+  the stored creator, so an owner-only animation (one no `SetAnimCreater` path gave a creator,
+  unlike bullet animations) still damages with no attacker. A creator installed explicitly, as
+  the bullet hooks do, receives credit for kills and the owner house is carried with the damage;
+  a dead creator is cleared and later damage has no attacker. With `no` (the default) the dead
+  latch starts set and no creator is attributed.
 - The warhead arm uses `Warhead=` (an existing warhead section) for area damage; `Warhead.PlayAnim=yes`
-  also plays the warhead's damage animation at the impact cell.
+  also plays the warhead's damage animation at the impact cell through the default `AnimClass`
+  constructor (`drawFlags 0x600`, `ZAdjust 0`, no owner).
 - A present `Weapon=` selects the weapon arm instead of the warhead arm. `Weapon.AllowDamage=yes`
   takes the weapon's damage instead of `Damage=`. The weapon must already exist in the rules
   registry (declared in `WeaponTypes` when Ares rules are read, or referenced by a TechnoType

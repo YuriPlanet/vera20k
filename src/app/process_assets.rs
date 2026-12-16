@@ -49,12 +49,15 @@ struct StartupRuleSettings {
 }
 
 impl StartupRuleSettings {
-    fn from_rules(rules: Option<&crate::rules::ruleset::RuleSet>) -> Self {
+    fn from_rules(
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+        fixed_art: &crate::rules::ini_parser::IniFile,
+    ) -> Self {
         let Some(rules) = rules else {
             return Self::default();
         };
         Self {
-            kratos: rules.kratos(),
+            kratos: rules.kratos_with_art_ini(fixed_art),
             phobos: rules.phobos(),
             npatch: rules.npatch(),
             npatch_fixes: rules.npatch_fixes(),
@@ -754,9 +757,10 @@ impl ProcessAssets {
             .with_personal_rules(self.personal_rules.clone())
             .into_startup(sounds, eva)?;
         let (rules, projection, owner) = startup.into_parts();
+        let startup_rules = StartupRuleSettings::from_rules(rules.as_ref(), owner.fixed_art());
         self.native_rules = Some(owner);
         self.auto_mounts_ares = assets.auto_mounts_ares();
-        self.startup_rules = StartupRuleSettings::from_rules(rules.as_ref());
+        self.startup_rules = startup_rules;
         Ok((rules, projection))
     }
 
@@ -2034,6 +2038,51 @@ mod tests {
             process.multiplayer_rules_digest("").unwrap()
         };
         assert_ne!(digest(PhobosSetting::Auto), digest(PhobosSetting::On));
+    }
+
+    #[test]
+    fn art_only_kratos_keys_reach_the_room_digest_and_parts() {
+        use crate::assets::asset_manager::test_support::audio_test_install;
+        use crate::util::kratos_launch::KratosSetting;
+
+        let install = audio_test_install("kratos-rules-agreement");
+        for (name, text) in [
+            (
+                "rulesmd.ini",
+                "[General]\nBuildSpeed=.7\n[Animations]\n0=KRAT\n",
+            ),
+            ("artmd.ini", "[KRAT]\nDamage.KillByCreater=yes\n"),
+            ("aimd.ini", "[AI]\nValue=1\n"),
+        ] {
+            std::fs::write(install.path().join(name), text).unwrap();
+        }
+        let started = |setting| {
+            let mut assets =
+                AssetManager::new(install.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
+            assets.set_kratos_setting(setting);
+            let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false)
+                .with_kratos_setting(setting);
+            process.initialize_sources_if_needed(&assets).unwrap();
+            process.return_from_loading(assets);
+            process
+        };
+        let auto = started(KratosSetting::Auto);
+        let off = started(KratosSetting::Off);
+        assert!(
+            auto.startup_kratos(),
+            "an AnimType ART key turns Auto on before the match binds ART"
+        );
+        assert!(!off.startup_kratos());
+        assert_ne!(
+            auto.multiplayer_rules_digest("").unwrap(),
+            off.multiplayer_rules_digest("").unwrap(),
+            "Auto with a Kratos ART key must not agree with Kratos=Off"
+        );
+        let auto_parts =
+            serde_json::to_value(auto.multiplayer_rules_parts(&[""]).unwrap()).unwrap();
+        let off_parts = serde_json::to_value(off.multiplayer_rules_parts(&[""]).unwrap()).unwrap();
+        assert_eq!(auto_parts[0]["settings"]["kratos"], serde_json::json!(true));
+        assert_ne!(off_parts[0]["settings"]["kratos"], serde_json::json!(true));
     }
 
     /// VERA: a theater's tiles decide its cells' land and height, and map
