@@ -24,12 +24,7 @@ use crate::assets::asset_manager::AssetManager;
 use crate::render::loading_screen_chrome::LoadingScreenAtlas;
 use crate::rules::campaign_loading::CampaignScenarioNames;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CampaignButton {
-    Key(winit::keyboard::PhysicalKey),
-    Mouse(winit::event::MouseButton),
-    Touch(winit::event::DeviceId, u64),
-}
+pub(crate) use crate::app::loading::campaign_presentation::CampaignButton;
 
 pub(crate) struct LoadingScreen {
     // A press used on the loading page can be released after installation.
@@ -51,23 +46,6 @@ impl Default for LoadingScreen {
     }
 }
 
-fn is_modifier_button(button: CampaignButton) -> bool {
-    use winit::keyboard::{KeyCode, PhysicalKey};
-    matches!(
-        button,
-        CampaignButton::Key(PhysicalKey::Code(
-            KeyCode::ShiftLeft
-                | KeyCode::ShiftRight
-                | KeyCode::ControlLeft
-                | KeyCode::ControlRight
-                | KeyCode::AltLeft
-                | KeyCode::AltRight
-                | KeyCode::SuperLeft
-                | KeyCode::SuperRight
-        ))
-    )
-}
-
 impl LoadingScreen {
     /// Drop pending keyboard and mouse releases on focus loss; touch
     /// contacts stay tracked until they end or are cancelled.
@@ -82,11 +60,11 @@ impl LoadingScreen {
         use winit::event::TouchPhase;
         let button = CampaignButton::Touch(touch.device_id, touch.id);
         match touch.phase {
-            TouchPhase::Started => self.campaign_input(button, true, false, false),
+            TouchPhase::Started => self.campaign_input(button, true, false, false, None),
             TouchPhase::Moved => self.consumed_buttons.contains(&button),
             TouchPhase::Ended | TouchPhase::Cancelled => {
                 self.consumed_buttons.contains(&button)
-                    && self.campaign_input(button, false, false, false)
+                    && self.campaign_input(button, false, false, false, None)
             }
         }
     }
@@ -98,6 +76,7 @@ impl LoadingScreen {
         pressed: bool,
         synthetic: bool,
         repeat: bool,
+        logical: Option<&winit::keyboard::Key>,
     ) -> bool {
         if let Some(index) = self.consumed_buttons.iter().position(|b| *b == button) {
             if !pressed && !synthetic {
@@ -111,7 +90,10 @@ impl LoadingScreen {
         else {
             return false;
         };
-        if pressed && !synthetic && !repeat && !is_modifier_button(button) {
+        if !button.starts_gesture(pressed, logical) {
+            return false;
+        }
+        if !synthetic && !repeat {
             self.consumed_buttons.push(button);
             if gate.presented && !gate.released {
                 gate.released = true;

@@ -12,6 +12,49 @@ use crate::render::loading_screen_chrome::LoadingScreenWidth;
 use crate::rules::campaign_loading::CampaignLoadingMetadata;
 use crate::ui::shell::geom::{RectPx, ShellScale};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CampaignButton {
+    Key(winit::keyboard::PhysicalKey),
+    Mouse(winit::event::MouseButton),
+    Touch(winit::event::DeviceId, u64),
+}
+
+impl CampaignButton {
+    /// The prompt owns only gestures that begin here. Older releases and
+    /// modifier edges still update the window's held keys and mouse buttons.
+    pub fn starts_gesture(self, pressed: bool, logical: Option<&winit::keyboard::Key>) -> bool {
+        use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+        if !pressed {
+            return false;
+        }
+        let Self::Key(key) = self else {
+            return true;
+        };
+        !matches!(
+            key,
+            PhysicalKey::Code(
+                KeyCode::ShiftLeft
+                    | KeyCode::ShiftRight
+                    | KeyCode::ControlLeft
+                    | KeyCode::ControlRight
+                    | KeyCode::AltLeft
+                    | KeyCode::AltRight
+                    | KeyCode::SuperLeft
+                    | KeyCode::SuperRight
+            )
+        ) && !matches!(
+            logical,
+            Some(Key::Named(
+                NamedKey::Shift
+                    | NamedKey::Control
+                    | NamedKey::Alt
+                    | NamedKey::AltGraph
+                    | NamedKey::Super
+            ))
+        )
+    }
+}
+
 /// The three original campaign rectangles and the meter's base point, in
 /// loading-destination pixels. Progress-row frame insets belong to its owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,6 +173,32 @@ mod tests {
     use super::CampaignLoadingLayout;
     use crate::ui::shell::geom::RectPx;
     use serde_json::Value;
+
+    #[test]
+    fn campaign_prompt_leaves_older_releases_and_remapped_modifiers_to_the_window() {
+        use super::CampaignButton::{Key, Mouse};
+        use winit::event::MouseButton;
+        use winit::keyboard::{Key as LogicalKey, KeyCode, NamedKey};
+
+        let click = Mouse(MouseButton::Left);
+        assert!(!click.starts_gesture(false, None));
+        assert!(click.starts_gesture(true, None));
+        let shift = Key(KeyCode::ShiftLeft.into());
+        assert!(!shift.starts_gesture(false, None));
+        assert!(!shift.starts_gesture(true, None));
+        let caps = Key(KeyCode::CapsLock.into());
+        for modifier in [
+            NamedKey::Control,
+            NamedKey::Alt,
+            NamedKey::Shift,
+            NamedKey::Super,
+        ] {
+            assert!(!caps.starts_gesture(true, Some(&LogicalKey::Named(modifier))));
+        }
+        let enter = Key(KeyCode::Enter.into());
+        assert!(enter.starts_gesture(true, Some(&LogicalKey::Named(NamedKey::Enter))));
+        assert!(!enter.starts_gesture(false, None));
+    }
 
     #[test]
     fn campaign_rects_and_progress_origin_match_original_execution() {

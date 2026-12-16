@@ -1247,17 +1247,17 @@ fn campaign_modernization_wait_holds_the_uninstalled_world() {
     assert!(screen.campaign_touch(&contact(1, TouchPhase::Started)));
     let key = CampaignButton::Key(winit::keyboard::KeyCode::Enter.into());
     let mouse = CampaignButton::Mouse(winit::event::MouseButton::Left);
-    assert!(screen.campaign_input(key, true, false, false)); // too early
-    assert!(screen.campaign_input(key, false, false, false));
+    assert!(screen.campaign_input(key, true, false, false, None)); // too early
+    assert!(screen.campaign_input(key, false, false, false, None));
     for _ in 0..2 {
         let attempt = screen.take_attempt().unwrap();
         assert!(matches!(
             poll_campaign_input(&mut screen, attempt, true),
             LoadingPump::Pending
         ));
-        assert!(screen.campaign_input(mouse, true, true, false));
-        assert!(screen.campaign_input(mouse, false, false, false));
-        assert!(screen.campaign_input(key, true, false, true));
+        assert!(screen.campaign_input(mouse, true, true, false, None));
+        assert!(!screen.campaign_input(mouse, false, false, false, None));
+        assert!(screen.campaign_input(key, true, false, true, None));
     }
     assert!(screen.campaign_touch(&contact(1, TouchPhase::Ended)));
     assert!(!screen.campaign_touch(&contact(9, TouchPhase::Moved)));
@@ -1274,8 +1274,8 @@ fn campaign_modernization_wait_holds_the_uninstalled_world() {
         LoadingStage::AwaitingCampaignInput { gate, .. } if gate.released
     ));
     // Additional presses before installation must not leak releases either.
-    assert!(screen.campaign_input(mouse, true, false, false));
-    assert!(screen.campaign_input(key, true, false, false));
+    assert!(screen.campaign_input(mouse, true, false, false, None));
+    assert!(screen.campaign_input(key, true, false, false, None));
     assert!(screen.campaign_touch(&contact(3, TouchPhase::Started)));
     let attempt = screen.take_attempt().unwrap();
     let LoadingPump::Finished { result, .. } = poll_campaign_input(&mut screen, attempt, true)
@@ -1284,10 +1284,10 @@ fn campaign_modernization_wait_holds_the_uninstalled_world() {
     };
     assert_eq!(snapshot(&result), initial);
     assert!(!screen.is_loading());
-    assert!(screen.campaign_input(key, true, false, true));
+    assert!(screen.campaign_input(key, true, false, true, None));
     for button in [key, mouse] {
-        assert!(screen.campaign_input(button, false, false, false));
-        assert!(!screen.campaign_input(button, true, false, false));
+        assert!(screen.campaign_input(button, false, false, false, None));
+        assert!(!screen.campaign_input(button, true, false, false, None));
     }
     for (id, end) in [(2, TouchPhase::Ended), (3, TouchPhase::Cancelled)] {
         assert!(screen.campaign_touch(&contact(id, TouchPhase::Moved)));
@@ -1312,7 +1312,12 @@ fn campaign_modernization_wait_holds_the_uninstalled_world() {
         LoadingPump::Pending
     ));
     let alt = CampaignButton::Key(winit::keyboard::KeyCode::AltLeft.into());
-    assert!(screen.campaign_input(alt, true, false, false));
+    assert!(!screen.campaign_input(alt, true, false, false, None));
+    assert!(!screen.campaign_input(alt, false, false, false, None));
+    let remapped = CampaignButton::Key(winit::keyboard::KeyCode::CapsLock.into());
+    let control = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Control);
+    assert!(!screen.campaign_input(remapped, true, false, false, Some(&control)));
+    assert!(!screen.campaign_input(mouse, false, false, false, None));
     assert!(matches!(
         &screen.attempt().unwrap().stage,
         LoadingStage::AwaitingCampaignInput { gate, .. } if !gate.released
@@ -1322,24 +1327,24 @@ fn campaign_modernization_wait_holds_the_uninstalled_world() {
         poll_campaign_input(&mut screen, attempt, true),
         LoadingPump::Pending
     ));
-    assert!(screen.campaign_input(key, true, false, false));
+    assert!(screen.campaign_input(key, true, false, false, None));
     assert!(matches!(
         &screen.attempt().unwrap().stage,
         LoadingStage::AwaitingCampaignInput { gate, .. } if gate.released
     ));
-    assert!(screen.campaign_input(mouse, true, false, false));
+    assert!(screen.campaign_input(mouse, true, false, false, None));
     assert!(screen.campaign_touch(&contact(4, TouchPhase::Started)));
     // Focus loss drops pending keyboard/mouse releases (synthetic releases do not clear them)
     // while keeping active touch contacts until Cancelled/Ended.
-    assert!(screen.campaign_input(key, false, true, false));
+    assert!(screen.campaign_input(key, false, true, false, None));
     screen.clear_campaign_focus_buttons();
     let attempt = screen.take_attempt().unwrap();
     assert!(matches!(
         poll_campaign_input(&mut screen, attempt, true),
         LoadingPump::Finished { .. }
     ));
-    assert!(!screen.campaign_input(key, true, false, false));
-    assert!(!screen.campaign_input(mouse, true, false, false));
+    assert!(!screen.campaign_input(key, true, false, false, None));
+    assert!(!screen.campaign_input(mouse, true, false, false, None));
     assert!(screen.campaign_touch(&contact(4, TouchPhase::Cancelled)));
     assert!(!screen.campaign_touch(&contact(4, TouchPhase::Started)));
 }

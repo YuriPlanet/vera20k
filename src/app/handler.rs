@@ -3641,6 +3641,7 @@ impl ApplicationHandler for App {
                 event.state.is_pressed(),
                 *is_synthetic || from_touch,
                 event.repeat,
+                Some(&event.logical_key),
             ),
             WindowEvent::MouseInput {
                 button, state: edge, ..
@@ -3649,6 +3650,7 @@ impl ApplicationHandler for App {
                 edge.is_pressed(),
                 from_touch,
                 false,
+                None,
             ),
             _ => false,
         };
