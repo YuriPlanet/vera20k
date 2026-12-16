@@ -190,6 +190,135 @@ fn construction_while_the_yard_is_frozen_respects_the_fix_backups_and_manual_hol
 }
 
 #[test]
+fn a_frozen_yard_holds_shared_defenses() {
+    check_frozen_yard(ProductionCategory::Defense, false, false);
+}
+
+#[test]
+fn a_frozen_yard_holds_its_own_player_queues() {
+    for category in [ProductionCategory::Building, ProductionCategory::Defense] {
+        check_frozen_yard(category, true, false);
+    }
+}
+
+#[test]
+fn a_frozen_yard_holds_its_ai_factory_without_abandoning_the_order() {
+    check_frozen_yard(ProductionCategory::Building, false, true);
+}
+
+fn check_frozen_yard(category: ProductionCategory, independent: bool, ai: bool) {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    let mut rules = retail.rules;
+    rules.general.per_factory_queues = independent;
+    for fix in [false, true] {
+        rules.general.fix_original_bugs = fix;
+        let (mut runtime, owner, yard, attacker) = fixture(&rules, "GACNST", false);
+        let product = if category == ProductionCategory::Defense {
+            "GAPILL"
+        } else {
+            "GAPOWR"
+        };
+        let type_id = runtime.simulation.interner.get(product).unwrap();
+        let holder = if ai {
+            let sim = &mut runtime.simulation;
+            let holder = FactoryHolder::Building(yard);
+            sim.production.create_building_factory(
+                yard,
+                owner,
+                category,
+                type_id,
+                rules.object(product).unwrap().cost,
+            );
+            crate::sim::production::factory_lifecycle::start_active_production(
+                sim,
+                &rules,
+                holder,
+                type_id,
+                &mut FrameEffects::default(),
+                false,
+            )
+            .unwrap();
+            holder
+        } else {
+            frame(&mut runtime, owner, &[Command::QueueProduction { type_id }]);
+            if independent {
+                FactoryHolder::PlayerBuilding(yard, category)
+            } else {
+                FactoryHolder::House(owner, category)
+            }
+        };
+        let state = |runtime: &SimRuntime| {
+            let sim = &runtime.simulation;
+            let factory = sim
+                .production
+                .factories()
+                .factory(holder)
+                .expect("held queue");
+            (
+                factory.progress(),
+                factory.balance(),
+                factory.object().unwrap().entity_id.unwrap(),
+                sim.houses[&owner].economy().spent_credits(),
+            )
+        };
+        for _ in 0..120 {
+            if state(&runtime).0 > 0 {
+                break;
+            }
+            frame(&mut runtime, owner, &[]);
+        }
+        let paid = state(&runtime);
+        assert!(paid.0 > 0 && paid.0 < super::super::PRODUCTION_STEPS);
+        runtime.simulation.temporal_initiate_warp(
+            attacker,
+            Some(yard),
+            &rules,
+            None,
+            &mut FrameEffects::default(),
+        );
+        for _ in 0..20 {
+            frame(&mut runtime, owner, &[]);
+        }
+        let frozen = state(&runtime);
+        if independent {
+            let slots = crate::sim::production::per_factory::player_factory_slots_for_owner(
+                &runtime.simulation,
+                &rules,
+                "Americans",
+            );
+            let slot = slots
+                .iter()
+                .find(|slot| slot.building_id == yard && slot.queue_category == category)
+                .unwrap();
+            assert_eq!(slot.is_on_hold, fix);
+            assert_eq!(slot.eta_frames.is_none(), fix);
+        }
+        if fix {
+            assert_eq!(frozen, paid, "{holder:?}");
+        } else {
+            assert!(frozen.0 > paid.0, "{holder:?}");
+        }
+        let sim = &mut runtime.simulation;
+        Simulation::temporal_let_go(
+            &mut sim.substrate,
+            &mut sim.houses,
+            &mut sim.power_states,
+            attacker,
+            rules.refreshes_temporal_factories(),
+        );
+        for _ in 0..20 {
+            frame(&mut runtime, owner, &[]);
+        }
+        let after = state(&runtime);
+        assert_eq!(after.2, paid.2);
+        assert!(after.0 > frozen.0 && after.1 < frozen.1 && after.3 > frozen.3);
+    }
+}
+
+#[test]
 fn a_frozen_yard_refuses_a_fresh_order_but_keeps_an_already_completed_building() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
     else {

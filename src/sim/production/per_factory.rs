@@ -90,6 +90,7 @@ pub fn player_factory_slots_for_owner(
             .clone()
             .unwrap_or_else(|| sim.interner.resolve(entity.type_ref()).to_owned());
         let is_primary = sim.production.is_primary_factory(building_id);
+        let frozen = rules.fixes_original_bugs() && entity.temporal().is_warped();
         let world_cell = (entity.position.rx(), entity.position.ry());
         let categories: &[ProductionCategory] = if factory_category == ProductionCategory::Building
         {
@@ -116,7 +117,7 @@ pub fn player_factory_slots_for_owner(
             });
             let is_ready = view.as_ref().is_some_and(|v| v.complete_object().is_some());
             let is_on_hold = view.as_ref().is_some_and(|v| {
-                v.object.is_some() && !v.is_running() && v.complete_object().is_none()
+                v.object.is_some() && (frozen || !v.is_running()) && v.complete_object().is_none()
             });
             let bound_types: Vec<InternedId> = sim
                 .production
@@ -143,7 +144,7 @@ pub fn player_factory_slots_for_owner(
                 usize::from(view.as_ref().is_some_and(|v| v.object.is_some())) + bound_types.len();
             let eta_frames = view
                 .as_ref()
-                .filter(|v| v.is_running() && v.complete_object().is_none())
+                .filter(|v| !frozen && v.is_running() && v.complete_object().is_none())
                 .map(|v| {
                     u32::from(PRODUCTION_STEPS.saturating_sub(v.progress))
                         * u32::from(v.step_rate_frames())

@@ -1055,12 +1055,15 @@ impl Simulation {
                     // UpdateFactoryQueues `10013250`), before the sweep.
                     self.apply_call_follow_ups(rules, effects);
                 }
-                production::step_factories(
+                production::step_factories_for_frame(
                     &mut self.production,
                     &self.session,
                     &self.debug_tools,
                     &self.ext_modules,
                     &mut self.houses,
+                    rules
+                        .fixes_original_bugs()
+                        .then_some(&self.substrate.entities),
                 );
                 if rules.general.per_factory_queues {
                     production::publish_completed_per_factory_buildings(self, rules);

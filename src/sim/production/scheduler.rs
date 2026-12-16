@@ -53,6 +53,8 @@ pub enum StepPayment {
     InsufficientFunds,
     /// The owning house no longer exists; leave the factory untouched.
     MissingHouse,
+    /// An independent factory is frozen. Preserve its order and timer.
+    FrozenProducer,
 }
 
 /// A factory product that reached final stage during the sweep and is now held
@@ -244,7 +246,10 @@ impl<'a> ProductionFrameSweep<'a> {
         let Some(proposal) = self.pending.take() else {
             return StepOutcome::Idle;
         };
-        if matches!(payment, StepPayment::MissingHouse) {
+        if matches!(
+            payment,
+            StepPayment::MissingHouse | StepPayment::FrozenProducer
+        ) {
             if proposal.is_instant
                 && !proposal.settle_only
                 && let SweepStage::Immediate {

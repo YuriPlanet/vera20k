@@ -1851,6 +1851,17 @@ pub fn step_factories(
     ext_modules: &crate::sim::ext_modules::ExtModules,
     houses: &mut Houses,
 ) {
+    step_factories_for_frame(production, session, debug_tools, ext_modules, houses, None);
+}
+
+pub(in crate::sim) fn step_factories_for_frame(
+    production: &mut ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
+    houses: &mut Houses,
+    producers: Option<&EntityStore>,
+) {
     let frame = session.binary_frame();
     let mut instant_requests = Vec::new();
     if let Some(owner) = trainer_owner(debug_tools)
@@ -1867,7 +1878,13 @@ pub fn step_factories(
         };
         instant_requests.push(super::InstantBuildRequest { owner, kinds });
     }
-    super::factory_world::step_factories_with_houses(production, houses, frame, &instant_requests);
+    super::factory_world::step_available_factories(
+        production,
+        houses,
+        frame,
+        &instant_requests,
+        producers,
+    );
 }
 
 /// `StripClass::Recalculate @ 0x006AA600` over the current player's builds.

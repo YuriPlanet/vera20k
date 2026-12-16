@@ -377,13 +377,25 @@ pub(crate) fn ares_refresh_temporal_factories(
     rules: &RuleSet,
 ) {
     for id in substrate.take_ares_temporal_factory_refresh() {
-        ares_update_factory_queues(
-            &substrate.entities,
-            &mut substrate.call_follow_ups,
-            interner,
-            id,
-            rules,
-        );
+        let Some((owner, category)) = building_factory(&substrate.entities, interner, id, rules)
+        else {
+            continue;
+        };
+        // Ares already visits both yard queues on a building refresh.
+        // The optional fix needs the defense pass only for temporal changes.
+        use crate::sim::production::ProductionCategory;
+        if rules.fixes_original_bugs()
+            && !rules.ares_form()
+            && category == ProductionCategory::Building
+        {
+            substrate.call_follow_ups.push(CallFollowUp::FactoryQueues {
+                owner,
+                category: ProductionCategory::Defense,
+            });
+        }
+        substrate
+            .call_follow_ups
+            .push(CallFollowUp::FactoryQueues { owner, category });
     }
 }
 
@@ -402,19 +414,27 @@ pub(crate) fn ares_update_factory_queues(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = entities.get(id) else {
-        return;
-    };
+    if let Some((owner, category)) = building_factory(entities, interner, id, rules) {
+        call_follow_ups.push(CallFollowUp::FactoryQueues { owner, category });
+    }
+}
+
+fn building_factory(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<(
+    crate::sim::intern::InternedId,
+    crate::sim::production::ProductionCategory,
+)> {
+    let entity = entities.get(id)?;
     if entity.category() != EntityCategory::Structure {
-        return;
+        return None;
     }
-    let owner = entity.owner();
-    if let Some(category) = interner
-        .object_type(entity.type_ref(), rules)
-        .and_then(crate::sim::production::factory_category_for_building)
-    {
-        call_follow_ups.push(crate::sim::world::CallFollowUp::FactoryQueues { owner, category });
-    }
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    let category = crate::sim::production::factory_category_for_building(object)?;
+    Some((entity.owner(), category))
 }
 
 impl crate::sim::world::ObjectSubstrate {
