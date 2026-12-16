@@ -2289,12 +2289,26 @@ impl RuleSet {
             let phobos_projectiles =
                 Self::by_upper_id(self.projectile_entries().filter_map(|(id, projectile)| {
                     let value = &projectile.phobos_airburst;
+                    // With Phobos off, keep the pre-separation BulletTypeExt
+                    // source so an Ares-only save or room digest does not
+                    // change when the two parsers disagree on a token.
+                    let (ballistic_min, ballistic_max) = if self.phobos() {
+                        (
+                            projectile.phobos_ballistic_scatter_min,
+                            projectile.phobos_ballistic_scatter_max,
+                        )
+                    } else {
+                        (
+                            projectile.bullet_type_ext.ballistic_scatter_min,
+                            projectile.bullet_type_ext.ballistic_scatter_max,
+                        )
+                    };
                     let authored = value
                         != &crate::rules::phobos_airburst::PhobosAirburstType::default()
                         || projectile.cluster_scatter_min != 0x100
                         || projectile.cluster_scatter_max != 0x200
-                        || projectile.phobos_ballistic_scatter_min.is_some()
-                        || projectile.phobos_ballistic_scatter_max.is_some()
+                        || ballistic_min.is_some()
+                        || ballistic_max.is_some()
                         || projectile.authored_gravity().is_some()
                         || projectile.shrapnel_affects_ground.is_some()
                         || projectile.shrapnel_affects_buildings.is_some()
@@ -2336,8 +2350,8 @@ impl RuleSet {
                             (
                                 projectile.cluster_scatter_min,
                                 projectile.cluster_scatter_max,
-                                projectile.phobos_ballistic_scatter_min,
-                                projectile.phobos_ballistic_scatter_max,
+                                ballistic_min,
+                                ballistic_max,
                                 projectile.authored_gravity(),
                             ),
                             (
@@ -3852,6 +3866,92 @@ mod tests {
         let original = RuleSet::from_ini(&off).unwrap();
         let unused = original.config_hash_with_pathfinder(Some(b"astar-corridor-v19"));
         assert!(!original.matches_previous_pathfinder_save(&off, unused));
+    }
+
+    #[test]
+    fn phobos_off_ares_scatter_digest_keeps_old_bullet_type_ext_source() {
+        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+
+        let rules_for = |phobos: bool, map: Option<&str>| {
+            let general = if phobos {
+                "[General]\nPhobos=yes\n"
+            } else {
+                ""
+            };
+            let base = IniFile::from_str(&format!(
+                "{general}[VehicleTypes]\n0=UNIT\n[UNIT]\nPrimary=GUN\n\
+                 [GUN]\nProjectile=SHOT\nRange=4\n\
+                 [SHOT]\nBallisticScatter.Min=1\nBallisticScatter.Max=2\n"
+            ));
+            let mut layers = RulesLayerStack::new(base).with_ares_mix(true);
+            if let Some(map) = map {
+                layers.push(RulesLayerKind::Scenario, IniFile::from_str(map));
+            }
+            RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap()
+        };
+        let cell = crate::util::lepton::LEPTONS_PER_CELL_I32;
+        let authored = rules_for(false, None);
+        let mut cleared = rules_for(
+            false,
+            Some("[SHOT]\nBallisticScatter.Min=<default>\nBallisticScatter.Max=none\n"),
+        );
+        assert_ne!(
+            authored.source_ini_hash(),
+            cleared.source_ini_hash(),
+            "the map layer changes the source stack"
+        );
+        cleared.source_ini_hash = authored.source_ini_hash;
+        assert!(authored.ares());
+        assert!(!authored.phobos());
+        assert!(!cleared.phobos());
+        let authored_shot = authored.projectile("SHOT").unwrap();
+        let cleared_shot = cleared.projectile("SHOT").unwrap();
+        assert_eq!(authored_shot.phobos_ballistic_scatter_min, Some(cell));
+        assert_eq!(authored_shot.phobos_ballistic_scatter_max, Some(2 * cell));
+        assert_eq!(cleared_shot.phobos_ballistic_scatter_min, None);
+        assert_eq!(cleared_shot.phobos_ballistic_scatter_max, None);
+        assert_eq!(
+            cleared_shot.bullet_type_ext.ballistic_scatter_min,
+            Some(cell)
+        );
+        assert_eq!(
+            cleared_shot.bullet_type_ext.ballistic_scatter_max,
+            Some(2 * cell)
+        );
+        assert_eq!(
+            authored.simulation_config_hash(),
+            cleared.simulation_config_hash(),
+            "Phobos-off Ares rules keep the old BulletTypeExt hash source"
+        );
+
+        let on_authored = rules_for(true, None);
+        let mut on_cleared = rules_for(
+            true,
+            Some("[SHOT]\nBallisticScatter.Min=<default>\nBallisticScatter.Max=none\n"),
+        );
+        on_cleared.source_ini_hash = on_authored.source_ini_hash;
+        assert!(on_authored.phobos());
+        assert!(on_cleared.phobos());
+        assert_eq!(
+            on_cleared
+                .projectile("SHOT")
+                .unwrap()
+                .bullet_type_ext
+                .ballistic_scatter_min,
+            Some(cell)
+        );
+        assert_eq!(
+            on_cleared
+                .projectile("SHOT")
+                .unwrap()
+                .phobos_ballistic_scatter_min,
+            None
+        );
+        assert_ne!(
+            on_authored.simulation_config_hash(),
+            on_cleared.simulation_config_hash(),
+            "Phobos-on rules hash the Phobos hook's own scatter fields"
+        );
     }
 
     #[test]
