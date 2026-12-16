@@ -1180,7 +1180,8 @@ impl SequencedSession {
 
     pub(super) fn pause_status(&self) -> MultiplayerPauseStatus {
         MultiplayerPauseStatus {
-            available: self.started
+            available: self.watch.is_none()
+                && self.started
                 && !self.failed()
                 && self.active_sources != 0
                 && self.pause_supported_sources & self.active_sources == self.active_sources,
@@ -4164,5 +4165,40 @@ mod watch_tests {
             session.recovery_status(15_050, 0),
             Some(super::super::NetworkRecoveryStatus::CatchingUp { frames: 200 })
         );
+    }
+
+    #[test]
+    fn watcher_cannot_pause_match_even_after_seeing_pause_markers() {
+        let mut session = watcher();
+        session.started = true;
+        session.active_sources = 0b11;
+        session.pause_supported_sources = 0b11;
+        session
+            .receive(
+                OrderEvent::Entry(OrderEntry::Pause {
+                    sequence: 1,
+                    frame: 0,
+                    epoch: 1,
+                    paused: true,
+                    source: 1,
+                }),
+                Instant::now(),
+            )
+            .unwrap();
+        session.assemble().unwrap();
+
+        let status = session.pause_status();
+        assert!(status.paused, "watcher still reflects stream pause state");
+        assert!(
+            !status.available,
+            "watcher must never expose Pause All Players"
+        );
+        assert!(!session.request_pause(false));
+        assert!(!session.pause_status().pending);
+
+        session.watch = None;
+        assert!(session.pause_status().available);
+        assert!(session.request_pause(false));
+        assert!(session.pause_status().pending);
     }
 }
