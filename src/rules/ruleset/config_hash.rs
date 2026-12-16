@@ -33,10 +33,17 @@ impl RuleSet {
             .section_or_empty("General")
             .read_bool("AStarCorridor", false);
         self.general.astar_corridor
-            && (self.config_hash_for_save(Some(b"astar-corridor-v19"), false, false, false, false)
-                == saved
+            && (self.config_hash_for_save(
+                Some(b"astar-corridor-v19"),
+                false,
+                false,
+                false,
+                false,
+                false,
+            ) == saved
                 || self.config_hash_for_save(
                     enabled.then_some(b"astar-corridor-v18"),
+                    false,
                     false,
                     false,
                     false,
@@ -47,10 +54,12 @@ impl RuleSet {
                     false,
                     false,
                     false,
+                    false,
                     true,
                 ) == saved
                 || self.config_hash_for_save(
                     enabled.then_some(b"astar-corridor-v18"),
+                    false,
                     false,
                     false,
                     false,
@@ -59,30 +68,43 @@ impl RuleSet {
     }
 
     /// Only player saves may use the digests from before the Phobos warhead
-    /// debris hook, the Phobos debris settings, or the Phobos Inviso
-    /// flak-scatter fix were included. All other rules and bound assets must
-    /// match.
+    /// debris hook, the Phobos debris settings, the Phobos Inviso flak-scatter
+    /// fix, the Phobos rocker-amplitude hook, or the Kratos anim-damage fields
+    /// were included. All other rules and bound assets must match.
     pub fn matches_previous_simulation_save(&self, ini: &super::IniFile, saved: u64) -> bool {
         let pathfinder: Option<&[u8]> =
             self.general.astar_corridor.then_some(b"astar-corridor-v20");
         (self.phobos()
-            && (self.config_hash_for_save(pathfinder, false, false, false, false) == saved
-                || self.config_hash_for_save(pathfinder, true, false, false, false) == saved
-                || self.config_hash_for_save(pathfinder, true, true, false, false) == saved
-                || self.config_hash_for_save(pathfinder, true, true, true, false) == saved))
+            && (self.config_hash_for_save(pathfinder, false, false, false, false, false) == saved
+                || self.config_hash_for_save(pathfinder, true, false, false, false, false)
+                    == saved
+                || self.config_hash_for_save(pathfinder, true, true, false, false, false) == saved
+                || self.config_hash_for_save(pathfinder, true, true, true, false, false) == saved
+                || self.config_hash_for_save(pathfinder, false, false, false, true, false)
+                    == saved
+                || self.config_hash_for_save(pathfinder, true, false, false, true, false) == saved
+                || self.config_hash_for_save(pathfinder, true, true, false, true, false) == saved
+                || self.config_hash_for_save(pathfinder, true, true, true, true, false) == saved))
             || (self.kratos()
-                && (self.config_hash_for_save(pathfinder, true, true, false, false) == saved
-                    || self.config_hash_for_save(pathfinder, true, true, false, true) == saved
-                    || self.config_hash_for_save(pathfinder, true, true, true, false) == saved
-                    || self.config_hash_for_save(pathfinder, false, false, false, true) == saved
-                    || self.config_hash_for_save(pathfinder, true, false, false, true) == saved
-                    || self.config_hash_for_save(pathfinder, false, false, false, false) == saved
-                    || self.config_hash_for_save(pathfinder, true, false, false, false) == saved))
+                && (self.config_hash_for_save(pathfinder, true, true, false, false, false)
+                    == saved
+                    || self.config_hash_for_save(pathfinder, true, true, false, false, true)
+                        == saved
+                    || self.config_hash_for_save(pathfinder, true, true, true, false, false)
+                        == saved
+                    || self.config_hash_for_save(pathfinder, false, false, false, false, true)
+                        == saved
+                    || self.config_hash_for_save(pathfinder, true, false, false, false, true)
+                        == saved
+                    || self.config_hash_for_save(pathfinder, false, false, false, false, false)
+                        == saved
+                    || self.config_hash_for_save(pathfinder, true, false, false, false, false)
+                        == saved))
             || self.matches_previous_pathfinder_save(ini, saved)
     }
 
     fn config_hash_with_pathfinder(&self, pathfinder: Option<&[u8]>) -> u64 {
-        self.config_hash_for_save(pathfinder, true, true, true, true)
+        self.config_hash_for_save(pathfinder, true, true, true, true, true)
     }
 
     fn config_hash_for_save(
@@ -91,6 +113,7 @@ impl RuleSet {
         include_voxel_debris: bool,
         include_phobos_flak_scatter: bool,
         include_warhead_debris: bool,
+        include_rocker_amplitude: bool,
         include_kratos_anim_damage: bool,
     ) -> u64 {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
@@ -2785,6 +2808,20 @@ impl RuleSet {
                 warheads.hash(&mut hasher);
             }
         }
+        // Phobos warhead rocker amplitude keys only alter the Phobos rocker
+        // hook; absent or default values leave the earlier digest unchanged.
+        if include_rocker_amplitude && self.phobos() {
+            let warheads = Self::by_upper_id(self.warhead_entries().filter_map(|(id, warhead)| {
+                let multiplier = warhead.rocker_amplitude_multiplier().to_bits();
+                let override_value = warhead.rocker_amplitude_override();
+                (multiplier != 1.0_f64.to_bits() || override_value.is_some())
+                    .then_some((id, (multiplier, override_value)))
+            }));
+            if !warheads.is_empty() {
+                b"phobos-warhead-rocker-amplitude-v1".hash(&mut hasher);
+                warheads.hash(&mut hasher);
+            }
+        }
         for voxel_anim in &self.voxel_anim_types {
             (
                 &voxel_anim.name,
@@ -4142,7 +4179,7 @@ mod tests {
             // The digest written before the Kratos fields joined it:
             // voxel-debris and Phobos flak-scatter fields already present,
             // the warhead-debris and Kratos AnimType/global fields absent.
-            let old = rules.config_hash_for_save(path, true, true, false, false);
+            let old = rules.config_hash_for_save(path, true, true, false, false, false);
             assert_ne!(old, rules.simulation_config_hash());
             assert!(
                 rules.matches_previous_simulation_save(
@@ -4153,7 +4190,7 @@ mod tests {
             );
             // The upstream digest with the warhead-debris fields present
             // before the Kratos fields joined it.
-            let before_kratos = rules.config_hash_for_save(path, true, true, true, false);
+            let before_kratos = rules.config_hash_for_save(path, true, true, true, false, false);
             assert!(
                 rules.matches_previous_simulation_save(
                     &IniFile::from_str(&format!("[General]\n{general}")),
@@ -4174,15 +4211,21 @@ mod tests {
             assert!(rules.phobos());
             assert_eq!(rules.general.astar_corridor, corridor);
             let path: Option<&[u8]> = corridor.then_some(b"astar-corridor-v20");
-            let old = rules.config_hash_for_save(path, false, false, false, false);
+            let old = rules.config_hash_for_save(path, false, false, false, false, false);
             assert_ne!(old, rules.simulation_config_hash());
             assert!(rules.matches_previous_simulation_save(&ini, old));
             assert!(!rules.matches_previous_simulation_save(&ini, old ^ 1));
-            let before_flak = rules.config_hash_for_save(path, true, false, false, false);
+            let before_flak = rules.config_hash_for_save(path, true, false, false, false, false);
             assert_ne!(before_flak, rules.simulation_config_hash());
             assert!(rules.matches_previous_simulation_save(&ini, before_flak));
-            let previous =
-                rules.config_hash_for_save(Some(b"astar-corridor-v19"), false, false, false, false);
+            let previous = rules.config_hash_for_save(
+                Some(b"astar-corridor-v19"),
+                false,
+                false,
+                false,
+                false,
+                false,
+            );
             assert_eq!(
                 rules.matches_previous_simulation_save(&ini, previous),
                 corridor
@@ -4207,12 +4250,52 @@ mod tests {
                 Some(["A".to_owned()].as_slice())
             );
             let path: Option<&[u8]> = corridor.then_some(b"astar-corridor-v20");
-            let before = rules.config_hash_for_save(path, true, true, false, false);
+            let before = rules.config_hash_for_save(path, true, true, false, false, false);
             assert_ne!(before, rules.simulation_config_hash());
             assert!(rules.matches_previous_simulation_save(&ini, before));
             assert!(!rules.matches_previous_simulation_save(&ini, before ^ 1));
-            let before_old_path =
-                rules.config_hash_for_save(Some(b"astar-corridor-v19"), false, false, false, false);
+            let before_old_path = rules.config_hash_for_save(
+                Some(b"astar-corridor-v19"),
+                false,
+                false,
+                false,
+                false,
+                false,
+            );
+            assert_eq!(
+                rules.matches_previous_simulation_save(&ini, before_old_path),
+                corridor
+            );
+        }
+    }
+
+    #[test]
+    fn pre_rocker_amplitude_saves_match_before_the_rocker_amplitude_digest() {
+        for corridor in [true, false] {
+            let ini = IniFile::from_str(&format!(
+                "[General]\nPhobos=yes\nAStarCorridor={corridor}\n\
+                 [Warheads]\n0=W\n[W]\nRocker=yes\n\
+                 Rocker.AmplitudeMultiplier=1.5\nRocker.AmplitudeOverride=200\n\
+                 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+            ));
+            let rules = RuleSet::from_ini(&ini).unwrap();
+            assert!(rules.phobos());
+            let warhead = rules.warhead("W").unwrap();
+            assert_eq!(warhead.rocker_amplitude_multiplier(), 1.5);
+            assert_eq!(warhead.rocker_amplitude_override(), Some(200));
+            let path: Option<&[u8]> = corridor.then_some(b"astar-corridor-v20");
+            let before = rules.config_hash_for_save(path, true, true, true, false, false);
+            assert_ne!(before, rules.simulation_config_hash());
+            assert!(rules.matches_previous_simulation_save(&ini, before));
+            assert!(!rules.matches_previous_simulation_save(&ini, before ^ 1));
+            let before_old_path = rules.config_hash_for_save(
+                Some(b"astar-corridor-v19"),
+                false,
+                false,
+                false,
+                false,
+                false,
+            );
             assert_eq!(
                 rules.matches_previous_simulation_save(&ini, before_old_path),
                 corridor
