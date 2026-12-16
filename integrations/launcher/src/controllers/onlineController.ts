@@ -607,14 +607,14 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       return;
     }
     const rm = state.online.room;
-    if (!publishOpts?.omitAutoReady) {
-      rm.startSuppressedAutoReady = false;
-    }
+    const prevStartSuppressed = rm.startSuppressedAutoReady;
+    rm.startSuppressedAutoReady = Boolean(publishOpts?.omitAutoReady);
     const hadMapTarget = Boolean(
       (!rm.localMapPath && rm.officialMapFileName) || resolveDefaultRoomMapPath()
     );
     const probed = await ensureHostMapProbed();
     if (state.engine.veraBin && hadMapTarget && !probed) {
+      if (publishOpts?.omitAutoReady) rm.startSuppressedAutoReady = prevStartSuppressed;
       return;
     }
     const payload = buildHostOptionsPayload(publishOpts);
@@ -626,6 +626,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         res = await sendLobbyCommand('options', { options: payload });
       } catch (err) {
         if (state.online.room.hostOptions === payload) state.online.room.hostOptions = accepted;
+        if (publishOpts?.omitAutoReady) rm.startSuppressedAutoReady = prevStartSuppressed;
         throw err;
       }
       applyLobbyEvents(res);
@@ -1233,7 +1234,6 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         'info'
       );
       const suppressAutoReady = !rm.autoReady && state.online.features.includes('auto_ready_option');
-      if (suppressAutoReady) rm.startSuppressedAutoReady = true;
       await publishHostOptions(false, { omitAutoReady: suppressAutoReady });
       return;
     }
