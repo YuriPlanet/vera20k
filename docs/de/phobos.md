@@ -180,6 +180,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Schalter gegen die Überoptimierung der Zielwahl](phobos-disable-targeting-overoptimization.md) (`DisableOveroptimizationInTargeting` lässt einen Ringscan jeden Ring besuchen, statt bei `radius/4` oder `radius/2` anzuhalten)
 - [Ziel während ApproachTarget direkt verfolgen](phobos-approach-target-pursuit.md) (`ApproachTarget.PursuitTarget` macht das Ziel selbst zum Zielort und `ApproachTarget.StopWhenInRange` hält in Reichweite an, samt alter Aliasse)
 - [Kettenschaden an Mauern](phobos-adjacent-wall-damage.md) (`[CombatDamage] AdjacentWallDamage=` bestimmt den Schaden, den eine Mauer in der vorletzten Stufe an ihre vier verbundenen Nachbarn weitergibt)
+- [Waffenkampf-Schlüssel](phobos-weapon-keys.md) (`ROF.RandomDelay`-Bereich, `DiskLaser.Radius`, `Bolt.Disable1..3`/`Bolt.Arcs` und `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`)
 - [FireOnce-Reset, Ladegeschwindigkeit des Ladeturms und Auswurf von Flugzeugpassagieren](phobos-fireonce-charge-kick.md) (`FireOnce.ResetSequence`, `ChargeTurret.Delays` und `KickOutPassengers` mit `[General] AircraftWeapon.KickOutPassengers`)
 
 <a id="reference-only"></a>

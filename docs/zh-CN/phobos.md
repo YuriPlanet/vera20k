@@ -54,6 +54,7 @@ lang: zh-CN
 - [按类型的空降仓](phobos-drop-pod.md)
 - [子机断电与导弹落点](phobos-spawner-controls.md)（`Powered.KillSpawns` 与 `MissileSpawnAttackCell`）
 - [炮塔与炮管后坐抑制](phobos-turret-recoil.md)（武器上的 `TurretRecoil.Suppress`）
+- [武器战斗参数](phobos-weapon-keys.md)（`ROF.RandomDelay`、`DiskLaser.Radius`、`Bolt.Disable1..3`、`Bolt.Arcs` 与 `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`）
 
 <a id="supported-extensions"></a>
 ## 扩展页面索引
@@ -168,6 +169,7 @@ lang: zh-CN
 - [目标选择过度优化开关](phobos-disable-targeting-overoptimization.md)（`DisableOveroptimizationInTargeting` 让环形扫描走完每一环，而不是在 `radius/4` 或 `radius/2` 停下）
 - [接近目标时直接追击](phobos-approach-target-pursuit.md)（`ApproachTarget.PursuitTarget` 把目标本身设为目的地，`ApproachTarget.StopWhenInRange` 在射程内立即停下，含旧别名）
 - [围墙链式伤害](phobos-adjacent-wall-damage.md)（`[CombatDamage] AdjacentWallDamage=` 决定围墙在倒数第二个受损阶段传给四个相连邻格的伤害）
+- [武器战斗参数](phobos-weapon-keys.md)（`ROF.RandomDelay` 范围、`DiskLaser.Radius`、`Bolt.Disable1..3`/`Bolt.Arcs` 与 `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`）
 - [自定义电弧](phobos-electric-bolt.md)（`Bolt.Disable1/2/3`、`Bolt.Arcs`、`Bolt.Duration`、`Bolt.FollowFLH`，以及全局和按武器的 `EBoltZAdjust`/`EBoltZAdjust.ClampInitialDepthForBuilding`）
 - [FireOnce 重置序列、充能炮塔间隔与飞机踢出乘客](phobos-fireonce-charge-kick.md)（`FireOnce.ResetSequence`、`ChargeTurret.Delays`、`KickOutPassengers` 与 `[General] AircraftWeapon.KickOutPassengers`）
 

@@ -311,10 +311,9 @@ pub struct WeaponType {
     /// applies (`AttachEffect.AttachTypes`, `RemoveTypes`, `RemoveGroups`, the
     /// cumulative counts and `DurationOverrides`).
     pub attach_effect: crate::rules::attach_effect::AttachEffectAttachInfo,
-    /// Phobos `ROF.RandomDelay` (`WeaponType/Body.cpp:134`,
+    /// Phobos `ROF.RandomDelay` (`Ext/WeaponType/Body.cpp:134`,
     /// `Nullable<PartialVector2D<int>>`): this weapon's full-rearm jitter
     /// range; `None` inherits `[CombatDamage]`.
-    #[cfg(feature = "phobos")]
     pub rof_random_delay: Option<crate::rules::ini_value::PartialIntPair>,
     /// Phobos `WeaponTypeExt::CanTargetHouses` (`AffectedHouse::All` default),
     /// read for `Splits.UseWeaponTargeting`.
@@ -346,6 +345,11 @@ pub struct WeaponType {
     /// arm (`Ext/Techno/Hooks.Firing.cpp:820-833`, hook `0x6FF0DD`), so the
     /// firer's turret and barrel stay at rest. Only a Phobos game honors it.
     pub phobos_turret_recoil_suppress: bool,
+/// Phobos `WeaponTypeExt::DiskLaser_Radius` (`DiskLaser.Radius=`,
+    /// `Valueable<double>`, constructor default 240.0): the radius of the
+    /// rotating disk-laser ring (`Ext/WeaponType/Hooks.DiskLaserRadius.cpp`,
+    /// hook `0x4A757B`).
+    pub phobos_disk_laser_radius: f64,
     /// Phobos `Bolt.Disable1..3=` (`Ext/WeaponType/Body.cpp:93-97`,
     /// `Valueable<bool>` default `false`): each entry skips drawing that
     /// EBolt strand (`Ext/EBolt/Hooks.cpp:67-95`, hooks `0x4C24BE`, `0x4C25CB`
@@ -374,6 +378,16 @@ pub struct WeaponType {
     /// clamp of a building's positive initial EBolt depth (`Ext/EBolt/Hooks.cpp:189-205`,
     /// hook `0x6FD4E4`).
     pub phobos_ebolt_z_adjust_clamp_initial_depth_for_building: Option<bool>,
+/// Phobos `WeaponTypeExt::AmbientDamage_Warhead` (`AmbientDamage.Warhead=`,
+    /// `Nullable<WarheadTypeClass*>`, default unset): the warhead ambient
+    /// damage uses instead of `Warhead=` (`Ext/Techno/Hooks.WeaponEffects.cpp`,
+    /// hooks `0x70CBDA` and `0x75F39D`).
+    pub phobos_ambient_damage_warhead: Option<String>,
+    /// Phobos `WeaponTypeExt::AmbientDamage_IgnoreTarget`
+    /// (`AmbientDamage.IgnoreTarget=`, `Nullable<bool>`): `Some(true)` keeps
+    /// the ambient damage off the weapon's main target; `None` inherits
+    /// `[General] AmbientDamage.IgnoreTarget`.
+    pub phobos_ambient_damage_ignore_target: Option<bool>,
     /// Phobos `FireOnce.ResetSequence=` (`Ext/WeaponType/Body.cpp:137`,
     /// `Valueable<bool>` default `true`): a `FireOnce=` shot by an infantryman
     /// with a team clears its target without `Do_Action` resetting the firing
@@ -485,6 +499,44 @@ impl WeaponType {
     /// state clear. Only a Phobos game reads it.
     pub const fn turret_recoil_suppressed(&self, phobos: bool) -> bool {
         phobos && self.phobos_turret_recoil_suppress
+    }
+
+/// Phobos `DiskLaser.Radius=` (`Ext/WeaponType/Body.cpp:82`); the stock
+    /// ring radius 240.0 when the switch is off.
+    pub fn disk_laser_radius(&self, phobos: bool) -> f64 {
+        if phobos {
+            self.phobos_disk_laser_radius
+        } else {
+            240.0
+        }
+    }
+
+    /// Phobos `AmbientDamage_Warhead.Get(weapon.Warhead)`, read by the
+    /// railgun hook `0x70CBDA` and the wave hook `0x75F39D`. Its
+    /// `Nullable<WarheadTypeClass*>::Read` uses `Find` (not `FindOrAllocate`),
+    /// so a name that is no parsed `[Warheads]` entry fails the read and keeps
+    /// the nullable unset: the weapon falls back to its own `Warhead=`.
+    pub fn ambient_damage_warhead<'a>(
+        &'a self,
+        rules: &'a crate::rules::ruleset::RuleSet,
+    ) -> Option<&'a str> {
+        if rules.phobos()
+            && let Some(name) = self.phobos_ambient_damage_warhead.as_deref()
+            && rules.warhead(name).is_some()
+        {
+            return Some(name);
+        }
+        self.warhead.as_deref()
+    }
+
+    /// Phobos `AmbientDamage_IgnoreTarget.Get([General] default)`: keeps the
+    /// weapon's own target out of the ambient damage. Off without Phobos.
+    pub const fn ambient_damage_ignore_target(&self, phobos: bool, global: bool) -> bool {
+        phobos
+            && match self.phobos_ambient_damage_ignore_target {
+                Some(value) => value,
+                None => global,
+            }
     }
 
     /// Phobos `FireOnce.ResetSequence=`: default `true`; only a Phobos game
@@ -707,6 +759,9 @@ impl WeaponType {
             phobos_turret_recoil_suppress: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("TurretRecoil.Suppress", false)
             }),
+            phobos_disk_laser_radius: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_double("DiskLaser.Radius", 240.0)
+            }),
             phobos_bolt_disable: crate::rules::phobos_switch::phobos_read(|| {
                 [
                     section.read_bool("Bolt.Disable1", false),
@@ -733,6 +788,14 @@ impl WeaponType {
                         None,
                     )
                 }),
+phobos_ambient_damage_warhead: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_with("AmbientDamage.Warhead", None, |raw| {
+                    Some(raw.to_owned())
+                })
+            }),
+            phobos_ambient_damage_ignore_target: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("AmbientDamage.IgnoreTarget", None)
+            }),
             phobos_fire_once_reset_sequence: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_bool("FireOnce.ResetSequence", true)
             }),
@@ -821,18 +884,9 @@ impl WeaponType {
             attach_effect_disallowed_houses,
             attach_effect_same_source_only,
             attach_effect,
-            #[cfg(feature = "phobos")]
-            rof_random_delay: Some(crate::rules::ares_switch::not_ares_read(|| {
-                section.read_ares_partial_int_pair(
-                    "ROF.RandomDelay",
-                    crate::rules::ini_value::PartialIntPair {
-                        low: 0,
-                        high: 0,
-                        values: 0,
-                    },
-                )
-            }))
-            .filter(|range| range.values > 0),
+            rof_random_delay: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_partial_int_pair("ROF.RandomDelay", None)
+            }),
             no_money_no_talk: crate::rules::kratos_switch::kratos_read(|| {
                 section.read_int("NoMoneyNoTalk", 0)
             }),

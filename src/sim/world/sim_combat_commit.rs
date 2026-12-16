@@ -953,10 +953,20 @@ impl Simulation {
                     break;
                 };
                 let raw_ambient_damage = weapon.ambient_damage;
-                let Some(warhead_name) = weapon.warhead.as_deref() else {
+                // Phobos `WaveClass_DamageAI_AmbientDamageWarhead` (0x75F39D):
+                // `AmbientDamage.Warhead` takes the place of `Warhead=` for
+                // every receiver and the wall check of this cell.
+                let Some(warhead_name) = weapon.ambient_damage_warhead(rules) else {
                     break;
                 };
                 let warhead_ref = self.interner.intern(warhead_name);
+                // Phobos `WaveClass_DamageAI_AmbientDamageIgnoreTarget`
+                // (0x75F415): the per-weapon answer 0x75F39D stored for the
+                // owner's weapon skips the wave's own target.
+                let ignore_target = weapon.ambient_damage_ignore_target(
+                    rules.phobos(),
+                    rules.phobos_globals.ambient_damage_ignore_target,
+                );
                 let mut shared_damage = raw_ambient_damage;
 
                 // The shared dummy is still a native CellClass entry, so the
@@ -998,21 +1008,31 @@ impl Simulation {
                         CellObject::Entity(id)
                             if Some(id) != firer && self.substrate.entities.is_live_on_map(id) =>
                         {
-                            let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
-                                id,
-                                shared_damage,
-                                0,
-                                firer.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
-                                None,
-                                warhead_ref,
-                                crate::sim::combat::ReceiverCallFlags {
-                                    ignore_defenses: false,
-                                    arg6: false,
-                                },
-                            );
-                            Some(crate::sim::combat::combat_aoe::AreaDamageReceiver::Entity(
-                                event,
-                            ))
+                            let ignored = ignore_target
+                                && self
+                                    .waves
+                                    .get(request.wave_id)
+                                    .and_then(|wave| wave.target_ref())
+                                    == Some(TargetKind::Entity(id));
+                            if ignored {
+                                None
+                            } else {
+                                let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
+                                    id,
+                                    shared_damage,
+                                    0,
+                                    firer.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
+                                    None,
+                                    warhead_ref,
+                                    crate::sim::combat::ReceiverCallFlags {
+                                        ignore_defenses: false,
+                                        arg6: false,
+                                    },
+                                );
+                                Some(crate::sim::combat::combat_aoe::AreaDamageReceiver::Entity(
+                                    event,
+                                ))
+                            }
                         }
                         CellObject::Terrain(id)
                             if self
@@ -1020,18 +1040,31 @@ impl Simulation {
                                 .get(id)
                                 .is_some_and(|tree| tree.is_live() && tree.health() > 0) =>
                         {
-                            Some(crate::sim::combat::combat_aoe::AreaDamageReceiver::Terrain(
-                                crate::sim::combat::TerrainDamageEvent {
-                                    stable_id: id,
-                                    rx,
-                                    ry,
-                                    damage: shared_damage,
-                                    distance_leptons: 0,
-                                    warhead_ref,
-                                    near_center_ic_isolation_eligible: false,
-                                    damage_writeback: None,
-                                },
-                            ))
+                            // Wave75F415 compares WaveClass+0xBC Target with the
+                            // receiver's ObjectClass* for every object, terrain
+                            // included.
+                            let ignored = ignore_target
+                                && self
+                                    .waves
+                                    .get(request.wave_id)
+                                    .and_then(|wave| wave.target_ref())
+                                    == Some(TargetKind::Entity(id));
+                            if ignored {
+                                None
+                            } else {
+                                Some(crate::sim::combat::combat_aoe::AreaDamageReceiver::Terrain(
+                                    crate::sim::combat::TerrainDamageEvent {
+                                        stable_id: id,
+                                        rx,
+                                        ry,
+                                        damage: shared_damage,
+                                        distance_leptons: 0,
+                                        warhead_ref,
+                                        near_center_ic_isolation_eligible: false,
+                                        damage_writeback: None,
+                                    },
+                                ))
+                            }
                         }
                         _ => None,
                     };

@@ -36,7 +36,11 @@
 //! (`[AudioVisual] AirstrikeLineColor`, `AirstrikeLineZAdjust`, and a
 //! TechnoType's `LaserTargetColor` and `AirstrikeLineColor`), and airstrike
 //! target eligibility (a TechnoType's
-//! `AllowAirstrike` and a WarheadType's `AirstrikeTargets`), and the
+//! `AllowAirstrike` and a WarheadType's `AirstrikeTargets`), the weapon combat
+//! keys (`[CombatDamage] ROF.RandomDelay` and a WeaponType's
+//! `ROF.RandomDelay`, `DiskLaser.Radius`, `Bolt.Disable1`..`3`, `Bolt.Arcs`,
+//! `AmbientDamage.Warhead` and `AmbientDamage.IgnoreTarget`, plus
+//! `[General] AmbientDamage.IgnoreTarget`), and the
 //! alternate fire FLH space/carrier gates and ports (`[General]` and a
 //! TechnoType's `AlternateFLH.OnTurret`, `AlternateFLH.ApplyVehicle` and
 //! ports from `AlternateFLH5` on), and the live

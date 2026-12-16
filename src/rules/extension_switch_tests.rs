@@ -819,3 +819,127 @@ fn phobos_enables_its_original_bug_fixes() {
     assert!(by_fix_switch.fixes_original_bugs());
     assert_eq!(all_eight(&by_fix_switch), [true; 8]);
 }
+
+/// `ROF.RandomDelay`, `DiskLaser.Radius`, `Bolt.Disable1..3`/`Bolt.Arcs` and
+/// `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget` are Phobos' own keys:
+/// any one selects the extension, the constructor defaults stay stock, and
+/// the accessors hand back stock values whenever the switch is off.
+#[test]
+fn phobos_weapon_combat_keys_are_runtime_phobos_features() {
+    use crate::rules::ini_parser::ini_value::PartialIntPair;
+
+    let defaults = rules_with(
+        "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nPrimary=GUN\n\
+         [Warheads]\n0=WH\n[WH]\n[GUN]\nDamage=10\nWarhead=WH\n",
+    );
+    assert!(!defaults.phobos());
+    let gun = defaults.weapon("GUN").unwrap();
+    assert_eq!(
+        defaults.general.rof_random_delay,
+        PartialIntPair {
+            low: 0,
+            high: 2,
+            values: 2,
+        }
+    );
+    assert_eq!(gun.rof_random_delay, None);
+    assert_eq!(gun.disk_laser_radius(true), 240.0);
+    assert_eq!(gun.phobos_bolt_disable, [false; 3]);
+    assert_eq!(gun.phobos_bolt_arcs, 8);
+    assert_eq!(gun.ambient_damage_warhead(&defaults), Some("WH"));
+    assert!(!defaults.phobos_globals.ambient_damage_ignore_target);
+    assert!(!gun.ambient_damage_ignore_target(true, false));
+
+    let ini = "[CombatDamage]\nROF.RandomDelay=5\n\
+               [General]\nAmbientDamage.IgnoreTarget=yes\n\
+               [VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nPrimary=GUN\nSecondary=PLAIN\n\
+               [Warheads]\n0=WH\n1=WH2\n[WH]\n[WH2]\n\
+               [GUN]\nDamage=10\nWarhead=WH\nROF.RandomDelay=1,4\n\
+               DiskLaser.Radius=320\nBolt.Disable1=yes\nBolt.Disable3=yes\nBolt.Arcs=12\n\
+               AmbientDamage.Warhead=WH2\nAmbientDamage.IgnoreTarget=no\n\
+               [PLAIN]\nDamage=1\nWarhead=WH\n";
+    let rules = rules_with(ini);
+    assert!(rules.phobos(), "the weapon combat keys select Phobos");
+    assert_eq!(
+        rules.general.rof_random_delay,
+        PartialIntPair {
+            low: 5,
+            high: 2,
+            values: 1,
+        },
+        "a single global value keeps the constructor's high field and reads as single"
+    );
+    assert!(rules.general.rof_random_delay.is_single());
+    assert!(rules.phobos_globals.ambient_damage_ignore_target);
+    let gun = rules.weapon("GUN").unwrap();
+    assert_eq!(
+        gun.rof_random_delay,
+        Some(PartialIntPair {
+            low: 1,
+            high: 4,
+            values: 2,
+        })
+    );
+    assert_eq!(gun.disk_laser_radius(true), 320.0);
+    assert_eq!(gun.disk_laser_radius(false), 240.0);
+    assert_eq!(gun.phobos_bolt_disable, [true, false, true]);
+    assert_eq!(gun.phobos_bolt_arcs, 12);
+    assert_eq!(gun.ambient_damage_warhead(&rules), Some("WH2"));
+    assert!(
+        !gun.ambient_damage_ignore_target(true, true),
+        "a weapon's own no overrides the global yes"
+    );
+    let plain = rules.weapon("PLAIN").unwrap();
+    assert_eq!(
+        plain.ambient_damage_warhead(&rules),
+        Some("WH"),
+        "an unset AmbientDamage.Warhead inherits Warhead"
+    );
+    assert!(
+        plain.ambient_damage_ignore_target(true, true),
+        "an unset AmbientDamage.IgnoreTarget inherits [General]"
+    );
+
+    let cleared = rules_with(
+        "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nPrimary=GUN\n\
+         [Warheads]\n0=WH\n[WH]\n\
+         [GUN]\nDamage=10\nWarhead=WH\nROF.RandomDelay=none\n\
+         AmbientDamage.Warhead=none\nAmbientDamage.IgnoreTarget=yes\n",
+    );
+    let gun = cleared.weapon("GUN").unwrap();
+    assert_eq!(gun.rof_random_delay, None, "none clears the weapon range");
+    assert_eq!(
+        gun.ambient_damage_warhead(&cleared),
+        Some("WH"),
+        "none clears the ambient warhead back to Warhead"
+    );
+    assert_eq!(gun.phobos_ambient_damage_ignore_target, Some(true));
+
+    let unknown = rules_with(
+        "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nPrimary=GUN\n\
+         [GUN]\nDamage=10\nWarhead=WH\nAmbientDamage.Warhead=Missing\n",
+    );
+    assert_eq!(
+        unknown
+            .weapon("GUN")
+            .unwrap()
+            .ambient_damage_warhead(&unknown),
+        Some("WH"),
+        "Find leaves an unknown name unset, so the weapon keeps Warhead="
+    );
+
+    let off = rules_with(
+        "[General]\nPhobos=no\n\
+         [CombatDamage]\nROF.RandomDelay=5\n\
+         [VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nPrimary=GUN\n\
+         [Warheads]\n0=WH\n[WH]\n\
+         [GUN]\nDamage=10\nWarhead=WH\nROF.RandomDelay=1,4\n\
+         DiskLaser.Radius=320\nBolt.Disable1=yes\nBolt.Arcs=12\n\
+         AmbientDamage.Warhead=WH\nAmbientDamage.IgnoreTarget=yes\n",
+    );
+    assert!(!off.phobos(), "[General] Phobos=no keeps the keys dormant");
+    let gun = off.weapon("GUN").unwrap();
+    assert_eq!(gun.disk_laser_radius(off.phobos()), 240.0);
+    assert_eq!(gun.ambient_damage_warhead(&off), Some("WH"));
+    assert!(!gun.ambient_damage_ignore_target(off.phobos(), true));
+}

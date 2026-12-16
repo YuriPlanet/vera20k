@@ -48,7 +48,7 @@ fn lifetime_bolt() -> (ElectricBoltBirth, SurfaceLineViewport, ElectricBoltPalet
         lifetime: 0x10000,
         one_owner_per_techno: true,
         owner: None,
-    };
+            };
     let mut camera = point(&row["input"]["camera"]);
     camera[1] += 15;
     let viewport = SurfaceLineViewport {
@@ -189,7 +189,7 @@ fn native_tactical_visits_own_lifetime_reverse_order_and_clear() {
                 lifetime: 0x10000,
                 one_owner_per_techno: true,
                 owner: None,
-            });
+                            });
             // These explicit native manager fixtures include retained zero
             // and last-decay values, independent of the normal constructor.
             bolts.live.last_mut().unwrap().decay = int(&birth["decay"]);
@@ -336,7 +336,7 @@ fn accepted_bolt_composites_preserve_the_next_actual_bullet_identity() {
             lifetime: 0x10000,
             one_owner_per_techno: true,
             owner: None,
-        });
+                    });
         for visit in row["visits"]
             .as_array()
             .unwrap()
@@ -430,7 +430,7 @@ fn a_unit_owns_one_bolt_whose_source_follows_it() {
         lifetime: 0x10000,
         one_owner_per_techno: true,
         owner: Some(owner),
-    };
+            };
     let mut bolts = ElectricBolts::default();
     bolts.create(birth(10));
     bolts.create(birth(20));
@@ -551,7 +551,7 @@ fn docked_viewport_origin_accepts_electric_bolts_inside_client_top_left_band() {
         lifetime: 0x10000,
         one_owner_per_techno: true,
         owner: None,
-    });
+            });
     let main = crate::sim::rng::MainRng::new(5);
     let lines = bolts.composite(viewport, Some(palette), &mut main.draws(), |_| true);
     assert!(!lines.is_empty());
@@ -578,7 +578,7 @@ fn docked_viewport_origin_accepts_electric_bolts_inside_client_top_left_band() {
         lifetime: 0x10000,
         one_owner_per_techno: true,
         owner: None,
-    });
+            });
     let lines = overflow.composite(overflow_viewport, Some(palette), &mut main.draws(), |_| {
         true
     });
