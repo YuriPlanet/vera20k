@@ -1703,3 +1703,149 @@ fn fire_super_elite_data_launches_the_elite_super() {
         "elite data uses ELITE instead of the base super"
     );
 }
+
+#[test]
+fn gift_box_elite_data_overrides_gift_types() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "[Box]\nDuration=-1\nGiftBox.OpenWhenHealthPercent=0.5\n\
+         GiftBox.Types=GIFT\nGiftBox.Nums=1\n\
+         GiftBox.EliteTypes=FIRER\nGiftBox.EliteNums=1\n",
+    );
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "Box",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.entities_mut_for_test()
+        .get_mut(target)
+        .unwrap()
+        .veterancy
+        .set_rank_for_test(200);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 300);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let count = |sim: &Simulation, name: &str| {
+        sim.entities()
+            .iter_sorted()
+            .filter(|(_, entity)| sim.interner.resolve(entity.type_ref()) == name)
+            .count()
+    };
+    assert_eq!(count(&sim, "FIRER"), 2, "elite host spawns EliteTypes");
+    assert_eq!(
+        count(&sim, "GIFT"),
+        0,
+        "base Types is not used by elite hosts"
+    );
+}
+
+#[test]
+fn host_effect_spawns_gifts_periodically_until_triggered_times() {
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "[HostBox]\nDuration=-1\nHost.Types=GIFT\nHost.Nums=1\n\
+         Host.Delay=2\nHost.TriggeredTimes=2\n",
+    );
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "HostBox",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    let gift_count = |sim: &Simulation| {
+        sim.entities()
+            .iter_sorted()
+            .filter(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "GIFT")
+            .count()
+    };
+    for _ in 0..3 {
+        sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    }
+    assert_eq!(gift_count(&sim), 1, "first host spawn fires after Delay");
+    for _ in 0..3 {
+        sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    }
+    assert_eq!(
+        gift_count(&sim),
+        2,
+        "second host spawn reaches TriggeredTimes"
+    );
+    let state = sim.entities().get(target).unwrap().kratos_attach_effects();
+    assert!(
+        state.instances.iter().all(|instance| instance.ended),
+        "Host ends after TriggeredTimes spawns"
+    );
+}
+
+#[test]
+fn gift_box_inherits_experience_and_ammo_from_host() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FIRER\n1=TARGET\n2=GIFT\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
+         [Warheads]\n0=WH\n\
+         [WH]\nCellSpread=1\n\
+         [GIFT]\nStrength=100\nArmor=none\nSpeed=6\nTrainable=yes\nAmmo=5\n\
+         Primary=GUN\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n\
+         [TARGET]\nStrength=500\nArmor=none\nSpeed=6\nTrainable=yes\nAmmo=5\n\
+         Primary=GUN\n\
+         [Box]\nDuration=-1\nGiftBox.OpenWhenHealthPercent=0.5\n\
+         GiftBox.Types=GIFT\nGiftBox.Nums=1\nGiftBox.HealthNumber=80\n\
+         GiftBox.InheritExp=yes\nGiftBox.InheritAmmo=yes\n",
+    ))
+    .expect("rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_29);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let firer = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("firer");
+    let target = sim
+        .spawn_object("TARGET", "Russians", 21, 20, 0, &rules)
+        .expect("target");
+    {
+        let entity = sim.entities_mut_for_test().get_mut(target).unwrap();
+        entity.veterancy.set_rank_for_test(200);
+        entity.ammo_mut().unwrap().set_clamped_kratos(2, 5);
+    }
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "Box",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 300);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let gift = sim
+        .entities()
+        .iter_sorted()
+        .find(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "GIFT")
+        .map(|(id, _)| id)
+        .expect("gift spawned");
+    let entity = sim.entities().get(gift).unwrap();
+    assert_eq!(entity.veterancy.rank(), 200, "InheritExp copies host rank");
+    assert_eq!(
+        entity.ammo().unwrap().current(),
+        2,
+        "InheritAmmo copies host ammo"
+    );
+}

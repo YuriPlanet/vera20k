@@ -3339,6 +3339,51 @@ impl KratosAeTeleport {
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeGiftEntity {
+    pub enabled: bool,
+    pub dynamic: bool,
+    pub dynamic_from_source: bool,
+    pub gifts: Vec<String>,
+    pub nums: Vec<i32>,
+    pub chances: Vec<f64>,
+    pub random_type: bool,
+    pub random_weights: Vec<i32>,
+    pub delay: i32,
+    pub random_delay: [i32; 2],
+}
+
+impl Default for KratosAeGiftEntity {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            dynamic: false,
+            dynamic_from_source: false,
+            gifts: Vec::new(),
+            nums: Vec::new(),
+            chances: Vec::new(),
+            random_type: false,
+            random_weights: Vec::new(),
+            delay: 0,
+            random_delay: [0, 0],
+        }
+    }
+}
+
+/// Borrowed view of either the base `GiftBoxEntity` or its `EliteData`.
+pub struct KratosAeGiftView<'a> {
+    pub enabled: bool,
+    pub dynamic: bool,
+    pub dynamic_from_source: bool,
+    pub gifts: &'a [String],
+    pub nums: &'a [i32],
+    pub chances: &'a [f64],
+    pub random_type: bool,
+    pub random_weights: &'a [i32],
+    pub delay: i32,
+    pub random_delay: [i32; 2],
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KratosAeGiftBox {
     pub activation: KratosAeActivation,
     pub enabled: bool,
@@ -3352,6 +3397,7 @@ pub struct KratosAeGiftBox {
     pub random_weights: Vec<i32>,
     pub delay: i32,
     pub random_delay: [i32; 2],
+    pub elite: KratosAeGiftEntity,
     pub remove: bool,
     pub destroy: bool,
     pub real_coords: bool,
@@ -3372,6 +3418,7 @@ pub struct KratosAeGiftBox {
     pub inherit_rof: bool,
     pub inherit_ammo: bool,
     pub inherit_ae: bool,
+    pub remove_effects: Vec<String>,
     pub attach_effects: Vec<String>,
     pub attach_chances: Vec<f64>,
 }
@@ -3391,6 +3438,7 @@ impl Default for KratosAeGiftBox {
             random_weights: Vec::new(),
             delay: 0,
             random_delay: [0, 0],
+            elite: KratosAeGiftEntity::default(),
             remove: true,
             destroy: false,
             real_coords: false,
@@ -3411,6 +3459,7 @@ impl Default for KratosAeGiftBox {
             inherit_rof: false,
             inherit_ammo: false,
             inherit_ae: false,
+            remove_effects: Vec::new(),
             attach_effects: Vec::new(),
             attach_chances: Vec::new(),
         }
@@ -3475,6 +3524,7 @@ impl KratosAeGiftBox {
             random_weights,
             delay: section.read_int(&format!("{title}Delay"), self.delay),
             random_delay: read_minmax(section, &format!("{title}RandomDelay"), self.random_delay),
+            elite: KratosAeGiftEntity::default(),
             remove: section.read_bool(&format!("{title}Remove"), self.remove),
             destroy: section.read_bool(&format!("{title}Explodes"), self.destroy),
             real_coords: section.read_bool(&format!("{title}RealCoords"), self.real_coords),
@@ -3509,6 +3559,10 @@ impl KratosAeGiftBox {
             inherit_rof: section.read_bool(&format!("{title}InheritROF"), self.inherit_rof),
             inherit_ammo: section.read_bool(&format!("{title}InheritAmmo"), self.inherit_ammo),
             inherit_ae: section.read_bool(&format!("{title}InheritAE"), self.inherit_ae),
+            remove_effects: section
+                .read_list(&format!("{title}RemoveEffects"), LIST_CAP)
+                .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                .unwrap_or_else(|| self.remove_effects.clone()),
             attach_effects: section
                 .read_list(&format!("{title}AttachEffects"), LIST_CAP)
                 .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
@@ -3519,6 +3573,49 @@ impl KratosAeGiftBox {
                 &self.attach_chances,
             ),
         };
+        // `GiftBoxData::Read` seeds `EliteData` from `Data` and then re-reads
+        // it under `title + "Elite"` (e.g. `GiftBox.EliteTypes`).
+        let elite_title = format!("{title}Elite");
+        let elite_dynamic = section.read_bool(&format!("{elite_title}Dynamic"), value.dynamic);
+        let elite_dynamic_from_source = section.read_bool(
+            &format!("{elite_title}DynamicFromSource"),
+            value.dynamic_from_source,
+        );
+        let elite_gifts = section
+            .read_list(&format!("{elite_title}Types"), LIST_CAP)
+            .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+            .unwrap_or_else(|| value.gifts.clone());
+        let elite_nums = section
+            .read_int_list(&format!("{elite_title}Nums"))
+            .unwrap_or_else(|| value.nums.clone());
+        let elite_chances =
+            read_chance_list(section, &format!("{elite_title}Chances"), &value.chances);
+        let elite_random_weights = section
+            .read_int_list(&format!("{elite_title}RandomWeights"))
+            .unwrap_or_else(|| value.random_weights.clone());
+        let elite_random_type =
+            section.read_bool(&format!("{elite_title}RandomType"), value.random_type);
+        let elite_delay = section.read_int(&format!("{elite_title}Delay"), value.delay);
+        let elite_random_delay = read_minmax(
+            section,
+            &format!("{elite_title}RandomDelay"),
+            value.random_delay,
+        );
+        let base_enabled = !value.gifts.is_empty() || value.dynamic || value.dynamic_from_source;
+        let elite_enabled = !elite_gifts.is_empty() || elite_dynamic || elite_dynamic_from_source;
+        value.enabled = base_enabled || elite_enabled;
+        value.elite = KratosAeGiftEntity {
+            enabled: elite_enabled,
+            dynamic: elite_dynamic,
+            dynamic_from_source: elite_dynamic_from_source,
+            gifts: elite_gifts,
+            nums: elite_nums,
+            chances: elite_chances,
+            random_type: elite_random_type,
+            random_weights: elite_random_weights,
+            delay: elite_delay,
+            random_delay: elite_random_delay,
+        };
         if value.is_transform {
             value.remove = true;
             value.destroy = false;
@@ -3526,7 +3623,6 @@ impl KratosAeGiftBox {
             value.open_when_health_percent = false;
             value.health_percent = 1.0;
             value.inherit_health = true;
-            value.inherit_health_number = true;
             value.inherit_target = true;
             value.inherit_experience = true;
             value.inherit_passenger = true;
@@ -3546,6 +3642,37 @@ impl KratosAeGiftBox {
             value.inherit_ae = false;
         }
         value
+    }
+
+    /// `GiftBoxState::GetGiftData`: elite hosts use `EliteData` when it is enabled.
+    pub fn gift_view(&self, elite: bool) -> KratosAeGiftView<'_> {
+        if elite && self.elite.enabled {
+            KratosAeGiftView {
+                enabled: self.elite.enabled,
+                dynamic: self.elite.dynamic,
+                dynamic_from_source: self.elite.dynamic_from_source,
+                gifts: &self.elite.gifts,
+                nums: &self.elite.nums,
+                chances: &self.elite.chances,
+                random_type: self.elite.random_type,
+                random_weights: &self.elite.random_weights,
+                delay: self.elite.delay,
+                random_delay: self.elite.random_delay,
+            }
+        } else {
+            KratosAeGiftView {
+                enabled: !self.gifts.is_empty() || self.dynamic || self.dynamic_from_source,
+                dynamic: self.dynamic,
+                dynamic_from_source: self.dynamic_from_source,
+                gifts: &self.gifts,
+                nums: &self.nums,
+                chances: &self.chances,
+                random_type: self.random_type,
+                random_weights: &self.random_weights,
+                delay: self.delay,
+                random_delay: self.random_delay,
+            }
+        }
     }
 }
 
