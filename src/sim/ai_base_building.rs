@@ -2582,29 +2582,38 @@ fn open_site(
     }
     // A distant expansion or an allied construction area may be the first
     // part of this house's build area to reach a usable shore.
+    let has_mobile = rules.has_mobile_base_normal();
     substrate.entities.iter_sorted().find_map(|(id, provider)| {
         let status = substrate.entities.status(id)?;
-        if provider.category() != EntityCategory::Structure
-            || status.in_limbo()
+        let category = provider.category();
+        if status.in_limbo()
             || status.is_dying()
+            || (category != EntityCategory::Structure && !has_mobile)
         {
             return None;
         }
-        let provider_type = interner.object_type(provider.type_ref(), rules)?;
-        let own = provider.owner() == owner;
-        let allied = session.game_options().build_off_ally
-            && provider_type.eligibile_for_ally_building
-            && (own
-                || crate::map::houses::is_allied_with(
-                    alliances.as_map(),
-                    interner.resolve(provider.owner()),
-                    name,
-                ));
-        let anchor = (provider.position.rx(), provider.position.ry());
-        if anchor == center || !(own && provider_type.base_normal || allied) {
+        let provider_type = crate::sim::world::entity_object_type(interner, provider, rules)?;
+        if !crate::sim::production::entity_provides_build_area_for_owner(
+            provider,
+            status,
+            provider_type,
+            interner,
+            session,
+            alliances,
+            rules,
+            name,
+        ) {
             return None;
         }
-        let (w, h) = provider_type.foundation.dimensions();
+        let anchor = (provider.position.rx(), provider.position.ry());
+        if anchor == center {
+            return None;
+        }
+        let (w, h) = if category == EntityCategory::Structure {
+            provider_type.foundation.dimensions()
+        } else {
+            (1, 1)
+        };
         let reach = crate::sim::production::build_area_reach_cells(ty)
             .saturating_add(i32::from(w.max(h)))
             .clamp(0, OPEN_SITE_REACH);

@@ -675,7 +675,8 @@ fn grinder_phobos_switch_off_restores_stock_owner_gate_and_extras() {
 
 #[test]
 fn grinder_infantry_click_wins_over_passenger_capacity() {
-    let (mut sim, rules) = fixture_with("InfantryAbsorb=yes\nPassengers=3\nSizeLimit=15\n", "");
+    let (mut sim, mut rules) = fixture_with("InfantryAbsorb=yes\nPassengers=3\nSizeLimit=15\n", "");
+    rules.set_phobos_for_test(true);
     let actor = spawn(&mut sim, &rules, "CIV", "Americans", 10, 10);
     let grinder = spawn(&mut sim, &rules, "GRINDER", "Americans", 14, 10);
     let control = sim.control_projection();
@@ -769,7 +770,13 @@ fn grinder_ares_hijacker_refund_counts_toward_the_weapon_threshold() {
 
 #[test]
 fn grinder_entry_click_keeps_the_stock_same_owner_rule_without_the_extension() {
-    let (mut sim, rules) = fixture_with("", "");
+    let (mut sim, mut rules) = fixture_with("", "");
+    rules.set_phobos_for_test(false);
+    let local = sim
+        .interner
+        .get("Americans")
+        .expect("fixture interns Americans");
+    sim.session.set_current_house_for_test(Some(local));
     let actor = spawn(&mut sim, &rules, "CIV", "Americans", 10, 10);
     let grinder = spawn(&mut sim, &rules, "GRINDER", "Americans", 14, 10);
     let control = sim.control_projection();

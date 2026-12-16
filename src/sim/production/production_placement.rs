@@ -1288,40 +1288,60 @@ impl Simulation {
         )
     }
 
-    /// Occupied ground cells of the structures that may lend base area to
-    /// `owner`. A presentation frame captures this before its detached world
-    /// copy drops entities, so placement visuals can read the same provider
-    /// set while a tick runs elsewhere.
+    /// Ground cells (structure occupancy or Kratos mobile provider positions)
+    /// that may lend base area to `owner`. A presentation frame captures this
+    /// before its detached world copy drops entities, so placement visuals can
+    /// read the same provider set while a tick runs elsewhere.
     pub fn build_area_provider_cells(&self, rules: &RuleSet, owner: InternedId) -> Vec<(u16, u16)> {
         if debug_flags_for(&self.session, &self.debug_tools, &self.houses, owner).build_anywhere {
             return Vec::new();
         }
         let owner_name = self.interner.resolve(owner);
+        let has_mobile = rules.has_mobile_base_normal();
         let mut cells = std::collections::BTreeSet::new();
-        for (entity, status) in self
-            .substrate
-            .entities
-            .values_of_category_with_status(EntityCategory::Structure)
-        {
-            if !entity_provides_build_area(
-                entity,
-                status,
-                &self.interner,
-                &self.session,
-                &self.house_alliances,
-                rules,
-                owner_name,
-            ) {
+        for category in [
+            EntityCategory::Structure,
+            EntityCategory::Unit,
+            EntityCategory::Infantry,
+        ] {
+            if category != EntityCategory::Structure && !has_mobile {
                 continue;
             }
-            for cell in crate::sim::occupancy::entity_occupancy_cells(entity) {
-                if self.substrate.occupancy.first_building_on_layer(
-                    cell.0,
-                    cell.1,
-                    MovementLayer::Ground,
-                ) == Some(entity.stable_id())
-                {
-                    cells.insert(cell);
+            for (entity, status) in self
+                .substrate
+                .entities
+                .values_of_category_with_status(category)
+            {
+                let Some(obj) =
+                    crate::sim::world::entity_object_type(&self.interner, entity, rules)
+                else {
+                    continue;
+                };
+                if !entity_provides_build_area_for_owner(
+                    entity,
+                    status,
+                    obj,
+                    &self.interner,
+                    &self.session,
+                    &self.house_alliances,
+                    rules,
+                    owner_name,
+                ) {
+                    continue;
+                }
+                if category != EntityCategory::Structure {
+                    cells.insert((entity.position.rx(), entity.position.ry()));
+                    continue;
+                }
+                for cell in crate::sim::occupancy::entity_occupancy_cells(entity) {
+                    if self.substrate.occupancy.first_building_on_layer(
+                        cell.0,
+                        cell.1,
+                        MovementLayer::Ground,
+                    ) == Some(entity.stable_id())
+                    {
+                        cells.insert(cell);
+                    }
                 }
             }
         }
@@ -1437,57 +1457,107 @@ fn accepts_upgrade_at(
         )
 }
 
-/// Whether this live structure can lend base space to `owner`. Keep lifecycle,
-/// delivery, BaseNormal and BuildOffAlly policy shared by admission and the
-/// placement outline so the drawn area cannot drift from the real query.
-fn entity_provides_build_area(
+/// Kratos `BaseNormalData` non-building provider decision. The type's
+/// effective `BaseNormal` already includes Kratos' `BaseNormal` defaulting to
+/// `EligibileForAllyBuilding`. AircraftType never lends mobile base space;
+/// moving jumpjets (either `JumpJet=yes` or the Jumpjet locomotor) need
+/// `AllowJumpjetAsBaseNormal` while stationary ones count as ordinary units.
+/// Kratos' upstream hook gates the whole scan on `AllowUnitAsBaseNormal` and
+/// leaves `AllowJumpjetAsBaseNormal` unused; VERA follows the documented
+/// independent switches. Allied providers follow Kratos `CanBeBase`: the
+/// `EligibileForAllyBuilding` flag is tested directly (Kratos' hook does not
+/// consult `BuildOffAlly`).
+fn mobile_entity_provides_build_area(
+    entity: &crate::sim::game_entity::GameEntity,
+    existing: &ObjectType,
+    rules: &RuleSet,
+    own: bool,
+    allied: bool,
+) -> bool {
+    if !rules.kratos() || !existing.base_normal {
+        return false;
+    }
+    if entity.category() == EntityCategory::Aircraft {
+        return false;
+    }
+    let is_jumpjet = existing.jumpjet
+        || existing.locomotor == crate::rules::locomotor_type::LocomotorKind::Jumpjet;
+    let allowed = if is_jumpjet {
+        rules.allows_jumpjet_as_base_normal()
+            || (rules.allows_unit_as_base_normal()
+                && !crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false))
+    } else {
+        rules.allows_unit_as_base_normal()
+    };
+    allowed && (own || (allied && existing.eligibile_for_ally_building))
+}
+
+/// Whether this live object lends base space to `owner`, using a precomputed
+/// ownership relation (`own`, `allied`). Keep lifecycle, delivery, BaseNormal
+/// and BuildOffAlly policy shared by admission, AI and the placement outline
+/// so the drawn area cannot drift from the real query.
+pub(crate) fn entity_provides_build_area_for_relation(
     entity: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
+    existing: &ObjectType,
+    session: &ScenarioSession,
+    rules: &RuleSet,
+    own: bool,
+    allied: bool,
+) -> bool {
+    // A dying object provides no build-area adjacency during its window.
+    if status.is_dying() || status.in_limbo() {
+        return false;
+    }
+    if entity.category() != EntityCategory::Structure {
+        return mobile_entity_provides_build_area(entity, existing, rules, own, allied);
+    }
+    let ares = rules.ares_form();
+    if !ares && !entity.unit_delivery_provides_base_space() {
+        return false;
+    }
+    // Ares skips the own-base flag on a delivery with `Deliver.BaseNormal=no`.
+    // The following BuildOffAlly check still considers the provider, since
+    // a house counts itself as an ally.
+    if ares {
+        if own && entity.unit_delivery_provides_base_space() {
+            existing.base_normal
+        } else {
+            session.game_options().build_off_ally
+                && existing.eligibile_for_ally_building
+                && (own || allied)
+        }
+    } else if own {
+        // Retail also checks BuildOffAlly for own buildings with BaseNormal=no.
+        // Stock types eligible for allied building already have BaseNormal=yes.
+        existing.base_normal
+    } else {
+        session.game_options().build_off_ally && existing.eligibile_for_ally_building && allied
+    }
+}
+
+/// Relation-from-owner-name wrapper used by callers that only have a name.
+pub(crate) fn entity_provides_build_area_for_owner(
+    entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+    existing: &ObjectType,
     interner: &StringInterner,
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     rules: &RuleSet,
     owner: &str,
 ) -> bool {
-    // A dying structure provides no build-area adjacency during its window.
-    if status.is_dying() || status.in_limbo() {
-        return false;
-    }
-    let ares = rules.ares_form();
-    if !ares && !entity.unit_delivery_provides_base_space() {
-        return false;
-    }
     let provider_owner = interner.resolve(entity.owner());
-    let Some(existing) = entity_object_type(interner, entity, rules) else {
-        return false;
-    };
-    // Ares skips the own-base flag on a delivery with `Deliver.BaseNormal=no`.
-    // The following BuildOffAlly check still considers the provider, since
-    // a house counts itself as an ally.
-    if ares {
-        let own = provider_owner.eq_ignore_ascii_case(owner);
-        if own && entity.unit_delivery_provides_base_space() {
-            existing.base_normal
-        } else {
-            session.game_options().build_off_ally
-                && existing.eligibile_for_ally_building
-                && (own || is_allied_with(alliances.as_map(), provider_owner, owner))
-        }
-    } else if provider_owner.eq_ignore_ascii_case(owner) {
-        // Retail also checks BuildOffAlly for own buildings with BaseNormal=no.
-        // Stock types eligible for allied building already have BaseNormal=yes.
-        existing.base_normal
-    } else {
-        session.game_options().build_off_ally
-            && existing.eligibile_for_ally_building
-            // The provider checks its alliance with the placing house.
-            && is_allied_with(alliances.as_map(), provider_owner, owner)
-    }
+    let own = provider_owner.eq_ignore_ascii_case(owner);
+    // The provider checks its alliance with the placing house.
+    let allied = !own && is_allied_with(alliances.as_map(), provider_owner, owner);
+    entity_provides_build_area_for_relation(entity, status, existing, session, rules, own, allied)
 }
 
 /// Pre-collected build-area provider cells for one house, reused across
 /// batched candidate checks (`OpenSiteTest`) so repeated queries do not
-/// re-scan all structures and occupancy cells on every candidate.
+/// re-scan all structures, mobile providers and occupancy cells on every
+/// candidate.
 pub struct BuildAreaProviders {
     build_anywhere: bool,
     cells: Vec<(u16, u16)>,
@@ -1545,17 +1615,18 @@ impl BuildAreaProviders {
         }
         let owner_name = interner.resolve(owner);
         let build_off_ally = session.game_options().build_off_ally;
-        let ares = rules.ares_form();
+        let has_mobile = rules.has_mobile_base_normal();
         // Cache per-owner relation (`0 = unknown`, `1 = rejected`, `2 = own`,
         // `3 = allied`) indexed by `InternedId::index()` so enemy and allied
-        // structures skip repeated string-based alliance checks.
+        // providers skip repeated string-based alliance checks.
         let mut owner_state: Vec<u8> = Vec::new();
         let owner_idx = owner.index() as usize;
         owner_state.resize(owner_idx + 1, 0);
         owner_state[owner_idx] = 2;
         let mut cells = Vec::new();
         for slot in entities.live_slots() {
-            if slot.category() != EntityCategory::Structure {
+            let category = slot.category();
+            if category != EntityCategory::Structure && !has_mobile {
                 continue;
             }
             let status = slot.status();
@@ -1572,7 +1643,7 @@ impl BuildAreaProviders {
                 let ent_name = interner.resolve(ent_owner);
                 state = if ent_name.eq_ignore_ascii_case(owner_name) {
                     2
-                } else if build_off_ally
+                } else if (has_mobile || build_off_ally)
                     && is_allied_with(alliances.as_map(), ent_name, owner_name)
                 {
                     3
@@ -1587,29 +1658,33 @@ impl BuildAreaProviders {
             let Some(e) = slot.entity() else {
                 continue;
             };
-            let own = state == 2;
-            if !ares && !e.unit_delivery_provides_base_space() {
-                continue;
-            }
             let Some(existing) = entity_object_type(interner, e, rules) else {
                 continue;
             };
-            let provides = if ares {
-                if own && e.unit_delivery_provides_base_space() {
-                    existing.base_normal
-                } else {
-                    build_off_ally && existing.eligibile_for_ally_building
-                }
-            } else if own {
-                existing.base_normal
-            } else {
-                build_off_ally && existing.eligibile_for_ally_building
-            };
+            let provides = entity_provides_build_area_for_relation(
+                e,
+                status,
+                existing,
+                session,
+                rules,
+                state == 2,
+                state == 3,
+            );
             if !provides {
                 continue;
             }
             let rx = e.position.rx();
             let ry = e.position.ry();
+            if category != EntityCategory::Structure {
+                if let Some((b_min_x, b_min_y, b_max_x, b_max_y)) = provider_bounds {
+                    let (rxi, ryi) = (i32::from(rx), i32::from(ry));
+                    if rxi < b_min_x || rxi > b_max_x || ryi < b_min_y || ryi > b_max_y {
+                        continue;
+                    }
+                }
+                cells.push((rx, ry));
+                continue;
+            }
             let foundation = e.seldom.type_facts.foundation();
             if let Some((b_min_x, b_min_y, b_max_x, b_max_y)) = provider_bounds
                 && matches!(foundation, crate::rules::foundation::Foundation::Stock(_))
@@ -1692,24 +1767,47 @@ pub fn is_within_build_area(
         return false;
     }
     let build_off_ally = session.game_options().build_off_ally;
+    let has_mobile = rules.has_mobile_base_normal();
     for slot in entities.live_slots() {
-        if slot.category() != EntityCategory::Structure {
+        let category = slot.category();
+        if category != EntityCategory::Structure && !has_mobile {
             continue;
         }
         let status = slot.status();
         if status.is_dying() || status.in_limbo() {
             continue;
         }
-        if !build_off_ally
-            && owner_id.is_some_and(|id| slot.owner() != id)
-            && !interner.resolve(slot.owner()).eq_ignore_ascii_case(owner)
-        {
-            continue;
-        }
         let Some(e) = slot.entity() else {
             continue;
         };
-        if !entity_provides_build_area(e, status, interner, session, alliances, rules, owner) {
+        let provider_owner = interner.resolve(slot.owner());
+        let own = owner_id.is_some_and(|id| slot.owner() == id)
+            || provider_owner.eq_ignore_ascii_case(owner);
+        if category == EntityCategory::Structure && !own && !build_off_ally {
+            continue;
+        }
+        let allied = !own && is_allied_with(alliances.as_map(), provider_owner, owner);
+        if !own && !allied {
+            continue;
+        }
+        let Some(existing) = crate::sim::world::entity_object_type(interner, e, rules) else {
+            continue;
+        };
+        if !entity_provides_build_area_for_relation(
+            e, status, existing, session, rules, own, allied,
+        ) {
+            continue;
+        }
+        if category != EntityCategory::Structure {
+            // Kratos `CanBeBase` uses the object's coordinate cell directly;
+            // a mobile provider has no building-layer occupancy marker.
+            if cell_in_build_area_ring(
+                (rx, ry, width, height),
+                (e.position.rx(), e.position.ry()),
+                placed_adjacent,
+            ) {
+                return true;
+            }
             continue;
         }
         //4A8F21..4A8FB9 uses declared dimensions for the placed ring;

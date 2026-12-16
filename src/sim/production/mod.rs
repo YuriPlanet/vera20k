@@ -83,6 +83,7 @@ pub use self::production_placement::{
     BuildAreaProviders, build_area_foundation_cells, build_area_origin_cells_from_providers,
     build_area_reach_cells, is_within_build_area, placement_preview_for_owner_with_overlays,
 };
+pub(crate) use self::production_placement::entity_provides_build_area_for_owner;
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::sim) use self::production_queue::house_for_test;
 pub use self::production_queue::{

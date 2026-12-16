@@ -99,6 +99,16 @@ impl ObjectType {
         // `TechnoTypeClass::ReadINI` reads `Organic=` into `+0xD97`; the
         // InfantryType constructor stores 1 and the other classes 0.
         let organic = section.read_bool("Organic", category == ObjectCategory::Infantry);
+        // Stock BuildingType keys; Kratos extends them to non-buildings with
+        // its own defaults (BaseNormal defaults to Eligible, both false).
+        let (base_normal, eligibile_for_ally_building) = if category == ObjectCategory::Building {
+            (
+                section.read_bool("BaseNormal", true),
+                section.read_bool("EligibileForAllyBuilding", false),
+            )
+        } else {
+            crate::rules::kratos_base_normal::read_type_fields(section)
+        };
         // BuildingTypeReadINI46492E; the same value sizes the Phobos docking
         // direction vector below.
         let number_of_docks = section.read_int("NumberOfDocks", 1);
@@ -865,8 +875,8 @@ impl ObjectType {
             adjacent: section.read_int("Adjacent", 3),
             protect_with_wall: section.read_bool("ProtectWithWall", false),
             wants_extra_space: section.read_bool("WantsExtraSpace", false),
-            base_normal: section.read_bool("BaseNormal", true),
-            eligibile_for_ally_building: section.read_bool("EligibileForAllyBuilding", false),
+            base_normal,
+            eligibile_for_ally_building,
             crewed: section.read_bool("Crewed", false),
             // Constructor empty vectors and -1 scalars: RuleSet's fixed
             // SOUNDMD binder owns the selection, order and feedback voice

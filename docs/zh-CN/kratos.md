@@ -204,6 +204,46 @@ Kratos 在 `0x469C46`（Phobos 关闭时）为弹头 `AnimList=`/`SplashList=` �
 
 未移植项：Kratos 的 SHP 碎片归属钩子（`0x7024B0`、`0x70256C`、`0x469EB4`）尚未接入，因此原版 SHP 碎片不带所属阵营。已接入的动画归属钩子包括 `0x423991`（BounceAnim）、`0x423E75`（ExpireAnim）、`0x423F8C`（Spawns）、`0x4242E1`（TrailerAnim）与 `0x469C46`（弹头动画的 Owner 与 `pCreater`）。若某个畸形列表的正上限之和不足以凑满总数，重试会在有限次数后停止，而不会无限循环；负上限造成的金属余量溢出也有有限上限。
 
+## 移动建造节点
+
+Kratos 把原版 `[BuildingType]` 的 `BaseNormal=` 和 `EligibileForAllyBuilding=` 扩展到非建筑
+TechnoType，让存活单位用自身格子提供建造范围：
+
+```ini
+[CombatDamage]
+AllowUnitAsBaseNormal=no
+AllowJumpjetAsBaseNormal=no
+AllowStandAsBaseNormal=no
+
+[TANK]
+BaseNormal=yes
+EligibileForAllyBuilding=no
+```
+
+- `[CombatDamage] AllowUnitAsBaseNormal=`（默认 no）允许普通非建筑单位（`UnitType` 与
+  `InfantryType`）作节点；`AllowJumpjetAsBaseNormal=`（默认 no）允许 JJ（移动中也可）作节点；
+  `AllowStandAsBaseNormal=`（默认 no）为 Kratos 替身单位保留。三个键在 Auto 下都会启用 Kratos。
+- 非建筑 `[TechnoType]` 的 `EligibileForAllyBuilding=` 默认 no，`BaseNormal=` 默认取生效后的
+  `EligibileForAllyBuilding=`（`EligibileForAllyBuilding=yes` 时该类型默认也作为己方节点）；显式写
+  `BaseNormal=no` 仍会完全关闭该类型（Kratos `Enable = BaseNormal`）。这两个键都是 Kratos 读取，
+  在 Auto 下会启用 Kratos；原版 `[BuildingType]` 默认值保持 `BaseNormal=yes`、
+  `EligibileForAllyBuilding=no`。
+- 移动建造节点不包含 `AircraftType`。静止的 JJ 在 `AllowUnitAsBaseNormal=yes` 下按普通单位处理；
+  移动中的 JJ 需要 `AllowJumpjetAsBaseNormal=yes`。`EligibileForAllyBuilding=yes` 按 Kratos
+  `CanBeBase` 直接允许友军使用，不受原版 `BuildOffAlly=` 选项门控。
+- Kratos 把符合条件的对象登记进 `BaseUnitArray`，并在
+  `DisplayClass::Passes_Proximity_Check` 的 `0x4A904E` 钩子
+  （`src/Hooks/MapExtHook.cpp`）中，当原版近邻检查失败时用它们的 `GetCoords()` 所在格测试待放
+  建筑的范围。VERA 在
+  `sim::production::production_placement` 的共享提供者判定中统一定义它们，放置校验、建造范围
+  轮廓、AI 基地提供者和科技建筑选点都读取同一组移动格子。这些 Kratos 基地节点输入在启用时进入
+  规则摘要；没有这些键的游戏保持原有摘要，旧存档也能继续读取。
+
+残差：VERA 尚未实现 Kratos 替身单位，因此 `AllowStandAsBaseNormal=` 只被读取（Auto 下可启用
+Kratos），当前没有对象使用它。Kratos 上游钩子把整段移动扫描都门控在 `AllowUnitAsBaseNormal=`
+下，并读取了 `AllowJumpjetAsBaseNormal=` 但未使用；VERA 按说明让 `AllowJumpjetAsBaseNormal=`
+独立生效，并保留静止／移动 JJ 的区分。
+
 ## 原作者与项目
 
 VERA20K 用 Rust 重新实现行为，不加载 `Kratos.dll`，也不重新分发 Kratos 二进制；每个已移植的
@@ -237,6 +277,10 @@ VERA20K 的 GPLv3 组合作品保留该许可证。
   `src/Hooks/AnimExtHook.cpp`、`src/Ext/AnimType/AnimStatus.cpp`、`src/Ext/AnimType/AnimDamageData.h`、
   `src/Hooks/TechnoExtHook.cpp`、`src/Hooks/BulletExtHook.cpp`
   与 `src/Ext/Common/ExpandAnimsManager.cpp`。
+- 移动建造节点（`AllowUnitAsBaseNormal`、`AllowJumpjetAsBaseNormal`、
+  `AllowStandAsBaseNormal`、`BaseNormal`、`EligibileForAllyBuilding`）—
+  **双杀步枪（ChrisLv_CN）**，`src/Ext/TechnoType/BaseNormalData.h`、
+  `src/Ext/TechnoType/BaseNormal.cpp` 与 `src/Hooks/MapExtHook.cpp`。
 
 ## VERA20K 移植署名
 
@@ -244,10 +288,11 @@ VERA20K 的 GPLv3 组合作品保留该许可证。
 标注每个链条对应的合并 PR 作者：
 
 - **1372704087** — Kratos 的逐局开关、卧倒射击点（`CrawlingFLH`）、只打空中的抛射体
-  （`AAOnly`）、武器金钱门控（`NoMoneyNoTalk`）、动画伤害接管、允许 AI 攻击友军
-  （`AllowAIAttackFriendlies`），以及碎片落水与 VXL 碎片
+（`AAOnly`）、武器金钱门控（`NoMoneyNoTalk`）、动画伤害接管、允许 AI 攻击友军
+  （`AllowAIAttackFriendlies`）、碎片落水与 VXL 碎片
   （`AllowDamageIfDebrisHitWater`、`WakeAnimOnWater`、`ExpireAnimOnWater`、
-  `AllowMakeVoxelDebrisByKratos`）。
+  `AllowMakeVoxelDebrisByKratos`）以及移动建造节点（`Allow*AsBaseNormal`、非建筑的
+  `BaseNormal`/`EligibileForAllyBuilding`）。
 
 ## 添加一个功能
 
