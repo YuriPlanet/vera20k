@@ -280,8 +280,7 @@ Absinken der Gesundheit auf `OpenWhenHealthPercent` nach `Delay`/`RandomDelay` G
 erzwungene Host-Zelle bei `RandomRange<=0`, `Remove`/`Explodes`-Aufräumen,
 `HealthNumber`/`InheritHealthNumber`/`IsTransform`-Gesundheitsvererbung und Transformationszwang,
 `InheritExp`/`InheritAmmo`/`InheritROF`/`InheritAE` (inklusive `RemoveEffects` und Übernahme überlebender AE),
-`ForceMission`, `InheritTarget` (übernimmt Ziel und Mission, wenn angreifbar), Streuen ohne Ziel sowie
-Auswahlübernahme vom Host);
+`ForceMission`, `InheritTarget` (übernimmt Ziel und Mission, wenn angreifbar), `RealCoords` (Abwurf an Host-Koordinaten, also der Fundamentmitte eines Gebäudes), `RandomToEmptyCell`/`EmptyCell`-Belegungsprüfung mit Rückfall auf die Host-Zelle ohne freie Kandidaten, Streuen ohne Ziel sowie Auswahlübernahme vom Host);
 `Host` (nutzt denselben Spawn-Pfad und erzwingt `Remove=no`, `Destroy=no`, `EmptyCell=yes`,
 Standard-`RandomRange=1` und deaktiviert Passagier-/ROF-/Munitions-/AE-Vererbung gemäß `HostData`),
 `DestroyAnim` (spielt beim Host-Tod die konfigurierte `Types`/`Random`-Animation) und
@@ -319,8 +318,7 @@ Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Animation`-`Translucent
 `Stand`, `ECM`, `ExtraFire`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, die Immunitätspartikel für „gleiche Seite wie Schütze",
 Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates wie `AffectWho` sowie
-`Powered`/`DeactiveWhenCivilian` auf noch nicht angeschlossenen Modulen); `AutoWeapon`-Scheinziel (`FireToTarget=no`) und `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet`-Zweige; `GiftBox`
-`InheritPassenger`, `RealCoords` und exakte `EmptyCell`-Platzierung folgen noch;
+`Powered`/`DeactiveWhenCivilian` auf noch nicht angeschlossenen Modulen); `AutoWeapon`-Scheinziel (`FireToTarget=no`) und `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet`-Zweige; `GiftBox` `InheritPassenger` (wird in Upstream v0.2.4 nur gelesen/serialisiert und als Host-Standardwert genutzt, ohne Laufzeitkonsumenten);
 `AttackBeacon`-AE-Entfernungsdetails nach erschöpftem `TriggeredTimes`; `DamageReaction`/`DamageControl`-Reaktionsanimationen
 und DamageText-UI sind nicht angeschlossen; reflektierter Schaden nutzt den direkten Schadens-Follow-up mit C4-Warhead und
 `ignore_defenses` statt gamemds warheadlosem `TakeDamage(amount, crewed)`. Die meisten

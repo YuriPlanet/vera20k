@@ -430,8 +430,7 @@ falls to `OpenWhenHealthPercent`, after `Delay`/`RandomDelay`, spawns gifts from
 and forced host cell when `RandomRange<=0`, `Remove`/`Explodes` cleanup,
 `HealthNumber`/`InheritHealthNumber`/`IsTransform` health inheritance and transform-forced
 inheritance, `InheritExp`/`InheritAmmo`/`InheritROF`/`InheritAE` (including `RemoveEffects` and surviving-AE transfer),
-`ForceMission`, `InheritTarget` (inherits target and mission when attackable), scatter when no destination exists,
-and selection synchronization from the host); `Host` (shares the spawn path and
+`ForceMission`, `InheritTarget` (inherits target and mission when attackable), `RealCoords` (releases at host coords, i.e. a building's foundation centre), `RandomToEmptyCell`/`EmptyCell` occupancy checks with fallback to the host cell when no candidate is clear, scatter when no destination exists, and selection synchronization from the host); `Host` (shares the spawn path and
 forces `Remove=no`, `Destroy=no`, `EmptyCell=yes`, default `RandomRange=1`, and disables
 passenger/ROF/ammo/AE inheritance per `HostData`), `DestroyAnim` (plays
 the configured `Types`/`Random` animation on host death) and `AttackBeacon`
@@ -476,9 +475,7 @@ runtime consumers are not wired (`Animation` `TranslucentInCloak`/`Visibility`,
 attachment and `EffectData` dynamic activation gates such as `AffectWho` and
 `Powered`/`DeactiveWhenCivilian` on modules still waiting to be wired); `AutoWeapon`
 fake-target (`FireToTarget=no`) and `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet`
-branches; `GiftBox`
-`InheritPassenger`, `RealCoords`, and exact `EmptyCell` placement remain
-to be wired; `AttackBeacon` AE-removal details after `TriggeredTimes` is exhausted; `DamageReaction`/`DamageControl` response
+branches; `GiftBox` `InheritPassenger` (upstream v0.2.4 only parses/serializes it and uses it as a Host default, with no runtime consumer); `AttackBeacon` AE-removal details after `TriggeredTimes` is exhausted; `DamageReaction`/`DamageControl` response
 animations/DamageText UI are not wired. Reflected damage uses the
 direct-damage follow-up path with the C4 warhead and `ignore_defenses` rather than gamemd's
 no-warhead `TakeDamage(amount, crewed)` call. Most of their keys are already parsed into the

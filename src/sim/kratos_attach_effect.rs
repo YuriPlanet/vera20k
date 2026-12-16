@@ -5870,81 +5870,82 @@ impl Simulation {
             Vec::new()
         };
         for type_name in requests {
-            let placed = if offsets.is_empty() {
-                // `TryPutTechno` raises `IKnowWhatImDoing` around Unlimbo, so
-                // the gift is placed on the host cell even while occupied.
-                let obj = self
-                    .interner
-                    .key_object_type(
-                        crate::sim::intern::InternKey::Name(type_name.as_str()),
-                        rules,
-                    )
-                    .cloned();
-                let obj = obj;
-                obj.and_then(|obj| {
-                    let z =
-                        terrain_cell_level(self.map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
-                    let mut local = crate::sim::world::FrameEffects::default();
-                    let stable_id = self.construct_resolved_object_limbo_at_height(
-                        &obj,
-                        owner_name.as_str(),
-                        rx,
-                        ry,
-                        facing_byte,
-                        z,
-                        rules,
-                        &mut local,
-                    )?;
-                    let bracket = self.object_placement_scope.open();
-                    let placed = self.reveal_constructed_object_at_height(
-                        stable_id,
-                        rx,
-                        ry,
-                        facing_byte,
-                        z,
-                        crate::sim::world::PlacementEvidence::EvaluateMark,
-                        rules,
-                        &mut local,
-                    );
-                    self.object_placement_scope.close(bracket);
-                    if placed.is_none() {
-                        let _ = self.discard_constructed_limbo(stable_id, rules, &mut local);
-                    } else {
-                        self.apply_world_follow_ups(rules, &mut local);
-                    }
-                    placed
-                })
+            let obj = self
+                .interner
+                .key_object_type(
+                    crate::sim::intern::InternKey::Name(type_name.as_str()),
+                    rules,
+                )
+                .cloned();
+            let Some(obj) = obj else {
+                continue;
+            };
+            let chosen = if offsets.is_empty() {
+                None
             } else {
-                let mut found = None;
-                for _ in 0..offsets.len() {
-                    let index = self
-                        .main_rng
-                        .next_range_i32_inclusive(0, offsets.len() as i32 - 1)
-                        as usize;
-                    let (ox, oy) = offsets[index];
-                    let (Some(x), Some(y)) = (
-                        i32::from(rx).checked_add(i32::from(ox)),
-                        i32::from(ry).checked_add(i32::from(oy)),
-                    ) else {
-                        continue;
-                    };
-                    if x < 0 || y < 0 || x > i32::from(u16::MAX) || y > i32::from(u16::MAX) {
-                        continue;
-                    }
-                    if let Some(gift_id) = self.spawn_object(
-                        type_name.as_str(),
-                        owner_name.as_str(),
-                        x as u16,
-                        y as u16,
-                        facing_byte,
-                        rules,
-                    ) {
-                        found = Some(gift_id);
-                        break;
+                // `RealReleaseGift`: draw `cellOffsets` indices up to `max`
+                // times; each candidate must pass `IsClearToMove` with the
+                // `!EmptyCell` occupancy flag. If none passes, the gift still
+                // releases on the host cell.
+                let mut chosen = None;
+                let terrain = self.map.resolved_terrain.as_ref();
+                if let Some(terrain) = terrain {
+                    for _ in 0..offsets.len() {
+                        let index = self
+                            .main_rng
+                            .next_range_i32_inclusive(0, offsets.len() as i32 - 1)
+                            as usize;
+                        let (ox, oy) = offsets[index];
+                        let (Some(x), Some(y)) = (
+                            i32::from(rx).checked_add(i32::from(ox)),
+                            i32::from(ry).checked_add(i32::from(oy)),
+                        ) else {
+                            continue;
+                        };
+                        if x < 0 || y < 0 || x > i32::from(u16::MAX) || y > i32::from(u16::MAX) {
+                            continue;
+                        }
+                        let Some(cell) = terrain.cell(x as u16, y as u16) else {
+                            continue;
+                        };
+                        let args = crate::sim::cell_rect::CellPassabilityArgs {
+                            speed_type: obj.speed_type,
+                            ignore_infantry: !data.empty_cell,
+                            ignore_vehicles: !data.empty_cell,
+                            zone: None,
+                            movement_zone: obj.movement_zone,
+                            level: None,
+                            is_bridge: cell.bridge_facts.has_structural_bridge(),
+                        };
+                        let map = crate::sim::cell_rect::cell_passability_map(
+                            &self.substrate.raw_cell_occupation,
+                            self.map.zone_grid.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
+                            self.map.overlay_grid.as_ref(),
+                        );
+                        if crate::sim::cell_rect::check_cell_passability(
+                            &crate::sim::cell_rect::CellRef::Real(cell),
+                            args,
+                            &map,
+                        )
+                        .admits()
+                        {
+                            chosen = Some((x as u16, y as u16));
+                            break;
+                        }
                     }
                 }
-                found
+                chosen
             };
+            let (x, y) = chosen.unwrap_or((rx, ry));
+            let placed = self.kratos_release_gift_at_cell(
+                &obj,
+                owner_name.as_str(),
+                x,
+                y,
+                facing_byte,
+                rules,
+            );
             if let Some(gift_id) = placed {
                 self.kratos_apply_gift_health(gift_id, data, source_health, rules);
                 self.kratos_apply_gift_inheritance(gift_id, data, source_id, rules);
@@ -5993,6 +5994,49 @@ impl Simulation {
         }
     }
 
+    fn kratos_release_gift_at_cell(
+        &mut self,
+        obj: &crate::rules::object_type::ObjectType,
+        owner_name: &str,
+        rx: u16,
+        ry: u16,
+        facing_byte: u8,
+        rules: &RuleSet,
+    ) -> Option<u64> {
+        // `TryPutTechno` raises `IKnowWhatImDoing` around Unlimbo, so the
+        // gift is placed on the chosen cell even while occupied.
+        let z = terrain_cell_level(self.map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
+        let mut local = crate::sim::world::FrameEffects::default();
+        let stable_id = self.construct_resolved_object_limbo_at_height(
+            obj,
+            owner_name,
+            rx,
+            ry,
+            facing_byte,
+            z,
+            rules,
+            &mut local,
+        )?;
+        let bracket = self.object_placement_scope.open();
+        let placed = self.reveal_constructed_object_at_height(
+            stable_id,
+            rx,
+            ry,
+            facing_byte,
+            z,
+            crate::sim::world::PlacementEvidence::EvaluateMark,
+            rules,
+            &mut local,
+        );
+        self.object_placement_scope.close(bracket);
+        if placed.is_none() {
+            let _ = self.discard_constructed_limbo(stable_id, rules, &mut local);
+        } else {
+            self.apply_world_follow_ups(rules, &mut local);
+        }
+        placed
+    }
+
     fn kratos_apply_gift_health(
         &mut self,
         gift_id: u64,
@@ -6028,10 +6072,17 @@ impl Simulation {
     }
 
     fn apply_kratos_gift_box_action(&mut self, action: KratosAeGiftBoxAction, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(action.id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(action.id) else {
             return;
         };
-        let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+        // `ReleaseGift`: `GetRenderCoords()` (`0x41BE00`) forwards to virtual
+        // `GetCoords()` (`+0x48`, building override `0x447AC0`), so the host
+        // centre is used for both `RealCoords` values.
+        let coord = crate::sim::movement::ground_pose::object_get_coords(
+            entity,
+            status.on_bridge(),
+            self.map.resolved_terrain.as_ref(),
+        );
         let host_owner = entity.owner();
         let facing = entity
             .barrel_facing

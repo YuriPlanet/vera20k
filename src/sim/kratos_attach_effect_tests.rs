@@ -7,11 +7,13 @@ use crate::sim::projectile::ProjectileCoord;
 use crate::sim::world::{FrameEffects, Simulation};
 
 fn rules_with(wh_ini: &str, extra: &str) -> RuleSet {
-    let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+    let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        &format!(
         "[Countries]\n0=Americans\n1=Russians\n2=Civilian\n\
          [Sides]\n0=Americans\n1=Russians\n2=Civilian\n\
          [Americans]\nSide=Americans\n[Russians]\nSide=Russians\n[Civilian]\nSide=Civilian\n\
-         [VehicleTypes]\n0=FIRER\n1=TARGET\n2=GIFT\n\
+         [VehicleTypes]\n0=FIRER\n1=TARGET\n2=GIFT\n3=BLOCKER\n\
+         [BuildingTypes]\n0=BOXHOST\n\
          [AnimTypes]\n0=BOOM\n1=FLASH\n\
          [BOOM]\nLoopCount=1\nRate=450\n\
          [FLASH]\nLoopCount=1\nRate=450\n\
@@ -19,7 +21,9 @@ fn rules_with(wh_ini: &str, extra: &str) -> RuleSet {
          [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
          [Warheads]\n0=WH\n\
          [WH]\nCellSpread=1\n{wh_ini}\
-         [GIFT]\nStrength=100\nArmor=none\nSpeed=6\n\
+         [GIFT]\nStrength=100\nArmor=none\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\n\
+         [BLOCKER]\nStrength=500\nArmor=heavy\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\n\
+         [BOXHOST]\nStrength=500\nArmor=none\nFoundation=2x2\n\
          [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n\
          [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n{extra}"
     )))
@@ -2537,6 +2541,147 @@ fn gift_box_remove_effects_and_inherit_ae_move_the_surviving_effects() {
     assert_eq!(ae_name_count(&sim, &rules, gift, "Keep"), 1);
     assert_eq!(ae_name_count(&sim, &rules, gift, "RemoveMe"), 0);
     assert_eq!(ae_name_count(&sim, &rules, gift, "Box"), 0);
+}
+
+fn gift_cell(sim: &Simulation) -> (u16, u16) {
+    let gift = sim
+        .entities()
+        .iter_sorted()
+        .find(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "GIFT")
+        .map(|(id, _)| id)
+        .expect("gift spawned");
+    let entity = sim.entities().get(gift).unwrap();
+    (entity.position.rx(), entity.position.ry())
+}
+
+fn gift_box_rules(extra: &str) -> RuleSet {
+    rules_with(
+        "Verses=100%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\n",
+        &format!(
+            "[Box]\nDuration=-1\nGiftBox.OpenWhenDestroyed=yes\n\
+             GiftBox.Types=GIFT\nGiftBox.Nums=1\n{extra}"
+        ),
+    )
+}
+
+fn attach_gift_box(sim: &mut Simulation, rules: &RuleSet, host: u64) {
+    let attached = sim.kratos_ae_attach_one(
+        host,
+        "Box",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(host, rules, &mut FrameEffects::empty());
+}
+
+#[test]
+fn gift_box_random_to_empty_cell_release_requires_an_empty_candidate() {
+    let rules = gift_box_rules("GiftBox.RandomRange=1\nGiftBox.RandomToEmptyCell=yes\n");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_20);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let firer = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("firer");
+    let host = sim
+        .spawn_object("TARGET", "Russians", 21, 20, 0, &rules)
+        .expect("host");
+    let empty = (1, 0);
+    for (ox, oy) in crate::sim::cell_rect::cell_spread_offsets(1) {
+        if (ox, oy) == empty || (ox, oy) == (0, 0) || (ox, oy) == (-1, 0) {
+            continue;
+        }
+        sim.spawn_object(
+            "BLOCKER",
+            "Russians",
+            (21 + i32::from(ox)) as u16,
+            (20 + i32::from(oy)) as u16,
+            0,
+            &rules,
+        )
+        .expect("blocker");
+    }
+    attach_gift_box(&mut sim, &rules, host);
+    detonate_with_damage(&mut sim, &rules, firer, host, 1000);
+    assert_eq!(
+        gift_cell(&sim),
+        (22, 20),
+        "RandomToEmptyCell=yes requires an empty offset"
+    );
+}
+
+#[test]
+fn gift_box_random_offsets_fall_back_to_the_host_cell_when_none_are_clear() {
+    let rules = gift_box_rules("GiftBox.RandomRange=1\nGiftBox.RandomToEmptyCell=yes\n");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_20);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let firer = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("firer");
+    let host = sim
+        .spawn_object("TARGET", "Russians", 21, 20, 0, &rules)
+        .expect("host");
+    for (ox, oy) in crate::sim::cell_rect::cell_spread_offsets(1) {
+        if (ox, oy) == (0, 0) || (ox, oy) == (-1, 0) {
+            continue;
+        }
+        sim.spawn_object(
+            "BLOCKER",
+            "Russians",
+            (21 + i32::from(ox)) as u16,
+            (20 + i32::from(oy)) as u16,
+            0,
+            &rules,
+        )
+        .expect("blocker");
+    }
+    attach_gift_box(&mut sim, &rules, host);
+    detonate_with_damage(&mut sim, &rules, firer, host, 1000);
+    assert_eq!(
+        gift_cell(&sim),
+        (21, 20),
+        "all occupied offsets fall back to the host cell"
+    );
+}
+
+#[test]
+fn gift_box_releases_at_the_building_foundation_centre() {
+    let rules = rules_with(
+        "CellSpread=0\n",
+        "[Box]\nDuration=-1\nGiftBox.OpenWhenDestroyed=yes\n\
+         GiftBox.Types=GIFT\nGiftBox.Nums=1\nGiftBox.RealCoords=yes\n",
+    );
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_20);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    assert!(rules.object("BOXHOST").is_some(), "BOXHOST parsed");
+    let firer = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("firer");
+    let host = sim
+        .spawn_object("BOXHOST", "Russians", 23, 23, 0, &rules)
+        .expect("building host");
+    let expected = {
+        let (entity, status) = sim.entities().get_with_status(host).unwrap();
+        let coord = crate::sim::movement::ground_pose::object_get_coords(
+            entity,
+            status.on_bridge(),
+            sim.map.resolved_terrain.as_ref(),
+        );
+        (
+            crate::util::lepton::lepton_to_cell(coord.x) as u16,
+            crate::util::lepton::lepton_to_cell(coord.y) as u16,
+        )
+    };
+    attach_gift_box(&mut sim, &rules, host);
+    detonate_with_damage(&mut sim, &rules, firer, host, 1000);
+    assert_eq!(gift_cell(&sim), expected);
 }
 
 const OVERRIDE_VERSES: &str = "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
