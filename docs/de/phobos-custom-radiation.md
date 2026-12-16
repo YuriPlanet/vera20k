@@ -61,11 +61,23 @@ Die beibehaltene Regelregistrierung ist Eigentümer des bestellten Katalogs. Der
 
 Gebäude nehmen Strahlung bei aktiviertem Phobos-Schalter über `BuildingClass_AI_Radiation @ 0x0043FB23` auf, den Zweig, der dem Betriebsrandmuster bei `0x0043FB20` folgt. Es läuft für jedes lebende Gebäude in jedem Frame über die Fundamentzellen des Gebäudes, gruppiert die Standorte jeder Zelle nach gebundenem Typ, klemmt die summierte Ebene jedes Typs auf seinen `RadLevelMax` und wendet seinen `RadLevelFactor` durch seinen eigenen Sprengkopf auf das Gebäude an. Das gemeinsame Tor ist `RadApplicationDelay.Building`; die Standardeinstellung `0` bedeutet „Überspringen“, sodass die Retail-regeln Gebäude auch bei aktiviertem Schalter immun lassen und ein Mod sich dafür entscheidet, indem er eine Verzögerung einstellt. Immungebäude, Warp-out und temporäre Zustände überspringen den Zweig und die Sprengkopfversionen des Typs entscheiden immer noch über den Schaden. Der Hook von Phobos testet einen `RadBuildingDamageMaxCount`-Zähler pro Site, der nie erhöht wird, sodass dieser Schlüssel dort und hier keine beobachtbare Auswirkung hat.
 
-`RadSiteWarhead.Detonate` verwandelt den Fußschaden eines Standorts in eine Sprengkopfdetonation am Ziel statt in einen direkten `ReceiveDamage` Aufruf, sodass die `CellSpread`, Verse und Effekte des Sprengkopfs um das Opfer herum wirksam werden. `RadSiteWarhead.Detonate.Full` wählt die Form `WarheadTypeExt::DetonateAt` aus, die dann die normale Detonationsanimation und den Blitz ausführt; ohne sie führt die Site den Bare-Area-Aufruf durch, den `DamageAreaWithTarget` durchführt. Ein nicht gelisteter `RadSiteWarhead` löst den Konstruktor-Standardsprengkopf auf, nicht den echten `[Radiation]`-Sprengkopf.
+`RadSiteWarhead.Detonate` verwandelt den Fußschaden eines Standorts in eine Sprengkopfdetonation am Ziel statt in einen direkten `ReceiveDamage` Aufruf, sodass die `CellSpread`, Verse und Effekte des Sprengkopfs um das Opfer herum wirksam werden. `RadSiteWarhead.Detonate.Full` wählt die Form `WarheadTypeExt::DetonateAt` aus,
+die `BulletExt::Detonate` erreicht und die normale Detonationsanimation und den
+Blitz ausführt; ihre Animation nutzt dieselbe Phobos-Auswahl von
+`AnimList`/`SplashList`, dasselbe `Conventional.IgnoreUnits`-Gate und denselben
+`CreateAll`-, `Scatter*`-, `CreationInterval`-, `PlayAnimAboveSurface`/
+`PlayAnimUnderground`- und `AnimZAdjust`-Tail wie ein abgefeuertes
+Nicht-`Inviso`-Geschoss, mit den Opferkoordinaten als Einschlag und dem
+wirkenden Haus als Aufrufer. Ohne sie führt die Site den Bare-Area-Aufruf durch,
+den `DamageAreaWithTarget` durchführt. Ein nicht gelisteter `RadSiteWarhead`
+löst den Konstruktor-Standardsprengkopf auf, nicht den echten
+`[Radiation]`-Sprengkopf.
 
 ## Residuals
 
-`RadSiteWarhead.Detonate.Full` führt derzeit den Retail-Detonationsschwanz mit einer Animation aus. Die zusätzliche `AnimList`/`SplashList`-Auswahl von Phobos, sein `Conventional.IgnoreUnits`-Gate und die `phobos_anim`-Konfiguration bleiben außerhalb dieser Kette. Der `RadBuildingDamageMaxCount`-Hook prüft einen Zähler, den Phobos nie erhöht; der Schlüssel hat daher bei ein- oder ausgeschaltetem Schalter keine beobachtbare Wirkung. Ein fehlerhafter Typ kann die Lebensdauer eines Standorts oder die Anzahl der Pegelschritte auf null setzen; VERA liefert dann eine schwarze Tönung oder einen Zerfall von null statt des nativen Divisionsfehlers, weil externe Daten das Spiel nicht anhalten dürfen.
+Der `RadBuildingDamageMaxCount`-Hook prüft einen Zähler, den Phobos nie erhöht;
+der Schlüssel hat daher bei ein- oder ausgeschaltetem Schalter keine beobachtbare
+Wirkung. Ein fehlerhafter Typ kann die Lebensdauer eines Standorts oder die Anzahl der Pegelschritte auf null setzen; VERA liefert dann eine schwarze Tönung oder einen Zerfall von null statt des nativen Divisionsfehlers, weil externe Daten das Spiel nicht anhalten dürfen.
 
 Bei `RadSiteWarhead.Detonate=yes` mit `.Full=no` und einem `RadSiteWarhead` mit `CellSpread=0` bleibt das beabsichtigte Ziel erhalten: Der Bare-Area-Aufruf sammelt ein exakt am Punkt stehendes Objekt nicht immer ein, daher fügt VERA dieses Ziel als direkten Empfänger hinzu, wenn der gewöhnliche Scan es ausgelassen hat. Die zusätzlichen zielbezogenen `DetonateOnOneUnit`-Effekte von Phobos (Crit und AttachEffect) bleiben außerhalb dieses Pfads; der Schaden der Site selbst wird angewendet.
 

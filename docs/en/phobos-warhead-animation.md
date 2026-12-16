@@ -50,9 +50,13 @@ not replaced by `0`.
 
 The keys are read at the end of the WarheadType body. `SplashList=` follows
 Phobos' nullable vector: absent or `<default>` inherits the global
-`[CombatDamage] SplashList`; a present value replaces it, and a value that
-resolves to no registered animation (`none` or unknown names) stays a present,
-empty list instead of falling back.
+`[CombatDamage] SplashList`; a present value replaces it. When the rules are
+loaded, its names are matched case-insensitively against the final layered
+`[Animations]` registry, rewritten to the registry spelling and stripped of
+unknown or blank names; a present value that resolves to no registered
+animation stays a present, empty list instead of falling back. This also keeps
+unregistered spelling out of the multiplayer rules digest. The global
+`[CombatDamage] SplashList` uses the same loaded naming.
 
 `select_with_context` owns the choice:
 
@@ -73,8 +77,13 @@ empty list instead of falling back.
 `bullet_effects` owns construction. It raises the animation to the cell floor
 when `PlayAnimAboveSurface=yes`, drops it below the floor when
 `PlayAnimUnderground=no`, applies `AnimZAdjust` (falling back to
-`[AudioVisual] WarheadAnimZAdjust`), scatters each constructed animation by
-`ScatterMin..ScatterMax` cells, and sets the animation's owner House. With
+`[AudioVisual] WarheadAnimZAdjust`), and then handles each list entry in
+Phobos' order: scatter the coordinates by `ScatterMin..ScatterMax` cells,
+construct the animation (the constructor consumes the Scenario RNG for
+`RandomRate=`, bouncer and meteor draws), and only then select the owner House
+(`SetAnimOwnerHouseKind`, including random owner draws). Every `CreateAll` entry
+repeats this scatter → construct → owner sequence, keeping the Scenario RNG
+sequence identical to Phobos. With
 neither bound set, an `Inviso` bullet scatters 32 leptons (0.125 cell) and
 any other animation does not scatter. `CreationInterval` gates the whole tail
 before any list expansion: a positive
@@ -82,18 +91,22 @@ interval keeps one counter per firing Techno, shared by every interval-bearing
 warhead that Techno fires, or one counter per warhead type when the bullet has
 no live Techno owner. The counter resets to the interval and creates when it is
 non-positive; otherwise it decrements and skips the detonation. A zero or
-negative interval always creates.
+negative interval always creates. The counters — one per firing Techno,
+shared by its interval-bearing warheads, and one per warhead type when no live
+Techno fires — are saved with the object and world and resume after load; an
+older save without them starts both at zero, so its first interval detonation
+creates.
 
 `CreateAll`, `Scatter*` and `CreationInterval` apply to the Bullet detonation
-tail. Other explosion paths (bombs, crates, superweapons and scripted
-explosions) still create their single animation.
+tail, including `RadSiteWarhead.Detonate.Full` (Phobos'
+`WarheadTypeExt::DetonateAt` reaches `BulletExt::Detonate`). Other explosion
+paths (bombs, crates, superweapons and scripted explosions) still create their
+single animation.
 
 ## Residuals
 
 The switch covers these keys only; with it off the stock selection, the stock
 global `[CombatDamage] SplashList` and the stock `Inviso` scatter remain. An
 empty `SplashList` with `SplashList.PickRandom=yes` still consumes the native
-`RandomRanged(0, -1)` draw, matching Phobos. The `CreationInterval` counters are
-transient across a save and load, like the per-warhead runtime counters: a load
-restarts the gate. This feature does not load Phobos DLLs or establish complete
-mod compatibility.
+`RandomRanged(0, -1)` draw, matching Phobos. This feature does not load Phobos
+DLLs or establish complete mod compatibility.
