@@ -2237,14 +2237,11 @@ impl Simulation {
         if frame_committed {
             let game_options = *self.session.game_options();
             let binary_frame = self.session.binary_frame();
-            let (entities, interner) =
-                entities_mut_and_interner(&mut self.substrate.entities, &self.interner);
             animation::tick_non_dying_animations(
-                entities,
-                rules.animation_sequences(),
+                &mut self.substrate.entities,
                 rules,
                 &game_options,
-                interner,
+                &self.interner,
                 binary_frame,
             );
         }

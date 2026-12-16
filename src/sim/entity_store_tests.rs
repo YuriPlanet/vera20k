@@ -1273,3 +1273,30 @@ fn entity_store_round_trips_seldom_door_and_boxed_rocking_and_low_bridge_tube() 
     assert_eq!(got.low_bridge_tube_state(), orig.low_bridge_tube_state());
     assert_eq!(save(&restored), bytes);
 }
+
+#[test]
+fn animation_survives_replacement_holes_compaction_and_restore() {
+    use crate::rules::animation_sequence::SequenceKind;
+    use crate::sim::animation::Animation;
+    let mut store = store_of([1, 21, 100, 8, 41]);
+    let mut animation = Animation::new(SequenceKind::Attack);
+    animation.set_frame_index_for_test(3);
+    animation.set_elapsed_frames_for_test(15);
+    store.set_animation_for_test(100, Some(animation));
+    store.set_animation_for_test(41, Some(Animation::new(SequenceKind::Stand)));
+    store.insert(make_entity(41));
+    store.remove(8);
+    store.insert(make_entity(4));
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(save(&restored), bytes);
+    store.compact();
+    assert_eq!(save(&store), bytes);
+    for copy in [&store, &restored] {
+        let saved = copy.hot_of(100).unwrap().animation().unwrap();
+        assert_eq!(saved.sequence(), SequenceKind::Attack);
+        assert_eq!(saved.frame_index(), 3);
+        assert_eq!(saved.elapsed_frames(), 15);
+        assert!(copy.hot_of(41).unwrap().animation().is_none());
+    }
+}

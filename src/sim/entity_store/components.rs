@@ -5,7 +5,7 @@
 use vera20k_sim_storage::sim::slots::Placement;
 
 use crate::map::entities::EntityCategory;
-use crate::sim::animation::{BodyFrameCounter, UnitDeathCounter, UnitFiringCounter};
+use crate::sim::animation::{Animation, BodyFrameCounter, UnitDeathCounter, UnitFiringCounter};
 use crate::sim::combat::{Health, TarCom};
 use crate::sim::combat::gattling::TurretAnimCounter;
 use crate::sim::combat::rof::RearmTimer;
@@ -32,9 +32,20 @@ pub struct HotRow {
     mission: MissionCom,
     aux: HotAux,
     events: EventState,
+    animation: Option<Animation>,
 }
 
 impl HotRow {
+    #[inline]
+    pub const fn animation(self) -> Option<Animation> {
+        self.animation
+    }
+
+    /// Initialize a sprite before inserting the constructed row.
+    pub(in crate::sim) fn install_animation(&mut self, animation: Animation) {
+        self.animation = Some(animation);
+    }
+
     /// Initial hot component row for a freshly constructed object at
     /// `construction_frame` with admitted `actual_health` and facing 0.
     #[cfg(any(test, feature = "test-support"))]
@@ -50,6 +61,7 @@ impl HotRow {
         facing: u8,
     ) -> Self {
         Self {
+            animation: None,
             core: HotCore {
                 status: HotStatus::default(),
                 health: Health::new(actual_health),
@@ -110,8 +122,10 @@ impl HotRow {
         status: HotStatus,
         health: Health,
         mission: MissionCom,
+        animation: Option<Animation>,
     ) -> Self {
         Self {
+            animation,
             core: HotCore {
                 status,
                 health,
@@ -509,14 +523,41 @@ pub(super) struct HotComponents {
     aux: Vec<HotAux>,
     events: Vec<EventState>,
     missions: Vec<MissionCom>,
+    /// Frame-end sprite work tests this column before loading an actor.
+    animations: Vec<Option<Animation>>,
 }
 
 impl HotComponents {
+    #[inline]
+    pub(super) fn animation(&self, slot: usize) -> Option<Animation> {
+        self.animations[slot]
+    }
+
+    pub(super) fn sprite_mut(&mut self, slot: usize) -> (&mut Animation, &mut FacingClass) {
+        let anim = self.animations[slot]
+            .as_mut()
+            .expect("checked by the sprite pass");
+        (anim, &mut self.core[slot].body_facing)
+    }
+
+    pub(super) fn death_sprite_mut(
+        &mut self,
+        slot: usize,
+    ) -> (&mut HotStatus, Option<&mut Animation>) {
+        (&mut self.core[slot].status, self.animations[slot].as_mut())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn replace_sprite(&mut self, slot: usize, anim: Option<Animation>) {
+        self.animations[slot] = anim;
+    }
+
     pub(super) fn reserve(&mut self, additional: usize) {
         self.core.reserve(additional);
         self.aux.reserve(additional);
         self.events.reserve(additional);
         self.missions.reserve(additional);
+        self.animations.reserve(additional);
     }
 
     pub(super) fn write(&mut self, edit: Placement, row: HotRow) {
@@ -524,6 +565,7 @@ impl HotComponents {
         edit.write(&mut self.aux, row.aux);
         edit.write(&mut self.events, row.events);
         edit.write(&mut self.missions, row.mission);
+        edit.write(&mut self.animations, row.animation);
     }
 
     #[inline]
@@ -533,6 +575,7 @@ impl HotComponents {
             aux: self.aux[slot],
             events: self.events[slot],
             mission: self.missions[slot],
+            animation: self.animations[slot],
         }
     }
 
@@ -541,6 +584,7 @@ impl HotComponents {
         self.aux[dest] = self.aux[src];
         self.events[dest] = self.events[src];
         self.missions[dest] = self.missions[src];
+        self.animations[dest] = self.animations[src];
     }
 
     pub(super) fn truncate(&mut self, len: usize) {
@@ -548,6 +592,7 @@ impl HotComponents {
         self.aux.truncate(len);
         self.events.truncate(len);
         self.missions.truncate(len);
+        self.animations.truncate(len);
     }
 
     #[inline]

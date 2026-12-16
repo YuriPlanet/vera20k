@@ -552,7 +552,7 @@ fn physical_wet_death_advances_in_logic_and_uninitializes_without_animation() {
                 "{name}: retained native death Health0"
             );
             assert!(
-                actor.animation.is_none(),
+                hot.animation().is_none(),
                 "{name}: the sole Stage drives Infantry"
             );
             progressed |= hot.stage().value() > 0;

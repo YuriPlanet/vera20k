@@ -279,7 +279,15 @@ fn animated_mutation_victim_retires(explosion: bool) {
         sim.substrate.entities.infantry_sprite_pose(victim),
         Some((-1, 0))
     );
-    assert!(object.animation.is_none(), "Doing owns the Infantry pose");
+    assert!(
+        sim.substrate
+            .entities
+            .hot_of(victim)
+            .unwrap()
+            .animation()
+            .is_none(),
+        "Doing owns the Infantry pose",
+    );
     assert!(object_status.cell_marked() && object.seldom.in_logic_vector.is_member());
     launch_command(&mut sim, &rules, "GM", 5, 5);
     // InfDeath 9's admitted arm UnInits the victim inside its receiver

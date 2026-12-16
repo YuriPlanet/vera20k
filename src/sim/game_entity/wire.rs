@@ -73,7 +73,7 @@ pub struct GameEntityWireRef<'a> {
     ares_super_target: Option<(u16, u16)>,
     damage_fires: &'a Sparse<crate::sim::anim_class::DamageFires>,
     on_bridge: crate::sim::movement::movement_bridge::OnBridge,
-    animation: &'a Option<Animation>,
+    animation: Option<Animation>,
     #[serde(
         rename = "miner",
         skip_serializing_if = "legacy_miner_wire::absent",
@@ -184,7 +184,7 @@ impl<'a> GameEntityWireRef<'a> {
             ares_super_target: attachments.rare_links.ares_super_target,
             damage_fires: &attachments.damage_fires,
             on_bridge: status.on_bridge_state(),
-            animation: &entity.animation,
+            animation: hot.animation(),
             legacy_miner_wire: legacy_miner_wire::Slot,
             legacy_slave_wire: legacy_slave_wire::Slot,
             cloak: &attachments.cloak,
@@ -440,6 +440,7 @@ impl GameEntityWire {
             status,
             self.health,
             self.mission,
+            self.animation,
         );
         let mut rare_links = Sparse::<RareEntityLinks>::default();
         if self.ares_super_weapon.is_some()
@@ -517,7 +518,6 @@ impl GameEntityWire {
             building: self.building,
             building_art: self.building_art,
             unit_delivery_no_base: self.unit_delivery_no_base,
-            animation: self.animation,
             stealth_ability: self.stealth_ability,
             crash: self.crash,
             bunker: self.bunker,

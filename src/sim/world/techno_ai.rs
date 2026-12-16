@@ -1302,11 +1302,10 @@ impl Simulation {
             let finished = crate::sim::animation::tick_dying_animation(
                 self.substrate
                     .entities
-                    .get_mut(id)
-                    .expect("dying object remained present"),
+                    .death_sprite_mut(id)
+                    .and_then(|(_, anim)| anim),
                 sequence_set,
                 self.session.game_options(),
-                self.session.binary_frame(),
             );
             if finished {
                 self.uninit_with_context(

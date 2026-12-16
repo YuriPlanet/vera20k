@@ -917,7 +917,7 @@ impl ObjectRecord {
             // The frame owns what it draws: the simulation moves on before
             // the frame reaches the screen. Only a Structure holds art.
             building_art: entity.building_art.clone(),
-            animation: entity.animation,
+            animation: hot.animation(),
             miner: at.sim.miner(entity.stable_id()).map(|miner| Miner {
                 harvesting_at_rest: miner.harvesting()
                     && !crate::sim::movement::motion_query::is_moving_now(

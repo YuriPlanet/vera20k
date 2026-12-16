@@ -2239,8 +2239,10 @@ mod infantry_hash_tests {
 
     fn hash_with_animation(category: EntityCategory, animation: Option<Animation>) -> u64 {
         let mut sim = Simulation::new();
-        let (mut entity, hot) = hash_entity(&mut sim.interner, category);
-        entity.animation = animation;
+        let (entity, mut hot) = hash_entity(&mut sim.interner, category);
+        if let Some(animation) = animation {
+            hot.install_animation(animation);
+        }
         sim.substrate.entities.insert_pair((entity, hot));
         sim.state_hash()
     }

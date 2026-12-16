@@ -57,7 +57,7 @@ pub(crate) use mut_views::MovementHotMut;
 pub use views::ChecksumColumns;
 
 use crate::map::entities::EntityCategory;
-use crate::sim::animation::{BodyFrameCounter, UnitDeathCounter, UnitFiringCounter};
+use crate::sim::animation::{Animation, BodyFrameCounter, UnitDeathCounter, UnitFiringCounter};
 use crate::sim::combat::gattling::TurretAnimCounter;
 use crate::sim::combat::rof::RearmTimer;
 use crate::sim::combat::world_fire::LastFireFrame;
@@ -148,13 +148,6 @@ struct Columns {
     /// Rebuilt on load, never saved or hashed.
     owners: Vec<InternedId>,
     classes: classes::Classes,
-    /// VERA-only: `1` if the stored entity holds `Some(Animation)`, `0` if
-    /// `None`, so frame-end [`crate::sim::animation::tick_animations`] skips
-    /// non-animated voxel vehicles without touching cold `GameEntity` records.
-    has_animation: Vec<u8>,
-    /// Number of live slots with `has_animation[slot] != 0`, enabling an O(1)
-    /// skip when no live entity carries a sprite `Animation`.
-    animated_count: usize,
     /// Derived sleep and turn marks. A simulation write wakes the actor.
     /// Client selection and local control groups do not. Keep marks through
     /// compaction and start awake after a load.
@@ -2578,66 +2571,29 @@ impl EntityStore {
         true
     }
 
-    /// Walk only live entries with `has_animation` set matching `keep`, skipping
-    /// non-animated voxel vehicles without loading their cold `GameEntity`.
-    pub(super) fn for_each_animated_entry_mut(
-        &mut self,
-        keep: impl Fn(EntityCategory) -> bool,
-        mut visit: impl FnMut(EntryMut<'_>),
-    ) {
-        self.check_attached();
-        if self.cols.animated_count == 0 {
-            return;
-        }
-        for slot in 0..self.cols.entities.len() {
-            if self.cols.has_animation[slot] != 0
-                && self.cols.classes.tags()[slot].is_some_and(&keep)
-            {
-                visit(EntryMut { store: self, slot });
-            }
-        }
+    #[inline]
+    pub(crate) fn animation_at(&self, slot: EntitySlot) -> Option<Animation> {
+        self.read_col_at(slot, HotComponents::animation)
     }
 
-    /// Update an already-stored entity's `animation` field in tests while keeping
-    /// the dense `has_animation` column in sync.
+    /// A death sequence can advance or switch the sprite, but cannot
+    /// replace it or mutate any other part of the actor.
+    pub(crate) fn death_sprite_mut(
+        &mut self,
+        id: u64,
+    ) -> Option<(&mut HotStatus, Option<&mut Animation>)> {
+        let slot = self.slot(id)?;
+        self.note_hand_out_without_expiry(id, slot);
+        self.wake_slot(slot);
+        Some(self.cols.hot.death_sprite_mut(slot))
+    }
+
     #[cfg(any(test, feature = "test-support"))]
-    pub fn set_animation_for_test(
-        &mut self,
-        stable_id: u64,
-        animation: Option<crate::sim::animation::Animation>,
-    ) {
-        let has_anim = u8::from(animation.is_some());
-        if let Some(idx) = self.slot(stable_id) {
-            if self.cols.has_animation[idx] != has_anim {
-                if has_anim != 0 {
-                    self.cols.animated_count += 1;
-                } else {
-                    self.cols.animated_count -= 1;
-                }
-                self.cols.has_animation[idx] = has_anim;
-            }
-        }
-        if let Some(entity) = self.get_mut(stable_id) {
-            entity.animation = animation;
-        }
-    }
-
-    #[cfg(debug_assertions)]
-    pub(super) fn debug_assert_animation_column_matches(
-        &self,
-        keep: impl Fn(EntityCategory) -> bool,
-    ) {
-        for slot in 0..self.cols.entities.len() {
-            if let Some(entity) = self.cols.entities[slot].as_ref()
-                && keep(self.cols.classes.live(slot))
-            {
-                debug_assert_eq!(
-                    self.cols.has_animation[slot] != 0,
-                    entity.animation.is_some(),
-                    "entity {} animation column disagreed with GameEntity::animation",
-                    self.cols.slots.ids()[slot]
-                );
-            }
+    pub fn set_animation_for_test(&mut self, stable_id: u64, animation: Option<Animation>) {
+        if let Some(slot) = self.slot(stable_id) {
+            self.note_hand_out(stable_id, slot);
+            self.wake_slot(slot);
+            self.cols.hot.replace_sprite(slot, animation);
         }
     }
 
@@ -3061,6 +3017,19 @@ pub(super) struct EntryMut<'a> {
 }
 
 impl<'a> EntryMut<'a> {
+    #[inline]
+    pub(super) fn has_animation(&self) -> bool {
+        self.store.cols.hot.animation(self.slot).is_some()
+    }
+
+    /// The two fields a completed sprite sequence can change together.
+    pub(super) fn into_sprite_mut(self) -> (&'a mut Animation, &'a mut FacingClass) {
+        let id = self.id();
+        self.store.note_hand_out_without_expiry(id, self.slot);
+        self.store.wake_slot(self.slot);
+        self.store.cols.hot.sprite_mut(self.slot)
+    }
+
     pub(super) fn id(&self) -> u64 {
         self.store.cols.slots.ids()[self.slot]
     }

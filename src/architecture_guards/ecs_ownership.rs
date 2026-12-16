@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// `EntityStore`'s dense SoA storage (`HotComponents`). Each has one
 /// authoritative owner; none may reappear on `GameEntity`.
 const EXTRACTED_HOT_COLUMNS: &[&str] = &[
+    "animation",
     "body_frame_counter",
     "unit_firing_counter",
     "unit_death_counter",
@@ -108,6 +109,7 @@ fn ecs_hot_component_columns_have_closed_ownership() {
     let files = source_files(&src_root);
 
     for (rel, struct_name) in [
+        ("sim/animation.rs", "Animation"),
         ("sim/entity_store/components.rs", "HotCore"),
         ("sim/entity_store/components.rs", "HotAux"),
         ("sim/entity_store/components.rs", "EventState"),

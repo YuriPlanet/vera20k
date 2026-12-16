@@ -16,7 +16,6 @@ use crate::sim::scenario_session::ScenarioSession;
 #[cfg(feature = "debug-tools")]
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
-use crate::sim::world::entities_mut_and_interner;
 use crate::sim::world::gated::DebugTools;
 
 pub const MAX_MONEY_TARGET: i32 = 1_000_000_000;
@@ -896,8 +895,8 @@ impl Simulation {
         }
         if pending & 1 != 0 {
             let mut healed_structure = false;
-            let (entities, interner) =
-                entities_mut_and_interner(&mut self.substrate.entities, &self.interner);
+            let entities = &mut self.substrate.entities;
+            let interner = &self.interner;
             entities.for_each_entry_mut(
                 |_| true,
                 |entry| {

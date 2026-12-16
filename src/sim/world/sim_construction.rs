@@ -824,15 +824,6 @@ impl Simulation {
     }
 }
 
-/// Disjoint access to the entity store (mutable) and the interner (shared)
-/// for callers that need both at once.
-pub(in crate::sim) fn entities_mut_and_interner<'w>(
-    entities: &'w mut EntityStore,
-    interner: &'w crate::sim::intern::StringInterner,
-) -> (&'w mut EntityStore, &'w crate::sim::intern::StringInterner) {
-    (&mut *entities, interner)
-}
-
 impl Simulation {
     /// Resolve an InternedId back to its display string.
     #[inline]

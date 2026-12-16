@@ -760,7 +760,6 @@ pub(crate) use sim_combat_commit::submit_under_attack_warning;
 pub use sim_combat_commit::terrain_cell_level;
 #[cfg(test)]
 pub(crate) use sim_construction::clone_scenario_rng;
-pub(in crate::sim) use sim_construction::entities_mut_and_interner;
 pub use sim_construction::intern_rule_type_ids;
 pub(crate) use sim_construction::particle_rng;
 pub(crate) use sim_construction::particle_stream;

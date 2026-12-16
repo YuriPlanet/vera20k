@@ -491,7 +491,7 @@ pub(super) fn hash_entity(
     // Infantry gameplay reads its class-owned Doing/Stage fields.
     // A restored presentation component is not a second state owner.
     if entity.category() != crate::map::entities::EntityCategory::Infantry
-        && let Some(animation) = entity.animation.as_ref()
+        && let Some(animation) = hot.animation()
     {
         b"entity-animation-v1".hash(hasher);
         animation.sequence().hash(hasher);

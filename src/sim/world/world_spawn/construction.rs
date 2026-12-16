@@ -444,7 +444,7 @@ impl Simulation {
         // SHP vehicles also need animation for walk/attack frame cycling.
         if !uses_voxel && (category == EntityCategory::Unit || category == EntityCategory::Aircraft)
         {
-            ge.animation = Some(Animation::new(SequenceKind::Stand));
+            hot.install_animation(Animation::new(SequenceKind::Stand));
         }
         let Some(obj) = obj else {
             install_authored_bridge(ge, hot, origin);

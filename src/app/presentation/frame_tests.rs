@@ -76,6 +76,9 @@ fn a_frame_finds_records_by_id() {
             ));
     }
     sim.entities_mut_for_test().remove(5).unwrap();
+    let sprite = crate::sim::animation::Animation::new(crate::sim::animation::SequenceKind::Attack);
+    sim.entities_mut_for_test()
+        .set_animation_for_test(7, Some(sprite));
     let rules = crate::rules::ruleset::RuleSet::empty_for_test();
     let frame = PresentationFrame::of_test(&sim, rules);
     assert!(frame.objects().map(ObjectRecord::stable_id).eq([3, 7, 20]));
@@ -83,6 +86,7 @@ fn a_frame_finds_records_by_id() {
     for id in [3, 7, 20] {
         let record = frame.object(id).expect("captured");
         assert_eq!(record.stable_id(), id);
+        assert_eq!(record.animation, (id == 7).then_some(sprite));
         let point = sim.navigation_target_coordinate(
             crate::sim::components::NavTargetRef::object(id),
             None,

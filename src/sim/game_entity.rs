@@ -18,7 +18,6 @@
 use crate::map::entities::EntityCategory;
 use crate::sim::ammo::TechnoAmmo;
 use crate::sim::anim_class::DamageFires;
-use crate::sim::animation::Animation;
 use crate::sim::cloak_disguise::{CloakRuntime, DisguiseRuntime, StealthAbility};
 use crate::sim::combat::base_defense_response::BaseDefenseResponseState;
 use crate::sim::combat::gattling::GattlingState;
@@ -376,8 +375,6 @@ pub struct GameEntity {
     pub(crate) infantry: Option<crate::sim::infantry::InfantryRuntime>,
 
     // Two-byte fields.
-    /// Infantry sprite animation state (sequence + frame + timing).
-    pub animation: Option<Animation>,
     /// The crash latch and its sound edge, a [`CrashLatch`] that
     /// `world::crash` owns.
     #[serde(default)]
@@ -3066,7 +3063,6 @@ impl GameEntity {
             },
             building_art: Default::default(),
             unit_delivery_no_base: false,
-            animation: None,
             stealth_ability: StealthAbility::default(),
             crash: crate::sim::world::CrashLatch::default(),
             bunker: Default::default(),

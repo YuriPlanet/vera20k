@@ -16,7 +16,6 @@ impl Columns {
         self.entities.reserve(additional);
         self.owners.reserve(additional);
         self.classes.reserve(additional);
-        self.has_animation.reserve(additional);
         self.sleep.reserve(additional);
         self.hot.reserve(additional);
     }
@@ -32,12 +31,8 @@ impl Columns {
         {
             changed_owner = old.owner() != entity.owner();
             self.indexes.remove(id, old);
-            self.animated_count -= usize::from(self.has_animation[i]);
         }
         self.indexes.add(id, &entity);
-        let animated = u8::from(entity.animation.is_some());
-        self.animated_count += usize::from(animated);
-        edit.write(&mut self.has_animation, animated);
         edit.write(&mut self.owners, entity.owner());
         self.classes.write(edit, entity.category());
         edit.write(&mut self.sleep, cell);
@@ -76,7 +71,6 @@ impl EntityStore {
             .expect("a live slot has an entity");
         cols.indexes.remove(stable_id, &removed);
         cols.classes.remove(slot);
-        cols.animated_count -= usize::from(std::mem::take(&mut cols.has_animation[slot]));
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -98,7 +92,6 @@ impl EntityStore {
         let cols = &mut self.cols;
         cols.slots.compact(|src, dest| {
             cols.owners[dest] = cols.owners[src];
-            cols.has_animation[dest] = cols.has_animation[src];
             cols.sleep[dest] = cols.sleep[src];
             cols.hot.move_row(src, dest);
         });
@@ -107,7 +100,6 @@ impl EntityStore {
         debug_assert_eq!(cols.entities.len(), kept);
         cols.owners.truncate(kept);
         cols.classes.compact();
-        cols.has_animation.truncate(kept);
         cols.sleep.truncate(kept);
         cols.hot.truncate(kept);
     }
