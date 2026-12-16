@@ -56,6 +56,29 @@ pub fn encode_shell_pass(
         label,
         composition,
         wgpu::LoadOp::Clear(crate::app::types::CLEAR_COLOR),
+        None,
+    );
+}
+
+/// Draw an open combo above the page's text in the same pass. The chrome
+/// and font pipelines paint in submission order, including under the cursor.
+pub fn encode_shell_pass_with_popup(
+    renderer: &RendererState,
+    encoder: &mut wgpu::CommandEncoder,
+    destination: &wgpu::Texture,
+    label: &str,
+    composition: ShellComposition<'_>,
+    popup: TexturedDraw<'_>,
+    popup_text: &[ShellTextDraw],
+) {
+    encode_composition(
+        renderer,
+        encoder,
+        destination,
+        label,
+        composition,
+        wgpu::LoadOp::Clear(crate::app::types::CLEAR_COLOR),
+        Some((popup, popup_text)),
     );
 }
 
@@ -75,6 +98,7 @@ pub fn encode_shell_pass_over_page(
         label,
         composition,
         wgpu::LoadOp::Load,
+        None,
     );
 }
 
@@ -85,6 +109,7 @@ fn encode_composition(
     label: &str,
     composition: ShellComposition<'_>,
     color_load: wgpu::LoadOp<wgpu::Color>,
+    popup: Option<(TexturedDraw<'_>, &[ShellTextDraw])>,
 ) {
     let ShellComposition {
         draws,
@@ -108,10 +133,16 @@ fn encode_composition(
         .iter()
         .map(|draw| batch.create_instance_buffer(gpu, &draw.instances))
         .collect();
-    let text_buffers: Vec<_> = text
-        .iter()
-        .map(|draw| batch.create_instance_buffer(gpu, &draw.instances))
-        .collect();
+    let buffer_text = |text: &[ShellTextDraw]| -> Vec<_> {
+        text.iter()
+            .map(|draw| batch.create_instance_buffer(gpu, &draw.instances))
+            .collect()
+    };
+    let text_buffers = buffer_text(text);
+    let popup = popup.map(|(draw, labels)| {
+        let sprites = batch.create_instance_buffer(gpu, &draw.instances);
+        (draw.texture, sprites, labels, buffer_text(labels))
+    });
     let cursor_buffer = cursor.as_ref().and_then(|(_, instance)| {
         batch.create_instance_buffer(gpu, std::slice::from_ref(instance))
     });
@@ -152,6 +183,22 @@ fn encode_composition(
         &text_buffers,
         (gpu.config().width, gpu.config().height),
     );
+    if let Some((texture, sprites, labels, buffers)) = &popup {
+        // Clipped text leaves the final label's scissor on the render pass.
+        let (w, h) = (gpu.config().width, gpu.config().height);
+        pass.set_scissor_rect(0, 0, w, h);
+        if let Some((buffer, count)) = sprites {
+            batch.draw_chrome(&mut pass, texture, buffer, *count, smooth_art);
+        }
+        crate::render::shell_text::draw_clipped(
+            &mut pass,
+            batch,
+            renderer.bit_font.atlas(),
+            labels,
+            buffers,
+            (w, h),
+        );
+    }
     drop(pass);
     let presenter = &renderer.shell_surface_presenter;
     presenter.stage_cursor_free_composition(

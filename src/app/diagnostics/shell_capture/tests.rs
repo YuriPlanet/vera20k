@@ -77,9 +77,18 @@ fn skirmish_in_game_menu_checkpoints_round_trip_with_the_game_budget() {
 
 #[test]
 fn menu_capture_defaults_to_basic_and_accepts_one_advanced_profile_flag() {
-    for name in ["options-0xd5-steady", "skirmish-0x102-steady"] {
+    for name in [
+        "options-0xd5-steady",
+        "skirmish-0x102-steady",
+        "play-profiles-steady",
+        "play-profiles-picker",
+    ] {
+        assert_eq!(ShellCaptureCheckpoint::parse(name).unwrap().as_str(), name);
         let mut values = valid_args(&new_output_path("play-profile"));
         values[1] = name.into();
+        for (i, n) in [(3, "1024"), (5, "768"), (7, "512"), (9, "384")] {
+            values[i] = n.into();
+        }
         for advanced in [false, true] {
             let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
             else {

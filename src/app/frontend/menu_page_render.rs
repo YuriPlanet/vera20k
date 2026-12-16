@@ -16,7 +16,7 @@ use crate::app::frontend::shell_chrome::{ShellChromeOwner, ShellSlideKind};
 use crate::app::frontend::shell_cursor::ShellCursorContext;
 use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_pass::{
-    ShellComposition, TexturedDraw, encode_shell_pass,
+    ShellComposition, TexturedDraw, encode_shell_pass, encode_shell_pass_with_popup,
 };
 use crate::app::frontend::skirmish_shell_render::gui_paint::{ButtonArt, GuiStyle, paint_gui_ids};
 use crate::app::input::state::MatchInputState;
@@ -967,8 +967,11 @@ pub fn encode_family_page(
     };
     let column = joined(&mut widgets, &mut over, Material::Column);
     let controls = joined(&mut widgets, &mut over, Material::Controls);
+    let popup = joined(&mut widgets, &mut over, Material::Popup);
     text.append(&mut widgets.texts);
     text.append(&mut over.texts);
+    let mut popup_text = widgets.popup_texts;
+    popup_text.append(&mut over.popup_texts);
     draws.push(TexturedDraw {
         texture: &menu_chrome.texture,
         instances: panel_sprites,
@@ -982,32 +985,42 @@ pub fn encode_family_page(
         texture: &atlas.texture,
         instances: controls,
     });
-    encode_shell_pass(
-        renderer,
-        encoder,
-        destination,
-        label,
-        ShellComposition {
-            draws: &draws,
-            text: &text,
-            cursor: if cursor {
-                crate::app::frontend::shell_cursor::shell_cursor_sprite(
-                    platform,
-                    renderer,
-                    chrome.screen(),
-                    input,
-                    presentation,
-                    cursor_ctx,
-                    false,
-                    CURSOR_DEPTH,
-                )
-            } else {
-                None
-            },
-            effects: None,
-            smooth_art: false,
+    let composition = ShellComposition {
+        draws: &draws,
+        text: &text,
+        cursor: if cursor {
+            crate::app::frontend::shell_cursor::shell_cursor_sprite(
+                platform,
+                renderer,
+                chrome.screen(),
+                input,
+                presentation,
+                cursor_ctx,
+                false,
+                CURSOR_DEPTH,
+            )
+        } else {
+            None
         },
-    );
+        effects: None,
+        smooth_art: false,
+    };
+    if popup.is_empty() && popup_text.is_empty() {
+        encode_shell_pass(renderer, encoder, destination, label, composition);
+    } else {
+        encode_shell_pass_with_popup(
+            renderer,
+            encoder,
+            destination,
+            label,
+            composition,
+            TexturedDraw {
+                texture: &atlas.texture,
+                instances: popup,
+            },
+            &popup_text,
+        );
+    }
 }
 
 #[cfg(all(test, tests_app_frontend_render))]

@@ -20,52 +20,51 @@ Opening Advanced does not enable cheats, automation or experimental features.
 In Basic, **Game Options** still appears when a match rule or superweapon limit
 differs from its expected value, so you can inspect or undo the change.
 
-## Saving your own profile
+## Editing a profile
 
-Open **Options → Profiles**, or pick **Customize Profiles…** in the Skirmish
-dropdown. Select a profile and choose **Use Profile** to activate it, or
-double-click its name. You can also copy, customize, rename, delete, share or
-import profiles here.
+Open **Options → Profiles** or **Customize Profiles…** in Skirmish. The
+editor opens on your active profile. The **Editing** dropdown lets you look
+at another profile without switching to it. Choose **Use Profile** when
+you want to apply it.
 
-**Copy Profile** on the active Basic or Advanced profile saves your current
-non-default portable settings along with the menu choices. For example, copy
-Advanced, open **Customize → Menus** on the copy, hide **Experimental**, then
-choose **Use Profile**. The original Advanced profile still shows every page.
+Search for a setting or scroll through the list. Click the part you want
+to change.
 
-- **Basic** and **Advanced** stay available in their original form. Editing one
-  in **Customize** creates a personal copy. Changing a setting during ordinary
-  play keeps the current profile selected.
-- **Custom profiles** can also include particular settings and match rules.
-  When you switch, VERA20k restores your previous values for settings the next
-  profile leaves alone. It remembers those values locally in `_baseline.json`.
-  Sharing exports only settings explicitly saved in that profile.
+| Column | What it does |
+| --- | --- |
+| **Setting** | Select the row to read what the setting does. |
+| **In menus** | Click **Shown** or **Hidden** to change whether the control appears. A group count like **3/5** means three controls are visible. Click the count to show or hide the group. |
+| **Value** | Click to switch a setting on or off, or advance through its choices. Right-click a value to step back. An asterisk marks a value saved in this profile. |
 
-Each profile controls its own menus. Editing one profile does not change the
-others. The profile selector, language and keyboard settings remain accessible.
-Android also keeps touch controls available.
+For example, find **Fog of War** and click **Shown** to hide the control
+while keeping its current value. Click **On** or **Off** to change the rule
+itself. Blank cells mean the profile has no separate control in that column.
+Some settings only affect your own display or controls. Match rules apply to
+Skirmish and can also supply defaults when hosting a room.
 
-## Customizing settings and menu visibility
+Edits save immediately. Editing Basic, Advanced or a mod preset creates a
+personal copy on the first change. If the preset was active, its copy becomes
+active. Editing an inactive copy leaves the current game alone.
 
-Choose **Customize** on any profile to open two simple, single-click views:
+**Copy Profile** on active Basic or Advanced records your current non-default
+portable settings and menu choices. You can rename, share, import or delete
+custom profiles. VERA20k keeps previous personal values locally in
+`_baseline.json` and restores them when you switch to a profile without
+those overrides. The profile selector, language and keyboard settings remain
+accessible. Android also keeps touch controls available.
 
-- **Menus** groups related controls, such as Skirmish Setup Helpers or Hardware
-  & Window Controls. Click a group to show or hide all of its controls. You can
-  then change individual rows. A count like **3/5** means that three controls
-  in the group are visible. **Enter** and **Space** work too. Skirmish Game
-  Options splits long lists into pages. Use **Previous** and **Next**, the arrow
-  keys, **Page Up** and **Page Down**, or the mouse wheel.
-- **Settings** lists portable gameplay, HUD, visual, and control settings. Settings
-  explicitly set by this profile are highlighted with `*`, while settings the profile
-  leaves untouched appear muted (**Unchanged** on inactive profiles, or your current
-  live value on the active profile). The footer notes whether each setting affects your
-  local screen/controls or Skirmish & hosted rooms. Type in the search bar or click
-  **Filter: All** to cycle **All → Changed → Skirmish → HUD → Visuals → Controls → All**.
-  Click (or press **Enter** / **Space** / **Right Arrow**) to step forward, right-click
-  (or press **Left Arrow**) to step backward, and press **Backspace** or **Delete** on a
-  selected row to remove an override from the profile (restoring your pre-override value
-  if active). Up/Down and Page Up/Down move through the list even while typing; press
-  **Tab** to switch focus between the search bar and the list, and press **Esc** to clear
-  an active search before leaving Customize.
+### Keyboard shortcuts
+
+- **Ctrl+F** or **Cmd+F** focuses search. **Tab** switches between the input
+  and the list. **Esc** clears a search or cancels an open dropdown.
+- **F4** opens the profile picker. Use the arrow keys and **Enter** to choose.
+- **Up**, **Down**, **Page Up**, **Page Down**, **Home** and **End** move
+  through the settings list.
+- **Space** toggles visibility where available. **Enter** and **Right Arrow**
+  advance a value. **Left Arrow** steps back.
+- **Delete** or **Backspace** on a selected row clears its saved value.
+  An active profile restores your previous value. If there is no override,
+  a modified active value returns to its standard setting.
 
 ## Portable vs. global settings
 
@@ -133,7 +132,7 @@ before switching to keep a copy in the list.
   `Profiles/`, which VERA20k uses for portable `VERA.INI` install links.)
 - **Sharing (`VP1-…`):** click **Share** to copy a compact `VP1-…` share code
   (deflate-compressed JSON with a 32-bit checksum encoded in URL-safe base64). Click
-  **Import** (or press Ctrl+V / Cmd+V in the profile list) to import either a `VP1-…`
+  **Import** (or press Ctrl+V / Cmd+V outside the text field) to import either a `VP1-…`
   share code or raw `.veraprofile.json` text from the clipboard (desktop builds).
 - **Per-superweapon limits:** profiles may include `"superweapon_limits"` mapping
   superweapon IDs to counts (`0`–`20`), matching the **Superweapons** page in Skirmish

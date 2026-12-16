@@ -115,7 +115,7 @@ Launch
     │   ├─ Mods (not in the web build): mod list, Use This Mod【VERA.INI [Paths] Mod; restarts】,
     │   │   Open Mods Folder, Check Files, New Mod
     │   ├─ Profiles ([Play Profiles](play-profiles.md)) for Basic, Advanced, mod and custom profiles
-    │   │   Use Profile【[VERA] ActiveProfile】, Customize (`Menus` 1-click Shown/Hidden for feature groups & individual controls + `Settings` searchable 1-click toggles with right-click/Left-Right step, Backspace/Del reset, and `All / Changed / Skirmish / HUD / Visuals / Controls` filter),
+    │   │   Editing dropdown, search, one list with In menus (Shown / Hidden) and Value (click to change, right-click to go back), Use Profile【[VERA] ActiveProfile】
     │   │   Copy Profile, Share / Import (clipboard share code or JSON, desktop), Delete / Reset Basic (2-click confirm), Rename (custom profiles)【PlayProfiles/*.veraprofile.json】
     │   ├─ Check for Updates → updater dialogs (checking / up to date / new version: Update, Skip Version, Later / download progress)
     │   └─ Main Menu (saves and returns)

@@ -2446,6 +2446,7 @@ impl App {
                     | ScreenPage::MovieList
                     | ScreenPage::Replays
                     | ScreenPage::Mods
+                    | ScreenPage::PlayProfiles
                     | ScreenPage::Campaign
                     | ScreenPage::LanLobby
                     | ScreenPage::Wol
@@ -4381,7 +4382,6 @@ impl ApplicationHandler for App {
                     super::shell_play_profiles::refresh_play_profiles_page(
                         &state.config,
                         route_page == ScreenPage::PlayProfiles,
-                        &state.frontend.skirmish_shell_state,
                         &mut state.frontend.play_profiles,
                         &mut state.dialogs,
                         &state.settings,

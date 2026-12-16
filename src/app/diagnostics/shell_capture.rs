@@ -83,6 +83,8 @@ const CHECKPOINT_MOVIE_LIST_0X129_BACK_FIRST_FRAME: &str = "movie-list-0x129-bac
 /// presses a button, so no binding is written.
 const CHECKPOINT_KEYBOARD_0XA3_STEADY: &str = "keyboard-0xa3-steady";
 const CHECKPOINT_KEYBOARD_0XA3_LIST: &str = "keyboard-0xa3-list";
+const CHECKPOINT_PROFILES: &str = "play-profiles-steady";
+const CHECKPOINT_PROFILE_PICKER: &str = "play-profiles-picker";
 /// VERA's Mods page (`ui::mods_shell`), settled, with what the run plays
 /// selected. `--mod <folder>` before `--shell-capture` gives the run a mod.
 const CHECKPOINT_MODS_STEADY: &str = "mods-steady";
@@ -326,6 +328,10 @@ pub enum ShellCaptureCheckpoint {
     Keyboard0xA3Steady,
     /// Then its category list open.
     Keyboard0xA3List,
+    /// The profile editor with the profile picker closed or open.
+    PlayProfiles {
+        picker: bool,
+    },
     /// Main Menu -> Options -> Mods: VERA's Mods page settled.
     ModsSteady,
     /// The Mods page's restart question, after a row and Use This Mod.
@@ -754,6 +760,8 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_MOVIE_LIST_0X129_BACK_FIRST_FRAME => Ok(Self::MovieList0x129BackFirstFrame),
             CHECKPOINT_KEYBOARD_0XA3_STEADY => Ok(Self::Keyboard0xA3Steady),
             CHECKPOINT_KEYBOARD_0XA3_LIST => Ok(Self::Keyboard0xA3List),
+            CHECKPOINT_PROFILES => Ok(Self::PlayProfiles { picker: false }),
+            CHECKPOINT_PROFILE_PICKER => Ok(Self::PlayProfiles { picker: true }),
             CHECKPOINT_MODS_STEADY => Ok(Self::ModsSteady),
             CHECKPOINT_MODS_RESTART_QUESTION => Ok(Self::ModsRestartQuestion),
             CHECKPOINT_MODS_CHECK_FILES => Ok(Self::ModsCheckFiles),
@@ -955,6 +963,8 @@ impl ShellCaptureCheckpoint {
             Self::MovieList0x129BackFirstFrame => CHECKPOINT_MOVIE_LIST_0X129_BACK_FIRST_FRAME,
             Self::Keyboard0xA3Steady => CHECKPOINT_KEYBOARD_0XA3_STEADY,
             Self::Keyboard0xA3List => CHECKPOINT_KEYBOARD_0XA3_LIST,
+            Self::PlayProfiles { picker: false } => CHECKPOINT_PROFILES,
+            Self::PlayProfiles { picker: true } => CHECKPOINT_PROFILE_PICKER,
             Self::ModsSteady => CHECKPOINT_MODS_STEADY,
             Self::ModsRestartQuestion => CHECKPOINT_MODS_RESTART_QUESTION,
             Self::ModsCheckFiles => CHECKPOINT_MODS_CHECK_FILES,
@@ -1215,6 +1225,7 @@ impl ShellCaptureCheckpoint {
             Self::MovieList0x129BackFirstFrame => movies::MoviesTarget::ListBackFirstFrame,
             Self::Keyboard0xA3Steady => movies::MoviesTarget::Keyboard0xA3 { list: false },
             Self::Keyboard0xA3List => movies::MoviesTarget::Keyboard0xA3 { list: true },
+            Self::PlayProfiles { picker } => movies::MoviesTarget::PlayProfiles { picker },
             Self::ModsSteady => movies::MoviesTarget::Mods {
                 press: movies::ModsPress::Nothing,
             },
@@ -1888,6 +1899,7 @@ where
                         ..
                     }
                     | movies::MoviesTarget::Keyboard0xA3 { .. }
+                    | movies::MoviesTarget::PlayProfiles { .. }
                     | movies::MoviesTarget::Mods { .. }
                     | movies::MoviesTarget::Lan(
                         movies::LanTarget::Lobby
