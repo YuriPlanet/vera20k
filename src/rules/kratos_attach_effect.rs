@@ -3539,8 +3539,17 @@ pub struct KratosAeAttackBeacon {
 
 impl Default for KratosAeAttackBeacon {
     fn default() -> Self {
+        // `AttackBeaconData` constructor (AttackBeaconData.h:111): the host's
+        // own house is recruited by default, allies/enemies/civilians are not,
+        // and civilians switch the effect off.
+        let mut activation = KratosAeActivation::default();
+        activation.deactive_when_civilian = true;
+        activation.filter.affects_owner = true;
+        activation.filter.affects_allies = false;
+        activation.filter.affects_enemies = false;
+        activation.filter.affects_civilian = false;
         Self {
-            activation: KratosAeActivation::default(),
+            activation,
             enabled: false,
             enable_key: false,
             types: Vec::new(),

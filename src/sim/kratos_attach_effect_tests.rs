@@ -1059,3 +1059,39 @@ fn destroy_anim_plays_its_animation_when_the_host_dies() {
         "death spawns the configured destroy animation"
     );
 }
+
+#[test]
+fn attack_beacon_recruits_a_nearby_idle_unit_to_target_the_host() {
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "[Beacon]\nDuration=-1\nAttackBeacon.Enable=yes\n\
+         AttackBeacon.Force=yes\nAttackBeacon.RangeMax=5\n\
+         AttackBeacon.DeactiveWhenCivilian=no\n",
+    );
+    let recruit = sim
+        .spawn_object("FIRER", "Russians", 22, 20, 0, &rules)
+        .expect("recruit");
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "Beacon",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let target_kind = sim
+        .entities()
+        .hot_of(recruit)
+        .expect("recruit hot row")
+        .attack_target()
+        .target();
+    assert_eq!(
+        target_kind,
+        Some(crate::sim::combat::TargetKind::Entity(target)),
+        "recruited unit targets the beacon host"
+    );
+}

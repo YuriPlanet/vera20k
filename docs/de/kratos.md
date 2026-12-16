@@ -269,19 +269,23 @@ Bereichsscan mit `Types`/`GetTypes`, Filtern, Entfernungssortierung und `MaxAtta
 `CaptureSpeed`, `FullAirspace`/`ClearTarget` zum Host), `GiftBox` (spawnt beim Host-Tod
 Geschenke über `OpenWhenDestroyed`, `Types`/`RandomType`/Gewichte, `Chances` und `Nums`,
 mit Ring-Suche nach einer freien Zelle) und `DestroyAnim` (spielt beim Host-Tod die
-konfigurierte `Types`/`Random`-Animation).
+konfigurierte `Types`/`Random`-Animation) und `AttackBeacon` (`Rate`/`TriggeredTimes`-
+getakteter Scan nach wartenden/Wach-Einheiten in Reichweite; `Types`/`Nums` und
+Gesamt-`Count` begrenzen die Rekrutierung auf Host bzw. Host-Zelle, standardmäßig nur
+das eigene Haus und bei zivilen Hosts deaktiviert).
 
 Residuen: Die übrigen Effekt-/Statusmodule werden in `KratosAeType` gelesen, ihre
 Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Animation` Idle/Active/Hit/Done,
 `Deselect`- und `Paintball`-UI-/Render-Konsumenten, `OverrideWeapon`-Ausführung,
 `Stand`, `FireSuper`, `Transform`, `ECM`,
-`AttackBeacon`, `ExtraFire`, `AutoWeapon`, `Host`, `Info`, `Pump`,
+`ExtraFire`, `AutoWeapon`, `Host`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, `Offset`, `DamageSelf.Decloak`/`WarheadAnim`,
 `AttachNeedMoney`/`ReceiverNeedMoney`, `PenetratesIronCurtain`, Bullet-Zielanbringung
 und dynamische `EffectData`-Aktivierungsgates); `GiftBox` implementiert derzeit nur
 das einfache Spawnen beim Tod; `OpenWhenHealthPercent`, `EliteData`, Verzögerung,
 Vererbung von Gesundheit/Passagieren/Waffen/AE und das volle `Host`-Verhalten folgen
-noch; `DamageReaction`/`DamageControl`-Tödlichkeitsprüfungen vergleichen
+noch; `AttackBeacon`-Elitedaten, Stromabschalt-Gate und exakte `CanAttack`-Prüfung
+bleiben Residuen; `DamageReaction`/`DamageControl`-Tödlichkeitsprüfungen vergleichen
 eingehenden Schaden mit aktueller Gesundheit statt mit rüstungsgeschätztem Realschaden;
 Reaktionsanimationen/DamageText-UI und Elite-`ResetTimes` sind nicht angeschlossen;
 `Revenge`-Waffenkonter (`Types`/`WeaponIndex`) werden gelesen, aber nicht abgefeuert;

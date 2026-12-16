@@ -811,6 +811,14 @@ pub(crate) struct KratosAeBroadcastAction {
 }
 
 #[derive(Clone)]
+pub(crate) struct KratosAeAttackBeaconAction {
+    host: u64,
+    data: crate::rules::kratos_attach_effect::KratosAeAttackBeacon,
+    activation: crate::rules::kratos_attach_effect::KratosAeActivation,
+    host_house: Option<InternedId>,
+}
+
+#[derive(Clone)]
 pub(crate) struct KratosAeTeleportAction {
     id: u64,
     destination: DriveCoord,
@@ -839,6 +847,7 @@ pub(crate) struct KratosAeFrameActions {
     destroy_self: Vec<KratosAeDestroyTrigger>,
     damage_self: Vec<KratosAeDamageTrigger>,
     broadcast: Vec<KratosAeBroadcastAction>,
+    attack_beacon: Vec<KratosAeAttackBeaconAction>,
     teleport: Vec<KratosAeTeleportAction>,
     scatter: Vec<KratosAeScatterAction>,
     black_hole: Vec<KratosAeBlackHoleAction>,
@@ -1432,6 +1441,31 @@ pub(crate) fn update_entity(
                 state.instances[idx].counters.insert(
                     "broadcast:ready".to_owned(),
                     frame.saturating_add(data.rate.max(0) as u32) as i32,
+                );
+            }
+        }
+        if !state.instances[idx].ended && effect.residual.attack_beacon.enabled {
+            let ready = state.instances[idx]
+                .counters
+                .get("attack_beacon:ready")
+                .copied()
+                .unwrap_or(0);
+            if ready <= frame as i32 {
+                let host_house = entities.get(id).map(|entity| entity.owner());
+                actions.attack_beacon.push(KratosAeAttackBeaconAction {
+                    host: id,
+                    data: effect.residual.attack_beacon.clone(),
+                    activation: effect.residual.attack_beacon.activation.clone(),
+                    host_house,
+                });
+                let count = state.instances[idx].bump_counter("attack_beacon:trigger");
+                let limit = effect.residual.attack_beacon.activation.triggered_times;
+                if limit > 0 && count >= limit {
+                    state.instances[idx].ended = true;
+                }
+                state.instances[idx].counters.insert(
+                    "attack_beacon:ready".to_owned(),
+                    frame.saturating_add(effect.residual.attack_beacon.rate.max(0) as u32) as i32,
                 );
             }
         }
@@ -4132,6 +4166,159 @@ impl Simulation {
         }
     }
 
+    /// Kratos `AttackBeaconEffect::OnUpdate` (`AttackBeaconEffect.cpp:33`):
+    /// nearby idle/guard technos are recruited by setting their attack target
+    /// to the beacon host (or its cell), with per-type and total limits.
+    fn apply_kratos_attack_beacon_action(
+        &mut self,
+        action: KratosAeAttackBeaconAction,
+        rules: &RuleSet,
+    ) {
+        if !kratos_entity_alive(&self.substrate.entities, action.host) {
+            return;
+        }
+        if action.activation.deactive_when_civilian
+            && action.host_house.is_some_and(|house| {
+                crate::sim::world::house_type_is_civilian(
+                    &self.interner,
+                    &self.houses,
+                    house,
+                    rules,
+                )
+            })
+        {
+            return;
+        }
+        let Some(host_coord) = self.substrate.entities.get(action.host).map(|entity| {
+            crate::sim::movement::ground_pose::position_world_coord(&entity.position)
+        }) else {
+            return;
+        };
+        let data = &action.data;
+        let mut candidates: Vec<(String, u64, f64)> = self
+            .substrate
+            .entities
+            .iter_sorted()
+            .filter_map(|(id, entity)| {
+                if id == action.host || !kratos_entity_alive(&self.substrate.entities, id) {
+                    return None;
+                }
+                let Some(object_type) = self.interner.object_type(entity.type_ref(), rules) else {
+                    return None;
+                };
+                let type_id = object_type.id.clone();
+                if !data.types.is_empty()
+                    && !data
+                        .types
+                        .iter()
+                        .any(|wanted| wanted.eq_ignore_ascii_case(&type_id))
+                {
+                    return None;
+                }
+                if !data.force {
+                    let Some(hot) = self.substrate.entities.hot_of(id) else {
+                        return None;
+                    };
+                    let mission = hot.current_mission();
+                    if !matches!(
+                        mission,
+                        crate::rules::mission_data::MissionType::None
+                            | crate::rules::mission_data::MissionType::Sleep
+                            | crate::rules::mission_data::MissionType::Guard
+                            | crate::rules::mission_data::MissionType::AreaGuard
+                            | crate::rules::mission_data::MissionType::Stop
+                    ) {
+                        return None;
+                    }
+                    if hot.attack_target().target()
+                        == Some(crate::sim::combat::TargetKind::Entity(action.host))
+                    {
+                        return None;
+                    }
+                }
+                let coord =
+                    crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+                let dx = f64::from(coord.x) - f64::from(host_coord.x);
+                let dy = f64::from(coord.y) - f64::from(host_coord.y);
+                let dist_cells = (dx * dx + dy * dy).sqrt() / 256.0;
+                if data.range_max >= 0.0 && dist_cells > data.range_max {
+                    return None;
+                }
+                if dist_cells < data.range_min {
+                    return None;
+                }
+                let candidate_house = entity.owner();
+                let same_house = action.host_house == Some(candidate_house);
+                let allied = action.host_house.is_some_and(|house| {
+                    self.house_alliances
+                        .is_allied(&self.interner, house, candidate_house)
+                });
+                let civilian = crate::sim::world::house_type_is_civilian(
+                    &self.interner,
+                    &self.houses,
+                    candidate_house,
+                    rules,
+                );
+                if !action.activation.filter.allows_house(
+                    action.host_house.map(|house| house.index()),
+                    Some(candidate_house.index()),
+                    same_house,
+                    allied,
+                    civilian,
+                ) {
+                    return None;
+                }
+                Some((type_id, id, dist_cells))
+            })
+            .collect();
+        candidates.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.total_cmp(&b.2)).then(a.1.cmp(&b.1)));
+        let mut numbers = std::collections::HashMap::new();
+        for (index, type_id) in data.types.iter().enumerate() {
+            let num = data.nums.get(index).copied().unwrap_or(-1);
+            numbers.insert(
+                type_id.to_ascii_lowercase(),
+                if num >= 0 { num } else { i16::MAX as i32 },
+            );
+        }
+        let recruit_max = if data.count > 1 { data.count } else { 99_999 };
+        let mut recruited = 0;
+        let mut type_counts: std::collections::HashMap<String, i32> =
+            std::collections::HashMap::new();
+        let target = if data.target_to_cell {
+            let rx = crate::util::lepton::lepton_to_cell(host_coord.x).clamp(0, i32::from(u16::MAX))
+                as u16;
+            let ry = crate::util::lepton::lepton_to_cell(host_coord.y).clamp(0, i32::from(u16::MAX))
+                as u16;
+            crate::sim::combat::TargetKind::Cell(rx, ry)
+        } else {
+            crate::sim::combat::TargetKind::Entity(action.host)
+        };
+        for (type_id, candidate_id, _) in candidates {
+            if recruited >= recruit_max {
+                break;
+            }
+            if !data.types.is_empty() {
+                let key = type_id.to_ascii_lowercase();
+                let count = type_counts.entry(key.clone()).or_insert(0);
+                let limit = numbers.get(&key).copied().unwrap_or(i16::MAX as i32);
+                if *count >= limit {
+                    continue;
+                }
+                *count += 1;
+            }
+            let Some((candidate, attack_target)) = self
+                .substrate
+                .entities
+                .get_mut_with_attack_target(candidate_id)
+            else {
+                continue;
+            };
+            let note = candidate.note_names();
+            attack_target.set(Some(target), note);
+            recruited += 1;
+        }
+    }
+
     /// Kratos `GiftBox` / `Host` death opening (`GiftBoxState::OnDestroy`):
     /// spawns each configured gift at the dying object's cell.
     pub(crate) fn apply_kratos_ae_death(
@@ -4438,6 +4625,9 @@ impl Simulation {
         }
         for action in actions.broadcast {
             self.apply_kratos_broadcast_action(action, rules);
+        }
+        for action in actions.attack_beacon {
+            self.apply_kratos_attack_beacon_action(action, rules);
         }
         for action in actions.teleport {
             if let Some((entity, attack_target)) = self
