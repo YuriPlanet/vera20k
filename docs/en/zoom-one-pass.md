@@ -200,22 +200,24 @@ Left:
 - **One zoom model.** `ViewDistanceTier`, `cycle_view_distance` and replay's
   `apply_zoom` are gone; `camera::wheel_zoom` serves the live
   wheel (with `MouseWheelZoom=` on, cursor over the battlefield) and replay
-  alike. Each notch multiplies `zoom_target` by 2^(1/11) (~6.5%, eleven notches
-  double it), capped at ±3 notches per OS event; trackpad and browser pixel
-  deltas are normalized by the window scale factor and converted to fractional
-  notches (`/ 100` logical px, clamped to ±3), so they zoom by the same factor
-  per notch.
+  alike. Each notch multiplies `zoom_target` by 2^(1/23) (~3.0%, twenty-three
+  notches double it), capped at ±3 notches per OS event; trackpad and browser
+  pixel deltas are normalized by the window scale factor and converted to
+  fractional notches (`/ 100` logical px, clamped to ±3), so they zoom by the
+  same factor per notch.
 - **Motion** A critically damped spring moves in log scale. From rest it
-  covers 90% of the distance in about 140 ms. Further clicks carry the
+  covers 90% of the distance in about 325 ms. Further clicks carry the
   current velocity. Each event advances the previous target to its own
   timestamp, even when several arrive between draws. A reverse click that
   would still leave the camera moving
   the wrong way starts from the displayed scale. Live play, replay and
   spectator catch-up use elapsed time. Exact capture polls use 16 ms steps.
   Loading a view or pinching sets the distance directly and clears momentum.
-- **Anchor** The world point under the cursor stays there as the camera moves
-  unless it reaches a map limit. The cursor and the stored camera share the
-  frame's corner, so `cursor / zoom + camera` is that point in any layout.
+- **Anchor** Zooming in keeps the world point under the cursor fixed as the
+  camera moves unless it reaches a map limit; zooming out anchors on the
+  tactical viewport centre so the view opens symmetrically. The anchor and
+  the stored camera share the frame's corner, so `anchor / zoom + camera` is
+  that point in any layout.
   The resets (middle button, wheel zoom turned off, a capture's `wheel_zoom`,
   HD art's start) ease around the battlefield's centre
   (`ease_zoom_around`), the middle button and turning it off back to 1.

@@ -485,8 +485,8 @@ pub fn set_camera_position(
 pub const MIN_ZOOM: f32 = 1.0 / 128.0;
 /// The closest wheel zoom: a world pixel four frame pixels wide.
 pub const MAX_ZOOM: f32 = 4.0;
-/// Wheel notches that double (or halve) the zoom: 2^(1/11) (~6.5%) per notch.
-const NOTCHES_PER_DOUBLING: f32 = 11.0;
+/// Wheel notches that double (or halve) the zoom: 2^(1/23) (~3.0%) per notch.
+const NOTCHES_PER_DOUBLING: f32 = 23.0;
 
 /// Playable-map fill fraction on the limiting axis at full zoom-out (`2^(-1/4)`
 /// ≈ 84.1%), leaving comfortable dark framing around the whole battlefield and
@@ -2129,8 +2129,8 @@ impl ZoomMotion {
             return;
         }
         // Exact solution of a critically damped spring in log scale. From
-        // rest (1 + w*t) * exp(-w*t) leaves 10% of the gap after ~140 ms.
-        const OMEGA: f64 = 28.0;
+        // rest (1 + w*t) * exp(-w*t) leaves 10% of the gap after ~325 ms.
+        const OMEGA: f64 = 12.0;
         let target = f64::from(self.target);
         let error = (self.level / target).ln();
         let slope = self.velocity + OMEGA * error;
@@ -2148,16 +2148,16 @@ impl ZoomMotion {
 }
 
 /// VERA wheel zoom, live match and replay alike: each notch multiplies the
-/// zoom target by 2^(1/11) (~6.5%, eleven notches double it), a wheel-up notch
-/// (`lines > 0`) zooming in. Trackpad and browser pixel deltas arrive as
+/// zoom target by 2^(1/23) (~3.0%, twenty-three notches double it), a wheel-up
+/// notch (`lines > 0`) zooming in. Trackpad and browser pixel deltas arrive as
 /// fractional notches normalized by the window scale factor (`handler.rs`), so
 /// they zoom by the same factor per notch.
 ///
-/// Anchored on the cursor, as a 3D camera dollies toward the point it is
-/// aimed at: the world point under the cursor stays under it while
-/// `animate_zoom` eases the zoom. The cursor and the stored camera share the
-/// frame's corner (`tactical_centring_size`), so `cursor / zoom + camera` is
-/// that world point wherever the layout puts the battlefield.
+/// Zooming in anchors on the cursor, as a 3D camera dollies toward the point it
+/// is aimed at; zooming out anchors on the tactical viewport centre so the view
+/// opens symmetrically instead of drifting away from an off-centre cursor. The
+/// anchor and stored camera share the frame's corner (`tactical_centring_size`),
+/// so `anchor / zoom + camera` stays fixed while `animate_zoom` eases the zoom.
 ///
 /// Stock YR has no world zoom: in a live match the wheel reaches this only
 /// with `[VERA] MouseWheelZoom=` on and the cursor over the battlefield;
@@ -2175,7 +2175,15 @@ pub fn wheel_zoom(
     let sw = renderer.render_width(screen) as f32;
     let sh = renderer.render_height(screen) as f32;
     let floor = minimum_zoom(platform, input, world, settings, sw, sh);
-    wheel_zoom_at(input, lines, now, floor, |input| {
+    let (cw, ch) = tactical_centring_size(
+        platform,
+        renderer,
+        screen,
+        world.sidebar_layout_spec,
+        settings,
+    );
+    let centre = [cw as f32 / 2.0, ch as f32 / 2.0];
+    wheel_zoom_at(input, lines, now, floor, centre, |input| {
         clamp_camera_to_playable_area(platform, renderer, input, world, settings, sw, sh);
     });
 }
@@ -2185,6 +2193,7 @@ fn wheel_zoom_at(
     lines: f32,
     now: Instant,
     minimum: f32,
+    centre: [f32; 2],
     clamp: impl FnOnce(&mut MatchInputState),
 ) {
     if !lines.is_finite() || lines == 0.0 {
@@ -2201,7 +2210,11 @@ fn wheel_zoom_at(
     if (target / input.zoom_target()).ln().abs() < 1e-6 {
         return;
     }
-    let anchor = [input.cursor_x(), input.cursor_y()];
+    let anchor = if target < input.zoom_level() {
+        centre
+    } else {
+        [input.cursor_x(), input.cursor_y()]
+    };
     ease_zoom_around(input, anchor, target);
     if !zoom_settled(input) {
         input.zoom_mut().last_update = Some(now);
@@ -4062,23 +4075,26 @@ mod fast_scroll_tests;
 mod camera_bounds_tests;
 
 #[cfg(test)]
+const TEST_VIEWPORT_CENTRE: [f32; 2] = [600.0, 400.0];
+
+#[cfg(test)]
 fn wheel_event(input: &mut MatchInputState, lines: f32) {
     let now = input.zoom_mut().last_update.unwrap_or_else(Instant::now);
-    wheel_zoom_at(input, lines, now, MIN_ZOOM, |_| {});
+    wheel_zoom_at(input, lines, now, MIN_ZOOM, TEST_VIEWPORT_CENTRE, |_| {});
 }
 
 #[cfg(test)]
 #[test]
-fn wheel_zoom_is_continuous_anchored_on_the_cursor_and_clamped_at_the_ends() {
+fn wheel_zoom_is_continuous_anchors_in_on_cursor_out_on_centre_and_clamps() {
     use crate::app::input::state::MatchInputState;
     let mut input = MatchInputState::new(Default::default());
     input.set_camera_position(300.0, 200.0);
     input.set_cursor_position(640.0, 100.0);
-    // Eleven notches double the zoom (~6.5% per notch); half a notch (a
-    // trackpad) moves it by 2^(1/22), not to a discrete tier.
+    // Twenty-three notches double the zoom (~3.0% per notch); half a notch (a
+    // trackpad) moves it by 2^(1/46), not to a discrete tier.
     wheel_event(&mut input, 1.0);
     assert!((input.zoom_target() - (1.0 / NOTCHES_PER_DOUBLING).exp2()).abs() < 1e-6);
-    assert!((1.06..=1.07).contains(&input.zoom_target()));
+    assert!((1.028..=1.032).contains(&input.zoom_target()));
     wheel_event(&mut input, NOTCHES_PER_DOUBLING - 1.0);
     assert!((input.zoom_target() - 2.0).abs() < 1e-6);
     assert_eq!(input.zoom_level(), 1.0, "the ease is animate_zoom's");
@@ -4087,11 +4103,20 @@ fn wheel_zoom_is_continuous_anchored_on_the_cursor_and_clamped_at_the_ends() {
     input.set_zoom_target(1.0);
     wheel_event(&mut input, -0.5);
     assert!((input.zoom_target() - (0.5 / NOTCHES_PER_DOUBLING).exp2().recip()).abs() < 1e-6);
+    assert_eq!(input.zoom_anchor_screen(), TEST_VIEWPORT_CENTRE);
+    assert_eq!(
+        input.zoom_anchor_world(),
+        [
+            TEST_VIEWPORT_CENTRE[0] + 300.0,
+            TEST_VIEWPORT_CENTRE[1] + 200.0,
+        ]
+    );
     // The ends hold; no notch is lost to a tier.
-    wheel_event(&mut input, -100.0);
+    wheel_event(&mut input, -300.0);
     assert_eq!(input.zoom_target(), MIN_ZOOM);
-    wheel_event(&mut input, 100.0);
+    wheel_event(&mut input, 300.0);
     assert_eq!(input.zoom_target(), MAX_ZOOM);
+    assert_eq!(input.zoom_anchor_screen(), [640.0, 100.0]);
 }
 
 /// Half a tile on **both** axes from the tile corner — the Y half is the one
@@ -4387,8 +4412,9 @@ fn watcher_catch_up_slice_preserves_arrow_scroll_and_wheel_zoom() {
     assert!(input.zoom_target() > initial_zoom);
     advance_zoom(&mut input, MIN_ZOOM, 0.200);
     assert!(
-        input.zoom_level() > initial_zoom + 0.1,
-        "wheel zoom must advance promptly during catch-up slice (start={initial_zoom}, now={})",
+        input.zoom_level() > initial_zoom + (input.zoom_target() - initial_zoom) * 0.5,
+        "wheel zoom must advance promptly during catch-up slice (start={initial_zoom}, target={}, now={})",
+        input.zoom_target(),
         input.zoom_level()
     );
 }

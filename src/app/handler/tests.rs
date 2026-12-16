@@ -99,7 +99,7 @@ fn wheel_scroll_normalizes_pixel_deltas_by_scale_factor_and_caps_zoom_bursts() {
     assert_eq!(px_burst_down, WheelScroll { ui_lines: -3.0, zoom_lines: -3.0 });
 
     // A gentle 15-logical-pixel trackpad brush on a 2x Retina display produces
-    // 0.15 zoom notches (~1% zoom) and 0.5 UI lines.
+    // 0.15 zoom notches (~0.45% zoom) and 0.5 UI lines.
     let gentle = WheelScroll::from_delta(
         MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 30.0)),
         2.0,
