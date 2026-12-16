@@ -144,7 +144,7 @@ impl HudFacts {
         location: DriveCoord,
     ) -> Self {
         let sim = at.sim;
-        let rules = at.rules();
+        let rules = at.rules;
         let id = entity.stable_id();
         let structure = (entity.category() == EntityCategory::Structure).then(|| StructureHud {
             center: crate::sim::movement::ground_pose::object_center_xy(entity),
@@ -252,7 +252,7 @@ impl HudFacts {
             },
             // Convenience Help's rows: captured only while it is on, and only
             // for the observer's and its allies' objects, which alone draw them.
-            info: if at.status_rows && (at.observer_view || allied) {
+            info: if at.options.status_rows && (at.observer_view || allied) {
                 StatusInfo::capture(entity, health, object, rules, at.binary_frame)
             } else {
                 StatusInfo::default()

@@ -52,11 +52,13 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "app/presentation/frame.rs",
-        4,
-        "the object records read through the capture's isolated query \
-         (`Capture::cells`); the planning graph and psychic warnings look up \
-         inside `detached`; the Display order and anim coordinates read stored \
-         coordinates, and an old frame is dropped on the pool",
+        3,
+        "Display order and anim coordinates read captured positions. Scene queries are detached and a retired frame is dropped on the pool.",
+    ),
+    (
+        "app/presentation/frame/records.rs",
+        1,
+        "Frame records use the isolated cell query held by the capture.",
     ),
     (
         "app/presentation/sidebar_render.rs",
