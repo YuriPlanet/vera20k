@@ -112,6 +112,8 @@ Shrapnel.ObeyWarheadTriggerConditions=
 `IgnoreHitBuildings` 阻止后续碎片重复瞄准本次发射已命中的多格建筑。
 `UseWeaponTargeting` 用碎片武器自身的 `LegalTarget`、`Verses`、
 `CanTargetHouses`、`CanTarget` 生命/老练度和 AttachEffect 过滤替换原版盟友判断。
+`IsStrange` 建筑（`ConsideredVehicle=yes` 或 1x1 `UndeploysInto` 建筑）按
+`units` 位判定，普通建筑按 `buildings` 位判定。
 Phobos 会为满足以下条件的武器派生 `SkipWeaponPicking`：`CanTarget`、
 `CanTargetHouses`、生命范围、`CanTargetVeterancy`、`CanTarget.DriverKilled` 和
 AttachEffect 列表都保持默认值；此时保留 `LegalTarget` 和 `Verses`，跳过其余检查
