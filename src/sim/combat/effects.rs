@@ -37,7 +37,9 @@ pub struct ExplosionEffect {
     pub death: Option<destruction_effects::DeathAnimSpawn>,
 }
 
-pub use vera20k_sim_world::sim::combat::{CombatLightRequest, ScreenShakeUpdate};
+pub use vera20k_sim_world::sim::combat::{
+    CombatLightRequest, LocalTacticalView, ScreenShakeUpdate,
+};
 
 /// One smudge producer payload. Production commits it synchronously through
 /// the world receiver; phase-level combat fixtures retain it in their result as

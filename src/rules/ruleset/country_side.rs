@@ -560,6 +560,14 @@ impl RuleSet {
             .unwrap_or(self.general.decloak_damaged_targets)
     }
 
+    /// Phobos `WarheadTypeExt::ShakeIsLocal.Get([General] ...)`: the warhead's
+    /// own nullable value, then the global, defaulting to false. While the
+    /// Phobos switch is off, the hook does not run and the retail shake path
+    /// always plays.
+    pub fn shake_is_local_for(&self, warhead: &WarheadType) -> bool {
+        self.phobos() && warhead.shake_is_local().unwrap_or(self.general.shake_is_local)
+    }
+
     /// Phobos `InfantryAutoDeploy`, resolved the way `InfantryClass::
     /// Approach_Target`'s hook resolves it: the TechnoType's own value, then
     /// `[General]`, defaulting to `false` (the retail YR behaviour). `true`

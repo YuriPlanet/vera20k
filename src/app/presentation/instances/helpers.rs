@@ -734,32 +734,35 @@ impl TacticalAdmission {
         match_state: PresentationMatch<'_>,
         settings: &RetailOptionsProfile,
     ) -> Self {
-        let input = &match_state.input;
-        let (x, y, width, height) = crate::app::input::camera::tactical_viewport_px(
+        let view = crate::app::input::camera::local_tactical_view(
             platform,
             renderer,
             screen,
+            match_state.input,
             match_state.match_presentation.sidebar_layout_spec(),
             settings,
         );
-        Self::of(
-            [input.camera_x(), input.camera_y()],
-            [x, y, width, height],
-            input.zoom_level(),
-        )
+        Self {
+            corner: [view.left, view.top],
+            size: [view.width, view.height],
+        }
+    }
+
+    /// Object5F4B10 -> CoordsToClient2 6D2140 admits this inclusive padding
+    /// before invoking a body draw. Native Unit boundaries and retained sinking
+    /// history: naval_sinking_clip.py.
+    pub(crate) fn admits_world_point(self, point: [f32; 2]) -> bool {
+        crate::sim::combat::LocalTacticalView::from_corner_size(self.corner, self.size)
+            .contains_world_point((point[0], point[1]))
     }
 }
 
-/// Object5F4B10 -> CoordsToClient2 6D2140 admits this inclusive padding before
-/// invoking a body draw: `point`, in world pixels, measured from `view`'s
-/// corner. Native Unit boundaries and retained sinking history:
-/// naval_sinking_clip.py.
+/// Presentation's entry point for the same native padded visibility test.
 pub(in crate::app::presentation) fn projection_admitted(
     point: [f32; 2],
     view: TacticalAdmission,
 ) -> bool {
-    let [x, y] = [point[0] - view.corner[0], point[1] - view.corner[1]];
-    x >= -360.0 && x <= view.size[0] + 360.0 && y >= -180.0 && y <= view.size[1] + 180.0
+    view.admits_world_point(point)
 }
 
 /// Viewport frustum cull check: is the entity's bounding box visible on screen?

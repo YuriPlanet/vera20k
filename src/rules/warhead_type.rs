@@ -396,6 +396,14 @@ pub struct WarheadType {
     /// `[General] DecloakDamagedTargets` value. The key is read in every build
     /// and only applied while the Phobos switch is on.
     decloak_damaged_targets: Option<bool>,
+    /// Phobos `WarheadTypeExt::ShakeIsLocal` (`Nullable<bool>`): when true,
+    /// `BulletClass::DetonateAtCoord` skips its shake block (including both
+    /// Main RNG draws) unless the detonation point is inside the local
+    /// tactical view. `None` falls back to
+    /// [`crate::rules::ruleset::RuleSet::shake_is_local_for`]'s
+    /// `[General] ShakeIsLocal` value. The key is read in every build and only
+    /// applied while the Phobos switch is on.
+    shake_is_local: Option<bool>,
     /// Phobos `WarheadTypeExt::CombatLightDetailLevel` (`Nullable<int>`): the
     /// lowest game detail level at which this warhead's flash may be created;
     /// `None` inherits `[AudioVisual] CombatLightDetailLevel`.
@@ -651,6 +659,12 @@ impl WarheadType {
         self.decloak_damaged_targets
     }
 
+    /// Phobos `ShakeIsLocal`: `Some` is the authored per-warhead value; `None`
+    /// falls back to the `[General]` global.
+    pub fn shake_is_local(&self) -> Option<bool> {
+        self.shake_is_local
+    }
+
     /// Phobos `CombatLightDetailLevel`: `None` inherits the global value.
     pub fn combat_light_detail_level(&self, global: i32) -> i32 {
         self.combat_light_detail_level.unwrap_or(global)
@@ -821,6 +835,9 @@ impl WarheadType {
             }),
             decloak_damaged_targets: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("DecloakDamagedTargets", None)
+            }),
+            shake_is_local: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("ShakeIsLocal", None)
             }),
             combat_light_detail_level: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_int("CombatLightDetailLevel", None)
@@ -1113,6 +1130,57 @@ mod tests {
         assert!(
             !master_off.allow_damage_on_self_for(master_off.warhead("W").unwrap()),
             "the master switch overrides the self-damage keys"
+        );
+    }
+
+    /// Phobos `ShakeIsLocal` is a nullable per-warhead key over a `[General]`
+    /// fallback; either key turns the Phobos switch on, and `Phobos=no` keeps
+    /// the feature off.
+    #[test]
+    fn shake_is_local_reads_through_phobos_switch() {
+        use crate::rules::ruleset::RuleSet;
+
+        fn rules(general: &str, warhead: &str) -> RuleSet {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\n{general}\n[Warheads]\n0=W\n[W]\n{warhead}\n\
+                 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+            )))
+            .expect("local-shake fixture")
+        }
+
+        let stock = rules("FixtureOnly=1", "");
+        assert!(!stock.phobos());
+        let stock_warhead = stock.warhead("W").unwrap();
+        assert_eq!(stock_warhead.shake_is_local(), None);
+        assert!(!stock.shake_is_local_for(stock_warhead));
+
+        let global = rules("ShakeIsLocal=yes", "");
+        assert!(global.phobos(), "the global key opens the switch");
+        let inherited = global.warhead("W").unwrap();
+        assert_eq!(inherited.shake_is_local(), None);
+        assert!(global.shake_is_local_for(inherited));
+
+        let warhead = rules("FixtureOnly=1", "ShakeIsLocal=yes");
+        assert!(warhead.phobos(), "the warhead key opens the switch");
+        let own = warhead.warhead("W").unwrap();
+        assert_eq!(own.shake_is_local(), Some(true));
+        assert!(warhead.shake_is_local_for(own));
+
+        let override_no = rules("ShakeIsLocal=yes", "ShakeIsLocal=no");
+        assert!(override_no.phobos());
+        let overridden = override_no.warhead("W").unwrap();
+        assert_eq!(overridden.shake_is_local(), Some(false));
+        assert!(
+            !override_no.shake_is_local_for(overridden),
+            "the warhead's no overrides the global yes"
+        );
+
+        let master_off = rules("Phobos=no\nShakeIsLocal=yes", "ShakeIsLocal=yes");
+        assert!(!master_off.phobos(), "[General] Phobos=no keeps it off");
+        let disabled = master_off.warhead("W").unwrap();
+        assert!(
+            !master_off.shake_is_local_for(disabled),
+            "the master switch overrides the local-shake keys"
         );
     }
 

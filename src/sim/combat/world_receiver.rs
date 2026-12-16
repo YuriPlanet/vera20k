@@ -4884,17 +4884,28 @@ pub(crate) fn commit_projectile_detonations_inline(
                     &clustered,
                     warhead,
                 );
+            // Phobos `BulletClass_Logics_NewChecks` (`0x4690D4`): when
+            // `ShakeIsLocal` resolves true and `TacticalClass::CoordsToClient`
+            // reports the detonation outside the current view, the hook
+            // returns `SkipShaking` (`0x469130`). That skips only the axis
+            // pair draws below and still runs the detonation body.
+            let local_shake_visible = !rules.shake_is_local_for(warhead)
+                || world.local_view_shows_coord(clustered.impact);
             // BulletClass::DetonateAtCoord prologue @0x004690B0 reads each
             // axis pair before its special/damage chain (0x004690CE..0x0046912B).
             // The native tests either bound for nonzero, then calls the shared
             // RandomRanged @0x0065C7E0 on g_MainRng @0x00886B88, X before Y.
-            let shake_x = (!trigger_skip && (warhead.shake_x_lo != 0 || warhead.shake_x_hi != 0))
+            let shake_x = (!trigger_skip
+                && local_shake_visible
+                && (warhead.shake_x_lo != 0 || warhead.shake_x_hi != 0))
                 .then(|| {
                     world
                         .main_rng
                         .next_range_i32_inclusive(warhead.shake_x_lo, warhead.shake_x_hi)
                 });
-            let shake_y = (!trigger_skip && (warhead.shake_y_lo != 0 || warhead.shake_y_hi != 0))
+            let shake_y = (!trigger_skip
+                && local_shake_visible
+                && (warhead.shake_y_lo != 0 || warhead.shake_y_hi != 0))
                 .then(|| {
                     world
                         .main_rng
