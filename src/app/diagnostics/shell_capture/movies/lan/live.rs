@@ -1599,11 +1599,9 @@ impl LiveLanCapture {
         // A dropship map's online loadout phase holds the world behind the
         // loadout screen: the scripted battle waits for it to end (its
         // countdown sends the picks).
-        if state
-            .match_state
-            .dropship_screen
-            .is_some()
-            || state
+        if host.dropship_screen_open()
+            || host
+                .owners()
                 .match_state
                 .sim_runtime
                 .runtime()
@@ -1611,17 +1609,15 @@ impl LiveLanCapture {
         {
             // The phase's frames still count: keep their checksums before
             // the history ring (256 frames) overwrites them.
-            let committed = state
-                .match_state
-                .sim_runtime
+            let owners = host.owners();
+            let sim_runtime = owners.match_state.sim_runtime;
+            let committed = sim_runtime
                 .runtime()
                 .map_or(0, |runtime| runtime.simulation.session().binary_frame());
             let required_frames = self.required_frames();
             while (self.checksums.len() as u32) < committed.min(required_frames) {
                 self.checksums.push(
-                    state
-                        .match_state
-                        .sim_runtime
+                    sim_runtime
                         .checksum_history()
                         .get(self.checksums.len() as u32),
                 );

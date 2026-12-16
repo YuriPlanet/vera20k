@@ -1622,6 +1622,7 @@ mod game_speed_tests {
             control: MatchControlState::new(0),
             scenario_outcome: None,
             scenario_exit: None,
+            dropship_screen: None,
             scenario_elapsed_clock: Default::default(),
             ui_modules: None,
             cheat_panel: Default::default(),

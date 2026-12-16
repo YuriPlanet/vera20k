@@ -18,6 +18,6 @@ pub(crate) use vera20k_app_frontend::app::frontend::{
 };
 pub use vera20k_app_leaf::app::frontend::startup_options;
 pub(crate) use vera20k_app_leaf::app::frontend::{
-    credits_roll, fullscreen_movie, movies_page, shell_art, shell_layout,
+    credits_roll, fullscreen_movie, movies_page, shell_art, shell_layout, shell_pass,
     skirmish_session, startup_splash,
 };
