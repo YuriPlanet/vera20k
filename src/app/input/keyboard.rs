@@ -179,12 +179,14 @@ pub fn sync(
     let owner = bindings
         .command_at(dialog_ref.captured)
         .filter(|_| dialog_ref.current_owner_visible)
-        .and_then(|owner| {
-            dialog_ref.commands.iter().position(|row| {
-                catalog
-                    .get(row.command_index)
-                    .is_some_and(|metadata| metadata.command == owner)
-            })
+        .and_then(|owner| catalog.iter().find(|meta| meta.command == owner))
+        .map(|meta| {
+            let name = localized(strings, meta.name_key, meta.parameter);
+            if name.starts_with("MISSING:") || name == meta.name_key {
+                meta.ini_name.to_owned()
+            } else {
+                name
+            }
         });
     let capture = key_name(dialog_ref.captured);
     let error = dialog_ref.error.map(|key| strings.label(key, key));
@@ -216,7 +218,7 @@ pub fn sync(
             set_text(gui, root, DESCRIPTION_TEXT, Prop::Text, description);
             let id = KeyboardControl::CurrentShortcut.id();
             set_text(gui, root, id, Prop::Text, &shortcut);
-            let name = owner.map_or("", |row| commands[row].name.as_str());
+            let name = owner.as_deref().unwrap_or("");
             set_text(
                 gui,
                 root,
@@ -404,6 +406,26 @@ pub fn commit_close(
     Some(dialog.parent)
 }
 
+/// A hidden command cannot be rebound here. Keep its saved shortcut until
+/// the player enables that command or explicitly resets the keyboard.
+pub fn assign_key(
+    bindings: &mut hotkeys::HotkeyBindings,
+    rows: &[KeyboardCommandRow],
+    command: hotkeys::HotkeyCommand,
+    key: u16,
+) -> Result<(), BindingAssignmentError> {
+    let catalog = registered_commands();
+    if let Some(owner) = bindings.command_at(key)
+        && owner != command
+        && !rows
+            .iter()
+            .any(|row| catalog[row.command_index].command == owner)
+    {
+        return Err(BindingAssignmentError::CannotRemap);
+    }
+    bindings.assign(command, key)
+}
+
 fn activate(
     config: &Config,
     dialog: &mut Option<KeyboardState>,
@@ -431,7 +453,12 @@ fn activate(
             else {
                 return None;
             };
-            let result = input.hotkey_bindings_mut().assign(command, dialog.captured);
+            let result = assign_key(
+                input.hotkey_bindings_mut(),
+                &dialog.commands,
+                command,
+                dialog.captured,
+            );
             dialog.error = result.err().map(|error| match error {
                 BindingAssignmentError::CannotMap => "Error:CannotMap",
                 BindingAssignmentError::CannotRemap => "Error:CannotRemap",
@@ -852,6 +879,43 @@ mod tests {
         }
         assert!(KeyboardExit::PumpTerminated.recreate_parent(KeyboardParent::Launcher));
         assert!(!KeyboardExit::PumpTerminated.recreate_parent(KeyboardParent::GameControls));
+    }
+
+    #[test]
+    fn hidden_sidebar_keys_survive_unrelated_edits_and_rejected_conflicts() {
+        use hotkeys::HotkeyCommand::{FireTacticalSw, StopObject, ToggleSwSidebar};
+
+        let mut bindings = hotkeys::HotkeyBindings::reload_from_ini_bytes(Some(
+            b"[Hotkey]\nFireTacticalSW1=88\nToggle Super Weapon Sidebar=89\nStopObject=83\n",
+        ));
+        let strings = Strings::new(None);
+        let rows = command_rows(None, &strings);
+        assert_eq!(bindings.command_at(88), Some(FireTacticalSw(0)));
+        assert_eq!(bindings.command_at(89), Some(ToggleSwSidebar));
+        for key in [88, 89] {
+            assert_eq!(
+                assign_key(&mut bindings, &rows, StopObject, key),
+                Err(BindingAssignmentError::CannotRemap)
+            );
+            assert_eq!(bindings.first_key(StopObject), Some(83));
+        }
+        assign_key(&mut bindings, &rows, StopObject, 90).unwrap();
+        let saved = bindings.to_ini_string();
+        let restored = hotkeys::HotkeyBindings::reload_from_ini_bytes(Some(saved.as_bytes()));
+        assert_eq!(restored.command_at(88), Some(FireTacticalSw(0)));
+        assert_eq!(restored.command_at(89), Some(ToggleSwSidebar));
+        assert_eq!(restored.command_at(90), Some(StopObject));
+
+        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "[General]\nPhobos=yes\n[GlobalControls]\nSuperWeaponSidebarKeysEnabled=yes\n",
+        ))
+        .unwrap();
+        let visible = command_rows(Some(&rules), &strings);
+        assign_key(&mut bindings, &visible, StopObject, 88).unwrap();
+        assert_eq!(bindings.command_at(88), Some(StopObject));
+        assert_eq!(bindings.first_key(FireTacticalSw(0)), None);
+        assign_key(&mut bindings, &visible, StopObject, 0).unwrap();
+        assert_eq!(bindings.first_key(StopObject), None);
     }
 
     #[test]

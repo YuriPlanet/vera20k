@@ -51,9 +51,15 @@ pub(super) fn edit(
             .context("Unknown or unavailable key binding")?;
         let key = assignment.key;
         validate_key(key)?;
-        bindings
-            .assign(catalog[row.command_index].command, key)
-            .map_err(|_| anyhow::anyhow!("That shortcut conflicts with a game modifier"))?;
+        crate::app::input::keyboard::assign_key(
+            &mut bindings,
+            &rows,
+            catalog[row.command_index].command,
+            key,
+        )
+        .map_err(|_| {
+            anyhow::anyhow!("That shortcut conflicts with a modifier or a hidden command")
+        })?;
     }
     if request.edits_keys() {
         *output = crate::app::persistence::keyboard::transform(output, &bindings);
