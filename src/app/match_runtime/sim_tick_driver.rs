@@ -1385,7 +1385,9 @@ fn advance_in_game_runtime_mode(
             ),
         };
         let inline = frame_ticks_inline(
-            frame_stepping || matches!(mode, RuntimeAdvanceMode::ExactOneStep) || watcher_catching_up,
+            frame_stepping
+                || matches!(mode, RuntimeAdvanceMode::ExactOneStep)
+                || watcher_catching_up,
             super::sim_host::sim_thread_always(),
             hashes_state,
             another_pass_follows,
@@ -2144,19 +2146,21 @@ pub(crate) fn finish_watcher_catch_up_burst(
         .effects_mut()
         .frame_cache_mut()
         .ask_sidebar_types(&match_state.sim_runtime, &asked);
-    refresh_cell_lighting(&match_state.sim_runtime, &mut match_state.match_presentation);
-    if match_state
-        .match_presentation
-        .colors()
-        .recolor_active()
-    {
+    refresh_cell_lighting(
+        &match_state.sim_runtime,
+        &mut match_state.match_presentation,
+    );
+    if match_state.match_presentation.colors().recolor_active() {
         match_state.refresh_relation_colors();
     }
     if match_state
         .match_presentation
         .atlases()
         .atlas_refresh_owed()
-        || atlas_check_finds_miss(&match_state.sim_runtime, &mut match_state.match_presentation)
+        || atlas_check_finds_miss(
+            &match_state.sim_runtime,
+            &mut match_state.match_presentation,
+        )
     {
         refresh_entity_atlases(
             renderer,
@@ -2169,14 +2173,13 @@ pub(crate) fn finish_watcher_catch_up_burst(
         frontend.chrome.shell_route(),
         frontend.chrome.screen(),
     );
-    let modal_holding_frame =
-        crate::app::App::house_outcome_wait_pending(&match_state.sim_runtime)
-            || super::network_failure::pending(
-                frontend.chrome.screen(),
-                match_state.control.frame_stopped(),
-                &match_state.sim_runtime,
-            )
-            || pending_trigger_movie(&match_state.sim_runtime);
+    let modal_holding_frame = crate::app::App::house_outcome_wait_pending(&match_state.sim_runtime)
+        || super::network_failure::pending(
+            frontend.chrome.screen(),
+            match_state.control.frame_stopped(),
+            &match_state.sim_runtime,
+        )
+        || pending_trigger_movie(&match_state.sim_runtime);
     if !modal_holding_frame {
         after_frame(
             platform,
@@ -2363,9 +2366,7 @@ fn apply_watcher_catch_up_camera(
             scroll_steps,
         );
     }
-    if mouse_scroll.is_some()
-        || scroll_steps != crate::app::input::camera::ScrollSteps::None
-    {
+    if mouse_scroll.is_some() || scroll_steps != crate::app::input::camera::ScrollSteps::None {
         let (input, world) = match_state.camera_mut();
         crate::app::input::camera::commit_camera_scroll(
             platform,
@@ -2880,8 +2881,8 @@ fn advance_one_simulation_frame(
         };
         let has_radar = tick_parts.has_radar;
         let mut radar_anim = tick_parts.radar_anim;
-        let observer_radar = rt.simulation.session().replay_observer()
-            || rt.simulation.session().watcher_observes();
+        let observer_radar =
+            rt.simulation.session().replay_observer() || rt.simulation.session().watcher_observes();
         let mut set_tactical_radar =
             |available: bool,
              sfx: Option<&mut crate::audio::sfx::SfxPlayer>,
@@ -3431,6 +3432,7 @@ fn finish_simulation_frame(
                             .match_presentation
                             .in_game_options()
                             .detail_level,
+                        sim.session().game_options().game_speed,
                         &mut state.match_state.match_presentation.detail_mut(),
                     );
             }

@@ -393,6 +393,7 @@ impl Simulation {
                 &self.session,
                 &self.object_placement_scope,
                 &mut self.scenario_rng,
+                &mut self.main_rng,
                 &self.fog,
                 &mut self.lifecycle_outputs,
                 &*self.team_script_vm,
@@ -738,9 +739,11 @@ fn fly_flight_step(
         // The pitch changes only inside the slowdown distance.
         && distance < object.slowdown_distance
     {
-        entity
-            .flight_attitude_mut()
-            .approach(distance, object.slowdown_distance, object.pitch_angle);
+        entity.flight_attitude_mut().approach(
+            distance,
+            object.slowdown_distance,
+            object.pitch_angle,
+        );
     }
     if fly_landing_trigger(
         &substrate.entities,
@@ -1059,6 +1062,7 @@ fn fly_horizontal_step(
     scenario_session: &ScenarioSession,
     object_placement_scope: &ObjectPlacementScope,
     rng: &mut SimRng,
+    main_rng: &mut SimRng,
     fog: &FogState,
     lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
     teams: &dyn TeamRoster,
@@ -1243,6 +1247,7 @@ fn fly_horizontal_step(
                     map.resolved_terrain.as_ref(),
                     id,
                     rules,
+                    main_rng,
                 );
                 return 0;
             }

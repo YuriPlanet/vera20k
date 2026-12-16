@@ -715,3 +715,63 @@ fn npatch_building_hit_landing_exactly_on_yellow_plays_the_damage_cue() {
     assert_eq!(hp, 51);
     assert!(cues(&sounds).is_empty());
 }
+
+#[test]
+fn phobos_combat_light_chance_draws_one_main_random_double_per_warhead_flash() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[Warheads]\n0=ALWAYS\n1=NEVER\n2=HALF\n\
+         [ALWAYS]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [NEVER]\nCombatLightChance=0\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [HALF]\nCombatLightChance=0.5\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    assert!(rules.phobos());
+    let always = rules.warhead("ALWAYS").unwrap();
+    let never = rules.warhead("NEVER").unwrap();
+    let half = rules.warhead("HALF").unwrap();
+    let mut rng = SimRng::new(0);
+
+    // A null warhead does not draw; a warhead draws even at the default 1.0.
+    let before = rng.native_state_hex();
+    assert!(CombatLightRequest::phobos_flash_chance_passes(
+        true, None, &mut rng
+    ));
+    assert_eq!(rng.native_state_hex(), before, "null warhead draw");
+    assert!(CombatLightRequest::phobos_flash_chance_passes(
+        false,
+        Some(always),
+        &mut rng,
+    ));
+    assert_eq!(rng.native_state_hex(), before, "Phobos off draw");
+    assert!(CombatLightRequest::phobos_flash_chance_passes(
+        true,
+        Some(always),
+        &mut rng,
+    ));
+    assert_ne!(rng.native_state_hex(), before, "default chance 1.0 draws");
+
+    let after_always = rng.native_state_hex();
+    assert!(!CombatLightRequest::phobos_flash_chance_passes(
+        true,
+        Some(never),
+        &mut rng,
+    ));
+    assert_ne!(rng.native_state_hex(), after_always, "chance 0 still draws");
+
+    let mut expected = SimRng::new(0);
+    let mut rng = SimRng::new(0);
+    let mut seen = [false; 2];
+    for _ in 0..32 {
+        let roll = expected.random_double();
+        let should_pass = !(0.5_f64 < roll);
+        assert_eq!(
+            CombatLightRequest::phobos_flash_chance_passes(true, Some(half), &mut rng),
+            should_pass
+        );
+        seen[usize::from(should_pass)] = true;
+    }
+    assert_eq!(seen, [true, true], "chance 0.5 yields both outcomes");
+    assert_eq!(rng.native_state_hex(), expected.native_state_hex());
+}

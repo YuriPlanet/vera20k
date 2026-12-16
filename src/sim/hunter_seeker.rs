@@ -527,6 +527,7 @@ pub(crate) fn ares_hunter_seeker_detonate(
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
     rules: &crate::rules::ruleset::RuleSet,
+    main_rng: &mut crate::sim::rng::SimRng,
 ) {
     let Some((damage, warhead)) = hunter_seeker_weapon(entities, &*interner, id, rules) else {
         return;
@@ -549,15 +550,22 @@ pub(crate) fn ares_hunter_seeker_detonate(
     // The hunter's GetCoords; it is read before the two receivers, as no
     // Fly owner moves inside them.
     let coord = crate::sim::projectile::ProjectileCoord::new(at.x, at.y, at.z);
-    let flash = crate::sim::combat::CombatLightRequest::Impact {
-        target_id: None,
-        damage,
-        warhead_ref: interner.intern(&rules.bridge_warheads.c4_name),
-        coord,
-        force_create: false,
-        flags: 0,
-    };
-    call_follow_ups.push(crate::sim::world::CallFollowUp::Light(flash));
+    let warhead_ref = interner.intern(&rules.bridge_warheads.c4_name);
+    if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+        rules.phobos(),
+        rules.warhead(&rules.bridge_warheads.c4_name).as_deref(),
+        main_rng,
+    ) {
+        let flash = crate::sim::combat::CombatLightRequest::Impact {
+            target_id: None,
+            damage,
+            warhead_ref,
+            coord,
+            force_create: false,
+            flags: 0,
+        };
+        call_follow_ups.push(crate::sim::world::CallFollowUp::Light(flash));
+    }
     // 1004DDB2..1004DDBD: DamageArea(coord, damage, hunter, warhead, 1, NULL).
     call_follow_ups.damage(crate::sim::world::DamageNote::Area {
         impact: coord,

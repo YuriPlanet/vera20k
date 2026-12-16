@@ -31,6 +31,25 @@ pub enum CombatLightRequest {
     },
 }
 
+impl CombatLightRequest {
+    /// Phobos `DoFlash_CombatLightOptions` (`Misc/Hooks.LightEffects.cpp`,
+    /// hook `0x48A62E`): with the Phobos switch on, every flash that carries a
+    /// warhead consumes one `Randomizer::Global` draw (`main_rng`, the process
+    /// Main cell) before anything else in the hook; the flash is skipped when
+    /// `CombatLightChance < rolled double`. Default 1.0 still consumes the
+    /// draw. Without Phobos, or for a null warhead, the hook does not draw.
+    pub fn phobos_flash_chance_passes(
+        phobos: bool,
+        warhead: Option<&crate::rules::warhead_type::WarheadType>,
+        main_rng: &mut crate::sim::rng::SimRng,
+    ) -> bool {
+        let (true, Some(warhead)) = (phobos, warhead) else {
+            return true;
+        };
+        !(warhead.combat_light_chance() < main_rng.random_double())
+    }
+}
+
 /// One projectile detonation's screen-shake writes, in X-then-Y order.
 /// `None` leaves that axis' prior value untouched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
