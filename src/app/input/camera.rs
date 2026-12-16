@@ -2198,7 +2198,7 @@ fn wheel_zoom_at(
         clamp(input);
     }
     let target = input.zoom_mut().wheel_target(lines).max(minimum);
-    if (target - input.zoom_target()).abs() < 1e-6 {
+    if (target / input.zoom_target()).ln().abs() < 1e-6 {
         return;
     }
     let anchor = [input.cursor_x(), input.cursor_y()];

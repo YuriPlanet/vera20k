@@ -4066,9 +4066,10 @@ impl ApplicationHandler for App {
                             &state.strings,
                             &mut state.audio,
                             &state.settings,
-                            crate::app::input::chrome_input::SidebarScroll::ObserverWheel(
-                                wheel.zoom_lines,
-                            ),
+                            crate::app::input::chrome_input::SidebarScroll::ObserverWheel {
+                                ui_lines: wheel.ui_lines,
+                                zoom_lines: wheel.zoom_lines,
+                            },
                         );
                     } else {
                         crate::app::input::camera::wheel_zoom(

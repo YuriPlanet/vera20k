@@ -128,7 +128,7 @@ fn oversized_local_bounds_keep_scroll_and_cinematic_focus_stable() {
 }
 
 #[test]
-fn one_notch_past_fit_frames_shifted_maps_in_wide_and_tall_views() {
+fn whole_map_framing_margin_frames_shifted_maps_in_wide_and_tall_views() {
     for (view, map) in [
         ((1198., 736.), (7200., 3735.)),
         ((560., 992.), (19200., 9735.)),
