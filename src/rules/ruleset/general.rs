@@ -805,15 +805,20 @@ pub struct GeneralRules {
     /// New skirmish opponents select their controller directly.
     pub vera_ai: bool,
     /// VERA: `[General] DropshipWait=All` (default `Countdown`). Online, the
-    /// loadout phase then waits until every player presses Continue, with no
-    /// countdown. Rules, mode INI and map set it ([docs/en/dropship-loadout.md]).
+    /// loadout phase then waits until every player presses Continue; offline,
+    /// the screen waits until the local player presses Continue. No
+    /// `DropshipCountdown` deadline applies. Rules, mode INI and map set it
+    /// ([docs/en/dropship-loadout.md]).
     pub dropship_wait_all: bool,
     /// VERA: `[General] DropshipCountdown=` seconds (default 60, clamped to
-    /// 5..=300): with `DropshipWait=Countdown`, the online loadout phase
-    /// accepts every player's picks when it runs out.
+    /// 5..=300): with `DropshipWait=Countdown`, offline the selection screen
+    /// accepts the picks made so far when it runs out; online the loadout
+    /// phase accepts every player's picks when its synchronized frames run out.
     pub dropship_countdown: i32,
     /// VERA: `[General] DropshipStartCountdown=` seconds (default 5, clamped
     /// to 0..=10): the countdown between everyone being ready and the battle.
+    /// Offline it runs after the local player continues or the selection
+    /// timeout commits; online it runs at the synchronized frame rate.
     pub dropship_start_countdown: i32,
     /// VERA: `[General] DropshipType=Sidebar` (default `Modern`): the
     /// loadout screen is drawn from the local side's sidebar art instead of

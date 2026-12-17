@@ -18,9 +18,11 @@ It is off unless a map sets `StartingDropships`. Stock maps play as before.
 
 1. When the map has loaded, before the first frame, the loadout screen opens.
    It shows the units the player may buy, their credits, and one group of
-   five slots per dropship. The match waits behind the screen; online, a
-   countdown (60 seconds by default) accepts the picks made so far when it
-   runs out (see [Multiplayer](#multiplayer)).
+   five slots per dropship. The match waits behind the screen, and a
+   countdown (60 seconds by default) limits choosing: when it runs out, the
+   picks made so far are accepted. Offline this counts down on the screen in
+   real time; online it runs on the shared match clock (see
+   [Multiplayer](#multiplayer)).
 2. Click a unit's picture to buy it into the first free slot. Drag a picture
    onto a slot to buy it there: onto a taken slot it pushes that dropship's
    units down a slot, or, when the dropship is full or the money is short,
@@ -249,9 +251,9 @@ read as the screen type.
   button, the "Press SPACE to continue" hint and the current status.
 - Everything works as in the other types: click or drag to buy, drag between
   slots or ships, right-click to sell, **Esc** to sell everything, wheel and
-  arrow keys or the tray buttons to scroll, tooltips on hover, the start
-  countdown offline, and ready marks with the wait timer online. Green, blue,
-  red, yellow and violet keep the same meanings.
+  arrow keys or the tray buttons to scroll, tooltips on hover, the selection
+  countdown and start countdown offline, and ready marks with the wait timer
+  online. Green, blue, red, yellow and violet keep the same meanings.
 - The 1024x768 layout is fitted and centred to the window, so it fills
   1024x768 and scales up on larger screens. The backdrop is centre-cropped to
   fill the window without stretching. `DropshipBackground=` and
@@ -376,8 +378,12 @@ sidebar hangar is shown scaled. The hint line uses
 
 ## Multiplayer
 
-- The screen opens in campaign, skirmish and online games. Offline, Space
-  pauses on the screen for the start countdown, then the mission begins.
+- The screen opens in campaign, skirmish and online games. Offline, the
+  screen counts `DropshipCountdown` real seconds while you choose ("Choose
+  your units: N"); when it runs out, the picks made so far are sent and the
+  start countdown runs. Space, Enter or Continue sends at once and starts the
+  start countdown. `DropshipWait=All` turns the selection timeout off offline
+  and waits until you continue.
 - Online, the match is frozen while players choose: nothing moves and no
   trigger counts. Each player's picks travel as one command event. A player
   who continues stays on the screen with the picks locked; the bottom left
@@ -390,9 +396,9 @@ sidebar hangar is shown scaled. The hint line uses
 
   | Key | Values (default) | Meaning |
   | --- | --- | --- |
-  | `DropshipWait` | `Countdown`, `All` (`Countdown`) | `Countdown` ends the wait when everyone is ready or the countdown runs out; the picks made so far count. `All` waits until every player continues; one who leaves counts as ready. |
-  | `DropshipCountdown` | 5 to 300 (60) | Real seconds to choose, with `Countdown`, at the match's synchronized frame rate online or game speed offline. A slow network can make the wait longer, never shorter. |
-  | `DropshipStartCountdown` | 0 to 10 (5) | Real seconds for the 5-4-3-2-1 before battle, at the match's synchronized frame rate online or game speed offline; 0 skips it. A slow network can make it longer, never shorter. Offline too. |
+  | `DropshipWait` | `Countdown`, `All` (`Countdown`) | `Countdown` ends the wait when everyone is ready or the countdown runs out; the picks made so far count. `All` waits until every player continues (offline, until the local player continues); one who leaves counts as ready. |
+  | `DropshipCountdown` | 5 to 300 (60) | Real seconds to choose, with `Countdown`: offline counted in real time on the screen; online at the match's synchronized frame rate. A slow network can make the wait longer, never shorter. |
+  | `DropshipStartCountdown` | 0 to 10 (5) | Real seconds for the 5-4-3-2-1 before battle: offline counted in real time after Continue or the selection timeout; online at the match's synchronized frame rate. 0 skips it. A slow network can make it longer, never shorter. Offline too. |
 - Computer players never buy a loadout, so a computer house's dropship teams
   bring nothing.
 - The loadout is part of the saved game and of the match's sync check.
@@ -514,9 +520,9 @@ Phobos numbers them from 0.
 | `DropshipType` | Modern | `Modern` (the full-window dark-glass layout; see [Modern style](#modern-style)), `Legacy` (the TS hangar art fitted to the window; `Classic` is still accepted), or `Sidebar` (the side's sidebar art; see [Sidebar style](#sidebar-style)). Case-insensitive; an unknown value uses `Modern`. `Remastered` is still accepted for `Modern`. When `DropshipType` is absent, an old `DropshipStyle=Legacy`, `Classic`, `Sidebar`, `Modern` or `Remastered` is read as the screen type. |
 | `DropshipStyle` | Auto | Modern look and backdrop: `Auto`, `Flightline`, `CoastalAirbase`, `SignalCorps`, `RedAlert`, `WinterDepot`, `Dominion`, `PsiGrid`, `CliffsideDock`, `TransportHarbor` or `Hangar` (see [Modern styles and backdrops](#modern-styles-and-backdrops)). `Auto` picks by the player's side; unknown values use `Hangar`. `Legacy` and `Sidebar` ignore it. `DropshipRemasteredTheme` is the older look key, still accepted when `DropshipStyle` is absent. |
 | `DropshipTheme` | Auto | Opening music theme only; it never chooses a look. Absent, empty or `Auto` plays the active edition's `LOADING` music. Any other value names a music track from the active edition's theme file (RA2 Mode `THEME.INI`, Yuri's Revenge `THEMEMD.INI`), for example `Grinder`. |
-| `DropshipWait` | Countdown | Online: `Countdown` ends the wait when everyone is ready or the timer runs out; `All` waits until everyone presses Continue (a player who leaves counts as ready). |
-| `DropshipCountdown` | 60 | Real seconds, 5 to 300, at the match's synchronized frame rate online or game speed offline. A slow network can make the wait longer, never shorter. |
-| `DropshipStartCountdown` | 5 | Real seconds for the 5-4-3-2-1 before battle, 0 to 10, at the match's synchronized frame rate online or game speed offline; 0 skips it. A slow network can make it longer, never shorter. Offline too. |
+| `DropshipWait` | Countdown | `Countdown` ends the wait when everyone is ready or the timer runs out; `All` waits until every player presses Continue (offline, until the local player does; a player who leaves counts as ready). |
+| `DropshipCountdown` | 60 | Real seconds to choose, 5 to 300, with `DropshipWait=Countdown`: offline counted in real time on the screen; online at the match's synchronized frame rate. A slow network can make the wait longer, never shorter. |
+| `DropshipStartCountdown` | 5 | Real seconds for the 5-4-3-2-1 before battle, 0 to 10: offline counted in real time after Continue or the selection timeout; online at the match's synchronized frame rate; 0 skips it. A slow network can make it longer, never shorter. Offline too. |
 
 ### Look and sound
 

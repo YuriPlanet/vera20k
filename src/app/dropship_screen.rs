@@ -1,7 +1,7 @@
 //! TS `Dropship_Screen` (gamemd 0x004B6C30) presentation and local draft.
 //!
 //! The screen holds the player's picks as a [`LoadoutDraft`] and sends one
-//! command on Space, Enter, a click on the hint or the online timeout. The
+//! command on Space, Enter, a click on the hint or the selection timeout. The
 //! layout is native data ([`DropshipScreenLayout`]). Input, highlights, the
 //! tooltip, the title, pilot and row lights and the text follow FS-21's
 //! Phobos PR 2270 (`src/Misc/Hooks.DropshipLoadout.cpp` at `1f10a34`) with
@@ -1599,6 +1599,8 @@ pub(crate) fn commit(match_state: &mut crate::app::match_runtime::state::MatchSt
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Wait {
     /// Choosing: seconds left (`DropshipWait=Countdown`) or none (`All`).
+    /// Offline, `Some(0)` means the selection timeout has run out and
+    /// [`advance`] commits the picks made so far; it is not drawn as 0.
     Choosing(Option<u32>),
     /// Waiting for this many players.
     Others {
@@ -1611,6 +1613,32 @@ pub(crate) enum Wait {
     Over,
 }
 
+/// The offline screen's wait: while choosing, `DropshipCountdown` real
+/// seconds unless `DropshipWait=All`; after Continue, `DropshipStartCountdown`
+/// real seconds. `Choosing(Some(0))` is the expired selection timeout that
+/// [`advance`] commits.
+fn offline_wait(
+    screen: &DropshipScreen,
+    general: &crate::rules::ruleset::GeneralRules,
+    now_ms: u64,
+) -> Wait {
+    if !screen.committed {
+        let seconds = (!general.dropship_wait_all).then(|| {
+            let total_ms = u64::from(general.dropship_countdown.max(0) as u32) * 1000;
+            let remaining_ms = total_ms.saturating_sub(now_ms.saturating_sub(screen.opened_at_ms));
+            remaining_ms.div_ceil(1000) as u32
+        });
+        return Wait::Choosing(seconds);
+    }
+    let elapsed = now_ms.saturating_sub(screen.committed_at_ms) / 1000;
+    let total = general.dropship_start_countdown.max(0) as u64;
+    if elapsed >= total {
+        Wait::Over
+    } else {
+        Wait::Starting((total - elapsed) as u32)
+    }
+}
+
 /// Where the wait stands now. Online every player reads the same frames.
 pub(crate) fn wait(
     match_state: &crate::app::match_runtime::state::MatchState,
@@ -1620,16 +1648,7 @@ pub(crate) fn wait(
     let runtime = match_state.sim_runtime.runtime()?;
     let general = &runtime.resources.rules.general;
     if !match_state.session_mode().is_network() {
-        if !screen.committed {
-            return Some(Wait::Choosing(None));
-        }
-        let elapsed = now_ms.saturating_sub(screen.committed_at_ms) / 1000;
-        let total = general.dropship_start_countdown.max(0) as u64;
-        return Some(if elapsed >= total {
-            Wait::Over
-        } else {
-            Wait::Starting((total - elapsed) as u32)
-        });
+        return Some(offline_wait(screen, general, now_ms));
     }
     let sim = &runtime.simulation;
     let second = sim.dropship_frames_per_second();
@@ -1670,15 +1689,17 @@ pub(crate) fn wait(
 
 /// Each frame of the open screen: online, a player still choosing when the
 /// countdown is a second from its end sends the picks so far, so they reach
-/// every peer before the phase closes; the screen closes once the battle
-/// begins. Returns whether it closed.
+/// every peer before the phase closes; offline, the picks made so far are
+/// sent when the selection countdown runs out. The screen closes once the
+/// battle begins. Returns whether it closed.
 pub(crate) fn advance(
     match_state: &mut crate::app::match_runtime::state::MatchState,
     now_ms: u64,
 ) -> bool {
+    let network = match_state.session_mode().is_network();
     match wait(match_state, now_ms) {
         Some(Wait::Choosing(Some(seconds)))
-            if seconds <= 1
+            if (!network && seconds == 0 || network && seconds <= 1)
                 && match_state
                     .dropship_screen
                     .as_ref()
@@ -2211,7 +2232,9 @@ pub(crate) fn render(
         .filter(|_| now < screen.edit_status_until_ms)
         .cloned()
         .or_else(|| match wait(&state.match_state, now) {
-            Some(Wait::Choosing(Some(seconds))) => Some(format!("Choose your units: {seconds}")),
+            Some(Wait::Choosing(Some(seconds))) if seconds > 0 => {
+                Some(format!("Choose your units: {seconds}"))
+            }
             Some(Wait::Others { pending, seconds }) => Some(match seconds {
                 Some(seconds) => format!("Ready, waiting for {pending} players: {seconds}"),
                 None => format!("Ready, waiting for {pending} players"),
@@ -4536,7 +4559,7 @@ fn render_remastered(
     let status_parts: Option<(String, [f32; 3], bool)> = edit_status
         .map(|text| (text, pal.accent_hi, false))
         .or_else(|| match &wait_now {
-            Some(Wait::Choosing(Some(seconds))) => {
+            Some(Wait::Choosing(Some(seconds))) if *seconds > 0 => {
                 Some((format!("Choose your units: {seconds}"), pal.focus, false))
             }
             Some(Wait::Others { pending, seconds }) => Some((
@@ -5462,6 +5485,75 @@ mod tests {
         e.pointer(end, size, None, &keys, &rules);
         e.pointer(end, size, Some(false), &keys, &rules);
         assert_eq!(e.layout.slot_locations[0], Some([63, 74]));
+    }
+
+    #[test]
+    fn offline_selection_countdown_expires_on_the_real_clock() {
+        let (mut s, _keys, mut rules) = screen(2000);
+        s.opened_at_ms = 10_000;
+        rules.general.dropship_wait_all = false;
+        rules.general.dropship_countdown = 5;
+        rules.general.dropship_start_countdown = 2;
+
+        // Choosing: 5 through 1 over five real seconds, then expired at 0.
+        assert_eq!(
+            offline_wait(&s, &rules.general, 10_000),
+            Wait::Choosing(Some(5))
+        );
+        assert_eq!(
+            offline_wait(&s, &rules.general, 10_999),
+            Wait::Choosing(Some(5))
+        );
+        assert_eq!(
+            offline_wait(&s, &rules.general, 11_000),
+            Wait::Choosing(Some(4))
+        );
+        assert_eq!(
+            offline_wait(&s, &rules.general, 12_500),
+            Wait::Choosing(Some(3))
+        );
+        assert_eq!(
+            offline_wait(&s, &rules.general, 13_000),
+            Wait::Choosing(Some(2))
+        );
+        assert_eq!(
+            offline_wait(&s, &rules.general, 13_999),
+            Wait::Choosing(Some(2))
+        );
+        assert_eq!(
+            offline_wait(&s, &rules.general, 14_000),
+            Wait::Choosing(Some(1))
+        );
+        assert_eq!(
+            offline_wait(&s, &rules.general, 14_999),
+            Wait::Choosing(Some(1))
+        );
+        assert_eq!(
+            offline_wait(&s, &rules.general, 15_000),
+            Wait::Choosing(Some(0))
+        );
+
+        // `DropshipWait=All`: no selection deadline while choosing.
+        rules.general.dropship_wait_all = true;
+        assert_eq!(
+            offline_wait(&s, &rules.general, 10_000),
+            Wait::Choosing(None)
+        );
+        assert_eq!(
+            offline_wait(&s, &rules.general, 1_000_000),
+            Wait::Choosing(None)
+        );
+
+        // After Continue or the timeout's commit, only the start countdown
+        // runs (from its own commit instant).
+        rules.general.dropship_wait_all = false;
+        s.committed = true;
+        s.committed_at_ms = 15_000;
+        assert_eq!(offline_wait(&s, &rules.general, 15_000), Wait::Starting(2));
+        assert_eq!(offline_wait(&s, &rules.general, 16_999), Wait::Starting(1));
+        assert_eq!(offline_wait(&s, &rules.general, 17_000), Wait::Over);
+        rules.general.dropship_start_countdown = 0;
+        assert_eq!(offline_wait(&s, &rules.general, 15_000), Wait::Over);
     }
 
     #[test]
