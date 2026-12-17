@@ -40,7 +40,7 @@ use crate::render::draw_state::DrawState;
 use crate::render::native_z::{ZGradient, pack_voxel_z_gradient, pack_z_gradient};
 use crate::render::sprite_atlas::ShpSpriteEntry;
 use crate::render::tactical_draw_plan::RenderZPolicy;
-use crate::render::unit_atlas::PoseTilt;
+use crate::render::unit_atlas::{PoseTilt, UnitImages};
 use crate::render::unit_atlas::{
     UnitSpriteEntry, UnitSpriteKey, VxlLayer, canonical_turret_facing, canonical_unit_facing,
 };
@@ -176,49 +176,6 @@ impl VoxelDrawer {
     }
 }
 
-/// What a part draw needs to render outside the selected model's atlas style.
-pub(crate) struct DepthTestedImages<'a> {
-    pub assets: &'a crate::assets::asset_manager::AssetManager,
-    pub rules: Option<&'a crate::rules::ruleset::RuleSet>,
-}
-
-impl<'a> DepthTestedImages<'a> {
-    pub(super) fn of(
-        rules: Option<&'a crate::rules::ruleset::RuleSet>,
-        process_assets: &'a ProcessAssets,
-    ) -> Option<Self> {
-        Some(Self {
-            assets: process_assets.manager()?,
-            rules,
-        })
-    }
-
-    /// A render that reads or leaves depth ([`PartRender::live`]) of the
-    /// stable `key` (`tilt` None) or a posed body, on the shared `depth`
-    /// map: its image on `page` when stale, with its pool bytes.
-    ///
-    /// [`PartRender::live`]: crate::render::voxel_image_cache::PartRender::live
-    pub(super) fn render_live(
-        &self,
-        poses: &mut VxlPoseFrameCache,
-        render: crate::render::voxel_image_cache::PartRender,
-        depth: &mut crate::render::vxl_raster::DepthMap,
-        key: &UnitSpriteKey,
-        tilt: Option<crate::render::unit_atlas::PoseTilt>,
-        page: crate::render::unit_pose_cache::LivePage,
-    ) -> Option<(UnitSpriteEntry, u32)> {
-        if !render.live {
-            return None;
-        }
-        let page = if render.stale {
-            page
-        } else {
-            crate::render::unit_pose_cache::LivePage::None
-        };
-        poses.render_live(self.assets, self.rules, key, tilt, depth, page)
-    }
-}
-
 /// One part retrieved from the voxel atlas or pose cache, along with whether
 /// retail blits it through the view-clipped rectangular blitter (cache miss or
 /// uncached draw) rather than the unclipped cached RLE walker (cache hit).
@@ -241,7 +198,7 @@ pub(super) fn cached_part_entry(
     poses: &mut VxlPoseFrameCache,
     images: &mut crate::render::voxel_image_cache::VoxelImageCache,
     atlas: &crate::render::unit_atlas::UnitAtlas,
-    depth_tested_images: Option<&DepthTestedImages<'_>>,
+    depth_tested_images: Option<UnitImages<'_>>,
     drawer: VoxelDrawer,
     image: Option<crate::render::voxel_image_cache::VoxelImageKey>,
     key: &UnitSpriteKey,
@@ -253,10 +210,10 @@ pub(super) fn cached_part_entry(
     let atlas_style = atlas.raster_style(&drawn).unwrap_or(drawer.use_buffer);
     let variant = |poses: &mut VxlPoseFrameCache, depth_tested: bool| {
         let images = depth_tested_images.filter(|_| depth_tested != atlas_style)?;
-        poses.render_styled(images.assets, images.rules, &drawn, depth_tested)
+        poses.render_styled(images, &drawn, depth_tested)
     };
     let live = |poses: &mut VxlPoseFrameCache, render, depth: &mut _, page| {
-        depth_tested_images?.render_live(poses, render, depth, &drawn, None, page)
+        poses.render_part(depth_tested_images?, render, depth, &drawn, None, page)
     };
     let size = entry.native_size();
     let (depth_tested, stale, bit_blit) = match image.filter(|_| !drawer.disable_voxel_cache) {
@@ -285,13 +242,7 @@ pub(super) fn cached_part_entry(
             let stale = depth_tested_images
                 .filter(|_| render.live)
                 .and_then(|live| {
-                    poses.uncached_body(
-                        live.assets,
-                        live.rules,
-                        &drawn,
-                        images.depth_map(),
-                        render.stale,
-                    )
+                    poses.uncached_body(live, &drawn, images.depth_map(), render.stale)
                 });
             (render.depth_tested, stale, true)
         }
@@ -829,7 +780,9 @@ pub(crate) fn unit_visitor<'a>(
         runtime,
         rules,
         frame,
-        images: DepthTestedImages::of(rules, process_assets),
+        images: process_assets
+            .manager()
+            .map(|assets| atlas.images(assets, rules)),
         atlas,
         clip_height: size[1],
     };
@@ -2151,9 +2104,8 @@ fn emit_pose_sprite(
     palette_light: crate::render::palette_light::PaletteLight,
     draw_state: DrawState,
 ) {
-    let rules = scene.rules;
     use crate::render::unit_pose_cache::LivePage;
-    let Some(live) = scene.images.as_ref() else {
+    let Some(live) = scene.images else {
         return;
     };
     let mut images = scene.presentation.voxel_images_mut();
@@ -2163,7 +2115,7 @@ fn emit_pose_sprite(
         || images.part_style(drawer.use_buffer),
         |stored| stored.depth_tested,
     );
-    let Some(clean) = poses.render(live.assets, rules, key, tilt, depth_tested) else {
+    let Some(clean) = poses.render(live, key, tilt, depth_tested) else {
         return;
     };
     let size = clean.native_size();
@@ -2178,8 +2130,8 @@ fn emit_pose_sprite(
                     drawer.use_buffer,
                     0,
                     size,
-                    |render, depth| match live.render_live(
-                        poses,
+                    |render, depth| match poses.render_part(
+                        live,
                         render,
                         depth,
                         key,
@@ -2194,15 +2146,16 @@ fn emit_pose_sprite(
         }
         (None, None) => {
             let render = images.render_part(drawer.use_buffer, size);
-            live.render_live(
-                poses,
-                render,
-                images.depth_map(),
-                key,
-                Some(tilt),
-                LivePage::Frame,
-            )
-            .map(|(stale, _)| stale)
+            poses
+                .render_part(
+                    live,
+                    render,
+                    images.depth_map(),
+                    key,
+                    Some(tilt),
+                    LivePage::Frame,
+                )
+                .map(|(stale, _)| stale)
         }
     };
     drop(images);
@@ -2402,23 +2355,16 @@ fn voxel_part_entry(
     key: &UnitSpriteKey,
     ground_pose: Option<crate::render::vxl_raster::GroundPose>,
 ) -> Option<VoxelPartDraw> {
-    let rules = scene.rules;
     let atlas = scene.atlas;
     let mut images = scene.presentation.voxel_images_mut();
     if let Some(pose) = ground_pose {
-        let live = scene.images.as_ref()?;
+        let live = scene.images?;
         let tilt = crate::render::unit_atlas::PoseTilt::Ground(pose);
-        let clean = poses.render(
-            live.assets,
-            rules,
-            key,
-            tilt,
-            images.part_style(drawer.use_buffer),
-        )?;
+        let clean = poses.render(live, key, tilt, images.part_style(drawer.use_buffer))?;
         let render = images.render_part(drawer.use_buffer, clean.native_size());
-        let entry = live
-            .render_live(
-                poses,
+        let entry = poses
+            .render_part(
+                live,
                 render,
                 images.depth_map(),
                 key,
@@ -2432,15 +2378,7 @@ fn voxel_part_entry(
             bit_blit: true,
         });
     }
-    cached_part_entry(
-        poses,
-        &mut images,
-        atlas,
-        scene.images.as_ref(),
-        drawer,
-        image,
-        key,
-    )
+    cached_part_entry(poses, &mut images, atlas, scene.images, drawer, image, key)
 }
 
 fn push_unit_sprite(
@@ -2550,7 +2488,7 @@ pub(super) struct UnitScene<'a> {
     pub(super) rules: Option<&'a crate::rules::ruleset::RuleSet>,
     runtime: &'a crate::sim::runtime::SimRuntime,
     pub(super) frame: &'a crate::app::presentation::frame::PresentationFrame,
-    images: Option<DepthTestedImages<'a>>,
+    images: Option<UnitImages<'a>>,
     atlas: &'a crate::render::unit_atlas::UnitAtlas,
     clip_height: f32,
 }

@@ -39,9 +39,11 @@ fn physical_destroyer_pose_uses_loaded_hull_and_omits_unregistered_guns() {
         .unwrap();
     assert!(body.palette_indices.iter().any(|&index| index != 0));
     assert!(body_bounds.is_some());
+    let poses_atlas = crate::render::unit_atlas::UnitAtlas::from_test_entries(Default::default());
+    let source = poses_atlas.images(&assets, Some(rules));
     let mut cache = crate::render::unit_pose_cache::VxlPoseFrameCache::default();
     let entry = cache
-        .render(&assets, Some(rules), &key, PoseTilt::Ground(pose), false)
+        .render(source, &key, PoseTilt::Ground(pose), false)
         .unwrap();
     assert_eq!(entry.pixel_size, [body.width as f32, body.height as f32]);
     assert_eq!(
@@ -66,7 +68,7 @@ fn physical_destroyer_pose_uses_loaded_hull_and_omits_unregistered_guns() {
         );
         assert!(
             cache
-                .render(&assets, Some(rules), &key, PoseTilt::Ground(pose), false,)
+                .render(source, &key, PoseTilt::Ground(pose), false,)
                 .is_none()
         );
     }

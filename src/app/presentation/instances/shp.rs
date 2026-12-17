@@ -68,7 +68,7 @@ pub(crate) struct ShpInputs<'a> {
     /// (`MatchPresentationState::zshape_skips`).
     pub zshape_skips: &'a std::cell::RefCell<crate::render::zshape_skips::ZShapeSkips>,
     /// Renders a building gun's depth-tested image; None draws the atlas's.
-    pub depth_tested_images: Option<super::units::DepthTestedImages<'a>>,
+    pub depth_tested_images: Option<crate::render::unit_atlas::UnitImages<'a>>,
     pub camera: [f32; 2],
     pub render_size: [u32; 2],
     pub zoom: f32,
@@ -130,6 +130,7 @@ pub(crate) fn shp_inputs<'a>(
         match_state,
         settings,
     );
+    let unit_atlas = presentation.atlases().unit_atlas();
     Some(ShpInputs {
         motion: presentation
             .effects().unit_motion()
@@ -143,10 +144,12 @@ pub(crate) fn shp_inputs<'a>(
         frame,
         atlas: presentation.atlases().sprite_atlas(),
         overlay_atlas: presentation.atlases().overlay_atlas(),
-        unit_atlas: presentation.atlases().unit_atlas(),
+        unit_atlas,
         voxel_images: presentation.voxel_images_cell(),
         zshape_skips: presentation.zshape_skips_cell(),
-        depth_tested_images: super::units::DepthTestedImages::of(rules, process_assets),
+        depth_tested_images: unit_atlas
+            .zip(process_assets.manager())
+            .map(|(atlas, assets)| atlas.images(assets, rules)),
         camera,
         render_size: [
             renderer.render_width(screen),
@@ -1567,7 +1570,7 @@ pub(crate) fn shp_visitor<'a>(
                     caches.poses_mut(),
                     unit_atlas,
                     &mut input.voxel_images.borrow_mut(),
-                    input.depth_tested_images.as_ref(),
+                    input.depth_tested_images,
                     super::units::VoxelDrawer::of(rules, type_str),
                     type_str,
                     render_pose.body,
@@ -2047,7 +2050,7 @@ fn emit_building_turret_vxl(
     poses: &mut crate::render::unit_pose_cache::VxlPoseFrameCache,
     unit_atlas: &crate::render::unit_atlas::UnitAtlas,
     voxel_images: &mut crate::render::voxel_image_cache::VoxelImageCache,
-    depth_tested_images: Option<&super::units::DepthTestedImages<'_>>,
+    depth_tested_images: Option<crate::render::unit_atlas::UnitImages<'_>>,
     drawer: super::units::VoxelDrawer,
     type_id: &str,
     turret_facing: u16,

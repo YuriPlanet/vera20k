@@ -367,6 +367,9 @@ fn assert_ground_pose_upload_and_replay(
             &rules.house_color_ramps,
             &[house],
         );
+        let poses_atlas =
+            crate::render::unit_atlas::UnitAtlas::from_test_entries(Default::default());
+        let source = poses_atlas.images(&assets, Some(rules));
         let mut cache = VxlPoseFrameCache::default();
         let mut comparisons = 0;
         for row in native["cases"].as_array().unwrap() {
@@ -388,7 +391,7 @@ fn assert_ground_pose_upload_and_replay(
                 let name = row["input"]["name"].as_str().unwrap();
                 let (pose, key) = native_ground_part(type_id, row, part_layer);
                 let entry = cache
-                    .render(&assets, Some(rules), &key, PoseTilt::Ground(pose), false)
+                    .render(source, &key, PoseTilt::Ground(pose), false)
                     .unwrap();
                 assert_eq!(entry.page > 0, overflow);
                 cache.submit(&gpu.device, &gpu.queue, &batch);

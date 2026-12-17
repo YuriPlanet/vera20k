@@ -23,6 +23,7 @@ use crate::util::lookup_hash::LookupMap;
 use crate::util::time::Instant;
 use std::cell::{Ref, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 #[path = "unit_shadow_cache.rs"]
 mod shadow_cache;
@@ -211,7 +212,7 @@ pub struct UnitAtlas {
     covered: UnitAtlasDemand,
     /// `VOXELS.VPL`, read when the first model is admitted; None draws with
     /// the rasterizer's fallback N·L shading.
-    vpl: Option<VplFile>,
+    vpl: Option<Arc<VplFile>>,
     /// The device's 2D texture limit, which bounds pages and pictures.
     max_texture_dim: u32,
     /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): each page's
@@ -418,15 +419,12 @@ impl UnitAtlas {
     /// UseBuffer at+DAC. UnitClass can select this model through another
     /// type's UnloadingClass (73B4D8). A differing draw needs a style variant.
     pub fn raster_style(&self, key: &UnitSpriteKey) -> Option<bool> {
-        Some(
-            self.resident
-                .borrow()
-                .models
-                .get(&key.type_id)?
-                .model
-                .as_ref()?
-                .use_buffer,
-        )
+        let resident = self.resident.borrow();
+        let row = resident.models.get(&key.type_id)?;
+        if row.frames.is_empty() {
+            return None;
+        }
+        Some(row.model.as_ref()?.use_buffer)
     }
 
     /// The pool bytes `key`'s image takes when the original caches it,
@@ -478,7 +476,7 @@ impl UnitAtlas {
         }) = render_unit_key(
             model.model.as_ref()?,
             &drawn,
-            self.vpl.as_ref(),
+            self.vpl.as_deref(),
             &mut model.pose,
             self.hd_voxels,
         )
@@ -946,15 +944,56 @@ pub use crate::rules::voxel_frame_catalog::{
 mod frames;
 pub use frames::unit_barrel_pitches;
 
+/// One model lookup for both stable and posed images. A disguise can
+/// request a pose before any actor of that type has entered the map.
+#[derive(Clone, Copy)]
+pub struct UnitImages<'a> {
+    atlas: &'a UnitAtlas,
+    assets: &'a AssetManager,
+    rules: Option<&'a RuleSet>,
+}
+
+impl UnitImages<'_> {
+    pub(super) fn model(self, key: &UnitSpriteKey) -> Option<Arc<UnitModel>> {
+        self.atlas
+            .resident
+            .borrow_mut()
+            .models
+            .entry(key.type_id.clone())
+            .or_insert_with(|| AtlasModel {
+                model: UnitModel::load(self.assets, &key.type_id, self.rules).map(Arc::new),
+                ..Default::default()
+            })
+            .model
+            .clone()
+    }
+
+    pub(super) fn palette(self) -> Option<Arc<VplFile>> {
+        self.atlas.vpl.clone().or_else(|| load_vpl(self.assets))
+    }
+}
+
 #[derive(Default)]
 struct AtlasModel {
     frames: frames::ModelFrames,
     ground: bool,
-    model: Option<UnitModel>,
+    model: Option<Arc<UnitModel>>,
     pose: Option<PoseParts>,
 }
 
 impl UnitAtlas {
+    pub fn images<'a>(
+        &'a self,
+        assets: &'a AssetManager,
+        rules: Option<&'a RuleSet>,
+    ) -> UnitImages<'a> {
+        UnitImages {
+            atlas: self,
+            assets,
+            rules,
+        }
+    }
+
     /// Animation lengths in layer and gun order for client diagnostics.
     pub fn frame_counts(&self, name: &str) -> Vec<(VxlLayer, i32, u32)> {
         self.resident
@@ -1079,7 +1118,8 @@ pub fn admit_world_and_image_models<'i>(
         if row.model.is_none() && !row.frames.is_empty() {
             row.model = parts
                 .as_deref()
-                .and_then(|model| UnitModel::from_parts(&name, rules, model));
+                .and_then(|model| UnitModel::from_parts(&name, rules, model))
+                .map(Arc::new);
             if row.model.is_none() {
                 log::warn!("No voxel model for {name}");
             }
@@ -1097,12 +1137,12 @@ pub fn admit_world_and_image_models<'i>(
 
 /// `VOXELS.VPL`'s lighting sections; None, with a warning, draws with the
 /// rasterizer's fallback N·L shading.
-fn load_vpl(asset_manager: &AssetManager) -> Option<VplFile> {
+pub(super) fn load_vpl(asset_manager: &AssetManager) -> Option<Arc<VplFile>> {
     let data = asset_manager.get_ref("VOXELS.VPL")?;
     match VplFile::from_bytes(data) {
         Ok(vpl) => {
             log::info!("Loaded VOXELS.VPL ({} lighting sections)", vpl.num_sections);
-            Some(vpl)
+            Some(Arc::new(vpl))
         }
         Err(err) => {
             log::warn!("Failed to parse VOXELS.VPL: {err} — using fallback N·L shading");

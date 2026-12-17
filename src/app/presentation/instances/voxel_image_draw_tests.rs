@@ -88,10 +88,7 @@ fn alternate_voxel_models_keep_the_first_drawers_raster_style() {
         .unwrap()
         .0;
         let mut pose_cache = VxlPoseFrameCache::default();
-        let live = DepthTestedImages {
-            assets: &assets,
-            rules: Some(&rules),
-        };
+        let live = atlas.images(&assets, Some(&rules));
         let image = VoxelImageKey::new(VoxelCache::Body, key.clone());
         let mut images = VoxelImageCache::default();
         let draw = |poses: &mut VxlPoseFrameCache, images: &mut VoxelImageCache, drawer| {
@@ -99,7 +96,7 @@ fn alternate_voxel_models_keep_the_first_drawers_raster_style() {
                 poses,
                 images,
                 &atlas,
-                Some(&live),
+                Some(live),
                 drawer,
                 Some(image.clone()),
                 &key,
@@ -177,16 +174,13 @@ fn posed_voxel_models_honor_the_explicit_draw_style() {
             .palette_indices
     };
     assert_ne!(pixels(false), pixels(true));
+    let poses_atlas = crate::render::unit_atlas::UnitAtlas::from_test_entries(Default::default());
+    let source = poses_atlas.images(&assets, Some(&rules));
     let mut cache = VxlPoseFrameCache::default();
     for style in [false, true] {
-        let entry = cache
-            .render(&assets, Some(&rules), &key, tilt, style)
-            .unwrap();
+        let entry = cache.render(source, &key, tilt, style).unwrap();
         assert_eq!(cache.texels(entry), pixels(style));
-        assert_eq!(
-            cache.render(&assets, Some(&rules), &key, tilt, style),
-            Some(entry)
-        );
+        assert_eq!(cache.render(source, &key, tilt, style), Some(entry));
     }
 }
 
@@ -260,10 +254,7 @@ fn a_miss_after_a_use_buffer_shadow_keeps_its_depth_tested_image() {
     };
     let atlas = UnitAtlas::from_test_entries([(key(0), entry), (key(8), entry)].into());
     let mut pose_cache = VxlPoseFrameCache::default();
-    let depth_tested = DepthTestedImages {
-        assets: &assets,
-        rules: Some(rules),
-    };
+    let depth_tested = atlas.images(&assets, Some(rules));
     let tank = VoxelDrawer::of(Some(rules), "MTNK");
     let chopper = VoxelDrawer::of(Some(rules), "SCHP");
     assert!(chopper.use_buffer && !tank.use_buffer);
@@ -273,7 +264,7 @@ fn a_miss_after_a_use_buffer_shadow_keeps_its_depth_tested_image() {
             poses,
             images,
             &atlas,
-            Some(&depth_tested),
+            Some(depth_tested),
             tank,
             Some(image),
             &key(facing),
@@ -348,24 +339,12 @@ fn a_chopper_miss_after_a_smaller_render_draws_over_stale_depth() {
         .into(),
     );
     let mut pose_cache = VxlPoseFrameCache::default();
-    let live = DepthTestedImages {
-        assets: &assets,
-        rules: Some(rules),
-    };
+    let live = atlas.images(&assets, Some(rules));
     let chopper = VoxelDrawer::of(Some(rules), "SCHP");
     let draw =
         |poses: &mut VxlPoseFrameCache, images: &mut VoxelImageCache, key: &UnitSpriteKey| {
             let image = VoxelImageKey::new(VoxelCache::Body, key.clone());
-            cached_part_entry(
-                poses,
-                images,
-                &atlas,
-                Some(&live),
-                chopper,
-                Some(image),
-                key,
-            )
-            .unwrap()
+            cached_part_entry(poses, images, &atlas, Some(live), chopper, Some(image), key).unwrap()
         };
     let mut images = VoxelImageCache::default();
     assert_eq!(
