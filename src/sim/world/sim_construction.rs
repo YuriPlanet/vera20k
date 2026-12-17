@@ -797,6 +797,13 @@ impl Simulation {
         &mut self.terrain_objects
     }
 
+    /// Whether this object has a live turn, including during deferred
+    /// removal. The turn index excludes holes before the order compacts.
+    #[inline]
+    pub fn in_logic_vector(&self, id: u64) -> bool {
+        self.substrate.logic.contains(id)
+    }
+
     /// Logic scheduling order, also consumed by the current radar pipeline.
     pub fn logic_order(&self) -> &[u64] {
         self.substrate.logic.as_slice()

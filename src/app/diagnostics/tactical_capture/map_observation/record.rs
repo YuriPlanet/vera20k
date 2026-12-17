@@ -166,7 +166,7 @@ impl TacticalCaptureSession {
                                         "type_id": sim.interner().resolve(anim.type_id()),
                                         "interned_type_id": anim.type_id().index(),
                                         "physical_leptons": [anim.world_coord().x, anim.world_coord().y, anim.world_coord().z],
-                                        "in_logic_vector": anim.in_logic_vector(),
+                                        "in_logic_vector": sim.in_logic_vector(anim_id),
                                         "owner_entity": anim.owner_entity(),
                                         "building_slot": anim.building_slot(),
                                         "runtime": anim.runtime()})
@@ -255,7 +255,7 @@ impl TacticalCaptureSession {
                     "deactivated": status.deactivated(),
                     // Mark and Logic membership are independent retained facts.
                     "cell_marked": status.cell_marked(),
-                    "in_logic_vector": entity.seldom.in_logic_vector.is_member(),
+                    "in_logic_vector": sim.in_logic_vector(id),
                     "mission": {"current": mission.current().raw(),
                         "queued": mission.queued().raw(), "suspended": mission.suspended().raw(),
                         "effective": mission.effective().raw(), "handler_state": mission.handler_state(),
@@ -418,7 +418,7 @@ impl TacticalCaptureSession {
                     row["lifecycle"] = json!(object.lifecycle());
                     row["cell_member"] = json!(member_ids.contains(&object.stable_id()));
                     row["display_layer"] = json!(sim.display_layers().layer_of(object.stable_id()).map(|layer| layer.index()));
-                    row["in_logic_vector"] = json!(object.in_logic_vector());
+                    row["in_logic_vector"] = json!(sim.in_logic_vector(object.stable_id()));
                     row
             }).collect();
             // Observe the same viewer plane consumed by drawing and picking;

@@ -163,7 +163,7 @@ pub(crate) fn launched_stock_submarine_torpedo(
                 .resolve(bullet.payload().projectile_type().unwrap()),
             "Torpedo"
         );
-        assert!(bullet.in_logic_vector());
+        assert!(sim.in_logic_vector(id));
         let order = NativeDisplayOrder::from_world(&sim, None);
         let parent = order
             .object_draw(id, crate::render::tactical_draw_plan::SpriteEncoding::Voxel)

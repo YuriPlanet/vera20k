@@ -275,7 +275,7 @@ impl AiActivity {
                     "queued_mission":mission.queued().raw(),"handler_state":mission.handler_state(),
                     "dispatch_timer":mission.dispatch_timer(),
                     "destination":entity.navigation.nav_com(),"pending_deploy":saved_entity.get("mcv_deploy_pending"),
-                    "logic_registered":sim.logic_order().contains(&id)}))
+                    "logic_registered":sim.in_logic_vector(id)}))
             }).collect::<Result<Vec<Value>>>()?;
         Ok(
             json!({"native_frame":sim.session().binary_frame(),"first_native_frame":self.first_frame,
