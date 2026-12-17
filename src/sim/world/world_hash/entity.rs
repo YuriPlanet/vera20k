@@ -242,6 +242,10 @@ pub(super) fn hash_entity(
         b"phobos-shield-v1".hash(hasher);
         shield.hash(hasher);
     }
+    if let Some(shield) = &entity.seldom.saved_shield {
+        b"phobos-shield-saved-v1".hash(hasher);
+        shield.hash(hasher);
+    }
     // The Techno's shared animation interval decides a later detonation, so
     // it is live state in every build even when no Phobos feature is compiled.
     entity

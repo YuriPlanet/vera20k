@@ -113,7 +113,8 @@ and executes the saved command before it accepts the fixture.
 | `phobos-anim-weapon-attach.sav` | `phobos-mind-control-threat-delay` (converted) | `skirmish` |
 | `phobos-anim-crater-detached-report.sav` | `phobos-mind-control-threat-delay` (converted) | `skirmish` |
 | `phobos-anim-weapon-attach-and-crater-detached.sav` | `phobos-anim-weapon-attach` (converted) | `skirmish` |
-| `kratos-aircraft-pitch.sav` | current writer (converted from `phobos-anim-weapon-attach-and-crater-detached`) | `skirmish` |
+| `phobos-shield-transfer-state.sav` | `phobos-anim-weapon-attach-and-crater-detached` (converted) | `skirmish` |
+| `kratos-aircraft-pitch.sav` | `phobos-shield-transfer-state` (converted) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -475,15 +476,25 @@ The `phobos-anim-weapon-attach-and-crater-detached` fixture is the
 `phobos-anim-weapon-attach` world converted through the combined Phobos anim
 writer's migration, layout `0xB77BFB4D`. It carries both the attach fields and
 `detached_report`; every earlier world fills the missing field with its default.
-It was the current writer's frozen player save until later layouts added fields.
+It was the current writer's frozen player save until the Kratos layout added a
+field.
 
-The `kratos-aircraft-pitch` fixture is the
+The `phobos-shield-transfer-state` fixture is the
 `phobos-anim-weapon-attach-and-crater-detached` world converted through the
-Kratos aircraft-attitude writer's migration, layout `0xF1B926E8`. It adds the
-optional `GameEntity::kratos_aircraft_attitude` record storing a voxel Fly
-aircraft's pitch, target, location and type id. Every earlier world converts
-with the option absent; the record is also hashed into world state when active.
-It is the current writer's frozen player save.
+shield transfer-state writer's migration, layout `0xECAC4C4A`. It adds
+`ShieldState::attached` (true for shields applied by `Shield.AttachTypes`,
+false for innate `ShieldType=` shields) and `Seldom::saved_shield`, which parks
+a live shield while a type conversion target has no shield. Every earlier world
+fills `attached` with `true`, matching the old writer's hardcoded transfer
+answer, and parks no shield. It was the current writer's frozen player save
+until the Kratos layout added a field.
+
+The `kratos-aircraft-pitch` fixture is the `phobos-shield-transfer-state` world
+converted through the Kratos aircraft-attitude writer's migration, layout
+`0xE752322A`. It adds the optional `GameEntity::kratos_aircraft_attitude`
+record storing a voxel Fly aircraft's pitch, target, location and type id.
+Every earlier world converts with the option absent; the record is also hashed
+into world state when active. It is the current writer's frozen player save.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
