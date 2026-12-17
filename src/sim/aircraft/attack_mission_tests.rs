@@ -79,6 +79,51 @@ fn rules(mission: MissionType, rate: f64) -> RuleSet {
         .expect("mission control rules")
 }
 
+/// What a strike visit asks and does, as a test answers it.
+trait StrikeHost {
+    fn fire_error(&mut self) -> FireError;
+    fn is_close(&mut self) -> bool;
+    fn face_target(&mut self);
+    /// The pending round and the burst; the Scatter is its own act.
+    fn release(&mut self);
+    fn mark_release(&mut self) -> bool;
+    fn fire_at(&mut self);
+    fn scatter(&mut self);
+    fn assign_target_destination(&mut self);
+    fn uncloak(&mut self);
+    fn epilogue(&mut self) -> i32;
+    fn ammo(&mut self) -> i32;
+}
+
+/// One strike visit as the receiver runs it
+/// (`combat::aircraft_release::visit`), over `host`'s answers.
+fn strike(facts: &StrikeFacts, host: &mut impl StrikeHost) -> Visit {
+    if strike_leaves(facts.state, facts.target, facts.ammo) {
+        return Visit::to(10, 1);
+    }
+    if strike_aims(facts) {
+        host.face_target();
+    }
+    let code = host.fire_error();
+    let mut seen = StrikeSeen {
+        close: strike_asks_close(facts, code) && host.is_close(),
+        ..StrikeSeen::default()
+    };
+    for act in strike_acts(facts, code) {
+        match act {
+            StrikeAct::Uncloak => host.uncloak(),
+            StrikeAct::Release => host.release(),
+            StrikeAct::MarkRelease => seen.pending = host.mark_release(),
+            StrikeAct::FireAt => host.fire_at(),
+            StrikeAct::Scatter => host.scatter(),
+            StrikeAct::AssignTarget => host.assign_target_destination(),
+            StrikeAct::Epilogue => seen.epilogue = host.epilogue(),
+        }
+    }
+    seen.ammo = host.ammo();
+    strike_visit(facts, code, &seen)
+}
+
 /// The strike host the oracle stubs: supplied codes and IsClose, a recorded
 /// effect log and the production epilogue on the Scenario stream.
 struct Replay<'a> {
@@ -113,7 +158,6 @@ impl StrikeHost for Replay<'_> {
         for _ in 0..self.burst.max(0) {
             self.events.push("fire_at");
         }
-        self.events.push("scatter");
     }
     fn mark_release(&mut self) -> bool {
         std::mem::replace(&mut self.pending, true)
@@ -235,7 +279,7 @@ fn replay_strike_rows(
                 pending: pending_before,
                 ammo,
             };
-            let visit = strike_visit(&facts, &mut host);
+            let visit = strike(&facts, &mut host);
             let name = &input["name"];
             let charged = charge_follow_up
                 && facts.state == 5
@@ -411,7 +455,7 @@ fn a_follow_up_shot_charges_its_round_only_when_fixed_and_uncharged() {
                     let mut facts = fighter_facts(5, ammo, fix);
                     facts.fighter = false;
                     facts.curley_shuffle = curley;
-                    let visit = strike_visit(&facts, &mut host);
+                    let visit = strike(&facts, &mut host);
                     let case = format!("fix={fix} pending={pending} curley={curley} ammo={ammo}");
                     assert_eq!(host.shots, 1, "{case}");
                     assert_eq!(visit.delay, 30, "{case}");
@@ -462,7 +506,7 @@ fn the_double_shot_of_the_video_log_and_its_fix() {
                 }
                 _ => {
                     let ammo = host.rounds().current();
-                    strike_visit(&fighter_facts(state, ammo, fix), &mut host).state
+                    strike(&fighter_facts(state, ammo, fix), &mut host).state
                 }
             };
             trail.push(state);
