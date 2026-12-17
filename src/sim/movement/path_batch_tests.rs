@@ -3212,7 +3212,12 @@ fn parallel_slot_enlist_matches_sorted_turns() {
     for index in (0..5000u32).rev() {
         let id = 10_000 + u64::from(index) * 3;
         let slot = index * 2 + 5;
-        entries.push(path_schedule::Entry::at(id, any_request(&mut seed), slot));
+        let request = if id == 17_500 {
+            CODE2
+        } else {
+            any_request(&mut seed)
+        };
+        entries.push(path_schedule::Entry::at(id, request, slot));
     }
     // A later order wins even when it changes the lane.
     entries.push(path_schedule::Entry::at(17_500, URGENT, 5_005));
@@ -3247,6 +3252,7 @@ fn parallel_slot_enlist_matches_sorted_turns() {
             );
             assert_eq!(cursors, expected_cursors);
             assert!(dispatch.iter().eq(expected.held));
+            assert_eq!(dispatch.urgency(None, 17_500), (!stray).then_some(2));
         }
     }
 }
