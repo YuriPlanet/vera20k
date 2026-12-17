@@ -2983,18 +2983,21 @@ fn gift_box_releases_at_the_building_foundation_centre() {
 
 const OVERRIDE_VERSES: &str = "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
 
-fn override_rules(frier_extra: &str, target_extra: &str) -> RuleSet {
-    RuleSet::from_ini(&IniFile::from_str(&format!(
+fn override_rules_ini(frier_extra: &str, target_extra: &str) -> IniFile {
+    IniFile::from_str(&format!(
         "[Countries]\n0=Americans\n1=Russians\n\
          [VehicleTypes]\n0=FIRER\n1=TARGET\n\
-         2=ALTUNIT\n3=ELITEUNIT\n4=DEATHUNIT\n5=CUSTOMUNIT\n\
+         2=ALTUNIT\n3=ELITEUNIT\n4=DEATHUNIT\n5=CUSTOMUNIT\n6=FLHUNIT\n\
          [ALTUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=ALT\n\
          [ELITEUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=ELITE_WEAPON\n\
          [DEATHUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=DEATH\n\
          [CUSTOMUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=CUSTOM\n\
-         [WeaponTypes]\n0=GUN\n1=ALT\n2=ELITE_WEAPON\n3=DEATH\n4=CUSTOM\n\
+         [FLHUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=ALTFLH\n\
+         [WeaponTypes]\n0=GUN\n1=ALT\n2=ELITE_WEAPON\n3=DEATH\n4=CUSTOM\n5=ALTFLH\n\
          [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
          [ALT]\nDamage=1\nRange=5\nROF=20\nWarhead=ALT_WH\n\
+         [ALTFLH]\nDamage=1\nRange=5\nROF=20\nWarhead=ALT_WH\n\
+         AttachFire.UseAlternateFLH=yes\n\
          [ELITE_WEAPON]\nDamage=1\nRange=5\nROF=20\nWarhead=ELITE_WH\n\
          [DEATH]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
          [CUSTOM]\nDamage=1\nRange=5\nROF=20\nWarhead=CUSTOM_WH\n\
@@ -3007,8 +3010,20 @@ fn override_rules(frier_extra: &str, target_extra: &str) -> RuleSet {
          [CustomMark]\nDuration=-1\n\
          [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n{frier_extra}\
          [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n{target_extra}"
-    )))
-    .expect("override rules")
+    ))
+}
+
+fn override_rules(frier_extra: &str, target_extra: &str) -> RuleSet {
+    RuleSet::from_ini(&override_rules_ini(frier_extra, target_extra)).expect("override rules")
+}
+
+fn override_rules_with_art(frier_extra: &str, target_extra: &str, art: &str) -> RuleSet {
+    let ini = override_rules_ini(frier_extra, target_extra);
+    let art_ini = IniFile::from_str(art);
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art_ini)
+        .expect("override rules with fixed art");
+    rules.install_art_fixture(crate::rules::art_data::ArtRegistry::from_ini(&art_ini));
+    rules
 }
 
 fn override_scene(rules: &RuleSet) -> (Simulation, u64, u64) {
@@ -3296,7 +3311,19 @@ fn fired_projectile_origin(
                 == Some(name))
             .then(|| projectile.launch_origin())
         })
-        .expect("fired projectile")
+        .unwrap_or_else(|| {
+            let present: Vec<Option<&str>> = sim
+                .projectiles
+                .iter()
+                .map(|(_, projectile)| {
+                    projectile
+                        .payload()
+                        .installed_weapon()
+                        .map(|id| sim.interner.resolve(id))
+                })
+                .collect();
+            panic!("fired projectile {name} missing; in flight: {present:?}")
+        })
 }
 
 fn object_coord(sim: &Simulation, id: u64) -> crate::sim::projectile::ProjectileCoord {
@@ -3409,4 +3436,153 @@ fn auto_weapon_fire_flh_and_on_target_override_the_launch_point() {
             && (on_target.y - target_coord.y + 32).abs() <= 2,
         "AutoWeapon.IsOnTarget rotates the FLH around the target by the shooter-to-target direction"
     );
+}
+
+#[test]
+fn extra_fire_elite_flh_inherits_an_enabled_base_flh() {
+    let run = |extra_flh: &str| {
+        let rules = override_rules(
+            "AttachEffectTypes=Extra\n",
+            &format!("[Extra]\nDuration=-1\nExtraFire.ElitePrimary=ALT\n{extra_flh}"),
+        );
+        let (mut sim, firer, target) = override_scene(&rules);
+        sim.entities_mut_for_test()
+            .get_mut(firer)
+            .unwrap()
+            .veterancy
+            .set_elite();
+        sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+        set_firer_facing(&mut sim, firer, 0);
+        let mut effects = FrameEffects::empty();
+        sim.kratos_ae_on_fire_target(
+            firer,
+            0,
+            (20, 20),
+            (21, 20),
+            crate::sim::combat::TargetKind::Entity(target),
+            true,
+            &rules,
+            None,
+            &mut effects,
+        );
+        fired_projectile_origin(&sim, "ALT")
+    };
+    let base = run("");
+    let inherited = run("ExtraFire.PrimaryFLH=64,0,16\n");
+    assert_eq!(
+        inherited.y - base.y,
+        -64,
+        "elite ExtraFire without EliteFLH inherits the enabled base FLH"
+    );
+    assert_eq!(inherited.z - base.z, 16);
+    assert!((inherited.x - base.x).abs() <= 2);
+}
+
+#[test]
+fn extra_fire_flh_falls_back_to_art_and_rules_flh_wins() {
+    let art = "[SHOOTER]\nExtraFire.PrimaryFLH=64,0,16\n";
+    let run = |extra_flh: &str| {
+        let rules = override_rules_with_art(
+            "Image=SHOOTER\nAttachEffectTypes=Extra\n",
+            &format!("[Extra]\nDuration=-1\nExtraFire.Primary=ALT\n{extra_flh}"),
+            art,
+        );
+        let (mut sim, firer, target) = override_scene(&rules);
+        set_firer_facing(&mut sim, firer, 0);
+        let mut effects = FrameEffects::empty();
+        sim.kratos_ae_on_fire_target(
+            firer,
+            0,
+            (20, 20),
+            (21, 20),
+            crate::sim::combat::TargetKind::Entity(target),
+            true,
+            &rules,
+            None,
+            &mut effects,
+        );
+        fired_projectile_origin(&sim, "ALT")
+    };
+    let art_flh = run("");
+    let rules_flh = run("ExtraFire.PrimaryFLH=32,0,8\n");
+    assert_eq!(
+        rules_flh.y - art_flh.y,
+        32,
+        "an enabled rules FLH overrides the ART ExtraFire.PrimaryFLH fallback"
+    );
+    assert_eq!(rules_flh.z - art_flh.z, -8);
+    assert!((rules_flh.x - art_flh.x).abs() <= 2);
+}
+
+fn board_transport_for_extra_fire(
+    sim: &mut Simulation,
+    transport: u64,
+    passenger: u64,
+    head_first: Vec<u64>,
+) {
+    let mut cargo = crate::sim::passenger::PassengerCargo::new(6, 0.0);
+    cargo.set_passengers_for_test(head_first);
+    let role = crate::sim::passenger::PassengerRole::transport(cargo);
+    sim.entities_mut_for_test()
+        .get_mut(transport)
+        .unwrap()
+        .set_passenger_role_for_test(role);
+    let role = crate::sim::passenger::PassengerRole::boarded_for_test(transport, false);
+    sim.entities_mut_for_test()
+        .get_mut(passenger)
+        .unwrap()
+        .set_passenger_role_for_test(role);
+}
+
+#[test]
+fn extra_fire_use_alternate_flh_reads_the_transport_cargo_port() {
+    let art = "[TARGET]\nAlternateFLH0=64,0,0\nAlternateFLH1=128,0,32\n";
+    let run = |weapon: &str| {
+        let rules = override_rules_with_art(
+            "AttachEffectTypes=Extra\n",
+            &format!(
+                "[Extra]\nDuration=-1\nExtraFire.Primary={weapon}\n\
+                 ExtraFire.PrimaryFLH=32,0,16\n"
+            ),
+            art,
+        );
+        let weapon_rules = rules.weapon(weapon).expect("extra fire weapon loaded");
+        assert_eq!(
+            weapon_rules
+                .kratos_attach_effect
+                .attach_fire
+                .use_alternate_flh,
+            weapon == "ALTFLH",
+            "AttachFire.UseAlternateFLH parses on ALTFLH"
+        );
+        let (mut sim, firer, target) = override_scene(&rules);
+        board_transport_for_extra_fire(&mut sim, target, firer, vec![999_999, firer]);
+        set_firer_facing(&mut sim, firer, 0);
+        let mut effects = FrameEffects::empty();
+        sim.kratos_ae_on_fire_target(
+            firer,
+            0,
+            (20, 20),
+            (21, 20),
+            crate::sim::combat::TargetKind::Entity(target),
+            true,
+            &rules,
+            None,
+            &mut effects,
+        );
+        fired_projectile_origin(&sim, weapon)
+    };
+    let base = run("ALT");
+    let alternate = run("ALTFLH");
+    assert_eq!(
+        alternate.y - base.y,
+        -96,
+        "UseAlternateFLH takes AlternateFLH1 for the second cargo entry, not the rules FLH"
+    );
+    assert_eq!(
+        alternate.z - base.z,
+        16,
+        "the transport AlternateFLH height replaces the rules FLH height"
+    );
+    assert!((alternate.x - base.x).abs() <= 2);
 }

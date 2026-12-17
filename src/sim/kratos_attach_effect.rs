@@ -7297,7 +7297,17 @@ impl Simulation {
         }
         let host_elite = crate::sim::combat::gattling::is_elite(entity);
         let state = entity.kratos_attach_effects().clone();
-        let in_transport = entity.passenger_role().inside_transport_id().is_some();
+        let transporter = entity.passenger_role().transporter();
+        let in_transport = transporter.is_some();
+        let transport_alternate_flh = transporter.and_then(|transport_id| {
+            kratos_transport_alternate_flh(
+                &self.substrate.entities,
+                &self.interner,
+                rules,
+                holder,
+                transport_id,
+            )
+        });
         let weapon_count = self
             .substrate
             .entities
@@ -7417,9 +7427,36 @@ impl Simulation {
                     } else {
                         &extra.flh
                     };
-                    let (flh, is_on_target) = flh_data.select(weapon_count, weapon_index);
-                    let custom_launch =
-                        crate::sim::combat::fire_coord::CustomFireLaunch { flh, is_on_target };
+                    // `ExtraFireEffect.cpp:66..88`: an enabled rules FLH wins;
+                    // otherwise read the ART section of `WhoIsShooter(pTechno)`,
+                    // the outermost transport.
+                    let mut flh_data = flh_data;
+                    if !flh_data.enabled {
+                        let shooter_id = crate::sim::capture_manager::outermost_transporter(
+                            &self.substrate.entities,
+                            holder,
+                        )
+                        .unwrap_or(holder);
+                        let shooter_art = self
+                            .substrate
+                            .entities
+                            .get(shooter_id)
+                            .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
+                            .and_then(|object| {
+                                crate::sim::combat::fire_coord::firer_art(rules, object)
+                            });
+                        if let Some(art) = shooter_art {
+                            let art_flh = if use_elite {
+                                &art.kratos_extra_fire_flh.elite
+                            } else {
+                                &art.kratos_extra_fire_flh.base
+                            };
+                            if art_flh.enabled {
+                                flh_data = art_flh;
+                            }
+                        }
+                    }
+                    let (base_flh, is_on_target) = flh_data.select(weapon_count, weapon_index);
                     let names = if weapon_count > 0 {
                         weapon_x.get(&weapon_index)
                     } else if weapon_index == 0 {
@@ -7440,6 +7477,14 @@ impl Simulation {
                         if attach_fire.only_fire_in_transport && !in_transport {
                             continue;
                         }
+                        let mut flh = base_flh;
+                        if attach_fire.use_alternate_flh
+                            && let Some(alternate) = transport_alternate_flh
+                        {
+                            flh = alternate;
+                        }
+                        let custom_launch =
+                            crate::sim::combat::fire_coord::CustomFireLaunch { flh, is_on_target };
                         let rof_key = format!("extra_fire:rof:{}", name.to_ascii_lowercase());
                         if attach_fire.check_rof
                             && frame_i32
@@ -7534,4 +7579,29 @@ impl Simulation {
             );
         }
     }
+}
+
+/// Kratos `ExtraFireEffect.cpp:169..177`: with `AttachFire.UseAlternateFLH`,
+/// a passenger takes the transport type's stock `AlternateFLH` port for its
+/// 1-based cargo position (`Passengers.IndexOf`, head first), ports 0..4 only.
+fn kratos_transport_alternate_flh(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    holder: u64,
+    transport_id: u64,
+) -> Option<[i32; 3]> {
+    let transport = entities.get(transport_id)?;
+    let position = transport
+        .passenger_role()
+        .cargo()?
+        .passengers()
+        .iter()
+        .position(|&passenger| passenger == holder)?;
+    if position >= 5 {
+        return None;
+    }
+    let object = interner.object_type(transport.type_ref(), rules)?;
+    let flh = object.alternate_fire_flh(position, false);
+    Some([flh.forward, flh.lateral, flh.height])
 }

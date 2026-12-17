@@ -4177,7 +4177,7 @@ impl KratosAeAutoWeapon {
 /// Kratos `ExtraFireFLHData` (`ExtraFireFLHData.h`): FLH keys for the
 /// `ExtraFire` attachment's custom-weapon launch. `OnTarget=yes` rotates the
 /// selected FLH around the target (`AttachFire.cpp:136`).
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct KratosAeExtraFireFlh {
     pub enabled: bool,
     pub primary_flh: [i32; 3],
@@ -4190,11 +4190,52 @@ pub struct KratosAeExtraFireFlh {
     pub weapon_on_target: BTreeMap<i32, bool>,
 }
 
+/// Kratos `ExtraFireFLHData` read from a TechnoType ART section
+/// (`ExtraFireEffect.cpp:72`). Base data enables the elite copy when the
+/// section has no elite FLH of its own (`ExtraFireFLHData.h:110..125`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct KratosExtraFireFlhArt {
+    pub base: KratosAeExtraFireFlh,
+    pub elite: KratosAeExtraFireFlh,
+}
+
+impl KratosExtraFireFlhArt {
+    pub fn read(section: &IniSection) -> Self {
+        let mut out = Self::default();
+        out.read_section(section, "ExtraFire.");
+        out
+    }
+
+    fn read_section(&mut self, section: &IniSection, title: &str) {
+        let base = KratosAeExtraFireFlh::read_entity(section, title);
+        if base.enabled {
+            self.base = base.clone();
+            self.elite = base;
+        }
+        let elite = KratosAeExtraFireFlh::read_entity(section, &format!("{title}Elite"));
+        if elite.enabled {
+            self.elite = elite;
+        }
+    }
+}
+
+/// Read the ART `ExtraFireFLHData` of a section only when it names an FLH
+/// key, so scanning every ART section for object types stays cheap.
+pub fn read_kratos_art_extra_fire_flh(section: &IniSection) -> KratosExtraFireFlhArt {
+    let has_flh_key = section.keys().any(|key| {
+        let lower = key.to_ascii_lowercase();
+        lower.starts_with("extrafire.") && lower.ends_with("flh")
+    });
+    if !has_flh_key {
+        return KratosExtraFireFlhArt::default();
+    }
+    crate::rules::kratos_switch::kratos_read(|| KratosExtraFireFlhArt::read(section))
+}
+
 impl KratosAeExtraFireFlh {
-    fn read(&self, section: &IniSection, title: &str) -> Self {
-        let primary_flh = section.read_coord3(&format!("{title}PrimaryFLH"), self.primary_flh);
-        let secondary_flh =
-            section.read_coord3(&format!("{title}SecondaryFLH"), self.secondary_flh);
+    fn read_entity(section: &IniSection, title: &str) -> Self {
+        let primary_flh = section.read_coord3(&format!("{title}PrimaryFLH"), [0; 3]);
+        let secondary_flh = section.read_coord3(&format!("{title}SecondaryFLH"), [0; 3]);
         let mut weapon_flh = BTreeMap::new();
         let mut weapon_on_target = BTreeMap::new();
         for index in 1..=128 {
@@ -4210,13 +4251,9 @@ impl KratosAeExtraFireFlh {
         Self {
             enabled,
             primary_flh,
-            primary_on_target: section
-                .read_bool(&format!("{title}PrimaryOnTarget"), self.primary_on_target),
+            primary_on_target: section.read_bool(&format!("{title}PrimaryOnTarget"), false),
             secondary_flh,
-            secondary_on_target: section.read_bool(
-                &format!("{title}SecondaryOnTarget"),
-                self.secondary_on_target,
-            ),
+            secondary_on_target: section.read_bool(&format!("{title}SecondaryOnTarget"), false),
             weapon_flh,
             weapon_on_target,
         }
@@ -4302,8 +4339,17 @@ impl KratosAeExtraFire {
         };
         let weapon_x = read_weapon_x("", &self.weapon_x);
         let elite_weapon_x = read_weapon_x("Elite", &self.elite_weapon_x);
-        let flh = self.flh.read(section, title);
-        let elite_flh = self.elite_flh.read(section, &format!("{title}Elite"));
+        let mut flh = self.flh.clone();
+        let mut elite_flh = self.elite_flh.clone();
+        let fresh = KratosAeExtraFireFlh::read_entity(section, title);
+        if fresh.enabled {
+            flh = fresh.clone();
+            elite_flh = fresh;
+        }
+        let fresh_elite = KratosAeExtraFireFlh::read_entity(section, &format!("{title}Elite"));
+        if fresh_elite.enabled {
+            elite_flh = fresh_elite;
+        }
         let enabled = !primary.is_empty()
             || !secondary.is_empty()
             || !elite_primary.is_empty()

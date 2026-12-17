@@ -489,6 +489,9 @@ pub struct ArtEntry {
     /// height `[AudioVisual] HeightShadowScaling` divides by, in place of the
     /// type's own `JumpjetHeight=`/`FlightLevel=`.
     pub phobos_shadow_size_characteristic_height: Option<i32>,
+    /// Kratos `ExtraFireFLHData` (TechnoType ART, `ExtraFireEffect.cpp:72`):
+    /// the fallback launch FLH when the attachment's rules FLH is disabled.
+    pub kratos_extra_fire_flh: crate::rules::kratos_attach_effect::KratosExtraFireFlhArt,
 }
 
 impl ArtEntry {
@@ -2166,6 +2169,8 @@ impl ArtRegistry {
                         .unwrap_or_default(),
                     phobos_shadow_size_characteristic_height: section
                         .read_phobos_nullable_int("ShadowSizeCharacteristicHeight", None),
+                    kratos_extra_fire_flh:
+                        crate::rules::kratos_attach_effect::read_kratos_art_extra_fire_flh(section),
                 },
             );
         }

@@ -3721,6 +3721,25 @@ impl RuleSet {
             })
             .collect::<BTreeMap<_, _>>()
             .hash(&mut hasher);
+        if self.kratos() {
+            let extra_fire_art_flh = self
+                .object_list
+                .iter()
+                .filter_map(|object| {
+                    let art = self
+                        .art_registry
+                        .get(&object.image)
+                        .or_else(|| self.art_registry.get(&object.id))?;
+                    let pair = &art.kratos_extra_fire_flh;
+                    (pair.base.enabled || pair.elite.enabled)
+                        .then(|| (object.id.to_ascii_uppercase(), pair.clone()))
+                })
+                .collect::<BTreeMap<_, _>>();
+            if !extra_fire_art_flh.is_empty() {
+                b"kratos-art-extra-fire-flh-v1".hash(&mut hasher);
+                extra_fire_art_flh.hash(&mut hasher);
+            }
+        }
         self.hash_building_body_config(&mut hasher);
         self.hash_building_slot_config(&mut hasher, include_kratos_anim_damage);
         hasher.finish()
