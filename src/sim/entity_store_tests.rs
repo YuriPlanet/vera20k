@@ -1,6 +1,6 @@
 //! Tests for the entity store: its walks, columns, sleep and pass stamps.
 
-use super::{EntitySlot, EntityStore, HotRow};
+use super::{EntitySlot, EntityStore, HotRow, RestDecision, RestState};
 use crate::map::entities::EntityCategory;
 use crate::sim::estimated_health::EstimatedHealth;
 use crate::sim::game_entity::{GameEntity, GameEntityWireRef};
@@ -148,6 +148,78 @@ fn shared_air_query_bucket_and_entity_order_match_original() {
 
 fn make_entity(id: u64) -> GameEntity {
     GameEntity::test_default(id, "HTNK", "Americans", 10, 10)
+}
+
+#[test]
+fn resting_decisions_follow_live_rows_and_recheck_only_pending_or_woken_work() {
+    let mut store = store_of([1, 2, 3]);
+    store.insert(GameEntity::test_default_of_category(
+        4,
+        "GI",
+        "Americans",
+        5,
+        6,
+        EntityCategory::Infantry,
+    ));
+    store.insert(GameEntity::test_default_of_category(
+        5,
+        "TOWER",
+        "Americans",
+        6,
+        6,
+        EntityCategory::Structure,
+    ));
+    store.remove(2);
+    store.refresh_resting_marks(false, |rows, slot, quiet, steady| {
+        assert!(quiet && !steady);
+        let quiet = match rows.id_at_slot(slot).unwrap() {
+            1 => RestState::Ready(true),
+            3 => RestState::Blocked,
+            other => panic!("unexpected quiet check for {other}"),
+        };
+        Some(RestDecision {
+            quiet,
+            ..Default::default()
+        })
+    });
+    assert!(store.is_locomotor_resting(1));
+    assert!(!store.is_quiet(3));
+
+    store.compact();
+    store.refresh_resting_marks(true, |rows, slot, quiet, steady| {
+        assert!(steady && !quiet);
+        match rows.id_at_slot(slot).unwrap() {
+            1 | 4 => Some(RestDecision::STEADY),
+            3 => None,
+            other => panic!("unexpected steady check for {other}"),
+        }
+    });
+    assert!(store.is_quiet(1) && store.is_steady(1));
+    assert!(store.is_steady(4) && !store.is_quiet(4));
+    assert!(!store.is_steady(3));
+    store.refresh_resting_marks(true, |rows, slot, quiet, steady| {
+        assert_eq!(
+            (rows.id_at_slot(slot), quiet, steady),
+            (Some(3), false, true)
+        );
+        Some(RestDecision {
+            steady: RestState::Blocked,
+            ..Default::default()
+        })
+    });
+    store.refresh_resting_marks(true, |_, _, _, _| panic!("every decision is cached"));
+    store.wake(3);
+    store.refresh_resting_marks(true, |rows, slot, quiet, steady| {
+        assert_eq!(
+            (rows.id_at_slot(slot), quiet, steady),
+            (Some(3), true, true)
+        );
+        Some(RestDecision {
+            quiet: RestState::Ready(false),
+            ..RestDecision::STEADY
+        })
+    });
+    assert!(store.is_quiet(3) && store.is_steady(3) && !store.is_locomotor_resting(3));
 }
 
 #[test]
@@ -699,7 +771,14 @@ fn generational_slots_reject_removal_replacement_compaction_and_reuse() {
     store.advance_turret_anim_frame_at_slot(slot30_before, 30);
     assert_eq!(store.turret_anim_frame_at(slot30_after).frame(), 1);
     assert_eq!(store.turret_anim_frame_at(slot40).frame(), 0);
-    store.publish_resting_marks_at_slot(slot30_before, 30, Some(true), true, false, false);
+    store.publish_resting_marks_at_slot(
+        slot30_before,
+        30,
+        RestDecision {
+            quiet: RestState::Ready(true),
+            ..RestDecision::STEADY
+        },
+    );
     assert!(store.is_quiet_at(slot30_after));
     assert!(store.is_steady_at(slot30_after));
     assert!(store.is_locomotor_resting_at(slot30_after));
@@ -1172,7 +1251,14 @@ fn movement_keeps_resting_marks_and_reads_the_current_pose() {
     let slot = store.slot_of(10).unwrap();
     assert_eq!(store.health_at(slot).current(), 300);
     assert!(!store.status_at(slot).on_bridge());
-    store.publish_resting_marks_at_slot(slot, 10, Some(true), true, false, false);
+    store.publish_resting_marks_at_slot(
+        slot,
+        10,
+        RestDecision {
+            quiet: RestState::Ready(true),
+            ..RestDecision::STEADY
+        },
+    );
     assert!(store.is_steady_at(slot));
     assert!(store.is_quiet_at(slot));
 
@@ -1195,13 +1281,13 @@ fn movement_keeps_resting_marks_and_reads_the_current_pose() {
     assert!(deadline.due(27));
 
     store.edit_movement(slot, 10, true, |_, mut hot| {
-        hot.status_mut().on_bridge_mut().store(true);
+        hot.on_bridge_mut().store(true);
     });
     assert!(store.is_steady_at(slot));
     assert!(store.status_at(slot).on_bridge());
     store.edit_movement(slot, 10, false, |_, _| {});
     assert!(!store.is_steady_at(slot));
-    store.publish_resting_marks_at_slot(slot, 10, None, true, false, false);
+    store.publish_resting_marks_at_slot(slot, 10, RestDecision::STEADY);
     assert!(store.is_steady_at(slot));
     store.wake_all();
     assert!(!store.is_steady_at(slot));

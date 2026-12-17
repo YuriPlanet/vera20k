@@ -84,7 +84,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::sound_ini::SoundReference;
-use crate::sim::entity_store::{EntitySlot, EntityStore};
+use crate::sim::entity_store::{EntitySlot, EntityStore, RestDecision, RestState as Rest};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -92,34 +92,8 @@ use crate::sim::mission::MissionId;
 use crate::sim::occupancy::HiddenOccupationGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::world::LogicVector;
 use crate::sim::world::idle_sleep::{IdleSleep, extension_ai_acts};
 use crate::sim::world::quiet_units::quiet_candidate;
-
-/// A persistent disqualifier is cleared by the same writes as a positive
-/// rest mark. A timer or an external dependency has to be retried.
-#[derive(Clone, Copy)]
-pub(super) enum Rest<T> {
-    Pending,
-    Blocked,
-    Ready(T),
-}
-
-impl<T> Rest<T> {
-    fn ready(self) -> Option<T> {
-        match self {
-            Self::Ready(value) => Some(value),
-            _ => None,
-        }
-    }
-}
-
-struct RestMark {
-    slot: EntitySlot,
-    id: u64,
-    quiet: Rest<bool>,
-    steady: Rest<()>,
-}
 
 impl Simulation {
     /// Whether `id` is steady now: its AI visit may be counted while nothing
@@ -507,24 +481,10 @@ pub(super) const LOCAL_TICK_FLASHING: u8 = 1 << 2;
 pub(super) const LOCAL_TICK_ROCKING: u8 = 1 << 3;
 pub(super) const LOCAL_TICK_CHARGE: u8 = 1 << 4;
 
-/// Classification of an un-marked Unit or Infantryman during Phase 1 planning.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SteadyOrLocalTicks {
-    /// The next visit can use the steady mark.
-    Steady,
-    /// Satisfies every steady gate except safe local visual ticks
-    /// (`local_ticks != 0`); must NOT be marked `STEADY`, but can still plan
-    /// and commit through the Phase 1 parallel path.
-    LocalTicks(u8),
-    /// Must defer to the serial full visit.
-    Deferred,
-}
-
 /// The turn planner and the end-of-pass cache ask the same question.
 /// Only the planner can also run the local visual updates.
 struct Resting<'a> {
     hidden_occupation: &'a HiddenOccupationGrid,
-    entities: &'a EntityStore,
     spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &'a crate::sim::slave_manager::SlaveManagerStore,
     bombs: &'a crate::sim::bomb::BombList,
@@ -576,29 +536,27 @@ fn rocking_local_tick_safe(
     !crate::sim::rocking::rocking_system::advance_state(&mut copy, inputs)
 }
 
-/// A newly resting actor can still need local animation updates.
-pub(super) fn steady_candidate_or_local_ticks(
+/// Called for a unit or infantryman without a cached decision. A zero
+/// mask allows a steady mark. Other masks carry local animation work
+/// for this visit only. Returning None leaves the full visit to the caller.
+pub(super) fn planned_local_ticks(
     view: &super::ActorView<'_>,
     slot: EntitySlot,
     entity: &GameEntity,
     object: &ObjectType,
     type_handle: crate::rules::ruleset::TypeHandle,
-) -> SteadyOrLocalTicks {
+) -> Option<u8> {
     let entities = view.world.entities;
     let session = view.world.session;
-    let category = entities.category_at(slot);
     if !view.idle_sleep_on
-        || !matches!(category, EntityCategory::Unit | EntityCategory::Infantry)
-        || entities.is_steady_at(slot)
         || session.uses_local_player_shroud()
         || !session.rule_policy().allows_idle_object_sleep()
     {
-        return SteadyOrLocalTicks::Deferred;
+        return None;
     }
     let frame = session.binary_frame();
     let rest = Resting {
         hidden_occupation: view.hidden_occupation,
-        entities,
         spawn_managers: view.world.spawn_managers,
         slave_managers: view.slave_managers,
         bombs: view.world.bombs,
@@ -609,16 +567,17 @@ pub(super) fn steady_candidate_or_local_ticks(
         rules: view.rules,
         frame,
     };
-    let Rest::Ready(local_ticks) = rest.ai_rests(slot, entity, object) else {
-        return SteadyOrLocalTicks::Deferred;
+    let Rest::Ready(local_ticks) = rest.ai_rests(entities, slot, entity, object) else {
+        return None;
     };
     if local_ticks == 0 {
-        return SteadyOrLocalTicks::Steady;
+        return Some(0);
     }
     if view.check_sleep
-        || (local_ticks & LOCAL_TICK_FIRING_COUNTER != 0 && category != EntityCategory::Unit)
+        || (local_ticks & LOCAL_TICK_FIRING_COUNTER != 0
+            && entity.category() != EntityCategory::Unit)
     {
-        return SteadyOrLocalTicks::Deferred;
+        return None;
     }
     if local_ticks & LOCAL_TICK_ROCKING != 0
         && !rocking_local_tick_safe(
@@ -631,17 +590,22 @@ pub(super) fn steady_candidate_or_local_ticks(
             view.rules,
         )
     {
-        return SteadyOrLocalTicks::Deferred;
+        return None;
     }
-    SteadyOrLocalTicks::LocalTicks(local_ticks)
+    Some(local_ticks)
 }
 
 impl Resting<'_> {
     /// A unit may run its counters alone while the gates below hold.
     /// Keep a negative result only for facts whose writers wake this unit.
     #[inline]
-    fn ai_rests(&self, slot: EntitySlot, entity: &GameEntity, object: &ObjectType) -> Rest<u8> {
-        let entities = self.entities;
+    fn ai_rests(
+        &self,
+        entities: &EntityStore,
+        slot: EntitySlot,
+        entity: &GameEntity,
+        object: &ObjectType,
+    ) -> Rest<u8> {
         let core = entities.core_at(slot);
         let status = core.status();
         let hp = core.health();
@@ -746,25 +710,13 @@ impl Resting<'_> {
 
     fn marks(
         &self,
-        index: usize,
-        allow_steady: bool,
+        entities: &EntityStore,
+        slot: EntitySlot,
+        check_quiet: bool,
+        check_steady: bool,
         miners: &crate::sim::miner::MinerStore,
         speed: crate::sim::movement::SpeedRules<'_>,
-    ) -> Option<RestMark> {
-        let entities = self.entities;
-        let (slot, id) = entities.live_slot_at(index)?;
-        let category = entities.category_at(slot);
-        if !matches!(category, EntityCategory::Unit | EntityCategory::Infantry) {
-            return None;
-        }
-        let check_steady =
-            allow_steady && !entities.is_steady_at(slot) && !entities.is_steady_impossible_at(slot);
-        let check_quiet = category == EntityCategory::Unit
-            && !entities.is_quiet_at(slot)
-            && !entities.is_quiet_impossible_at(slot);
-        if !check_steady && !check_quiet {
-            return None;
-        }
+    ) -> Option<RestDecision> {
         let core = entities.core_at(slot);
         let status = core.status();
         let dead = core.health().current() <= 0
@@ -772,12 +724,7 @@ impl Resting<'_> {
             || status.in_limbo()
             || status.is_dying();
         let targeted = core.attack_target().target().is_some();
-        let mut mark = RestMark {
-            slot,
-            id,
-            quiet: Rest::Pending,
-            steady: Rest::Pending,
-        };
+        let mut mark = RestDecision::default();
         if check_quiet && (dead || targeted) {
             mark.quiet = Rest::Blocked;
         }
@@ -798,20 +745,20 @@ impl Resting<'_> {
                 slot,
                 entity,
                 object,
-                self.bombs.has_bomb(id),
+                self.bombs.has_bomb(entity.stable_id()),
                 self.frame,
                 self.rules,
                 speed,
             );
         }
         if check_steady {
-            mark.steady = match self.ai_rests(slot, entity, object) {
+            mark.steady = match self.ai_rests(entities, slot, entity, object) {
                 Rest::Blocked => Rest::Blocked,
                 Rest::Ready(0) => Rest::Ready(()),
                 Rest::Pending | Rest::Ready(_) => Rest::Pending,
             };
         }
-        (!matches!((mark.quiet, mark.steady), (Rest::Pending, Rest::Pending))).then_some(mark)
+        Some(mark)
     }
 }
 
@@ -820,7 +767,6 @@ impl Resting<'_> {
 /// the actor. Sleep still belongs to the turn that saw the owner's power.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn mark_resting_after_pass(
-    _logic: &LogicVector,
     hidden_occupation: &HiddenOccupationGrid,
     entities: &mut EntityStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
@@ -844,7 +790,6 @@ pub(super) fn mark_resting_after_pass(
     let speed = crate::sim::movement::SpeedRules::new(rules, interner, houses);
     let view = Resting {
         hidden_occupation,
-        entities,
         spawn_managers,
         slave_managers,
         bombs,
@@ -855,23 +800,7 @@ pub(super) fn mark_resting_after_pass(
         rules,
         frame: session.binary_frame(),
     };
-    let marks = crate::sim::parallel::filter_map_indices(entities.slot_count(), |index| {
-        view.marks(index, allow_steady, miners, speed)
+    entities.refresh_resting_marks(allow_steady, |entities, slot, quiet, steady| {
+        view.marks(entities, slot, quiet, steady, miners, speed)
     });
-    for RestMark {
-        slot,
-        id,
-        quiet,
-        steady,
-    } in marks
-    {
-        entities.publish_resting_marks_at_slot(
-            slot,
-            id,
-            quiet.ready(),
-            steady.ready().is_some(),
-            matches!(quiet, Rest::Blocked),
-            matches!(steady, Rest::Blocked),
-        );
-    }
 }

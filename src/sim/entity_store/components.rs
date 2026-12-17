@@ -704,8 +704,8 @@ impl MovementHotMut<'_> {
     }
 
     #[inline]
-    pub(crate) fn status_mut(&mut self) -> &mut HotStatus {
-        &mut self.core.status
+    pub(crate) fn on_bridge_mut(&mut self) -> &mut crate::sim::movement::movement_bridge::OnBridge {
+        self.core.status.on_bridge_mut()
     }
 
     #[inline]

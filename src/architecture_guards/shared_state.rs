@@ -137,6 +137,13 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          accessed. There is no map input.",
     ),
     (
+        "sim/entity_store/rest.rs",
+        1,
+        "mark_resting_after_pass reads entity rows and types. The Behind indicator \
+         reads a real bridge deck via `native_fixed_cell_index` and ground via \
+         `ground_fields_at`. Both return None off the map without stamping the Dummy.",
+    ),
+    (
         "sim/house_threat.rs",
         1,
         "detached: each threat contribution runs inside `detached_stamps`, and the \
@@ -281,14 +288,6 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         4,
         "the workers sync and clone the presentation stores and drop the old copy without \
          looking up a cell. The new copy then forks its Dummy",
-    ),
-    (
-        "sim/world/steady_ai.rs",
-        1,
-        "never looks a cell up: the quiet and steady questions asked after the \
-         object pass read each object's record and type. The Behind indicator's \
-         coordinate resolves a bridge deck with `native_fixed_cell_index` and its \
-         ground with `cell()`, which answers `None` off the map",
     ),
     (
         "sim/world/world_hash.rs",

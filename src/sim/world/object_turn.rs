@@ -2542,7 +2542,6 @@ impl Simulation {
         end_turn_streams(&mut self.scenario_rng, self.turn_streams);
         walked?;
         mark_resting_after_pass(
-            &self.substrate.logic,
             &self.substrate.hidden_occupation,
             &mut self.substrate.entities,
             &self.substrate.spawn_managers,

@@ -61,6 +61,7 @@ pub use components::HotRow;
 pub(crate) use components::MovementHotMut;
 pub(crate) use ground_motion::{GroundPoseMut, GroundSteps};
 pub use hot_status::HotStatus;
+pub(crate) use rest::{RestDecision, RestState};
 pub use views::ChecksumColumns;
 
 use crate::map::entities::EntityCategory;

@@ -2944,7 +2944,7 @@ fn apply_pure_one(
                 entity.position = new_pos;
                 super::movement_bridge::apply_bridge_layer_state(
                     &mut entity.locomotor,
-                    hot.status_mut().on_bridge_mut(),
+                    hot.on_bridge_mut(),
                     bridge_update,
                 );
                 entity.seldom.sub_cell.hold(new_sub_cell);
@@ -3416,7 +3416,7 @@ fn apply_pure_one(
                     let sub_cell = if let Some(c) = crossing {
                         super::movement_bridge::apply_bridge_layer_state(
                             &mut entity.locomotor,
-                            hot.status_mut().on_bridge_mut(),
+                            hot.on_bridge_mut(),
                             c.bridge_update,
                         );
                         entity.sub_cell()

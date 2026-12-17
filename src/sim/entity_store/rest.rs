@@ -187,6 +187,46 @@ const WAIT_BLOCKED: u8 = 64;
 /// Neither the stage clock nor estimated health changes with time.
 const CLOCKS_AT_REST: u8 = 128;
 
+/// A negative decision can be retained only if its writer wakes the actor.
+/// Timers and outside dependencies must be reconsidered on the next pass.
+#[derive(Clone, Copy, Default)]
+pub(crate) enum RestState<T> {
+    #[default]
+    Pending,
+    Blocked,
+    Ready(T),
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct RestDecision {
+    /// A quiet result also records whether the locomotor rests.
+    pub(crate) quiet: RestState<bool>,
+    pub(crate) steady: RestState<()>,
+}
+
+impl RestDecision {
+    pub(crate) const STEADY: Self = Self {
+        quiet: RestState::Pending,
+        steady: RestState::Ready(()),
+    };
+
+    #[inline]
+    fn bits(self) -> u8 {
+        let quiet = match self.quiet {
+            RestState::Pending => 0,
+            RestState::Blocked => QUIET_IMPOSSIBLE,
+            RestState::Ready(true) => QUIET | LOCOMOTOR_RESTS,
+            RestState::Ready(false) => QUIET,
+        };
+        let steady = match self.steady {
+            RestState::Pending => 0,
+            RestState::Blocked => STEADY_IMPOSSIBLE,
+            RestState::Ready(()) => STEADY,
+        };
+        quiet | steady
+    }
+}
+
 impl EntityStore {
     /// Mark `stable_id` asleep until frame `wake_at` (above 0): the pass may
     /// count visits before that frame without running the turn. Any mutable hand-out wakes
@@ -312,45 +352,44 @@ impl EntityStore {
         }
     }
 
-    /// Direct-slot resting mark publication for [`crate::sim::world::steady_ai::mark_resting_after_pass`].
-    /// Only updates cache mark bits — does not mutate game state or stamp `written`.
+    /// A plan retained across actor visits must revalidate its original slot.
     #[inline]
     pub(crate) fn publish_resting_marks_at_slot(
         &mut self,
         slot: EntitySlot,
-        stable_id: u64,
-        quiet: Option<bool>,
-        steady: bool,
-        quiet_impossible: bool,
-        steady_impossible: bool,
+        id: u64,
+        decision: RestDecision,
     ) {
-        let mut bits = 0u8;
-        if let Some(locomotor_rests) = quiet {
-            bits |= QUIET;
-            if locomotor_rests {
-                bits |= LOCOMOTOR_RESTS;
-            }
-        } else if quiet_impossible {
-            bits |= QUIET_IMPOSSIBLE;
-        }
-        if steady {
-            bits |= STEADY;
-        } else if steady_impossible {
-            bits |= STEADY_IMPOSSIBLE;
-        }
-        if bits == 0 {
-            return;
-        }
-        if let Some(slot) = self.resolve_slot(Some(slot), stable_id) {
-            self.cols.rest.cells[slot.index()].marks |= bits;
+        if let Some(slot) = self.resolve_slot(Some(slot), id) {
+            self.cols.rest.cells[slot.index()].marks |= decision.bits();
         }
     }
 
-    /// Direct-slot check for `QUIET_IMPOSSIBLE` without hashing `stable_id`.
-    #[inline]
-    pub(crate) fn is_quiet_impossible_at(&self, slot: EntitySlot) -> bool {
-        debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
-        self.cols.rest.cells[slot.index()].marks & QUIET_IMPOSSIBLE != 0
+    /// The parallel read and its publication hold one exclusive store borrow.
+    /// Slots cannot move between them. Carry only the row number and new flags.
+    pub(crate) fn refresh_resting_marks(
+        &mut self,
+        allow_steady: bool,
+        decide: impl Fn(&Self, EntitySlot, bool, bool) -> Option<RestDecision> + Sync,
+    ) {
+        use crate::map::entities::EntityCategory::{Infantry, Unit};
+        let changes = crate::sim::parallel::filter_map_indices(self.slot_count(), |index| {
+            let category = self.cols.classes.tags()[index]?;
+            let flags = self.cols.rest.cells[index].marks;
+            let quiet = category == Unit && flags & (QUIET | QUIET_IMPOSSIBLE) == 0;
+            let steady = allow_steady
+                && matches!(category, Infantry | Unit)
+                && flags & (STEADY | STEADY_IMPOSSIBLE) == 0;
+            if !quiet && !steady {
+                return None;
+            }
+            let slot = self.cols.slots.at(index)?;
+            let bits = decide(self, slot, quiet, steady)?.bits();
+            (bits != 0).then_some((slot.index() as u32, bits))
+        });
+        for (index, bits) in changes {
+            self.cols.rest.cells[index as usize].marks |= bits;
+        }
     }
 
     /// Direct-slot check for `STEADY_IMPOSSIBLE` without hashing `stable_id`.

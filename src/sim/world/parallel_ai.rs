@@ -45,8 +45,7 @@ use crate::sim::world::quiet_units::check_quiet;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::world::steady_ai::{
     LOCAL_TICK_CHARGE, LOCAL_TICK_FIRING_COUNTER, LOCAL_TICK_FLASHING, LOCAL_TICK_ROCKING,
-    LOCAL_TICK_VOXEL_RECOIL, SteadyOrLocalTicks, passive_block_due,
-    steady_candidate_or_local_ticks, steady_visit,
+    LOCAL_TICK_VOXEL_RECOIL, passive_block_due, planned_local_ticks, steady_visit,
 };
 use crate::sim::world::techno_ai::{
     Healing, PlannedPassiveScan, ScanAnswer, ScanBatch, SteadyHandler, area_guard_rate_epilogue,
@@ -343,15 +342,14 @@ fn compute_pre_move_one(
         return PreMovePlan::Deferred;
     };
     let object = view.rules.object_by_handle(handle);
-    let (newly_steady, local_ticks) = if already_steady {
-        (false, 0)
+    let local_ticks = if already_steady {
+        0
+    } else if let Some(ticks) = planned_local_ticks(view, slot, entity, object, handle) {
+        ticks
     } else {
-        match steady_candidate_or_local_ticks(view, slot, entity, object, handle) {
-            SteadyOrLocalTicks::Steady => (true, 0),
-            SteadyOrLocalTicks::LocalTicks(ticks) => (false, ticks),
-            SteadyOrLocalTicks::Deferred => return PreMovePlan::Deferred,
-        }
+        return PreMovePlan::Deferred;
     };
+    let newly_steady = !already_steady && local_ticks == 0;
     let entered_quiet = already_steady && world.entities.is_quiet_at(slot);
     #[cfg(debug_assertions)]
     if entered_quiet {
@@ -369,12 +367,12 @@ fn compute_pre_move_one(
         );
     }
     let status = world.entities.status_at(slot);
-    if status.is_dying()
-        || !status.is_object_alive()
-        || (!entered_quiet && (entity.ai_frozen(status) || entity.active_tube().is_some()))
-    {
+    if status.is_dying() || !status.is_object_alive() {
         return PreMovePlan::Deferred;
     }
+    // Both the cached decision and a fresh plan require an actor outside
+    // tunnels with no warp work. Entering either wakes the actor.
+    debug_assert!(!entity.ai_frozen(status) && entity.active_tube().is_none());
     let retry = if already_steady {
         PreMovePlan::DeferredFullAi
     } else {
@@ -1118,6 +1116,40 @@ mod tests {
             plans_rediscovered[0],
             PreMovePlan::SteadyFoot(FootVisit {slot: s, newly_steady: true, ..}) if s == slot
         ));
+    }
+
+    #[test]
+    fn both_warp_writers_cancel_a_steady_turn_before_planning() {
+        let rules = minimal_rules();
+        for delayed in [false, true] {
+            let mut sim = rival_arena(&rules, 0x33);
+            sim.session_mut_for_test()
+                .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+            sim.sleep_idle_objects(true);
+            let tank = sim
+                .spawn_object("MTNK", "Americans", 12, 12, 0, &rules)
+                .unwrap();
+            let entities = &mut sim.substrate.entities;
+            entities.set_steady(tank);
+            assert!(entities.is_steady(tank));
+            if delayed {
+                entities
+                    .get_mut(tank)
+                    .unwrap()
+                    .seldom
+                    .warp_in_extra_delay
+                    .keep_until(2);
+            } else {
+                entities.status_mut(tank).unwrap().enter_warp_out();
+            }
+            assert!(!entities.is_steady(tank));
+            let dummy = sim.effective_shared_cell_dummy();
+            let view = make_view(&sim, &rules, &dummy);
+            assert!(matches!(
+                compute_pre_move_batch(&view, &[tank])[0],
+                PreMovePlan::Deferred
+            ));
+        }
     }
 
     #[test]
@@ -2304,18 +2336,12 @@ mod tests {
         sim.substrate.entities.publish_resting_marks_at_slot(
             target_slot,
             target_id,
-            None,
-            true,
-            false,
-            false,
+            crate::sim::entity_store::RestDecision::STEADY,
         );
         sim.substrate.entities.publish_resting_marks_at_slot(
             watcher_slot,
             watcher_id,
-            None,
-            true,
-            false,
-            false,
+            crate::sim::entity_store::RestDecision::STEADY,
         );
         sim.substrate.entities.begin_pass();
 
