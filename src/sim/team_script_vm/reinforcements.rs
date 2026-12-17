@@ -982,6 +982,9 @@ impl SimTeamReinforcements for Simulation {
                 let Some(member) = member else {
                     continue;
                 };
+                // The constructor and the post-construction hooks below all
+                // address this member by id; focus it once.
+                self.focus_entity(member);
                 // CreateMembers65DE7B calls StorageClass::AddAmount6C9690
                 // after the concrete ctor zeroes storage, before veterancy.
                 // Positive u16 capacities are exact in the native f32 slot.
@@ -1147,6 +1150,9 @@ impl SimTeamReinforcements for Simulation {
         }
         let mut placed_any = false;
         for &member in members {
+            // Placement, the mission queue/commence and the Birth event all
+            // address the same member; keep its slot focused across them.
+            self.focus_entity(member);
             if cell == (0, 0) {
                 // Residual: a member that fails all eight directions, or whose
                 // search returns Cell (0,0) (65E5DC..65E5F4), is deleted at

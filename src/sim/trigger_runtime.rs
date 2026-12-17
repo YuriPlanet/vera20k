@@ -554,6 +554,13 @@ struct TriggerIndexes {
         usize,
         crate::util::lookup_hash::LookupMap<crate::sim::intern::InternedId, Option<usize>>,
     ),
+    /// Derived cache: `team_types.len()` and ASCII-lowercased TeamType name to
+    /// its TeamType Tag ordinal. `attach_team_trigger_tag` otherwise scans the
+    /// whole `team_types` vector once per distinct TeamType.
+    team_type_tag_by_name: (
+        usize,
+        crate::util::lookup_hash::LookupMap<String, Option<usize>>,
+    ),
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]

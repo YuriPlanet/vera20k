@@ -98,6 +98,11 @@ impl Houses {
             house.configure_spatial_threat_grid(grid);
         }
     }
+
+    #[inline]
+    pub(crate) fn cell_grid(&self) -> crate::map::cell_index::CellGrid {
+        self.cell_grid
+    }
     /// Append a constructed House to the array under its own name.
     ///
     /// Panics when a House of that name is already registered: scenario

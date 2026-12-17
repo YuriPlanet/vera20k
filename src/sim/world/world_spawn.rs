@@ -2624,6 +2624,9 @@ impl Simulation {
             hot.stamp_mover_facts(MoverFacts::stamp(object));
         }
         substrate.entities.insert_with_hot(ge, hot);
+        // The constructor completion, manager imports and tracking below all
+        // address this new object; keep its slot focused for their lookups.
+        substrate.entities.focus(stable_id);
         substrate.import_capture_manager_cache(stable_id);
         substrate.import_cloak_cache(stable_id);
         if let Some(object) = obj

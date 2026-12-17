@@ -493,6 +493,12 @@ impl Simulation {
         &self.substrate.entities
     }
 
+    /// Keep `stable_id`'s storage slot focused for repeated id lookups in
+    /// the current owner operation. A lookup hint only; answers never change.
+    pub fn focus_entity(&mut self, stable_id: u64) {
+        self.substrate.entities.focus(stable_id);
+    }
+
     /// The raw per-cell occupation bits. Read access for systems above sim/.
     pub fn raw_cell_occupation(&self) -> &crate::sim::occupancy::RawCellOccupationGrid {
         &self.substrate.raw_cell_occupation
