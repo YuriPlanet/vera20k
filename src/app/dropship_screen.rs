@@ -2681,26 +2681,27 @@ fn cameo_full_uv(
     Some((entry.uv_origin, entry.uv_size, width / height))
 }
 
-/// A small neutral "art missing" mark for a card whose cameo did not load.
-fn neo_missing_art(out: &mut Vec<SpriteInstance>, r: [i32; 4], u: f32) {
+/// Size the missing-art mark with the cameo image area, including smaller cards.
+fn neo_missing_art_bars(r: [i32; 4]) -> [[i32; 4]; 3] {
     let cx = r[0] + r[2] / 2;
     let cy = r[1] + r[3] / 2;
-    let w = ((18.0 * u).round() as i32).max(8);
-    let h = ((3.0 * u).round() as i32).max(2);
-    let gap = ((5.0 * u).round() as i32).max(2);
-    for row in 0..3 {
-        let half = w / 2 - row * ((3.0 * u).round() as i32).max(1);
-        filled(
-            out,
-            [
-                cx - half.max(2),
-                cy - gap + row * ((h + gap) / 2),
-                half.max(2) * 2,
-                h,
-            ],
-            [0.36, 0.58, 0.82],
-            0.55,
-        );
+    let width = (r[2] * 3 / 4).max(2);
+    let height = (r[3] / 10).max(2);
+    let step = (r[3] / 3).max(height + 1);
+    std::array::from_fn(|row| {
+        let bar_width = width - row as i32 * width / 5;
+        [
+            cx - bar_width / 2,
+            cy + (row as i32 - 1) * step - height / 2,
+            bar_width,
+            height,
+        ]
+    })
+}
+
+fn neo_missing_art(out: &mut Vec<SpriteInstance>, r: [i32; 4]) {
+    for bar in neo_missing_art_bars(r) {
+        filled(out, bar, [0.36, 0.58, 0.82], 0.55);
     }
 }
 
@@ -2712,7 +2713,6 @@ fn neo_picture(
     rect: [i32; 4],
     ty: &LoadoutType,
     shade: f32,
-    u: f32,
 ) {
     if let Some(entry) = atlas.and_then(|atlas| atlas.cameo(&ty.id, false)) {
         // Keep the whole cameo and its native proportions inside the card.
@@ -2746,7 +2746,7 @@ fn neo_picture(
         }
     } else {
         filled(fills, rect, [0.07, 0.13, 0.21], 1.0);
-        neo_missing_art(fills, rect, u);
+        neo_missing_art(fills, rect);
     }
 }
 
@@ -3107,7 +3107,6 @@ fn render_remastered(
                 *image,
                 &ty,
                 if fixed { 0.48 } else { 1.0 },
-                u,
             );
         } else {
             neo_empty_marker(&mut solids, *image, u);
@@ -3285,7 +3284,6 @@ fn render_remastered(
             *image,
             ty,
             if dim { 0.48 } else { 1.0 },
-            u,
         );
 
         filled(
@@ -3626,7 +3624,6 @@ fn render_remastered(
             rect,
             &drag.ty,
             0.5,
-            u,
         );
     }
     let hovered = hovered_list.cloned().or_else(|| {
@@ -4570,5 +4567,17 @@ mod tests {
         }
         let three = RemasteredLayout::new([1024, 768], 3);
         assert_eq!(three.slot_images[0][2..], [64, 51]);
+    }
+
+    #[test]
+    fn remastered_missing_art_scales_with_cameo_area() {
+        for image in [[768, 94, 96, 77], [54, 119, 64, 51]] {
+            let bars = neo_missing_art_bars(image);
+            assert_eq!(bars[0][2], image[2] * 3 / 4);
+            for bar in bars {
+                assert!(bar[0] >= image[0] && bar[0] + bar[2] <= image[0] + image[2]);
+                assert!(bar[1] >= image[1] && bar[1] + bar[3] <= image[1] + image[3]);
+            }
+        }
     }
 }
