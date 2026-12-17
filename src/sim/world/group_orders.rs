@@ -433,10 +433,18 @@ pub(super) fn adjust_staged_megamission_destinations(
         let plain_move = rules.general.astar_corridor
             && matches!(key.action, 2 | MoveTogetherRecord::OPCODE)
             && key.target_kind == 0;
-        let mut destinations = group_destination::distribute_on_terrain(
+        let mut destinations = group_destination::distribute(
             clicked_target,
             &members,
-            Some(terrain),
+            |origin, destinations| {
+                crate::sim::pathfinding::Passage::landing_slots(
+                    terrain,
+                    (origin.0 as u16, origin.1 as u16),
+                    (clicked_target.0 as u16, clicked_target.1 as u16),
+                    members.iter().map(|m| m.source_cell),
+                    destinations,
+                )
+            },
             |member| {
                 use crate::rules::locomotor_type::{LocomotorKind, SpeedType};
                 plain_move

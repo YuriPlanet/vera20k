@@ -1,12 +1,6 @@
-//! MegaMission group-destination adjustment.
-//!
-//! Active `gamemd.exe` does not spread a selected group in radial rings.  For
-//! each consecutive equal-action/equal-target run, `0x0064CDA0` resolves the
-//! FootClass members, chooses the member nearest the group's 3D centroid as an
-//! anchor, sorts by 3D distance from that anchor, gives the first the clicked
-//! cell, and probes six cells along each other member's anchor-relative
-//! direction. Members in an assigned member's source cell, the first's
-//! included, take its destination unprobed.
+//! Sort a movement run by distance from the actor nearest its centroid.
+//! The closest keeps the click. Others probe along their relative ray,
+//! sharing a destination with anyone who started in the same cell.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,13 +11,15 @@ use crate::util::native_x87::{
 #[path = "formation_flow.rs"]
 mod formation_flow;
 
+type Cell = (i16, i16);
+
 const MAX_CANDIDATE_PROBES: usize = 6;
 
 fn spread_reach(source_cells: usize) -> i32 {
     source_cells.isqrt().max(MAX_CANDIDATE_PROBES) as i32
 }
 
-/// One resolved FootClass member in its original staged-command order.
+/// One mobile actor in its original command order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GroupDestinationMember {
     /// Offset of this command within the staged run.
@@ -33,17 +29,12 @@ pub struct GroupDestinationMember {
     pub coord: [i32; 3],
     /// Cell returned by the member's source-cell virtual.
     pub source_cell: (i16, i16),
-    /// Cell of the member's navigation coordinate (vt+0x4C at `0x0064D27A`:
-    /// the active locomotor's head, else its Location). Its probe ray starts
-    /// here, which is one cell ahead of `coord` for a member on the move.
+    /// A moving unit probes from its next navigation cell.
     pub navigation_cell: (i32, i32),
 }
 
-/// Read-only results of the native candidate gates.
-///
-/// The caller computes these in native order: playfield, zone, then
-/// `Can_Enter_Cell`.  The distributor deliberately interprets the return code
-/// only after the temporary-reservation and height gates.
+/// Probe results in evaluation order. The distributor interprets entry
+/// only after temporary reservations and height have been checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CandidateFacts {
     pub in_playfield: bool,
@@ -72,10 +63,10 @@ struct SourceCell {
 /// Return one destination per member in command order. Earlier assignments
 /// have first claim. Only a vehicle starting alone may seek an overflow slot.
 /// Check proposed bridge landings with the same movement rules.
-pub fn distribute_on_terrain(
+pub fn distribute(
     clicked_target: (i16, i16),
     members: &[GroupDestinationMember],
-    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    landing_slots: impl FnOnce(Cell, &[Cell]) -> Option<Vec<Cell>>,
     can_spread: impl Fn(&GroupDestinationMember) -> bool,
     mut candidate_facts: impl FnMut(&GroupDestinationMember, (i16, i16)) -> CandidateFacts,
 ) -> Vec<(i16, i16)> {
@@ -249,14 +240,8 @@ pub fn distribute_on_terrain(
             &mut candidate_facts,
         );
         if reserved_cells.len() == members.len()
-            && let Some(terrain) = terrain
-            && let Some(slots) = crate::sim::pathfinding::Passage::landing_slots(
-                terrain,
-                (anchor_source_cell.0 as u16, anchor_source_cell.1 as u16),
-                (clicked_target.0 as u16, clicked_target.1 as u16),
-                members.iter().map(|m| m.source_cell),
-                &destinations,
-            )
+            && let Some(slots) = landing_slots(anchor_source_cell, &destinations)
+            && slots.len() == members.len()
             && members
                 .iter()
                 .zip(&slots)
@@ -330,7 +315,7 @@ fn stored_f32_to_i16(value: NativeF32Bits) -> i16 {
     X87Chop53::ftol_i64(value).expect("candidate probe fits a signed integer") as i16
 }
 
-#[cfg(all(test, tests_sim_world))]
+#[cfg(all(test, tests_sim_formations))]
 mod tests {
     use super::*;
 
@@ -339,7 +324,7 @@ mod tests {
         members: &[GroupDestinationMember],
         facts: impl FnMut(&GroupDestinationMember, (i16, i16)) -> CandidateFacts,
     ) -> Vec<(i16, i16)> {
-        distribute_on_terrain(target, members, None, |_| false, facts)
+        distribute(target, members, |_, _| None, |_| false, facts)
     }
 
     fn distribute_with_overflow(
@@ -348,7 +333,7 @@ mod tests {
         can_spread: impl Fn(&GroupDestinationMember) -> bool,
         facts: impl FnMut(&GroupDestinationMember, (i16, i16)) -> CandidateFacts,
     ) -> Vec<(i16, i16)> {
-        distribute_on_terrain(target, members, None, can_spread, facts)
+        distribute(target, members, |_, _| None, can_spread, facts)
     }
 
     fn member(command_index: usize, entity_id: u64, cell: (i16, i16)) -> GroupDestinationMember {
@@ -371,6 +356,41 @@ mod tests {
         height_band_ok: true,
         can_enter_code: 0,
     };
+
+    #[test]
+    fn only_a_complete_and_clear_bridge_landing_replaces_the_spread() {
+        let group = [
+            member(3, 10, (4, 4)),
+            member(8, 11, (5, 4)),
+            member(12, 12, (6, 4)),
+        ];
+        let target = (30, 4);
+        let original = distribute_group_destinations(target, &group, |_, _| CLEAR);
+        let landing = [(29, 6), (30, 6), (31, 6)];
+        let assign = |slots: &[Cell], blocked: Option<u64>| {
+            distribute(
+                target,
+                &group,
+                |anchor, current| {
+                    assert_eq!(anchor, (5, 4));
+                    assert_eq!(current, &original);
+                    Some(slots.to_vec())
+                },
+                |_| true,
+                |m, cell| CandidateFacts {
+                    can_enter_code: if Some(m.entity_id) == blocked && cell.1 == 6 {
+                        7
+                    } else {
+                        0
+                    },
+                    ..CLEAR
+                },
+            )
+        };
+        assert_eq!(assign(&landing[..2], None), original);
+        assert_eq!(assign(&landing, Some(11)), original);
+        assert_eq!(assign(&landing, None), landing);
+    }
 
     #[test]
     fn vehicles_keep_the_first_assignments_and_fill_the_rest_of_a_large_formation() {

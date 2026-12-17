@@ -1,0 +1,31 @@
+[package]
+name = "vera20k-sim-formations"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Deterministic group destinations, shared slots and formation alignment"
+publish = false
+build = "../../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+[package.metadata.test-groups]
+sim-formations = ["sim"]
+
+[features]
+wasm = ["vera20k-util/wasm"]
+wasm-threads = ["wasm", "vera20k-util/wasm-threads"]
+test-support = []
+test-focus = []
+tests-sim-formations = []
+
+[dependencies]
+vera20k-util = { path = "../../util" }
+
+[lints]
+workspace = true

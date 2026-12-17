@@ -4628,6 +4628,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vera20k-sim-formations"
+version = "0.1.0"
+dependencies = [
+ "vera20k-util",
+]
+
+[[package]]
 name = "vera20k-sim-order"
 version = "0.1.0"
 dependencies = [
@@ -4696,6 +4703,7 @@ dependencies = [
  "vera20k-rules",
  "vera20k-sim-base",
  "vera20k-sim-bridge",
+ "vera20k-sim-formations",
  "vera20k-sim-order",
  "vera20k-sim-pathfinding",
  "vera20k-sim-production",

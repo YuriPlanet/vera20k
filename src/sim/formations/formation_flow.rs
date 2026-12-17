@@ -1,10 +1,8 @@
 //! Route-aware matching for plain vehicle spreads. Explicitly drawn
 //! destinations do not form a shared click and stay with their owners.
 
-use super::{CandidateFacts, GroupDestinationMember};
+use super::{CandidateFacts, Cell, GroupDestinationMember};
 use std::collections::{BTreeSet, VecDeque};
-
-type Cell = (i16, i16);
 
 pub(super) fn clear(f: CandidateFacts) -> bool {
     f.in_playfield && f.same_zone && f.height_band_ok && f.can_enter_code == 0

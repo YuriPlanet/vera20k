@@ -46,7 +46,7 @@ sim-world-techno = ["sim::world::techno"]
 
 [package.metadata.test-groups-follow]
 sim-combat-a-c = ["vera20k-sim-radiation"]
-sim-movement = ["vera20k-sim-runtime:sim-motion"]
+sim-movement = ["vera20k-sim-runtime:sim-motion", "vera20k-sim-formations"]
 sim-production = ["vera20k-sim-production"]
 
 [features]
@@ -56,6 +56,7 @@ wasm = [
     "vera20k-rules/wasm",
     "vera20k-map/wasm",
     "vera20k-sim-base/wasm",
+    "vera20k-sim-formations/wasm",
     "vera20k-sim-order/wasm",
     "vera20k-sim-pathfinding/wasm",
     "vera20k-sim-bridge/wasm",
@@ -70,6 +71,7 @@ wasm-threads = [
     "wasm",
     "vera20k-util/wasm-threads",
     "vera20k-sim-base/wasm-threads",
+    "vera20k-sim-formations/wasm-threads",
     "vera20k-sim-order/wasm-threads",
     "vera20k-sim-pathfinding/wasm-threads",
     "vera20k-sim-bridge/wasm-threads",
@@ -97,6 +99,7 @@ test-support = [
     "vera20k-rules/test-support",
     "vera20k-map/test-support",
     "vera20k-sim-base/test-support",
+    "vera20k-sim-formations/test-support",
     "vera20k-sim-order/test-support",
     "vera20k-sim-storage/test-support",
     "vera20k-sim-pathfinding/test-support",
@@ -134,6 +137,7 @@ vera20k-map = { path = "../../map" }
 vera20k-sim-base = { path = "../base" }
 vera20k-sim-tracks = { path = "../tracks" }
 vera20k-sim-storage = { path = "../storage" }
+vera20k-sim-formations = { path = "../formations" }
 vera20k-sim-order = { path = "../order" }
 vera20k-sim-pathfinding = { path = "../pathfinding" }
 vera20k-sim-bridge = { path = "../bridge_state" }
@@ -171,6 +175,7 @@ vera20k-rules = { path = "../../rules", features = ["test-support"] }
 vera20k-map = { path = "../../map", features = ["test-support"] }
 vera20k-sim-base = { path = "../base", features = ["test-support"] }
 vera20k-sim-storage = { path = "../storage", features = ["test-support"] }
+vera20k-sim-formations = { path = "../formations", features = ["test-support"] }
 vera20k-sim-order = { path = "../order", features = ["test-support"] }
 vera20k-sim-pathfinding = { path = "../pathfinding", features = ["test-support"] }
 vera20k-sim-bridge = { path = "../bridge_state", features = ["test-support"] }

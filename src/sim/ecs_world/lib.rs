@@ -142,7 +142,6 @@ pub mod sim {
         pub mod drive_state;
         pub mod facing_class;
         pub mod fly_height;
-        pub mod group_destination;
         pub mod hover_state;
         pub mod infantry_entry;
         pub mod jumpjet_state;
