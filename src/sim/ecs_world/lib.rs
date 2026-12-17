@@ -30,7 +30,7 @@
 compile_error!("browser builds require --features wasm");
 
 // Lower crates at the exact `crate::...` paths the simulation expects.
-use vera20k_map::{map, rules};
+use vera20k_map::{map, rules, skirmish_modes};
 use vera20k_skirmish_launch::skirmish_launch;
 use vera20k_util::util;
 
@@ -81,6 +81,7 @@ pub mod sim {
     pub mod flashing_state;
     pub mod game_entity_state;
     pub mod gate_runtime_state;
+    pub mod house_diplomacy_state;
     pub mod house_threat_state;
     pub mod house_tracking_state;
     pub mod hunter_seeker_state;
@@ -93,7 +94,9 @@ pub mod sim {
     pub mod power_system_state;
     pub mod powered_by_state;
     pub mod powered_unit_state;
+    pub mod projectile_state;
     pub mod radar_jammer_state;
+    pub mod scenario_session_state;
     pub mod sensor_lifecycle_state;
     pub mod shield_state;
     pub mod slave_manager_state;
@@ -301,7 +304,9 @@ pub mod sim {
     }
 
     pub mod vision {
+        pub mod fog_objects_state;
         pub mod shroud_knowledge_state;
+        pub mod vision_state;
     }
 
     pub mod aircraft {
@@ -368,6 +373,7 @@ pub mod sim {
         pub mod turret_rotate_state;
         pub mod unit_post_state;
         pub mod world_orders_state;
+        pub mod world_state;
 
         pub use network_queue::{
             NetworkInterruption, NetworkQueueContext, NetworkQueueError, NetworkQueuePass,
