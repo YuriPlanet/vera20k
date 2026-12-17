@@ -667,9 +667,20 @@ fn stacking_cell_entry_verdict(
 /// episode through ordinary route selection and paid Drive curves.
 #[test]
 fn repro_two_moving_vehicles_pass_through_each_other() {
-    let Some((mut sim, rules, grid)) = stacking_world(24) else {
+    check_head_on_vehicles(false);
+}
+
+#[test]
+fn corridor_head_on_vehicles_dodge_and_reach_both_destinations() {
+    check_head_on_vehicles(true);
+}
+
+fn check_head_on_vehicles(corridor: bool) {
+    let Some(mut rules) = crate::rules::retail_ini_fixture::retail_rulesmd_rules() else {
         return;
     };
+    rules.general.astar_corridor = corridor;
+    let (mut sim, rules, grid) = stacking_navigation_world(rules, 24);
 
     let west = sim
         .spawn_object("MTNK", "Americans", 5, 10, 64, &rules)
@@ -796,6 +807,26 @@ fn repro_two_moving_vehicles_pass_through_each_other() {
     }
     if snapshots.len() > 10 {
         println!("    ... ({} more)", snapshots.len() - 10);
+    }
+
+    // Corridor starts the dodge earlier than the original pathfinder.
+    // Pin the separate crossing measured on this map and verify both orders
+    // finish. A stopped pair must not pass a separation check by standing still.
+    if corridor {
+        let (gap, tick) = closest_approach.expect("both movers sampled");
+        assert!(gap >= 107, "closest approach {gap} at tick {tick}");
+        if let Some((_, _, shared_gap, tick)) = shared_cell_approach {
+            assert!(shared_gap >= 109, "shared gap {shared_gap} at tick {tick}");
+        }
+        assert!(shared_ticks.len() <= 2, "shared on ticks {shared_ticks:?}");
+        assert_eq!(stacking_cells(&sim, &ids), [(west, 16, 10), (east, 4, 10)]);
+        assert!(
+            ids.iter()
+                .all(|&id| crate::sim::movement::motion_query::is_moving(
+                    sim.substrate.entities.get(id).unwrap()
+                ) == Some(false))
+        );
+        return;
     }
 
     // THE REPORTED SYMPTOM, MEASURED. This is the only fixture in the repo known
@@ -1069,10 +1100,21 @@ fn group_spread(sim: &Simulation, rules: &RuleSet, ids: &[u64]) -> Vec<(u16, u16
 /// the target.
 #[test]
 fn a_group_spread_asks_each_members_can_enter_cell_at_the_target_height() {
+    check_group_spread_height(false);
+}
+
+#[test]
+fn corridor_rechecks_the_target_height_when_a_vehicle_needs_a_spare_slot() {
+    check_group_spread_height(true);
+}
+
+fn check_group_spread_height(corridor: bool) {
     use crate::sim::movement::fresh_oracle_seam::{self, FreshCallRecord};
-    let Some((mut sim, rules, _)) = stacking_world(32) else {
+    let Some(mut rules) = crate::rules::retail_ini_fixture::retail_rulesmd_rules() else {
         return;
     };
+    rules.general.astar_corridor = corridor;
+    let (mut sim, rules, _) = stacking_navigation_world(rules, 32);
     sim.map
         .resolved_terrain
         .as_mut()
@@ -1087,7 +1129,8 @@ fn a_group_spread_asks_each_members_can_enter_cell_at_the_target_height() {
         .spawn_object("MTNK", "Americans", 8, 6, 64, &rules)
         .expect("tank spawns");
 
-    fresh_oracle_seam::install(vec![7, 0], Vec::new());
+    let codes = if corridor { vec![7, 0, 0] } else { vec![7, 0] };
+    fresh_oracle_seam::install(codes, Vec::new());
     let targets = group_spread(&sim, &rules, &[west, east]);
     let (records, unused) = fresh_oracle_seam::finish();
 
@@ -1097,9 +1140,17 @@ fn a_group_spread_asks_each_members_can_enter_cell_at_the_target_height() {
         height: 2,
         code,
     };
-    assert_eq!(records, [asked((19, 20), 7), asked((18, 20), 0)]);
     assert_eq!(unused, 0);
-    assert_eq!(targets, [(20, 20), (20, 20)]);
+    if corridor {
+        assert_eq!(
+            records,
+            [asked((19, 20), 7), asked((18, 20), 0), asked((18, 20), 0)]
+        );
+        assert_eq!(targets, [(18, 20), (20, 20)]);
+    } else {
+        assert_eq!(records, [asked((19, 20), 7), asked((18, 20), 0)]);
+        assert_eq!(targets, [(20, 20), (20, 20)]);
+    }
 }
 
 /// Infantry members ask InfantryClass's own `Can_Enter_Cell`. A target with
