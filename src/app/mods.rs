@@ -396,6 +396,16 @@ fn find_folder(mods_dir: &Path, name: &str) -> Option<(String, PathBuf)> {
 /// is kept either.
 const HAS_FOLDER: bool = !cfg!(all(target_arch = "wasm32", target_os = "unknown"));
 
+/// Whether a file in the mod's folder itself is encrypted (`content_crypt`).
+fn holds_encrypted_files(dir: &Path) -> bool {
+    file_system::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            file_system::is_file(&path) && crate::util::content_crypt::file_is_encrypted(&path)
+        })
+    })
+}
+
 /// The mod that `wanted` names in `Mods`, or why it cannot be used, said in
 /// the player's language. Prepare the selected sources before reading their
 /// `mod.ini`, so a patch can replace it along with other files.
@@ -434,6 +444,12 @@ fn resolve(
             "VERA:ModNeedsNewer",
             &[("mod", &title), ("needs", &needs), ("version", &version)],
         ));
+    }
+    // An encrypted mod reads only through the launcher's decoder: without one,
+    // its files would read as missing and the game would run on the rest.
+    if !crate::util::content_crypt::installed() && holds_encrypted_files(&dir) {
+        log::warn!("Mod {folder} is encrypted and no content decoder was handed over");
+        return Err(crate::i18n::tr_fill("VERA:ModEncrypted", &[("mod", &title)]));
     }
     Ok(ActiveMod {
         folder,
