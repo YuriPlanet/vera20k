@@ -517,27 +517,42 @@ impl Simulation {
             position,
             rules,
         );
-        if is_water && !above_deck {
-            if rules.phobos() {
-                // Phobos hook `AnimClass_AI_HasExtras_Expired` @ 0x423CC7:
-                // `HandleDebrisImpact` replaces the stock landing block.
-                let changed = if config.phobos_explode_on_water {
-                    self.phobos_anim_debris_impact_dry(
-                        config,
-                        rules,
-                        overlay_registry,
-                        position,
-                        owner_house,
-                        frame_effects,
-                    )
-                } else {
-                    self.phobos_anim_debris_impact_water(config, rules, location, owner_house);
-                    false
-                };
-                return Ok(changed);
-            }
+        let water = is_water && !above_deck;
+        if water && rules.phobos() && !config.phobos_explode_on_water {
+            // Phobos hook `AnimClass_AI_HasExtras_Expired` @ 0x423CC7:
+            // `HandleDebrisImpact` water branch when `ExplodeOnWater` is off.
+            let object_placement_scope_depth = self.object_placement_scope_depth();
+            phobos_anim_debris_impact_water(
+                object_placement_scope_depth,
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &self.houses,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                config,
+                rules,
+                location,
+                owner_house,
+            );
+            return Ok(false);
+        }
+        if water && !rules.phobos() {
             let mut bridge_state_changed = false;
-            if rules.kratos() && !rules.phobos() {
+            if rules.kratos() {
                 // Kratos `0x423CD5` hook (`src/Hooks/AnimExtHook.cpp`):
                 // Explosion_Damage(true, false) applies the anim's area
                 // damage (or its `Weapon=` bullet) with its own house as
@@ -715,14 +730,108 @@ impl Simulation {
         // is on; stock leaves them houseless.
         let kratos_owner = if rules.kratos() { owner_house } else { None };
         if rules.phobos() {
-            bridge_state_changed = self.phobos_anim_debris_impact_dry(
-                config,
-                rules,
-                overlay_registry,
-                position,
-                owner_house,
-                frame_effects,
-            );
+            // Phobos `AnimExt::HandleDebrisImpact` dry branch
+            // (`Ext/Anim/Body.cpp`): the warhead first — full
+            // `WarheadTypeExt::DetonateAt` when `Warhead.Detonate=`, else area
+            // damage plus flashbang — then the `ExpireAnim` with draw flags
+            // `0x2600` and z-adjust 0.
+            let mut changed = false;
+            if let Some(warhead_name) = config.warhead.as_deref()
+                && let Some(warhead) = rules.warhead(warhead_name)
+                && let Ok(damage) = X87Chop53::load_f64(config.damage).and_then(X87Chop53::ftol_i64)
+            {
+                let damage = damage as i32;
+                let warhead_ref = self.interner.intern(warhead_name);
+                let impact = ProjectileCoord::new(position.x, position.y, position.z);
+                if config.phobos_warhead_detonate {
+                    let detonation = crate::sim::projectile::ProjectileDetonation {
+                        projectile_id: 0,
+                        source_id: crate::sim::combat::RAD_NO_ATTACKER,
+                        target: crate::sim::projectile::ProjectileTarget::None,
+                        impact,
+                        payload: crate::sim::projectile::ProjectilePayload::new(
+                            damage,
+                            warhead_ref,
+                            None,
+                            warhead.bright,
+                        ),
+                        reason: crate::sim::projectile::ProjectileDetonationReason::CritWarhead,
+                    };
+                    changed = self.commit_attach_effect_detonations(
+                        &[detonation],
+                        rules,
+                        overlay_registry,
+                        frame_effects,
+                    );
+                } else {
+                    changed = crate::sim::combat::world_receiver::apply_area_damage(
+                        self,
+                        rules,
+                        overlay_registry,
+                        impact,
+                        damage,
+                        warhead,
+                        warhead.tiberium,
+                        (
+                            crate::sim::combat::RAD_NO_ATTACKER,
+                            owner_house,
+                            warhead_ref,
+                        ),
+                        frame_effects,
+                    )
+                    .bridge_state_changed;
+                    if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+                        rules.phobos(),
+                        Some(warhead),
+                        &mut self.main_rng,
+                    ) {
+                        self.combat_light_requests.emit(
+                            crate::sim::combat::CombatLightRequest::Impact {
+                                target_id: None,
+                                damage,
+                                warhead_ref,
+                                coord: impact,
+                                force_create: false,
+                                flags: 0,
+                            },
+                        );
+                    }
+                }
+            }
+            if let Some(expire) = config.expire_anim.as_deref() {
+                spawn_named_anim_with_owner(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    rules,
+                    expire,
+                    location,
+                    0,
+                    BOUNCE_EXPIRE_DRAW_FLAGS,
+                    0,
+                    NamedAnimOwner::PhobosSetAnimOwnerHouseKind {
+                        owner: owner_house,
+                        houses: &self.houses,
+                    },
+                );
+            }
+            bridge_state_changed = changed;
         } else {
             if let Some(expire) = config.expire_anim.as_deref() {
                 spawn_named_anim_with_owner(
@@ -807,6 +916,9 @@ impl Simulation {
                     }
                 }
             }
+        }
+        if water {
+            return Ok(bridge_state_changed);
         }
         // Tiberian Sun's ExpireSound= on every dry landing, with or without an
         // ExpireAnim=: Firestorm 2.0 AnimClass::AI 0x004150D3..0x004150F6 plays
@@ -917,184 +1029,86 @@ impl Simulation {
         }
         Ok(bridge_state_changed)
     }
+}
 
-    /// Phobos `AnimExt::HandleDebrisImpact` dry branch (`Ext/Anim/Body.cpp`):
-    /// the warhead first — full `WarheadTypeExt::DetonateAt` when
-    /// `Warhead.Detonate=`, else area damage plus flashbang — then the
-    /// `ExpireAnim` with draw flags `0x2600` and z-adjust 0.
-    #[allow(clippy::too_many_arguments)]
-    fn phobos_anim_debris_impact_dry(
-        &mut self,
-        config: &AnimTypeRuntimeConfig,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        position: glam::IVec3,
-        owner_house: Option<InternedId>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let location = AnimWorldCoord {
-            x: position.x,
-            y: position.y,
-            z: position.z,
-        };
-        let mut changed = false;
-        if let Some(warhead_name) = config.warhead.as_deref()
-            && let Some(warhead) = rules.warhead(warhead_name)
-            && let Ok(damage) = X87Chop53::load_f64(config.damage).and_then(X87Chop53::ftol_i64)
-        {
-            let damage = damage as i32;
-            let warhead_ref = self.interner.intern(warhead_name);
-            let impact = ProjectileCoord::new(position.x, position.y, position.z);
-            if config.phobos_warhead_detonate {
-                let detonation = crate::sim::projectile::ProjectileDetonation {
-                    projectile_id: 0,
-                    source_id: crate::sim::combat::RAD_NO_ATTACKER,
-                    target: crate::sim::projectile::ProjectileTarget::None,
-                    impact,
-                    payload: crate::sim::projectile::ProjectilePayload::new(
-                        damage,
-                        warhead_ref,
-                        None,
-                        warhead.bright,
-                    ),
-                    reason: crate::sim::projectile::ProjectileDetonationReason::CritWarhead,
-                };
-                changed = self.commit_attach_effect_detonations(
-                    &[detonation],
-                    rules,
-                    overlay_registry,
-                    frame_effects,
-                );
-            } else {
-                changed = crate::sim::combat::world_receiver::apply_area_damage(
-                    self,
-                    rules,
-                    overlay_registry,
-                    impact,
-                    damage,
-                    warhead,
-                    warhead.tiberium,
-                    (
-                        crate::sim::combat::RAD_NO_ATTACKER,
-                        owner_house,
-                        warhead_ref,
-                    ),
-                    frame_effects,
-                )
-                .bridge_state_changed;
-                if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
-                    rules.phobos(),
-                    Some(warhead),
-                    &mut self.main_rng,
-                ) {
-                    self.combat_light_requests.emit(
-                        crate::sim::combat::CombatLightRequest::Impact {
-                            target_id: None,
-                            damage,
-                            warhead_ref,
-                            coord: impact,
-                            force_create: false,
-                            flags: 0,
-                        },
-                    );
-                }
-            }
-        }
-        if let Some(expire) = config.expire_anim.as_deref() {
-            spawn_named_anim_with_owner(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.alpha_shapes,
-                rules,
-                expire,
-                location,
-                0,
-                BOUNCE_EXPIRE_DRAW_FLAGS,
-                0,
-                NamedAnimOwner::PhobosSetAnimOwnerHouseKind {
-                    owner: owner_house,
-                    houses: &self.houses,
-                },
-            );
-        }
-        changed
-    }
-
-    /// Phobos `AnimExt::HandleDebrisImpact` water branch: the splash pick
-    /// happens first (consuming its random index), then the custom wake's
-    /// random pick (`CreateRandomAnim`), then wake and splash at the stored
-    /// location with flags `0x600`.
-    fn phobos_anim_debris_impact_water(
-        &mut self,
-        config: &AnimTypeRuntimeConfig,
-        rules: &RuleSet,
-        location: AnimWorldCoord,
-        owner_house: Option<InternedId>,
-    ) {
-        let splash = phobos_water_splash(
-            &mut self.interner,
-            &mut self.scenario_rng,
+/// Phobos `AnimExt::HandleDebrisImpact` water branch: the splash pick
+/// happens first (consuming its random index), then the custom wake's
+/// random pick (`CreateRandomAnim`), then wake and splash at the stored
+/// location with flags `0x600`.
+#[allow(clippy::too_many_arguments)]
+fn phobos_anim_debris_impact_water(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    scenario_rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sound_events: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
+    smudge_grid: &mut Option<crate::sim::smudge_grid::SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    config: &AnimTypeRuntimeConfig,
+    rules: &RuleSet,
+    location: AnimWorldCoord,
+    owner_house: Option<InternedId>,
+) {
+    let splash = phobos_water_splash(
+        interner,
+        scenario_rng,
+        rules,
+        config.phobos_splash_anims.as_deref(),
+        config.phobos_splash_anims_pick_random,
+        config.is_meteor,
+    );
+    let wake = phobos_water_wake(
+        interner,
+        scenario_rng,
+        rules,
+        &config.phobos_wake_anim,
+        config.is_meteor,
+    );
+    for name in [wake, splash].into_iter().flatten() {
+        spawn_named_anim_with_owner(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            scenario_rng,
+            native_unique_ids,
+            lifecycle_test_events,
+            sound_events,
+            projectiles,
+            waves,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid,
+            dirty_cells,
+            alpha_shapes,
             rules,
-            config.phobos_splash_anims.as_deref(),
-            config.phobos_splash_anims_pick_random,
-            config.is_meteor,
+            name,
+            location,
+            0,
+            BOUNCE_CONTACT_DRAW_FLAGS,
+            0,
+            NamedAnimOwner::PhobosSetAnimOwnerHouseKind {
+                owner: owner_house,
+                houses,
+            },
         );
-        let wake = phobos_water_wake(
-            &mut self.interner,
-            &mut self.scenario_rng,
-            rules,
-            &config.phobos_wake_anim,
-            config.is_meteor,
-        );
-        for name in [wake, splash].into_iter().flatten() {
-            spawn_named_anim_with_owner(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.alpha_shapes,
-                rules,
-                name,
-                location,
-                0,
-                BOUNCE_CONTACT_DRAW_FLAGS,
-                0,
-                NamedAnimOwner::PhobosSetAnimOwnerHouseKind {
-                    owner: owner_house,
-                    houses: &self.houses,
-                },
-            );
-        }
     }
 }
 
