@@ -262,7 +262,7 @@ pub(crate) fn update_building_damage_fire(
                 .anims
                 .get_mut(anim_id)
                 .expect("new damage fire")
-                .damage_fire_slot = Some((building_id, slot as u8));
+                .enter_damage_fire_slot(building_id, slot as u8);
             if let Some(entity) = substrate.entities.get_mut(building_id) {
                 entity.damage_fires_mut().anim_ids[slot] = Some(anim_id);
             }

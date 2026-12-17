@@ -38,9 +38,8 @@ pub struct AnimStore {
     /// AnimClass::Array (`0x00A8E9A8`) into its own list (`0x00A83E00`,
     /// `0x004D7FD7..0x004D8062`). They take ids from their own range
     /// ([`is_local_anim_id`]). The by-id reads and writes find them; the
-    /// Anim array's readers ([`Self::iter`], [`Self::len`], [`Self::key_at`],
-    /// [`Self::values_mut`]), comparison, saves and the world hash leave them
-    /// out. A local move flash has no owner. A presentation effect may
+    /// shared array's readers, comparisons, saves and the world hash leave
+    /// them out. A local move flash has no owner. A presentation effect may
     /// follow a firer until it disappears, even temporarily.
     local: DenseIdMap<AnimObject>,
     /// Only attached presentation effects, indexed for O(1) owner expiry. They
@@ -509,10 +508,31 @@ impl AnimStore {
         self.anims.iter()
     }
 
-    pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut AnimObject> {
+    /// The reference validator has already established that each of these
+    /// IDs is a shared animation and belongs to exactly one building slot.
+    pub(crate) fn restore_building_links(
+        &mut self,
+        claims: impl IntoIterator<Item = (AnimId, (u64, u8))>,
+    ) {
+        use super::object::BuildingLink;
+        use crate::sim::building_art::BUILDING_ANIM_SLOTS;
         self.touched.note_all();
         self.looks.note_all();
-        self.anims.values_mut()
+        for anim in self.anims.values_mut() {
+            anim.building_link = None;
+        }
+        // The saved references are numbered in art order, then damage fires.
+        for (id, (owner, slot)) in claims {
+            let link = if usize::from(slot) < BUILDING_ANIM_SLOTS {
+                BuildingLink::Art(owner, slot)
+            } else {
+                BuildingLink::DamageFire(owner, slot - BUILDING_ANIM_SLOTS as u8)
+            };
+            self.anims
+                .get_mut(&id)
+                .expect("validated building animation")
+                .building_link = Some(link);
+        }
     }
 
     pub fn contains_key(&self, id: AnimId) -> bool {

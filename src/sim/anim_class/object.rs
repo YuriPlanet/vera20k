@@ -14,6 +14,14 @@ pub use vera20k_sim_world::sim::anim_class::runtime_state::{
     AnimDisplayState, AnimDrawRuntime, AnimRemap, AnimRuntime,
 };
 
+/// Both slot lists own their animations exclusively. The attachment to a
+/// moving object and the building draw flag have separate lifetimes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BuildingLink {
+    Art(u64, u8),
+    DamageFire(u64, u8),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnimObject {
     pub(super) stable_id: AnimId,
@@ -64,10 +72,10 @@ pub struct AnimObject {
     /// an integer threshold a long-running fire can emit on a different visit.
     pub(super) damage_accumulator: NativeF64Bits,
     pub(super) owner_entity: Option<u64>,
-    /// Derived reverse index of Building+55C's slot reference, rebuilt on load.
-    /// Independent of both Anim+118 and the Anim+CC Object-owner attachment.
+    /// Rebuilt from the building's saved slots. Damage fires remain linked
+    /// after their owner expires until the animation itself is retired.
     #[serde(skip)]
-    pub(super) building_slot: Option<(u64, u8)>,
+    pub(super) building_link: Option<BuildingLink>,
     /// Anim+118: ctor421F44 clears it; Building45199B sets it. It suppresses
     /// independent drawing and admits451B40, even after the slot is cleared.
     #[serde(default)]
@@ -92,10 +100,6 @@ pub struct AnimObject {
     /// Phobos `AnimExt::DeathUnitTurretFacing` (`Ext/Anim/Body.h:25`, `DirStruct`, 16-bit raw).
     #[serde(default)]
     pub(super) death_unit_turret_facing: Option<u16>,
-    /// Derived reverse index of Building+5C8's damage-fire slot, rebuilt on
-    /// load. It survives owner expiry until the Anim's own UnInit broadcast.
-    #[serde(skip)]
-    pub(super) damage_fire_slot: Option<(u64, u8)>,
     /// Phobos `AnimExt` firing-anim tracking (`Ext/Anim/Body.h:36-40`): set
     /// by the `0x006FF42B` muzzle-anim hook when the firing weapon's
     /// `Anim.Update=` resolves on. Absent unless tracked.
@@ -204,7 +208,7 @@ impl AnimObject {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_building_slot_for_test(&mut self, value: Option<(u64, u8)>) {
-        self.building_slot = value;
+        self.building_link = value.map(|(owner, slot)| BuildingLink::Art(owner, slot));
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -259,32 +263,25 @@ impl AnimObject {
     /// The anim takes slot `slot` of `building` (Building+55C), with the
     /// slot config's `ZAdjust=`. The reverse index is derived from that slot.
     pub(crate) fn enter_building_slot(&mut self, building: u64, slot: u8, z_adjust: i32) {
-        self.building_slot = Some((building, slot));
+        self.building_link = Some(BuildingLink::Art(building, slot));
         self.z_adjust = z_adjust;
-    }
-
-    /// The reverse index of the building slot that holds this anim, rebuilt
-    /// from Building+55C on load.
-    pub(crate) fn index_building_slot(&mut self, building: u64, slot: u8) {
-        self.building_slot = Some((building, slot));
     }
 
     /// The building slot leaves the anim: the index is cleared and returned.
     pub(crate) fn take_building_slot(&mut self) -> Option<(u64, u8)> {
-        self.building_slot.take()
+        let slot = self.building_slot()?;
+        self.building_link = None;
+        Some(slot)
     }
 
-    /// The reverse index of the Building+5C8 damage-fire slot that holds
-    /// this anim, rebuilt on load.
-    pub(crate) fn index_damage_fire_slot(&mut self, building: u64, slot: u8) {
-        self.damage_fire_slot = Some((building, slot));
+    pub(super) fn enter_damage_fire_slot(&mut self, building: u64, slot: u8) {
+        self.building_link = Some(BuildingLink::DamageFire(building, slot));
     }
 
-    /// Drop both derived slot indexes before a rebuild, or when the
-    /// building releases the anim.
-    pub(crate) fn clear_slot_indexes(&mut self) {
-        self.building_slot = None;
-        self.damage_fire_slot = None;
+    pub(super) fn take_damage_fire_slot(&mut self) -> Option<(u64, u8)> {
+        let slot = self.damage_fire_slot()?;
+        self.building_link = None;
+        Some(slot)
     }
 
     /// Anim pause (`0x00425260`): only Anim+19E changes; the absolute frame
@@ -440,11 +437,17 @@ impl AnimObject {
     }
 
     pub const fn building_slot(&self) -> Option<(u64, u8)> {
-        self.building_slot
+        match self.building_link {
+            Some(BuildingLink::Art(owner, slot)) => Some((owner, slot)),
+            _ => None,
+        }
     }
 
     pub const fn damage_fire_slot(&self) -> Option<(u64, u8)> {
-        self.damage_fire_slot
+        match self.building_link {
+            Some(BuildingLink::DamageFire(owner, slot)) => Some((owner, slot)),
+            _ => None,
+        }
     }
 
     pub const fn start_sound_active(&self) -> bool {
@@ -494,7 +497,7 @@ impl AnimObject {
     /// constructor's ZAdjust and YSortAdjust stay.
     pub(crate) fn enter_ares_firewall_slot(&mut self, building: u64, slot: u8) {
         self.building_anim = true;
-        self.building_slot = Some((building, slot));
+        self.building_link = Some(BuildingLink::Art(building, slot));
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -531,7 +534,7 @@ impl AnimObject {
             no_effects: false,
             damage_accumulator: NativeF64Bits::POSITIVE_ZERO,
             owner_entity: None,
-            building_slot: None,
+            building_link: None,
             building_anim: false,
             invoker: None,
             invoker_house: None,
@@ -539,7 +542,6 @@ impl AnimObject {
             death_unit_facing: None,
             death_unit_has_turret: false,
             death_unit_turret_facing: None,
-            damage_fire_slot: None,
             completed: false,
             firing_anim: None,
             start_sound_active: false,
@@ -641,7 +643,7 @@ impl AnimObject {
         self.terrain_attached.hash(hasher);
         scheduled.hash(hasher);
         self.owner_entity.hash(hasher);
-        self.building_slot.hash(hasher);
+        self.building_slot().hash(hasher);
         self.start_sound_active.hash(hasher);
         self.stop_sound_id.hash(hasher);
         self.completed.hash(hasher);

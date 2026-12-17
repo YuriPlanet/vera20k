@@ -3433,7 +3433,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
              entries, and fixtures reach it through art_entry_mut_for_test",
         ),
         ("sim/anim_class/store.rs", "get_mut", ANIM_OBJECT),
-        ("sim/anim_class/store.rs", "values_mut", ANIM_OBJECT),
         (
             "sim/game_entity/attachments.rs",
             "damage_fires_mut",

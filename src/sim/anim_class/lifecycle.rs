@@ -167,8 +167,7 @@ pub(super) fn try_destroy_presentation_anim(
     if !anim.is_presentation()
         || anim.owner_terrain.is_some()
         || anim.attached_bullet.is_some()
-        || anim.building_slot.is_some()
-        || anim.damage_fire_slot.is_some()
+        || anim.building_link.is_some()
         || substrate.logic.contains(id)
         || (rules.ares()
             && interner
@@ -983,7 +982,7 @@ impl crate::sim::world::ObjectSubstrate {
         let link = self
             .anims
             .get_mut(id)
-            .and_then(|anim| anim.damage_fire_slot.take());
+            .and_then(|anim| anim.take_damage_fire_slot());
         if let Some((owner, slot)) = link
             && let Some(entity) = self.entities.get_mut(owner)
             && entity.damage_fires().anim_ids[usize::from(slot)] == Some(id)

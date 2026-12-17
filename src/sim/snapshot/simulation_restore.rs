@@ -487,7 +487,6 @@ impl Simulation {
             }
         }
         self.bind_turn_kinds();
-        self.substrate.rebuild_building_anim_slot_indices();
         #[cfg(debug_assertions)]
         self.substrate.debug_assert_spawn_managers();
         if !retain_continuation {

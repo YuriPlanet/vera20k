@@ -866,5 +866,6 @@ pub(super) fn restore_object_references(sim: &mut Simulation) -> Result<(), Snap
         }
     }
 
+    sim.substrate.anims.restore_building_links(claimed_slots);
     Ok(())
 }

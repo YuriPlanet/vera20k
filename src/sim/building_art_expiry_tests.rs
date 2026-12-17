@@ -255,7 +255,7 @@ fn scene(golden: &Value, row: &Value) -> (Simulation, RuleSet, u64, u64) {
             case["slot_marker"].as_i64().unwrap_or(1) != 0,
             case["completion"].as_i64().unwrap_or(0) != 0,
         );
-    let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
+    let (_, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
     hot.status_mut()
         .lifecycle_mut_for_test()
         .set_object_alive_for_test(case["alive"].as_i64().unwrap_or(1) != 0);
@@ -263,8 +263,7 @@ fn scene(golden: &Value, row: &Value) -> (Simulation, RuleSet, u64, u64) {
         hot.health_mut().set_for_test(health as i32);
     }
     if case["unmatched"] == true {
-        entity.building_art.anim_slots[usize::from(slot)] = None;
-        sim.substrate.rebuild_building_anim_slot_indices();
+        sim.substrate.clear_building_anim_reference(expired);
     }
     (sim, rules, id, expired)
 }
