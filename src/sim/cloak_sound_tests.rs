@@ -2,6 +2,10 @@
 
 use super::*;
 
+use vera20k_sim_world::sim::cloak_disguise_state::transitions::{
+    StartCloakingResult, StartUncloakingResult,
+};
+
 #[test]
 fn start_cloaking_arg_zero_sounds_only_on_accepted_transition() {
     let mut audible = CloakRuntime::new(0);
@@ -20,7 +24,7 @@ fn start_cloaking_arg_zero_sounds_only_on_accepted_transition() {
         },
         "a repeated state-one visit neither transitions nor replays the cue"
     );
-    audible.state = 2;
+    audible.set_state_for_test(2);
     assert_eq!(
         audible.start_cloaking(14, 5, false),
         StartCloakingResult {
@@ -31,7 +35,7 @@ fn start_cloaking_arg_zero_sounds_only_on_accepted_transition() {
     );
 
     let mut silent_reversal = CloakRuntime::new(0);
-    silent_reversal.state = 3;
+    silent_reversal.set_state_for_test(3);
     assert_eq!(
         silent_reversal.start_cloaking(12, 1, true),
         StartCloakingResult {
@@ -64,7 +68,7 @@ fn start_uncloaking_arg_zero_sounds_only_on_accepted_transition() {
     );
 
     let mut silent = CloakRuntime::new(0);
-    silent.state = 1;
+    silent.set_state_for_test(1);
     assert_eq!(
         silent.start_uncloaking(12, 1, 9, true),
         StartUncloakingResult {
@@ -77,18 +81,20 @@ fn start_uncloaking_arg_zero_sounds_only_on_accepted_transition() {
 
 #[test]
 fn cloak_tick_reports_arg_zero_sound_for_entering_and_leaving_cloak() {
-    let facts = |health_above_red, should_uncloak| CloakTickFacts {
-        current_frame: 0,
-        state_zero_head_allows: true,
-        can_auto_cloak: true,
-        should_uncloak,
-        health_above_red,
-        cloaking_speed: 1,
-        cloak_delay_frames: 18,
-        cloaking_stages: 9,
-        invisible: false,
-        owned_by_current_house: false,
-        is_building: false,
+    let facts = |health_above_red, should_uncloak| {
+        CloakTickFacts::new(
+            0,
+            true,
+            true,
+            should_uncloak,
+            health_above_red,
+            1,
+            18,
+            9,
+            false,
+            false,
+            false,
+        )
     };
 
     let seed = (0..100_000)
@@ -99,10 +105,10 @@ fn cloak_tick_reports_arg_zero_sound_for_entering_and_leaving_cloak() {
         .expect("bounded seed search finds the native ten-percent branch");
     let mut rng = SimRng::new(seed);
     let mut abort = CloakRuntime::new(0);
-    abort.state = 1;
-    abort.depth = 3;
-    abort.step_delta = 1;
-    abort.step_timer = CloakStepTimer::started(0, 1);
+    abort.set_state_for_test(1);
+    abort.set_depth_for_test(3);
+    abort.set_step_delta_for_test(1);
+    abort.set_step_timer_for_test(CloakStepTimer::started(0, 1));
     let result = abort.tick(facts(false, false), &mut rng);
     assert!(result.transitioned);
     assert!(
@@ -115,8 +121,8 @@ fn cloak_tick_reports_arg_zero_sound_for_entering_and_leaving_cloak() {
     assert!(result.transitioned && result.play_cloak_sound);
 
     let mut reversal = CloakRuntime::new(0);
-    reversal.state = 3;
-    reversal.depth = 1;
+    reversal.set_state_for_test(3);
+    reversal.set_depth_for_test(1);
     let result = reversal.tick(facts(true, false), &mut rng);
     assert!(result.transitioned);
     assert!(

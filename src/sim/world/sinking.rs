@@ -26,74 +26,12 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::sim_combat_commit::dispatch_unit_lost_events;
 
+pub use vera20k_sim_world::sim::world::sinking_state::SinkingState;
+
 /// Native callers of a living, still-marked hull's sink transition.
 pub(crate) enum LivingSinkTrigger {
     PostWarpValidation,
     ParasiteCull,
-}
-
-/// Techno constructor6F2F2B/6F2F31 initializes both bytes to zero. Kept
-/// separate from Foot+425/+426 (`GameEntity::crashing` and its sound edge).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct SinkingState {
-    active: bool,
-    sound_edge_seen: bool,
-    /// Sinking through broken ice (Firestorm 2.0 Unit+0x1F4, docs/en/ts-ice.md):
-    /// Unit AI drifts the hull down instead of the ship sink's fall.
-    ice: bool,
-}
-
-/// `ice` joins the hash only when set, so a game without ice hashes as before.
-impl std::hash::Hash for SinkingState {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.active.hash(state);
-        self.sound_edge_seen.hash(state);
-        if self.ice {
-            self.ice.hash(state);
-        }
-    }
-}
-
-impl SinkingState {
-    /// Not sinking, and no edge seen. Equal to the `Default` value.
-    pub const AFLOAT: Self = Self {
-        active: false,
-        sound_edge_seen: false,
-        ice: false,
-    };
-
-    pub fn is_active(self) -> bool {
-        self.active
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn active_for_test() -> Self {
-        Self {
-            active: true,
-            sound_edge_seen: true,
-            ice: false,
-        }
-    }
-
-    /// Whether [`Simulation::sinking_edge_sounds`] has an unobserved transition
-    /// to emit or latch this frame.
-    pub(crate) const fn sound_edge_pending(self) -> bool {
-        self.active != self.sound_edge_seen
-    }
-
-    pub(crate) fn is_default(self) -> bool {
-        self == Self::default()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    fn sound_edge_seen(self) -> bool {
-        self.sound_edge_seen
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn is_ice(self) -> bool {
-        self.ice
-    }
 }
 
 impl Simulation {
@@ -128,7 +66,7 @@ pub fn begin_ship_sinking(
     let (status, health) = hot.status_and_health_mut();
     health.set(1);
     status.lifecycle_mut().restore_alive();
-    entity.sinking_mut().active = true;
+    entity.sinking_mut().start();
     // The Stun is this start's last act: left for the world caller
     // ([`CallFollowUp::Stun`]), which makes it when its call returns.
     call_follow_ups.push(CallFollowUp::Stun { id });
@@ -152,7 +90,7 @@ pub(crate) fn begin_living_ship_sinking(
     let Some(entity) = entities.get_mut(id) else {
         return;
     };
-    entity.sinking_mut().active = true;
+    entity.sinking_mut().start();
     // Squid629C69..629C80 announces after +3CD and before Stun.
     // Warp718968/718ABF has no announcement. Neither rewrites health,
     // Alive, marking or loss accounting as the fatal receiver does.
@@ -186,9 +124,7 @@ pub(crate) fn begin_ice_sinking(
     let Some(entity) = entities.get_mut(id) else {
         return;
     };
-    let sinking = entity.sinking_mut();
-    sinking.active = true;
-    sinking.ice = true;
+    entity.sinking_mut().start_on_ice();
     call_follow_ups.push(CallFollowUp::Stun { id });
 }
 
@@ -208,12 +144,12 @@ impl Simulation {
             return;
         };
         let state = entity.sinking();
-        if state.active == state.sound_edge_seen {
+        if state.is_active() == state.sound_edge_seen() {
             return;
         }
-        if state.ice {
+        if state.is_ice() {
             // Firestorm's ice sink plays no sound; only the latch follows.
-        } else if state.active {
+        } else if state.is_active() {
             let object = interner.object_type(entity.type_ref(), rules);
             let voice = object.and_then(|object| object.voice_sinking.as_deref());
             let sound = object
@@ -250,7 +186,7 @@ impl Simulation {
             sound_events.emit(SimSoundEvent::ObjectSoundReleased { owner: id });
         }
         if let Some(entity) = substrate.entities.get_mut(id) {
-            entity.sinking_mut().sound_edge_seen = state.active;
+            entity.sinking_mut().note_sound_edge(state.is_active());
         }
     }
 
@@ -274,11 +210,11 @@ impl Simulation {
         if !matches!(
             entity.category(),
             EntityCategory::Unit | EntityCategory::Aircraft
-        ) || !entity.sinking().active
+        ) || !entity.sinking().is_active()
         {
             return false;
         }
-        if entity.sinking().ice {
+        if entity.sinking().is_ice() {
             return self.tick_ice_sinking(id, rules, registry, frame_effects);
         }
         let mut coord = position_world_coord(&entity.position);

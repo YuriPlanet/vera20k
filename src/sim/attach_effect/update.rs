@@ -8,7 +8,7 @@ use crate::sim::world::Simulation;
 
 use super::{
     AttachAnimState, AttachEffectInstance, AttachEffectWeaponShot, affects_house,
-    attach_country_effects, attach_effect_duration_factors, cpp_i32, range_modifier_source,
+    attach_country_effects, attach_effect_duration_factors, range_modifier_source,
     range_with_attach_effects, scale_i32,
 };
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -41,180 +41,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::gated::LifecycleTestEvents;
 
-/// The per-frame target facts `AttachEffectClass::ShouldBeDiscardedNow`
-/// reads.
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct DiscardFacts {
-    pub is_foot: bool,
-    pub is_building: bool,
-    pub is_moving: bool,
-    pub is_really_moving: bool,
-    pub harvesting: bool,
-    pub mission_harvest_on_tiberium: bool,
-    pub selling: bool,
-    pub undeploying: bool,
-    pub draining: bool,
-    pub ammo: i32,
-    /// The target's current and type-maximum health, read by
-    /// [`crate::sim::combat::health_in_threshold`].
-    pub health: i32,
-    pub strength: i32,
-    pub land_type: Option<crate::rules::terrain_rules::LandType>,
-    pub mission: Option<crate::rules::mission_data::MissionType>,
-    pub sequence: Option<crate::rules::animation_sequence::SequenceKind>,
-    /// The held target's 3-D distance and the selected weapon's effective
-    /// range in leptons (`-1` without a weapon).
-    pub target: Option<(i32, i32)>,
-    pub owner_human: bool,
-}
-
-impl AttachEffectInstance {
-    /// `ShouldBeDiscardedNow`: the event flag or any continuous condition the
-    /// type lists. RESIDUAL: `Drain` waits on a victim-side drain owner.
-    pub(crate) fn should_be_discarded_now(
-        &self,
-        effect: &AttachEffectType,
-        facts: &DiscardFacts,
-        globals: &crate::rules::attach_effect::AttachEffectGlobals,
-    ) -> bool {
-        use crate::rules::attach_effect::DiscardOn;
-        if self.should_be_discarded {
-            return true;
-        }
-        let flags = effect.discard_on;
-        if flags.is_none() {
-            return false;
-        }
-        if facts.is_foot {
-            let by_destination = effect
-                .discard_move_based_on_destination
-                .unwrap_or(globals.discard_move_based_on_destination);
-            let moving = if by_destination {
-                facts.is_moving
-            } else {
-                facts.is_really_moving
-            };
-            if moving {
-                if flags.contains(DiscardOn::MOVE) {
-                    return true;
-                }
-            } else if effect
-                .discard_consider_harvesting_as_stationary
-                .unwrap_or(globals.discard_consider_harvesting_as_stationary)
-            {
-                if flags.contains(DiscardOn::STATIONARY) {
-                    return true;
-                }
-            } else if facts.harvesting {
-                if flags.contains(DiscardOn::HARVESTING) {
-                    return true;
-                }
-            } else if facts.mission_harvest_on_tiberium {
-                // The intermediate state that is about to start harvesting is
-                // neither harvesting nor stationary this frame.
-                return false;
-            } else if flags.contains(DiscardOn::STATIONARY) {
-                return true;
-            }
-        }
-        if facts.is_building && facts.selling {
-            if facts.undeploying {
-                if flags.contains(DiscardOn::UNDEPLOYING) {
-                    return true;
-                }
-            } else if flags.contains(DiscardOn::SELLING) {
-                return true;
-            }
-        }
-        if facts.draining && flags.contains(DiscardOn::DRAIN) {
-            return true;
-        }
-        if flags.contains(DiscardOn::AMMO) {
-            let min = effect.discard_ammo_minimum;
-            let max = effect.discard_ammo_maximum;
-            if (min < 0 || facts.ammo >= min) && (max < 0 || facts.ammo <= max) {
-                return true;
-            }
-        }
-        if flags.contains(DiscardOn::HEALTH)
-            && crate::sim::combat::health_in_threshold(
-                facts.health,
-                facts.strength,
-                effect.discard_health_above,
-                effect.discard_health_below,
-            )
-        {
-            return true;
-        }
-        if flags.contains(DiscardOn::LAND_TYPE) && !effect.discard_land_types.is_empty() {
-            if let Some(land) = facts.land_type {
-                if effect
-                    .discard_land_types
-                    .iter()
-                    .any(|token| token.eq_ignore_ascii_case(land.section_name()))
-                {
-                    return true;
-                }
-            }
-        }
-        if flags.contains(DiscardOn::MISSION) {
-            // A human-controlled owner uses `DiscardOn.Missions`; an AI uses
-            // `DiscardOn.AIMissions` when it is set.
-            let missions = if facts.owner_human {
-                &effect.discard_missions
-            } else {
-                effect
-                    .discard_ai_missions
-                    .as_ref()
-                    .unwrap_or(&effect.discard_missions)
-            };
-            if let Some(mission) = facts.mission {
-                if missions
-                    .iter()
-                    .any(|name| mission.ini_section().eq_ignore_ascii_case(name))
-                {
-                    return true;
-                }
-            }
-        }
-        if flags.contains(DiscardOn::SEQUENCE) && !effect.discard_sequences.is_empty() {
-            if let Some(current) = facts.sequence {
-                let matches = |kind| {
-                    effect.discard_sequences.iter().any(|token| {
-                        crate::rules::animation_sequence::SequenceKind::from_native_name(token)
-                            == Some(kind)
-                    })
-                };
-                let immediate = effect
-                    .discard_sequences_immediate
-                    .unwrap_or(globals.discard_sequences_immediate);
-                if immediate {
-                    if matches(current) {
-                        return true;
-                    }
-                } else if let Some(last) = self.last_sequence_check
-                    && last != current
-                    && matches(last)
-                {
-                    return true;
-                }
-            }
-        }
-        if flags.contains(DiscardOn::IN_RANGE) || flags.contains(DiscardOn::OUT_OF_RANGE) {
-            if let Some((distance, weapon_range)) = facts.target {
-                let range = effect
-                    .discard_range_override
-                    .map_or(weapon_range, |cells| cpp_i32(cells * 256.0));
-                if (flags.contains(DiscardOn::IN_RANGE) && distance <= range)
-                    || (flags.contains(DiscardOn::OUT_OF_RANGE) && distance >= range)
-                {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-}
+pub(crate) use vera20k_sim_world::sim::attach_effect::update_state::DiscardFacts;
 
 /// One attach-effect instance's reads for this frame's update, kept at the
 /// instance's own index.
@@ -469,17 +296,14 @@ pub(crate) fn record_phobos_attach_firing(
         .get_mut(id)
         .expect("the gated firer still exists")
         .take_phobos_attach_effects();
-    for instance in &mut list.instances {
-        let Some(effect) = effects.get(instance.type_index) else {
+    for instance in list.instances_mut() {
+        let Some(effect) = effects.get(instance.type_index()) else {
             continue;
         };
         if !effect.discard_on.contains(DiscardOn::FIRING) {
             continue;
         }
-        instance.firing_count += 1;
-        if instance.firing_count >= effect.discard_firing_count {
-            instance.should_be_discarded = true;
-        }
+        instance.count_firing(effect.discard_firing_count);
     }
     entities
         .get_mut(id)
@@ -514,8 +338,8 @@ pub(crate) fn record_phobos_attach_damage(
         .get_mut(id)
         .expect("the gated target still exists")
         .take_phobos_attach_effects();
-    for instance in &mut list.instances {
-        let Some(effect) = effects.get(instance.type_index) else {
+    for instance in list.instances_mut() {
+        let Some(effect) = effects.get(instance.type_index()) else {
             continue;
         };
         if !effect.discard_on.contains(DiscardOn::RECEIVED_DAMAGE) {
@@ -539,10 +363,7 @@ pub(crate) fn record_phobos_attach_damage(
         if !gated {
             continue;
         }
-        instance.received_damage_count += 1;
-        if instance.received_damage_count >= effect.discard_received_damage_count {
-            instance.should_be_discarded = true;
-        }
+        instance.count_received_damage(effect.discard_received_damage_count);
     }
     entities
         .get_mut(id)
@@ -607,7 +428,7 @@ pub(crate) fn phobos_attach_effects_on_owner_change(
                 interner,
                 houses,
                 id,
-                instance.source.and_then(|held| held.invoker),
+                instance.source().and_then(|held| held.invoker),
                 rules,
             )
         })
@@ -618,8 +439,8 @@ pub(crate) fn phobos_attach_effects_on_owner_change(
         .get_mut(id)
         .expect("the gated entity still exists")
         .take_phobos_attach_effects();
-    for instance in &mut list.instances {
-        let Some(effect) = effects.get(instance.type_index) else {
+    for instance in list.instances_mut() {
+        let Some(effect) = effects.get(instance.type_index()) else {
             continue;
         };
         if !effect.discard_on.contains(DiscardOn::OWNER_CHANGE) {
@@ -645,7 +466,7 @@ pub(crate) fn phobos_attach_effects_on_owner_change(
         } else if (human_to_computer && computer_to_human)
             || (human_and_computer && matches_direction)
         {
-            instance.should_be_discarded = true;
+            instance.mark_discarded();
         }
     }
     if attach_country
@@ -739,8 +560,8 @@ impl Simulation {
             .take_phobos_attach_effects();
         let mut expire_shots = Vec::new();
         let mut index = 0;
-        while index < list.instances.len() {
-            let type_index = list.instances[index].type_index;
+        while index < list.len() {
+            let type_index = list.instances()[index].type_index();
             let Some(effect) = effects
                 .get(type_index)
                 .filter(|effect| effect.discard_on.contains(DiscardOn::ENTRY))
@@ -748,7 +569,7 @@ impl Simulation {
                 index += 1;
                 continue;
             };
-            if let Some(anim) = list.instances[index].anim.take() {
+            if let Some(anim) = list.instance_mut(index).expect("in range").take_anim() {
                 destroy_anim_with_context(
                     self.object_placement_scope_depth(),
                     &mut self.substrate,
@@ -777,12 +598,16 @@ impl Simulation {
                     rules,
                 );
             }
-            if list.instances[index].reset_if_recreatable() {
+            if list
+                .instance_mut(index)
+                .expect("in range")
+                .reset_if_recreatable()
+            {
                 index += 1;
                 continue;
             }
             let active_count = list.active_count(type_index);
-            if let Some(shot) = list.instances[index].expire_weapon_shot(
+            if let Some(shot) = list.instances()[index].expire_weapon_shot(
                 effect,
                 ExpireWeaponCondition::DISCARD,
                 id,
@@ -792,7 +617,7 @@ impl Simulation {
             ) {
                 expire_shots.push(shot);
             }
-            list.instances.remove(index);
+            list.remove(index);
         }
         let entity = self
             .substrate
@@ -879,7 +704,7 @@ impl Simulation {
         let effects = rules.attach_effect_types().types();
         let globals = *rules.attach_effect_globals();
         let needs_range = list.instances().iter().any(|instance| {
-            effects.get(instance.type_index).is_some_and(|effect| {
+            effects.get(instance.type_index()).is_some_and(|effect| {
                 effect.discard_on.contains(DiscardOn::IN_RANGE)
                     || effect.discard_on.contains(DiscardOn::OUT_OF_RANGE)
             })
@@ -903,15 +728,15 @@ impl Simulation {
         // gone. VERA checks the store each frame instead of the native
         // pointer-expiry broadcast, so a target that ran earlier in the
         // invoker's death frame sees it one frame later.
-        for instance in &mut list.instances {
-            let Some(effect) = effects.get(instance.type_index) else {
+        for instance in list.instances_mut() {
+            let Some(effect) = effects.get(instance.type_index()) else {
                 continue;
             };
             if effect.discard_on.contains(DiscardOn::INVOKER_DIE)
-                && let Some(invoker) = instance.source.and_then(|source| source.invoker)
+                && let Some(invoker) = instance.source().and_then(|source| source.invoker)
                 && self.substrate.entities.get(invoker).is_none()
             {
-                instance.should_be_discarded = true;
+                instance.mark_discarded();
             }
         }
         // One record per instance, at the instance's index; the removal below
@@ -923,7 +748,7 @@ impl Simulation {
         // would enter the saved and hashed state. Only an object that holds
         // effects builds one.
         let mut records: Vec<InstanceFrame> = list
-            .instances
+            .instances()
             .iter()
             .map(|instance| InstanceFrame {
                 initialized_before: instance.has_initialized(),
@@ -934,7 +759,7 @@ impl Simulation {
         // branches after initialization, so the tick evaluates it lazily
         // there instead of taking a value cached before the frame.
         let duration_factors: Vec<_> = list
-            .instances
+            .instances()
             .iter()
             .map(|instance| {
                 attach_effect_duration_factors(
@@ -942,7 +767,7 @@ impl Simulation {
                     &self.interner,
                     &self.houses,
                     id,
-                    instance.source.and_then(|source| source.invoker),
+                    instance.source().and_then(|source| source.invoker),
                     rules,
                 )
             })
@@ -951,11 +776,11 @@ impl Simulation {
             instance.should_be_discarded_now(effect, &facts, &globals)
         });
         for index in refreshed {
-            let Some(effect) = effects.get(list.instances[index].type_index) else {
+            let Some(effect) = effects.get(list.instances()[index].type_index()) else {
                 continue;
             };
             if effect.animation_reset_on_reapply
-                && let Some(anim) = list.instances[index].anim.take()
+                && let Some(anim) = list.instance_mut(index).expect("in range").take_anim()
             {
                 self.destroy_anim_with_context(anim, rules);
             }
@@ -963,20 +788,20 @@ impl Simulation {
         // `IsActiveIgnorePowered() && ShouldBeDiscardedNow()`
         // (`Body.Update.cpp:940`) runs after `AI()`; the per-frame native
         // LastDiscardCheckFrame cache makes this value equal to the tick's.
-        for (record, instance) in records.iter_mut().zip(&list.instances) {
+        for (record, instance) in records.iter_mut().zip(list.instances()) {
             record.active = instance.is_active_ignoring_power(instance.is_self_owned());
             record.discarded = record.active
-                && effects.get(instance.type_index).is_some_and(|effect| {
+                && effects.get(instance.type_index()).is_some_and(|effect| {
                     instance.should_be_discarded_now(effect, &facts, &globals)
                 });
         }
         // `LastSequenceCheck` advances only when the frame reached the
         // sequence block: an earlier condition returned first.
-        for (record, instance) in records.iter().zip(list.instances.iter_mut()) {
+        for (record, instance) in records.iter().zip(list.instances_mut()) {
             if !record.active || record.discarded {
                 continue;
             }
-            let Some(effect) = effects.get(instance.type_index) else {
+            let Some(effect) = effects.get(instance.type_index()) else {
                 continue;
             };
             if !effect.discard_on.contains(DiscardOn::SEQUENCE) {
@@ -989,20 +814,20 @@ impl Simulation {
                             .discard_sequences_immediate
                             .unwrap_or(globals.discard_sequences_immediate)
                     {
-                        instance.last_sequence_check = Some(current);
+                        instance.check_sequence(Some(current));
                     }
                 }
-                None => instance.last_sequence_check = None,
+                None => instance.check_sequence(None),
             }
         }
         // `AI()`'s initialization block: `ROFMultiplier.ApplyOnCurrentTimer`
         // scales the timer already running when the effect first activates.
         let frame = self.session.binary_frame() as i32;
-        for (record, instance) in records.iter().zip(&list.instances) {
+        for (record, instance) in records.iter().zip(list.instances()) {
             if record.initialized_before || !instance.has_initialized() {
                 continue;
             }
-            let Some(effect) = effects.get(instance.type_index) else {
+            let Some(effect) = effects.get(instance.type_index()) else {
                 continue;
             };
             if effect.rof_multiplier <= 0.0 || !effect.rof_multiplier_apply_on_current_timer {
@@ -1021,15 +846,15 @@ impl Simulation {
         // erased; the destructor unlinks the animation either way.
         // Reverse order keeps the records aligned with the shifting list.
         let mut expire_shots: Vec<AttachEffectWeaponShot> = Vec::new();
-        for index in (0..list.instances.len()).rev() {
-            let expired = list.instances[index].has_expired();
+        for index in (0..list.len()).rev() {
+            let expired = list.instances()[index].has_expired();
             let discard = records[index].discarded;
             if !(expired || discard) {
                 continue;
             }
             // `AddExpireWeaponParams` runs before the reset/erase, and its
             // cumulative check reads the count at this moment.
-            let type_index = list.instances[index].type_index;
+            let type_index = list.instances()[index].type_index();
             if let Some(effect) = effects.get(type_index) {
                 let condition = if expired {
                     ExpireWeaponCondition::EXPIRE
@@ -1037,7 +862,7 @@ impl Simulation {
                     ExpireWeaponCondition::DISCARD
                 };
                 let active_count = list.active_count(type_index);
-                if let Some(shot) = list.instances[index].expire_weapon_shot(
+                if let Some(shot) = list.instances()[index].expire_weapon_shot(
                     effect,
                     condition,
                     id,
@@ -1049,9 +874,15 @@ impl Simulation {
                 }
             }
             if discard {
-                list.instances[index].clear_discarded();
-                if list.instances[index].reset_if_recreatable() {
-                    if let Some(anim) = list.instances[index].anim.take() {
+                list.instance_mut(index)
+                    .expect("in range")
+                    .clear_discarded();
+                if list
+                    .instance_mut(index)
+                    .expect("in range")
+                    .reset_if_recreatable()
+                {
+                    if let Some(anim) = list.instance_mut(index).expect("in range").take_anim() {
                         destroy_anim_with_context(
                             self.object_placement_scope_depth(),
                             &mut self.substrate,
@@ -1083,7 +914,7 @@ impl Simulation {
                     continue;
                 }
             }
-            if let Some(anim) = list.instances[index].anim.take() {
+            if let Some(anim) = list.instance_mut(index).expect("in range").take_anim() {
                 destroy_anim_with_context(
                     self.object_placement_scope_depth(),
                     &mut self.substrate,
@@ -1112,7 +943,7 @@ impl Simulation {
                     rules,
                 );
             }
-            list.instances.remove(index);
+            list.remove(index);
             records.remove(index);
         }
         // The removal walks backwards; the shots keep native's attach order.
@@ -1206,8 +1037,8 @@ fn update_phobos_attach_animations(
         y: position.y,
         z: position.z,
     };
-    for (record, instance) in records.iter_mut().zip(&list.instances) {
-        let Some(effect) = effects.get(instance.type_index) else {
+    for (record, instance) in records.iter_mut().zip(list.instances()) {
+        let Some(effect) = effects.get(instance.type_index()) else {
             continue;
         };
         record.anim_state = instance.animation_state(effect, under_temporal);
@@ -1218,7 +1049,7 @@ fn update_phobos_attach_animations(
     // has: `UpdateCumulativeAttachEffects` keeps the instance with the
     // longest remaining duration (any negative duration wins, last seen).
     for index in 0..records.len() {
-        let type_index = list.instances[index].type_index;
+        let type_index = list.instances()[index].type_index();
         if !records[index].can_show
             || !effects
                 .get(type_index)
@@ -1228,8 +1059,8 @@ fn update_phobos_attach_animations(
         }
         let mut best = None;
         let mut duration = 0;
-        for (other_index, other) in list.instances.iter().enumerate() {
-            if other.type_index != type_index || !records[other_index].can_show {
+        for (other_index, other) in list.instances().iter().enumerate() {
+            if other.type_index() != type_index || !records[other_index].can_show {
                 continue;
             }
             let current = other.remaining();
@@ -1240,8 +1071,8 @@ fn update_phobos_attach_animations(
         }
         records[index].designated = best == Some(index);
     }
-    for instance_index in 0..list.instances.len() {
-        let type_index = list.instances[instance_index].type_index;
+    for instance_index in 0..list.len() {
+        let type_index = list.instances()[instance_index].type_index();
         let Some(effect) = effects.get(type_index) else {
             continue;
         };
@@ -1249,9 +1080,9 @@ fn update_phobos_attach_animations(
         let desired = if record.can_show {
             if effect.cumulative && !effect.cumulative_animations.is_empty() {
                 let count = list
-                    .instances
+                    .instances()
                     .iter()
-                    .filter(|other| other.type_index == type_index)
+                    .filter(|other| other.type_index() == type_index)
                     .filter(|other| other.is_active(other.is_self_owned()))
                     .count() as i32;
                 if record.designated {
@@ -1266,8 +1097,8 @@ fn update_phobos_attach_animations(
             None
         };
         let house = if effect.animation_use_invoker_as_owner {
-            list.instances[instance_index]
-                .source
+            list.instances()[instance_index]
+                .source()
                 .and_then(|source| source.invoker)
                 .and_then(|invoker| owners.substrate.entities.get(invoker).map(|e| e.owner()))
                 .unwrap_or(owner_house)
@@ -1298,7 +1129,7 @@ fn update_phobos_attach_animations(
             owners.dirty_cells,
             owners.power_states,
             owners.alpha_shapes,
-            &mut list.instances[instance_index],
+            list.instance_mut(instance_index).expect("in range"),
             desired,
             AttachEffectAnimTarget {
                 owner: id,
@@ -1347,7 +1178,7 @@ pub(crate) fn update_phobos_attach_effects_temporal(
         .take_phobos_attach_effects();
     list.online_check_all(effects, owner_active);
     let mut records: Vec<InstanceFrame> = list
-        .instances
+        .instances()
         .iter()
         .map(|instance| InstanceFrame {
             active: instance.is_active_ignoring_power(instance.is_self_owned()),
@@ -1404,7 +1235,7 @@ fn maintain_phobos_attach_effect_anim(
         temporal,
         restart_on_change,
     } = target;
-    if let Some(anim) = instance.anim {
+    if let Some(anim) = instance.anim() {
         let keeps = desired.is_some_and(|name| {
             substrate
                 .anims
@@ -1475,11 +1306,11 @@ fn maintain_phobos_attach_effect_anim(
                     anim,
                     rules,
                 );
-                instance.anim = None;
+                instance.take_anim();
             }
         }
     }
-    if instance.anim.is_none()
+    if instance.anim().is_none()
         && let Some(name) = desired
     {
         let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
@@ -1522,14 +1353,14 @@ fn maintain_phobos_attach_effect_anim(
                     .expect("the new effect animation")
                     .hold_loops();
                 substrate.set_anim_owner_house(anim, house);
-                instance.anim = Some(anim);
+                instance.hold_anim(anim);
             }
             Err(error) => log::debug!(
                 "attach effect animation [{name}] on {owner} did not construct: {error}"
             ),
         }
     }
-    if let Some(anim) = instance.anim
+    if let Some(anim) = instance.anim()
         && let Some(live) = substrate.anims.get_mut(anim)
     {
         if paused {

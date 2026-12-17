@@ -506,10 +506,7 @@ fn ally_matrix_answers_as_the_graph_through_ally_writes() {
     );
     sim.apply_call_follow_ups_for_test(&rules);
     assert!(
-        sim.house_alliances
-            .matrix
-            .get()
-            .is_some_and(Option::is_some),
+        sim.house_alliances.matrix_built_for_test(),
         "a write between two rows keeps the matrix"
     );
     agree(&sim, &ids);
@@ -568,7 +565,7 @@ fn a_detached_copy_keeps_the_built_matrix() {
     let interner = sim.interner.clone();
     let copy = sim.house_alliances.detached(&sim.interner, &interner);
     assert!(
-        copy.matrix.get().is_some_and(Option::is_some),
+        copy.matrix_built_for_test(),
         "the copy starts with the matrix built"
     );
     assert!(

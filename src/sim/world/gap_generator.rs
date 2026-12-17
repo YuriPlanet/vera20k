@@ -26,60 +26,9 @@ use crate::sim::world::building_working_sound::building_working_sound_edge;
 use crate::sim::world::building_working_sound::update_building_working_sound;
 use crate::sim::world::shroud_refresh::fog_viewers;
 use crate::sim::{intern::InternedId, power_system, vision};
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
-/// Retained Building gap admission, separate from per-viewer cell receipts.
-///
-/// `TechnoClass::TechnoClass @ 0x006F2B40` clears `+0x269`/`+0x26C` and
-/// `BuildingClass::BuildingClass @ 0x0043B740` clears `+0x6C8`; the original
-/// Building save/load preserves all three fields. See the Phase3 gap report.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct GapGeneratorRuntime {
-    /// `+0x269`/`+0x26C` belong to each represented native local player's
-    /// client. A single viewer's SpySat bracket can change them before
-    /// `BuildingClass+0x6C8`.
-    viewers: BTreeMap<InternedId, GapDeposit>,
-    /// The super-charge: `TechnoClass+0x268` (GetSensorRange `0x004566D5`
-    /// picks `SuperGapRadiusInCells=`; What_Action reads it at `0x004472AA`)
-    /// together with `BuildingClass+0x669` (GetPowerDrain `0x0044E89F` adds
-    /// the type's extra drain). The constructors clear them (`0x006F2DA2`,
-    /// `0x0043B8AB`); every other writer stores both together: the
-    /// Mission_Unload toggle (`0x0044E300`/`0x0044E306`,
-    /// `0x0044E342`/`0x0044E349`) and the operational-off reset
-    /// (`0x00454BBF`/`0x00454BC6`). Unlike `+0x269`, the toggle's inputs are
-    /// simulation state, so one flag serves every client.
-    #[serde(default)]
-    supercharged: bool,
-}
-
-impl std::hash::Hash for GapGeneratorRuntime {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.viewers.hash(state);
-        // An uncharged generator keeps its established stream.
-        if self.supercharged {
-            b"gap-supercharged-v1".hash(state);
-        }
-    }
-}
-
-impl GapGeneratorRuntime {
-    /// Each viewer's deposit.
-    pub(crate) fn viewers(&self) -> &BTreeMap<InternedId, GapDeposit> {
-        &self.viewers
-    }
-
-    /// `TechnoClass+0x268` / `BuildingClass+0x669`.
-    pub(crate) fn supercharged(&self) -> bool {
-        self.supercharged
-    }
-
-    /// Drop `viewer`'s deposit, as in a world without its map.
-    #[cfg(test)]
-    pub(crate) fn forget_viewer_for_test(&mut self, viewer: InternedId) {
-        self.viewers.remove(&viewer);
-    }
-}
+pub(crate) use vera20k_sim_world::sim::world::gap_generator_state::GapGeneratorRuntime;
+pub use vera20k_sim_world::sim::world::gap_generator_state::LastOperational;
 
 impl crate::sim::game_entity::GameEntity {
     /// The gap super-charge (`TechnoClass+0x268`), the flag GetSensorRange
@@ -87,52 +36,7 @@ impl crate::sim::game_entity::GameEntity {
     ///
     /// [`ObjectType::building_sensor_range`]: crate::rules::object_type::ObjectType::building_sensor_range
     pub fn gap_supercharged(&self) -> bool {
-        self.building.gap_generator.supercharged
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct GapDeposit {
-    /// `TechnoClass+0x269`: deposit admission, even when no hostile viewer is
-    /// present.
-    active: bool,
-    /// `TechnoClass+0x26C`: lazily copied signed `Type+0xCD2`, retained after
-    /// removal.
-    radius: i32,
-}
-
-impl GapDeposit {
-    /// `TechnoClass+0x269`.
-    pub(crate) fn active(&self) -> bool {
-        self.active
-    }
-
-    /// `TechnoClass+0x26C`.
-    pub(crate) fn radius(&self) -> i32 {
-        self.radius
-    }
-}
-
-/// The building's last operational sample, `BuildingClass+0x6C8`: the
-/// `0x004555D0` result `BuildingClass::Update @ 0x0043FB20` takes for every
-/// building and stores after its edge dispatcher returns (`0x0043FBEF`). A
-/// change of sample runs the operational edges.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct LastOperational {
-    operational: bool,
-}
-
-impl LastOperational {
-    /// The last sample was operational.
-    pub(crate) const fn is_operational(self) -> bool {
-        self.operational
-    }
-
-    /// Install a fixture's sample.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, operational: bool) {
-        self.operational = operational;
+        self.building.gap_generator.supercharged()
     }
 }
 
@@ -259,10 +163,12 @@ fn operational_state_of(
         // `0x004555DA`: an offline building (independent latch) is not
         // operational unless enough retained Tesla charge bypasses it.
         online: entity.building_online(),
-        tesla_chargers: entity
-            .building
-            .tesla_charge
-            .operational_charge_levels(entities, interner, rules),
+        tesla_chargers: crate::sim::tesla_charging::operational_charge_levels(
+            &entity.building.tesla_charge,
+            entities,
+            interner,
+            rules,
+        ),
         charger_bypass: if keeps_online {
             0
         } else if rules.phobos() {
@@ -323,10 +229,12 @@ pub(crate) fn building_operational_state_with_power(
             .is_some_and(|state| state.keeps_online(&object.id));
     let facts = power_system::OperationalFacts {
         online: entity.building_online(),
-        tesla_chargers: entity
-            .building
-            .tesla_charge
-            .operational_charge_levels(entities, interner, rules),
+        tesla_chargers: crate::sim::tesla_charging::operational_charge_levels(
+            &entity.building.tesla_charge,
+            entities,
+            interner,
+            rules,
+        ),
         charger_bypass: if keeps_online {
             0
         } else if rules.phobos() {
@@ -410,7 +318,10 @@ pub(super) fn gap_operational_state(
 /// store6C8.
 pub(super) fn store_last_operational(entities: &mut EntityStore, id: u64, operational: bool) {
     if let Some(entity) = entities.get_mut(id) {
-        entity.building.building_last_operational.operational = operational;
+        entity
+            .building
+            .building_last_operational
+            .sample(operational);
     }
 }
 
@@ -622,10 +533,10 @@ impl Simulation {
             // also drops a super-charge.
             let deciding_client = gap_supercharge_deciding_client(&self.session);
             let deposited = self.substrate.entities.get(id).is_some_and(|entity| {
-                let viewers = &entity.building.gap_generator.viewers;
+                let viewers = &entity.building.gap_generator.viewers();
                 match deciding_client {
-                    Some(house) => viewers.get(&house).is_some_and(|deposit| deposit.active),
-                    None => viewers.values().any(|deposit| deposit.active),
+                    Some(house) => viewers.get(&house).is_some_and(|deposit| deposit.active()),
+                    None => viewers.values().any(|deposit| deposit.active()),
                 }
             });
             let viewers = gap_viewers(&self.session, &self.fog, &self.houses, &self.reveal_viewers);
@@ -748,21 +659,15 @@ fn drop_gap_supercharge(
     let Some(entity) = entities.get(id) else {
         return;
     };
-    if !entity.building.gap_generator.supercharged {
+    if !entity.building.gap_generator.supercharged() {
         return;
     }
     let owner = entity.owner();
     let viewers = gap_viewers(session, fog, houses, reveal_viewers);
     let entity = entities.get_mut(id).unwrap();
-    entity.building.gap_generator.supercharged = false;
+    entity.building.gap_generator.supercharge(false);
     for viewer in viewers {
-        entity
-            .building
-            .gap_generator
-            .viewers
-            .entry(viewer)
-            .or_default()
-            .radius = radius;
+        entity.building.gap_generator.record_radius(viewer, radius);
     }
     crate::sim::world::Simulation::invalidate_house_power(houses, &mut *power_states, owner, false);
 }
@@ -820,7 +725,7 @@ pub fn gap_generator_self_action(
     if !object.gap_generator {
         return None;
     }
-    if entity.building.gap_generator.supercharged {
+    if entity.building.gap_generator.supercharged() {
         return Some(true);
     }
     let (output, drain) = power_states
@@ -866,7 +771,7 @@ pub(crate) fn toggle_gap_supercharge(
         return;
     }
     let owner = entity.owner();
-    let charged = entity.building.gap_generator.supercharged;
+    let charged = entity.building.gap_generator.supercharged();
     let normal = object.gap_radius_in_cells;
     let super_radius = object.super_gap_radius_in_cells;
     let operational = building_operational_state(
@@ -893,13 +798,7 @@ pub(crate) fn toggle_gap_supercharge(
             radius,
         );
         let entity = substrate.entities.get_mut(id).unwrap();
-        entity
-            .building
-            .gap_generator
-            .viewers
-            .entry(viewer)
-            .or_default()
-            .radius = radius;
+        entity.building.gap_generator.record_radius(viewer, radius);
         if operational {
             crate::sim::world::Simulation::set_building_gap_for_viewer(
                 interner,
@@ -922,7 +821,7 @@ pub(crate) fn toggle_gap_supercharge(
             .unwrap()
             .building
             .gap_generator
-            .supercharged = charge;
+            .supercharge(charge);
         crate::sim::world::Simulation::invalidate_house_power(
             houses,
             &mut *power_states,
@@ -953,26 +852,19 @@ impl Simulation {
         // CreateGap/DestroyGap (0x006FB170/0x006FB470) branch on PlayerPtr+0x1F5;
         // MPlayer_Defeated (0x004FC0B0) sets it. Each retained viewer maps to its House.
         let viewer_defeated = houses.get(&viewer).is_some_and(|house| house.is_defeated());
-        let before = entity.building.gap_generator.viewers.get(&viewer);
+        let before = entity.building.gap_generator.viewers().get(&viewer);
         fog.note_gap_deposit(
             id,
             viewer,
-            before.map(|deposit| (deposit.active, deposit.radius)),
+            before.map(|deposit| (deposit.active(), deposit.radius())),
         );
-        let deposit = entity
+        let Some(radius) = entity
             .building
             .gap_generator
-            .viewers
-            .entry(viewer)
-            .or_default();
-        if deposit.active == active {
+            .switch_deposit(viewer, active, radius)
+        else {
             return;
-        }
-        if deposit.radius == 0 {
-            deposit.radius = radius;
-        }
-        deposit.active = active;
-        let radius = deposit.radius;
+        };
         let source = building_gap_source(
             entity,
             status.on_bridge(),
@@ -1014,9 +906,9 @@ impl Simulation {
         let viewers: Vec<_> = entity
             .building
             .gap_generator
-            .viewers
+            .viewers()
             .iter()
-            .filter_map(|(&viewer, deposit)| deposit.active.then_some((viewer, deposit.radius)))
+            .filter_map(|(&viewer, deposit)| deposit.active().then_some((viewer, deposit.radius())))
             .collect();
         for (viewer, radius) in viewers {
             Self::set_building_gap_for_viewer(

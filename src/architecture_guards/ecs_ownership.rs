@@ -115,7 +115,7 @@ fn ecs_hot_component_columns_have_closed_ownership() {
     let files = source_files(&src_root);
 
     for (rel, struct_name) in [
-        ("sim/animation.rs", "Animation"),
+        ("sim/animation_state.rs", "Animation"),
         ("sim/entity_store/components.rs", "HotCore"),
         ("sim/entity_store/components.rs", "HotAux"),
         ("sim/entity_store/components.rs", "EventState"),
@@ -154,7 +154,7 @@ fn ecs_hot_component_columns_have_closed_ownership() {
         ("sim/order/display_layers.rs", "Members"),
         ("sim/order/display_layers.rs", "DisplayLayers"),
         ("sim/projectile.rs", "ProjectileStore"),
-        ("sim/tesla_charging.rs", "BuildingCharge"),
+        ("sim/tesla_charging_state.rs", "BuildingCharge"),
     ] {
         let file = files
             .iter()
@@ -231,7 +231,7 @@ fn ecs_entity_subrecords_have_closed_owner_slots() {
         (
             "BuildingPart",
             "tesla_charge",
-            "basename collides with superweapon::BuildingCharge DTO; sim/tesla_charging.rs::\
+            "basename collides with superweapon::BuildingCharge DTO; sim/tesla_charging_state.rs::\
              BuildingCharge itself is verified closed in ecs_hot_component_columns_have_closed_ownership",
         ),
         (

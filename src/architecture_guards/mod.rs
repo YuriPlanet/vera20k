@@ -831,7 +831,8 @@ fn engine_per_client_reads_have_pinned_callers() {
         (
             "owned_by_current_house",
             &[
-                ("sim/cloak_disguise.rs", 13),
+                ("sim/cloak_disguise.rs", 2),
+                ("sim/cloak_disguise_state.rs", 11),
                 ("sim/combat/greatest_threat.rs", 1),
                 ("sim/game_entity.rs", 3),
                 ("sim/miner/ore_scan.rs", 1),
@@ -841,8 +842,8 @@ fn engine_per_client_reads_have_pinned_callers() {
                 // (`alpha_shape_draws`) asks.
                 ("sim/world/alpha_shape.rs", 1),
                 ("sim/world/camera_home.rs", 1),
-                ("sim/world/lifecycle.rs", 7),
                 ("sim/world/lifecycle/discovery.rs", 2),
+                ("sim/world/lifecycle_state.rs", 7),
                 ("sim/world/object_entry.rs", 1),
             ],
         ),
@@ -855,9 +856,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/power_system.rs", 2),
                 ("sim/production/production_tech.rs", 1),
                 ("sim/trigger_runtime/events.rs", 1),
-                ("sim/world/lifecycle.rs", 5),
-                ("sim/world/lifecycle/discovery.rs", 6),
+                ("sim/world/lifecycle/discovery.rs", 3),
                 ("sim/world/lifecycle/reveal.rs", 1),
+                ("sim/world/lifecycle_state.rs", 6),
                 ("sim/world/shroud_refresh.rs", 1),
                 ("sim/world/sim_frame_upkeep.rs", 1),
                 ("sim/world/world_commands/selection.rs", 1),
@@ -3534,7 +3535,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "transient pass-scoped compaction guard keeping live-pass EntitySlot handles valid until tick end",
         ),
         (
-            "sim/slave_manager.rs",
+            "sim/slave_manager_state.rs",
             "set_owner",
             "the slave manager owns the link between a worker and its master",
         ),
@@ -3653,13 +3654,13 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "AI_Manage_Build_Queue's mode: 2 for a harvester (0x004FE109), 1 for a building (0x004FE3AB)",
         ),
         (
-            "sim/aircraft/carryall.rs",
+            "sim/aircraft/carryall_state.rs",
             "set",
             "Foot+0x424, written by the pickup (0x00417297), the drop (0x00416C66) and an \
              ordinary aircraft unload (0x00415548)",
         ),
         (
-            "sim/building_entry.rs",
+            "sim/building_entry_state.rs",
             "set_nearest_occupiable_seek",
             "Ares writes the +0x691 seek latch with its scan's answer (0x10046A8B/0x10046ACC)",
         ),
@@ -3817,12 +3818,12 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "the zone grid's derived bridge redirect table, rebuilt at zone build and bridge repair",
         ),
         (
-            "sim/rocking/mod.rs",
+            "sim/rocking/rocking_state.rs",
             "set_vel_sideways_native",
             "Techno+330, written by CaptureManager (0x00471C78)",
         ),
         (
-            "sim/rocking/mod.rs",
+            "sim/rocking/rocking_state.rs",
             "set_vel_forwards_native",
             "Techno+334, replaced by Drive (0x004B19F7)",
         ),
@@ -3882,13 +3883,13 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "TAction 76 stores the signed +0x90 dword unchanged (0x006DF364)",
         ),
         (
-            "sim/vehicle_theft.rs",
+            "sim/vehicle_theft_state.rs",
             "set_killed_from_owner",
             "Ares copies the new owner's MultiplayPassive into the driver-killed flag \
              (0x100456E8..0x100456F5)",
         ),
         (
-            "sim/vehicle_theft.rs",
+            "sim/vehicle_theft_state.rs",
             "set_vehicle_seek",
             "the Ares vehicle-seek latch (Ext+0xB0), written by its scan and by script actions \
              64/67 (dispatcher 0x1003A110)",

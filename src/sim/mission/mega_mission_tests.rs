@@ -394,8 +394,8 @@ fn mega_mission_bodies_match_the_original_rows() {
                     // stands for an object MegaDestination, which the slice
                     // compares by pointer (`0x004D9B35..0x004D9B3D`).
                     DESTINATION_A => {
-                        if mega.destination == Some(TargetKind::Cell(CELL_A.0, CELL_A.1)) {
-                            mega.destination = Some(TargetKind::Entity(DESTINATION_OBJECT));
+                        if mega.destination() == Some(TargetKind::Cell(CELL_A.0, CELL_A.1)) {
+                            mega.head_for(Some(TargetKind::Entity(DESTINATION_OBJECT)));
                         }
                         DESTINATION_OBJECT
                     }

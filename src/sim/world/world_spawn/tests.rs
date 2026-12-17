@@ -1728,13 +1728,13 @@ fn map_spawn_attaches_the_type_attach_effect_list() {
         .expect("spawned unit");
     let instances = entity.phobos_attach_effects().instances();
     assert_eq!(instances.len(), 2, "only catalog names attach");
-    assert_eq!(instances[0].type_index, 0, "ARMOR keeps its list index");
+    assert_eq!(instances[0].type_index(), 0, "ARMOR keeps its list index");
     assert_eq!(
         instances[0].remaining(),
         12,
         "index 0 takes its DurationOverrides entry"
     );
-    assert_eq!(instances[1].type_index, 1, "SPEEDUP keeps its list index");
+    assert_eq!(instances[1].type_index(), 1, "SPEEDUP keeps its list index");
     assert_eq!(
         instances[1].remaining(),
         60,

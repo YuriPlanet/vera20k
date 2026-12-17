@@ -1417,7 +1417,8 @@ fn compute_pure_infantry(
     if obj.fraidycat && infantry.fear_level() != 0 {
         return PostTurnPlan::Deferred;
     }
-    let Ok(fear) = infantry.fear_turn(
+    let Ok(fear) = crate::sim::infantry::fear_turn(
+        infantry,
         entity,
         obj,
         world.session,

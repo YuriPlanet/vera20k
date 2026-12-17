@@ -568,7 +568,8 @@ impl<'a> FireSubject<'a> {
                 .get(firer.stable_id())
                 .map(|manager| SpawnCounts {
                     not_regenerating: manager.count_alive_spawns() as i32,
-                    launched_missiles: manager.count_launched_missiles(
+                    launched_missiles: crate::sim::spawn_manager::count_launched_missiles(
+                        manager,
                         self.entities,
                         self.rules,
                         self.interner,

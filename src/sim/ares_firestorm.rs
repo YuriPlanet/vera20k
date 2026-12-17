@@ -78,15 +78,14 @@ use crate::sim::world::rebuild_dynamic_navigation_full;
 use crate::sim::world::{CallFollowUp, Teardown};
 use crate::sim::world::{FrameEffects, Simulation};
 
+pub(crate) use vera20k_sim_world::sim::ares_firestorm_state::FirestormWallFrame;
+
 /// Building+0x584 (Special) holds the powered anim, Building+0x588
 /// (SpecialTwo) the flicker.
 const ACTIVE_ANIM_SLOT: u8 = 10;
 const IDLE_ANIM_SLOT: u8 = 11;
 /// The powered frames follow the 32 unpowered ones.
 const ACTIVE_FRAME_OFFSET: u32 = 32;
-/// A straight piece (connected north and south, or east and west) shows
-/// neither anim.
-const STRAIGHT_PIECES: [u32; 2] = [0b0101, 0b1010];
 /// The four straight `0x0089F688` directions GetNeighbourCell visits:
 /// north, east, south and west, bit `direction / 2` of the connections.
 const STRAIGHT_DIRECTIONS: [usize; 4] = [0, 2, 4, 6];
@@ -132,42 +131,6 @@ impl FirestormHouses {
             std::hash::Hash::hash(b"ares-firestorm-houses-v1", hasher);
             std::hash::Hash::hash(&self.active, hasher);
         }
-    }
-}
-
-/// BuildingClass::FirestormWallFrame (`+0x61C`, constructor 0) of an Ares
-/// firestorm wall section: its four connections (bit `direction / 2` for a
-/// same-House section north, east, south or west) plus 32 while powered.
-/// Only [`Simulation::ares_update_firewall`] writes it; the body draw reads
-/// it ([`ares_static_image_frame`]).
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
-)]
-#[serde(transparent)]
-pub(crate) struct FirestormWallFrame(u32);
-
-impl FirestormWallFrame {
-    pub(crate) fn frame(self) -> u32 {
-        self.0
-    }
-
-    pub(crate) fn is_zero(self) -> bool {
-        self.0 == 0
-    }
-
-    fn connections(self) -> u32 {
-        self.0 & 0xF
-    }
-
-    fn is_straight(self) -> bool {
-        STRAIGHT_PIECES.contains(&self.connections())
-    }
-
-    /// UpdateFirewall's frame store (`10013280`): true when it changed.
-    fn store(&mut self, frame: u32) -> bool {
-        let changed = self.0 != frame;
-        self.0 = frame;
-        changed
     }
 }
 
