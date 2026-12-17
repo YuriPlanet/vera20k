@@ -117,6 +117,9 @@ pub struct KratosAeInstance {
     /// Set when a health-open gift box released its gifts this frame.
     #[serde(default)]
     pub gift_opened: bool,
+    /// Object created by this instance's `Stand` module (`StandEffect::pStand`).
+    #[serde(default)]
+    pub stand_id: Option<u64>,
 }
 
 fn default_minus_one() -> i32 {
@@ -155,6 +158,7 @@ impl KratosAeInstance {
             fire_super_reload: -1,
             gift_delay: 0,
             gift_opened: false,
+            stand_id: None,
         }
     }
 
@@ -1121,6 +1125,24 @@ pub(crate) struct KratosAeGiftBoxAction {
     owner: Option<InternedId>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum KratosAeStandActionKind {
+    Spawn,
+    Sync,
+    Remove { explode: bool },
+}
+
+#[derive(Clone)]
+pub(crate) struct KratosAeStandAction {
+    host: u64,
+    instance: usize,
+    stand_id: Option<u64>,
+    kind: KratosAeStandActionKind,
+    data: crate::rules::kratos_attach_effect::KratosAeStand,
+    source: KratosAeSource,
+    receiver_own: bool,
+}
+
 #[derive(Clone)]
 pub(crate) struct KratosAeAutoWeaponAction {
     /// Object that owns the AE instance and its ROF timers.
@@ -1157,6 +1179,7 @@ pub(crate) struct KratosAeFrameActions {
     transform: Vec<KratosAeTransformAction>,
     gift_box: Vec<KratosAeGiftBoxAction>,
     host: Vec<KratosAeGiftBoxAction>,
+    stand: Vec<KratosAeStandAction>,
     black_hole: Vec<KratosAeBlackHoleAction>,
 }
 
@@ -1516,22 +1539,25 @@ fn kratos_flh_world(origin: DriveCoord, flh: [i32; 3], facing: u16) -> DriveCoor
 }
 
 /// Kratos `GetRelativeLocation(owner, OffsetData)` (`Helper/FLH.cpp:211`):
-/// `IsOnWorld` fixes the offset to the world north/east axes; otherwise the
-/// body facing rotates it, and `IsOnTurret` first moves the origin by
-/// `TurretOffset` along the body and rotates the offset by the turret facing.
-fn kratos_offset_world(
+/// `IsOnWorld` fixes the offset to the world north/east axes and returns
+/// north (`DirStruct{}`); otherwise the body facing rotates it, and
+/// `IsOnTurret` first moves the origin by `TurretOffset` along the body and
+/// rotates the offset by the turret facing. The returned facing is
+/// `GetRelativeDir(owner, Direction, IsOnTurret)`: the owner's facing turned
+/// clockwise by `Direction` 16ths (`DirNormalized(dir, 16)`).
+fn kratos_offset_mark(
     entities: &mut EntityStore,
     interner: &StringInterner,
     rules: &RuleSet,
     id: u64,
     offset: &KratosAeOffset,
     frame: u32,
-) -> Option<DriveCoord> {
+) -> Option<(DriveCoord, u16)> {
     let host_coord = entities
         .get(id)
         .map(|entity| crate::sim::movement::ground_pose::position_world_coord(&entity.position))?;
     if offset.is_on_world {
-        return Some(kratos_flh_world(host_coord, offset.offset, 0));
+        return Some((kratos_flh_world(host_coord, offset.offset, 0), 0));
     }
     let (body_facing, turret_facing, turret_offset) = {
         let (entity, body) = entities.get_mut_with_body_facing(id)?;
@@ -1562,7 +1588,20 @@ fn kratos_offset_world(
     } else {
         (host_coord, body_facing)
     };
-    Some(kratos_flh_world(origin, offset.offset, facing))
+    let direction = offset.direction.rem_euclid(16) as u16;
+    let mark_facing = facing.wrapping_sub(direction.wrapping_mul(0x1000));
+    Some((kratos_flh_world(origin, offset.offset, facing), mark_facing))
+}
+
+fn kratos_offset_world(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+    offset: &KratosAeOffset,
+    frame: u32,
+) -> Option<DriveCoord> {
+    kratos_offset_mark(entities, interner, rules, id, offset, frame).map(|(coord, _)| coord)
 }
 
 /// Per-frame `AttachEffect::CheckDurationAndDisable`: advance initial delays
@@ -1676,6 +1715,19 @@ pub(crate) fn update_entity(
             // children stay inactive; the life timer does not restart.
             if !state.instances[idx].hold && state.instances[idx].remaining > 0 {
                 state.instances[idx].remaining -= 1;
+            }
+            if effect.residual.stand.enabled && state.instances[idx].stand_id.is_some() {
+                actions.stand.push(KratosAeStandAction {
+                    host: id,
+                    instance: idx,
+                    stand_id: state.instances[idx].stand_id,
+                    kind: KratosAeStandActionKind::Remove {
+                        explode: effect.residual.stand.explodes,
+                    },
+                    data: effect.residual.stand.clone(),
+                    source: state.instances[idx].source,
+                    receiver_own: effect.receiver_own,
+                });
             }
             continue;
         }
@@ -1827,6 +1879,32 @@ pub(crate) fn update_entity(
                     let next = modify_kratos_ammo(ammo.current(), effect.ammo.action, num);
                     ammo.set_clamped_kratos(next, max_ammo);
                 }
+            }
+        }
+        let stand = &effect.residual.stand;
+        if !state.instances[idx].ended && stand.enabled {
+            if let Some(stand_id) = state.instances[idx].stand_id {
+                if kratos_entity_alive(entities, stand_id) {
+                    actions.stand.push(KratosAeStandAction {
+                        host: id,
+                        instance: idx,
+                        stand_id: Some(stand_id),
+                        kind: KratosAeStandActionKind::Sync,
+                        data: stand.clone(),
+                        source: state.instances[idx].source,
+                        receiver_own: effect.receiver_own,
+                    });
+                }
+            } else if started_now {
+                actions.stand.push(KratosAeStandAction {
+                    host: id,
+                    instance: idx,
+                    stand_id: None,
+                    kind: KratosAeStandActionKind::Spawn,
+                    data: stand.clone(),
+                    source: state.instances[idx].source,
+                    receiver_own: effect.receiver_own,
+                });
             }
         }
         sync_kratos_veterancy_counters(effect, &mut state.instances[idx], host_elite);
@@ -3434,6 +3512,19 @@ pub(crate) fn update_entity(
             }
         }
         if state.instances[idx].ended {
+            if effect.residual.stand.enabled && state.instances[idx].stand_id.is_some() {
+                actions.stand.push(KratosAeStandAction {
+                    host: id,
+                    instance: idx,
+                    stand_id: state.instances[idx].stand_id,
+                    kind: KratosAeStandActionKind::Remove {
+                        explode: effect.residual.stand.explodes,
+                    },
+                    data: effect.residual.stand.clone(),
+                    source: state.instances[idx].source,
+                    receiver_own: effect.receiver_own,
+                });
+            }
             if let Some(original) = state.instances[idx].transform_original.take() {
                 actions.transform.push(KratosAeTransformAction {
                     id,
@@ -6356,6 +6447,15 @@ impl Simulation {
             let Some(effect) = types.get(instance.type_index) else {
                 continue;
             };
+            if effect.residual.stand.enabled
+                && let Some(stand_id) = instance.stand_id
+            {
+                self.kratos_remove_stand_entity(
+                    stand_id,
+                    effect.residual.stand.explodes_with_master,
+                    rules,
+                );
+            }
             if effect.residual.destroy_anim.enabled
                 && !effect.residual.destroy_anim.anims.is_empty()
             {
@@ -7147,6 +7247,526 @@ impl Simulation {
         }
     }
 
+    fn kratos_remove_stand_entity(&mut self, stand_id: u64, explode: bool, rules: &RuleSet) {
+        if !kratos_entity_alive(&self.substrate.entities, stand_id) {
+            return;
+        }
+        if explode {
+            self.queue_kratos_c4_damage(stand_id, None, rules);
+        } else {
+            self.substrate
+                .call_follow_ups
+                .push(crate::sim::world::CallFollowUp::Teardown(
+                    crate::sim::world::Teardown::UnInit {
+                        id: stand_id,
+                        effects: true,
+                    },
+                ));
+        }
+    }
+
+    fn kratos_attach_stand_effects(
+        &mut self,
+        host_id: u64,
+        stand_id: u64,
+        source: KratosAeSource,
+        data: &crate::rules::kratos_attach_effect::KratosAeStand,
+        stand_owner: InternedId,
+        rules: &RuleSet,
+    ) {
+        if !data.attach {
+            return;
+        }
+        if !data.attach_effects.is_empty() {
+            self.kratos_ae_attach_types(
+                stand_id,
+                &data.attach_effects,
+                &[],
+                KratosAeAttachContext {
+                    source_entity: Some(stand_id),
+                    source_house: Some(stand_owner),
+                    ..Default::default()
+                },
+                rules,
+            );
+        }
+        let Some(host_owner) = self
+            .substrate
+            .entities
+            .get(host_id)
+            .map(|entity| entity.owner())
+        else {
+            return;
+        };
+        if !data.attach_effects_from_master.is_empty() {
+            self.kratos_ae_attach_types(
+                stand_id,
+                &data.attach_effects_from_master,
+                &[],
+                KratosAeAttachContext {
+                    source_entity: Some(host_id),
+                    source_house: Some(host_owner),
+                    ..Default::default()
+                },
+                rules,
+            );
+        }
+        if !data.attach_effects_from_source.is_empty() {
+            self.kratos_ae_attach_types(
+                stand_id,
+                &data.attach_effects_from_source,
+                &[],
+                KratosAeAttachContext {
+                    source_entity: source.entity,
+                    source_house: source.house,
+                    ..Default::default()
+                },
+                rules,
+            );
+        }
+        let master_is_spawned = self
+            .substrate
+            .entities
+            .get(host_id)
+            .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
+            .is_some_and(|object| object.missile_spawn || object.spawned);
+        if !data.attach_effects_from_spawn_owner.is_empty() && master_is_spawned {
+            self.kratos_ae_attach_types(
+                stand_id,
+                &data.attach_effects_from_spawn_owner,
+                &[],
+                KratosAeAttachContext {
+                    source_entity: Some(host_id),
+                    source_house: Some(host_owner),
+                    ..Default::default()
+                },
+                rules,
+            );
+        }
+    }
+
+    fn apply_kratos_stand_action(
+        &mut self,
+        action: KratosAeStandAction,
+        rules: &RuleSet,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) {
+        match action.kind {
+            KratosAeStandActionKind::Spawn => {
+                if action.stand_id.is_none() {
+                    self.spawn_kratos_stand(action, rules);
+                }
+            }
+            KratosAeStandActionKind::Remove { explode } => {
+                let Some(stand_id) = action.stand_id else {
+                    return;
+                };
+                if kratos_entity_alive(&self.substrate.entities, stand_id) {
+                    self.kratos_remove_stand_entity(stand_id, explode, rules);
+                }
+                if let Some(entity) = self.substrate.entities.get_mut(action.host) {
+                    let mut state = entity.take_kratos_attach_effects();
+                    if let Some(instance) = state.instances.get_mut(action.instance) {
+                        instance.stand_id = None;
+                    }
+                    entity.set_kratos_attach_effects(state);
+                }
+            }
+            KratosAeStandActionKind::Sync => {
+                let Some(stand_id) = action.stand_id else {
+                    return;
+                };
+                if !kratos_entity_alive(&self.substrate.entities, stand_id) {
+                    return;
+                }
+                let frame = self.session.binary_frame();
+                let Some((coord, mark_facing)) = kratos_offset_mark(
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    rules,
+                    action.host,
+                    &action.data.offset,
+                    frame,
+                ) else {
+                    return;
+                };
+                let Some(host_owner) = self
+                    .substrate
+                    .entities
+                    .get(action.host)
+                    .map(|entity| entity.owner())
+                else {
+                    return;
+                };
+                let Some(mut stand_owner) = self
+                    .substrate
+                    .entities
+                    .get(stand_id)
+                    .map(|entity| entity.owner())
+                else {
+                    return;
+                };
+                if action.data.same_house
+                    && (action.receiver_own || action.data.is_virtual_turret)
+                    && stand_owner != host_owner
+                {
+                    self.change_owner_with_rules(
+                        stand_id,
+                        host_owner,
+                        rules,
+                        Some(rules.overlay_registry()),
+                        effects,
+                    );
+                    stand_owner = self
+                        .substrate
+                        .entities
+                        .get(stand_id)
+                        .map(|entity| entity.owner())
+                        .unwrap_or(stand_owner);
+                }
+                let (stand_has_turret, stand_turret_spins, stand_ammo_max, stand_trainable) = self
+                    .substrate
+                    .entities
+                    .get(stand_id)
+                    .and_then(|entity| {
+                        let has_turret = entity.barrel_facing.is_some();
+                        self.interner
+                            .object_type(entity.type_ref(), rules)
+                            .map(|object| {
+                                (
+                                    has_turret,
+                                    object.turret_spins,
+                                    object.ammo,
+                                    object.trainable,
+                                )
+                            })
+                    })
+                    .unwrap_or((false, false, 0, false));
+                if let Some(entity) = self.substrate.entities.get_mut(stand_id) {
+                    entity.position.put_location(coord);
+                }
+                let stand_target = self
+                    .substrate
+                    .entities
+                    .hot_of(stand_id)
+                    .and_then(|hot| hot.attack_target().target());
+                if !action.data.free_direction {
+                    let force_body = stand_has_turret || action.data.lock_direction;
+                    let sync_turret = (stand_target.is_none() || action.data.lock_direction)
+                        && !stand_turret_spins;
+                    let desired_barrel = sync_turret && stand_has_turret;
+                    let desired_body = sync_turret && !stand_has_turret && !force_body;
+                    if let Some((entity, body)) =
+                        self.substrate.entities.get_mut_with_body_facing(stand_id)
+                    {
+                        if force_body {
+                            body.snap(mark_facing, frame);
+                        }
+                        if desired_body {
+                            body.set(mark_facing, frame);
+                        }
+                        if desired_barrel && let Some(barrel) = entity.barrel_facing.as_mut() {
+                            barrel.set(mark_facing, frame);
+                        }
+                    }
+                }
+                if action.data.same_ammo && stand_ammo_max > 0 {
+                    if let Some(host_ammo) = self
+                        .substrate
+                        .entities
+                        .get(action.host)
+                        .and_then(|entity| entity.ammo())
+                        .map(|ammo| ammo.current())
+                    {
+                        if let Some(ammo) = self
+                            .substrate
+                            .entities
+                            .get_mut(stand_id)
+                            .and_then(|entity| entity.ammo_mut())
+                        {
+                            ammo.set_clamped_kratos(host_ammo, stand_ammo_max);
+                        }
+                    }
+                }
+                if stand_trainable {
+                    let master_is_spawned = self
+                        .substrate
+                        .entities
+                        .get(action.host)
+                        .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
+                        .is_some_and(|object| object.missile_spawn || object.spawned);
+                    let spawn_owner_id = self
+                        .substrate
+                        .entities
+                        .get(action.host)
+                        .and_then(|entity| entity.seldom.spawn_owner_id.owner());
+                    let promote_source = if action.data.promote_from_spawn_owner
+                        && master_is_spawned
+                        && spawn_owner_id
+                            .is_some_and(|id| kratos_entity_alive(&self.substrate.entities, id))
+                    {
+                        spawn_owner_id
+                    } else if action.data.promote_from_master {
+                        Some(action.host)
+                    } else {
+                        None
+                    };
+                    if let Some(source_id) = promote_source
+                        && let Some(rank_u16) = self
+                            .substrate
+                            .entities
+                            .get(source_id)
+                            .map(|entity| entity.veterancy.rank())
+                        && let Some(stand_entity) = self.substrate.entities.get_mut(stand_id)
+                    {
+                        match crate::sim::combat::veterancy::rank_from_u16(rank_u16) {
+                            crate::sim::combat::veterancy::VeterancyRank::Rookie => {
+                                stand_entity.veterancy.set_rookie();
+                            }
+                            crate::sim::combat::veterancy::VeterancyRank::Veteran => {
+                                stand_entity.veterancy.set_veteran();
+                            }
+                            crate::sim::combat::veterancy::VeterancyRank::Elite => {
+                                stand_entity.veterancy.set_elite();
+                            }
+                        }
+                    }
+                }
+                let host_is_building = self
+                    .substrate
+                    .entities
+                    .get(action.host)
+                    .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
+                    .is_some_and(|object| {
+                        matches!(
+                            object.category,
+                            crate::rules::object_type::ObjectCategory::Building
+                        )
+                    });
+                let host_mission = self
+                    .substrate
+                    .entities
+                    .hot_of(action.host)
+                    .map(|hot| hot.current_mission());
+                let host_is_moving = !host_is_building
+                    && (matches!(
+                        host_mission,
+                        Some(
+                            crate::rules::mission_data::MissionType::Move
+                                | crate::rules::mission_data::MissionType::AttackMove
+                        )
+                    ) || self
+                        .substrate
+                        .entities
+                        .get(action.host)
+                        .is_some_and(|entity| {
+                            crate::sim::movement::motion_query::is_moving(entity) == Some(true)
+                        }));
+                let low_power = self
+                    .power_states
+                    .get(&host_owner)
+                    .is_some_and(|state| state.low_power());
+                let host_offline =
+                    host_is_building && self.substrate.entities.is_offline(action.host);
+                let power_off = action.data.activation.powered && (low_power || host_offline);
+                let can_fire = !power_off && (action.data.mobile_fire || !host_is_moving);
+                let follow_master = stand_owner == host_owner;
+                let stand_mission = self
+                    .substrate
+                    .entities
+                    .hot_of(stand_id)
+                    .map(|hot| hot.current_mission());
+                if !can_fire {
+                    if let Some((entity, attack_target)) =
+                        self.substrate.entities.get_mut_with_attack_target(stand_id)
+                    {
+                        let note = entity.note_names();
+                        attack_target.set(None, note);
+                    }
+                    if stand_mission != Some(crate::rules::mission_data::MissionType::Sleep) {
+                        self.queue_order_mission(
+                            stand_id,
+                            crate::rules::mission_data::MissionType::Sleep,
+                            rules,
+                        );
+                    }
+                } else if follow_master
+                    && let Some(mission) = host_mission
+                    && matches!(
+                        mission,
+                        crate::rules::mission_data::MissionType::Guard
+                            | crate::rules::mission_data::MissionType::AreaGuard
+                    )
+                    && stand_mission != Some(crate::rules::mission_data::MissionType::Attack)
+                {
+                    self.queue_order_mission(stand_id, mission, rules);
+                }
+                let host_target = self
+                    .substrate
+                    .entities
+                    .hot_of(action.host)
+                    .and_then(|hot| hot.attack_target().target());
+                let mut next_target: Option<Option<crate::sim::combat::TargetKind>> = None;
+                if action.data.force_attack_master {
+                    if !power_off
+                        && kratos_entity_alive(&self.substrate.entities, action.host)
+                        && self.kratos_can_attack(stand_id, action.host, rules)
+                    {
+                        next_target =
+                            Some(Some(crate::sim::combat::TargetKind::Entity(action.host)));
+                    }
+                } else if follow_master {
+                    let current = self
+                        .substrate
+                        .entities
+                        .hot_of(stand_id)
+                        .and_then(|hot| hot.attack_target().target());
+                    if let Some(crate::sim::combat::TargetKind::Entity(target_id)) = current {
+                        if !self.kratos_can_attack(stand_id, target_id, rules) {
+                            next_target = Some(None);
+                        }
+                    }
+                    match host_target {
+                        Some(crate::sim::combat::TargetKind::Entity(target_id)) => {
+                            if action.data.same_target
+                                && can_fire
+                                && self.kratos_can_attack(stand_id, target_id, rules)
+                            {
+                                next_target =
+                                    Some(Some(crate::sim::combat::TargetKind::Entity(target_id)));
+                            }
+                        }
+                        Some(target) => {
+                            if action.data.same_target && can_fire {
+                                next_target = Some(Some(target));
+                            }
+                        }
+                        None => {
+                            if action.data.same_lose_target || !can_fire {
+                                next_target = Some(None);
+                            }
+                        }
+                    }
+                }
+                let targeting_blocked = {
+                    let in_air = kratos_attach_fire_target_in_air(
+                        &self.substrate.entities,
+                        self.map.resolved_terrain.as_ref(),
+                        &crate::sim::combat::TargetKind::Entity(stand_id),
+                    );
+                    match action.data.targeting {
+                        crate::rules::kratos_attach_effect::KratosAeStandTargeting::Both => false,
+                        crate::rules::kratos_attach_effect::KratosAeStandTargeting::Land => in_air,
+                        crate::rules::kratos_attach_effect::KratosAeStandTargeting::Air => !in_air,
+                    }
+                };
+                if targeting_blocked {
+                    next_target = Some(None);
+                }
+                if let Some(target) = next_target
+                    && let Some((entity, attack_target)) =
+                        self.substrate.entities.get_mut_with_attack_target(stand_id)
+                {
+                    let note = entity.note_names();
+                    attack_target.set(target, note);
+                }
+            }
+        }
+    }
+
+    fn spawn_kratos_stand(&mut self, action: KratosAeStandAction, rules: &RuleSet) {
+        let Some(host_owner) = self
+            .substrate
+            .entities
+            .get(action.host)
+            .map(|entity| entity.owner())
+        else {
+            return;
+        };
+        let frame = self.session.binary_frame();
+        let Some((coord, mark_facing)) = kratos_offset_mark(
+            &mut self.substrate.entities,
+            &self.interner,
+            rules,
+            action.host,
+            &action.data.offset,
+            frame,
+        ) else {
+            return;
+        };
+        let Some(object) = self
+            .interner
+            .key_object_type(
+                crate::sim::intern::InternKey::Name(action.data.type_name.as_str()),
+                rules,
+            )
+            .cloned()
+        else {
+            return;
+        };
+        let owner = action.source.house.unwrap_or(host_owner);
+        let owner_name = self.interner.resolve(owner).to_owned();
+        let rx = crate::util::lepton::lepton_to_cell(coord.x).clamp(0, i32::from(u16::MAX)) as u16;
+        let ry = crate::util::lepton::lepton_to_cell(coord.y).clamp(0, i32::from(u16::MAX)) as u16;
+        let facing_byte = ((i32::from(mark_facing) + 0x800) >> 12) as u8 & 0x1F;
+        let Some(stand_id) =
+            self.kratos_release_gift_at_cell(&object, &owner_name, rx, ry, facing_byte, rules)
+        else {
+            return;
+        };
+        if let Some(entity) = self.substrate.entities.get_mut(stand_id) {
+            entity.position.put_location(coord);
+        }
+        if let Some((entity, body)) = self.substrate.entities.get_mut_with_body_facing(stand_id) {
+            body.snap(mark_facing, frame);
+            if let Some(barrel) = entity.barrel_facing.as_mut() {
+                barrel.snap(mark_facing, frame);
+            }
+        }
+        if let Some(entity) = self.substrate.entities.get_mut(action.host) {
+            let mut state = entity.take_kratos_attach_effects();
+            if let Some(instance) = state.instances.get_mut(action.instance) {
+                instance.stand_id = Some(stand_id);
+            }
+            entity.set_kratos_attach_effects(state);
+        }
+        let is_building = matches!(
+            object.category,
+            crate::rules::object_type::ObjectCategory::Building
+        );
+        let controlled_by_human = self
+            .houses
+            .get(&owner)
+            .is_some_and(|house| house.is_human());
+        let mission = if is_building || controlled_by_human {
+            crate::rules::mission_data::MissionType::Guard
+        } else {
+            crate::rules::mission_data::MissionType::Hunt
+        };
+        self.queue_order_mission(stand_id, mission, rules);
+        self.kratos_attach_stand_effects(
+            action.host,
+            stand_id,
+            action.source,
+            &action.data,
+            owner,
+            rules,
+        );
+        if action.data.attack_source
+            && let Some(source_id) = action.source.entity
+            && kratos_entity_alive(&self.substrate.entities, source_id)
+            && self.kratos_can_attack(stand_id, source_id, rules)
+            && let Some((entity, attack_target)) =
+                self.substrate.entities.get_mut_with_attack_target(stand_id)
+        {
+            let note = entity.note_names();
+            attack_target.set(
+                Some(crate::sim::combat::TargetKind::Entity(source_id)),
+                note,
+            );
+        }
+    }
+
     fn apply_kratos_ae_actions(
         &mut self,
         id: u64,
@@ -7254,6 +7874,9 @@ impl Simulation {
         }
         for action in actions.host {
             self.apply_kratos_gift_box_action(action, rules);
+        }
+        for action in actions.stand {
+            self.apply_kratos_stand_action(action, rules, _effects);
         }
         for action in actions.scatter {
             if let Some((rx, ry)) = action.destination {

@@ -311,13 +311,28 @@ Quellhauses und fällt sonst auf das Besitzerhaus zurück). Die Anhänge-Vorbedi
 das Anhängen an ein Ziel mit aktivem Eisenem Vorhang/Unverwundbarkeit, sofern nicht gesetzt)
 sowie `AttachNeedMoney`/`ReceiverNeedMoney` (beide lesen das verfügbare Geld des
 Quellhauses: positive Schwellen verlangen mindestens diesen Betrag, negative verweigern
-Geld oberhalb des Absolutwerts).
+Geld oberhalb des Absolutwerts); `Stand` (erzeugt die Stand-Einheit aus `Stand.Type` im
+AE-Quellhaus am `Stand.Offset`-FLH-Offset, gedreht um `Stand.Direction` in 16teln, folgt
+jeden Frame der Live-Position und Ausrichtung des Hosts mit `LockDirection`/`FreeDirection`,
+gleicht das Haus über `SameHouse` ab, sofern `ReceiverOwn` oder `IsVirtualTurret` gesetzt
+ist, unterstützt `SameAmmo` und `PromoteFromMaster`/`PromoteFromSpawnOwner`, gleicht
+`ForceAttackMaster`, `AttackSource`, `SameTarget`/`SameLoseTarget`, die `Targeting`-LAND/AIR-
+Gates und die `MobileFire`-Stopp-/Wachmissionen ab, hängt `AttachEffects`/
+`AttachEffectsFromMaster`/`AttachEffectsFromSource`/`AttachEffectsFromSpawnOwner` an,
+entfernt den Stand bei Effektende oder Pause und explodiert oder verschwindet beim Host-Tod
+gemäß `ExplodesWithMaster`; `Stand.Offset` nutzt dieselben `IsOnWorld`/`IsOnTurret`-
+Drehungsregeln).
 
 Residuen: Die übrigen Effekt-/Statusmodule werden in `KratosAeType` gelesen, ihre
-Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Stand`, `ECM`, `Info`, `Pump`,
+Laufzeitkonsumenten sind aber noch nicht angeschlossen (`ECM`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, die Immunitätspartikel für „gleiche Seite wie Schütze",
 Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates wie `AffectWho` sowie
-`Powered`/`DeactiveWhenCivilian` auf noch nicht angeschlossenen Modulen); `AttachFire.SimulateBurst` ist angeschlossen, aber Kratos' `TrajectoryData.ReverseVelocity` (legt das anfängliche `FlipY`-Vorzeichen fest) wird noch nicht gelesen, daher ist die Anfangsspiegelung stets `+1`; `GiftBox` `InheritPassenger` (wird in Upstream v0.2.4 nur gelesen/serialisiert und als Host-Standardwert genutzt, ohne Laufzeitkonsumenten);
+`Powered`/`DeactiveWhenCivilian` auf noch nicht angeschlossenen Modulen); `Stand` fehlen noch
+`VirtualUnit`/`Immune`/`ZOffset`/`SameTilter`/`SameMoving`/`StickOnFloor`/`IsTrain`/`Cabin*`/
+`SamePassengers`/`ExplodesWithRocket`, gemeinsamer `UseMasterAmmo`-Verbrauch,
+`DamageFromMaster`/`DamageToMaster`/`AllowShareRepair`-Schadensaufteilung und -Reparatur,
+`ExperienceToMaster`/`ExperienceToSpawnOwner`/`SelectToMaster` und Befehlsweiterleitung sowie
+das frame-weises `UpdatePlacement(Remove)` des Upstreams für nicht belegende Stände; `AttachFire.SimulateBurst` ist angeschlossen, aber Kratos' `TrajectoryData.ReverseVelocity` (legt das anfängliche `FlipY`-Vorzeichen fest) wird noch nicht gelesen, daher ist die Anfangsspiegelung stets `+1`; `GiftBox` `InheritPassenger` (wird in Upstream v0.2.4 nur gelesen/serialisiert und als Host-Standardwert genutzt, ohne Laufzeitkonsumenten);
 `DamageReaction`/`DamageControl`-DamageText-UI
 ist nicht angeschlossen (die Antwortanimationen über `Anim`/`AnimFLH`/`AnimDelay` laufen jetzt); reflektierter Schaden nutzt den direkten Schadens-Follow-up mit C4-Warhead und
 `ignore_defenses` statt gamemds warheadlosem `TakeDamage(amount, crewed)`. Die meisten

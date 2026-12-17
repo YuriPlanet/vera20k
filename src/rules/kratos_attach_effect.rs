@@ -4416,22 +4416,123 @@ impl KratosAeExtraFire {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum KratosAeStandTargeting {
+    #[default]
+    Both,
+    Land,
+    Air,
+}
+
+impl KratosAeStandTargeting {
+    fn read(section: &IniSection, key: &str, current: Self) -> Self {
+        let prior = match current {
+            Self::Both => "BOTH",
+            Self::Land => "LAND",
+            Self::Air => "AIR",
+        };
+        let raw = section.read_string(key, prior, NAME_CAP);
+        match raw.as_bytes().first().map(|byte| byte.to_ascii_uppercase()) {
+            Some(b'L') => Self::Land,
+            Some(b'A') => Self::Air,
+            _ => Self::Both,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KratosAeStand {
     pub activation: KratosAeActivation,
     pub enabled: bool,
     pub type_name: String,
     pub offset: KratosAeOffset,
+    pub lock_direction: bool,
+    pub free_direction: bool,
+    pub z_offset: i32,
+    pub same_tilter: bool,
+    pub same_moving: bool,
+    pub stick_on_floor: bool,
+    pub same_house: bool,
+    pub same_target: bool,
+    pub same_lose_target: bool,
+    pub same_ammo: bool,
+    pub use_master_ammo: bool,
+    pub same_passengers: bool,
+    pub targeting: KratosAeStandTargeting,
+    pub force_attack_master: bool,
+    pub attack_source: bool,
+    pub mobile_fire: bool,
+    pub immune: bool,
+    pub damage_from_master: f64,
+    pub damage_to_master: f64,
+    pub allow_share_repair: bool,
+    pub explodes: bool,
+    pub explodes_with_master: bool,
+    pub explodes_with_rocket: bool,
+    pub remove_at_sinking: bool,
+    pub promote_from_master: bool,
+    pub promote_from_spawn_owner: bool,
+    pub experience_to_master: f64,
+    pub experience_to_spawn_owner: bool,
+    pub select_to_master: bool,
+    pub virtual_unit: bool,
+    pub is_virtual_turret: bool,
+    pub is_train: bool,
+    pub cabin_head: bool,
+    pub cabin_group: i32,
+    pub attach: bool,
+    pub attach_effects: Vec<String>,
+    pub attach_effects_from_master: Vec<String>,
+    pub attach_effects_from_source: Vec<String>,
+    pub attach_effects_from_spawn_owner: Vec<String>,
 }
 
 impl Default for KratosAeStand {
     fn default() -> Self {
-        let offset = KratosAeOffset::default();
         Self {
             activation: KratosAeActivation::default(),
             enabled: false,
             type_name: String::new(),
-            offset,
+            offset: KratosAeOffset::default(),
+            lock_direction: false,
+            free_direction: false,
+            z_offset: 1,
+            same_tilter: true,
+            same_moving: false,
+            stick_on_floor: true,
+            same_house: true,
+            same_target: true,
+            same_lose_target: false,
+            same_ammo: false,
+            use_master_ammo: false,
+            same_passengers: false,
+            targeting: KratosAeStandTargeting::Both,
+            force_attack_master: false,
+            attack_source: false,
+            mobile_fire: true,
+            immune: true,
+            damage_from_master: 0.0,
+            damage_to_master: 0.0,
+            allow_share_repair: false,
+            explodes: false,
+            explodes_with_master: false,
+            explodes_with_rocket: true,
+            remove_at_sinking: false,
+            promote_from_master: false,
+            promote_from_spawn_owner: false,
+            experience_to_master: 0.0,
+            experience_to_spawn_owner: false,
+            select_to_master: false,
+            virtual_unit: true,
+            is_virtual_turret: true,
+            is_train: false,
+            cabin_head: false,
+            cabin_group: -1,
+            attach: false,
+            attach_effects: Vec::new(),
+            attach_effects_from_master: Vec::new(),
+            attach_effects_from_source: Vec::new(),
+            attach_effects_from_spawn_owner: Vec::new(),
         }
     }
 }
@@ -4441,12 +4542,114 @@ impl KratosAeStand {
         let title = "Stand.";
         let activation = KratosAeActivation::read(section, title, &self.activation);
         let type_name = section.read_string(&format!("{title}Type"), &self.type_name, NAME_CAP);
+        let enabled = !type_name.is_empty() && !type_name.eq_ignore_ascii_case("none");
         let offset = self.offset.read(section, title);
+        let same_ammo = section.read_bool(&format!("{title}SameAmmo"), self.same_ammo);
+        let mut use_master_ammo = self.use_master_ammo;
+        // `StandData.h`: SameAmmo seeds UseMasterAmmo=true before the key is
+        // read, so an explicit UseMasterAmmo=no overrides it.
+        if same_ammo {
+            use_master_ammo = true;
+        }
+        use_master_ammo = section.read_bool(&format!("{title}UseMasterAmmo"), use_master_ammo);
+        let read_list = |key: &str, current: &[String]| {
+            section
+                .read_list(&format!("{title}{key}"), LIST_CAP)
+                .map(|tokens| tokens.into_iter().map(str::to_owned).collect::<Vec<_>>())
+                .unwrap_or_else(|| current.to_vec())
+        };
+        let attach_effects = read_list("AttachEffects", &self.attach_effects);
+        let attach_effects_from_master =
+            read_list("AttachEffectsFromMaster", &self.attach_effects_from_master);
+        let attach_effects_from_source =
+            read_list("AttachEffectsFromSource", &self.attach_effects_from_source);
+        let attach_effects_from_spawn_owner = read_list(
+            "AttachEffectsFromSpawnOwner",
+            &self.attach_effects_from_spawn_owner,
+        );
+        let attach = !attach_effects.is_empty()
+            || !attach_effects_from_master.is_empty()
+            || !attach_effects_from_source.is_empty()
+            || !attach_effects_from_spawn_owner.is_empty();
         Self {
-            enabled: !type_name.is_empty(),
             activation,
+            enabled,
             type_name,
             offset,
+            lock_direction: section
+                .read_bool(&format!("{title}LockDirection"), self.lock_direction),
+            free_direction: section
+                .read_bool(&format!("{title}FreeDirection"), self.free_direction),
+            z_offset: section.read_int(&format!("{title}ZOffset"), self.z_offset),
+            same_tilter: section.read_bool(&format!("{title}SameTilter"), self.same_tilter),
+            same_moving: section.read_bool(&format!("{title}SameMoving"), self.same_moving),
+            stick_on_floor: section.read_bool(&format!("{title}StickOnFloor"), self.stick_on_floor),
+            same_house: section.read_bool(&format!("{title}SameHouse"), self.same_house),
+            same_target: section.read_bool(&format!("{title}SameTarget"), self.same_target),
+            same_lose_target: section
+                .read_bool(&format!("{title}SameLoseTarget"), self.same_lose_target),
+            same_ammo,
+            use_master_ammo,
+            same_passengers: section
+                .read_bool(&format!("{title}SamePassengers"), self.same_passengers),
+            targeting: KratosAeStandTargeting::read(
+                section,
+                &format!("{title}Targeting"),
+                self.targeting,
+            ),
+            force_attack_master: section.read_bool(
+                &format!("{title}ForceAttackMaster"),
+                self.force_attack_master,
+            ),
+            attack_source: section.read_bool(&format!("{title}AttackSource"), self.attack_source),
+            mobile_fire: section.read_bool(&format!("{title}MobileFire"), self.mobile_fire),
+            immune: section.read_bool(&format!("{title}Immune"), self.immune),
+            damage_from_master: section
+                .read_double(&format!("{title}DamageFromMaster"), self.damage_from_master),
+            damage_to_master: section
+                .read_double(&format!("{title}DamageToMaster"), self.damage_to_master),
+            allow_share_repair: section
+                .read_bool(&format!("{title}AllowShareRepair"), self.allow_share_repair),
+            explodes: section.read_bool(&format!("{title}Explodes"), self.explodes),
+            explodes_with_master: section.read_bool(
+                &format!("{title}ExplodesWithMaster"),
+                self.explodes_with_master,
+            ),
+            explodes_with_rocket: section.read_bool(
+                &format!("{title}ExplodesWithRocket"),
+                self.explodes_with_rocket,
+            ),
+            remove_at_sinking: section
+                .read_bool(&format!("{title}RemoveAtSinking"), self.remove_at_sinking),
+            promote_from_master: section.read_bool(
+                &format!("{title}PromoteFromMaster"),
+                self.promote_from_master,
+            ),
+            promote_from_spawn_owner: section.read_bool(
+                &format!("{title}PromoteFromSpawnOwner"),
+                self.promote_from_spawn_owner,
+            ),
+            experience_to_master: section.read_double(
+                &format!("{title}ExperienceToMaster"),
+                self.experience_to_master,
+            ),
+            experience_to_spawn_owner: section.read_bool(
+                &format!("{title}ExperienceToSpawnOwner"),
+                self.experience_to_spawn_owner,
+            ),
+            select_to_master: section
+                .read_bool(&format!("{title}SelectToMaster"), self.select_to_master),
+            virtual_unit: section.read_bool(&format!("{title}VirtualUnit"), self.virtual_unit),
+            is_virtual_turret: section
+                .read_bool(&format!("{title}IsVirtualTurret"), self.is_virtual_turret),
+            is_train: section.read_bool(&format!("{title}IsTrain"), self.is_train),
+            cabin_head: section.read_bool(&format!("{title}CabinHead"), self.cabin_head),
+            cabin_group: section.read_int(&format!("{title}CabinGroup"), self.cabin_group),
+            attach,
+            attach_effects,
+            attach_effects_from_master,
+            attach_effects_from_source,
+            attach_effects_from_spawn_owner,
         }
     }
 }

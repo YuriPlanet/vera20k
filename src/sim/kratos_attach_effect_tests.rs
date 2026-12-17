@@ -4353,3 +4353,174 @@ fn attach_fire_radial_z_tilts_the_middle_shot_upward() {
         "RadialZ gives the odd middle shot a positive Z velocity"
     );
 }
+
+#[test]
+fn stand_spawns_at_the_offset_and_follows_its_master() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "[StandTest]\nDuration=-1\nStand.Type=GIFT\nStand.Offset=64,0,0\n\
+         Stand.Direction=4\n",
+    );
+    let firer_owner = sim.entities().get(firer).unwrap().owner();
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "StandTest",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext {
+            source_entity: Some(firer),
+            source_house: Some(firer_owner),
+            ..Default::default()
+        },
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    let frame = sim.session.binary_frame();
+    let east = crate::util::direction_tables::facing16_between([0, 0], [100, 0]);
+    if let Some((entity, body)) = sim.substrate.entities.get_mut_with_body_facing(target) {
+        body.snap(east, frame);
+        if let Some(barrel) = entity.barrel_facing.as_mut() {
+            barrel.snap(east, frame);
+        }
+    }
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let stands: Vec<u64> = sim
+        .entities()
+        .iter_sorted()
+        .filter(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "GIFT")
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(
+        stands.len(),
+        1,
+        "the Stand module creates its configured unit"
+    );
+    let stand = stands[0];
+    let host_coord = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(target).unwrap().position,
+    );
+    let stand_coord = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(stand).unwrap().position,
+    );
+    assert_eq!(
+        (stand_coord.x, stand_coord.y),
+        (host_coord.x + 64, host_coord.y)
+    );
+    assert_eq!(
+        sim.entities().get(stand).unwrap().owner(),
+        firer_owner,
+        "the stand starts in the AE source house"
+    );
+    let stand_facing = sim
+        .entities_mut_for_test()
+        .get_mut_with_body_facing(stand)
+        .map(|(_, facing)| facing.current(frame))
+        .unwrap();
+    assert_eq!(
+        stand_facing,
+        east.wrapping_sub(0x4000),
+        "Direction=4 turns the stand 90 degrees clockwise from the master"
+    );
+
+    if let Some(entity) = sim.entities_mut_for_test().get_mut(target) {
+        entity
+            .position
+            .put_location(crate::sim::sim_geo::DriveCoord {
+                x: host_coord.x + 256,
+                y: host_coord.y + 64,
+                z: host_coord.z,
+            });
+    }
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let moved_host = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(target).unwrap().position,
+    );
+    let moved_stand = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(stand).unwrap().position,
+    );
+    assert_eq!(
+        (moved_stand.x, moved_stand.y),
+        (moved_host.x + 64, moved_host.y),
+        "the stand tracks the master's FLH offset every frame"
+    );
+}
+
+#[test]
+fn stand_disappears_when_its_effect_ends() {
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "[StandTest]\nDuration=2\nStand.Type=GIFT\nStand.Offset=0,0,0\n",
+    );
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "StandTest",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    let count_stands = |sim: &Simulation| {
+        sim.entities()
+            .iter_sorted()
+            .filter(|(id, entity)| {
+                sim.interner.resolve(entity.type_ref()) == "GIFT"
+                    && crate::sim::kratos_attach_effect::kratos_entity_alive(sim.entities(), *id)
+            })
+            .count()
+    };
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(count_stands(&sim), 1);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    sim.apply_call_follow_ups_for_test(&rules);
+    assert_eq!(
+        count_stands(&sim),
+        0,
+        "expiring AttachEffect removes its stand"
+    );
+}
+
+#[test]
+fn stand_same_house_syncs_to_the_master_owner() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "[StandTest]\nDuration=-1\nStand.Type=GIFT\nStand.SameHouse=yes\n\
+         Stand.IsVirtualTurret=yes\n",
+    );
+    let firer_owner = sim.entities().get(firer).unwrap().owner();
+    let target_owner = sim.entities().get(target).unwrap().owner();
+    assert_ne!(firer_owner, target_owner, "fixture houses differ");
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "StandTest",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext {
+            source_entity: Some(firer),
+            source_house: Some(firer_owner),
+            ..Default::default()
+        },
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let stand = sim
+        .entities()
+        .iter_sorted()
+        .find(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "GIFT")
+        .map(|(id, _)| id)
+        .expect("stand spawned");
+    assert_eq!(sim.entities().get(stand).unwrap().owner(), firer_owner);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        sim.entities().get(stand).unwrap().owner(),
+        target_owner,
+        "SameHouse with IsVirtualTurret follows the master's owner"
+    );
+}
