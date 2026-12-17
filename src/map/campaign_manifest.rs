@@ -164,7 +164,10 @@ impl LocalizedTitle {
 impl CampaignManifest {
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let input = crate::util::content_crypt::read(path).map(std::io::Cursor::new);
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        let input = std::fs::File::open(path);
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let input = crate::util::file_system::read_shared(path).map(std::io::Cursor::new);
         let input = input.map_err(|error| {
             file_error(path, 1, error.to_string(), "Locate the campaign.ini file")
         })?;
@@ -180,6 +183,10 @@ impl CampaignManifest {
             .map_err(|error| {
                 file_error(path, 1, error.to_string(), "Check access to campaign.ini")
             })?;
+        // An encrypted campaign.ini (content_crypt) reads as its plaintext.
+        let bytes = crate::util::content_crypt::decrypt_read(path, bytes, None).map_err(|error| {
+            file_error(path, 1, error.to_string(), "Start the game from the launcher")
+        })?;
         if bytes.len() > MAX_CAMPAIGN_MANIFEST_BYTES {
             return Err(file_error(
                 path,

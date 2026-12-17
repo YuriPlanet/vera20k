@@ -284,26 +284,31 @@ impl EncryptedFile {
     pub fn open_path(path: &Path) -> io::Result<Option<EncryptedFile>> {
         #[cfg(all(any(unix, windows), not(target_os = "horizon")))]
         {
-            let file = std::fs::File::open(path)?;
-            let mut prefix = [0u8; MAGIC.len()];
-            let sealed = Sealed::File(file);
-            if sealed.len()? < MAGIC.len() as u64 {
-                return Ok(None);
-            }
-            sealed.read_at(0, &mut prefix)?;
-            if !is_encrypted(&prefix) {
-                return Ok(None);
-            }
-            EncryptedFile::open(sealed).map(Some)
+            Self::open_if_sealed(Sealed::File(std::fs::File::open(path)?))
         }
         #[cfg(not(all(any(unix, windows), not(target_os = "horizon"))))]
         {
-            let bytes: Arc<[u8]> = crate::util::file_system::read(path)?.into();
-            if !is_encrypted(&bytes) {
-                return Ok(None);
-            }
-            EncryptedFile::open(Sealed::Bytes(bytes)).map(Some)
+            Self::open_if_sealed(Sealed::Bytes(crate::util::file_system::read(path)?.into()))
         }
+    }
+
+    /// [`Self::open_path`] for a file a reader has open: its first bytes read
+    /// where they lie, the file itself left to the reader.
+    #[cfg(all(any(unix, windows), not(target_os = "horizon")))]
+    pub fn open_file(file: &std::fs::File) -> io::Result<Option<EncryptedFile>> {
+        Self::open_if_sealed(Sealed::File(file.try_clone()?))
+    }
+
+    fn open_if_sealed(sealed: Sealed) -> io::Result<Option<EncryptedFile>> {
+        let mut prefix = [0u8; MAGIC.len()];
+        if sealed.len()? < MAGIC.len() as u64 {
+            return Ok(None);
+        }
+        sealed.read_at(0, &mut prefix)?;
+        if !is_encrypted(&prefix) {
+            return Ok(None);
+        }
+        EncryptedFile::open(sealed).map(Some)
     }
 
     /// The plaintext's length.

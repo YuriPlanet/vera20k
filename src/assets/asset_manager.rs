@@ -97,22 +97,13 @@ impl LooseAsset {
         })
     }
 
-    /// The file's bytes, decrypted whole when it is encrypted
+    /// The file's bytes, decrypted whole when they are an encrypted file's
     /// ([`content_crypt`]): loose files are a mod's small ones, and the
-    /// plaintext stays in memory only.
+    /// plaintext stays in memory only. A plain file is read as it always was.
     fn read(&self, maximum: Option<usize>) -> Result<Arc<[u8]>, AssetError> {
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        if let Some(file) = content_crypt::EncryptedFile::open_path(&self.path)? {
-            if let Some(maximum) = maximum {
-                check_asset_read_limit(file.len(), maximum)?;
-            }
-            return Ok(file.read_all()?.into());
-        }
         let Some(maximum) = maximum else {
             let bytes = crate::util::file_system::read(&self.path)?;
-            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-            let bytes = content_crypt::decode(bytes, None)?;
-            return Ok(bytes.into());
+            return Ok(content_crypt::decode(bytes, None)?.into());
         };
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         {
@@ -128,13 +119,21 @@ impl LooseAsset {
         {
             use std::io::Read;
             let file = std::fs::File::open(&self.path)?;
-            check_asset_read_limit(file.metadata()?.len(), maximum)?;
+            let length = file.metadata()?.len();
+            // An encrypted file's plaintext, a little shorter, may still fit.
+            if length > maximum as u64
+                && let Some(sealed) = content_crypt::EncryptedFile::open_file(&file)?
+            {
+                check_asset_read_limit(sealed.len(), maximum)?;
+                return Ok(sealed.read_all()?.into());
+            }
+            check_asset_read_limit(length, maximum)?;
             let mut bytes = Vec::new();
             // The file can grow after metadata inspection, so bound the read.
             file.take((maximum as u64).saturating_add(1))
                 .read_to_end(&mut bytes)?;
             check_asset_read_limit(bytes.len() as u64, maximum)?;
-            Ok(bytes.into())
+            Ok(content_crypt::decode(bytes, Some(maximum as u64))?.into())
         }
     }
 
@@ -171,8 +170,8 @@ impl LooseAsset {
         )))]
         // An encrypted file is read whole into the snapshot, decrypted.
         if std::fs::metadata(&self.path).is_ok_and(|meta| mapped_loose(&self.path, meta.len()))
-            && !content_crypt::file_is_encrypted(&self.path)
             && let Ok(mapped) = SharedBytes::map_file(&self.path)
+            && !content_crypt::is_encrypted(&mapped)
         {
             return Some(mapped);
         }
@@ -3144,6 +3143,24 @@ mod tests {
         assert_eq!(assets.get("rulesmd.ini").as_deref(), Some(&b"[General]\nName=x\n"[..]));
         assert_eq!(assets.get_shared("big.png").as_deref(), Some(&big[..]));
         assert!(assets.from_encrypted_file("rulesmd.ini"));
+    }
+
+    #[test]
+    fn a_bounded_read_counts_an_encrypted_files_plaintext() {
+        use crate::util::content_crypt::testing::{install_xor, seal};
+        install_xor();
+        let dir = test_support::TestDirectory::new("encrypted-bounded");
+        let plain = vec![5u8; 100];
+        // 33 header bytes and 13 blocks of 8 bytes and a 2-byte tag: 163.
+        std::fs::write(dir.path().join("sealed.ini"), seal(&plain, 8, 0x13)).unwrap();
+        std::fs::write(dir.path().join("plain.ini"), [&plain[..], &[5; 30]].concat()).unwrap();
+        let assets = AssetManager::from_loose_root_for_test(dir.path());
+        let sealed = assets.local_ref_bounded("sealed.ini", 120).unwrap().unwrap();
+        assert_eq!(sealed.bytes, &plain[..]);
+        assert!(matches!(
+            assets.local_ref_bounded("plain.ini", 120),
+            Err(AssetError::ReadLimitExceeded { maximum: 120, actual: 130 })
+        ));
     }
 
     fn empty_manager(ra2_dir: &Path) -> AssetManager {

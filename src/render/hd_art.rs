@@ -111,7 +111,7 @@ pub fn pack_subdir(name: &str) -> Option<PathBuf> {
 }
 
 fn load_reference_palette(dir: &Path) -> Option<Vec<u8>> {
-    let bytes = crate::util::content_crypt::read(&dir.join("reference.pal")).ok()?;
+    let bytes = crate::util::content_crypt::decode(std::fs::read(dir.join("reference.pal")).ok()?, None).ok()?;
     if bytes.len() < 768 {
         return None;
     }

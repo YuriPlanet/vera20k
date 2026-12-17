@@ -58,12 +58,7 @@ use std::sync::Arc;
 use crate::assets::error::AssetError;
 use crate::assets::mix_crypto;
 use crate::assets::mix_hash::mix_hash;
-use crate::util::content_crypt::EncryptedFile;
-#[cfg(any(
-    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
-    target_os = "wasi"
-))]
-use crate::util::content_crypt::{self, Sealed};
+use crate::util::content_crypt::{self, EncryptedFile, Sealed};
 use crate::util::read_helpers::{read_u16_le, read_u32_le};
 
 // Archives read an entry at a time: encrypted ones, and the browser build's in
@@ -419,15 +414,16 @@ impl MixArchive {
         target_os = "wasi"
     )))]
     fn open_file(path: &Path) -> Result<Self, AssetError> {
-        if let Some(file) = EncryptedFile::open_path(path)? {
-            return Self::decrypted(file);
-        }
         let file = File::open(path)?;
         // SAFETY: memmap2 cannot stop another process from changing the
         // file under the map. Nothing in the game writes an archive it has
         // open; a file changed outside it mid-game is the residual memmap2
         // documents, taken for reads without copies.
         let data = unsafe { memmap2::MmapOptions::new().map(&file)? };
+        if content_crypt::is_encrypted(&data) {
+            drop(data);
+            return Self::decrypted(EncryptedFile::open(Sealed::File(file))?);
+        }
         Self::from_data(MixData::from_mapped(data))
     }
 

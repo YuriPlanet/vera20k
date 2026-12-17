@@ -124,7 +124,7 @@ fn look(dir: &Path, parts: Parts, files: &[SharedBytes]) -> Looked {
 fn read(dir: &Path, name: &str) -> Result<Option<Found>, String> {
     let file = |stem: &str| -> Option<SharedBytes> {
         ["png", "webp"].iter().find_map(|extension| {
-            let bytes = crate::util::content_crypt::read(&dir.join(format!("{stem}.{extension}"))).ok()?;
+            let bytes = crate::util::content_crypt::decode(std::fs::read(dir.join(format!("{stem}.{extension}"))).ok()?, None).ok()?;
             Some(Arc::<[u8]>::from(bytes).into())
         })
     };
