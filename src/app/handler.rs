@@ -2698,9 +2698,9 @@ impl App {
                     return;
                 }
                 // Optional player setting: over the battlefield the wheel
-                // zooms the camera continuously, toward the point under the
-                // cursor. Over the sidebar and the bottom strip it keeps
-                // gamemd's native SidebarUp/SidebarDown routing.
+                // zooms the camera continuously (in toward the cursor, out
+                // around the viewport centre). Over the sidebar and the bottom
+                // strip it keeps gamemd's native SidebarUp/SidebarDown routing.
                 if state.settings.mouse_wheel_zoom()
                     && crate::app::input::camera::cursor_over_battlefield(
                         &state.platform,

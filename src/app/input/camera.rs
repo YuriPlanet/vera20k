@@ -521,19 +521,47 @@ fn wheel_zoom_omega(smoothness: u8) -> Option<f64> {
 /// axes so zooming out never exposes space outside the map edges. A small map
 /// that is already smaller than the viewport at stock distance never forces
 /// the player's camera to zoom in above 1.
+#[cfg(test)]
 fn whole_map_zoom(view: (f32, f32), map: (f32, f32)) -> f32 {
-    if ![view.0, view.1, map.0, map.1]
+    whole_map_zoom_for((0.0, 0.0), view, map)
+}
+
+/// Same as [`whole_map_zoom`], accounting for a non-zero tactical viewport
+/// `origin` in frame pixels (such as a left sidebar or top bar). Because the
+/// renderer rounds the camera to whole world pixels, reserving 1 world pixel
+/// when an axis has a non-zero origin guarantees an integer camera position
+/// exists that covers both map edges simultaneously.
+fn whole_map_zoom_for(origin: (f32, f32), view: (f32, f32), map: (f32, f32)) -> f32 {
+    if ![origin.0, origin.1, view.0, view.1, map.0, map.1]
         .iter()
-        .all(|v| v.is_finite() && *v > 0.)
+        .all(|v| v.is_finite())
+        || origin.0 < 0.0
+        || origin.1 < 0.0
+        || view.0 <= 0.0
+        || view.1 <= 0.0
+        || map.0 <= 0.0
+        || map.1 <= 0.0
     {
         return 0.5;
     }
-    let mut cover = (view.0 / map.0).max(view.1 / map.1);
-    // Guard against f32 division rounding down by 1 ULP, which would make the
-    // visible extent slightly wider or taller than the playable area.
-    if cover < 1.0 && (view.0 / cover > map.0 || view.1 / cover > map.1) {
-        cover = cover.next_up();
-    }
+    let axis_cover = |origin_px: f32, view_px: f32, extent: f32| {
+        if extent <= view_px {
+            return 1.0;
+        }
+        let usable = if origin_px > 0.0 {
+            (extent - 1.0).max(view_px)
+        } else {
+            extent
+        };
+        let mut cover = view_px / usable;
+        // Guard against f32 division rounding down by 1 ULP, which would make
+        // the visible extent slightly wider or taller than the usable area.
+        if cover < 1.0 && view_px / cover > usable {
+            cover = cover.next_up();
+        }
+        cover
+    };
+    let cover = axis_cover(origin.0, view.0, map.0).max(axis_cover(origin.1, view.1, map.1));
     cover.clamp(MIN_ZOOM, 1.0)
 }
 
@@ -3221,8 +3249,8 @@ fn minimum_zoom(
     let Some((_, _, width, height)) = area else {
         return 0.5;
     };
-    let (_, _, w, h) = camera_viewport(platform, world, settings, sw, sh);
-    whole_map_zoom((w as f32, h as f32), (width, height))
+    let (ox, oy, w, h) = camera_viewport(platform, world, settings, sw, sh);
+    whole_map_zoom_for((ox as f32, oy as f32), (w as f32, h as f32), (width, height))
 }
 
 fn camera_viewport(
@@ -3270,40 +3298,38 @@ fn clamp_camera_point_for_state(
     }
     let (origin_x, origin_y, viewport_w, viewport_h) =
         camera_viewport(platform, world, settings, sw, sh);
+    let origin = (origin_x as f32, origin_y as f32);
     let viewport = (viewport_w as f32, viewport_h as f32);
     // What has to stay inside the map is the battlefield, which a layout may
     // start further in than the frame's corner, where the stored camera is.
     let zoom = input.zoom_level();
-    let origin = (origin_x as f32 / zoom, origin_y as f32 / zoom);
-    let point = (point.0 + origin.0, point.1 + origin.1);
-    let to_camera = |corner: (f32, f32)| (corner.0 - origin.0, corner.1 - origin.1);
     if let Some(runtime) = world.sim_runtime.runtime() {
         // The radar rectangle enumerates mode-zero cells. Tactical6D8640
         // instead reads the five final MapClass LocalSize fields directly,
         // including its northern headroom. These are distinct consumers of
         // the same map authority, not interchangeable pixel rectangles.
-        return to_camera(
-            runtime
-                .view()
-                .playfield_authority()
-                .0
-                .map_or(point, |bounds| {
-                    clamp_camera_point_to_local_bounds(point, bounds, viewport, zoom)
-                }),
-        );
+        return runtime
+            .view()
+            .playfield_authority()
+            .0
+            .map_or(point, |bounds| {
+                clamp_camera_point_to_rect_with_origin(
+                    point,
+                    tactical_scroll_rect(bounds),
+                    origin,
+                    viewport,
+                    zoom,
+                )
+            });
     }
     // Renderer fixtures without a simulation clamp to the whole grid.
     let Some(terrain_rect) = world.terrain_rect else {
-        return to_camera(point);
+        return point;
     };
-    to_camera(clamp_camera_point_to_rect(
-        point,
-        terrain_rect,
-        viewport,
-        zoom,
-    ))
+    clamp_camera_point_to_rect_with_origin(point, terrain_rect, origin, viewport, zoom)
 }
 
+#[cfg(test)]
 fn clamp_camera_point_to_local_bounds(
     point: (f32, f32),
     bounds: crate::map::playfield::PlayfieldBounds,
@@ -3437,27 +3463,47 @@ pub fn frame_whole_tactical_view(
     Ok(())
 }
 
+#[cfg(test)]
 fn clamp_camera_point_to_rect(
     point: (f32, f32),
     area: (f32, f32, f32, f32),
     viewport: (f32, f32),
     zoom: f32,
 ) -> (f32, f32) {
+    clamp_camera_point_to_rect_with_origin(point, area, (0.0, 0.0), viewport, zoom)
+}
+
+fn clamp_camera_point_to_rect_with_origin(
+    point: (f32, f32),
+    area: (f32, f32, f32, f32),
+    origin: (f32, f32),
+    viewport: (f32, f32),
+    zoom: f32,
+) -> (f32, f32) {
     let (x_min, y_min, area_w, area_h) = shown_world_rect(area);
-    let visible_w = viewport.0 / zoom;
-    let visible_h = viewport.1 / zoom;
-    // Keep fitting axes strictly inside the playable map at every zoom level so
-    // panning never exposes space outside the map edges; an oversized axis on a
-    // genuinely tiny map stays centered even while edge scrolling.
-    let clamp_axis = |value: f32, low: f32, extent: f32, visible: f32| {
+    // Keep fitting axes strictly inside the playable map at every zoom level.
+    // Because the renderer and `outside_map` snap the camera via `round()`,
+    // tighten the outer clamp walls to whole world pixels (`ceil` on the near
+    // wall, `floor` on the far wall) so fractional-zoom rounding cannot expose
+    // a 1 px border sliver at 150%/200% Options zoom or with a left/top inset.
+    // At stock zoom 1.0 both bounds are already exact integers. An oversized
+    // axis on a genuinely tiny map stays centered even while edge scrolling.
+    let clamp_axis = |value: f32, low: f32, extent: f32, origin_px: f32, view_px: f32| {
+        let visible = view_px / zoom;
+        let low_cam = low - origin_px / zoom;
         if extent <= visible {
-            low + (extent - visible) / 2.0
+            return low_cam + (extent - visible) / 2.0;
+        }
+        let lo = low_cam.ceil();
+        let hi = (low + extent - (origin_px + view_px) / zoom).floor();
+        if lo > hi {
+            low_cam + (extent - visible) / 2.0
         } else {
-            value.clamp(low, low + extent - visible)
+            value.clamp(lo, hi)
         }
     };
-    let x = clamp_axis(point.0, x_min, area_w, visible_w);
-    let y = clamp_axis(point.1, y_min, area_h, visible_h);
+    let x = clamp_axis(point.0, x_min, area_w, origin.0, viewport.0);
+    let y = clamp_axis(point.1, y_min, area_h, origin.1, viewport.1);
     (x, y)
 }
 
@@ -4230,6 +4276,31 @@ fn wheel_zoom_is_continuous_anchors_in_on_cursor_out_on_centre_and_clamps() {
     assert!((custom.zoom_level() - 1.0).abs() < 1e-6);
     assert!((custom.camera_x() + TEST_VIEWPORT_CENTRE[0] - centre_world.0).abs() < 1e-3);
     assert!((custom.camera_y() + TEST_VIEWPORT_CENTRE[1] - centre_world.1).abs() < 1e-3);
+
+    // Smoothness 0 settles in one advance_zoom_with call (used by middle-click
+    // reset and captures); smoothness 10 (smoothest) converges across the full
+    // 128x range within map_observation's 256 exact-step budget.
+    let mut instant_reset = MatchInputState::new(Default::default());
+    instant_reset.set_zoom_immediate(0.5);
+    ease_zoom_around(&mut instant_reset, TEST_VIEWPORT_CENTRE, 1.0);
+    advance_zoom_with(&mut instant_reset, MIN_ZOOM, 0.016, wheel_zoom_omega(0));
+    assert!(zoom_settled(&instant_reset));
+    assert_eq!(instant_reset.zoom_level(), 1.0);
+
+    let mut smoothest = MatchInputState::new(Default::default());
+    ease_zoom_around(&mut smoothest, TEST_VIEWPORT_CENTRE, MIN_ZOOM);
+    let step_s = SCROLL_STEP_US as f64 / 1_000_000.0;
+    let omega_max = wheel_zoom_omega(
+        crate::ui::main_menu_dialogs::options::WHEEL_ZOOM_SMOOTHNESS_MAX,
+    );
+    for _ in 0..256 {
+        if zoom_settled(&smoothest) {
+            break;
+        }
+        advance_zoom_with(&mut smoothest, MIN_ZOOM, step_s, omega_max);
+    }
+    assert!(zoom_settled(&smoothest));
+    assert_eq!(smoothest.zoom_level(), MIN_ZOOM);
 }
 
 /// Half a tile on **both** axes from the tile corner — the Y half is the one

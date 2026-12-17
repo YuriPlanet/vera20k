@@ -183,6 +183,96 @@ fn zoomed_out_panning_stays_inside_map_edges_and_outside_map_still_rejects_overs
 }
 
 #[test]
+fn rounded_camera_clamp_never_exposes_outside_map_edge_pixels() {
+    use crate::ui::main_menu_dialogs::options::ZoomGeometry;
+
+    // Exercise Options Resolution Zoom > 100%, left-sidebar non-zero tactical
+    // origins, ultrawide viewports, and fractional zooms (including single 3%
+    // steps and max zoom 4.0) against both the shader's rounded-camera
+    // `world_block_corner` projection and `outside_map`.
+    let cases = [
+        // (area, origin_px, view_px, zoom_percent)
+        ((30., 0., 7200., 3600.), (0., 0.), (1112., 720.), 150u32), // 1920x1080 @ 150%
+        ((30., 0., 7200., 3600.), (0., 0.), (792., 540.), 200),     // 1920x1080 @ 200%
+        ((30., 0., 7200., 3600.), (168., 0.), (1752., 1080.), 100), // left sidebar @ 100%
+        ((30., 0., 7200., 3600.), (168., 0.), (1752., 1080.), 150), // left sidebar @ 150%
+        ((30., 0., 7200., 3600.), (0., 0.), (1750., 1080.), 100),   // zoom=4.0 edge repro
+        ((30., 0., 7200., 3600.), (0., 0.), (3272., 1440.), 100),   // 3440x1440 ultrawide
+        ((30., 0., 7200., 3600.), (33., 19.), (1001., 601.), 225),  // fractional scale & odd dims
+    ];
+    for (area, origin, view, percent) in cases {
+        let shown = shown_world_rect(area);
+        let floor = whole_map_zoom_for(origin, view, (area.2, area.3));
+        let scale = percent as f32 / 100.0;
+        let frame = (percent != 100).then_some(ZoomGeometry {
+            percent,
+            src_width: (origin.0 + view.0) as u32 + 168,
+            src_height: (origin.1 + view.1) as u32,
+            origin: (0, 0),
+        });
+        let mut zooms = vec![floor, 1.0, MAX_ZOOM];
+        let mut z = 1.0_f32;
+        for _ in 0..40 {
+            z = (z / 1.03).max(floor);
+            zooms.push(z);
+        }
+        zooms.push(0.9739); // glide zoom that rounded off-edge with left sidebar
+        for zoom in zooms {
+            for seed in [(-1e6, -1e6), (1e6, 1e6)] {
+                let cam = clamp_camera_point_to_rect_with_origin(seed, area, origin, view, zoom);
+                let mut input = MatchInputState::new(Default::default());
+                input.set_zoom_immediate(zoom);
+                input.set_camera_position(cam.0, cam.1);
+                // First and last visible target pixel indices inside the actual
+                // tactical scissor (`scale_frame_rect`).
+                let target = (
+                    ((origin.0 + view.0 + 168.0) * scale).ceil() as u32,
+                    ((origin.1 + view.1) * scale).ceil() as u32,
+                );
+                let [sx, sy, sw, sh] = crate::render::upscale_pass::scale_frame_rect(
+                    scale,
+                    target,
+                    (origin.0 as u32, origin.1 as u32, view.0 as u32, view.1 as u32),
+                );
+                let first_tx = sx as f32;
+                let last_tx = (sx + sw - 1) as f32;
+                let first_ty = sy as f32;
+                let last_ty = (sy + sh - 1) as f32;
+                // Check shader world_block_corner directly against target pixel centres.
+                let cam_r = (cam.0.round(), cam.1.round());
+                let eff = zoom * scale;
+                let shift = if eff == 1.0 { 0.0 } else { 1.0 / 64.0 };
+                let left_edge = (shown.0 - cam_r.0) * eff + shift;
+                let right_edge = (shown.0 + shown.2 - cam_r.0) * eff + shift;
+                let top_edge = (shown.1 - cam_r.1) * eff + shift;
+                let bottom_edge = (shown.1 + shown.3 - cam_r.1) * eff + shift;
+                assert!(
+                    left_edge <= first_tx + 0.5 && right_edge > last_tx + 0.5,
+                    "x edge sliver for origin={origin:?} view={view:?} {percent}% zoom={zoom} cam={cam:?}: [{left_edge}, {right_edge}) vs [{first_tx}, {last_tx}]"
+                );
+                assert!(
+                    top_edge <= first_ty + 0.5 && bottom_edge > last_ty + 0.5,
+                    "y edge sliver for origin={origin:?} view={view:?} {percent}% zoom={zoom} cam={cam:?}: [{top_edge}, {bottom_edge}) vs [{first_ty}, {last_ty}]"
+                );
+                // Check production cursor outside_map at all four scissor corners.
+                for pixel in [
+                    (first_tx, first_ty),
+                    (last_tx, first_ty),
+                    (first_tx, last_ty),
+                    (last_tx, last_ty),
+                ] {
+                    input.set_cursor_from_window(pixel, frame, false);
+                    assert!(
+                        !outside_map(&input, shown),
+                        "outside_map rejected edge pixel {pixel:?} for origin={origin:?} view={view:?} {percent}% zoom={zoom} cam={cam:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn clicks_follow_the_rendered_pixel_at_half_pixel_map_edges() {
     use crate::ui::main_menu_dialogs::options::ZoomGeometry;
 
