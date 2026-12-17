@@ -611,6 +611,56 @@ pub struct SkirmishLaunchOptions {
     /// out while all are off.
     #[serde(default, skip_serializing_if = "HostRules::is_empty")]
     pub host_rules: HostRules,
+    /// VERA's per-seat starting credits: the seats the host gave their own
+    /// amount in place of [`Self::starting_credits`] ([`SeatCredits`]),
+    /// written only through [`Self::set_seat_credits`]. Left out while
+    /// empty, so a room without them sends the options it sent before them.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "seat_credits_input"
+    )]
+    pub seat_credits: Vec<SeatCredits>,
+}
+
+/// The most a seat may start with ([`SeatCredits`]).
+pub const MAX_SEAT_CREDITS: i32 = 1_000_000;
+
+/// VERA: one seat's starting credits, set by a room's host for a handicap
+/// or a bid. `row` is the seat's `raw_slot_index`; the House built for it
+/// starts with exactly `credits`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeatCredits {
+    pub row: u8,
+    pub credits: i32,
+}
+
+/// Seat credits a launch admits: rows inside the Skirmish rows, each once,
+/// in row order, with `0..=MAX_SEAT_CREDITS` credits.
+pub fn checked_seat_credits(mut seats: Vec<SeatCredits>) -> Result<Vec<SeatCredits>, String> {
+    seats.sort_by_key(|seat| seat.row);
+    if seats
+        .iter()
+        .any(|seat| usize::from(seat.row) >= SKIRMISH_MAX_SLOT_COUNT)
+        || seats.windows(2).any(|pair| pair[0].row == pair[1].row)
+    {
+        return Err("seat credits need distinct rows inside the Skirmish rows".into());
+    }
+    if seats
+        .iter()
+        .any(|seat| !(0..=MAX_SEAT_CREDITS).contains(&seat.credits))
+    {
+        return Err(format!("seat credits must be 0..={MAX_SEAT_CREDITS}"));
+    }
+    Ok(seats)
+}
+
+/// Deserializes [`SkirmishLaunchOptions::seat_credits`] ([`checked_seat_credits`]).
+pub fn seat_credits_input<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<SeatCredits>, D::Error> {
+    checked_seat_credits(Vec::deserialize(deserializer)?).map_err(serde::de::Error::custom)
 }
 
 /// VERA: the rules a network room plays besides its options, which only its
@@ -771,6 +821,7 @@ impl Default for SkirmishLaunchOptions {
             auto_balance: false,
             queue: Vec::new(),
             host_rules: Default::default(),
+            seat_credits: Vec::new(),
         }
     }
 }
@@ -811,7 +862,21 @@ impl SkirmishLaunchOptions {
             auto_balance: false,
             queue: Vec::new(),
             host_rules: Default::default(),
+            seat_credits: Vec::new(),
         }
+    }
+
+    /// Gives the seats their own starting credits, replacing any before
+    /// ([`checked_seat_credits`]).
+    pub fn set_seat_credits(&mut self, seats: Vec<SeatCredits>) -> Result<(), String> {
+        self.seat_credits = checked_seat_credits(seats)?;
+        Ok(())
+    }
+
+    /// What the seat in `row` starts with: its own credits, else the room's.
+    pub fn seat_starting_credits(&self, row: Option<u8>) -> i32 {
+        row.and_then(|row| self.seat_credits.iter().find(|seat| seat.row == row))
+            .map_or(self.starting_credits, |seat| seat.credits)
     }
 
     pub fn to_game_options(&self, ai_players: i32) -> GameOptions {
@@ -2038,6 +2103,52 @@ pub fn battle_session(
 #[cfg(all(test, tests_skirmish_launch))]
 mod tests {
     use super::*;
+
+    /// A room without seat credits sends what it sent before them; with
+    /// them each seat's amount travels, and a launch takes only rows inside
+    /// the Skirmish rows, each once, with an admitted amount.
+    #[test]
+    fn seat_credits_travel_with_the_options_and_are_checked() {
+        let mut options = SkirmishLaunchOptions::default();
+        let plain = serde_json::to_value(&options).unwrap();
+        assert!(plain.get("seat_credits").is_none());
+        options
+            .set_seat_credits(vec![
+                SeatCredits {
+                    row: 3,
+                    credits: 10950,
+                },
+                SeatCredits {
+                    row: 0,
+                    credits: 9050,
+                },
+            ])
+            .unwrap();
+        assert_eq!(options.seat_credits[0].row, 0);
+        assert_eq!(options.seat_starting_credits(Some(0)), 9050);
+        assert_eq!(options.seat_starting_credits(Some(3)), 10950);
+        assert_eq!(options.seat_starting_credits(Some(1)), 10000);
+        assert_eq!(options.seat_starting_credits(None), 10000);
+        let sent = serde_json::to_value(&options).unwrap();
+        assert_eq!(
+            sent["seat_credits"],
+            serde_json::json!([{"row": 0, "credits": 9050}, {"row": 3, "credits": 10950}])
+        );
+        assert_eq!(
+            serde_json::from_value::<SkirmishLaunchOptions>(sent.clone()).unwrap(),
+            options
+        );
+        for bad in [
+            serde_json::json!([{"row": 0, "credits": 1}, {"row": 0, "credits": 2}]),
+            serde_json::json!([{"row": 120, "credits": 1}]),
+            serde_json::json!([{"row": 1, "credits": -1}]),
+            serde_json::json!([{"row": 1, "credits": MAX_SEAT_CREDITS + 1}]),
+        ] {
+            let mut sent = sent.clone();
+            sent["seat_credits"] = bad;
+            assert!(serde_json::from_value::<SkirmishLaunchOptions>(sent).is_err());
+        }
+    }
 
     /// A room does not carry the Superweapons page: the lobby takes only
     /// the room rules it knows, so a host's rows stay out of what the room

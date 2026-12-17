@@ -1247,6 +1247,21 @@ the Building Production Queue, says so and sends its options again
 (`lobby_refused_newest_option`). A rollback of the game plays every room without it; a
 rollback of the lobby refuses it again, which the host's game handles the same way.
 
+A room's host can give players their own starting credits with the `/hc` chat
+command, for a handicap or a bid for a side or a start: `/hc 9050/10950` gives the
+players one amount each in seat order (spectators are passed over), `/hc -950` or
+`/hc +950` moves that much from the first of two players to the second or back, from
+the room's Credits, and `/hc off` gives everyone the room's Credits again. The line is
+never sent as chat; the host's chat log answers it. The amounts are exact, 0 to
+1,000,000, and stay when the room's Credits change. Each such player's roster row shows
+its credits after its name, and its House starts with them
+(`NormalizedSkirmishSlot::starting_credits`). They travel online as
+`launch.options.seat_credits` and on LAN as `body.room.options.seat_credits`, a list of
+`{row, credits}` by `raw_slot_index`, left out while empty, and a change retires the
+guests' acceptance. A lobby from before them refuses options that carry them; the host's
+game drops them first, says so and sends its options again
+(`lobby_refused_newest_option`).
+
 The player's [Ares setting](ares.md#the-ares-setting) (`[VERA] Ares=`, or a launch
 file's `[Settings] Ares=`) is not a room rule: like the mod, each game reads it at start
 and plays its own. The rules digest counts it only where it decides which game opens

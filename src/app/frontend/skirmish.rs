@@ -506,6 +506,35 @@ mod tests {
     }
 
     #[test]
+    fn a_seat_with_its_own_credits_builds_its_house_with_them() {
+        let mut session = test_session();
+        session
+            .options
+            .set_seat_credits(vec![crate::skirmish_launch::SeatCredits {
+                row: 1,
+                credits: 30_000,
+            }])
+            .unwrap();
+        let credits = |session: &SkirmishLaunchSession| {
+            normalized_launch_slots(session)
+                .iter()
+                .map(|slot| (slot.owner_name.clone(), slot.starting_credits))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            credits(&session),
+            [("Player".into(), 10_000), ("Computer1".into(), 30_000)]
+        );
+        // A spectator's row builds no army, so its credits go nowhere.
+        session.humans[0].set_observer(true);
+        session.options.seat_credits[0].row = 0;
+        assert_eq!(
+            credits(&session),
+            [("Player".into(), 10_000), ("Computer1".into(), 10_000)]
+        );
+    }
+
+    #[test]
     fn skirmish_launch_same_explicit_team_creates_mutual_alliance() {
         let mut session = test_session();
         session.local_slot_mut().team = LaunchTeam::Team(0);
