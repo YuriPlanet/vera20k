@@ -2,9 +2,11 @@
 //! one gun or body. Keys are tested only when a picture is first requested.
 use super::{
     AssetManager, GROUNDED_SHADOW_FRAME_FLAG, RuleSet, ShadowModel, UNIT_FACING_STEP,
-    UnitAtlasDemand, UnitSpriteKey, VxlLayer, building_voxel_names, detect_hva_frame_count,
-    seed_layers_for, unit_atlas_variants, vxl_raster,
+    UnitAtlasDemand, UnitSpriteKey, VxlLayer, building_voxel_names, unit_atlas_variants,
+    vxl_raster,
 };
+use crate::rules::voxel_asset_catalog::LoadedVoxelModel;
+use crate::rules::voxel_frame_catalog::frame_layers;
 use smol_str::SmolStr;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -48,13 +50,13 @@ impl ModelFrames {
     pub(super) fn load(
         name: &str,
         ground: bool,
+        parts: Option<&LoadedVoxelModel>,
         assets: &AssetManager,
         rules: Option<&RuleSet>,
     ) -> Self {
         let mut layers = Vec::new();
         let mut hull_frames = 1;
-        for (kind, gun) in seed_layers_for(assets, name, rules) {
-            let count = detect_hva_frame_count(assets, name, kind, gun, rules);
+        for (kind, gun, count) in frame_layers(parts, assets, name, rules) {
             if matches!(kind, VxlLayer::Composite | VxlLayer::Body) {
                 hull_frames = count;
             }

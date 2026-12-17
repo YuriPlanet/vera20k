@@ -8,10 +8,17 @@ fn needed_unit_keys(
     HashSet<UnitSpriteKey>,
     BTreeMap<(smol_str::SmolStr, VxlLayer, i32), u32>,
 ) {
+    let mut sources = VoxelModels::new(assets, rules);
     let mut keys = HashSet::new();
     let mut counts = BTreeMap::new();
     for (name, ground) in frames::variants(demand, rules) {
-        let frames = frames::ModelFrames::load(&name, ground, assets, rules);
+        let frames = frames::ModelFrames::load(
+            &name,
+            ground,
+            sources.resolve(&name).as_deref(),
+            assets,
+            rules,
+        );
         keys.extend(frames.keys(&name));
         counts.extend(
             frames
@@ -396,7 +403,14 @@ fn retail_ifv_atlas_covers_all_turrets_without_replicating_its_hull() {
         ..UnitAtlasDemand::default()
     };
     let (keys, _) = needed_unit_keys(&demand, &assets, Some(&battle.rules));
-    let catalog = frames::ModelFrames::load("FV", true, &assets, Some(&battle.rules));
+    let mut source = VoxelModels::new(&assets, Some(&battle.rules));
+    let catalog = frames::ModelFrames::load(
+        "FV",
+        true,
+        source.resolve("FV").as_deref(),
+        &assets,
+        Some(&battle.rules),
+    );
     let body = keys.iter().find(|k| k.layer == VxlLayer::Body).unwrap();
     assert!(catalog.admits(body));
     for absent in [

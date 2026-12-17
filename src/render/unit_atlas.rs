@@ -37,6 +37,7 @@ use crate::render::atlas_growth::{self, GrowthShelf, ShelfCursor};
 use crate::render::batch::{BatchRenderer, BatchTexture};
 use crate::render::vxl_raster::{self, VxlRenderParams, VxlSprite};
 use crate::rules::ruleset::RuleSet;
+use crate::rules::voxel_asset_catalog::{LoadedVoxelModel, VoxelModels};
 
 /// Edge of a page. One byte per texel makes it 16 MB, room for the pictures
 /// a usual match draws; a page opens when the last one is full.
@@ -1066,17 +1067,19 @@ pub fn admit_world_and_image_models<'i>(
         vpl: load_vpl(asset_manager),
         ..UnitAtlas::new(max_texture_dim)
     });
-    // For turret units, separate Body/Turret/Barrel keys per facing; for the
-    // rest a single Composite key per facing. Multi-frame HVA units get keys
-    // for each frame.
+    let mut sources = VoxelModels::new(asset_manager, rules);
     let missing = demand.without(&atlas.covered);
     let resident = atlas.resident.get_mut();
     for (name, ground) in frames::variants(&missing, rules) {
+        let parts = sources.resolve(&name);
         let row = resident.models.entry(name.clone()).or_default();
         row.ground |= ground;
-        row.frames = frames::ModelFrames::load(&name, row.ground, asset_manager, rules);
+        row.frames =
+            frames::ModelFrames::load(&name, row.ground, parts.as_deref(), asset_manager, rules);
         if row.model.is_none() && !row.frames.is_empty() {
-            row.model = UnitModel::load(asset_manager, &name, rules);
+            row.model = parts
+                .as_deref()
+                .and_then(|model| UnitModel::from_parts(&name, rules, model));
             if row.model.is_none() {
                 log::warn!("No voxel model for {name}");
             }
@@ -1323,16 +1326,20 @@ impl UnitModel {
         type_id: &str,
         rules: Option<&RuleSet>,
     ) -> Option<Self> {
+        let mut sources = VoxelModels::new(asset_manager, rules);
+        Self::from_parts(type_id, rules, sources.resolve(type_id).as_deref()?)
+    }
+
+    fn from_parts(
+        type_id: &str,
+        rules: Option<&RuleSet>,
+        model: &LoadedVoxelModel,
+    ) -> Option<Self> {
         // ReadINI reads it for TechnoTypes only; bullets and voxel anims
         // share this model but draw outside 706ED0.
         let use_buffer = rules.is_some_and(|rules| {
             rules.object(type_id).is_some() && rules.art().use_buffer(type_id)
         });
-        // ObjectType5F8110 and BuildingType45FA90 have one physical loader.
-        // The catalog retains optional old slots and copied generations;
-        // rendering must not reinterpret them from current file names.
-        let model =
-            crate::rules::voxel_asset_catalog::load_voxel_model(asset_manager, type_id, rules)?;
         let body = model.main().cloned();
         let building = rules
             .and_then(|rules| rules.object(type_id))
