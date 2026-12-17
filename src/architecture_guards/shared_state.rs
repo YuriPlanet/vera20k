@@ -306,6 +306,12 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "never looks a cell up: the log-writer thread writes formatted lines and \
          rolls the log file over",
     ),
+    (
+        "util/content_crypt.rs",
+        1,
+        "never looks a cell up: a thread writes the content decoder's handoff to a \
+         child process's standard input",
+    ),
 ];
 
 #[test]

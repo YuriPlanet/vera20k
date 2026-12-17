@@ -713,7 +713,7 @@ fn display_name_from_basic_or_file(ini: &IniFile, file_name: &str) -> String {
 }
 
 fn read_ini_file(path: &Path) -> Option<IniFile> {
-    crate::util::file_system::read(path)
+    crate::util::content_crypt::read(path)
         .ok()
         .and_then(|bytes| IniFile::from_bytes(&bytes).ok())
 }

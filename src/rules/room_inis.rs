@@ -232,6 +232,12 @@ impl RoomIniPack {
         let mut includes = BTreeMap::new();
         let mut remaining = MAX_INPUT_BYTES;
         let mut add = |name: &str, bytes: &[u8]| -> Result<Content> {
+            // An encrypted mod's INIs stay on this machine: every player gets
+            // the mod, and its keys, from the launcher.
+            ensure!(
+                !assets.from_encrypted_file(name),
+                "{name} belongs to an encrypted mod, whose rules do not travel"
+            );
             remaining = remaining
                 .checked_sub(bytes.len())
                 .ok_or_else(|| anyhow!("room INIs too large"))?;

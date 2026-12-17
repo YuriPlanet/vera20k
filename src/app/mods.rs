@@ -396,6 +396,24 @@ fn find_folder(mods_dir: &Path, name: &str) -> Option<(String, PathBuf)> {
 /// is kept either.
 const HAS_FOLDER: bool = !cfg!(all(target_arch = "wasm32", target_os = "unknown"));
 
+/// Whether a file that makes the mod what it is (an INI, a MIX archive, a
+/// Wasm module) in the mod's folder itself is encrypted (`content_crypt`): a
+/// launcher encrypts these whenever it encrypts a mod, so a plain mod's
+/// pictures and models, thousands in some, are not opened for this.
+fn holds_encrypted_files(dir: &Path) -> bool {
+    const DEFINING: [&str; 3] = ["ini", "mix", "wasm"];
+    file_system::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            path.extension()
+                .and_then(|kind| kind.to_str())
+                .is_some_and(|kind| DEFINING.iter().any(|defining| kind.eq_ignore_ascii_case(defining)))
+                && file_system::is_file(&path)
+                && crate::util::content_crypt::file_is_encrypted(&path)
+        })
+    })
+}
+
 /// The mod that `wanted` names in `Mods`, or why it cannot be used, said in
 /// the player's language. Prepare the selected sources before reading their
 /// `mod.ini`, so a patch can replace it along with other files.
@@ -421,6 +439,14 @@ fn resolve(
             format!("Could not load mod {folder}: {error}\n\nThis start uses the original game.")
         })?,
     };
+    // The manifest itself may be encrypted. In that case only the folder name is available.
+    if !crate::util::content_crypt::installed() && holds_encrypted_files(&dir) {
+        log::warn!("Mod {folder} is encrypted and no content decoder was handed over");
+        let title = ModDefinition::read(&dir)
+            .map(|info| info.title(&folder))
+            .unwrap_or_else(|_| folder.clone());
+        return Err(crate::i18n::tr_fill("VERA:ModEncrypted", &[("mod", &title)]));
+    }
     let info = ModDefinition::read(&dir)?;
     let title = info.title(&folder);
     let version = env!("VERA20K_VERSION");
@@ -919,6 +945,21 @@ mod tests {
         std::fs::rename(&dir, &renamed).unwrap();
         assert_eq!(mod_id(&renamed).as_deref(), Some(id.as_str()));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_encrypted_mod_is_told_by_its_defining_files_only() {
+        // The start of an encrypted file is all the check reads.
+        let sealed = crate::util::content_crypt::MAGIC;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("mod.ini"), "[Mod]\nName=Plain\n").unwrap();
+        std::fs::write(dir.path().join("rulesmd.ini"), "[General]\n").unwrap();
+        // A picture is not opened: an encrypted mod's INIs, MIX archives and
+        // Wasm modules always are encrypted too.
+        std::fs::write(dir.path().join("CAMEO.png"), sealed).unwrap();
+        assert!(!holds_encrypted_files(dir.path()));
+        std::fs::write(dir.path().join("ARTMD.INI"), sealed).unwrap();
+        assert!(holds_encrypted_files(dir.path()));
     }
 
     #[test]

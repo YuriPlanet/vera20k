@@ -564,6 +564,8 @@ impl ClientIni {
         // file the page keeps.
         let bytes = file_system::read_range(path, 0, MAX_INI_BYTES + 1)
             .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+        let bytes = crate::util::content_crypt::decrypt_read(path, bytes, Some(MAX_INI_BYTES as u64))
+            .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
         if bytes.len() > MAX_INI_BYTES {
             return Err(format!("Client catalog exceeds 4 MiB: {}", path.display()));
         }
