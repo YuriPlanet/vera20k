@@ -523,7 +523,7 @@ pub fn load_from_bytes(bytes: Vec<u8>) -> Result<MapFile, MapError> {
 /// A map file's bytes as written: decrypted when the file is encrypted
 /// ([`content_crypt`]). The map's identity is the file's own bytes, which
 /// every player holds alike, hashed before this.
-fn decrypted(bytes: Cow<'_, [u8]>) -> Result<Cow<'_, [u8]>, MapError> {
+pub(crate) fn decrypted(bytes: Cow<'_, [u8]>) -> Result<Cow<'_, [u8]>, MapError> {
     if !content_crypt::is_encrypted(&bytes) {
         return Ok(bytes);
     }

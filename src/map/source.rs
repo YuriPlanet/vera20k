@@ -590,11 +590,14 @@ fn decode_map(input: MapInput<'_>) -> Result<LoadedMap> {
 }
 
 fn decode_metadata(input: MapInput<'_>) -> Result<LoadedMapIni> {
+    // An encrypted map that does not open (no decoder, no key) is refused, not
+    // read as the empty map below.
+    let bytes = map_file::decrypted(input.bytes)?;
     Ok(LoadedMapIni {
         //695349 ignores INI.Load's boolean before ReadString. A malformed
         // physical file still supplies the reader default; it must not cause
         // a fallback to a different MIX payload.
-        ini: map_file::ini_from_file_bytes(input.bytes).unwrap_or_else(|_| IniFile::empty()),
+        ini: map_file::ini_from_file_bytes(bytes).unwrap_or_else(|_| IniFile::empty()),
         source: input.source,
     })
 }
@@ -1736,6 +1739,22 @@ mod tests {
             assert_eq!(read("Child", "Inherited").as_deref(), Some("parent"));
             assert_eq!(read("Child", "Own").as_deref(), Some("map"));
         }
+    }
+
+    #[test]
+    fn an_encrypted_map_that_does_not_open_is_refused_not_read_empty() {
+        use crate::util::content_crypt::testing::{install_xor, seal};
+        install_xor();
+        let root = TestDirectory::new("encrypted-map");
+        let sealed = seal(b"[Basic]\nName=Sealed\n", 16, 9);
+        let mut damaged = sealed.clone();
+        *damaged.last_mut().unwrap() = b'x'; // the last block's tag
+        root.write("sealed.map", &sealed);
+        root.write("damaged.map", &damaged);
+        let assets = AssetManager::from_loose_root_for_test(root.path());
+        let read = load_network_map_ini(root.path(), "sealed.map", &assets).unwrap();
+        assert_eq!(read.ini.section("Basic").and_then(|basic| basic.get_for_test("Name")), Some("Sealed"));
+        assert!(load_network_map_ini(root.path(), "damaged.map", &assets).is_err());
     }
 
     #[test]
