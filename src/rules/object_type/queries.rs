@@ -1203,6 +1203,14 @@ impl ObjectType {
         &self.kratos_health_text
     }
 
+    /// Kratos `BuildingRange.*` for this type (buildings only; other
+    /// categories hold the defaults).
+    pub fn kratos_building_range(
+        &self,
+    ) -> &crate::rules::kratos_building_range::KratosBuildingRangeData {
+        &self.kratos_building_range
+    }
+
     /// Phobos `HealthBar.HidePips=`.
     pub fn health_bar_hide_pips(&self) -> bool {
         self.health_bar_hide_pips

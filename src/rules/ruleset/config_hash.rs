@@ -1746,6 +1746,23 @@ impl RuleSet {
                 .collect::<Vec<_>>()
                 .hash(&mut hasher);
         }
+        // Kratos BuildingRange is display-only; customized building ranges join
+        // the digest while Kratos plays so default rules keep their old identity.
+        if self.kratos()
+            && self.object_list.iter().any(|object| {
+                object.category == ObjectCategory::Building
+                    && *object.kratos_building_range()
+                        != crate::rules::kratos_building_range::KratosBuildingRangeData::default()
+            })
+        {
+            b"kratos-building-range-v1".hash(&mut hasher);
+            self.object_list
+                .iter()
+                .filter(|object| object.category == ObjectCategory::Building)
+                .map(|object| (&object.id, object.kratos_building_range()))
+                .collect::<Vec<_>>()
+                .hash(&mut hasher);
+        }
         self.object_list
             .iter()
             .filter(|object| object.category == ObjectCategory::Building)
@@ -3309,6 +3326,11 @@ impl RuleSet {
                 wake_globals.hash(&mut hasher);
                 type_wakes.hash(&mut hasher);
             }
+            let fire_globals = (&general.small_fire.name, &general.large_fire.name);
+            if !fire_globals.0.is_empty() || !fire_globals.1.is_empty() {
+                b"phobos-fire-anim-globals-v1".hash(&mut hasher);
+                fire_globals.hash(&mut hasher);
+            }
         }
         if self.npatch() {
             b"npatch-features-v1".hash(&mut hasher);
@@ -4112,6 +4134,7 @@ impl RuleSet {
         types.extend(self.art_registry.scheduler_anim_types().iter().cloned());
         let mut phobos_anim_owners = Vec::new();
         let mut phobos_death_fact_flags = Vec::new();
+        let mut phobos_anim_fire = Vec::new();
         let mut kratos_anim_damage_types = Vec::new();
         for name in types {
             name.hash(hasher);
@@ -4156,9 +4179,34 @@ impl RuleSet {
                     || config.phobos_create_unit_inherit_turret_facings
                 {
                     phobos_death_fact_flags.push((
-                        name,
+                        name.clone(),
                         config.phobos_create_unit_inherit_facings,
                         config.phobos_create_unit_inherit_turret_facings,
+                    ));
+                }
+                if config.phobos_fire_behavior_custom() {
+                    phobos_anim_fire.push((
+                        name.clone(),
+                        (
+                            config.phobos_constrain_fire_anims_to_cell_spots,
+                            config.phobos_fire_anim_disallowed_land_types,
+                            config.phobos_attach_fire_anims_to_parent,
+                            config.phobos_small_fire_count,
+                            config.phobos_small_fire_anims.clone(),
+                            config.phobos_small_fire_chances.clone(),
+                            config.phobos_small_fire_distances.clone(),
+                        ),
+                        (
+                            config.phobos_large_fire_count,
+                            config.phobos_large_fire_anims.clone(),
+                            config.phobos_large_fire_chances.clone(),
+                            config.phobos_large_fire_distances.clone(),
+                            config.phobos_explode_on_water,
+                            config.phobos_warhead_detonate,
+                            config.phobos_wake_anim.clone(),
+                            config.phobos_splash_anims.clone(),
+                            config.phobos_splash_anims_pick_random,
+                        ),
                     ));
                 }
             }
@@ -4170,6 +4218,10 @@ impl RuleSet {
         if !phobos_death_fact_flags.is_empty() {
             b"phobos-anim-death-facts-v1".hash(hasher);
             phobos_death_fact_flags.hash(hasher);
+        }
+        if !phobos_anim_fire.is_empty() {
+            b"phobos-anim-fire-v1".hash(hasher);
+            phobos_anim_fire.hash(hasher);
         }
         if self.kratos() && include_kratos_anim_damage {
             b"kratos-anim-damage-types-v1".hash(hasher);
@@ -4862,6 +4914,35 @@ mod tests {
         assert!(
             corridor.matches_previous_simulation_save(&corridor_ini, old_pathfinder),
             "the pre-base-normal pathfinder fallback still matches"
+        );
+    }
+
+    #[test]
+    fn phobos_extra_shadow_only_art_key_keeps_simulation_config_hash() {
+        let rules_for = |extra_shadow: bool| {
+            let art_text = format!(
+                "[FIRE]\nStart=0\nRate=1\nScorch=yes\nExtraShadow={}\n",
+                if extra_shadow { "yes" } else { "no" }
+            );
+            let art_ini = IniFile::from_str(&art_text);
+            let mut rules = RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
+                &IniFile::from_str("[General]\nPhobos=yes\n[Animations]\n0=FIRE\n"),
+                &art_ini,
+                &[],
+            )
+            .unwrap();
+            let mut art = crate::rules::art_data::ArtRegistry::from_ini(&art_ini);
+            art.bind_anim_frame_count_for_test("FIRE", 2);
+            rules.install_art_fixture(art);
+            rules
+        };
+        let yes = rules_for(true);
+        let no = rules_for(false);
+        assert!(yes.simulation_config_hash() != 0);
+        assert_eq!(
+            yes.simulation_config_hash(),
+            no.simulation_config_hash(),
+            "ExtraShadow changes only presentation and stays out of the simulation digest"
         );
     }
 }

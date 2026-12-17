@@ -235,7 +235,7 @@ impl Arena {
 
 fn commands(orders: Orders) -> Vec<Command> {
     orders
-        .groups
+        .into_groups()
         .into_iter()
         .flatten()
         .map(|envelope| envelope.payload)

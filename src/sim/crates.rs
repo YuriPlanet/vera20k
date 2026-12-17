@@ -77,7 +77,6 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::LoadObjectLifecycle;
@@ -235,7 +234,6 @@ pub fn place_scenario_start_crates(
         &mut sim.sound_events,
         &mut sim.lighting_sources,
         &mut sim.projectiles,
-        &mut sim.waves,
         &sim.houses,
         &mut sim.map,
         &mut sim.dirty_cells,
@@ -265,7 +263,6 @@ fn place_scenario_start_crates_with_failure(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -312,7 +309,6 @@ fn place_scenario_start_crates_with_failure(
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,
@@ -390,7 +386,6 @@ fn place_one_random_crate(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -489,7 +484,6 @@ fn place_one_random_crate(
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,
@@ -533,7 +527,6 @@ fn place_overlay_and_init_timer(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -580,7 +573,6 @@ fn place_overlay_and_init_timer(
         sounds,
         lighting_sources,
         projectiles,
-        waves,
         houses,
         map,
         dirty_cells,
@@ -628,7 +620,6 @@ pub(crate) fn place_crate(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -683,7 +674,6 @@ pub(crate) fn place_crate(
         sounds,
         lighting_sources,
         projectiles,
-        waves,
         houses,
         map,
         dirty_cells,
@@ -800,7 +790,6 @@ fn validate_and_stamp_candidate_with_rules(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -828,7 +817,6 @@ fn validate_and_stamp_candidate_with_rules(
         sounds,
         lighting_sources,
         projectiles,
-        waves,
         houses,
         map,
         dirty_cells,
@@ -859,7 +847,6 @@ fn validate_and_stamp_candidate_inner(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -903,7 +890,6 @@ fn validate_and_stamp_candidate_inner(
             &mut *sounds,
             &mut *lighting_sources,
             &mut *projectiles,
-            &mut *waves,
             houses,
             &mut *map,
             &mut *dirty_cells,
@@ -944,7 +930,6 @@ pub(crate) fn construct_runtime_overlay(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -1020,7 +1005,6 @@ pub(crate) fn construct_runtime_overlay(
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,
@@ -1265,7 +1249,6 @@ pub(crate) mod tests {
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             &mut sim.map,
             &mut sim.dirty_cells,
@@ -1303,7 +1286,6 @@ pub(crate) mod tests {
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             &mut sim.map,
             &mut sim.dirty_cells,
@@ -1341,7 +1323,6 @@ pub(crate) mod tests {
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             &mut sim.map,
             &mut sim.dirty_cells,
@@ -1378,7 +1359,6 @@ pub(crate) mod tests {
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             &mut sim.map,
             &mut sim.dirty_cells,
@@ -1408,7 +1388,6 @@ pub(crate) mod tests {
         sounds: &mut FrameChannel<SimSoundEvent>,
         lighting_sources: &mut LightingSources,
         projectiles: &mut ProjectileStore,
-        waves: &mut WaveStore,
         houses: &Houses,
         map: &mut WorldMap,
         dirty_cells: &mut DirtyCells,
@@ -1437,7 +1416,6 @@ pub(crate) mod tests {
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,
@@ -1809,7 +1787,6 @@ pub(crate) mod tests {
                 &mut sim.sound_events,
                 &mut sim.lighting_sources,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &sim.houses,
                 &mut sim.map,
                 &mut sim.dirty_cells,
@@ -1872,7 +1849,6 @@ pub(crate) mod tests {
                         &mut sim.sound_events,
                         &mut sim.lighting_sources,
                         &mut sim.projectiles,
-                        &mut sim.waves,
                         &sim.houses,
                         &mut sim.map,
                         &mut sim.dirty_cells,
@@ -1903,7 +1879,6 @@ pub(crate) mod tests {
                     &mut sim.sound_events,
                     &mut sim.lighting_sources,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &sim.houses,
                     &mut sim.map,
                     &mut sim.dirty_cells,
@@ -2282,7 +2257,6 @@ pub(crate) mod tests {
                     &mut sim.sound_events,
                     &mut sim.lighting_sources,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &sim.houses,
                     &mut sim.map,
                     &mut sim.dirty_cells,
@@ -2425,40 +2399,12 @@ pub(crate) mod tests {
             cell_y: 31,
         };
         assert_eq!(
-            crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
-                &baseline.substrate.logic,
-                &baseline.substrate.display,
-                &baseline.substrate.entities,
-                &baseline.substrate.anims,
-                &baseline.substrate.voxel_anims,
-                &baseline.substrate.spotlights,
-                &baseline.substrate.particle_systems,
-                &baseline.terrain_objects,
-                &mut baseline.scenario_rng,
-                &baseline.projectiles,
-                &baseline.waves,
-                &baseline.houses,
-                baseline.map.smudge_grid.as_ref(),
-                baseline.session.binary_frame()
-            )
-            .expect("baseline checksum"),
-            crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
-                &changed.substrate.logic,
-                &changed.substrate.display,
-                &changed.substrate.entities,
-                &changed.substrate.anims,
-                &changed.substrate.voxel_anims,
-                &changed.substrate.spotlights,
-                &changed.substrate.particle_systems,
-                &changed.terrain_objects,
-                &mut changed.scenario_rng,
-                &changed.projectiles,
-                &changed.waves,
-                &changed.houses,
-                changed.map.smudge_grid.as_ref(),
-                changed.session.binary_frame()
-            )
-            .expect("changed checksum")
+            baseline
+                .retail_multiplayer_checksum()
+                .expect("baseline checksum"),
+            changed
+                .retail_multiplayer_checksum()
+                .expect("changed checksum")
         );
     }
 }

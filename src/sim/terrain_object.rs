@@ -83,9 +83,6 @@ pub struct TerrainObjectState {
     /// reads it for Logic admission. Native saved Load71CEB6 restores it.
     #[serde(default)]
     native_unique_id: Option<i32>,
-    /// LogicClass membership is reconstructed from the serialized mixed order.
-    #[serde(skip)]
-    in_logic_vector: bool,
     type_ref: InternedId,
     /// Retained placement, independent of the current Alive/InLimbo state.
     location: TerrainLocation,
@@ -201,7 +198,6 @@ impl TerrainObjectState {
         Self {
             stable_id,
             native_unique_id: None,
-            in_logic_vector: false,
             type_ref,
             location,
             next_in_cell: None,
@@ -302,7 +298,6 @@ impl TerrainObjectState {
         Self {
             stable_id,
             native_unique_id: None,
-            in_logic_vector: false,
             type_ref,
             location: TerrainLocation::Centered {
                 cell: (rx, ry),
@@ -447,10 +442,6 @@ impl TerrainObjectState {
         self.native_unique_id
     }
 
-    pub const fn in_logic_vector(&self) -> bool {
-        self.in_logic_vector
-    }
-
     /// ObjectClass::Unlimbo5F4FEF..5F5040 (original instructions): Terrain
     /// joins Logic only for IsLogic/SpawnsTiberium types. Modes0/5 bypass
     /// the native non-player identity (-2) exclusion; Display is independent.
@@ -576,11 +567,6 @@ impl TerrainObjectState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn set_in_logic_vector_for_test(&mut self, member: bool) {
-        self.in_logic_vector = member;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
     pub fn set_native_unique_id_for_test(&mut self, native_unique_id: Option<i32>) {
         self.native_unique_id = native_unique_id;
     }
@@ -683,7 +669,7 @@ pub struct TerrainObjectStore {
     #[serde(default)]
     vein_anim_attached: BTreeSet<(u16, u16)>,
     #[serde(skip)]
-    touched: crate::sim::touch_log::TouchLogs<1>,
+    touched: crate::sim::touch_log::TouchLog,
     /// Derived movement-cache invalidation; membership changes count even
     /// when a surviving cell head has the same occupation mask.
     #[serde(skip)]
@@ -704,7 +690,7 @@ impl Default for TerrainObjectStore {
             veinhole_centers: BTreeMap::new(),
             veinhole_centers_dirty: false,
             vein_anim_attached: BTreeSet::new(),
-            touched: crate::sim::touch_log::TouchLogs::default(),
+            touched: crate::sim::touch_log::TouchLog::default(),
             membership_epoch: 0,
         }
     }
@@ -981,7 +967,7 @@ impl TerrainObjectStore {
     }
 
     pub(crate) fn take_touched(&mut self) -> crate::sim::touch_log::Touched {
-        self.touched.take(0)
+        self.touched.take()
     }
 
     pub(crate) fn membership_epoch(&self) -> u64 {
@@ -1199,24 +1185,6 @@ impl TerrainObjectStore {
     )> {
         let animation = self.animations.get_mut(&stable_id)?;
         Some((animation, &self.tiberium_spawning_cells, &self.cells))
-    }
-
-    /// LogicClass membership of a represented object; false when the store
-    /// holds no such object.
-    pub(crate) fn set_logic_membership(&mut self, stable_id: u64, member: bool) -> bool {
-        let Some(terrain) = self.objects.get_mut(&stable_id) else {
-            return false;
-        };
-        terrain.in_logic_vector = member;
-        true
-    }
-
-    /// Every object leaves LogicClass before the membership is rebuilt from
-    /// the retained order.
-    pub(crate) fn clear_logic_memberships(&mut self) {
-        for terrain in self.objects.values_mut() {
-            terrain.in_logic_vector = false;
-        }
     }
 
     /// RemoveContent47EA90 replaces only this member's head/predecessor link.
@@ -2473,7 +2441,7 @@ mod tests {
         seed_one_at(&mut sim_on, &rules_on, "ANIMTREE", (2, 2));
         let id = sim_on.terrain_objects.cell_index()[&(2, 2)];
         assert!(
-            sim_on.terrain_objects.objects()[&id].in_logic_vector(),
+            sim_on.in_logic_vector(id),
             "Phobos IsAnimated=yes non-spawner terrain must join LogicVector on unlimbo"
         );
         assert!(sim_on.substrate.logic.contains(id));
@@ -2508,7 +2476,7 @@ mod tests {
         seed_one_at(&mut sim_off, &rules_off, "ANIMTREE", (2, 2));
         let id_off = sim_off.terrain_objects.cell_index()[&(2, 2)];
         assert!(
-            !sim_off.terrain_objects.objects()[&id_off].in_logic_vector(),
+            !sim_off.in_logic_vector(id_off),
             "stock YR must keep non-spawner terrain out of LogicVector"
         );
         assert!(!sim_off.substrate.logic.contains(id_off));

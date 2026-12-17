@@ -88,7 +88,6 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -854,10 +853,8 @@ pub(crate) fn clear_unload_anim_for_destination(
     fog: &mut FogState,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     expiry_listeners: &mut ExpiryListeners,
     terrain: Option<&ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     id: u64,
@@ -882,9 +879,7 @@ pub(crate) fn clear_unload_anim_for_destination(
             fog,
             sounds,
             projectiles,
-            waves,
             expiry_listeners,
-            smudge_grid,
             alpha_shapes,
             building,
             10,

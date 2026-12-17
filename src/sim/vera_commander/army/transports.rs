@@ -2263,7 +2263,7 @@ mod departure_tests {
         assert_eq!(state.trips.len(), 1);
         assert!(
             orders
-                .groups
+                .groups()
                 .iter()
                 .flatten()
                 .any(|env| matches!(env.payload, Command::UnloadPassengers { transport_id: 42 })),

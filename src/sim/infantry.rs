@@ -947,9 +947,7 @@ pub(crate) fn infantry_idle_comment(
     let Some(actor) = entities.get(id) else {
         return;
     };
-    if actor.seldom.selection.is_selected()
-        || !house_is_human_player(session, houses, actor.owner())
-    {
+    if entities.is_selected(id) || !house_is_human_player(session, houses, actor.owner()) {
         return;
     }
     let Some(comment) = interner

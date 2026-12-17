@@ -21,8 +21,9 @@
 
 use crate::util::lookup_hash::LookupMap;
 use crate::util::time::Instant;
-use std::cell::RefCell;
+use std::cell::{Ref, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 #[path = "unit_shadow_cache.rs"]
 mod shadow_cache;
@@ -37,37 +38,17 @@ use crate::render::atlas_growth::{self, GrowthShelf, ShelfCursor};
 use crate::render::batch::{BatchRenderer, BatchTexture};
 use crate::render::vxl_raster::{self, VxlRenderParams, VxlSprite};
 use crate::rules::ruleset::RuleSet;
+use crate::rules::voxel_asset_catalog::{LoadedVoxelModel, VoxelModels};
 
 /// Edge of a page. One byte per texel makes it 16 MB, room for the pictures
 /// a usual match draws; a page opens when the last one is full.
 const PAGE_SIZE: u32 = 4096;
-/// Body/composite facing quantization step: 8 = 32 buckets (11.25° per bucket).
-///
-/// This is not an atlas-size compromise — it is the renderer's real resolution. The
-/// original quantizes facing to 5 bits before building the voxel rotation matrix, so
-/// only 32 distinct body orientations exist. Baking finer buckets would store up to 8
-/// byte-identical copies of every sprite.
-const UNIT_FACING_STEP: u8 = 8;
-/// Number of facing directions body/composite sprites are drawn at.
-///
-/// `u16` for arithmetic headroom against the step; `bucket * step` stays below 256, so
-/// the facing derived from a bucket is still a byte.
-const UNIT_FACING_BUCKETS: u16 = crate::render::vxl_raster::VOXEL_FACING_STEPS as u16;
 // Private atlas companion, never a native HVA frame. It preserves the existing
 // geometry when a prepared native shadow's runtime caller is unsupported.
 pub const LEGACY_SHADOW_FRAME: u32 = u32::MAX;
 /// Unit73C468 separates the grounded composed mask from unmasked flight.
 /// This atlas discriminator never changes the HVA frame used by a shadow.
 pub const GROUNDED_SHADOW_FRAME_FLAG: u32 = 0x8000_0000;
-/// Turret/barrel facing quantization step: 8 = 32 buckets (11.25° per bucket).
-///
-/// Turret and barrel matrices go through the same 5-bit facing quantization as the
-/// body, so turrets step through the same 32 orientations however smoothly the
-/// simulation rotates them.
-const TURRET_FACING_STEP: u8 = 8;
-/// Number of facing directions turret/barrel sprites are drawn at.
-const TURRET_FACING_BUCKETS: u16 = crate::render::vxl_raster::VOXEL_FACING_STEPS as u16;
-
 // VxlLayer lives in rules::voxel_frame_catalog — re-exported here for convenience.
 pub use crate::rules::voxel_frame_catalog::VxlLayer;
 
@@ -178,12 +159,6 @@ impl UnitSpriteEntry {
     }
 }
 
-/// One texture page in the unit atlas.
-pub struct UnitAtlasPage {
-    /// Packed palette-index texture for this page.
-    pub texture: BatchTexture,
-}
-
 /// Observation of resident palette-index textures, including unused page space.
 /// This excludes CPU caches, pose/slope caches, other atlases and driver overhead.
 /// The default is the receipt of an atlas never built: no sprites and no pages.
@@ -215,27 +190,16 @@ pub struct UnitAtlasPageStatistics {
 /// pictures they draw live behind a `RefCell` until [`Self::upload`].
 pub struct UnitAtlas {
     /// Texture pages, created by [`Self::upload`] as first-use draws open them.
-    pub pages: Vec<UnitAtlasPage>,
-    /// HVA frame counts per (type_id, layer, turret_index). Missing entries have 1 frame.
-    /// A draw takes its HVA frame as `Foot+0x538` modulo the model's count.
-    pub frame_counts: BTreeMap<(smol_str::SmolStr, VxlLayer, i32), u32>,
+    pages: Vec<BatchTexture>,
     /// The pictures drawn so far, where they sit, and the keys still to draw.
-    /// A `RefCell`, like `shadow_masks`: the Display-order visitors place
-    /// pictures while they share the atlas through the match presentation's `&`.
+    /// Draw visitors share the atlas until upload.
     resident: RefCell<Resident>,
-    /// First eligible composed-body mask for each supported shadow key, with
-    /// the image cache's flush count when it was composed: a flush frees it
-    /// natively, so an older mask is composed again. Pictures never move, so
-    /// an uploaded mask stays where it was written.
-    shadow_masks: RefCell<HashMap<UnitSpriteKey, (u32, Vec<u8>)>>,
     /// Voxel models admitted so far. Every key derives from a model, so
     /// coverage is checked per model, never per key.
     covered: UnitAtlasDemand,
-    /// Each admitted model's parsed files, by the model id its keys carry.
-    models: HashMap<smol_str::SmolStr, UnitModel>,
     /// `VOXELS.VPL`, read when the first model is admitted; None draws with
     /// the rasterizer's fallback N·L shading.
-    vpl: Option<VplFile>,
+    vpl: Option<Arc<VplFile>>,
     /// The device's 2D texture limit, which bounds pages and pictures.
     max_texture_dim: u32,
     /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): each page's
@@ -252,27 +216,16 @@ pub struct UnitAtlas {
 /// [`UnitAtlas::resident`]: the CPU side of every picture.
 #[derive(Default)]
 struct Resident {
-    /// Lookup: (type_id, facing, frame) → UV rectangle + offset data. Every
-    /// drawn unit piece looks its sprite up here.
-    entries: LookupMap<UnitSpriteKey, UnitSpriteEntry>,
-    /// Palette indices of every resident sprite; native shadow masks are
-    /// composed from them.
-    rendered_cache: Vec<CachedUnitSprite>,
-    /// Each resident sprite's index in `rendered_cache`, by key and by atlas
-    /// placement, so shadow composition ([`UnitAtlas::stamp_shadow_part`],
-    /// [`UnitAtlas::masked_shadow`]) finds its source without walking every
-    /// sprite. The cache is the truth: it only grows, through
-    /// [`Resident::place`], which keeps this index.
-    rendered_index: RenderedIndex,
-    /// Each resident sprite's native pool size
-    /// ([`crate::render::voxel_image_cache::sprite_pool_bytes`]).
-    pool_bytes: LookupMap<UnitSpriteKey, u32>,
-    /// Keys an admitted model draws that no draw has asked for yet. A key
-    /// leaves when it is drawn, or fails to draw, and never returns.
-    undrawn: HashSet<UnitSpriteKey>,
-    /// Each model's last rasterized pose, which its other parts of that pose
-    /// share ([`UnitModel::render`]).
-    poses: HashMap<smol_str::SmolStr, Option<PoseParts>>,
+    /// One dense row per placed picture. Draws resolve by key and shadow
+    /// composition resolves by the page rectangle of an already drawn part.
+    entries: LookupMap<UnitSpriteKey, usize>,
+    by_place: HashMap<SpritePlace, usize>,
+    pictures: Vec<Picture>,
+    /// Admitted pictures that failed rasterization. A missing key outside
+    /// the frame ranges needs no entry.
+    failed: HashSet<UnitSpriteKey>,
+    /// Models own the frame ranges and last pose used to draw their parts.
+    models: HashMap<smol_str::SmolStr, AtlasModel>,
     /// The page first-use draws place on, and its free space.
     shelf: Option<GrowthShelf>,
     /// Every page's size, including those [`UnitAtlas::upload`] has not
@@ -280,37 +233,20 @@ struct Resident {
     page_sizes: Vec<[u32; 2]>,
     /// Texels placed since the last upload, in the order they were placed.
     uploads: Vec<PendingTexels>,
-    /// VERA's HD art pictures of those, at twice the page coordinates.
-    hd_uploads: Vec<PendingTexels>,
     /// Sprites rasterized so far.
     rendered: u32,
 }
 
-/// One rectangle of texels waiting for [`UnitAtlas::upload`].
+/// One write in draw order. A first placement reads from the picture,
+/// a shadow replacement brings its own pixels and clears the HD rectangle.
 struct PendingTexels {
-    page: usize,
-    origin: [u32; 2],
-    size: [u32; 2],
-    texels: StagedTexels,
+    index: usize,
+    write: AtlasWrite,
 }
 
-/// Where a waiting rectangle's texels are.
-enum StagedTexels {
-    /// A newly placed sprite's pixels, read from `rendered_cache[index]`,
-    /// which only grows, so the index outlives the wait.
-    Placed(usize),
-    /// Texels written over a placed picture.
-    Written(Vec<u8>),
-}
-
-impl StagedTexels {
-    /// The texels, reading a placed sprite's from the resident cache.
-    fn bytes<'a>(&'a self, rendered_cache: &'a [CachedUnitSprite]) -> &'a [u8] {
-        match self {
-            Self::Placed(index) => &rendered_cache[*index].pixels,
-            Self::Written(texels) => texels,
-        }
-    }
+enum AtlasWrite {
+    Place { hd: Option<Vec<u8>> },
+    Shadow(Vec<u8>),
 }
 
 /// The voxel models a world can draw: vehicle types seeded as ground units
@@ -470,14 +406,19 @@ impl UnitAtlas {
     /// UseBuffer at+DAC. UnitClass can select this model through another
     /// type's UnloadingClass (73B4D8). A differing draw needs a style variant.
     pub fn raster_style(&self, key: &UnitSpriteKey) -> Option<bool> {
-        self.models.get(&key.type_id).map(|model| model.use_buffer)
+        let resident = self.resident.borrow();
+        let row = resident.models.get(&key.type_id)?;
+        if row.frames.is_empty() {
+            return None;
+        }
+        Some(row.model.as_ref()?.use_buffer)
     }
 
     /// The pool bytes `key`'s image takes when the original caches it,
     /// drawing it first if no draw has asked for it yet.
     pub fn pool_bytes(&self, key: &UnitSpriteKey) -> Option<u32> {
-        self.get(key)?;
-        self.resident.borrow().pool_bytes.get(key).copied()
+        let picture = self.picture(key)?;
+        picture.source.map(|_| picture.pool_bytes)
     }
 
     /// The atlas entry for `key`, its picture drawn the first time any draw
@@ -487,17 +428,19 @@ impl UnitAtlas {
     /// picture fails to draw. A picture drawn here reaches its page at the
     /// next [`Self::upload`].
     pub fn get(&self, key: &UnitSpriteKey) -> Option<UnitSpriteEntry> {
-        let resident = self.resident.borrow().entries.get(key).copied();
-        if resident.is_some() {
-            return resident;
-        }
-        self.draw_first_use(key)
+        Some(self.picture(key)?.entry)
+    }
+
+    fn picture(&self, key: &UnitSpriteKey) -> Option<Ref<'_, Picture>> {
+        let placed = self.resident.borrow().entries.get(key).copied();
+        let index = placed.or_else(|| self.draw_first_use(key))?;
+        Some(Ref::map(self.resident.borrow(), |r| &r.pictures[index]))
     }
 
     /// Rasterize `key` on its first request and place it, with the legacy
     /// shadow companion that is drawn beside a shadow template; a request for
     /// the companion draws its template.
-    fn draw_first_use(&self, key: &UnitSpriteKey) -> Option<UnitSpriteEntry> {
+    fn draw_first_use(&self, key: &UnitSpriteKey) -> Option<usize> {
         let drawn = if key.layer == VxlLayer::Shadow && key.frame == LEGACY_SHADOW_FRAME {
             UnitSpriteKey {
                 frame: 0,
@@ -507,21 +450,33 @@ impl UnitAtlas {
             key.clone()
         };
         let mut resident = self.resident.borrow_mut();
-        if !resident.undrawn.remove(&drawn) {
+        if resident.entries.contains_key(&drawn) || resident.failed.contains(&drawn) {
             return None;
         }
-        let model = self.models.get(&drawn.type_id)?;
-        let pose = resident.poses.entry(drawn.type_id.clone()).or_default();
+        let model = resident.models.get_mut(&drawn.type_id)?;
+        if !model.frames.admits(&drawn) {
+            return None;
+        }
         let Some(RenderedKey {
             sprite,
             legacy_shadow,
-        }) = render_unit_key(model, &drawn, self.vpl.as_ref(), pose, self.hd_voxels)
+        }) = render_unit_key(
+            model.model.as_ref()?,
+            &drawn,
+            self.vpl.as_deref(),
+            &mut model.pose,
+            self.hd_voxels,
+        )
         else {
             log::debug!("VXL {} produced no sprite for {drawn:?}", drawn.type_id);
+            resident.failed.insert(drawn);
             return None;
         };
         for sprite in legacy_shadow.into_iter().chain([sprite]) {
             resident.place(sprite, self.max_texture_dim);
+        }
+        if !resident.entries.contains_key(&drawn) {
+            resident.failed.insert(drawn);
         }
         resident.entries.get(key).copied()
     }
@@ -547,45 +502,48 @@ impl UnitAtlas {
             .unwrap_or_default()
         {
             let texture = batch.create_blank_unit_atlas_texture(device, width, height);
-            self.pages.push(UnitAtlasPage { texture });
+            self.pages.push(texture);
         }
-        for pending in resident.uploads.drain(..) {
-            let Some(page) = self.pages.get(pending.page) else {
-                continue;
+        let mut clear = Vec::new();
+        for PendingTexels { index, write } in resident.uploads.drain(..) {
+            let picture = &resident.pictures[index];
+            let entry = picture.entry;
+            let [width, height] = resident.page_sizes[entry.page];
+            let origin = [
+                (entry.uv_origin[0] * width as f32).round() as u32,
+                (entry.uv_origin[1] * height as f32).round() as u32,
+            ];
+            let size = entry.pixel_size.map(|side| side as u32);
+            let page = &mut self.pages[entry.page];
+            let native = match &write {
+                AtlasWrite::Place { .. } => &picture.pixels,
+                AtlasWrite::Shadow(mask) => mask,
             };
-            atlas_growth::write_texels(
-                queue,
-                page.texture.view.texture(),
-                pending.origin,
-                pending.size,
-                1,
-                pending.texels.bytes(&resident.rendered_cache),
-            );
-        }
-        for texels in resident.hd_uploads.drain(..) {
-            // HD pictures are always staged as their own texels.
-            let StagedTexels::Written(hd_texels) = &texels.texels else {
-                continue;
-            };
-            let Some(&[width, height]) = resident.page_sizes.get(texels.page) else {
-                continue;
+            atlas_growth::write_texels(queue, page.view.texture(), origin, size, 1, native);
+            let hd_texels = match &write {
+                AtlasWrite::Place { hd: Some(hd) } => hd,
+                AtlasWrite::Place { hd: None } => continue,
+                AtlasWrite::Shadow(_) => {
+                    if self.hd_pages.get(entry.page).is_none_or(Option::is_none) {
+                        continue;
+                    }
+                    clear.resize(4 * picture.pixels.len(), 0);
+                    &clear
+                }
             };
             let [width, height] = [width * 2, height * 2];
             if width > self.max_texture_dim || height > self.max_texture_dim {
                 continue;
             }
-            if self.hd_pages.len() <= texels.page {
-                self.hd_pages.resize_with(texels.page + 1, || None);
+            if self.hd_pages.len() <= entry.page {
+                self.hd_pages.resize_with(entry.page + 1, || None);
             }
-            let slot = &mut self.hd_pages[texels.page];
+            let slot = &mut self.hd_pages[entry.page];
             if slot.is_none() {
                 // A cleared picture on a page with no HD page clears nothing.
                 if hd_texels.iter().all(|&texel| texel == 0) {
                     continue;
                 }
-                let Some(page) = self.pages.get_mut(texels.page) else {
-                    continue;
-                };
                 let view = device
                     .create_texture(&wgpu::TextureDescriptor {
                         texture_binding_view_dimension: None,
@@ -603,7 +561,7 @@ impl UnitAtlas {
                         view_formats: &[],
                     })
                     .create_view(&Default::default());
-                batch.bind_unit_atlas_hd(device, &mut page.texture, &view);
+                batch.bind_unit_atlas_hd(device, page, &view);
                 *slot = Some(view);
             }
             let Some(view) = slot.as_ref() else {
@@ -612,8 +570,8 @@ impl UnitAtlas {
             atlas_growth::write_texels(
                 queue,
                 view.texture(),
-                texels.origin,
-                texels.size,
+                origin.map(|v| v * 2),
+                size.map(|v| v * 2),
                 1,
                 hd_texels,
             );
@@ -633,7 +591,7 @@ impl UnitAtlas {
         for page in &self.pages {
             // wgpu 27 exposes the original descriptor through TextureView's
             // texture handle. Do not estimate from sprite sizes or roster keys.
-            let texture = page.texture.view.texture();
+            let texture = page.view.texture();
             let extent = texture.size();
             anyhow::ensure!(
                 texture.format() == wgpu::TextureFormat::R8Uint
@@ -672,19 +630,9 @@ impl UnitAtlas {
         })
     }
 
-    /// Number of texture pages in the atlas.
-    pub fn page_count(&self) -> usize {
-        self.pages.len()
-    }
-
-    /// Get one atlas page.
-    pub fn page(&self, page: usize) -> Option<&UnitAtlasPage> {
-        self.pages.get(page)
-    }
-
-    /// Get the texture for one atlas page.
-    pub fn page_texture(&self, page: usize) -> Option<&BatchTexture> {
-        self.page(page).map(|atlas_page| &atlas_page.texture)
+    /// Uploaded textures in page index order. Only the atlas can replace a page.
+    pub fn pages(&self) -> &[BatchTexture] {
+        &self.pages
     }
 
     /// An atlas with no model admitted and no picture drawn, whose pages and
@@ -692,11 +640,8 @@ impl UnitAtlas {
     fn new(max_texture_dim: u32) -> Self {
         Self {
             pages: Vec::new(),
-            frame_counts: BTreeMap::new(),
             resident: RefCell::default(),
-            shadow_masks: RefCell::default(),
             covered: UnitAtlasDemand::default(),
-            models: HashMap::new(),
             vpl: None,
             max_texture_dim,
             hd_pages: Vec::new(),
@@ -705,12 +650,23 @@ impl UnitAtlas {
     }
 }
 
-/// [`Resident::rendered_index`]: the first resident sprite of each key, and
-/// of each placement its key's entry currently names.
-#[derive(Default)]
-struct RenderedIndex {
-    by_key: HashMap<UnitSpriteKey, usize>,
-    by_place: HashMap<SpritePlace, usize>,
+/// Atlas placement and its original pixels stay fixed after insertion.
+/// Shadow uploads change the page, leaving this template available for
+/// recomposition after an image cache flush.
+struct Picture {
+    entry: UnitSpriteEntry,
+    pixels: Vec<u8>,
+    shadow_center: Option<[f32; 2]>,
+    /// First source for this key. Geometry-only fixtures have no raster.
+    source: Option<usize>,
+    pool_bytes: u32,
+    mask: Option<MaskStamp>,
+}
+
+#[derive(Clone, Copy)]
+struct MaskStamp {
+    flushes: u32,
+    pool_bytes: u32,
 }
 
 /// An atlas rectangle: page, UV origin and UV size, compared bit for bit.
@@ -729,14 +685,20 @@ impl Resident {
     /// is full, and stage its texels for the next upload. A sprite larger
     /// than the texture limit, or whose pixels do not fill it, is counted
     /// and left out.
-    fn place(&mut self, mut sprite: CachedUnitSprite, max_dim: u32) {
+    fn place(&mut self, raster: UnitRaster, max_dim: u32) {
+        let UnitRaster {
+            key,
+            mut sprite,
+            shadow_center,
+            native_draw_bounds,
+        } = raster;
         self.rendered = self.rendered.saturating_add(1);
         let [width, height] = [sprite.width, sprite.height];
-        if sprite.pixels.len() != width as usize * height as usize {
+        if sprite.palette_indices.len() != width as usize * height as usize {
             log::warn!(
                 "{} VXL sprite has {} pixels for {width}x{height}",
-                sprite.key.type_id,
-                sprite.pixels.len(),
+                key.type_id,
+                sprite.palette_indices.len(),
             );
             return;
         }
@@ -752,7 +714,7 @@ impl Resident {
                 let Some(origin) = shelf.place(width, height) else {
                     log::warn!(
                         "{} VXL sprite ({width}x{height}) exceeds the texture limit {max_dim}",
-                        sprite.key.type_id,
+                        key.type_id,
                     );
                     return;
                 };
@@ -763,96 +725,64 @@ impl Resident {
                 (page, origin)
             }
         };
-        let entry = unit_entry(&sprite, origin, page, self.page_sizes[page]);
-        self.uploads.push(PendingTexels {
-            page,
+        let entry = unit_entry(
+            &sprite,
+            native_draw_bounds,
             origin,
-            size: [width, height],
-            texels: StagedTexels::Placed(self.rendered_cache.len()),
-        });
-        if let Some(hd) = sprite.hd.take()
-            && hd.palette_indices.len() == 4 * sprite.pixels.len()
-        {
-            self.hd_uploads.push(PendingTexels {
-                page,
-                origin: origin.map(|v| v * 2),
-                size: [width * 2, height * 2],
-                texels: StagedTexels::Written(hd.palette_indices.clone()),
+            page,
+            self.page_sizes[page],
+        );
+        let pool_bytes = crate::render::voxel_image_cache::sprite_pool_bytes(
+            &sprite.palette_indices,
+            [width, height],
+            [sprite.offset_x, sprite.offset_y],
+            native_draw_bounds,
+        );
+        let index = self.pictures.len();
+        let hd = sprite
+            .hd
+            .take()
+            .filter(|hd| hd.palette_indices.len() == 4 * sprite.palette_indices.len())
+            .map(|hd| match std::sync::Arc::try_unwrap(hd) {
+                Ok(data) => data.palette_indices,
+                Err(shared) => shared.palette_indices.clone(),
             });
-        }
-        if let Some(old) = self.entries.insert(sprite.key.clone(), entry) {
-            self.rendered_index.by_place.remove(&sprite_place(&old));
-        }
-        self.pool_bytes
-            .insert(sprite.key.clone(), sprite.pool_bytes);
-        self.rendered_cache.push(sprite);
-        self.index_rendered(self.rendered_cache.len() - 1);
-    }
-
-    /// Stage `texels` over the picture `entry` names, written after every
-    /// picture placed before it.
-    fn restage(&mut self, entry: &UnitSpriteEntry, texels: Vec<u8>) {
-        let Some(&[page_width, page_height]) = self.page_sizes.get(entry.page) else {
-            return;
-        };
-        // The HD picture no longer matches: clear it, so the native one shows
-        // (`UnitAtlas::upload` skips the clear on a page with no HD page).
-        let origin = [
-            (entry.uv_origin[0] * page_width as f32).round() as u32,
-            (entry.uv_origin[1] * page_height as f32).round() as u32,
-        ];
-        let size = entry.pixel_size.map(|side| side as u32);
-        self.hd_uploads.push(PendingTexels {
-            page: entry.page,
-            origin: origin.map(|v| v * 2),
-            size: size.map(|v| v * 2),
-            texels: StagedTexels::Written(vec![0; (size[0] * size[1] * 4) as usize]),
-        });
         self.uploads.push(PendingTexels {
-            page: entry.page,
-            origin: [
-                (entry.uv_origin[0] * page_width as f32).round() as u32,
-                (entry.uv_origin[1] * page_height as f32).round() as u32,
-            ],
-            size: entry.pixel_size.map(|side| side as u32),
-            texels: StagedTexels::Written(texels),
+            index,
+            write: AtlasWrite::Place { hd },
+        });
+        let source = if let Some(old) = self.entries.insert(key, index) {
+            let previous = &self.pictures[old];
+            self.by_place.remove(&sprite_place(&previous.entry));
+            previous.source.unwrap_or(index)
+        } else {
+            index
+        };
+        self.by_place.entry(sprite_place(&entry)).or_insert(source);
+        self.pictures.push(Picture {
+            entry,
+            pixels: sprite.palette_indices,
+            shadow_center,
+            source: Some(source),
+            pool_bytes,
+            mask: None,
         });
     }
 
-    /// Index `rendered_cache[index]` under its key and its key's placement,
-    /// keeping the first sprite of each, as a walk in cache order finds it.
-    fn index_rendered(&mut self, index: usize) {
-        let key = &self.rendered_cache[index].key;
-        let first = *self
-            .rendered_index
-            .by_key
-            .entry(key.clone())
-            .or_insert(index);
-        if let Some(entry) = self.entries.get(key) {
-            self.rendered_index
-                .by_place
-                .entry(sprite_place(entry))
-                .or_insert(first);
-        }
+    fn rendered_by_key(&self, key: &UnitSpriteKey) -> Option<&Picture> {
+        let current = &self.pictures[*self.entries.get(key)?];
+        Some(&self.pictures[current.source?])
     }
 
-    /// The first resident sprite with `key`.
-    fn rendered_by_key(&self, key: &UnitSpriteKey) -> Option<&CachedUnitSprite> {
-        let index = *self.rendered_index.by_key.get(key)?;
-        Some(&self.rendered_cache[index])
-    }
-
-    /// The first resident sprite whose key's entry is placed at `part`'s
-    /// page and UV rectangle.
-    fn rendered_by_place(&self, part: &UnitSpriteEntry) -> Option<&CachedUnitSprite> {
-        let index = *self.rendered_index.by_place.get(&sprite_place(part))?;
-        Some(&self.rendered_cache[index])
+    fn rendered_by_place(&self, part: &UnitSpriteEntry) -> Option<&Picture> {
+        Some(&self.pictures[*self.by_place.get(&sprite_place(part))?])
     }
 }
 
 /// UV rectangle and draw data of `sprite` placed at `origin` on a page.
 fn unit_entry(
-    sprite: &CachedUnitSprite,
+    sprite: &VxlSprite,
+    native_draw_bounds: Option<[i32; 4]>,
     origin: [u32; 2],
     page: usize,
     page_size: [u32; 2],
@@ -870,7 +800,7 @@ fn unit_entry(
         pixel_size: [sprite.width as f32, sprite.height as f32],
         offset_x: sprite.offset_x,
         offset_y: sprite.offset_y,
-        native_draw_bounds: sprite.native_draw_bounds,
+        native_draw_bounds,
         page,
     }
 }
@@ -878,8 +808,8 @@ fn unit_entry(
 /// One key's rendered sprite and, for a prepared native shadow, its companion
 /// with the legacy shadow geometry (keyed at `LEGACY_SHADOW_FRAME`).
 struct RenderedKey {
-    sprite: CachedUnitSprite,
-    legacy_shadow: Option<CachedUnitSprite>,
+    sprite: UnitRaster,
+    legacy_shadow: Option<UnitRaster>,
 }
 
 /// `key`'s picture, `hd` as [`UnitModel::render`]'s.
@@ -901,18 +831,20 @@ fn render_unit_key(
         let mut fallback_key = key.clone();
         fallback_key.frame = LEGACY_SHADOW_FRAME;
         let (fallback, _) = model.render(&fallback_key, vpl, None, pose, hd)?;
-        Some(CachedUnitSprite::from_rendered(RenderedSprite {
+        Some(UnitRaster {
             key: fallback_key,
             sprite: fallback,
             native_draw_bounds: None,
-        }))
+            shadow_center: None,
+        })
     })
     .flatten();
-    let mut cached = CachedUnitSprite::from_rendered(RenderedSprite {
+    let mut cached = UnitRaster {
         key: key.clone(),
         sprite,
         native_draw_bounds,
-    });
+        shadow_center: None,
+    };
     if key.layer == VxlLayer::Shadow
         && native_draw_bounds.is_some()
         && let Some(shadow) = model.shadow
@@ -936,55 +868,41 @@ fn render_unit_key(
     })
 }
 
-/// A rendered sprite before it is placed on a page.
-struct RenderedSprite {
+/// One raster awaiting placement. Placement releases the depth buffer and
+/// hands the palette indices to the resident picture.
+struct UnitRaster {
     key: UnitSpriteKey,
     sprite: VxlSprite,
     native_draw_bounds: Option<[i32; 4]>,
-}
-
-/// Cached rendered unit sprite — palette indices only, depth buffer stripped.
-/// Depth is only used during VXL compositing (body+turret+barrel merge),
-/// not after placement. One byte per pixel (palette index, post-VPL).
-struct CachedUnitSprite {
-    key: UnitSpriteKey,
-    /// Palette-index pixels (1 byte each, width × height total).
-    pixels: Vec<u8>,
-    width: u32,
-    height: u32,
-    offset_x: f32,
-    offset_y: f32,
-    native_draw_bounds: Option<[i32; 4]>,
-    ///756860 adds its mask displacement to this fractional center before
-    ///truncating. Source: the same model/key/HVA geometry as these pixels.
     shadow_center: Option<[f32; 2]>,
-    /// The pool bytes the original's image cache takes for these pixels
-    /// ([`crate::render::voxel_image_cache::sprite_pool_bytes`]), counted
-    /// once where the sprite is rasterized.
-    pool_bytes: u32,
-    /// VERA's HD art picture, until [`Resident::place`] stages it.
-    hd: Option<std::sync::Arc<vxl_raster::VxlHd>>,
 }
 
-impl CachedUnitSprite {
-    fn from_rendered(rs: RenderedSprite) -> Self {
-        let pool_bytes = crate::render::voxel_image_cache::sprite_pool_bytes(
-            &rs.sprite.palette_indices,
-            [rs.sprite.width, rs.sprite.height],
-            [rs.sprite.offset_x, rs.sprite.offset_y],
-            rs.native_draw_bounds,
-        );
+#[cfg(any(test, feature = "test-support"))]
+impl UnitRaster {
+    fn from_pixels(
+        key: UnitSpriteKey,
+        palette_indices: Vec<u8>,
+        [width, height]: [u32; 2],
+        [offset_x, offset_y]: [f32; 2],
+    ) -> Self {
         Self {
-            key: rs.key,
-            pixels: rs.sprite.palette_indices,
-            width: rs.sprite.width,
-            height: rs.sprite.height,
-            offset_x: rs.sprite.offset_x,
-            offset_y: rs.sprite.offset_y,
-            native_draw_bounds: rs.native_draw_bounds,
+            key,
+            sprite: VxlSprite {
+                palette_indices,
+                depth: Vec::new(),
+                width,
+                height,
+                offset_x,
+                offset_y,
+                hd: None,
+            },
+            native_draw_bounds: Some([
+                offset_x as i32,
+                offset_y as i32,
+                width as i32,
+                height as i32,
+            ]),
             shadow_center: None,
-            pool_bytes,
-            hd: rs.sprite.hd,
         }
     }
 }
@@ -999,185 +917,98 @@ pub use crate::rules::voxel_frame_catalog::{
     detect_hva_frame_count, seed_layers_for, unit_atlas_variants,
 };
 
-fn insert_unit_layer_keys(
-    needed: &mut HashSet<UnitSpriteKey>,
-    type_id: &str,
-    layer: VxlLayer,
-    turret_index: i32,
-    num_frames: u32,
-    is_ground_vehicle: bool,
-    barrel_pitches: &[i8],
-) {
-    let (step, buckets) = facing_config_for_layer(layer);
-    let slope_range = if is_ground_vehicle { 0..=16 } else { 0..=0 };
-    // VERA's stencil path has no barrel pitch: `draw_matrix` flattens the limb
-    // through the unit's facing alone. Phobos pitches the barrel about its
-    // pivot before the native flatten, so one sprite serves every pitch here.
-    let pitches: &[i8] = if matches!(layer, VxlLayer::Barrel) {
-        barrel_pitches
-    } else {
-        &[0]
-    };
-    for bucket in 0..buckets {
-        let facing = (bucket * u16::from(step)) as u8;
-        for frame in 0..num_frames {
-            for slope_type in slope_range.clone() {
-                for &barrel_pitch in pitches {
-                    needed.insert(UnitSpriteKey {
-                        type_id: type_id.into(),
-                        turret_index,
-                        facing,
-                        layer,
-                        frame,
-                        slope_type,
-                        barrel_pitch,
-                    });
-                }
-            }
-        }
-    }
+#[path = "unit_atlas_frames.rs"]
+mod frames;
+pub use frames::unit_barrel_pitches;
+
+/// One model lookup for both stable and posed images. A disguise can
+/// request a pose before any actor of that type has entered the map.
+#[derive(Clone, Copy)]
+pub struct UnitImages<'a> {
+    atlas: &'a UnitAtlas,
+    assets: &'a AssetManager,
+    rules: Option<&'a RuleSet>,
 }
 
-/// Every pitch step a unit's barrel is drawn at. Unlimbo is the only writer
-/// of a unit's barrel elevation: it snaps it level and turns it toward the
-/// `FireAngle=` target ([`crate::sim::game_entity::unlimbo_barrel_target`]),
-/// so the steps are those along that turn's short arc, `d32 - 8` of each
-/// heading.
-pub fn unit_barrel_pitches(fire_angle: i32) -> Vec<i8> {
-    use crate::sim::game_entity::{BARREL_LEVEL, unlimbo_barrel_target};
-    let arc = i32::from(unlimbo_barrel_target(fire_angle).wrapping_sub(BARREL_LEVEL) as i16);
-    let mut pitches = Vec::new();
-    // One step spans 0x800; sampling every 0x100 visits each one.
-    for turned in (0..=arc.abs()).step_by(0x100) {
-        let heading = BARREL_LEVEL.wrapping_add((turned * arc.signum()) as u16);
-        let pitch = vxl_raster::voxel_facing_step_u16(heading) as i8 - 8;
-        if !pitches.contains(&pitch) {
-            pitches.push(pitch);
-        }
-    }
-    pitches
-}
-
-fn seed_unit_variant_keys(
-    needed: &mut HashSet<UnitSpriteKey>,
-    frame_counts: &mut BTreeMap<(smol_str::SmolStr, VxlLayer, i32), u32>,
-    variant: &str,
-    is_ground_vehicle: bool,
-    asset_manager: &AssetManager,
-    rules: Option<&RuleSet>,
-) {
-    let layers = seed_layers_for(asset_manager, variant, rules);
-    let building_has_turret =
-        building_voxel_names(variant, rules).is_some() && layers.contains(&(VxlLayer::Turret, 0));
-    let barrel_pitches = rules
-        .and_then(|rules| rules.object(variant))
-        .map_or_else(|| vec![0], |object| unit_barrel_pitches(object.fire_angle));
-    let shadow = rules.and_then(|rules| ShadowModel::for_type(rules, variant));
-    let mut shadow_frames = 1;
-    for (layer, turret_index) in layers {
-        let frame_key = (variant.into(), layer, turret_index);
-        let num_frames = *frame_counts.entry(frame_key).or_insert_with(|| {
-            detect_hva_frame_count(asset_manager, variant, layer, turret_index, rules)
-        });
-        if matches!(layer, VxlLayer::Body | VxlLayer::Composite) {
-            shadow_frames = num_frames;
-        }
-        insert_unit_layer_keys(
-            needed,
-            variant,
-            layer,
-            turret_index,
-            // Building draw43DA80 holds C0 at frame zero when B8 exists;
-            // a C0-only building animates that part through its own HVA.
-            if building_has_turret && layer == VxlLayer::Barrel {
-                1
-            } else {
-                num_frames
-            },
-            is_ground_vehicle,
-            &barrel_pitches,
-        );
-    }
-    // Aircraft414728 includes the body frame remainder in its shadow cache
-    // key, but707280 still samples ShadowIndex's HVA frame zero. Unit's key
-    // (73B619, 73C21E..73C287) carries no body frame.
-    if is_ground_vehicle || shadow.is_some_and(|shadow| shadow.aircraft || shadow.jumpjet) {
-        let mut shadows = HashSet::new();
-        insert_unit_layer_keys(
-            &mut shadows,
-            variant,
-            VxlLayer::Shadow,
-            0,
-            if shadow.is_some_and(|s| s.aircraft) {
-                shadow_frames
-            } else {
-                1
-            },
-            true,
-            &[0],
-        );
-        // Unit73C468's grounded mask has its own entry: on every slope under
-        // the Jumpjet suffix, and on level ground for Drive.
-        let grounded: Vec<_> = shadows
-            .iter()
-            .filter(|key| {
-                shadow.is_some_and(|shadow| {
-                    !shadow.aircraft && (shadow.jumpjet || key.slope_type == 0)
-                })
+impl UnitImages<'_> {
+    pub(super) fn model(self, key: &UnitSpriteKey) -> Option<Arc<UnitModel>> {
+        self.atlas
+            .resident
+            .borrow_mut()
+            .models
+            .entry(key.type_id.clone())
+            .or_insert_with(|| AtlasModel {
+                model: UnitModel::load(self.assets, &key.type_id, self.rules).map(Arc::new),
+                ..Default::default()
             })
-            .map(|key| UnitSpriteKey {
-                frame: GROUNDED_SHADOW_FRAME_FLAG,
-                ..key.clone()
-            })
-            .collect();
-        needed.extend(shadows);
-        needed.extend(grounded);
+            .model
+            .clone()
+    }
+
+    pub(super) fn palette(self) -> Option<Arc<VplFile>> {
+        self.atlas.vpl.clone().or_else(|| load_vpl(self.assets))
     }
 }
 
-type UnitFrameCounts = BTreeMap<(smol_str::SmolStr, VxlLayer, i32), u32>;
+#[derive(Default)]
+struct AtlasModel {
+    frames: frames::ModelFrames,
+    ground: bool,
+    model: Option<Arc<UnitModel>>,
+    pose: Option<PoseParts>,
+}
 
-/// Every unit sprite key the voxel models in `demand` can draw, with their
-/// HVA frame counts.
-///
-/// Ground vehicles get keys on all 17 slopes (0-16), so a draw on any ramp
-/// finds its picture.
-fn needed_unit_keys(
-    demand: &UnitAtlasDemand,
-    asset_manager: &AssetManager,
-    rules: Option<&RuleSet>,
-) -> (HashSet<UnitSpriteKey>, UnitFrameCounts) {
-    let mut needed: HashSet<UnitSpriteKey> = HashSet::new();
-    let mut frame_counts: UnitFrameCounts = BTreeMap::new();
-    for (types, is_ground_vehicle) in [(&demand.ground, true), (&demand.air, false)] {
-        for type_str in types {
-            for variant in unit_atlas_variants(type_str, rules) {
-                seed_unit_variant_keys(
-                    &mut needed,
-                    &mut frame_counts,
-                    &variant,
-                    is_ground_vehicle,
-                    asset_manager,
-                    rules,
-                );
-            }
-        }
-    }
-
-    // Building voxel guns share the part/frame/pitch owner with vehicles,
-    // while their SHP hull never enters the voxel atlas or slope variants.
-    for building_id in &demand.turrets {
-        seed_unit_variant_keys(
-            &mut needed,
-            &mut frame_counts,
-            building_id,
-            false,
-            asset_manager,
+impl UnitAtlas {
+    pub fn images<'a>(
+        &'a self,
+        assets: &'a AssetManager,
+        rules: Option<&'a RuleSet>,
+    ) -> UnitImages<'a> {
+        UnitImages {
+            atlas: self,
+            assets,
             rules,
-        );
+        }
     }
 
-    (needed, frame_counts)
+    /// Animation lengths in layer and gun order for client diagnostics.
+    pub fn frame_counts(&self, name: &str) -> Vec<(VxlLayer, i32, u32)> {
+        self.resident
+            .borrow()
+            .models
+            .get(name)
+            .into_iter()
+            .flat_map(|m| m.frames.counts())
+            .collect()
+    }
+
+    /// Hull and selected gun counts for one model in the current draw.
+    pub fn animation_counts(&self, name: &str, gun: i32) -> (u32, Option<u32>) {
+        let mut body = 1;
+        let mut turret = None;
+        let resident = self.resident.borrow();
+        let Some(model) = resident.models.get(name) else {
+            return (1, None);
+        };
+        for (layer, index, count) in model.frames.counts() {
+            match layer {
+                VxlLayer::Composite | VxlLayer::Body if index == 0 => body = count.max(1),
+                VxlLayer::Turret if index == gun => turret = Some(count),
+                _ => {}
+            }
+        }
+        (body, turret)
+    }
+
+    pub fn frame_count(&self, name: &str, layer: VxlLayer, gun: i32) -> Option<u32> {
+        self.resident
+            .borrow()
+            .models
+            .get(name)?
+            .frames
+            .counts()
+            .find_map(|(kind, index, count)| ((kind, index) == (layer, gun)).then_some(count))
+    }
 }
 
 /// Admit the world's voxel models that `atlas` lacks, making the atlas with
@@ -1252,53 +1083,43 @@ pub fn admit_world_and_image_models<'i>(
         vpl: load_vpl(asset_manager),
         ..UnitAtlas::new(max_texture_dim)
     });
-    // For turret units, separate Body/Turret/Barrel keys per facing; for the
-    // rest a single Composite key per facing. Multi-frame HVA units get keys
-    // for each frame.
+    let mut sources = VoxelModels::new(asset_manager, rules);
     let missing = demand.without(&atlas.covered);
-    let (needed, frame_counts) = needed_unit_keys(&missing, asset_manager, rules);
-    let mut by_model: BTreeMap<smol_str::SmolStr, Vec<UnitSpriteKey>> = BTreeMap::new();
-    for key in needed {
-        by_model.entry(key.type_id.clone()).or_default().push(key);
-    }
     let resident = atlas.resident.get_mut();
-    let mut admitted = 0;
-    for (type_id, keys) in by_model {
-        if !atlas.models.contains_key(&type_id) {
-            let Some(model) = UnitModel::load(asset_manager, &type_id, rules) else {
-                log::warn!(
-                    "No voxel model for {type_id}: its {} pictures stay undrawn",
-                    keys.len()
-                );
-                continue;
-            };
-            atlas.models.insert(type_id, model);
-        }
-        // A type seeded as an aircraft after its ground variant (or the
-        // reverse) shares its flat keys with the resident ones.
-        for key in keys {
-            if !resident.entries.contains_key(&key) && resident.undrawn.insert(key) {
-                admitted += 1;
+    for (name, ground) in frames::variants(&missing, rules) {
+        let parts = sources.resolve(&name);
+        let row = resident.models.entry(name.clone()).or_default();
+        row.ground |= ground;
+        row.frames =
+            frames::ModelFrames::load(&name, row.ground, parts.as_deref(), asset_manager, rules);
+        if row.model.is_none() && !row.frames.is_empty() {
+            row.model = parts
+                .as_deref()
+                .and_then(|model| UnitModel::from_parts(&name, rules, model))
+                .map(Arc::new);
+            if row.model.is_none() {
+                log::warn!("No voxel model for {name}");
             }
         }
+        // A newly admitted variant can make a previously failed picture drawable.
+        resident.failed.retain(|key| key.type_id != name);
     }
     log::info!(
-        "Unit atlas: {} new voxel models admitted in {:.1} ms; {admitted} pictures drawn on first use",
+        "Unit atlas: {} new voxel models admitted in {:.1} ms",
         missing.len(),
-        started.elapsed().as_secs_f64() * 1000.0,
+        started.elapsed().as_secs_f64() * 1000.
     );
-    atlas.frame_counts.extend(frame_counts);
     atlas.covered.extend(missing);
 }
 
 /// `VOXELS.VPL`'s lighting sections; None, with a warning, draws with the
 /// rasterizer's fallback N·L shading.
-fn load_vpl(asset_manager: &AssetManager) -> Option<VplFile> {
+pub(super) fn load_vpl(asset_manager: &AssetManager) -> Option<Arc<VplFile>> {
     let data = asset_manager.get_ref("VOXELS.VPL")?;
     match VplFile::from_bytes(data) {
         Ok(vpl) => {
             log::info!("Loaded VOXELS.VPL ({} lighting sections)", vpl.num_sections);
-            Some(vpl)
+            Some(Arc::new(vpl))
         }
         Err(err) => {
             log::warn!("Failed to parse VOXELS.VPL: {err} — using fallback N·L shading");
@@ -1522,16 +1343,20 @@ impl UnitModel {
         type_id: &str,
         rules: Option<&RuleSet>,
     ) -> Option<Self> {
+        let mut sources = VoxelModels::new(asset_manager, rules);
+        Self::from_parts(type_id, rules, sources.resolve(type_id).as_deref()?)
+    }
+
+    fn from_parts(
+        type_id: &str,
+        rules: Option<&RuleSet>,
+        model: &LoadedVoxelModel,
+    ) -> Option<Self> {
         // ReadINI reads it for TechnoTypes only; bullets and voxel anims
         // share this model but draw outside 706ED0.
         let use_buffer = rules.is_some_and(|rules| {
             rules.object(type_id).is_some() && rules.art().use_buffer(type_id)
         });
-        // ObjectType5F8110 and BuildingType45FA90 have one physical loader.
-        // The catalog retains optional old slots and copied generations;
-        // rendering must not reinterpret them from current file names.
-        let model =
-            crate::rules::voxel_asset_catalog::load_voxel_model(asset_manager, type_id, rules)?;
         let body = model.main().cloned();
         let building = rules
             .and_then(|rules| rules.object(type_id))
@@ -1575,7 +1400,11 @@ impl UnitModel {
             shadow: rules.and_then(|rules| ShadowModel::for_type(rules, type_id)),
             use_buffer,
             light: rules.map_or_else(crate::render::vxl_normals::VxlLight::default, |rules| {
-                crate::render::vxl_normals::VxlLight::for_visuals(rules.phobos_visuals)
+                let visuals = &rules.phobos_visuals;
+                crate::render::vxl_normals::VxlLight::from_settings(
+                    visuals.voxel_light_source,
+                    visuals.use_fixed_voxel_lighting,
+                )
             }),
         })
     }
@@ -2396,38 +2225,8 @@ fn pad_layer_to_union_bounds(layer: &VxlSprite, all_layers: &[&VxlSprite]) -> Vx
     }
 }
 
-/// Canonicalize body/composite facing to one of `UNIT_FACING_BUCKETS` buckets.
-///
-/// Rounds to the nearest of the renderer's 32 facing steps rather than truncating,
-/// because that is what the voxel rotation matrix does. Truncating would bias every
-/// unit's rendered heading by up to half a step against its simulated one.
-pub fn canonical_unit_facing(facing: u8) -> u8 {
-    vxl_raster::voxel_facing_step(facing) * UNIT_FACING_STEP
-}
+pub use vxl_raster::{canonical_turret_facing, canonical_unit_facing};
 
-/// Canonicalize turret/barrel facing to one of `TURRET_FACING_BUCKETS` buckets.
-/// Accepts 16-bit DirStruct, converts to 8-bit for sprite frame selection.
-/// This is the single u16→u8 conversion point for turret rendering.
-///
-/// Quantizes straight off the 16-bit facing — the form the original uses — so the
-/// rounding is not applied to an already-truncated byte.
-pub fn canonical_turret_facing(facing_u16: u16) -> u8 {
-    vxl_raster::voxel_facing_step_u16(facing_u16) * TURRET_FACING_STEP
-}
-
-/// Get the facing quantization step and bucket count for a given VxlLayer.
-fn facing_config_for_layer(layer: VxlLayer) -> (u8, u16) {
-    match layer {
-        VxlLayer::Body | VxlLayer::Composite | VxlLayer::Shadow => {
-            (UNIT_FACING_STEP, UNIT_FACING_BUCKETS)
-        }
-        VxlLayer::Turret | VxlLayer::Barrel | VxlLayer::TurretShadow | VxlLayer::BarrelShadow => {
-            (TURRET_FACING_STEP, TURRET_FACING_BUCKETS)
-        }
-    }
-}
-
-// Tests extracted to unit_atlas_tests.rs to stay under 600 lines.
 #[cfg(all(test, tests_render_s_z))]
 #[path = "unit_atlas_tests.rs"]
 mod tests;
@@ -2435,7 +2234,7 @@ mod tests;
 #[cfg(any(test, feature = "test-support"))]
 impl UnitAtlas {
     /// An atlas holding these pages, with no picture on them.
-    pub fn from_test_pages(pages: Vec<UnitAtlasPage>) -> Self {
+    pub fn from_test_pages(pages: Vec<BatchTexture>) -> Self {
         let atlas = Self {
             pages,
             ..Self::new(8192)
@@ -2443,21 +2242,32 @@ impl UnitAtlas {
         atlas.resident.borrow_mut().page_sizes = atlas
             .pages
             .iter()
-            .map(|page| [page.texture.width, page.texture.height])
+            .map(|page| [page.width, page.height])
             .collect();
         atlas
     }
 
     /// An atlas whose pictures sit at these entries, with no pages.
     pub fn from_test_entries(entries: HashMap<UnitSpriteKey, UnitSpriteEntry>) -> Self {
-        let atlas = Self::new(8192);
-        atlas.resident.borrow_mut().entries = entries.into_iter().collect();
+        let mut atlas = Self::new(8192);
+        let resident = atlas.resident.get_mut();
+        for (key, entry) in entries {
+            resident.entries.insert(key, resident.pictures.len());
+            resident.pictures.push(Picture {
+                entry,
+                pixels: Vec::new(),
+                shadow_center: None,
+                source: None,
+                pool_bytes: 0,
+                mask: None,
+            });
+        }
         atlas
     }
 
     /// An atlas with these sprites placed as first-use draws place them,
     /// staged for the next [`Self::upload`].
-    fn from_test_sprites(sprites: Vec<CachedUnitSprite>) -> Self {
+    fn from_test_sprites(sprites: Vec<UnitRaster>) -> Self {
         let atlas = Self::new(8192);
         for sprite in sprites {
             atlas.place_test_sprite(sprite);
@@ -2474,43 +2284,38 @@ impl UnitAtlas {
                 .map(|(key, pixels, width, height)| {
                     let offset_x = -(width as f32) / 2.0;
                     let offset_y = -(height as f32) / 2.0;
-                    CachedUnitSprite {
-                        key,
-                        pixels,
-                        width,
-                        height,
-                        offset_x,
-                        offset_y,
-                        native_draw_bounds: Some([
-                            offset_x as i32,
-                            offset_y as i32,
-                            width as i32,
-                            height as i32,
-                        ]),
-                        shadow_center: None,
-                        pool_bytes: 0,
-                        hd: None,
-                    }
+                    UnitRaster::from_pixels(key, pixels, [width, height], [offset_x, offset_y])
                 })
                 .collect(),
         )
     }
 
     /// Place `sprite` as a first-use draw does.
-    fn place_test_sprite(&self, sprite: CachedUnitSprite) {
+    fn place_test_sprite(&self, sprite: UnitRaster) {
         self.resident
             .borrow_mut()
             .place(sprite, self.max_texture_dim);
     }
 
-    /// Every key the admitted models draw, drawn yet or not.
-    pub fn admitted_keys(&self) -> HashSet<UnitSpriteKey> {
-        let resident = self.resident.borrow();
-        resident
-            .entries
-            .keys()
-            .chain(&resident.undrawn)
-            .cloned()
-            .collect()
+    pub fn set_test_frame_count(&mut self, name: &str, layer: VxlLayer, gun: i32, count: u32) {
+        self.resident
+            .get_mut()
+            .models
+            .entry(name.into())
+            .or_default()
+            .frames
+            .set_test_count(layer, gun, count);
+    }
+
+    #[cfg(all(test, tests_render_a_r))]
+    pub(crate) fn same_model_frames(&self, other: &Self) -> bool {
+        let left = self.resident.borrow();
+        let other = other.resident.borrow();
+        left.models.len() == other.models.len()
+            && left.models.iter().all(|(name, model)| {
+                other.models.get(name).is_some_and(|right| {
+                    model.frames == right.frames && model.model.is_some() == right.model.is_some()
+                })
+            })
     }
 }

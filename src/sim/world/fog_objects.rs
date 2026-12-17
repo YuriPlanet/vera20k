@@ -370,13 +370,7 @@ mod tests {
         sim.substrate
             .entities
             .finish_building_construction_for_test(id);
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .seldom
-            .selection
-            .set_selected_for_test(true);
+        sim.substrate.entities.set_selected_for_test(id, true);
         id
     }
 
@@ -559,7 +553,7 @@ mod tests {
         freeze_depot(&mut sim, &rules, other, id);
         assert_eq!(sim.fog.fogged_objects().len(), 2);
 
-        sim.reveal_map_for_owner(viewer, &rules);
+        sim.house_maps().set_explored(viewer, true, &rules);
 
         assert!(sim.fog.whole_map_revealed_for_owner(viewer));
         assert!(
@@ -601,7 +595,7 @@ mod tests {
         rules.general.fix_original_bugs = true;
         let id = place(&mut sim, &rules);
         freeze_depot(&mut sim, &rules, viewer, id);
-        sim.reveal_map_for_owner(viewer, &rules);
+        sim.house_maps().set_explored(viewer, true, &rules);
         assert!(!sim.fog.is_object_fogged(viewer, id));
 
         freeze_depot(&mut sim, &rules, viewer, id);
@@ -642,7 +636,7 @@ mod tests {
             };
             assert!(!visible(&sim, scout));
             assert!(!visible(&sim, remote));
-            sim.reveal_map_for_owner(viewer, &rules);
+            sim.house_maps().set_explored(viewer, true, &rules);
             sim.houses
                 .get_mut(&viewer)
                 .unwrap()
@@ -675,7 +669,7 @@ mod tests {
                 assert_eq!(visible(&sim, scout), !active);
                 assert!(visible(&sim, remote), "outside the gap");
             }
-            sim.reset_shroud_for_owner(viewer, &rules);
+            sim.house_maps().set_explored(viewer, false, &rules);
             assert!(!visible(&sim, scout));
             assert!(!visible(&sim, remote));
 
@@ -695,7 +689,7 @@ mod tests {
         let id = place(&mut sim, &rules);
         freeze_depot(&mut sim, &rules, viewer, id);
 
-        sim.reveal_map_for_owner(viewer, &rules);
+        sim.house_maps().set_explored(viewer, true, &rules);
 
         assert!(sim.fog.whole_map_revealed_for_owner(viewer));
         assert!(sim.fog.is_object_fogged(viewer, id));
@@ -712,10 +706,10 @@ mod tests {
         rules.general.fix_original_bugs = true;
         let id = place(&mut sim, &rules);
         freeze_depot(&mut sim, &rules, viewer, id);
-        sim.reveal_map_for_owner(viewer, &rules);
+        sim.house_maps().set_explored(viewer, true, &rules);
         assert!(!sim.fog.is_object_fogged(viewer, id));
 
-        sim.reset_shroud_for_owner(viewer, &rules);
+        sim.house_maps().set_explored(viewer, false, &rules);
 
         assert!(
             !sim.fog.is_object_fogged(viewer, id),
@@ -808,15 +802,7 @@ mod tests {
         let record = sim.fog.fogged_objects().values().next().unwrap().clone();
         assert_eq!(sim.fog.fogged_objects().len(), 1);
         assert_eq!(record.occupied_cells.len(), 4);
-        assert!(
-            !sim.substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .seldom
-                .selection
-                .is_selected()
-        );
+        assert!(!sim.substrate.entities.hot_of(id).unwrap().is_selected());
         assert!(sim.fog.is_object_fogged(viewer, id));
         let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
         hot.health_mut().set(1);

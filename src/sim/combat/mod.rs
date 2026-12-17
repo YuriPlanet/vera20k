@@ -43,7 +43,6 @@ pub(crate) mod damage;
 mod damage_incoming;
 mod death_plan;
 pub mod destruction_effects;
-pub use destruction_effects::aircraft_death_explosion;
 pub(crate) mod detonation_anim;
 mod effects;
 pub mod electric_bolt;
@@ -214,7 +213,7 @@ use receiver_call::{
     postmortem_duration_for_event, receiver_anger_delta,
 };
 use shrapnel::emit_projectile_shrapnel;
-use techno_death::{ConcreteDeathSmudgePlan, throw_debris_for_death};
+use techno_death::ConcreteDeathSmudgePlan;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use attack_target::{

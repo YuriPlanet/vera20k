@@ -75,6 +75,7 @@ fn input<'a>(
         viewport: [-10000.0, -10000.0, 20000.0, 20000.0],
         legacy_policy: RenderZPolicy::ReadOnly,
         bounce_drop_px: None,
+        extra_shadow: true,
         body: SpriteInstance {
             position: [100.0 + entry.offset_x, 200.0 + entry.offset_y],
             size: entry.pixel_size,
@@ -247,6 +248,20 @@ fn has_bounce_draws_the_body_frame_as_a_z_read_ground_shadow_before_the_body() {
         ObjectTexture::SpriteAtlasEdit(2, TerrainPiece::Shadow)
     );
     assert_eq!(shadow.render_z, RenderZPolicy::None);
+
+    // Phobos `ExtraShadow=no` suppresses that HasBounce ground shadow only;
+    // the ordinary Shadow= pass still draws.
+    let mut hidden = input(&atlas, &key, &config);
+    hidden.flags = 0x600;
+    hidden.bounce_drop_px = Some(37);
+    hidden.extra_shadow = false;
+    let pieces = drawn_pieces(&atlas, hidden);
+    assert_eq!(pieces.len(), 2);
+    assert_eq!(pieces[0].target, ObjectTexture::ShpPage(1));
+    assert_eq!(
+        pieces[1].target,
+        ObjectTexture::SpriteAtlasEdit(2, TerrainPiece::Shadow)
+    );
 }
 
 #[test]

@@ -73,7 +73,7 @@ pub struct GameEntityWireRef<'a> {
     ares_super_target: Option<(u16, u16)>,
     damage_fires: &'a Sparse<crate::sim::anim_class::DamageFires>,
     on_bridge: crate::sim::movement::movement_bridge::OnBridge,
-    animation: &'a Option<Animation>,
+    animation: Option<Animation>,
     #[serde(
         rename = "miner",
         skip_serializing_if = "legacy_miner_wire::absent",
@@ -184,7 +184,7 @@ impl<'a> GameEntityWireRef<'a> {
             ares_super_target: attachments.rare_links.ares_super_target,
             damage_fires: &attachments.damage_fires,
             on_bridge: status.on_bridge_state(),
-            animation: &entity.animation,
+            animation: hot.animation(),
             legacy_miner_wire: legacy_miner_wire::Slot,
             legacy_slave_wire: legacy_slave_wire::Slot,
             cloak: &attachments.cloak,
@@ -207,7 +207,7 @@ impl<'a> GameEntityWireRef<'a> {
             sinking: &attachments.sinking,
             passenger_role: &attachments.passenger_role,
             bunker: &entity.bunker,
-            door: &entity.seldom.door,
+            door: &entity.door,
             behind_anim: attachments.rare_links.behind_anim,
             infantry: &entity.infantry,
             rocking: attachments.rocking.as_deref(),
@@ -219,7 +219,7 @@ impl<'a> GameEntityWireRef<'a> {
             parasite: &attachments.parasite,
             turret_anim_frame: hot.turret_anim_frame(),
             cached_spatial_threat: hot.cached_spatial_threat(),
-            seldom: save_order::SavedCold(&entity.seldom, hot.rearm_timer()),
+            seldom: save_order::SavedCold(&entity.seldom, hot.rearm_timer(), hot.is_selected()),
         }
     }
 }
@@ -440,6 +440,8 @@ impl GameEntityWire {
             status,
             self.health,
             self.mission,
+            self.animation,
+            self.seldom.2,
         );
         let mut rare_links = Sparse::<RareEntityLinks>::default();
         if self.ares_super_weapon.is_some()
@@ -452,8 +454,6 @@ impl GameEntityWire {
         }
         let foot_air = (self.foot_air != foot_air::FootAirState::new(self.stable_id))
             .then(|| Box::new(self.foot_air));
-        let mut seldom = self.seldom.0;
-        seldom.door = self.door;
         // A rare state at its default keeps no storage, so an ordinary
         // object loads without attachments.
         let linked = self.emp.is_stored()
@@ -517,7 +517,6 @@ impl GameEntityWire {
             building: self.building,
             building_art: self.building_art,
             unit_delivery_no_base: self.unit_delivery_no_base,
-            animation: self.animation,
             stealth_ability: self.stealth_ability,
             crash: self.crash,
             bunker: self.bunker,
@@ -525,7 +524,9 @@ impl GameEntityWire {
             mission_leaf: self.mission_leaf,
             drain: self.drain,
             names_unread: NamesUnread::default(),
-            seldom,
+            seldom: self.seldom.0,
+            door: self.door,
+            module_modifiers: None,
         };
         (entity, hot)
     }
@@ -610,17 +611,13 @@ mod tests {
         entity.set_gattling(GattlingState::default());
         entity.set_temporal(TemporalState::default());
         entity.with_rocking_slot(|slot| assert!(slot.is_none()));
-        assert!(entity.take_rocking().is_none());
-        assert!(entity.take_low_bridge_tube_state().is_none());
         assert!(entity.parasite_if_stored_mut().is_none());
         assert!(entity.parasite_class_mut().is_none());
         assert!(entity.invulnerability_mut().is_none());
         assert!(entity.berserk_if_stored_mut().is_none());
         assert!(entity.flight_attitude_if_stored_mut().is_none());
-        assert!(entity.sinking_if_stored_mut().is_none());
         assert!(entity.lift_if_stored_mut().is_none());
         assert!(entity.gattling_if_stored_mut().is_none());
-        assert!(entity.low_bridge_tube_state_mut().is_none());
         assert!(entity.temporal_if_stored_mut().is_none());
         assert!(entity.rocking_if_stored_mut().is_none());
         assert!(entity.attachments.is_none());
@@ -633,7 +630,7 @@ mod tests {
         assert_eq!(*entity.flight_attitude(), FlightAttitude::LEVEL);
         assert_eq!(entity.sinking(), SinkingState::AFLOAT);
         assert!(!entity.is_falling_down() && !entity.was_dropped_as_bomb());
-        assert!(!entity.lift_is_stored() && entity.lift().target().is_none());
+        assert!(!entity.attachments().lift.is_stored() && entity.lift().target().is_none());
         assert!(!entity.gattling_is_stored());
         assert_eq!(*entity.gattling(), GattlingState::default());
         assert!(entity.low_bridge_tube_state().is_none());
@@ -757,7 +754,10 @@ mod tests {
             assert_eq!(*entity.flight_attitude(), FlightAttitude::LEVEL, "{label}: flight level");
             assert_eq!(entity.sinking(), SinkingState::AFLOAT, "{label}: afloat");
             assert!(!entity.is_falling_down(), "{label}: not falling");
-            assert!(!entity.lift_is_stored(), "{label}: lift unstored");
+            assert!(
+                !entity.attachments().lift.is_stored(),
+                "{label}: lift unstored"
+            );
             assert!(!entity.gattling_is_stored(), "{label}: gattling unstored");
             assert!(entity.low_bridge_tube_state().is_none(), "{label}: tube none");
             assert!(!entity.temporal_is_stored(), "{label}: temporal unstored");

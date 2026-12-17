@@ -57,7 +57,6 @@ pub mod sim {
     pub mod components;
     pub mod flashing_state;
     pub mod limpet_state;
-    pub mod selection;
 
     pub mod anim_class {
         pub mod runtime_state;
@@ -142,7 +141,6 @@ pub mod sim {
         pub mod drive_state;
         pub mod facing_class;
         pub mod fly_height;
-        pub mod group_destination;
         pub mod hover_state;
         pub mod infantry_entry;
         pub mod jumpjet_state;

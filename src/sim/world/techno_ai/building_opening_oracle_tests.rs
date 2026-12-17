@@ -12,8 +12,6 @@ use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::radio::{RadioMessage, RadioPayload, transmit, transmit_to_contact};
 use crate::sim::rng::{SimRng, trace_draws};
 use crate::sim::world::PlacementEvidence;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::world_spawn::spawn_object_limbo_at_height;
@@ -111,14 +109,7 @@ fn joined_fixture(rules: &RuleSet, row: &Value) -> (Simulation, u64) {
     let seed = input["seed"].as_u64().unwrap();
     sim.main_rng = SimRng::new(seed);
     sim.scenario_rng = SimRng::new(seed);
-    set_logic_order_for_test(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        vec![id],
-    );
+    sim.set_logic_order_for_test(vec![id]);
     assert_eq!(sim.main_rng.native_state_hex(), row["rng_before"]["main"]);
     assert_eq!(
         sim.scenario_rng.native_state_hex(),
@@ -649,11 +640,7 @@ fn place_selects_the_original_house_order_and_primary_factory() {
     for row in controls["find"].as_array().unwrap() {
         let (mut sim, rules, owner, ids) = fixture(row["naval"] == 1);
         for (index, id) in ids.into_iter().enumerate() {
-            let (entity, mut hot) = sim
-                .substrate
-                .entities
-                .hot_slot_mut_for_test(id)
-                .unwrap();
+            let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
             // These controls supply flags and House insertion order. They
             // compare FindFactory, not the separate Limbo/sale producers.
             hot.status_mut()

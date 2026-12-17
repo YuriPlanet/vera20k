@@ -16,10 +16,9 @@ use crate::render::locomotor_visual::HighTerrainLift;
 use crate::util::time::{Duration, Instant};
 
 struct CapturedFrame {
+    // This advances on writes as well as scenario changes.
     world_gen: u64,
-    scenario_gen: u64,
     frame: Arc<PresentationFrame>,
-    capture: Option<Duration>,
 }
 
 #[derive(Default)]
@@ -44,37 +43,52 @@ impl CachedSlot {
     }
 
     fn retire_frame(&mut self) -> FrameStorage {
-        let Some(captured) = self.frame.take() else {
-            return FrameStorage::default();
-        };
-        if let Some(took) = captured.capture {
-            self.capture_time += took;
-            self.captures += 1;
-        }
-        captured.frame.retire()
+        self.frame
+            .take()
+            .map(|captured| captured.frame.retire())
+            .unwrap_or_default()
     }
 }
 
 /// Presentation-layer cache of [`PresentationFrame`] snapshots for [`SimHost`].
 pub struct PresentationFrameCache {
     slot: std::cell::RefCell<CachedSlot>,
+    options: FrameOptions,
+}
+
+/// The cache owns the live settings. A capture only borrows them.
+pub(super) struct FrameOptions {
     /// Whether frames capture VERA's Convenience Help status rows
     /// (`show_status_rows`); off, the capture skips them.
-    status_rows: bool,
+    pub(super) status_rows: bool,
     /// The client modules' local looks of objects (`set_local_looks`).
-    local_looks: LocalLooks,
+    pub(super) local_looks: LocalLooks,
     /// Whether frames capture the status templates' amounts
     /// (`capture_status_amounts`).
-    status_amounts: bool,
+    pub(super) status_amounts: bool,
     /// Scan for the local player's planning graph only in Planning Mode.
-    capture_planning: bool,
-    traced_actor: Option<u64>,
+    pub(super) capture_planning: bool,
+    pub(super) traced_actor: Option<u64>,
     /// Collect base providers only while the placement outline can draw.
-    capture_build_area: bool,
+    pub(super) capture_build_area: bool,
     /// Where frames place buildings on high terrain: the config's
     /// `[graphics] high_terrain_building_lift`, given at start-up and never
     /// changed after.
-    high_terrain_lift: HighTerrainLift,
+    pub(super) high_terrain_lift: HighTerrainLift,
+}
+
+impl FrameOptions {
+    pub(super) fn new(high_terrain_lift: HighTerrainLift) -> Self {
+        Self {
+            status_rows: false,
+            local_looks: LocalLooks::default(),
+            status_amounts: false,
+            capture_planning: false,
+            traced_actor: None,
+            capture_build_area: false,
+            high_terrain_lift,
+        }
+    }
 }
 
 impl Default for PresentationFrameCache {
@@ -87,13 +101,7 @@ impl PresentationFrameCache {
     pub(crate) fn new(high_terrain_lift: HighTerrainLift) -> Self {
         Self {
             slot: Default::default(),
-            status_rows: false,
-            local_looks: LocalLooks::default(),
-            status_amounts: false,
-            capture_planning: false,
-            traced_actor: None,
-            capture_build_area: false,
-            high_terrain_lift,
+            options: FrameOptions::new(high_terrain_lift),
         }
     }
 
@@ -114,43 +122,22 @@ impl PresentationFrameCache {
         let world_gen = host.world_generation();
         if let Some(captured) = slot.frame.as_ref()
             && captured.world_gen == world_gen
-            && captured.scenario_gen == scenario_gen
         {
             return Some(Arc::clone(&captured.frame));
         }
         let previous = slot.retire_frame();
         let started = Instant::now();
-        let mut frame = PresentationFrame::capture_with_looks(
+        let frame = Arc::new(PresentationFrame::capture_into(
             previous,
             runtime,
             &slot.sidebar_types,
-            self.status_rows,
-            &self.local_looks,
-            self.status_amounts,
-            self.capture_planning,
-            self.high_terrain_lift,
-        );
-        if self.capture_build_area {
-            frame.capture_build_area(runtime);
-        }
-        if let Some(id) = self.traced_actor
-            && let Some(actor) = runtime.simulation.entities().get(id)
-        {
-            frame.traced = Some((
-                id,
-                crate::app::match_diagnostics::ActorMotionObservation::read(
-                    &runtime.simulation,
-                    actor,
-                ),
-            ));
-        }
-        let frame = Arc::new(frame);
-        let capture = Some(started.elapsed());
+            &self.options,
+        ));
+        slot.capture_time += started.elapsed();
+        slot.captures += 1;
         slot.frame = Some(CapturedFrame {
             world_gen,
-            scenario_gen,
             frame: Arc::clone(&frame),
-            capture,
         });
         Some(frame)
     }
@@ -211,12 +198,6 @@ impl PresentationFrameCache {
         host.ensure_presentation_copy();
         let prepare_cost = started.elapsed();
         let slot = self.slot.get_mut();
-        if let Some(captured) = slot.frame.as_mut()
-            && let Some(took) = captured.capture.take()
-        {
-            slot.capture_time += took;
-            slot.captures += 1;
-        }
         let frame_capture_time = std::mem::take(&mut slot.capture_time);
         let frame_captures = std::mem::take(&mut slot.captures);
         LendPreparation {
@@ -243,40 +224,40 @@ impl PresentationFrameCache {
         }
     }
 
+    fn invalidate_home(&mut self, host: &SimHost) {
+        if !host.is_lent() {
+            self.retire_frame();
+        }
+    }
+
     /// Have frames carry the client modules' local looks of objects
     /// (`ui_modules`, `Decoration`). A home frame captured with others is
     /// dropped; a lent tick's frame stands until the tick comes back.
     pub(crate) fn set_local_looks(&mut self, host: &SimHost, looks: LocalLooks) {
-        if self.local_looks == looks {
+        if self.options.local_looks == looks {
             return;
         }
-        self.local_looks = looks;
-        if !host.is_lent() {
-            self.slot.get_mut().retire_frame();
-        }
+        self.options.local_looks = looks;
+        self.invalidate_home(host);
     }
 
     /// Have frames capture the amounts the client modules' status templates
     /// read (`ui_modules::status`), or stop.
     pub(crate) fn capture_status_amounts(&mut self, host: &SimHost, on: bool) {
-        if self.status_amounts == on {
+        if self.options.status_amounts == on {
             return;
         }
-        self.status_amounts = on;
-        if !host.is_lent() {
-            self.slot.get_mut().retire_frame();
-        }
+        self.options.status_amounts = on;
+        self.invalidate_home(host);
     }
 
     /// Have frames capture VERA's Convenience Help status rows, or stop.
     pub(crate) fn show_status_rows(&mut self, host: &SimHost, on: bool) {
-        if self.status_rows == on {
+        if self.options.status_rows == on {
             return;
         }
-        self.status_rows = on;
-        if !host.is_lent() {
-            self.slot.get_mut().retire_frame();
-        }
+        self.options.status_rows = on;
+        self.invalidate_home(host);
     }
 
     /// Newly requested data needs a fresh frame, even when paused. A
@@ -288,15 +269,15 @@ impl PresentationFrameCache {
         planning: bool,
         actor: Option<u64>,
     ) {
-        let missing = (build_area && !self.capture_build_area)
-            || (planning && !self.capture_planning)
-            || (actor.is_some() && self.traced_actor != actor);
-        if missing && !host.is_lent() {
-            self.slot.get_mut().retire_frame();
+        let missing = (build_area && !self.options.capture_build_area)
+            || (planning && !self.options.capture_planning)
+            || (actor.is_some() && self.options.traced_actor != actor);
+        if missing {
+            self.invalidate_home(host);
         }
-        self.capture_build_area = build_area;
-        self.capture_planning = planning;
-        self.traced_actor = actor;
+        self.options.capture_build_area = build_area;
+        self.options.capture_planning = planning;
+        self.options.traced_actor = actor;
     }
 }
 
@@ -338,6 +319,26 @@ mod tests {
             host.lend_cost().is_some(),
             "lend_prepared records main-thread lend cost including preparation"
         );
+    }
+
+    #[test]
+    fn captures_are_counted_once_across_cache_hits_invalidations_and_lends() {
+        let mut host = SimHost::without_drivers_for_test();
+        let mut cache = PresentationFrameCache::default();
+        host.install(Some(SimRuntime::from_simulation(Simulation::with_seed(3))));
+        let first = cache.frame(&host).unwrap();
+        assert!(Arc::ptr_eq(&first, &cache.frame(&host).unwrap()));
+        cache.show_status_rows(&host, true);
+        let second = cache.frame(&host).unwrap();
+        assert!(!Arc::ptr_eq(&first, &second));
+        cache.show_status_rows(&host, true);
+        assert!(Arc::ptr_eq(&second, &cache.frame(&host).unwrap()));
+        assert_eq!(cache.prepare_lend(&mut host).frame_captures, 2);
+        let reused = cache.prepare_lend(&mut host);
+        assert_eq!(reused.frame_captures, 0);
+        assert_eq!(reused.frame_capture_time, Duration::ZERO);
+        host.write_sim(crate::app::match_runtime::sim_host::SimWrite::Command);
+        assert_eq!(cache.prepare_lend(&mut host).frame_captures, 1);
     }
 
     #[test]

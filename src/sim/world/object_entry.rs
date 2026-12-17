@@ -1315,7 +1315,7 @@ fn classify_foot_entry_step<'a>(
     if let Some(step) = mover_plain_step(live, mover, cell, args, backstep_verified) {
         if let Some(code) = plain_step_entry(live, mover, step, args.direction) {
             debug_assert!(
-                !crate::sim::touch_log::live_read_check_enabled()
+                !crate::sim::live_read_check_enabled()
                     || full_foot_entry(live, mover, cell, args, false) == Ok(code),
                 "a plain step to {cell:?} answers {code}, unlike the full check"
             );

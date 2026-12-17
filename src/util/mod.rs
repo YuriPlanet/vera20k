@@ -24,7 +24,6 @@ pub mod bit_span;
 pub mod case_insensitive_path;
 pub mod config;
 pub mod content_crypt;
-pub mod dense_id_map;
 pub mod device_identity;
 pub mod direction;
 pub mod direction_tables;
@@ -88,6 +87,8 @@ pub mod native_file_time;
 pub mod native_file_name;
 
 pub mod native_affine;
+pub mod voxel_pose;
+pub mod voxel_slope;
 
 // Platform services retain the standard-library types on native targets.
 pub mod file_system;

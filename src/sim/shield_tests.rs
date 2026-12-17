@@ -44,7 +44,9 @@ fn scene(rules: &RuleSet) -> (Simulation, u64) {
         .set_for_test(200);
     let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-    status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
     (sim, 1)
 }
 
@@ -107,9 +109,10 @@ fn enabled_by_checks_the_owners_building_and_pauses_when_offline() {
         .spawn_object("TEST", "Neutral", 10, 10, 0, &rules)
         .expect("fixture vehicle");
     let owner = sim.substrate.entities.get(vehicle).unwrap().owner();
-    sim.houses.register(crate::sim::house_state::HouseState::new(
-        owner, 0, None, false, 0, 10,
-    ));
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            owner, 0, None, false, 0, 10,
+        ));
     sim.substrate
         .entities
         .get_mut(vehicle)
@@ -140,7 +143,11 @@ fn enabled_by_checks_the_owners_building_and_pauses_when_offline() {
     tick_world(&mut sim, &rules, vehicle);
     sim.session.set_binary_frame_for_test(90);
     tick_world(&mut sim, &rules, vehicle);
-    assert_eq!(points(&sim, vehicle), 65, "the owned builder enables healing");
+    assert_eq!(
+        points(&sim, vehicle),
+        65,
+        "the owned builder enables healing"
+    );
 
     sim.substrate
         .entities
@@ -162,10 +169,18 @@ fn enabled_by_checks_the_owners_building_and_pauses_when_offline() {
     tick_world(&mut sim, &rules, vehicle);
     sim.session.set_binary_frame_for_test(200);
     tick_world(&mut sim, &rules, vehicle);
-    assert_eq!(points(&sim, vehicle), 65, "the paused clock has not ripened");
+    assert_eq!(
+        points(&sim, vehicle),
+        65,
+        "the paused clock has not ripened"
+    );
     sim.session.set_binary_frame_for_test(210);
     tick_world(&mut sim, &rules, vehicle);
-    assert_eq!(points(&sim, vehicle), 90, "the paused clock resumes its remainder");
+    assert_eq!(
+        points(&sim, vehicle),
+        90,
+        "the paused clock resumes its remainder"
+    );
 }
 
 #[test]
@@ -184,7 +199,11 @@ fn an_unresolved_warhead_break_weapon_falls_back_to_the_shield_type() {
     let warhead = rules.warhead("TestWH").expect("fixture warhead");
     let ty = rules.shield_type("TestShield").expect("fixture shield");
     assert!(rules.weapon("RealBreak").is_some(), "fixture weapon parsed");
-    assert_eq!(ty.break_weapon(), Some("RealBreak"), "shield type weapon parsed");
+    assert_eq!(
+        ty.break_weapon(),
+        Some("RealBreak"),
+        "shield type weapon parsed"
+    );
     assert_eq!(
         super::break_weapon_name(&rules, &warhead.shield, ty),
         Some("RealBreak".to_owned())
@@ -205,7 +224,10 @@ fn an_unresolved_warhead_respawn_weapon_falls_back_to_the_shield_type() {
     ))
     .expect("respawn weapon fixture rules");
     let ty = rules.shield_type("TestShield").expect("fixture shield");
-    assert!(rules.weapon("RealRespawn").is_some(), "fixture weapon parsed");
+    assert!(
+        rules.weapon("RealRespawn").is_some(),
+        "fixture weapon parsed"
+    );
     let mut state = ShieldState::new("TestShield".to_owned(), 100, 100);
     state.set_respawn(
         &rules,
@@ -265,7 +287,6 @@ fn tick_world(sim: &mut Simulation, rules: &RuleSet, id: u64) {
         lifecycle_test_events: &mut sim.lifecycle_test_events,
         sounds: &mut sim.sound_events,
         projectiles: &mut sim.projectiles,
-        waves: &mut sim.waves,
         resolved_terrain: &mut sim.map.resolved_terrain,
         shared_cell_dummy: &sim.map.shared_cell_dummy,
         overlay_grid: &mut sim.map.overlay_grid,
@@ -600,9 +621,8 @@ fn idle_anim_is_created_switched_and_removed() {
 #[test]
 fn removing_a_shield_kills_its_idle_animation() {
     let mut rules = rules("IdleAnim=IDLE", "Shield.RemoveTypes=TestShield");
-    let mut art = crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(
-        "[IDLE]\nRate=100\n",
-    ));
+    let mut art =
+        crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str("[IDLE]\nRate=100\n"));
     art.bind_anim_frame_count_for_test("IDLE", 1);
     rules.replace_art_registry_for_test(art);
     let (mut sim, _) = scene(&rules);
@@ -629,7 +649,6 @@ fn removing_a_shield_kills_its_idle_animation() {
         lifecycle_test_events: &mut sim.lifecycle_test_events,
         sounds: &mut sim.sound_events,
         projectiles: &mut sim.projectiles,
-        waves: &mut sim.waves,
         resolved_terrain: &mut sim.map.resolved_terrain,
         shared_cell_dummy: &sim.map.shared_cell_dummy,
         overlay_grid: &mut sim.map.overlay_grid,
@@ -718,7 +737,6 @@ fn idle_anim_offline_and_temporal_actions_hide_it() {
         lifecycle_test_events: &mut sim.lifecycle_test_events,
         sounds: &mut sim.sound_events,
         projectiles: &mut sim.projectiles,
-        waves: &mut sim.waves,
         resolved_terrain: &mut sim.map.resolved_terrain,
         shared_cell_dummy: &sim.map.shared_cell_dummy,
         overlay_grid: &mut sim.map.overlay_grid,
@@ -785,8 +803,14 @@ fn conversion_rules(shield_keys: &str) -> RuleSet {
 #[test]
 fn a_retype_keeps_points_above_strength_and_restores_an_empty_enabled_by() {
     let rules = conversion_rules("AllowTransfer=no");
-    let old = rules.shield_type("TestShield").expect("fixture old type").clone();
-    let new = rules.shield_type("NewShield").expect("fixture new type").clone();
+    let old = rules
+        .shield_type("TestShield")
+        .expect("fixture old type")
+        .clone();
+    let new = rules
+        .shield_type("NewShield")
+        .expect("fixture new type")
+        .clone();
     let mut state = ShieldState::new(
         "TestShield".to_owned(),
         old.initial_strength(),
@@ -941,7 +965,9 @@ fn add_conversion_target(sim: &mut Simulation, id: u64, type_name: &str) {
         .set_for_test(200);
     let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-    status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
 }
 
 /// `AllowTransfer=yes`: the old type survives a type conversion unchanged,

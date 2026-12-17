@@ -1003,7 +1003,7 @@ impl Simulation {
                 stable_id: expired_id,
                 cell: tree.cell(),
                 indexed: self.terrain_objects.cell_index().get(&tree.cell()) == Some(&expired_id),
-                in_logic: tree.in_logic_vector(),
+                in_logic: self.in_logic_vector(expired_id),
                 live: tree.is_live(),
             });
         }
@@ -1265,7 +1265,7 @@ pub(crate) fn notify_anim_pointer_expired(
         substrate.parasite_anim_pointer_expired(owner, expired_id);
     }
     let acting = expiry_listeners.projectiles_reached_by(&mut *projectiles, expired_id);
-    if crate::sim::touch_log::live_read_check_enabled() {
+    if crate::sim::live_read_check_enabled() {
         let expected: Vec<u64> = projectiles
             .iter()
             .filter(|(_, bullet)| bullet.expiry_names().contains(&Some(expired_id)))
@@ -1365,7 +1365,7 @@ impl Simulation {
         let techno = expired_category.is_some();
         let is_structure = expired_category == Some(EntityCategory::Structure);
         let team_object = techno || self.terrain_objects.objects().contains_key(&expired_id);
-        let checked = crate::sim::touch_log::live_read_check_enabled();
+        let checked = crate::sim::live_read_check_enabled();
         // `TeamClass::PointerExpired @ 0x006EAE60`, each team a listener.
         if team_object || checked {
             let named = self
@@ -1575,7 +1575,7 @@ impl Simulation {
             &mut self.expiry_listeners,
         );
         index.reached_by_into(stores, expired_id, &mut acting);
-        if crate::sim::touch_log::live_read_check_enabled() {
+        if crate::sim::live_read_check_enabled() {
             let (_, stores) = expiry_listener_index(
                 &mut self.substrate.entities,
                 &mut self.substrate.anims,
@@ -1742,7 +1742,7 @@ impl Simulation {
                     .or_else(|| {
                         self.projectiles
                             .get(expired_id)
-                            .map(|bullet| (true, !bullet.in_logic_vector()))
+                            .map(|_| (true, !self.in_logic_vector(expired_id)))
                     })
                     .or_else(|| {
                         spotlight_alive(&self.substrate.spotlights, expired_id)
@@ -1830,10 +1830,12 @@ impl Simulation {
                 if control == PointerExpiryControl::Uninit
                     && self
                         .substrate
+                        .entities
                         .capture_manager(listener_id)
                         .is_some_and(|manager| manager.victims().any(|victim| victim == expired_id))
                 {
                     self.substrate
+                        .entities
                         .update_capture_manager(listener_id, |manager| {
                             manager.pointer_expired(expired_id);
                         });
@@ -1978,20 +1980,15 @@ impl Simulation {
                         LifecycleTestEvent::ProjectilePointerExpiredVisited {
                             expired_id,
                             projectile_id: listener_id,
-                            expired_resolvable:
-                                crate::sim::world::lifecycle::logic_objects::classify_object(
-                                    &self.substrate.logic,
-                                    &self.substrate.entities,
-                                    &self.substrate.anims,
-                                    &self.substrate.voxel_anims,
-                                    &self.substrate.spotlights,
-                                    &self.substrate.particle_systems,
+                            expired_resolvable: self
+                                .substrate
+                                .object_stores(
                                     &self.terrain_objects,
                                     &self.projectiles,
                                     &self.waves,
                                     self.map.smudge_grid.as_ref(),
-                                    expired_id,
                                 )
+                                .get(expired_id)
                                 .is_some(),
                             projectile_resolvable: true,
                             source_id,

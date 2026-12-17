@@ -71,7 +71,6 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -182,7 +181,6 @@ pub(crate) fn detonate(
                 &mut world.lifecycle_test_events,
                 &mut world.sound_events,
                 &mut world.projectiles,
-                &mut world.waves,
                 &mut world.map.resolved_terrain,
                 &world.map.shared_cell_dummy,
                 &mut world.map.overlay_grid,
@@ -260,7 +258,6 @@ pub(crate) fn detonate(
                 lifecycle_test_events: &mut world.lifecycle_test_events,
                 sounds: &mut world.sound_events,
                 projectiles: &mut world.projectiles,
-                waves: &mut world.waves,
                 resolved_terrain: &mut world.map.resolved_terrain,
                 shared_cell_dummy: &world.map.shared_cell_dummy,
                 overlay_grid: &mut world.map.overlay_grid,
@@ -664,7 +661,6 @@ fn crit_effects(
                     &mut world.lifecycle_test_events,
                     &mut world.sound_events,
                     &mut world.projectiles,
-                    &mut world.waves,
                     &mut world.map.resolved_terrain,
                     &world.map.shared_cell_dummy,
                     &mut world.map.overlay_grid,
@@ -675,6 +671,7 @@ fn crit_effects(
                     name,
                     anim_coord,
                     owner_house,
+                    Some(&world.houses),
                 );
             }
         } else {
@@ -702,7 +699,6 @@ fn crit_effects(
                 &mut world.lifecycle_test_events,
                 &mut world.sound_events,
                 &mut world.projectiles,
-                &mut world.waves,
                 &mut world.map.resolved_terrain,
                 &world.map.shared_cell_dummy,
                 &mut world.map.overlay_grid,
@@ -713,6 +709,7 @@ fn crit_effects(
                 name,
                 anim_coord,
                 owner_house,
+                Some(&world.houses),
             );
         }
     }
@@ -954,7 +951,6 @@ fn spawn_anim_at_world_coord(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -984,7 +980,6 @@ fn spawn_anim_at_world_coord(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -995,6 +990,7 @@ fn spawn_anim_at_world_coord(
         name,
         world_coord,
         owner_house,
+        None,
     );
 }
 
@@ -1011,7 +1007,6 @@ fn spawn_anim_at_coord(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1022,6 +1017,7 @@ fn spawn_anim_at_coord(
     name: &str,
     coord: crate::sim::anim_class::AnimWorldCoord,
     owner_house: Option<InternedId>,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let (rx, ry, sub_x, sub_y, z) = coord.to_cell_sub_z();
     let type_name = interner.intern(name);
@@ -1040,7 +1036,6 @@ fn spawn_anim_at_coord(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -1050,6 +1045,7 @@ fn spawn_anim_at_coord(
         rules,
         descriptor,
         coord,
+        houses,
     ) {
         Ok(anim) => {
             if let Some(house) = owner_house {
@@ -1081,17 +1077,19 @@ fn detonation_targets(
     }
     intended_target
         .filter(|&id| {
-            entities.get_with_status(id).is_some_and(|(target, status)| {
-                let coords = crate::sim::movement::ground_pose::object_get_coords(
-                    target,
-                    status.on_bridge(),
-                    terrain,
-                );
-                let dx = i64::from(impact.x) - i64::from(coords.x);
-                let dy = i64::from(impact.y) - i64::from(coords.y);
-                let dz = i64::from(impact.z) - i64::from(coords.z);
-                dx * dx + dy * dy + dz * dz <= 4096
-            })
+            entities
+                .get_with_status(id)
+                .is_some_and(|(target, status)| {
+                    let coords = crate::sim::movement::ground_pose::object_get_coords(
+                        target,
+                        status.on_bridge(),
+                        terrain,
+                    );
+                    let dx = i64::from(impact.x) - i64::from(coords.x);
+                    let dy = i64::from(impact.y) - i64::from(coords.y);
+                    let dz = i64::from(impact.z) - i64::from(coords.z);
+                    dx * dx + dy * dy + dz * dz <= 4096
+                })
         })
         .into_iter()
         .collect()

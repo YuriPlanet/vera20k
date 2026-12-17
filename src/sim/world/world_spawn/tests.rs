@@ -487,6 +487,78 @@ fn map_entity(type_id: &str, category: EntityCategory, cell: (u16, u16)) -> MapE
     }
 }
 
+#[test]
+fn generated_bindings_are_complete_and_in_map_order_before_any_actor_is_created() {
+    let rules = constructor_rules();
+    let mut sim = Simulation::with_seed(519);
+    install_american_house(&mut sim.interner, &mut sim.houses);
+    let mut map = [
+        map_entity("MTNK", EntityCategory::Unit, (7, 9)),
+        map_entity("MTNK", EntityCategory::Unit, (10, 11)),
+    ];
+    let row = |entity_index, cell| GeneratedTechnoInit {
+        entity_index,
+        techno_type: "mtnk".into(),
+        cell,
+        techno_ctor_random_word: 51 + entity_index as u16,
+        native_unique_id: 723 + entity_index as i32,
+    };
+    let first = row(0, (7, 9));
+    let second = row(1, (10, 11));
+    assert_eq!(
+        GeneratedTechnoInitTable::try_new([second.clone(), first.clone(), second.clone()])
+            .unwrap_err(),
+        GeneratedTechnoInitError::DuplicateEntityIndex(1),
+    );
+    let missing = GeneratedTechnoInitTable::try_new([second.clone()]).unwrap();
+    assert_eq!(
+        missing.validate(&map).unwrap_err(),
+        GeneratedTechnoInitError::MissingEntityIndex(0)
+    );
+    let extra = GeneratedTechnoInitTable::try_new([row(3, (0, 0))]).unwrap();
+    assert_eq!(
+        extra.validate(&map).unwrap_err(),
+        GeneratedTechnoInitError::UnexpectedEntityIndex(3)
+    );
+
+    let table = GeneratedTechnoInitTable::try_new([second, first]).unwrap();
+    let rng = sim.scenario_rng.logical_state();
+    sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(618));
+    map[1].cell_x += 1;
+    assert!(matches!(
+        sim.spawn_generated_from_map_with_resolved(&map, &rules, None, &table),
+        Err(GeneratedTechnoInitError::IdentityMismatch {
+            entity_index: 1,
+            ..
+        })
+    ));
+    map[1].cell_x -= 1;
+    map[1].owner = "Missing".into();
+    assert!(matches!(
+        sim.spawn_generated_from_map_with_resolved(&map, &rules, None, &table),
+        Err(GeneratedTechnoInitError::UnresolvableEntity {
+            entity_index: 1,
+            ..
+        })
+    ));
+    assert!(sim.entities().is_empty());
+    assert_eq!(sim.scenario_rng.logical_state(), rng);
+    map[1].owner = "Americans".into();
+    assert_eq!(
+        sim.spawn_generated_from_map_with_resolved(&map, &rules, None, &table),
+        Ok(2),
+    );
+    assert_eq!(sim.scenario_rng.logical_state(), rng);
+    assert_eq!(sim.native_unique_ids.as_ref().unwrap().current_raw(), 618);
+    assert_eq!(
+        sim.entities()
+            .values()
+            .map(|e| (e.techno_ctor_random_word(), e.native_unique_id()))
+            .collect::<Vec<_>>(),
+        [(51, 723), (52, 724)],
+    );
+}
+
 fn install_american_house(interner: &mut StringInterner, houses: &mut Houses) {
     let owner = interner.intern("Americans");
     houses.register(crate::sim::house_state::HouseState::new(
@@ -656,7 +728,7 @@ fn building_contact_constructor_matches_original_slots_before_hello() {
             &mut sim.substrate.spawn_managers,
             &mut entity,
             &mut hot,
-            rules.object("BASE"),
+            rules.object("BASE").unwrap(),
             &rules,
             construction::ComponentOrigin::Runtime,
         );
@@ -942,9 +1014,7 @@ fn discovery_owner_entry_and_lifetime_match_original_history_blocks() {
             0,
             0,
             &rules,
-            TechnoConstructorInit::FreshScenario,
         )
-        .unwrap()
         .unwrap();
         let (entity, hot) = entity;
         let row = if sight == 0 { &native[2] } else { &native[1] };
@@ -1107,9 +1177,7 @@ fn exact_sight_zero_survives_save_and_rules_less_reentry() {
             0,
             0,
             &rules,
-            TechnoConstructorInit::FreshScenario,
         )
-        .unwrap()
         .unwrap();
         let (entity, hot) = entity;
         assert_eq!(
@@ -1344,52 +1412,33 @@ fn a_place_anywhere_building_is_placed_just_outside_the_playfield() {
 }
 
 #[test]
-#[ignore = "slow; CI runs it"]
-fn techno_constructor_raw_entity_constructor_is_world_spawn_only() {
-    fn collect_rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-        for entry in std::fs::read_dir(dir).expect("read source directory") {
-            let path = entry.expect("read source entry").path();
-            if path.is_dir() {
-                collect_rust_files(&path, out);
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
-                out.push(path);
-            }
-        }
+fn diagnostic_construction_spends_one_word_and_leaves_the_numeric_id_cursor_alone() {
+    let mut sim = Simulation::with_seed(519);
+    sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(618));
+    let mut rng = sim.scenario_rng.clone();
+    let owner = sim.interner.intern("Americans");
+    let unit = sim.interner.intern("MTNK");
+    for cell in 1..=4 {
+        let id = sim.insert_synthetic_techno_for_diagnostics(
+            cell,
+            2,
+            0,
+            0,
+            owner,
+            Health::new(100),
+            unit,
+            EntityCategory::Unit,
+            0,
+            6,
+            true,
+        );
+        let entity = sim.entities().get(id).unwrap();
+        assert_eq!(entity.stable_id(), id);
+        assert_eq!(entity.native_unique_id(), 0);
+        assert_eq!(entity.techno_ctor_random_word(), rng.next_u32() as u16);
+        assert_eq!(sim.scenario_rng.logical_state(), rng.logical_state());
+        assert_eq!(sim.native_unique_ids.as_ref().unwrap().current_raw(), 618);
     }
-
-    let root = crate::test_fixture::checkout_root();
-    let mut files = Vec::new();
-    collect_rust_files(&root.join("src"), &mut files);
-    let needle = ["GameEntity::", "new_at_frame_from_constructor_word("].concat();
-    let mut owners = Vec::new();
-    for path in files {
-        let source = std::fs::read_to_string(&path).expect("read Rust source");
-        let count = source.matches(&needle).count();
-        if count != 0 {
-            let relative = path
-                .strip_prefix(root)
-                .expect("source under manifest root")
-                .to_string_lossy()
-                .replace('\\', "/");
-            owners.push(relative);
-        }
-    }
-    owners.sort();
-    assert_eq!(
-        owners,
-        vec![
-            "src/sim/world/world_spawn.rs".to_string(),
-            "src/sim/world/world_spawn/construction.rs".to_string(),
-        ]
-    );
-
-    let production_zero_helper = ["new_at_frame_", "zero_for_diagnostics"].concat();
-    let game_entity_source = std::fs::read_to_string(root.join("src/sim/game_entity.rs"))
-        .expect("read GameEntity source");
-    assert!(
-        !game_entity_source.contains(&production_zero_helper),
-        "production diagnostics must not synthesize a Techno constructor word"
-    );
 }
 
 fn signed_health_rules(strength: i32) -> RuleSet {
@@ -1439,9 +1488,7 @@ fn signed_constructor_and_authored_health_consume_original_corpus() {
             0,
             0,
             &rules,
-            TechnoConstructorInit::FreshScenario,
         )
-        .unwrap()
         .unwrap();
         let (entity, hot) = entity;
         assert_eq!(entity.category(), category);
@@ -1512,9 +1559,7 @@ fn aircraft_spawn_initializes_both_facings_without_a_turret_flag() {
                 direction,
                 0,
                 &rules,
-                TechnoConstructorInit::FreshScenario,
             )
-            .unwrap()
             .unwrap();
             let mut placement = map_entity("AIR", EntityCategory::Aircraft, (6, 5));
             placement.facing = direction;
@@ -1573,9 +1618,7 @@ fn aircraft_ammo_initialization_matches_native_for_authored_and_runtime_objects(
             0,
             0,
             &rules,
-            TechnoConstructorInit::FreshScenario,
         )
-        .unwrap()
         .unwrap();
         let placement = map_entity("AIR", EntityCategory::Aircraft, (6, 5));
         assert_eq!(sim.spawn_from_map(&[placement], Some(&rules)), 1);

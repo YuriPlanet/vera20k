@@ -146,7 +146,5 @@ fn attached_rof_parent_hit_fireat_expiry_and_restore_share_one_owner() {
         .set_binary_frame_for_test(46 + affected_timer.duration() as u32);
     sim.scenario_rng = SimRng::new(31);
     shoot(&mut sim, &rules, firer, dummy);
-    assert!(
-        (45..=47).contains(&sim.entities().rearm_timer(firer).unwrap().duration())
-    );
+    assert!((45..=47).contains(&sim.entities().rearm_timer(firer).unwrap().duration()));
 }

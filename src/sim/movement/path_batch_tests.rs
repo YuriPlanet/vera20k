@@ -390,6 +390,7 @@ fn a_redirected_repath_counts_its_redirects_expansions() {
         let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
         sim.movement_pass_cache.blocker_plane(
             &mut sim.substrate.entities,
+            None,
             &grid,
             sim.map.resolved_terrain.as_ref(),
             &sim.terrain_objects,
@@ -1894,6 +1895,78 @@ fn the_picture_leaves_turns_routes_and_scans_with_the_live_world() {
 }
 
 #[test]
+fn waiting_with_a_pass_set_matches_the_direct_map_lookup() {
+    let rules = rules();
+    let (mut sim, ids) = eight_ladders(&rules);
+    let mut batch = sim.path_batch.take().unwrap();
+    for &id in &ids {
+        batch.register(sim.substrate.entities.slot_of(id), id, CODE2);
+    }
+    batch.align(
+        sim.substrate.entities.slot_layout_version(),
+        sim.substrate.entities.slot_ids(),
+    );
+    batch.take([1; LANES], |_| {});
+    batch.congested = true;
+    let waiters = [ids[6], ids[7]];
+    let mut bits = vec![0u64; sim.substrate.entities.slot_count().div_ceil(64)];
+    for &id in &waiters[1..] {
+        let index = sim.substrate.entities.slot_of(id).unwrap().index();
+        bits[index >> 6] |= 1u64 << (index & 63);
+    }
+    let coordinated = CoordinatedSlots { bits };
+    let direct = batch.coordinated_slots(&sim.substrate.entities);
+    for &id in &waiters {
+        let slot = sim.substrate.entities.slot_of(id).unwrap();
+        for frame in 0..48 {
+            let expected = batch.waiting(slot, id, frame);
+            assert_eq!(batch.waiting_with(slot, id, frame, &direct), expected);
+            if id == waiters[1] {
+                assert_eq!(batch.waiting_with(slot, id, frame, &coordinated), None);
+            } else {
+                assert_eq!(batch.waiting_with(slot, id, frame, &coordinated), expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn coordinated_slots_map_each_file_member_to_its_current_slot() {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let (mut sim, _) = arena(&rules);
+    for y in 0..32 {
+        if !matches!(y, 8 | 9 | 18..=20) {
+            spawn(&mut sim, &rules, "HUT", (16, y));
+        }
+    }
+    let mut ids = Vec::new();
+    for x in 5..=6 {
+        for y in 5..=10 {
+            let id = spawn(&mut sim, &rules, "TANK", (x, y));
+            send(&mut sim, &rules, id, (x + 20, y));
+            sim.substrate
+                .entities
+                .mission_mut_for_test(id)
+                .unwrap()
+                .assign_transition(MissionId::from_known(MissionType::Move), 0);
+            ids.push(id);
+        }
+    }
+    batch_path_searches(&mut sim.path_batch);
+    register_as(&mut sim, &ids, WaitingRequest::NoQueue);
+    sim.answer_searches_within(&rules, ROUTES_PER_TURN);
+    let batch = sim.path_batch.as_ref().unwrap();
+    assert!(!batch.files.is_empty());
+    let coordinated = batch.coordinated_slots(&sim.substrate.entities);
+    for &id in batch.files.keys() {
+        let slot = sim.substrate.entities.slot_of(id).unwrap();
+        assert!(coordinated.contains(slot));
+    }
+    let outsider = spawn(&mut sim, &rules, "TANK", (2, 2));
+    assert!(!coordinated.contains(sim.substrate.entities.slot_of(outsider).unwrap()));
+}
+
+#[test]
 fn waiting_orders_poll_the_road_and_a_reload_rebuilds_the_schedule() {
     let rules = rules();
     let (mut sim, ids) = eight_ladders(&rules);
@@ -2873,13 +2946,13 @@ struct PassOutcome {
 fn sorted_pass(
     pending: &[(u64, WaitingRequest)],
     cursors: &mut [u64; 3],
-    limit: usize,
+    limits: [usize; LANES],
 ) -> PassOutcome {
     let sorted: BTreeMap<_, _> = pending.iter().copied().collect();
     let mut turn = Vec::new();
     let mut retries = BTreeMap::new();
     let mut counts = [0; 3];
-    for lane in 0..3 {
+    for (lane, &limit) in limits.iter().enumerate() {
         let queue: Vec<_> = sorted
             .iter()
             .filter(|&(_, r)| r.repath_turn().unwrap_or(2) == lane)
@@ -2907,18 +2980,12 @@ fn dispatch_pass(
     dispatch: &mut path_schedule::Dispatch,
     mut pending: Vec<path_schedule::Entry>,
     cursors: &mut [u64; 3],
-    limit: usize,
+    limits: [usize; LANES],
 ) -> PassOutcome {
     let mut retries = BTreeMap::new();
     let [urgent, normal, mut fresh] = *cursors;
     let mut repaths = [urgent, normal];
-    let turn = dispatch.take(
-        &mut pending,
-        &mut repaths,
-        &mut fresh,
-        &mut retries,
-        [limit; LANES],
-    );
+    let turn = dispatch.take(&mut pending, &mut repaths, &mut fresh, &mut retries, limits);
     assert!(pending.is_empty());
     *cursors = [repaths[0], repaths[1], fresh];
     let held: BTreeMap<_, _> = dispatch.iter().collect();
@@ -3016,8 +3083,9 @@ fn slot_order_takes_the_turns_of_id_order() {
             }
         }
         let limit = [0, 1, 3, 17, 256][pass % 5];
-        let expected = sorted_pass(&pending, &mut cursors[0], limit);
-        let by_slot = dispatch_pass(&mut slotted, entries, &mut cursors[1], limit);
+        let limits = [limit; LANES];
+        let expected = sorted_pass(&pending, &mut cursors[0], limits);
+        let by_slot = dispatch_pass(&mut slotted, entries, &mut cursors[1], limits);
         let by_id = dispatch_pass(
             &mut unslotted,
             pending
@@ -3026,7 +3094,7 @@ fn slot_order_takes_the_turns_of_id_order() {
                 .map(path_schedule::Entry::from)
                 .collect(),
             &mut cursors[2],
-            limit,
+            limits,
         );
         assert_eq!(by_slot, expected, "pass {pass} sorted by slot");
         assert_eq!(by_id, expected, "pass {pass} sorted by id");
@@ -3207,36 +3275,59 @@ fn ready_answers_keep_apart_ids_that_share_low_bits() {
     assert!(ready.filter.iter().all(|&bits| bits == 0));
 }
 
-/// The parallel slot-range enlist takes the same turns, cursors, retries and
-/// held re-paths as the sorted reference pass. Two workers force the parallel
-/// path for this registration count.
+/// Reuse one dispatch across pool sizes, uneven slot ranges and a serial
+/// pass with a missing hint. The cursor wraps across the whole lane.
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn parallel_slot_enlist_matches_sorted_turns() {
-    let pool = crate::sim::parallel::worker_pool()
-        .num_threads(2)
-        .build()
-        .expect("a worker pool");
-    pool.install(|| {
-        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
-        let mut pending = Vec::with_capacity(5000);
-        let mut entries = Vec::with_capacity(5000);
-        for index in 0..5000usize {
-            let id = 10_000 + index as u64 * 3;
-            let slot = (index * 2 + 5) as u32;
-            let request = any_request(&mut seed);
-            pending.push((id, request));
-            entries.push(path_schedule::Entry::at(id, request, slot));
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut entries = Vec::new();
+    for index in (0..5000u32).rev() {
+        let id = 10_000 + u64::from(index) * 3;
+        let slot = index * 2 + 5;
+        let request = if id == 17_500 {
+            CODE2
+        } else {
+            any_request(&mut seed)
+        };
+        entries.push(path_schedule::Entry::at(id, request, slot));
+    }
+    // A later order wins even when it changes the lane.
+    entries.push(path_schedule::Entry::at(17_500, URGENT, 5_005));
+
+    let mut dispatch = path_schedule::Dispatch::default();
+    for threads in [1, 2, 3, 4] {
+        let pool = crate::sim::parallel::worker_pool()
+            .num_threads(threads)
+            .build()
+            .expect("a worker pool");
+        for (limits, stray) in [
+            ([0, 1, 0], false),
+            (ROUTES_PER_TURN, false),
+            (ROUTES_PER_TURN, true),
+            ([usize::MAX; LANES], false),
+        ] {
+            let mut input = entries.clone();
+            if stray {
+                input.push(path_schedule::Entry::from((
+                    17_500,
+                    WaitingRequest::RetryRecursion,
+                )));
+            }
+            let pending: Vec<_> = input.iter().map(path_schedule::Entry::order).collect();
+            let mut cursors = [24_980, 17_500, 24_900];
+            let mut expected_cursors = cursors;
+            let expected = sorted_pass(&pending, &mut expected_cursors, limits);
+            let actual = pool.install(|| dispatch_pass(&mut dispatch, input, &mut cursors, limits));
+            assert_eq!(
+                actual, expected,
+                "{threads} workers, {limits:?}, stray={stray}"
+            );
+            assert_eq!(cursors, expected_cursors);
+            assert!(dispatch.iter().eq(expected.held));
+            assert_eq!(dispatch.urgency(None, 17_500), (!stray).then_some(2));
         }
-        let initial_cursors = [12_500u64, 18_000, 23_000];
-        let limit = 37usize;
-        let mut expected_cursors = initial_cursors;
-        let expected = sorted_pass(&pending, &mut expected_cursors, limit);
-        let mut actual_cursors = initial_cursors;
-        let mut dispatch = path_schedule::Dispatch::default();
-        let actual = dispatch_pass(&mut dispatch, entries, &mut actual_cursors, limit);
-        assert_eq!(actual, expected);
-        assert_eq!(actual_cursors, expected_cursors);
-    });
+    }
 }
 
 /// Compare dispatch to a sorted ID map across random slotted,
@@ -3313,7 +3404,7 @@ fn dispatch_matches_sorted_map_across_random_passes() {
             path_schedule::locate(&mut entries, store.slot_ids());
         }
 
-        let mut expected = sorted_pass(&pending, &mut cursors, limit);
+        let mut expected = sorted_pass(&pending, &mut cursors, [limit; LANES]);
         let selected = dispatch.take(
             &mut entries,
             &mut repath,

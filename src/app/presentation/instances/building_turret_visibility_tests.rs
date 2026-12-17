@@ -4,10 +4,8 @@ use super::*;
 use crate::map::{houses::HouseColorMap, lighting::CellLightGrid};
 use crate::render::sprite_atlas::SpriteAtlas;
 use crate::render::unit_atlas::{UnitAtlas, UnitSpriteEntry};
-use crate::render::voxel_image_cache::VoxelImageCache;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::runtime::SimRuntime;
-use std::cell::RefCell;
 
 struct Patriot {
     runtime: SimRuntime,
@@ -75,9 +73,7 @@ impl Patriot {
             })
             .collect();
         let mut voxel = UnitAtlas::from_test_entries(entries);
-        voxel
-            .frame_counts
-            .insert(("NASAM".into(), VxlLayer::Turret, 0), 1);
+        voxel.set_test_frame_count("NASAM", VxlLayer::Turret, 0, 1);
         Some(Self {
             runtime,
             id,
@@ -115,8 +111,6 @@ impl Patriot {
 
     fn turret_drawn(&self) -> bool {
         let lighting = CellLightGrid::new();
-        let voxel_images = RefCell::new(VoxelImageCache::default());
-        let zshape_skips = std::cell::RefCell::default();
         let colors = HouseColorMap::default();
         let frame = crate::app::presentation::frame::PresentationFrame::capture(
             &self.runtime,
@@ -131,8 +125,6 @@ impl Patriot {
             atlas: Some(&self.shp),
             overlay_atlas: None,
             unit_atlas: Some(&self.voxel),
-            voxel_images: &voxel_images,
-            zshape_skips: &zshape_skips,
             depth_tested_images: None,
             camera: [-1000.0; 2],
             render_size: [5000; 2],
@@ -147,7 +139,6 @@ impl Patriot {
             lighting: &lighting,
             house_colors: &colors,
             building_zshape: None,
-            model_frame: None,
         };
         let order = NativeDisplayOrder::from_world(&self.runtime.simulation, None);
         let mut planned = PlannedObjects::default();

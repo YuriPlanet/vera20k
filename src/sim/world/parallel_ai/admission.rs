@@ -165,6 +165,7 @@ impl Batch {
         entities: &mut EntityStore,
         paths: &mut PathBatch,
         frame: u32,
+        voice_interest: bool,
         mut voice: impl FnMut(u64),
     ) {
         for work in &self.pages {
@@ -176,7 +177,9 @@ impl Batch {
             {
                 let id = ids[work.chunk * WIDTH + usize::from(offset)];
                 paths.register(Some(slot), id, request);
-                voice(id);
+                if voice_interest {
+                    voice(id);
+                }
                 entities.count_held_move(
                     slot,
                     id,
@@ -212,7 +215,9 @@ impl Batch {
                 PreMovePlan::SteadyFoot(visit) => {
                     if visit.newly_steady {
                         entities.publish_resting_marks_at_slot(
-                            visit.slot, ids[index], None, true, false, false,
+                            visit.slot,
+                            ids[index],
+                            crate::sim::entity_store::RestDecision::STEADY,
                         );
                     }
                 }

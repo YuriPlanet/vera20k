@@ -25,262 +25,10 @@ use crate::sim::occupancy::{
 use crate::sim::particles::ParticleSystemStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 
-/// One retained identity in original AbstractClass deferred queue B0F698.
-/// Tag/Trigger ordinals belong to their own registries; Object/Overlay stable
-/// IDs share the substrate allocator but retain distinct destructor owners.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub enum DeferredDeleteTicket {
-    Object(u64),
-    Overlay(u64),
-    Tag(usize),
-    Trigger(usize),
-    DiskLaser(u64),
-}
-
-/// Serialized, ordered authority for every725C70 enqueue. Registry membership
-/// and readiness belong to the corresponding object owners; this queue owns
-/// admission order and duplicate removal, including destructor-added entries.
-#[derive(Debug, Clone, Default)]
-pub struct DeferredDeleteQueue {
-    entries: Vec<Option<DeferredDeleteTicket>>,
-    /// Derived identity→storage positions; updated at every append/removal.
-    positions: std::collections::BTreeMap<DeferredDeleteTicket, Vec<usize>>,
-    /// Derived Fenwick prefix counts select a native logical cursor in O(log N).
-    /// Storage holes never affect queue order, saves or hashes. Rebuilt after
-    /// compaction/load; no family-specific queue or queue shadow exists.
-    prefix_counts: Vec<usize>,
-    live_count: usize,
-}
-
-impl DeferredDeleteQueue {
-    pub(crate) fn queue_object(&mut self, id: u64) {
-        self.append(DeferredDeleteTicket::Object(id));
-    }
-    pub(crate) fn queue_tag(&mut self, id: usize) {
-        self.append(DeferredDeleteTicket::Tag(id));
-    }
-    pub(crate) fn queue_trigger(&mut self, id: usize) {
-        self.append(DeferredDeleteTicket::Trigger(id));
-    }
-    pub(super) fn queue_disk_laser(&mut self, id: u64) {
-        self.append(DeferredDeleteTicket::DiskLaser(id));
-    }
-    pub(crate) fn queue_overlay(&mut self, id: u64) -> Result<(), ()> {
-        self.entries.try_reserve(1).map_err(|_| ())?;
-        self.append(DeferredDeleteTicket::Overlay(id));
-        Ok(())
-    }
-    pub fn contains_object(&self, id: &u64) -> bool {
-        self.positions
-            .contains_key(&DeferredDeleteTicket::Object(*id))
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn contains_overlay(&self, id: u64) -> bool {
-        self.positions
-            .contains_key(&DeferredDeleteTicket::Overlay(id))
-    }
-    pub(crate) fn remove_object(&mut self, id: u64) {
-        self.remove(DeferredDeleteTicket::Object(id));
-    }
-    pub(super) fn remove(&mut self, ticket: DeferredDeleteTicket) {
-        if let Some(positions) = self.positions.remove(&ticket) {
-            for position in positions {
-                self.entries[position] = None;
-                self.live_count -= 1;
-                self.change_prefix(position, false);
-            }
-        }
-    }
-    pub(super) fn ticket(&self, index: usize) -> Option<DeferredDeleteTicket> {
-        let position = self.storage_position(index)?;
-        self.entries[position]
-    }
-    pub fn len(&self) -> usize {
-        self.live_count
-    }
-    pub fn is_empty(&self) -> bool {
-        self.live_count == 0
-    }
-    pub fn retained_tickets(&self) -> impl Iterator<Item = DeferredDeleteTicket> + '_ {
-        self.entries.iter().flatten().copied()
-    }
-    pub fn object_tickets(&self) -> impl Iterator<Item = u64> + '_ {
-        self.retained_tickets().filter_map(|ticket| match ticket {
-            DeferredDeleteTicket::Object(id) => Some(id),
-            _ => None,
-        })
-    }
-    pub(crate) fn hash_state(&self, hasher: &mut impl std::hash::Hasher) {
-        self.live_count.hash(hasher);
-        for ticket in self.entries.iter().flatten() {
-            // Preserve the established object-only fold. Non-Object tickets
-            // carry an explicit family marker before their retained identity.
-            match ticket {
-                DeferredDeleteTicket::Object(id) => id.hash(hasher),
-                _ => {
-                    "AbstractDeferredTicket".hash(hasher);
-                    ticket.hash(hasher);
-                }
-            }
-        }
-    }
-    fn append(&mut self, ticket: DeferredDeleteTicket) {
-        let position = self.entries.len();
-        self.entries.push(Some(ticket));
-        self.positions.entry(ticket).or_default().push(position);
-        self.live_count += 1;
-        if position + 1 >= self.prefix_counts.len() {
-            self.rebuild_prefix();
-        } else {
-            self.change_prefix(position, true);
-        }
-    }
-    fn change_prefix(&mut self, position: usize, add: bool) {
-        let mut index = position + 1;
-        while index < self.prefix_counts.len() {
-            if add {
-                self.prefix_counts[index] += 1;
-            } else {
-                self.prefix_counts[index] -= 1;
-            }
-            index += index.isolate_lowest_one();
-        }
-    }
-    fn rebuild_prefix(&mut self) {
-        let capacity = self.entries.len().max(8).next_power_of_two();
-        self.prefix_counts = vec![0; capacity + 1];
-        for (index, entry) in self.entries.iter().enumerate() {
-            self.prefix_counts[index + 1] = usize::from(entry.is_some());
-        }
-        for index in 1..=capacity {
-            let parent = index + index.isolate_lowest_one();
-            if parent <= capacity {
-                self.prefix_counts[parent] += self.prefix_counts[index];
-            }
-        }
-    }
-    fn storage_position(&self, logical_index: usize) -> Option<usize> {
-        if logical_index >= self.live_count {
-            return None;
-        }
-        let capacity = self.prefix_counts.len() - 1;
-        let mut target = logical_index + 1;
-        let mut position = 0;
-        let mut step = capacity;
-        while step != 0 {
-            let next = position + step;
-            if next <= capacity && self.prefix_counts[next] < target {
-                target -= self.prefix_counts[next];
-                position = next;
-            }
-            step /= 2;
-        }
-        Some(position)
-    }
-    /// Finish a native scan with one stable compaction. Destructors and their
-    /// callbacks have already observed the same live logical queue throughout.
-    pub(super) fn finish_drain(&mut self) {
-        if self.entries.len() != self.live_count {
-            self.entries.retain(Option::is_some);
-            self.rebuild_indexes();
-        }
-    }
-    fn rebuild_indexes(&mut self) {
-        self.positions.clear();
-        self.live_count = 0;
-        for (position, ticket) in self.entries.iter().enumerate() {
-            if let Some(ticket) = ticket {
-                self.positions.entry(*ticket).or_default().push(position);
-                self.live_count += 1;
-            }
-        }
-        self.rebuild_prefix();
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn tickets_for_test(&self) -> Vec<DeferredDeleteTicket> {
-        self.entries.iter().flatten().copied().collect()
-    }
-    /// Check every derived index against the sole serialized order source.
-    /// Native history tests call this before and after every saved boundary.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn assert_consistent_for_test(&self) {
-        let mut rebuilt = Self {
-            entries: self.entries.clone(),
-            ..Self::default()
-        };
-        rebuilt.rebuild_indexes();
-        assert_eq!(self.positions, rebuilt.positions);
-        if self.prefix_counts.is_empty() {
-            assert!(self.entries.is_empty());
-        } else {
-            assert_eq!(self.prefix_counts, rebuilt.prefix_counts);
-        }
-        assert_eq!(self.live_count, rebuilt.live_count);
-        for (index, ticket) in self.retained_tickets().enumerate() {
-            assert_eq!(self.ticket(index), Some(ticket));
-        }
-        assert_eq!(self.ticket(self.live_count), None);
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn object_ids(&self) -> Vec<u64> {
-        self.object_tickets().collect()
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn overlay_count(&self) -> usize {
-        self.entries
-            .iter()
-            .flatten()
-            .filter(|ticket| matches!(ticket, DeferredDeleteTicket::Overlay(_)))
-            .count()
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn clear_for_test(&mut self) {
-        *self = Self::default();
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn remove_ticket_for_test(&mut self, ticket: DeferredDeleteTicket) {
-        self.remove(ticket);
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn swap_for_test(&mut self, a: usize, b: usize) {
-        let a = self.storage_position(a).unwrap();
-        let b = self.storage_position(b).unwrap();
-        self.entries.swap(a, b);
-        self.rebuild_indexes();
-    }
-}
-
-impl PartialEq for DeferredDeleteQueue {
-    fn eq(&self, other: &Self) -> bool {
-        self.entries
-            .iter()
-            .flatten()
-            .eq(other.entries.iter().flatten())
-    }
-}
-impl Eq for DeferredDeleteQueue {}
-
-impl Serialize for DeferredDeleteQueue {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeSeq;
-        let mut seq = serializer.serialize_seq(Some(self.live_count))?;
-        for ticket in self.entries.iter().flatten() {
-            seq.serialize_element(ticket)?;
-        }
-        seq.end()
-    }
-}
-impl<'de> Deserialize<'de> for DeferredDeleteQueue {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let tickets = Vec::<DeferredDeleteTicket>::deserialize(deserializer)?;
-        let mut queue = Self {
-            entries: tickets.into_iter().map(Some).collect(),
-            ..Self::default()
-        };
-        queue.rebuild_indexes();
-        Ok(queue)
-    }
-}
+pub use vera20k_sim_order::sim::{
+    ObjectKind,
+    deferred_delete::{DeferredDeleteQueue, DeferredDeleteTicket},
+};
 
 /// Monotonic source for the AirTracker's registration order. Each airborne
 /// entity stores the value assigned when it entered its bucket; this counter
@@ -359,82 +107,6 @@ impl StableIdCursor {
     }
 }
 
-/// Declares [`ObjectKind`] and [`ObjectKind::ALL`] from one list, so every
-/// walk over `ALL` covers a new kind.
-macro_rules! object_kinds {
-    ($($(#[$doc:meta])* $kind:ident,)+) => {
-        /// The ObjectClass kinds the stores hold, one per store. Object IDs are
-        /// unique across stores (one monotonic `next_stable_object_id`
-        /// namespace), so an ID names one kind ([`Simulation::classify_object`]).
-        /// Each lifecycle dispatch matches on the kind without a wildcard, so a
-        /// new kind must take a side in every one:
-        ///
-        /// | Kind | Logic | Pointer expiry | Ready to delete |
-        /// | --- | --- | --- | --- |
-        /// | `Entity` | member | listens | `!ObjectAlive` |
-        /// | `Anim` | member | listens | out of Logic |
-        /// | `VoxelAnim` | member | Object's (`0x005F5230`): nothing to clear | VERA removes it on its AI's Delete (`visit_voxel_anim`); native's UnInit (`0x005F65F0`) queues it |
-        /// | `Spotlight` | member | `0x00436A00`, apart from the roster | `!ObjectAlive` |
-        /// | `ParticleSystem` | member | listens | done and empty (`0x0062FE60`) |
-        /// | `Terrain` | member | `0x0071CFD0`: Object's retained successor relink | dead and out of Logic |
-        /// | `Projectile` | member | listens | out of Logic |
-        /// | `Wave` | member | listens | out of Logic |
-        /// | `Smudge` | never | Object's: nothing to clear | `!ObjectAlive` |
-        /// | `Particle` | never: its type's Logic byte (`+0x234`, zeroed at `0x00644DB5`) is clear, so Unlimbo skips RegisterObject (`0x005F4FEF`); its system runs it | Object's: nothing to clear | `!ObjectAlive` (`0x005F6690`) |
-        ///
-        /// A snapshot restore registers every kind's IDs (`RestoredObjectIndex`).
-        ///
-        /// [`Simulation::classify_object`]: super::Simulation::classify_object
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum ObjectKind {
-            $($(#[$doc])* $kind,)+
-        }
-
-        impl ObjectKind {
-            /// Every kind, in the order [`Simulation::classify_object`] probes
-            /// the stores it has not already asked.
-            ///
-            /// [`Simulation::classify_object`]: super::Simulation::classify_object
-            pub(crate) const ALL: [Self; [$(ObjectKind::$kind),+].len()] = [$(Self::$kind),+];
-        }
-    };
-}
-
-object_kinds! {
-    Entity,
-    Anim,
-    VoxelAnim,
-    Spotlight,
-    ParticleSystem,
-    Terrain,
-    Projectile,
-    Wave,
-    Smudge,
-    /// A `ParticleClass` (vtable `0x007EF954`) in its system or detached
-    /// from it; the Display Air layer holds it (`reveal_particle`). Finding
-    /// one walks the systems, so it is probed last.
-    Particle,
-}
-
-impl ObjectKind {
-    /// Whether this kind's objects join LogicClass (`RegisterObject @
-    /// 0x0055BAA0`). A smudge never does, and a particle is run by its
-    /// system's AI.
-    pub(crate) const fn joins_logic(self) -> bool {
-        match self {
-            Self::Smudge | Self::Particle => false,
-            Self::Entity
-            | Self::Anim
-            | Self::VoxelAnim
-            | Self::Spotlight
-            | Self::ParticleSystem
-            | Self::Terrain
-            | Self::Projectile
-            | Self::Wave => true,
-        }
-    }
-}
-
 /// Owns the active-object order and the substrate's monotonic counters. Field
 /// paths are `Simulation.substrate.*`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -477,12 +149,7 @@ pub struct ObjectSubstrate {
     /// Plain-struct entity storage (dense, in stable_id order, + infantry registry).
     /// The authoritative object store — serialized verbatim (NOT skipped).
     pub(crate) entities: EntityStore,
-    /// Authoritative controller→CaptureManagerClass records. Entity manager
-    /// boxes are derived read/save caches; a load rebuilds this table.
-    #[serde(skip)]
-    pub(crate) capture_managers: crate::sim::capture_manager::CaptureManagerStore,
-    /// Authoritative parent→SpawnManagerClass records. Entity manager boxes
-    /// are derived read/save caches; a load rebuilds this table.
+    /// Spawn managers live separately from the parent entity.
     #[serde(skip)]
     pub(crate) spawn_managers: crate::sim::spawn_manager::SpawnManagerStore,
     /// Authoritative master→SlaveManagerClass records. No entity slot
@@ -490,10 +157,6 @@ pub struct ObjectSubstrate {
     /// entity cache is moved here by the layout converter.
     #[serde(skip)]
     pub(crate) slave_managers: crate::sim::slave_manager::SlaveManagerStore,
-    /// Authoritative entity→CloakRuntime records. Entity cloak boxes are
-    /// derived read/save caches; a load rebuilds this table.
-    #[serde(skip)]
-    pub(crate) cloaks: crate::sim::cloak_disguise::CloakStore,
     /// Authoritative entity→Miner records (harvester hold and latches). The
     /// entity carries no copy; a load rebuilds this table.
     #[serde(skip)]
@@ -561,6 +224,77 @@ impl ObjectSubstrate {
     }
 }
 
+/// Incremental occupancy belongs to the last picture. Targeting and
+/// placement indexes are only used by the live simulation.
+#[derive(Default)]
+pub(super) struct PictureCells {
+    occupancy: OccupancyGrid,
+    raw: RawCellOccupationGrid,
+    hidden: HiddenOccupationGrid,
+    air: AirSlotGrid,
+}
+
+impl ObjectSubstrate {
+    pub(super) fn take_picture_cells(&mut self) -> PictureCells {
+        use std::mem::take;
+        PictureCells {
+            occupancy: take(&mut self.occupancy),
+            raw: take(&mut self.raw_cell_occupation),
+            hidden: take(&mut self.hidden_occupation),
+            air: take(&mut self.air_slots),
+        }
+    }
+
+    pub(super) fn presentation_copy(&mut self, mut cells: PictureCells) -> Self {
+        use crate::sim::parallel::alongside;
+        let sync = || {
+            alongside(
+                || self.occupancy.sync_into(&mut cells.occupancy),
+                || {
+                    self.raw_cell_occupation.sync_into(&mut cells.raw);
+                    self.hidden_occupation.sync_into(&mut cells.hidden);
+                    self.air_slots.sync_into(&mut cells.air);
+                },
+            );
+        };
+        let draw = || {
+            (
+                self.display.clone(),
+                self.voxel_anims.clone(),
+                self.spotlights.clone(),
+                self.particle_systems.clone(),
+                self.pending_delete.clone(),
+            )
+        };
+        let ((), (anims, (display, voxel_anims, spotlights, particle_systems, pending_delete))) =
+            alongside(sync, || alongside(|| self.anims.clone(), draw));
+        Self {
+            next_stable_object_id: self.next_stable_object_id,
+            next_air_tracker_order: self.next_air_tracker_order,
+            logic: Default::default(),
+            display,
+            occupancy: cells.occupancy,
+            raw_cell_occupation: cells.raw,
+            hidden_occupation: cells.hidden,
+            air_slots: cells.air,
+            base_reservations: Default::default(),
+            entities: EntityStore::detached(),
+            spawn_managers: self.spawn_managers.clone(),
+            slave_managers: self.slave_managers.clone(),
+            miners: self.miners.clone(),
+            phobos_limbo_control: self.phobos_limbo_control.clone(),
+            anims,
+            discovery_follow_ups: self.discovery_follow_ups.clone(),
+            call_follow_ups: self.call_follow_ups.clone(),
+            voxel_anims,
+            spotlights,
+            particle_systems,
+            pending_delete,
+            ares_temporal_factory_refresh: self.ares_temporal_factory_refresh.clone(),
+        }
+    }
+}
+
 impl ObjectSubstrate {
     /// Fresh substrate for a new world. Counters start at 1 (0 is a reserved
     /// sentinel), matching the pre-consolidation `Simulation::new` initializers.
@@ -576,10 +310,8 @@ impl ObjectSubstrate {
             air_slots: AirSlotGrid::default(),
             base_reservations: CellReservationGrid::new(),
             entities: EntityStore::new(),
-            capture_managers: Default::default(),
             spawn_managers: Default::default(),
             slave_managers: Default::default(),
-            cloaks: Default::default(),
             miners: Default::default(),
             phobos_limbo_control: Default::default(),
             anims: AnimStore::default(),
@@ -595,33 +327,6 @@ impl ObjectSubstrate {
 }
 
 impl ObjectSubstrate {
-    /// Install the authoritative tables that still have an entity read cache
-    /// (capture, cloak) into every entity. A load calls this once after the
-    /// tables are in place; runtime writers keep the two in step themselves.
-    /// The slave manager, the miner and the spawn manager have no entity cache.
-    pub(crate) fn mirror_manager_caches(&mut self) {
-        for id in self.entities.keys_sorted() {
-            let capture_manager = self.capture_managers.records().get(&id).cloned();
-            let cloak = self.cloaks.records().get(&id).copied();
-            let Some(entity) = self.entities.get_mut(id) else {
-                continue;
-            };
-            match capture_manager {
-                Some(record) => entity.install_capture_manager(Box::new(record)),
-                None => entity.clear_capture_manager(),
-            }
-            entity.install_cloak(cloak.map(Box::new));
-        }
-        #[cfg(debug_assertions)]
-        {
-            self.debug_assert_capture_managers();
-            self.debug_assert_spawn_managers();
-            self.debug_assert_cloaks();
-        }
-    }
-}
-
-impl ObjectSubstrate {
     /// Shared identity source for every modeled runtime `AbstractClass` analogue.
     ///
     /// `AbstractClass::Create_ID @ 0x00410230` delegates to
@@ -631,16 +336,12 @@ impl ObjectSubstrate {
         self.next_stable_object_id.allocate(&self.entities)
     }
 
-    /// Restore-time validation of the substrate's monotonic counters and the
-    /// deserialized LogicVector (F13; moved verbatim from
-    /// `restore_after_snapshot_load`, which remains the ordered coordinator).
-    /// Returns the validated logic-member set so the coordinator's store
-    /// cross-checks read exactly what was admitted here.
+    /// Validate the object cursor, display and saved turn order in file order.
     pub(crate) fn validate_restored_counters_and_logic(
         &self,
         highest_id: u64,
         identities: &std::collections::BTreeMap<u64, &'static str>,
-    ) -> Result<std::collections::BTreeSet<u64>, crate::sim::snapshot_restore::SnapshotRestoreError> {
+    ) -> Result<(), crate::sim::snapshot_restore::SnapshotRestoreError> {
         use crate::sim::snapshot_restore::SnapshotRestoreError;
         if self.next_stable_object_id.peek() <= highest_id {
             return Err(SnapshotRestoreError::ObjectIdCounterBehind {
@@ -649,21 +350,21 @@ impl ObjectSubstrate {
             });
         }
 
-        let mut seen_logic = std::collections::BTreeSet::new();
         for &object_id in self.display.ordered_ids() {
             if !identities.contains_key(&object_id) {
                 return Err(SnapshotRestoreError::MissingDisplayIdentity { object_id });
             }
         }
-        for object_id in self.logic.iter() {
-            if !seen_logic.insert(object_id) {
+        let duplicate = self.logic.first_duplicate_index();
+        for (index, object_id) in self.logic.iter().enumerate() {
+            if Some(index) == duplicate {
                 return Err(SnapshotRestoreError::DuplicateLogicIdentity { object_id });
             }
             if !identities.contains_key(&object_id) {
                 return Err(SnapshotRestoreError::MissingLogicIdentity { object_id });
             }
         }
-        Ok(seen_logic)
+        Ok(())
     }
 
     // State-hash folds over substrate-owned occupation state (F13).

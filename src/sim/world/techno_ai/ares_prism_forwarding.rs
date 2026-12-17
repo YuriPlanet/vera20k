@@ -1162,31 +1162,26 @@ fn start_charge_anim(
         &mut *fog,
         &mut *sounds,
         &mut *projectiles,
-        &mut *waves,
         &mut *expiry_listeners,
-        smudge_grid_slot.as_ref(),
         &mut *alpha_shapes,
         id,
         ACTIVE_ANIM_SLOT,
     );
-    let Some((entity, health, object)) = substrate
-        .entities
-        .get_with_core(id)
-        .and_then(|(entity, core)| {
-            Some((
-                entity,
-                core.health(),
-                interner.object_type(entity.type_ref(), rules)?,
-            ))
-        })
+    let Some((entity, health, object)) =
+        substrate
+            .entities
+            .get_with_core(id)
+            .and_then(|(entity, core)| {
+                Some((
+                    entity,
+                    core.health(),
+                    interner.object_type(entity.type_ref(), rules)?,
+                ))
+            })
     else {
         return;
     };
-    let damaged = requested_damage_state(
-        health,
-        object.strength,
-        rules.general.condition_yellow,
-    );
+    let damaged = requested_damage_state(health, object.strength, rules.general.condition_yellow);
     let garrisoned = !entity.passenger_role().occupants().is_empty();
     let _ = set_building_anim_slot(
         object_placement_scope_depth,

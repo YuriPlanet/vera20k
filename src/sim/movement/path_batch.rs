@@ -403,6 +403,32 @@ mod path_schedule;
 #[path = "vehicle_files.rs"]
 mod vehicle_files;
 
+/// Coordinated movers by current entity slot, built once for the read-only
+/// actor page pass. A slot-indexed bit avoids two ordered-map probes for every
+/// waiting mover on the workers.
+#[derive(Default)]
+pub(crate) struct CoordinatedSlots {
+    bits: Vec<u64>,
+}
+
+impl CoordinatedSlots {
+    #[inline]
+    fn insert(&mut self, slot: EntitySlot) {
+        let index = slot.index();
+        if let Some(word) = self.bits.get_mut(index >> 6) {
+            *word |= 1u64 << (index & 63);
+        }
+    }
+
+    #[inline]
+    fn contains(&self, slot: EntitySlot) -> bool {
+        let index = slot.index();
+        self.bits
+            .get(index >> 6)
+            .is_some_and(|word| word & (1u64 << (index & 63)) != 0)
+    }
+}
+
 /// The path searches waiting for the next frame, and this frame's answers.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct PathBatch {
@@ -815,11 +841,45 @@ impl PathBatch {
     /// staggered poll of the road ahead. Keep the exact continuation
     /// for the next turn. Coordinated moves always check their file.
     pub(crate) fn waiting(&self, slot: EntitySlot, id: u64, frame: u32) -> Option<WaitingRequest> {
+        let request = self.waiting_request(slot, id, frame)?;
+        (!self.coordinated(id)).then_some(request)
+    }
+
+    /// [`Self::waiting`] with the coordinated set resolved once for this pass.
+    pub(crate) fn waiting_with(
+        &self,
+        slot: EntitySlot,
+        id: u64,
+        frame: u32,
+        coordinated: &CoordinatedSlots,
+    ) -> Option<WaitingRequest> {
+        let request = self.waiting_request(slot, id, frame)?;
+        (!coordinated.contains(slot)).then_some(request)
+    }
+
+    #[inline]
+    fn waiting_request(&self, slot: EntitySlot, id: u64, frame: u32) -> Option<WaitingRequest> {
         if !self.congested || frame.wrapping_add(id as u32) % TRAFFIC_POLL == 0 {
             return None;
         }
-        let request = self.dispatch.waiting(slot, id)?;
-        (!self.coordinated(id)).then_some(request)
+        self.dispatch.waiting(slot, id)
+    }
+
+    /// Resolve the current slots of every paced mover and vehicle file member
+    /// while the entity layout is frozen.
+    pub(crate) fn coordinated_slots(&self, entities: &EntityStore) -> CoordinatedSlots {
+        if self.paced.is_empty() && self.files.is_empty() {
+            return CoordinatedSlots::default();
+        }
+        let mut slots = CoordinatedSlots {
+            bits: vec![0; entities.slot_count().div_ceil(64)],
+        };
+        for &id in self.paced.keys().chain(self.files.keys()) {
+            if let Some(slot) = entities.slot_of(id) {
+                slots.insert(slot);
+            }
+        }
+        slots
     }
 
     fn coordinated(&self, id: u64) -> bool {
@@ -1217,6 +1277,7 @@ fn prepare_path_turn(
         {
             movement_pass_cache.blocker_plane(
                 entities,
+                Some(frame),
                 grid,
                 Some(terrain),
                 terrain_objects,

@@ -306,6 +306,13 @@ pub struct SpawnManagerStore {
 }
 
 impl SpawnManagerStore {
+    /// Restart only the managers this store owns. Their links are unchanged.
+    pub(crate) fn restart_after_player_load(&mut self, frame: i32) {
+        for manager in self.records.values_mut() {
+            manager.restart_timers_after_load(frame);
+        }
+    }
+
     pub(crate) fn records(&self) -> &BTreeMap<u64, SpawnManagerState> {
         &self.records
     }
@@ -1877,7 +1884,6 @@ impl SpawnHost for WorldSpawn<'_, '_> {
             &mut self.sim.lifecycle_test_events,
             &mut self.sim.sound_events,
             &mut self.sim.projectiles,
-            &mut self.sim.waves,
             &mut self.sim.map.resolved_terrain,
             &self.sim.map.shared_cell_dummy,
             &mut self.sim.map.overlay_grid,

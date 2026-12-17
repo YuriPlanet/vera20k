@@ -332,7 +332,6 @@ fn apply_radiation_site_damage(
                         &mut world.lifecycle_test_events,
                         &mut world.sound_events,
                         &mut world.projectiles,
-                        &mut world.waves,
                         &mut world.houses,
                         &world.effect_anims,
                         &mut world.map.resolved_terrain,
@@ -391,7 +390,6 @@ fn apply_radiation_site_damage(
                         sounds: &mut world.sound_events,
                         projectiles: &mut world.projectiles,
                         warhead_anim_runtime: &mut world.warhead_anim_runtime,
-                        waves: &mut world.waves,
                         houses: &mut world.houses,
                         effect_anims: &world.effect_anims,
                         resolved_terrain: &mut world.map.resolved_terrain,
@@ -728,8 +726,7 @@ pub(crate) fn radiation_reaches_building(
                 }
                 rules.radiation.use_global_rad_application_delay
                     || (effective.application_delay_building > 0
-                        && binary_frame
-                            .is_multiple_of(effective.application_delay_building as u32))
+                        && binary_frame.is_multiple_of(effective.application_delay_building as u32))
             })
         },
     )

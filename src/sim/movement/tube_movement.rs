@@ -1625,6 +1625,8 @@ mod tests {
                 y: 200,
                 z: 0,
             });
+        sim.substrate.entities.set_steady(1);
+        assert!(sim.substrate.entities.is_steady(1));
         assert_eq!(
             track_tube_head(
                 sim.playfield_bounds(),
@@ -1643,6 +1645,7 @@ mod tests {
             ),
             Ok(true)
         );
+        assert!(!sim.substrate.entities.is_steady(1));
         let vehicle = sim.substrate.entities.get(1).unwrap();
         assert_eq!(
             vehicle.low_bridge_tube_state(),

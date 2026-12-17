@@ -94,7 +94,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
@@ -111,7 +110,6 @@ use crate::sim::world::techno_select;
 use crate::sim::world::terrain_cell_level;
 use crate::sim::world::unlimbo_alpha_shape;
 use crate::sim::world::unlimbo_class_entry;
-use crate::sim::world::unregister_non_entity_object;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, Simulation,
     UninitContext,
@@ -595,9 +593,7 @@ impl Simulation {
                     &mut self.native_unique_ids,
                     &mut self.lifecycle_test_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     self.map.resolved_terrain.as_ref(),
-                    self.map.smudge_grid.as_ref(),
                     &mut self.alpha_shapes,
                     system,
                     glam::IVec3::new(location.x, location.y, location.z),
@@ -1526,7 +1522,7 @@ pub(crate) fn prepare_limbo_launch(
     // of a human player's house (IsHumanPlayer 0x0050B6F0, 0x006FF786)
     // jumping an Infantry target.
     let reselect = object.reselect_if_limboed
-        && entity.seldom.selection.is_selected()
+        && entities.is_selected(firer)
         && house_is_human_player(session, houses, entity.owner())
         && target_infantry;
     if reselect {
@@ -1557,7 +1553,6 @@ pub(crate) fn finish_limbo_launch(
     terrain_objects: &mut TerrainObjectStore,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &WorldMap,
     alpha_shapes: &mut AlphaShapes,
@@ -1593,14 +1588,7 @@ pub(crate) fn finish_limbo_launch(
     if parasite && let Some(bullet) = bullet {
         let flat = substrate.display.layer_of(bullet)
             == Some(crate::sim::world::display_layers::DisplayLayer::SURFACE);
-        if unregister_non_entity_object(
-            substrate,
-            terrain_objects,
-            projectiles,
-            waves,
-            map.smudge_grid.as_ref(),
-            bullet,
-        ) {
+        if substrate.withdraw_non_actor(bullet) {
             projectiles.set_owner(bullet, firer);
             Simulation::construct_bullet_scheme(
                 interner,
@@ -1610,16 +1598,8 @@ pub(crate) fn finish_limbo_launch(
                 bullet,
                 rules,
             );
-            let registered = register_projectile(
-                substrate,
-                terrain_objects,
-                lifecycle_test_events,
-                projectiles,
-                waves,
-                map.smudge_grid.as_ref(),
-                bullet,
-                flat,
-            );
+            let registered =
+                register_projectile(substrate, lifecycle_test_events, projectiles, bullet, flat);
             debug_assert!(registered);
             unlimbo_alpha_shape(
                 &substrate.entities,

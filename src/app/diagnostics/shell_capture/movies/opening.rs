@@ -1135,7 +1135,7 @@ impl OpeningCapture {
     pub(super) fn receipt(
         &self,
         platform: &PlatformState,
-        renderer: &RendererState,
+        renderer: &mut RendererState,
         frontend: &ShellFrontendView<'_>,
         match_state: &ShellMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,

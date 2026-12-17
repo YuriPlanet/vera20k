@@ -1190,6 +1190,8 @@ fn break_depot_contact(
 pub(crate) struct PendingEntry(Option<u64>);
 
 impl PendingEntry {
+    pub(crate) const EMPTY: Self = Self(None);
+
     /// The Techno waited for.
     pub(crate) const fn get(self) -> Option<u64> {
         self.0
@@ -1597,9 +1599,7 @@ fn idle_service_art(
             &mut *fog,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut *expiry_listeners,
-            smudge_grid_slot.as_ref(),
             &mut *alpha_shapes,
             depot,
             8,
@@ -1610,9 +1610,7 @@ fn idle_service_art(
             &mut *fog,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut *expiry_listeners,
-            smudge_grid_slot.as_ref(),
             &mut *alpha_shapes,
             depot,
             11,
@@ -1687,9 +1685,7 @@ fn idle_service_art(
             &mut *fog,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut *expiry_listeners,
-            smudge_grid_slot.as_ref(),
             &mut *alpha_shapes,
             depot,
             8,
@@ -1700,9 +1696,7 @@ fn idle_service_art(
             &mut *fog,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut *expiry_listeners,
-            smudge_grid_slot.as_ref(),
             &mut *alpha_shapes,
             depot,
             11,
@@ -1923,9 +1917,7 @@ fn construction_yard_repair(
                 &mut *fog,
                 &mut *sounds,
                 &mut *projectiles,
-                &mut *waves,
                 &mut *expiry_listeners,
-                smudge_grid_slot.as_ref(),
                 &mut *alpha_shapes,
                 yard,
                 7,

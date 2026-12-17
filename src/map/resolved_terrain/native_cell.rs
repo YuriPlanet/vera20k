@@ -24,6 +24,8 @@ pub struct SharedCellDummySnapshot {
 pub struct CellClassProjectionView {
     pub signed_level: i32,
     pub raw_flags_0x1180: u32,
+    /// Whether this lookup landed on the shared dummy (and stamped its coord).
+    pub missed: bool,
 }
 
 /// Send-safe identity handle for MapClass's process-global fallback `CellClass`.
@@ -620,6 +622,7 @@ impl<'a> NativeCellQuery<'a> {
         CellClassProjectionView {
             signed_level: i32::from(self.ground_fields(cell).0 as i8),
             raw_flags_0x1180: self.flags(cell) & MODELED_CELLCLASS_BRIDGE_FLAG_MASK,
+            missed: matches!(cell, NativeCellIdentity::Dummy),
         }
     }
 }
@@ -1671,6 +1674,7 @@ impl ResolvedTerrainGrid {
             return CellClassProjectionView {
                 signed_level: i32::from(hot.level as i8),
                 raw_flags_0x1180: hot.raw_flags & MODELED_CELLCLASS_BRIDGE_FLAG_MASK,
+                missed: false,
             };
         }
         self.shared_cell_dummy.stamp_coord(x, y);
@@ -1678,6 +1682,7 @@ impl ResolvedTerrainGrid {
         CellClassProjectionView {
             signed_level: i32::from(dummy.level),
             raw_flags_0x1180: dummy.bridge_flags_0x1180,
+            missed: true,
         }
     }
 

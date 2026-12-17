@@ -369,7 +369,7 @@ fn assert_retained_roles(sim: &Simulation, parent_id: u64, upgrade_id: u64, held
     if let Some((upgrade, upgrade_status)) = sim.substrate.entities.get_with_status(upgrade_id) {
         assert!(!upgrade_status.is_object_alive());
         assert!(upgrade_status.in_limbo() && !upgrade_status.cell_marked());
-        assert!(!upgrade.seldom.in_logic_vector.is_member());
+        assert!(!sim.in_logic_vector(upgrade.stable_id()));
     }
     let (held, held_status) = sim.substrate.entities.get_with_status(held_id).unwrap();
     assert!(held_status.in_limbo() && !held_status.cell_marked());

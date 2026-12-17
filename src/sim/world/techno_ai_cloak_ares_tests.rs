@@ -37,6 +37,7 @@ fn scene(rules: &RuleSet, kind: &str) -> (Simulation, u64) {
         .unwrap();
     // Unlimbo leaves a cloakable unit fully cloaked; start uncloaked.
     sim.substrate
+        .entities
         .install_cloak_record(id, crate::sim::cloak_disguise::CloakRuntime::new(0));
     (sim, id)
 }

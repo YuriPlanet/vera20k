@@ -1464,13 +1464,7 @@ fn native_initiate_warp_corpus() {
                 .link = Some(Box::default());
             chain(&mut sim, &rules, other, &[target], 555);
         }
-        sim.substrate
-            .entities
-            .get_mut(target)
-            .unwrap()
-            .seldom
-            .selection
-            .set_selected_for_test(true);
+        sim.substrate.entities.set_selected_for_test(target, true);
         if flag("gattling") {
             // Spun up with its loop playing, so one decay tick shows.
             let spun_up = crate::sim::combat::gattling::GattlingState::from_fields(0, 100, true);
@@ -1564,7 +1558,7 @@ fn native_initiate_warp_corpus() {
             "{name}: the original decays the victim by one tick"
         );
         assert_eq!(
-            !entity(&sim, target).seldom.selection.is_selected(),
+            !sim.substrate.entities.hot_of(target).unwrap().is_selected(),
             native("deselect"),
             "{name}: Deselect"
         );

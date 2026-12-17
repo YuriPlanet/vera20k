@@ -25,13 +25,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
-use crate::render::batch::BatchRenderer;
+use crate::render::batch::{BatchRenderer, BatchTexture};
 use crate::render::picture_atlas::{
     HdSource, HouseColor, PAGE_GAP, PageSprite, PictureFile, PictureFrameId, PictureFrameStream,
     PicturePage, ZOOM_OUT_LEVELS, hd_page_sprite, page_levels, page_scale,
 };
 use crate::render::picture_zoom::PictureHdPage;
-use crate::render::sprite_atlas::{ShpSpriteEntry, ShpSpriteKey, SpriteAtlasPage};
+use crate::render::sprite_atlas::{ShpSpriteEntry, ShpSpriteKey};
 
 /// A frame of art above 1x, as [`Slot::state`] holds it.
 const IDLE: u8 = 0;
@@ -318,7 +318,7 @@ impl PictureStream {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
-        pages: &mut Vec<SpriteAtlasPage>,
+        pages: &mut Vec<BatchTexture>,
         picture_pages: &mut HashSet<usize>,
         entries: &HashMap<ShpSpriteKey, ShpSpriteEntry>,
         zoomed_in: bool,
@@ -472,7 +472,7 @@ impl PictureStream {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
-        pages: &mut Vec<SpriteAtlasPage>,
+        pages: &mut Vec<BatchTexture>,
         picture_pages: &mut HashSet<usize>,
         entries: &HashMap<ShpSpriteKey, ShpSpriteEntry>,
     ) -> u64 {
@@ -528,7 +528,7 @@ impl PictureStream {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
-        pages: &mut Vec<SpriteAtlasPage>,
+        pages: &mut Vec<BatchTexture>,
         picture_pages: &mut HashSet<usize>,
         entries: &HashMap<ShpSpriteKey, ShpSpriteEntry>,
         slot: u32,
@@ -555,9 +555,7 @@ impl PictureStream {
                 let hd = PictureHdPage::empty(device, side, self.levels(scale));
                 self.pool.pages[page].atlas_page = pages.len();
                 picture_pages.insert(pages.len());
-                pages.push(SpriteAtlasPage {
-                    texture: hd.texture(device, batch),
-                });
+                pages.push(hd.texture(device, batch));
                 self.gpu.push(hd);
             }
             Fresh::Cleared(slots) => {
@@ -566,7 +564,7 @@ impl PictureStream {
             Fresh::Replaced(slots) => {
                 self.revert(&slots);
                 let hd = PictureHdPage::empty(device, side, self.levels(scale));
-                pages[self.pool.pages[page].atlas_page].texture = hd.texture(device, batch);
+                pages[self.pool.pages[page].atlas_page] = hd.texture(device, batch);
                 self.gpu[page] = hd;
             }
         }

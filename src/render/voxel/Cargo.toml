@@ -1,0 +1,37 @@
+[package]
+name = "vera20k-render-voxel"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Voxel transforms, lighting, rasterization and shadow stencils"
+publish = false
+build = "../../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+[package.metadata.test-groups]
+render-voxel = ["render"]
+
+[features]
+wasm = ["vera20k-util/wasm", "vera20k-assets/wasm"]
+test-focus = []
+tests-render-voxel = []
+
+[dependencies]
+glam = { workspace = true }
+vera20k-assets = { path = "../../assets" }
+vera20k-util = { path = "../../util" }
+
+[dev-dependencies]
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+# Only retail fixture tests load a stock map.
+vera20k-map = { path = "../../map", features = ["test-support"] }
+vera20k-util = { path = "../../util", features = ["test-support"] }
+
+[lints]
+workspace = true

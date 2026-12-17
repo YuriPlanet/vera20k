@@ -397,19 +397,14 @@ const CELLS_TO_REMOVE: &[(&str, usize, Why)] = &[
     ("app/match_runtime/sim_host.rs", 1, SIM_HOST),
     ("app/mobile_hud.rs", 5, OWNERLESS),
     ("app/presentation/frame_cache.rs", 1, SIM_HOST),
-    ("app/presentation/instances/fogged.rs", 1, LENT_CELL),
-    ("app/presentation/instances/model_art.rs", 5, LENT_CELL),
     ("app/presentation/instances/overlays.rs", 1, LENT_CELL),
-    ("app/presentation/instances/shp.rs", 3, LENT_CELL),
-    ("app/presentation/instances/units.rs", 5, LENT_CELL),
-    ("app/presentation/state.rs", 7, SHARED_DRAW),
+    ("app/presentation/state.rs", 3, SHARED_DRAW),
     ("app/presentation/unit_motion.rs", 2, SHARED_DRAW),
-    ("app/renderer_state.rs", 4, VISITOR_FRAME),
     ("app/state/platform/hardware_cursor.rs", 2, SHARED_DRAW),
     ("render/batch.rs", 2, SHARED_CAMERA),
     ("render/bit_font.rs", 11, SHARED_FONT),
     ("render/screenshot.rs", 2, SHELL_COMPOSITION),
-    ("render/unit_atlas.rs", 5, FIRST_USE_PICTURES),
+    ("render/unit_atlas.rs", 3, FIRST_USE_PICTURES),
     ("ui/multiplayer_setup.rs", 2, PAINT_STATE),
     ("ui/wol_buddy.rs", 2, PAINT_STATE),
 ];
@@ -452,12 +447,6 @@ const SHARED_DRAW: Why = Why(
     "SHARED_DRAW",
     "written by draws, visitors or the tick's callbacks that share its owner (the match, the \
      renderer, the platform or the app state) through `&`",
-);
-const VISITOR_FRAME: Why = Why(
-    "VISITOR_FRAME",
-    "this frame's posed bodies and declared models (`UnitFrameCaches`), which the unit and \
-     building visitors, alive at once over the shared renderer, write; they go with the \
-     `LENT_CELL` visitors",
 );
 const SHARED_CAMERA: Why = Why(
     "SHARED_CAMERA",

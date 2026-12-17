@@ -7,8 +7,6 @@ use crate::sim::cloak_disguise::update_unit_disguise;
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::LocomotorState;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 fn mirage(destination: Option<DriveCoord>) -> (Simulation, RuleSet) {
@@ -236,7 +234,10 @@ fn whole_unit_fixture(
             json!([position.x, position.y, position.z]),
             actors[role]["xyz"]
         );
-        assert_eq!(json!(entity_core.health().current()), actors[role]["health"]);
+        assert_eq!(
+            json!(entity_core.health().current()),
+            actors[role]["health"]
+        );
         if actors[role]["limbo"] != 0 {
             assert_eq!(
                 role, "candidate",
@@ -338,18 +339,18 @@ fn whole_unit_fixture(
             let foot = &first["foot_before"];
             hot.mission_mut_for_test()
                 .apply_test_fixture(MissionTestFixture {
-                current: MissionId::from_raw(signed(&foot["mission"])),
-                suspended: MissionId::NONE,
-                queued: MissionId::from_raw(signed(&foot["queued"])),
-                movement_bypass_latch: 0,
-                handler_state: signed(&foot["status"]) as u32,
-                mission_start_frame: frame,
-                ai_counter: signed(&foot["visit"]) as u32,
-                dispatch_timer: MissionDispatchTimer::from_raw(
-                    signed(&foot["dispatch"][0]),
-                    signed(&foot["dispatch"][1]),
-                ),
-            });
+                    current: MissionId::from_raw(signed(&foot["mission"])),
+                    suspended: MissionId::NONE,
+                    queued: MissionId::from_raw(signed(&foot["queued"])),
+                    movement_bypass_latch: 0,
+                    handler_state: signed(&foot["status"]) as u32,
+                    mission_start_frame: frame,
+                    ai_counter: signed(&foot["visit"]) as u32,
+                    dispatch_timer: MissionDispatchTimer::from_raw(
+                        signed(&foot["dispatch"][0]),
+                        signed(&foot["dispatch"][1]),
+                    ),
+                });
             hot.status_mut_for_test()
                 .set_on_bridge_for_test(foot["on_bridge"] != 0);
             hot.body_facing_mut().snap(
@@ -372,9 +373,13 @@ fn whole_unit_fixture(
             assert_eq!(before["limbo"], 1);
             entity.infantry = Some(InfantryRuntime::new());
         }
-        fixture.sim.substrate.entities.insert_with_hot_for_test(entity, hot);
+        fixture
+            .sim
+            .substrate
+            .entities
+            .insert_with_hot_for_test(entity, hot);
         if before["limbo"] == 0 {
-            let foot = &first["before"];
+            let foot = &first["foot_before"];
             fixture
                 .sim
                 .substrate
@@ -385,8 +390,6 @@ fn whole_unit_fixture(
                     signed(&foot["targeting_timer"][0]) as u32,
                     signed(&foot["targeting_timer"][2]) as u32,
                 ));
-        }
-        if before["limbo"] == 0 {
             fixture.sim.substrate.occupancy.add(
                 rx,
                 ry,
@@ -433,14 +436,7 @@ fn whole_unit_fixture(
         sorted(native_order("ground_display")),
         "independent Display membership"
     );
-    set_logic_order_for_test(
-        &mut fixture.sim.substrate,
-        &mut fixture.sim.terrain_objects,
-        &mut fixture.sim.projectiles,
-        &mut fixture.sim.waves,
-        fixture.sim.map.smudge_grid.as_ref(),
-        native_order("logic"),
-    );
+    fixture.sim.set_logic_order_for_test(native_order("logic"));
     for (role, before) in actors.as_object().unwrap() {
         let id = pointers[roles[role].as_str().unwrap()];
         let (entity, status) = fixture.sim.substrate.entities.get_with_status(id).unwrap();
@@ -449,13 +445,9 @@ fn whole_unit_fixture(
             before["alive"] != 0,
             "{role}: alive"
         );
+        assert_eq!(status.in_limbo(), before["limbo"] != 0, "{role}: Limbo");
         assert_eq!(
-            status.in_limbo(),
-            before["limbo"] != 0,
-            "{role}: Limbo"
-        );
-        assert_eq!(
-            entity.seldom.in_logic_vector.is_member(),
+            fixture.sim.in_logic_vector(entity.stable_id()),
             before["logic_registered"] != 0,
             "{role}: Logic registration"
         );
@@ -507,6 +499,21 @@ fn assert_whole_unit_state(
         .entities
         .get_with_core(fixture.actor)
         .unwrap();
+    let timer = fixture
+        .sim
+        .substrate
+        .entities
+        .passive_scan(fixture.actor)
+        .unwrap()
+        .timer();
+    assert_eq!(
+        [timer.start_frame() as i32, timer.duration() as i32],
+        [
+            signed(&foot["targeting_timer"][0]),
+            signed(&foot["targeting_timer"][2])
+        ],
+        "{name}: passive targeting timer"
+    );
     let status = actor_core.status();
     assert_eq!(
         json!(actor_core.health().current()),

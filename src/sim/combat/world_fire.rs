@@ -36,7 +36,6 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -45,7 +44,6 @@ use crate::sim::vision::FogState;
 use crate::sim::vision::RevealViewers;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::DiscoveryFollowUps;
@@ -1437,7 +1435,7 @@ fn uncloak_to_fire(
     let binary_frame = session.binary_frame();
     // `UnitClass::Fire_At_Target @ 0x00736DF0` case 9 invokes virtual
     // `StartUncloaking +0x45C @ 0x007036C0` after rechecking CanFireAt.
-    let start = substrate.update_cloak(id, |cloak| {
+    let start = substrate.entities.update_cloak(id, |cloak| {
         cloak.start_uncloaking(
             binary_frame as i32,
             obj.cloaking_speed,
@@ -2671,9 +2669,7 @@ fn fireat_attached_system(
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     terrain: Option<&ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     weapon: &WeaponType,
@@ -2688,9 +2684,7 @@ fn fireat_attached_system(
         native_unique_ids_slot,
         lifecycle_test_events,
         projectiles,
-        waves,
         terrain,
-        smudge_grid,
         alpha_shapes,
         type_id,
         launch,
@@ -3783,9 +3777,7 @@ pub(super) fn emit_admitted_fire(
             &mut world.native_unique_ids,
             &mut world.lifecycle_test_events,
             &mut world.projectiles,
-            &mut world.waves,
             world.map.resolved_terrain.as_ref(),
-            world.map.smudge_grid.as_ref(),
             &mut world.alpha_shapes,
             rules,
             weapon,
@@ -3821,9 +3813,7 @@ pub(super) fn emit_admitted_fire(
             &mut world.native_unique_ids,
             &mut world.lifecycle_test_events,
             &mut world.projectiles,
-            &mut world.waves,
             world.map.resolved_terrain.as_ref(),
-            world.map.smudge_grid.as_ref(),
             &mut world.alpha_shapes,
             rules,
             weapon,
@@ -3873,9 +3863,7 @@ pub(super) fn emit_admitted_fire(
                     &mut world.native_unique_ids,
                     &mut world.lifecycle_test_events,
                     &mut world.projectiles,
-                    &mut world.waves,
                     world.map.resolved_terrain.as_ref(),
-                    world.map.smudge_grid.as_ref(),
                     &mut world.alpha_shapes,
                     type_id,
                     glam::IVec3::new(
@@ -4024,7 +4012,6 @@ pub(super) fn emit_admitted_fire(
             &mut world.lifecycle_test_events,
             &mut world.sound_events,
             &mut world.projectiles,
-            &mut world.waves,
             &world.effect_anims,
             &mut world.map.resolved_terrain,
             &world.map.shared_cell_dummy,
@@ -4034,6 +4021,7 @@ pub(super) fn emit_admitted_fire(
             &mut world.alpha_shapes,
             rules,
             event,
+            Some(&world.houses),
         );
         // Sonic6FF470 precedes the independent later-effect ladder.
         if weapon.is_sonic && callbacks_enabled(&world.receiver_fixture) {
@@ -4047,7 +4035,6 @@ pub(super) fn emit_admitted_fire(
                 &world.fog,
                 &world.house_alliances,
                 &mut world.lifecycle_test_events,
-                &mut world.projectiles,
                 &mut world.waves,
                 &mut world.active_wave_links,
                 &world.houses,
@@ -4088,12 +4075,10 @@ pub(super) fn emit_admitted_fire(
         &mut world.lifecycle_outputs,
         &mut world.lifecycle_test_events,
         &mut world.projectiles,
-        &mut world.waves,
         &world.effect_anims,
         world.map.resolved_terrain.as_ref(),
         &world.map.shared_cell_dummy,
         world.map.overlay_grid.as_ref(),
-        world.map.smudge_grid.as_ref(),
         &mut world.alpha_shapes,
         world.session.binary_frame(),
         rules,
@@ -4144,7 +4129,6 @@ pub(super) fn emit_admitted_fire(
             &world.fog,
             &world.house_alliances,
             &mut world.lifecycle_test_events,
-            &mut world.projectiles,
             &mut world.waves,
             &mut world.active_wave_links,
             &world.houses,
@@ -4178,7 +4162,6 @@ pub(super) fn emit_admitted_fire(
             &world.fog,
             &world.house_alliances,
             &mut world.lifecycle_test_events,
-            &mut world.projectiles,
             &mut world.waves,
             &mut world.active_wave_links,
             &world.houses,
@@ -4434,7 +4417,6 @@ fn fireat_tail(
             &mut world.terrain_objects,
             &mut world.lifecycle_test_events,
             &mut world.projectiles,
-            &mut world.waves,
             &world.houses,
             &world.map,
             &mut world.alpha_shapes,
@@ -4681,7 +4663,6 @@ fn commit_fire_bookkeeping(
                 &mut world.lifecycle_test_events,
                 &mut world.sound_events,
                 &mut world.projectiles,
-                &mut world.waves,
                 &mut world.map.resolved_terrain,
                 &world.map.shared_cell_dummy,
                 &mut world.map.overlay_grid,
@@ -4690,6 +4671,7 @@ fn commit_fire_bookkeeping(
                 &mut world.alpha_shapes,
                 drainer_id,
                 rules,
+                Some(&world.houses),
             );
             let placement_scope_depth = world.object_placement_scope_depth();
             crate::sim::teams::leave_team(

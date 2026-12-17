@@ -62,7 +62,6 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
@@ -756,13 +755,7 @@ impl Simulation {
                 );
                 // Release7462E2/74637A destroys this Bullet before the next
                 // constructor, including its common pointer-expiry broadcast.
-                destroy_unfired_projectile(
-                    &self.substrate.display,
-                    &mut self.substrate.call_follow_ups,
-                    &mut self.substrate.pending_delete,
-                    &self.projectiles,
-                    bullet_id,
-                );
+                destroy_unfired_projectile(&mut self.substrate, &self.projectiles, bullet_id);
                 self.apply_call_follow_ups(rules, effects);
             }
         }
@@ -939,7 +932,6 @@ pub(crate) fn aircraft_crash_smoke(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
@@ -1011,7 +1003,6 @@ pub(crate) fn aircraft_crash_smoke(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         houses,
         resolved_terrain,
         shared_cell_dummy,

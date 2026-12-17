@@ -85,7 +85,7 @@ pub(super) fn draw_native_object_pass<'a>(
     );
     let packed_binding = |target| match target {
         ObjectTexture::UnitAtlasPage(page) => unit_atlas
-            .and_then(|atlas| atlas.page_texture(page))
+            .and_then(|atlas| atlas.pages().get(page))
             .zip(palette_set)
             .map(|(texture, palette)| {
                 (
@@ -105,16 +105,12 @@ pub(super) fn draw_native_object_pass<'a>(
                 )
             }),
         ObjectTexture::ShpPage(page) => sprite_atlas
-            .and_then(|atlas| atlas.page(page))
-            .map(|page| (&page.texture.bind_group, zshape, PackedSpriteKind::Shp)),
+            .and_then(|atlas| atlas.pages().get(page))
+            .map(|page| (&page.bind_group, zshape, PackedSpriteKind::Shp)),
         ObjectTexture::SpriteAtlasEdit(page, crate::render::terrain_draw::TerrainPiece::Shadow) => {
-            sprite_atlas.and_then(|atlas| atlas.page(page)).map(|page| {
-                (
-                    &page.texture.bind_group,
-                    zshape,
-                    PackedSpriteKind::IndexMask,
-                )
-            })
+            sprite_atlas
+                .and_then(|atlas| atlas.pages().get(page))
+                .map(|page| (&page.bind_group, zshape, PackedSpriteKind::IndexMask))
         }
         ObjectTexture::TerrainShp(crate::render::terrain_draw::TerrainPiece::Body) => {
             overlay_atlas.map(|atlas| (&atlas.texture.bind_group, zshape, PackedSpriteKind::Shp))
@@ -421,9 +417,7 @@ impl StageReplay<'_> {
             if slot == 0 {
                 overlay_atlas.map(|atlas| &atlas.texture)
             } else {
-                sprite_atlas
-                    .and_then(|atlas| atlas.page(slot - 1))
-                    .map(|page| &page.texture)
+                sprite_atlas.and_then(|atlas| atlas.pages().get(slot - 1))
             }
         };
         // A destination edit's last pass only draws into the live colour and
@@ -653,11 +647,11 @@ impl StageReplay<'_> {
                 let ObjectTexture::ShpPage(page) = run.target else {
                     unreachable!("only SHP pages hold opaque bodies");
                 };
-                if let Some(page) = self.sprite_atlas.and_then(|atlas| atlas.page(page)) {
+                if let Some(page) = self.sprite_atlas.and_then(|atlas| atlas.pages().get(page)) {
                     pass.set_scissor_rect(x, y, width, height);
                     self.batch.draw_zsprite_counted_range(
                         pass,
-                        &page.texture,
+                        page,
                         self.zshape,
                         buffer,
                         start,
@@ -690,7 +684,7 @@ impl StageReplay<'_> {
             ObjectTexture::UnitAtlasPage(page) => {
                 if let (Some(palette), Some(texture)) = (
                     self.palette_set,
-                    self.unit_atlas.and_then(|atlas| atlas.page_texture(page)),
+                    self.unit_atlas.and_then(|atlas| atlas.pages().get(page)),
                 ) {
                     batch.draw_voxel_sprites_range(
                         pass,
@@ -720,21 +714,17 @@ impl StageReplay<'_> {
                 }
             }
             ObjectTexture::ShpPage(page) => {
-                if let Some(texture) = self.sprite_atlas.and_then(|atlas| atlas.page(page)) {
+                if let Some(texture) = self.sprite_atlas.and_then(|atlas| atlas.pages().get(page)) {
                     // The plan's Z policy selects the native leaf family:
                     // buildings write (`0x6E00` -> `0x004990e0`), everything
                     // else tests only (`0x2E00` -> `0x00494b60`).
                     match run.render_z {
-                        RenderZPolicy::None => batch.draw_passthrough_range(
-                            pass,
-                            &texture.texture,
-                            buffer,
-                            start,
-                            count,
-                        ),
+                        RenderZPolicy::None => {
+                            batch.draw_passthrough_range(pass, texture, buffer, start, count)
+                        }
                         RenderZPolicy::ReadOnly => batch.draw_zsprite_range(
                             pass,
-                            &texture.texture,
+                            texture,
                             self.zshape,
                             buffer,
                             start,
@@ -744,7 +734,7 @@ impl StageReplay<'_> {
                         RenderZPolicy::ReadWrite | RenderZPolicy::AlphaReadWrite => batch
                             .draw_zsprite_range(
                                 pass,
-                                &texture.texture,
+                                texture,
                                 self.zshape,
                                 buffer,
                                 start,

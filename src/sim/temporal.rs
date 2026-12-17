@@ -161,7 +161,6 @@ use crate::sim::superweapon::AresChronoWarps;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
@@ -954,7 +953,6 @@ impl Simulation {
                     lifecycle_test_events: &mut self.lifecycle_test_events,
                     sounds: &mut self.sound_events,
                     projectiles: &mut self.projectiles,
-                    waves: &mut self.waves,
                     houses: &self.houses,
                     resolved_terrain: &mut self.map.resolved_terrain,
                     shared_cell_dummy: &self.map.shared_cell_dummy,
@@ -1055,7 +1053,6 @@ struct TemporalChainOwners<'a> {
     lifecycle_test_events: &'a mut LifecycleTestEvents,
     sounds: &'a mut FrameChannel<SimSoundEvent>,
     projectiles: &'a mut ProjectileStore,
-    waves: &'a mut WaveStore,
     houses: &'a Houses,
     resolved_terrain: &'a mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &'a SharedCellDummy,
@@ -1091,7 +1088,6 @@ fn temporal_armor_multiplier(
         owners.lifecycle_test_events,
         owners.sounds,
         owners.projectiles,
-        owners.waves,
         owners.houses,
         owners.resolved_terrain,
         owners.shared_cell_dummy,
@@ -1362,7 +1358,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -1373,6 +1368,7 @@ impl Simulation {
                 location,
                 None,
                 rules,
+                Some(&self.houses),
             );
         }
         // 0x0071A917..0x0071A978: a Trainable attacker gains
@@ -2056,7 +2052,6 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.map.resolved_terrain,
             &self.map.shared_cell_dummy,
             &mut self.map.overlay_grid,
@@ -2067,6 +2062,7 @@ impl Simulation {
             coord,
             z_adjust,
             rules,
+            Some(&self.houses),
         )
     }
 }
@@ -2087,7 +2083,6 @@ pub(crate) fn spawn_once_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -2098,6 +2093,7 @@ pub(crate) fn spawn_once_anim(
     coord: AnimWorldCoord,
     z_adjust: Option<i32>,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     if anim_name.is_empty() {
         return;
@@ -2125,7 +2121,6 @@ pub(crate) fn spawn_once_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -2135,6 +2130,7 @@ pub(crate) fn spawn_once_anim(
         rules,
         descriptor,
         coord,
+        houses,
     ) {
         Ok(anim) => anim,
         Err(error) => {
@@ -2206,7 +2202,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -2239,7 +2234,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -2324,7 +2318,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -2383,7 +2376,6 @@ fn warp_foot_sparkle(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -2425,7 +2417,6 @@ fn warp_foot_sparkle(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -2436,6 +2427,7 @@ fn warp_foot_sparkle(
         coord,
         None,
         rules,
+        None,
     );
 }
 
@@ -2457,7 +2449,6 @@ fn temporal_building_sparkle(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -2531,7 +2522,6 @@ fn temporal_building_sparkle(
                     lifecycle_test_events,
                     sounds,
                     projectiles,
-                    waves,
                     resolved_terrain,
                     shared_cell_dummy,
                     overlay_grid,
@@ -2542,6 +2532,7 @@ fn temporal_building_sparkle(
                     coord,
                     Some(PORT_ANIM_Z_ADJUST),
                     rules,
+                    None,
                 );
             }
         }
@@ -2560,7 +2551,6 @@ fn temporal_building_sparkle(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -2571,6 +2561,7 @@ fn temporal_building_sparkle(
             building_coord,
             None,
             rules,
+            None,
         );
     }
 }

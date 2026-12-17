@@ -502,7 +502,7 @@ impl SlotScene {
         assert_eq!(anim.runtime().temporal_paused, erased);
         assert_eq!(anim.draw_runtime().forced_translucent, erased);
         assert!(sim.display_layers().layer_of(expected).is_some());
-        assert!(anim.in_logic_vector());
+        assert!(sim.in_logic_vector(expected));
     }
 
     pub(crate) fn resume_after_power_restoration(&mut self, released_slot: u64) -> u64 {

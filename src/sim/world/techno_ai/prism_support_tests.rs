@@ -229,11 +229,7 @@ impl Fixture {
         sim.power_states.map_mut_for_test().clear();
         sim.session.set_binary_frame_for_test(FRAME as u32);
         for &id in &spawned {
-            let (entity, mut hot) = sim
-                .substrate
-                .entities
-                .hot_slot_mut_for_test(id)
-                .unwrap();
+            let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
             assert!(
                 entity.building_art.anim_slots().iter().all(Option::is_none),
                 "the oracle's anim slots start empty"

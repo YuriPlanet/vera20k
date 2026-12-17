@@ -1,18 +1,15 @@
-//! The six manager tables in the snapshot envelope.
-//!
-//! `#5424` moved Miner, Bomb, Capture, Spawn, Slave and Cloak gameplay records
-//! into world-owned stores. The stores stay out of `ObjectSubstrate`'s wire
-//! form, so the envelope carries them in one block. A current save writes
-//! them from the stores; the old layout wrote the entity caches instead, and
-//! [`GameSnapshot`]'s converter moves those caches into this block.
+//! The save envelope always carries the same six ordered tables. Cloak
+//! and mind-control records belong to individual entities during play.
+//! Gather borrowed rows only at the save boundary.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::sim::bomb::Bomb;
 use crate::sim::capture_manager::CaptureManagerState;
 use crate::sim::cloak_disguise::CloakRuntime;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::miner::Miner;
 use crate::sim::slave_manager::SlaveManager;
 use crate::sim::spawn_manager::SpawnManagerState;
@@ -23,21 +20,40 @@ use crate::sim::world::Simulation;
 pub struct ManagerStoresRef<'a> {
     miners: &'a BTreeMap<u64, Miner>,
     bombs: &'a BTreeMap<u64, Bomb>,
-    capture_managers: &'a BTreeMap<u64, CaptureManagerState>,
+    #[serde(serialize_with = "serialize_rows")]
+    capture_managers: Vec<(u64, &'a CaptureManagerState)>,
     spawn_managers: &'a BTreeMap<u64, SpawnManagerState>,
     slave_managers: &'a BTreeMap<u64, SlaveManager>,
-    cloaks: &'a BTreeMap<u64, CloakRuntime>,
+    #[serde(serialize_with = "serialize_rows")]
+    cloaks: Vec<(u64, &'a CloakRuntime)>,
+}
+
+fn serialize_rows<T: Serialize, S: serde::Serializer>(
+    rows: &[(u64, &T)],
+    writer: S,
+) -> Result<S::Ok, S::Error> {
+    writer.collect_map(rows.iter().copied())
 }
 
 impl<'a> ManagerStoresRef<'a> {
     pub fn capture(sim: &'a Simulation) -> Self {
+        let mut capture_managers = Vec::new();
+        let mut cloaks = Vec::new();
+        for (id, actor) in sim.substrate.entities.iter_sorted() {
+            if let Some(manager) = actor.capture_manager() {
+                capture_managers.push((id, manager));
+            }
+            if let Some(cloak) = actor.cloak() {
+                cloaks.push((id, cloak));
+            }
+        }
         Self {
             miners: sim.substrate.miners.records(),
             bombs: sim.bombs.records(),
-            capture_managers: sim.substrate.capture_managers.records(),
+            capture_managers,
             spawn_managers: sim.substrate.spawn_managers.records(),
             slave_managers: sim.substrate.slave_managers.records(),
-            cloaks: sim.substrate.cloaks.records(),
+            cloaks,
         }
     }
 }
@@ -63,29 +79,29 @@ impl ManagerStores {
     /// Copy the stores into the owned form the converter writes. A normal save
     /// uses [`ManagerStoresRef`] and does not call this.
     pub fn capture(sim: &Simulation) -> Self {
+        let rows = ManagerStoresRef::capture(sim);
         Self {
-            miners: sim.substrate.miners.records().clone(),
-            bombs: sim.bombs.records().clone(),
-            capture_managers: sim.substrate.capture_managers.records().clone(),
-            spawn_managers: sim.substrate.spawn_managers.records().clone(),
-            slave_managers: sim.substrate.slave_managers.records().clone(),
-            cloaks: sim.substrate.cloaks.records().clone(),
+            miners: rows.miners.clone(),
+            bombs: rows.bombs.clone(),
+            capture_managers: rows
+                .capture_managers
+                .into_iter()
+                .map(|(id, manager)| (id, manager.clone()))
+                .collect(),
+            spawn_managers: rows.spawn_managers.clone(),
+            slave_managers: rows.slave_managers.clone(),
+            cloaks: rows
+                .cloaks
+                .into_iter()
+                .map(|(id, cloak)| (id, *cloak))
+                .collect(),
         }
     }
 
     /// Build the tables from the entity caches an old save carries. Used by
     /// the layout converter before it writes the current block.
     pub fn from_entity_caches(sim: &Simulation) -> Self {
-        let mut stores = Self {
-            // A live store already owns current bombs; an old layout decoded
-            // them off the entity wire slot into the compatibility map.
-            bombs: sim.bombs.records().clone(),
-            // Live records stay; an old layout's decoded slots add to them.
-            miners: sim.substrate.miners.records().clone(),
-            slave_managers: sim.substrate.slave_managers.records().clone(),
-            spawn_managers: sim.substrate.spawn_managers.records().clone(),
-            ..Self::default()
-        };
+        let mut stores = Self::capture(sim);
         stores
             .bombs
             .extend(crate::sim::game_entity::take_legacy_bombs());
@@ -98,14 +114,6 @@ impl ManagerStores {
         stores
             .spawn_managers
             .extend(crate::sim::game_entity::take_legacy_spawn_managers());
-        for (id, entity) in sim.substrate.entities.iter_sorted() {
-            if let Some(record) = entity.capture_manager() {
-                stores.capture_managers.insert(id, record.clone());
-            }
-            if let Some(record) = entity.cloak() {
-                stores.cloaks.insert(id, *record);
-            }
-        }
         stores
     }
 
@@ -119,35 +127,46 @@ impl ManagerStores {
             miner.adopt_storage(&mut sim.substrate.entities, id);
         }
         self.install(sim);
-        Self::mirror_caches(sim);
+        #[cfg(debug_assertions)]
+        sim.substrate.debug_assert_spawn_managers();
     }
 
-    /// Install the decoded tables, dropping records whose entity the world
-    /// did not admit. Entity caches are mirrored later, once the rest of the
-    /// restore has run.
+    /// Restore only admitted owners. Installing a second time must also
+    /// clear any stale attachments absent from the incoming tables.
     pub fn install(&self, sim: &mut Simulation) {
-        let ids: BTreeSet<u64> = sim.substrate.entities.keys_sorted().into_iter().collect();
-        sim.substrate
-            .restore_miners(only_entities(self.miners.clone(), &ids));
-        sim.substrate
-            .capture_managers
-            .replace_records(only_entities(self.capture_managers.clone(), &ids));
-        sim.substrate
+        let world = &mut sim.substrate;
+        world.restore_miners(only_entities(&self.miners, &world.entities));
+        world
             .spawn_managers
-            .replace_records(only_entities(self.spawn_managers.clone(), &ids));
-        sim.substrate
+            .replace_records(only_entities(&self.spawn_managers, &world.entities));
+        world
             .slave_managers
-            .replace_records(only_entities(self.slave_managers.clone(), &ids));
-        sim.substrate
-            .cloaks
-            .replace_records(only_entities(self.cloaks.clone(), &ids));
+            .replace_records(only_entities(&self.slave_managers, &world.entities));
         sim.bombs
-            .replace_records(only_entities(self.bombs.clone(), &ids));
-    }
-
-    /// Replace the entity caches with the authoritative table records.
-    pub fn mirror_caches(sim: &mut Simulation) {
-        sim.substrate.mirror_manager_caches();
+            .replace_records(only_entities(&self.bombs, &world.entities));
+        world.entities.for_each_entry_mut(
+            |_| true,
+            |entry| {
+                let id = entry.id();
+                let manager = self.capture_managers.get(&id);
+                let cloak = self.cloaks.get(&id);
+                let manager_changed = entry.get().capture_manager() != manager;
+                let cloak_changed = entry.get().cloak() != cloak;
+                if !manager_changed && !cloak_changed {
+                    return;
+                }
+                let actor = entry.into_mut();
+                if manager_changed {
+                    match manager {
+                        Some(manager) => actor.install_capture_manager(Box::new(manager.clone())),
+                        None => actor.clear_capture_manager(),
+                    }
+                }
+                if cloak_changed {
+                    actor.install_cloak(cloak.copied().map(Box::new));
+                }
+            },
+        );
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -181,9 +200,10 @@ impl ManagerStores {
     }
 }
 
-fn only_entities<T>(records: BTreeMap<u64, T>, ids: &BTreeSet<u64>) -> BTreeMap<u64, T> {
+fn only_entities<T: Clone>(records: &BTreeMap<u64, T>, entities: &EntityStore) -> BTreeMap<u64, T> {
     records
-        .into_iter()
-        .filter(|(id, _)| ids.contains(id))
+        .iter()
+        .filter(|(id, _)| entities.contains(**id))
+        .map(|(&id, record)| (id, record.clone()))
         .collect()
 }

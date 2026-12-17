@@ -306,40 +306,23 @@ impl From<Entry> for Registration {
     }
 }
 
-/// Minimum registrations before slot ranges are enlisted in parallel;
-/// smaller passes stay on the single-threaded path.
+/// Smaller passes and passes with missing slots stay on the caller.
 const PARALLEL_ENLIST_MIN: usize = 4096;
 
-/// One worker's retained output for its slot-range slice of a parallel pass.
-struct PartScratch {
+/// One contiguous range of slots, or the whole pass when running serially.
+#[derive(Default)]
+struct Enlistment {
     lanes: [Lane; LANES],
     detours: Vec<u32>,
-    retries: Vec<(u64, WaitingRequest)>,
+    recursions: Vec<u32>,
     waiting: usize,
-    slot_start: usize,
-    slot_end: usize,
 }
 
-impl Default for PartScratch {
-    fn default() -> Self {
-        Self {
-            lanes: std::array::from_fn(|_| Lane::default()),
-            detours: Vec::new(),
-            retries: Vec::new(),
-            waiting: 0,
-            slot_start: 0,
-            slot_end: 0,
-        }
-    }
-}
-
-impl PartScratch {
-    fn prepare(&mut self, slot_start: usize, slot_end: usize) {
-        self.slot_start = slot_start;
-        self.slot_end = slot_end;
+impl Enlistment {
+    fn clear(&mut self) {
         self.waiting = 0;
         self.detours.clear();
-        self.retries.clear();
+        self.recursions.clear();
         for lane in &mut self.lanes {
             lane.before.clear();
             lane.after.clear();
@@ -348,41 +331,57 @@ impl PartScratch {
 
     fn enlist(
         &mut self,
-        turn: &[Entry],
-        by_slot: &[u32],
+        at: usize,
+        entry: &Entry,
         cursors: &[u64; LANES],
-        limits: [usize; LANES],
+        limits: &[usize; LANES],
     ) {
-        let Self {
-            lanes,
-            detours,
-            retries,
-            waiting,
-            slot_start,
-            slot_end,
-        } = self;
-        for &index in &by_slot[*slot_start..*slot_end] {
-            if index == 0 {
-                continue;
-            }
-            let at = index as usize - 1;
-            let (id, request) = turn[at].order();
-            *waiting += 1;
-            let lane = request.repath_turn().unwrap_or(FRESH);
-            if lane != FRESH {
-                detours.push(at as u32);
-            } else if request.is_recursion() {
-                retries.push((id, request));
-            }
-            let side = if id < cursors[lane] {
-                &mut lanes[lane].before
+        self.waiting += 1;
+        let lane = entry.request.repath_turn().unwrap_or(FRESH);
+        if lane != FRESH {
+            self.detours.push(at as u32);
+        } else if entry.request.is_recursion() {
+            self.recursions.push(at as u32);
+        }
+        let side = if entry.id < cursors[lane] {
+            &mut self.lanes[lane].before
+        } else {
+            &mut self.lanes[lane].after
+        };
+        if side.len() <= limits[lane] {
+            side.push(at);
+        }
+    }
+}
+
+/// A missing hint can refer to an actor already placed by slot. Merge in ID
+/// order, restoring the slot even when a later unslotted registration wins.
+fn merge_strays(
+    turn: &mut [Entry],
+    by_slot: &mut [u32],
+    strays: BTreeMap<u64, usize>,
+    mut enlist: impl FnMut(usize, &Entry),
+) {
+    let mut others = strays.into_iter().peekable();
+    for (slot, index) in by_slot.iter_mut().enumerate() {
+        if *index == 0 {
+            continue;
+        }
+        let mut last = *index as usize - 1;
+        let id = turn[last].id;
+        while let Some((other, i)) = others.next_if(|&(other, _)| other <= id) {
+            if other == id {
+                last = last.max(i);
             } else {
-                &mut lanes[lane].after
-            };
-            if side.len() <= limits[lane] {
-                side.push(at);
+                enlist(i, &turn[i]);
             }
         }
+        *index = (last + 1) as u32;
+        turn[last].slot = slot as u32;
+        enlist(last, &turn[last]);
+    }
+    for (_, i) in others {
+        enlist(i, &turn[i]);
     }
 }
 
@@ -395,9 +394,8 @@ pub(super) struct Dispatch {
     detours: Vec<u32>,
     held: usize,
     by_slot: Vec<u32>,
-    lanes: [Lane; LANES],
-    /// Retained slot-range buffers for the parallel enlist pass.
-    parts: Vec<PartScratch>,
+    /// Retain the buffers across passes, including changes in worker count.
+    parts: Vec<Enlistment>,
 }
 
 impl Clone for Dispatch {
@@ -438,13 +436,10 @@ impl Dispatch {
             detours,
             held,
             by_slot,
-            lanes,
             parts,
         } = self;
         turn.clear();
         std::mem::swap(turn, pending);
-        detours.clear();
-        let mut waiting = 0usize;
         by_slot.clear();
         // Missing hints use u32::MAX, so their one-based extent is zero.
         let extent = turn
@@ -453,11 +448,6 @@ impl Dispatch {
             .max()
             .unwrap_or(0);
         by_slot.resize(extent as usize, 0);
-        retries.clear();
-        for lane in lanes.iter_mut() {
-            lane.before.clear();
-            lane.after.clear();
-        }
         let mut strays = BTreeMap::new();
         for (i, &Entry { id, slot, .. }) in turn.iter().enumerate() {
             if slot == NO_SLOT {
@@ -468,116 +458,65 @@ impl Dispatch {
             }
         }
         let cursors = [next_repath[0], next_repath[1], *next_turn];
-        let threads = crate::sim::parallel::pool_threads();
-        let use_parts = strays.is_empty()
-            && turn.len() >= PARALLEL_ENLIST_MIN
-            && threads > 1
-            && !by_slot.is_empty();
-        // With no strays, each slot map entry is the last registration at
-        // that slot, whose hint already equals the slot: the serial pass's
-        // slot write is a no-op, so workers can read `turn` directly.
-        if use_parts {
-            let extent = by_slot.len();
-            let count = threads.min(extent);
-            if parts.len() < count {
-                parts.resize_with(count, PartScratch::default);
-            }
-            let slots_per_part = extent.div_ceil(count);
-            for (index, part) in parts[..count].iter_mut().enumerate() {
-                let slot_start = (index * slots_per_part).min(extent);
-                let slot_end = ((index + 1) * slots_per_part).min(extent);
-                part.prepare(slot_start, slot_end);
-            }
-            {
-                let turn_ref: &[Entry] = turn;
-                let by_slot_ref: &[u32] = by_slot;
-                crate::sim::parallel::for_each_mut(&mut parts[..count], |part| {
-                    part.enlist(turn_ref, by_slot_ref, &cursors, limits);
-                });
-            }
-            for part in &parts[..count] {
-                waiting += part.waiting;
-                detours.extend_from_slice(&part.detours);
-                for lane in 0..LANES {
-                    let cap = limits[lane].saturating_add(1);
-                    if lanes[lane].before.len() < cap {
-                        let room = cap - lanes[lane].before.len();
-                        let take = room.min(part.lanes[lane].before.len());
-                        lanes[lane]
-                            .before
-                            .extend_from_slice(&part.lanes[lane].before[..take]);
-                    }
-                    if lanes[lane].after.len() < cap {
-                        let room = cap - lanes[lane].after.len();
-                        let take = room.min(part.lanes[lane].after.len());
-                        lanes[lane]
-                            .after
-                            .extend_from_slice(&part.lanes[lane].after[..take]);
-                    }
-                }
-            }
-            *retries = parts[..count]
-                .iter()
-                .flat_map(|part| part.retries.iter().copied())
-                .collect();
+        let workers = if turn.len() >= PARALLEL_ENLIST_MIN && strays.is_empty() {
+            crate::sim::parallel::pool_threads()
         } else {
-            let mut enlist = |i: usize, entry: &Entry| {
-                let (id, request) = entry.order();
-                waiting += 1;
-                let lane = request.repath_turn().unwrap_or(FRESH);
-                if lane != FRESH {
-                    detours.push(i as u32);
-                } else if request.is_recursion() {
-                    retries.insert(id, request);
-                }
-                let side = if id < cursors[lane] {
-                    &mut lanes[lane].before
-                } else {
-                    &mut lanes[lane].after
-                };
-                if side.len() <= limits[lane] {
-                    side.push(i);
+            1
+        };
+        let chunks = by_slot.chunks(by_slot.len().div_ceil(workers).max(1));
+        let count = chunks.len().max(1);
+        if parts.len() < count {
+            parts.resize_with(count, Enlistment::default);
+        }
+        let parts = &mut parts[..count];
+        for part in parts.iter_mut() {
+            part.clear();
+        }
+        if strays.is_empty() {
+            // Each occupied slot already points at its last registration.
+            let enlist_slots = |slots: &[u32], part: &mut Enlistment| {
+                for &index in slots {
+                    if index != 0 {
+                        let at = index as usize - 1;
+                        part.enlist(at, &turn[at], &cursors, &limits);
+                    }
                 }
             };
+            if count == 1 {
+                enlist_slots(by_slot, &mut parts[0]);
+            } else {
+                let mut jobs: smallvec::SmallVec<[_; 16]> = chunks.zip(parts.iter_mut()).collect();
+                crate::sim::parallel::for_each_mut(&mut jobs, |(slots, part)| {
+                    enlist_slots(slots, part);
+                });
+            }
+        } else {
+            merge_strays(turn, by_slot, strays, |at, entry| {
+                parts[0].enlist(at, entry, &cursors, &limits);
+            });
+        }
 
-            // A missing hint can refer to an actor already placed by slot.
-            // Resolve duplicates by registration number before selecting lanes.
-            let mut others = strays.into_iter().peekable();
-            for (slot, index) in by_slot.iter_mut().enumerate() {
-                if *index == 0 {
-                    continue;
-                }
-                let mut last = *index as usize - 1;
-                let id = turn[last].id;
-                while let Some((other, i)) = others.next_if(|&(other, _)| other <= id) {
-                    if other == id {
-                        last = last.max(i);
-                    } else {
-                        enlist(i, &turn[i]);
-                    }
-                }
-                *index = (last + 1) as u32;
-                turn[last].slot = slot as u32;
-                enlist(last, &turn[last]);
-            }
-            for (_, i) in others {
-                enlist(i, &turn[i]);
-            }
+        let mut waiting = 0usize;
+        detours.clear();
+        for part in parts.iter() {
+            waiting += part.waiting;
+            detours.extend_from_slice(&part.detours);
         }
         *held = detours.len();
         let mut requests =
             Vec::with_capacity(waiting.min(limits.iter().copied().fold(0, usize::saturating_add)));
         #[cfg(test)]
         let mut repaths = [0; 2];
-        for (i, lane) in lanes.iter().enumerate() {
+        for (i, &limit) in limits.iter().enumerate() {
             #[cfg(test)]
             let start = requests.len();
-            let mut order = lane.after.iter().chain(&lane.before);
-            for &at in order.by_ref().take(limits[i]) {
+            // Visit every range at or above the cursor before wrapping to lower IDs.
+            let mut order = parts
+                .iter()
+                .flat_map(|part| &part.lanes[i].after)
+                .chain(parts.iter().flat_map(|part| &part.lanes[i].before));
+            for &at in order.by_ref().take(limit) {
                 let entry = &mut turn[at];
-                if entry.request.is_recursion() {
-                    retries.remove(&entry.id);
-                }
                 entry.selected = true;
                 requests.push(*entry);
             }
@@ -594,6 +533,14 @@ impl Dispatch {
                 }
             }
         }
+        // The winners are known now. Only unserved recursions carry over.
+        *retries = parts
+            .iter()
+            .flat_map(|part| &part.recursions)
+            .map(|&at| &turn[at as usize])
+            .filter(|entry| !entry.selected)
+            .map(Entry::order)
+            .collect();
         Turn {
             requests,
             #[cfg(test)]

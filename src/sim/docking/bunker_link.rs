@@ -1074,9 +1074,7 @@ fn abort_pending_bunker_install(
             fog,
             sounds,
             projectiles,
-            waves,
             expiry_listeners,
-            smudge_grid.as_ref(),
             alpha_shapes,
             building_id,
             10,
@@ -1087,9 +1085,7 @@ fn abort_pending_bunker_install(
             fog,
             sounds,
             projectiles,
-            waves,
             expiry_listeners,
-            smudge_grid.as_ref(),
             alpha_shapes,
             building_id,
             11,
@@ -1197,9 +1193,7 @@ pub(crate) fn clear_bunker(
             &mut *fog,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut *expiry_listeners,
-            map.smudge_grid.as_ref(),
             &mut *alpha_shapes,
             building_id,
             10,
@@ -1210,9 +1204,7 @@ pub(crate) fn clear_bunker(
             &mut *fog,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut *expiry_listeners,
-            map.smudge_grid.as_ref(),
             &mut *alpha_shapes,
             building_id,
             11,
@@ -1809,13 +1801,7 @@ mod tests {
         // Native deselection preserves this live membership.
         assert!(matches!(sim.reveal(1), RevealOutcome::Revealed { .. }));
 
-        sim.substrate
-            .entities
-            .get_mut(1)
-            .unwrap()
-            .seldom
-            .selection
-            .set_selected_for_test(true);
+        sim.substrate.entities.set_selected_for_test(1, true);
         sim.substrate
             .entities
             .get_mut(1)
@@ -1844,13 +1830,13 @@ mod tests {
         let (unit, unit_status) = sim.substrate.entities.get_with_status(1).unwrap();
         assert_eq!(unit.bunker.link(), BunkerLink::Installed(2));
         assert!(
-            unit.seldom.in_logic_vector.is_member(),
+            sim.in_logic_vector(unit.stable_id()),
             "install leaves the unit active"
         );
         assert!(unit_status.is_object_alive());
         assert!(!unit_status.in_limbo());
         assert!(unit_status.cell_marked());
-        assert!(!unit.seldom.selection.is_selected());
+        assert!(!sim.substrate.entities.is_selected(1));
         assert_eq!(unit.object_group(), -1);
         let follow: Vec<_> = sim
             .take_lifecycle_outputs_for_test()

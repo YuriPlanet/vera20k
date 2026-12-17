@@ -27,7 +27,7 @@ pub(super) fn start_uncloaking_for_damage(
     let cloaking_stages = object.map_or(rules.general.cloaking_stages, |object| {
         object.cloaking_stages(rules.general.cloaking_stages)
     });
-    let surfaced = substrate.update_cloak(target_id, |cloak| {
+    let surfaced = substrate.entities.update_cloak(target_id, |cloak| {
         cloak.start_uncloaking(now, cloaking_speed, cloaking_stages, false)
     });
     if surfaced.is_some_and(|result| result.play_sound) && sound_enabled {
@@ -40,7 +40,7 @@ pub(super) fn start_uncloaking_for_damage(
 /// bullet's retained source house (`pSourceHouse`, initialised from
 /// `Owner->Owner` and overridden by `SetSourceHouse`) and the living firing
 /// Techno as creator.
-pub(super) fn kratos_bullet_anim_identity(
+pub(in crate::sim::combat) fn kratos_bullet_anim_identity(
     entities: &EntityStore,
     projectiles: &ProjectileStore,
     detonation: &ProjectileDetonation,

@@ -233,11 +233,7 @@ impl Simulation {
     pub fn register_open_topped_passenger_for_test(&mut self, id: u64) -> bool {
         super::lifecycle::register_open_topped_passenger(
             &mut self.substrate,
-            &mut self.terrain_objects,
             &mut self.lifecycle_test_events,
-            &mut self.projectiles,
-            &mut self.waves,
-            self.map.smudge_grid.as_ref(),
             id,
         )
     }

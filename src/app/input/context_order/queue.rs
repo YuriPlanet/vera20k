@@ -85,11 +85,7 @@ pub(super) fn left_release(
         ReleaseAction::Other => return LeftRelease::Dispatch,
         ReleaseAction::Select => target.is_some(),
         ReleaseAction::Zero => target.is_some_and(|id| {
-            sim.object_is_selectable(id, rules)
-                && sim
-                    .entities()
-                    .get(id)
-                    .is_some_and(|object| !object.seldom.selection.is_selected())
+            sim.object_is_selectable(id, rules) && !sim.entities().is_selected(id)
         }),
     };
     if selects {

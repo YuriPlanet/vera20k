@@ -740,9 +740,11 @@ pub(crate) fn transfer_mind_control_on_deploy(
         return false;
     }
     if let Some(controller) = link.controller() {
-        let moved = substrate.update_capture_manager(controller, |manager| {
-            manager.retarget_victim(from, to, saved)
-        });
+        let moved = substrate
+            .entities
+            .update_capture_manager(controller, |manager| {
+                manager.retarget_victim(from, to, saved)
+            });
         if moved != Some(true) {
             log::warn!("deploy control transfer: controller {controller} has no node for {from}");
         }

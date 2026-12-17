@@ -271,10 +271,10 @@ pub fn turret_pivot_coordinate(
     weapon_index: i32,
 ) -> Option<ProjectileCoord> {
     let obj = interner.object_type(entity.type_ref(), rules)?;
-    let hot = entities.hot_of(entity.stable_id());
+    let hot = entities.core_of(entity.stable_id());
     let source = FireSource::of_entity(
         entity,
-        hot.map_or_default(crate::sim::entity_store::HotRow::body_facing),
+        hot.map_or_default(crate::sim::entity_store::HotCore::body_facing),
         hot.and_then(|hot| hot.attack_target().target()),
     );
     if entity.category() == EntityCategory::Infantry {
@@ -1194,9 +1194,9 @@ fn open_topped_port_coordinate(
         .then(|| outermost_transporter(entity_store, transport_id))
         .flatten()
         .and_then(|id| entities.get(id));
-    let transport_hot = entities.hot_of(transport_id);
+    let transport_hot = entities.core_of(transport_id);
     let transport_facing =
-        transport_hot.map_or_default(crate::sim::entity_store::HotRow::body_facing);
+        transport_hot.map_or_default(crate::sim::entity_store::HotCore::body_facing);
     let transport_target = transport_hot.and_then(|hot| hot.attack_target().target());
     let source = outer.map_or_else(
         || FireSource::of_entity(transport, transport_facing, transport_target),

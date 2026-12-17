@@ -60,17 +60,15 @@ pub(in crate::sim::world) use mission_handlers::steady_due_handler;
 pub use mission_handlers::techno_unlimbo_idle_mode;
 #[cfg(any(test, feature = "test-support"))]
 use mission_handlers::*;
-pub(crate) use scan_batch::ScanBatch;
 pub(in crate::sim::world) use scan_batch::ScanAnswer;
+pub(crate) use scan_batch::ScanBatch;
 pub(super) use target_scan::PASSIVE_SCAN_CONSTRUCTION_DELAY_FRAMES;
 pub use target_scan::PassiveScan;
 pub(crate) use target_scan::direct_greatest_threat;
 pub(super) use target_scan::passive_block_acts;
 pub(crate) use target_scan::passive_target_acquire;
 pub(crate) use target_scan::scan as retaliate_and_scan;
-pub(super) use target_scan::{
-    PlannedPassiveScan, commit_planned_passive_scan, plan_passive_scan,
-};
+pub(super) use target_scan::{PlannedPassiveScan, commit_planned_passive_scan, plan_passive_scan};
 pub(crate) use target_scan::{can_fire_at, weapon_at_index};
 
 pub use target_scan::passive_acquire_step;
@@ -579,7 +577,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -752,7 +749,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -779,7 +775,6 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.lighting_sources,
                 &mut self.projectiles,
-                &mut self.waves,
                 &self.houses,
                 &self.effect_anims,
                 &mut self.map.resolved_terrain,
@@ -980,19 +975,14 @@ impl Simulation {
             let _classify_guard = crate::sim::world::unit_ai_profile::Guard::new(
                 crate::sim::world::unit_ai_profile::CLASSIFY,
             );
-            classify_object(
-                &self.substrate.logic,
-                &self.substrate.entities,
-                &self.substrate.anims,
-                &self.substrate.voxel_anims,
-                &self.substrate.spotlights,
-                &self.substrate.particle_systems,
-                &self.terrain_objects,
-                &self.projectiles,
-                &self.waves,
-                self.map.smudge_grid.as_ref(),
-                id,
-            )
+            self.substrate
+                .object_stores(
+                    &self.terrain_objects,
+                    &self.projectiles,
+                    &self.waves,
+                    self.map.smudge_grid.as_ref(),
+                )
+                .kind_of(id)
         };
         // These kinds' whole turn is this dispatch.
         let _area = {
@@ -1112,7 +1102,6 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.lighting_sources,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &self.houses,
                     &mut self.map,
                     &mut self.dirty_cells,
@@ -1227,10 +1216,8 @@ impl Simulation {
                 &mut self.native_unique_ids,
                 &mut self.lifecycle_test_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &self.houses,
                 self.map.resolved_terrain.as_ref(),
-                self.map.smudge_grid.as_ref(),
                 &mut self.alpha_shapes,
                 self.session.binary_frame(),
                 id,
@@ -1302,11 +1289,10 @@ impl Simulation {
             let finished = crate::sim::animation::tick_dying_animation(
                 self.substrate
                     .entities
-                    .get_mut(id)
-                    .expect("dying object remained present"),
+                    .death_sprite_mut(id)
+                    .and_then(|(_, anim)| anim),
                 sequence_set,
                 self.session.game_options(),
-                self.session.binary_frame(),
             );
             if finished {
                 self.uninit_with_context(
@@ -1480,6 +1466,7 @@ fn techno_ai_shell(
             &mut sim.alpha_shapes,
             id,
             rules,
+            Some(&sim.houses),
         );
         turret_rotate_sample = sample_building_turret_rotation(
             &sim.substrate.entities,
@@ -1581,7 +1568,6 @@ fn techno_ai_shell(
             lifecycle_test_events: &mut sim.lifecycle_test_events,
             sounds: &mut sim.sound_events,
             projectiles: &mut sim.projectiles,
-            waves: &mut sim.waves,
             resolved_terrain: &mut sim.map.resolved_terrain,
             shared_cell_dummy: &sim.map.shared_cell_dummy,
             overlay_grid: &mut sim.map.overlay_grid,
@@ -2263,7 +2249,6 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::alpha_shape::update_alpha_shape;
 use crate::sim::world::gap_generator::visit_building_operational;
-use crate::sim::world::lifecycle::classify_object;
 use crate::sim::world::object_sound::object_ai_sounds;
 use crate::sim::world::sim_combat_commit::wave_cell_target_position;
 use crate::sim::world::sim_map_services::map_size_diamond;

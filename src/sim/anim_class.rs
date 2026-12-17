@@ -68,6 +68,7 @@ pub(crate) mod kratos_damage;
 mod lifecycle;
 mod object;
 pub(crate) mod parallel_anim;
+mod phobos_fire;
 pub(crate) mod spawn;
 mod store;
 
@@ -94,12 +95,13 @@ pub(crate) use object::anim_own_sort_term;
 pub(crate) use object::{AnimDisplayState, anim_display_sort_key, anim_world_coords};
 pub use object::{AnimDrawRuntime, AnimObject, AnimRemap, AnimRuntime};
 pub use spawn::AnimConstructorDraws;
-pub(crate) use spawn::assign_combat_explosion_owner_house;
 pub(crate) use spawn::anim_stage_and_frames;
+pub(crate) use spawn::assign_combat_explosion_owner_house;
 pub(crate) use spawn::effect_anim_constructor;
+pub(crate) use spawn::phobos_water_splash;
+pub(crate) use spawn::phobos_water_wake;
 pub(crate) use spawn::pick_random_anim_type;
 pub(crate) use spawn::refresh_animated_tiberium_after_load;
-pub(crate) use spawn::resolved_anim_names;
 pub(crate) use spawn::scalar_delete_load_terrain_anims;
 pub use spawn::spawn_anim_at_world;
 pub(crate) use spawn::spawn_anim_at_world_with_constructor;
@@ -116,9 +118,10 @@ pub(crate) use spawn::trigger_meteor_shower;
 pub(crate) use spawn::trigger_play_anim_at_waypoint;
 pub(crate) use spawn::{AnimConstructorInput, anim_constructor_draws};
 pub use store::AnimStore;
+pub(crate) use store::EffectAnims;
 pub(crate) use store::effect_anims_presented;
 pub use store::present_effect_anims;
-pub(crate) use store::{AnimTouchReader, EffectAnims, is_local_anim_id};
+pub(crate) use vera20k_sim_order::sim::is_local_anim_id;
 
 #[cfg(all(test, tests_sim_a_b))]
 #[path = "anim_animated_tiberium_tests.rs"]

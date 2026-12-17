@@ -72,7 +72,6 @@ pub(crate) fn attach_effect_armor_multiplier(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
@@ -214,7 +213,6 @@ pub(crate) fn attach_effect_armor_multiplier(
                     lifecycle_test_events,
                     sounds,
                     projectiles,
-                    waves,
                     resolved_terrain,
                     shared_cell_dummy,
                     overlay_grid,
@@ -226,6 +224,7 @@ pub(crate) fn attach_effect_armor_multiplier(
                     world,
                     target_owner,
                     rules,
+                    Some(&*houses),
                 );
             }
         }
@@ -319,7 +318,6 @@ fn spawn_attach_effect_hit_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -331,6 +329,7 @@ fn spawn_attach_effect_hit_anim(
     world: crate::sim::anim_class::AnimWorldCoord,
     house: crate::sim::intern::InternedId,
     rules: &crate::rules::ruleset::RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
     let type_name = interner.intern(name);
@@ -352,7 +351,6 @@ fn spawn_attach_effect_hit_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -362,6 +360,7 @@ fn spawn_attach_effect_hit_anim(
         rules,
         descriptor,
         world,
+        houses,
     ) {
         Ok(anim) => {
             substrate.set_anim_owner_house(anim, house);

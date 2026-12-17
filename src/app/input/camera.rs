@@ -2744,16 +2744,13 @@ pub fn local_tactical_view(
     input: &MatchInputState,
     sidebar_layout_spec: &SidebarChromeLayoutSpec,
     settings: &RetailOptionsProfile,
-) -> crate::sim::combat::LocalTacticalView {
+) -> crate::util::rect::LocalTacticalView {
     let (x, y, width, height) =
         tactical_viewport_px(platform, renderer, screen, sidebar_layout_spec, settings);
-    let zoom = input.zoom_level();
-    crate::sim::combat::LocalTacticalView::from_corner_size(
-        [
-            input.camera_x() + x as f32 / zoom,
-            input.camera_y() + y as f32 / zoom,
-        ],
-        [width as f32 / zoom, height as f32 / zoom],
+    crate::util::rect::LocalTacticalView::from_viewport(
+        [input.camera_x(), input.camera_y()],
+        [x, y, width, height],
+        input.zoom_level(),
     )
 }
 
@@ -3016,9 +3013,7 @@ pub fn update_follow_camera(
         .and_then(|sim| {
             sim.entities()
                 .get_with_status(id)
-                .filter(|(entity, status)| {
-                    status.is_object_alive() && entity.seldom.selection.is_selected()
-                })
+                .filter(|(_, status)| status.is_object_alive() && sim.entities().is_selected(id))
                 .map(|(entity, status)| entity_lepton_coord(sim, entity, status.on_bridge()))
         });
     let Some((x, y, z)) = coord else {

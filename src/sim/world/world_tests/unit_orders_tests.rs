@@ -64,18 +64,8 @@ fn item83_final_select_allows_caller_admitted_nonlocal_entity() {
     );
     let _ = sim.advance_tick(&[select], Some(&rules), None, None, 33);
 
-    assert!(
-        sim.substrate
-            .entities
-            .get(mine)
-            .is_some_and(|e| e.seldom.selection.is_selected())
-    );
-    assert!(
-        sim.substrate
-            .entities
-            .get(theirs)
-            .is_some_and(|e| e.seldom.selection.is_selected())
-    );
+    assert!(sim.substrate.entities.is_selected(mine));
+    assert!(sim.substrate.entities.is_selected(theirs));
 }
 
 #[test]
@@ -115,10 +105,7 @@ fn test_select_command_rejects_limbo_object() {
     let _ = sim.advance_tick(&[select], Some(&rules), None, None, 33);
 
     assert!(
-        !sim.substrate
-            .entities
-            .get(cargo)
-            .is_some_and(|e| e.seldom.selection.is_selected()),
+        !sim.substrate.entities.is_selected(cargo),
         "an in-limbo object has no map presence to select"
     );
 }
@@ -159,13 +146,7 @@ fn item83_fresh_selection_rejects_warp_out_but_keeps_preexisting_selection() {
     );
 
     assert!(
-        sim.substrate
-            .entities
-            .get(tank)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected(),
+        sim.substrate.entities.hot_of(tank).unwrap().is_selected(),
         "entering warp-out does not retroactively remove an existing selection"
     );
     assert!(sim.apply_command(
@@ -176,22 +157,12 @@ fn item83_fresh_selection_rejects_warp_out_but_keeps_preexisting_selection() {
         },
         Some(&rules),
     ));
+    assert!(sim.substrate.entities.hot_of(tank).unwrap().is_selected());
     assert!(
         sim.substrate
             .entities
-            .get(tank)
+            .hot_of(wingman)
             .unwrap()
-            .seldom
-            .selection
-            .is_selected()
-    );
-    assert!(
-        sim.substrate
-            .entities
-            .get(wingman)
-            .unwrap()
-            .seldom
-            .selection
             .is_selected()
     );
 
@@ -204,13 +175,7 @@ fn item83_fresh_selection_rejects_warp_out_but_keeps_preexisting_selection() {
         Some(&rules),
     ));
     assert!(
-        !sim.substrate
-            .entities
-            .get(tank)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected(),
+        !sim.substrate.entities.hot_of(tank).unwrap().is_selected(),
         "an ordinary replacement still deselects an omitted warp-out member"
     );
     assert!(!try_select_object(
@@ -324,10 +289,8 @@ fn event33_select_command_raises_tags_once_in_payload_order_after_admission() {
     assert!(
         !sim.substrate
             .entities
-            .get(refused)
+            .hot_of(refused)
             .unwrap()
-            .seldom
-            .selection
             .is_selected()
     );
     assert!(sim.apply_command("Americans", &command, Some(&rules)));

@@ -99,10 +99,7 @@ fn fixture(row: &Value) -> (Simulation, TargetLineState, TacticalViewport) {
             GameEntity::test_default(construction_index as u64 + 1, "MTNK", "Americans", 20, 20);
         actor.set_owner_for_test(owner);
         actor.set_type_ref_for_test(sim.intern("MTNK"));
-        actor
-            .seldom
-            .selection
-            .set_selected_for_test(actor_input["selected"].as_bool().unwrap_or(true));
+        let selected = actor_input["selected"].as_bool().unwrap_or(true);
         let [x, y, z] = point(&actor_input["source"]);
         actor.position.put_location(DriveCoord { x, y, z });
         let [tx, ty] = point(&actor_input["target_cell"]);
@@ -129,7 +126,9 @@ fn fixture(row: &Value) -> (Simulation, TargetLineState, TacticalViewport) {
             target.has_bridge_deck = actor_input["flags"].as_u64().unwrap_or(0) & 0x100 != 0;
         }
         let actor_id = actor.stable_id();
-        sim.entities_mut_for_test().insert(actor);
+        let id = sim.entities_mut_for_test().insert(actor);
+        sim.entities_mut_for_test()
+            .set_selected_for_test(id, selected);
         sim.entities_mut_for_test()
             .status_mut_for_test(actor_id)
             .unwrap()
@@ -296,7 +295,6 @@ fn drawing_fixture(
     let mut target = GameEntity::test_default(2, "MTNK", "Americans", 20, 20);
     target.set_owner_for_test(owner);
     target.set_type_ref_for_test(type_ref);
-    target.seldom.selection.set_selected_for_test(false);
     let [x, y, z] = point(&input["target_xyz"]);
     target.position.put_location(DriveCoord { x, y, z });
     let mut locomotor = LocomotorState::for_test_kind(LocomotorKind::Drive);

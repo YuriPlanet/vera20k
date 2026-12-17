@@ -616,11 +616,7 @@ fn a_gi_selected_with_the_ifv_boards_it_when_the_ifv_is_clicked() {
     let rules = &retail.rules;
     let (mut sim, ifv, _, gi) = carrier_scene(rules, "FV");
     for id in [gi, ifv] {
-        sim.entity_mut_for_test(id)
-            .unwrap()
-            .seldom
-            .selection
-            .set_selected_for_test(true);
+        sim.entities_mut_for_test().set_selected_for_test(id, true);
     }
     assert_eq!(cursor_owner(&sim, rules, &[gi, ifv], ifv), Some(ifv));
     assert_eq!(

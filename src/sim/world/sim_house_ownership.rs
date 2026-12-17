@@ -667,7 +667,7 @@ pub fn house_by_country_index(
             .is_some_and(|id| interner.resolve(id).eq_ignore_ascii_case(identity))
     });
     debug_assert!(
-        !crate::sim::touch_log::live_read_check_enabled()
+        !crate::sim::live_read_check_enabled()
             || found
                 == houses.order().iter().copied().find(|owner| {
                     houses
@@ -1659,6 +1659,7 @@ impl Simulation {
                 &self.trigger_runtime,
                 stable_id,
                 0,
+                None,
                 None,
                 UninitContext::new(rules).with_effects(effects),
             );

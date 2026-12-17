@@ -16,8 +16,6 @@ use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::Simulation;
 use crate::sim::world::object_ai_post_movement_promote_one;
 #[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::set_logic_order_for_test;
-#[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::set_next_stable_object_id_for_test;
 use serde_json::Value;
 
@@ -68,14 +66,7 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
     sim.substrate.entities.insert_with_hot_for_test(entity, hot);
     set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 2);
     sim.interner = test_interner();
-    set_logic_order_for_test(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        vec![1],
-    );
+    sim.set_logic_order_for_test(vec![1]);
     (sim, rules)
 }
 

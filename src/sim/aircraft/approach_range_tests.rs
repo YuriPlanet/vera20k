@@ -10,8 +10,6 @@ use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::Simulation;
 #[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::set_logic_order_for_test;
-#[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::set_next_stable_object_id_for_test;
 use crate::util::fixed_math::SimFixed;
 use serde_json::Value;
@@ -126,14 +124,7 @@ fn fixture(row: &Value) -> (Simulation, RuleSet) {
         }));
     sim.interner = test_interner();
     set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 3);
-    set_logic_order_for_test(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        vec![1],
-    );
+    sim.set_logic_order_for_test(vec![1]);
     (sim, rules)
 }
 

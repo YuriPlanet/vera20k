@@ -238,14 +238,11 @@ fn native_ifv_bridge_impact_orders_live_selection_debris_ids_and_rng() {
         // Motion fields below are inert: this test never calls Bullet AI.
         admit_projectile(
             &mut world.substrate,
-            &mut world.terrain_objects,
             &mut world.lifecycle_outputs,
             &mut world.lifecycle_test_events,
             &mut world.projectiles,
-            &mut world.waves,
             world.map.resolved_terrain.as_ref(),
             &world.map.shared_cell_dummy,
-            world.map.smudge_grid.as_ref(),
             world.session.binary_frame(),
             stable_id,
             ProjectileSpawn {

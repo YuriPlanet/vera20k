@@ -30,7 +30,6 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
@@ -403,8 +402,7 @@ mod receiver {
                     entity_store.status(occupant).unwrap_or_default(),
                     terrain,
                     Some((rules, interner)),
-                )
-            {
+                ) {
                 spread * 2.0
             } else {
                 spread
@@ -751,7 +749,6 @@ mod receiver {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -1472,7 +1469,6 @@ mod receiver {
         lifecycle_test_events: &mut LifecycleTestEvents,
         sounds: &mut FrameChannel<SimSoundEvent>,
         projectiles: &mut ProjectileStore,
-        waves: &mut WaveStore,
         resolved_terrain: &mut Option<ResolvedTerrainGrid>,
         shared_cell_dummy: &SharedCellDummy,
         overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
@@ -1525,7 +1521,6 @@ mod receiver {
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -1535,6 +1530,7 @@ mod receiver {
             rules,
             descriptor,
             world,
+            None,
         ) {
             crate::sim::anim_class::set_anim_owner_object(
                 &mut *substrate,
@@ -1574,7 +1570,6 @@ mod receiver {
         lifecycle_test_events: &mut LifecycleTestEvents,
         sounds: &mut FrameChannel<SimSoundEvent>,
         projectiles: &mut ProjectileStore,
-        waves: &mut WaveStore,
         resolved_terrain: &mut Option<ResolvedTerrainGrid>,
         shared_cell_dummy: &SharedCellDummy,
         overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
@@ -1632,7 +1627,6 @@ mod receiver {
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -1976,8 +1970,11 @@ mod receiver {
                 let before = &row["result"][0];
                 let focus = Some(TargetKind::Entity(source));
                 {
-                    let (victim, mut hot) =
-                        sim.substrate.entities.hot_slot_mut_for_test(target).unwrap();
+                    let (victim, mut hot) = sim
+                        .substrate
+                        .entities
+                        .hot_slot_mut_for_test(target)
+                        .unwrap();
                     victim.attachments_mut().emp.last_mission = int(&before["saved_mission"]);
                     victim.set_archive_target(focus);
                     hot.mission_mut().apply_test_fixture(MissionTestFixture {
@@ -2310,19 +2307,21 @@ mod receiver {
                     .status_mut()
                     .deactivated_mut_for_test()
                     .set_for_test(expected["deactivated"].as_bool().unwrap());
-                victim_hot.mission_mut().apply_test_fixture(MissionTestFixture {
-                    current: MissionId::from_raw(int(&before["current_mission"])),
-                    queued: MissionId::from_raw(int(&before["queued_mission"])),
-                    suspended: MissionId::NONE,
-                    movement_bypass_latch: int(&before["bypass"]) as u8,
-                    handler_state: 0,
-                    mission_start_frame: 0,
-                    ai_counter: int(&before["mission_timer"][1]) as u32,
-                    dispatch_timer: MissionDispatchTimer::from_raw(
-                        int(&before["mission_timer"][0]),
-                        int(&before["mission_timer"][2]),
-                    ),
-                });
+                victim_hot
+                    .mission_mut()
+                    .apply_test_fixture(MissionTestFixture {
+                        current: MissionId::from_raw(int(&before["current_mission"])),
+                        queued: MissionId::from_raw(int(&before["queued_mission"])),
+                        suspended: MissionId::NONE,
+                        movement_bypass_latch: int(&before["bypass"]) as u8,
+                        handler_state: 0,
+                        mission_start_frame: 0,
+                        ai_counter: int(&before["mission_timer"][1]) as u32,
+                        dispatch_timer: MissionDispatchTimer::from_raw(
+                            int(&before["mission_timer"][0]),
+                            int(&before["mission_timer"][2]),
+                        ),
+                    });
                 let rng =
                     crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
                 recover_ares_emp_foot_mission(
@@ -2566,7 +2565,7 @@ mod receiver {
                     victim_status
                         .deactivated_mut_for_test()
                         .set_for_test(row["fixture"]["deactivated"].as_bool().unwrap_or(false));
-                    victim.seldom.selection.select();
+                    sim.substrate.entities.set_selected_for_test(target, true);
                 }
                 let rng = sim.scenario_rng.logical_state();
                 for (index, mission) in row["missions"].as_array().unwrap().iter().enumerate() {
@@ -2601,7 +2600,7 @@ mod receiver {
                         row["name"]
                     );
                     assert_eq!(
-                        actual.seldom.selection.is_selected(),
+                        sim.substrate.entities.is_selected(target),
                         expected["selected"].as_bool().unwrap(),
                         "{} visit{index}",
                         row["name"]
@@ -2626,11 +2625,14 @@ mod receiver {
                 .spawn_object_at_height("TANK", "Russians", 12, 10, 0, 0, &rules)
                 .unwrap();
             {
-                let (victim, mut hot) =
-                    sim.substrate.entities.hot_slot_mut_for_test(target).unwrap();
+                let (_, mut hot) = sim
+                    .substrate
+                    .entities
+                    .hot_slot_mut_for_test(target)
+                    .unwrap();
                 hot.mission_mut()
                     .set_current_for_test(crate::sim::mission::MissionId::from_raw(5), 0);
-                victim.seldom.selection.select();
+                sim.substrate.entities.set_selected_for_test(target, true);
             }
             let coord = crate::sim::movement::ground_pose::position_world_coord(
                 &sim.substrate.entities.get(target).unwrap().position,
@@ -2658,7 +2660,7 @@ mod receiver {
                     expected[phase]["deactivated"].as_bool().unwrap()
                 );
                 assert_eq!(
-                    victim.seldom.selection.is_selected(),
+                    sim.substrate.entities.is_selected(target),
                     expected[phase]["selected"].as_bool().unwrap()
                 );
                 assert_eq!(

@@ -713,26 +713,21 @@ fn commander_has_live_mcv(
     if !house.commander_expands_bases(rules) {
         return false;
     }
-    (0..entities.techno_registry_len()).any(|index| {
-        entities
-            .techno_registry_at(index)
-            .and_then(|id| entities.get_with_core(id))
-            .is_some_and(|(entity, core)| {
-                entity.owner() == owner
-                    && entity.category() == EntityCategory::Unit
-                    && entity.is_ai_alive_with(core.status(), core.health())
-                    && !core.status().in_limbo()
-                    && interner
-                        .object_type(entity.type_ref(), rules)
-                        .and_then(|ty| ty.deploys_into.as_deref())
-                        .and_then(|name| {
-                            rules.object_in_category(
-                                crate::rules::object_type::ObjectCategory::Building,
-                                name,
-                            )
-                        })
-                        .is_some_and(|yard| yard.build_const_eligible())
-            })
+    entities.iter_with_core().any(|(_, entity, core)| {
+        entity.owner() == owner
+            && entity.category() == EntityCategory::Unit
+            && entity.is_ai_alive_with(core.status(), core.health())
+            && !core.status().in_limbo()
+            && interner
+                .object_type(entity.type_ref(), rules)
+                .and_then(|ty| ty.deploys_into.as_deref())
+                .and_then(|name| {
+                    rules.object_in_category(
+                        crate::rules::object_type::ObjectCategory::Building,
+                        name,
+                    )
+                })
+                .is_some_and(|yard| yard.build_const_eligible())
     })
 }
 

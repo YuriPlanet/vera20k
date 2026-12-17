@@ -409,7 +409,7 @@ fn phobos_discard_facts(
     let mission = hot.mission().current().known();
     let harvesting = is_foot
         && (miners.get(id).is_some_and(|miner| miner.is_harvesting())
-            || entity.animation.as_ref().is_some_and(|animation| {
+            || hot.animation().is_some_and(|animation| {
                 animation.sequence() == crate::rules::animation_sequence::SequenceKind::Shovel
             }));
     let mission_harvest_on_tiberium = mission
@@ -1311,6 +1311,7 @@ fn update_phobos_attach_animations(
                     || effect.cumulative_animations_restart_on_change,
             },
             rules,
+            None,
         );
     }
 }
@@ -1393,6 +1394,7 @@ fn maintain_phobos_attach_effect_anim(
     desired: Option<&str>,
     target: AttachEffectAnimTarget,
     rules: &crate::rules::ruleset::RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let AttachEffectAnimTarget {
         owner,
@@ -1497,7 +1499,6 @@ fn maintain_phobos_attach_effect_anim(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -1507,6 +1508,7 @@ fn maintain_phobos_attach_effect_anim(
             rules,
             descriptor,
             world,
+            houses,
         ) {
             Ok(anim) => {
                 substrate

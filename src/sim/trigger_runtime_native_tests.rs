@@ -10,7 +10,6 @@ use crate::sim::trigger_runtime::events::register_live_trigger_event;
 use crate::sim::trigger_runtime::lifecycle::construct_trigger_tag;
 use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::trigger_runtime::lifecycle::validate_restored_trigger_runtime;
-use crate::sim::world::classify_object;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::house_by_country_index;
 #[cfg(any(test, feature = "test-support"))]
@@ -2803,20 +2802,11 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
         .replace_cell_trigger_tag(cell, Some(tag));
     sim.trigger_runtime.logic_tags.push(tag);
     validate_restored_trigger_runtime(
-        &sim.substrate.logic,
-        &sim.substrate.entities,
-        &sim.substrate.anims,
-        &sim.substrate.voxel_anims,
-        &sim.substrate.spotlights,
-        &sim.substrate.particle_systems,
+        &sim.object_stores_for_test(),
         &sim.substrate.pending_delete,
-        &sim.terrain_objects,
-        &sim.projectiles,
-        &sim.waves,
         &*sim.team_script_vm,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
-        sim.map.smudge_grid.as_ref(),
         &sim.trigger_runtime,
         ares,
     )
@@ -2869,22 +2859,13 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
         corrupt(&mut sim);
         assert!(
             validate_restored_trigger_runtime(
-                &sim.substrate.logic,
-                &sim.substrate.entities,
-                &sim.substrate.anims,
-                &sim.substrate.voxel_anims,
-                &sim.substrate.spotlights,
-                &sim.substrate.particle_systems,
+                &sim.object_stores_for_test(),
                 &sim.substrate.pending_delete,
-                &sim.terrain_objects,
-                &sim.projectiles,
-                &sim.waves,
                 &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
-                sim.map.smudge_grid.as_ref(),
                 &sim.trigger_runtime,
-                ares
+                ares,
             )
             .is_err(),
             "{name}"
@@ -2897,20 +2878,11 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
         tag,
     );
     validate_restored_trigger_runtime(
-        &sim.substrate.logic,
-        &sim.substrate.entities,
-        &sim.substrate.anims,
-        &sim.substrate.voxel_anims,
-        &sim.substrate.spotlights,
-        &sim.substrate.particle_systems,
+        &sim.object_stores_for_test(),
         &sim.substrate.pending_delete,
-        &sim.terrain_objects,
-        &sim.projectiles,
-        &sim.waves,
         &*sim.team_script_vm,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
-        sim.map.smudge_grid.as_ref(),
         &sim.trigger_runtime,
         ares,
     )
@@ -2932,20 +2904,11 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
         false,
     );
     validate_restored_trigger_runtime(
-        &sim.substrate.logic,
-        &sim.substrate.entities,
-        &sim.substrate.anims,
-        &sim.substrate.voxel_anims,
-        &sim.substrate.spotlights,
-        &sim.substrate.particle_systems,
+        &sim.object_stores_for_test(),
         &sim.substrate.pending_delete,
-        &sim.terrain_objects,
-        &sim.projectiles,
-        &sim.waves,
         &*sim.team_script_vm,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
-        sim.map.smudge_grid.as_ref(),
         &sim.trigger_runtime,
         ares,
     )
@@ -3694,22 +3657,7 @@ fn history_state(
         let retained_objects = if mixed {
             objects
                 .iter()
-                .filter(|&&id| {
-                    classify_object(
-                        &sim.substrate.logic,
-                        &sim.substrate.entities,
-                        &sim.substrate.anims,
-                        &sim.substrate.voxel_anims,
-                        &sim.substrate.spotlights,
-                        &sim.substrate.particle_systems,
-                        &sim.terrain_objects,
-                        &sim.projectiles,
-                        &sim.waves,
-                        sim.map.smudge_grid.as_ref(),
-                        id,
-                    )
-                    .is_some()
-                })
+                .filter(|&&id| sim.object_stores_for_test().kind_of(id).is_some())
                 .count()
         } else {
             objects.len()
@@ -3934,7 +3882,7 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                             // concrete Unit destructor parity is claimed.
                             let id = sim.substrate.allocate_stable_id();
                             let type_id = sim.interner.intern("E1");
-                            let (mut object, mut hot) =
+                            let (object, mut hot) =
                                 crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
                                     id,
                                     0,
@@ -3949,7 +3897,6 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                                     5,
                                     false,
                                 );
-                            object.seldom.in_logic_vector.set_for_test(false);
                             hot.status_mut_for_test()
                                 .lifecycle_mut_for_test()
                                 .set_in_limbo_for_test(true);
@@ -4198,20 +4145,11 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                 // is gone. Preserve it across restore without retaining a
                 // Rust attachment to vanished object storage.
                 validate_restored_trigger_runtime(
-                    &sim.substrate.logic,
-                    &sim.substrate.entities,
-                    &sim.substrate.anims,
-                    &sim.substrate.voxel_anims,
-                    &sim.substrate.spotlights,
-                    &sim.substrate.particle_systems,
+                    &sim.object_stores_for_test(),
                     &sim.substrate.pending_delete,
-                    &sim.terrain_objects,
-                    &sim.projectiles,
-                    &sim.waves,
                     &*sim.team_script_vm,
                     &sim.houses,
                     sim.map.resolved_terrain.as_ref(),
-                    sim.map.smudge_grid.as_ref(),
                     &sim.trigger_runtime,
                     rules.ares_form(),
                 )
