@@ -339,7 +339,8 @@ pub(super) fn reconcile_selection_order_for_sim(
         input.selection_order_pending(),
         logic_selects,
     );
-    *input.selection_committed_slot_mut() = (!pending).then(|| CommittedSelection::of(sim, rules, &order));
+    *input.selection_committed_slot_mut() =
+        (!pending).then(|| CommittedSelection::of(sim, rules, &order));
     input.replace_selection_order(order, pending);
 }
 
@@ -587,7 +588,37 @@ pub(super) fn resolve_selection_mutation(
         insert_selected_id(ordered, id, sim, rules);
         true
     };
+    let mut select_ids = Vec::new();
     for &id in &mutation.select {
+        let mut include_original = true;
+        if let Some((master, enabled, select_to_master, virtual_unit)) =
+            sim.entities().get(id).and_then(|entity| {
+                entity
+                    .kratos_attach_effects()
+                    .stand_link
+                    .as_ref()
+                    .map(|link| {
+                        (
+                            link.master,
+                            link.data.enabled,
+                            link.data.select_to_master,
+                            link.data.virtual_unit,
+                        )
+                    })
+            })
+        {
+            if enabled && select_to_master {
+                select_ids.push(master);
+            }
+            if virtual_unit {
+                include_original = false;
+            }
+        }
+        if include_original {
+            select_ids.push(id);
+        }
+    }
+    for id in select_ids {
         let attempted = !members.contains(&id);
         let added = select(
             id,

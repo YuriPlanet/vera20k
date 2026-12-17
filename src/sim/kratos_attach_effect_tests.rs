@@ -4757,3 +4757,66 @@ fn stand_use_master_ammo_leaves_an_empty_master_untouched() {
         "an empty master does not start reloading"
     );
 }
+
+fn try_select_stand(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
+    sim.techno_select(id, crate::sim::world::UninitContext::new(rules))
+}
+
+#[test]
+fn stand_virtual_unit_refuses_selection_and_select_to_master_selects_master() {
+    let (mut sim, rules, firer, _target) = scene(
+        "",
+        "[StandTest]\nDuration=-1\nStand.Type=GIFT\nStand.SelectToMaster=yes\n",
+    );
+    let stand = spawn_test_stand(&mut sim, &rules, firer);
+    assert!(!sim.can_select_object(stand, &rules));
+    assert!(
+        !try_select_stand(&mut sim, &rules, stand),
+        "a VirtualUnit stand refuses selection"
+    );
+    assert!(
+        !sim.entities()
+            .get(stand)
+            .unwrap()
+            .seldom
+            .selection
+            .is_selected()
+    );
+    assert!(
+        sim.entities()
+            .get(firer)
+            .unwrap()
+            .seldom
+            .selection
+            .is_selected(),
+        "SelectToMaster redirects the selection to its master"
+    );
+}
+
+#[test]
+fn stand_virtual_unit_no_makes_the_stand_selectable() {
+    let (mut sim, rules, firer, _target) = scene(
+        "",
+        "[StandTest]\nDuration=-1\nStand.Type=GIFT\nStand.VirtualUnit=no\n",
+    );
+    let stand = spawn_test_stand(&mut sim, &rules, firer);
+    assert!(sim.can_select_object(stand, &rules));
+    assert!(try_select_stand(&mut sim, &rules, stand));
+    assert!(
+        sim.entities()
+            .get(stand)
+            .unwrap()
+            .seldom
+            .selection
+            .is_selected()
+    );
+    assert!(
+        !sim.entities()
+            .get(firer)
+            .unwrap()
+            .seldom
+            .selection
+            .is_selected(),
+        "without SelectToMaster the master is not selected"
+    );
+}
