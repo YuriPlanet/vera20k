@@ -70,10 +70,7 @@ pub fn map_indices_with_worker_init<S, R: Send>(
 pub fn select_indices(len: usize, keep: impl Fn(usize) -> bool + Sync) -> Vec<usize> {
     (0..len).filter(|&i| keep(i)).collect()
 }
-pub fn filter_map_indices<R: Send>(
-    len: usize,
-    pick: impl Fn(usize) -> Option<R> + Sync,
-) -> Vec<R> {
+pub fn filter_map_indices<R: Send>(len: usize, pick: impl Fn(usize) -> Option<R> + Sync) -> Vec<R> {
     (0..len).filter_map(pick).collect()
 }
 pub fn for_each_mut<T: Send>(items: &mut [T], work: impl Fn(&mut T) + Sync) {
@@ -92,6 +89,11 @@ pub fn drop_on_pool<T: Send + 'static>(value: T) {
     drop(value);
 }
 
+/// All work runs on the caller in a single-threaded build.
+pub const fn pool_threads() -> usize {
+    1
+}
+
 #[cfg(all(test, tests_sim_base, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
@@ -100,6 +102,7 @@ mod tests {
     #[test]
     fn serial_work_preserves_native_order_and_completion() {
         // Independent work must agree regardless of scheduling or worker count.
+        assert_eq!(pool_threads(), 1);
         let input = [7, 1, 9, 0, 4];
         assert_eq!(map(&input, |x| x * x), native::map(&input, |x| x * x));
         let split = |&x: &i32| (x * x, x % 2 == 0);
