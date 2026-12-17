@@ -192,7 +192,7 @@ fn jumpjet_native_masks_keep_ground_flight_and_frame_payloads_separate() {
         let offset =
             std::array::from_fn(|i| caller["renderer"]["mask_offset"][i].as_i64().unwrap() as i32);
         let entry = poses
-            .render_unit_shadow(&atlas, &key, offset, &parts)
+            .render_unit_shadow(&atlas, &key, offset, parts)
             .unwrap();
         fresh_first.get_or_insert(entry);
         poses.submit(&gpu.device, &gpu.queue, &batch);
@@ -208,7 +208,7 @@ fn jumpjet_native_masks_keep_ground_flight_and_frame_payloads_separate() {
             expected(case)
         );
         let repeated = poses
-            .render_unit_shadow(&atlas, &key, offset, &parts)
+            .render_unit_shadow(&atlas, &key, offset, parts)
             .unwrap();
         assert_eq!(
             (repeated.page, repeated.uv_origin),
@@ -219,7 +219,7 @@ fn jumpjet_native_masks_keep_ground_flight_and_frame_payloads_separate() {
     let mut grounded = key.clone();
     grounded.frame |= GROUNDED_SHADOW_FRAME_FLAG;
     assert!(atlas.prepare_native_shadow_with(&grounded, 0, |body| {
-        poses.stamp_shadow_parts(&atlas, &parts, body)
+        poses.stamp_shadow_parts(&atlas, parts, body)
     }));
     atlas.upload(&gpu.device, &gpu.queue, &batch);
     assert_eq!(
@@ -240,7 +240,7 @@ fn jumpjet_native_masks_keep_ground_flight_and_frame_payloads_separate() {
         posed: true,
     }];
     let masked = poses
-        .render_unit_shadow(&atlas, &key, [0, 15], &posed)
+        .render_unit_shadow(&atlas, &key, [0, 15], posed)
         .unwrap();
     poses.submit(&gpu.device, &gpu.queue, &batch);
     let tex = poses.page_texture(masked.page).unwrap();
@@ -260,7 +260,7 @@ fn jumpjet_native_masks_keep_ground_flight_and_frame_payloads_separate() {
     let started = std::time::Instant::now();
     for _ in 0..20_000 {
         let hit = poses
-            .render_unit_shadow(&atlas, &key, [0, 0], &parts)
+            .render_unit_shadow(&atlas, &key, [0, 0], parts)
             .unwrap();
         assert_eq!((hit.page, hit.uv_origin), (first.page, first.uv_origin));
     }
@@ -270,7 +270,7 @@ fn jumpjet_native_masks_keep_ground_flight_and_frame_payloads_separate() {
     );
     poses.begin_frame();
     let next = poses
-        .render_unit_shadow(&atlas, &key, [0, 0], &parts)
+        .render_unit_shadow(&atlas, &key, [0, 0], parts)
         .unwrap();
     assert_ne!(
         next.page, first.page,

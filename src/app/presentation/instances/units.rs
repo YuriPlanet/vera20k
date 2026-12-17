@@ -1408,7 +1408,7 @@ pub(crate) fn unit_visitor<'a>(
                             Some(geometry.depth_xyz),
                         ) as f32;
                         let ground_shadow = prepare_ground_unit_shadow(
-                            renderer.unit_frame.poses(),
+                            &mut scene.caches.poses().borrow_mut(),
                             match_state.match_presentation.voxel_images().flushes(),
                             atlas,
                             entity,
@@ -2463,7 +2463,7 @@ enum GroundUnitShadow {
 /// Prepare the body-masked ground-unit shadow for `entity` from its emitted
 /// `parts`, returning `None` when no ground shadow should draw.
 fn prepare_ground_unit_shadow(
-    vxl_pose_frame_cache: &std::cell::RefCell<VxlPoseFrameCache>,
+    pose_cache: &mut VxlPoseFrameCache,
     flushes: u32,
     atlas: &crate::render::unit_atlas::UnitAtlas,
     entity: &crate::app::presentation::frame::ObjectRecord,
@@ -2473,16 +2473,23 @@ fn prepare_ground_unit_shadow(
     no_shadow: bool,
     slope: UnitRenderSlopeState,
     band: EntityDrawBand,
-    parts: impl IntoIterator<Item = (UnitSpriteEntry, UnitTextureSource, [f32; 2])>,
+    parts: impl IntoIterator<Item = (UnitSpriteEntry, UnitTextureSource, [f32; 2]), IntoIter: Clone>,
 ) -> Option<GroundUnitShadow> {
     if !unit_shadow_admitted(entity, no_shadow, band) || has_lifted_unit_shadow(entity) {
         return None;
     }
-    let collected: Vec<_> = parts.into_iter().collect();
-    let shadow_parts: Vec<_> = collected
-        .iter()
-        .map(
-            |&(entry, source, offset)| crate::render::unit_atlas::UnitShadowPart {
+    // Keep the draw order and the original rounding of each offset. A
+    // retained hit never constructs a list or reads the body pixels.
+    let parts = parts.into_iter();
+    let can_retain = shadow_slope == 0
+        && entity.locomotor == Some(LocomotorKind::Drive)
+        && matches!(slope, UnitRenderSlopeState::Stable(0))
+        && !parts
+            .clone()
+            .any(|(_, source, _)| matches!(source, UnitTextureSource::Pose(_)));
+    let shadow_parts =
+        parts.map(
+            |(entry, source, offset)| crate::render::unit_atlas::UnitShadowPart {
                 entry,
                 point: [
                     128 + entry.offset_x as i32 + offset[0] as i32,
@@ -2490,12 +2497,8 @@ fn prepare_ground_unit_shadow(
                 ],
                 posed: !matches!(source, UnitTextureSource::Stable(_)),
             },
-        )
-        .collect();
-    let any_pose = collected
-        .iter()
-        .any(|(_, source, _)| matches!(source, UnitTextureSource::Pose(_)));
-    if !any_pose && shadow_slope == 0 && native_shadow_caller_eligible(entity, no_shadow, slope, band) {
+        );
+    if can_retain {
         let key = shadow_lookup_key(
             UnitSpriteKey {
                 type_id: type_id.into(),
@@ -2508,9 +2511,8 @@ fn prepare_ground_unit_shadow(
             },
             true,
         );
-        let pose_cache = vxl_pose_frame_cache.borrow();
         if atlas.prepare_native_shadow_with(&key, flushes, |body| {
-            pose_cache.stamp_shadow_parts(atlas, &shadow_parts, body)
+            pose_cache.stamp_shadow_parts(atlas, shadow_parts.clone(), body)
         }) {
             return Some(GroundUnitShadow::Retained);
         }
@@ -2524,30 +2526,10 @@ fn prepare_ground_unit_shadow(
         slope_type: shadow_slope,
         barrel_pitch: 0,
     };
-    if let Some(masked) = vxl_pose_frame_cache.borrow_mut().render_unit_shadow(
-        atlas,
-        &pose_key,
-        [0, 0],
-        &shadow_parts,
-    ) {
+    if let Some(masked) = pose_cache.render_unit_shadow(atlas, &pose_key, [0, 0], shadow_parts) {
         return Some(GroundUnitShadow::PoseMasked(masked));
     }
     Some(GroundUnitShadow::UnmaskedFallback)
-}
-
-fn native_shadow_caller_eligible(
-    entity: &crate::app::presentation::frame::ObjectRecord,
-    no_shadow: bool,
-    slope: UnitRenderSlopeState,
-    band: EntityDrawBand,
-) -> bool {
-    if !unit_shadow_admitted(entity, no_shadow, band)
-        || entity.locomotor != Some(LocomotorKind::Drive)
-        || !matches!(slope, UnitRenderSlopeState::Stable(0))
-    {
-        return false;
-    }
-    true
 }
 
 /// Unit73C5C4 -> Foot4DB0D0 -> Techno706BD0: raw +220 must be
@@ -2942,7 +2924,6 @@ fn lifted_unit_shadow_pose(
 #[derive(Default)]
 struct LiftedShadowParts {
     parts: [Option<crate::render::unit_atlas::UnitShadowPart>; 3],
-    len: usize,
 }
 
 impl LiftedShadowParts {
@@ -2957,8 +2938,8 @@ impl LiftedShadowParts {
             UnitTextureSource::Stable(page) => (page, false),
             UnitTextureSource::Pose(page) | UnitTextureSource::Styled(page) => (page, true),
         };
-        if self.len < self.parts.len() {
-            self.parts[self.len] = Some(crate::render::unit_atlas::UnitShadowPart {
+        if let Some(slot) = self.parts.iter_mut().find(|p| p.is_none()) {
+            *slot = Some(crate::render::unit_atlas::UnitShadowPart {
                 entry: UnitSpriteEntry {
                     offset_x: 0.,
                     offset_y: 0.,
@@ -2972,16 +2953,7 @@ impl LiftedShadowParts {
                 ],
                 posed,
             });
-            self.len += 1;
         }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
-    fn into_vec(self) -> Vec<crate::render::unit_atlas::UnitShadowPart> {
-        self.parts.into_iter().flatten().collect()
     }
 }
 
@@ -2989,13 +2961,17 @@ fn lifted_shadow_mask_parts(
     pieces: &[ObjectPieceInstance],
     picture_shadow_parts: LiftedShadowParts,
     body_anchor: [f32; 2],
-) -> Vec<crate::render::unit_atlas::UnitShadowPart> {
-    if !picture_shadow_parts.is_empty() {
-        return picture_shadow_parts.into_vec();
-    }
-    pieces
-        .iter()
-        .filter_map(|piece| {
+) -> impl Iterator<Item = crate::render::unit_atlas::UnitShadowPart> + Clone + '_ {
+    let pieces = if picture_shadow_parts.parts[0].is_some() {
+        &[][..]
+    } else {
+        pieces
+    };
+    picture_shadow_parts
+        .parts
+        .into_iter()
+        .flatten()
+        .chain(pieces.iter().filter_map(move |piece| {
             let (page, posed) = match piece.target {
                 ObjectTexture::UnitAtlasPage(page) => (page, false),
                 ObjectTexture::UnitPosePage(page) => (page, true),
@@ -3018,8 +2994,7 @@ fn lifted_shadow_mask_parts(
                 ],
                 posed,
             })
-        })
-        .collect()
+        }))
 }
 
 /// The original Unit suffix follows stable, split-gun and posed bodies alike.
@@ -3107,14 +3082,13 @@ fn emit_lifted_unit_shadow(
         let mut cache = scene.caches.poses().borrow_mut();
         if pose.mask == UnitShadowMask::Retained {
             if !atlas.prepare_native_shadow_with(&key, flushes, |body| {
-                cache.stamp_shadow_parts(atlas, &parts, body)
+                cache.stamp_shadow_parts(atlas, parts, body)
             }) {
                 return;
             }
             (entry, UnitTextureSource::Stable(entry.page))
         } else {
-            let Some(entry) = cache.render_unit_shadow(atlas, &key, pose.mask_offset, &parts)
-            else {
+            let Some(entry) = cache.render_unit_shadow(atlas, &key, pose.mask_offset, parts) else {
                 return;
             };
             (entry, UnitTextureSource::Pose(entry.page))
@@ -3699,7 +3673,7 @@ fn emit_turret_unit_sprites(
     });
     let turret_layers = || turret_layers.iter().flatten().copied();
     let ground_shadow = prepare_ground_unit_shadow(
-        scene.caches.poses(),
+        &mut scene.caches.poses().borrow_mut(),
         scene.presentation.voxel_images().flushes(),
         atlas,
         entity,
@@ -4639,22 +4613,17 @@ mod tests {
             },
         ];
 
-        let from_hd = lifted_shadow_mask_parts(&hd_pieces, substituted, anchor);
-        let from_native =
-            lifted_shadow_mask_parts(&native_pieces, LiftedShadowParts::default(), anchor);
+        let from_hd: Vec<_> = lifted_shadow_mask_parts(&hd_pieces, substituted, anchor).collect();
+        let from_native: Vec<_> =
+            lifted_shadow_mask_parts(&native_pieces, LiftedShadowParts::default(), anchor)
+                .collect();
         assert_eq!(from_hd.len(), 2);
-        assert_eq!(from_hd.len(), from_native.len());
-        for (hd, native) in from_hd.iter().zip(from_native.iter()) {
-            assert_eq!(hd.entry.page, native.entry.page);
-            assert_eq!(hd.entry.uv_origin, native.entry.uv_origin);
-            assert_eq!(hd.entry.uv_size, native.entry.uv_size);
-            assert_eq!(hd.entry.pixel_size, native.entry.pixel_size);
-            assert_eq!(hd.point, native.point);
-            assert_eq!(hd.posed, native.posed);
-        }
+        assert_eq!(from_hd, from_native);
         // Without substituted parts, ShpPage pieces yield no voxel shadow parts.
         assert!(
-            lifted_shadow_mask_parts(&hd_pieces, LiftedShadowParts::default(), anchor).is_empty()
+            lifted_shadow_mask_parts(&hd_pieces, LiftedShadowParts::default(), anchor)
+                .next()
+                .is_none()
         );
     }
 
@@ -4860,7 +4829,7 @@ mod tests {
             (key(VxlLayer::Shadow, 2, 0), vec![1; 36], 6, 6),
         ]);
         let body_entry = atlas.get(&body_key).unwrap();
-        let pose_cache = std::cell::RefCell::new(VxlPoseFrameCache::default());
+        let mut pose_cache = VxlPoseFrameCache::default();
 
         let make_unit = |kind| {
             let mut unit = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
@@ -4872,7 +4841,7 @@ mod tests {
         let flat_drive = make_unit(LocomotorKind::Drive);
         assert!(matches!(
             prepare_ground_unit_shadow(
-                &pose_cache,
+                &mut pose_cache,
                 0,
                 &atlas,
                 &flat_drive,
@@ -4890,7 +4859,7 @@ mod tests {
         // Sloped Drive and Ship units receive pose-cached body-masked shadows
         // (drawn after body) with the 4x4 body silhouette punched out of the 6x6 shadow.
         let Some(GroundUnitShadow::PoseMasked(sloped_entry)) = prepare_ground_unit_shadow(
-            &pose_cache,
+            &mut pose_cache,
             0,
             &atlas,
             &flat_drive,
@@ -4904,13 +4873,13 @@ mod tests {
         ) else {
             panic!("expected PoseMasked shadow for sloped Drive unit");
         };
-        let sloped_texels = pose_cache.borrow().texels(sloped_entry);
+        let sloped_texels = pose_cache.texels(sloped_entry);
         assert_eq!(sloped_texels.iter().filter(|&&b| b == 0).count(), 16);
         assert_eq!(sloped_texels.iter().filter(|&&b| b != 0).count(), 20);
 
         let ship = make_unit(LocomotorKind::Ship);
         let Some(GroundUnitShadow::PoseMasked(ship_entry)) = prepare_ground_unit_shadow(
-            &pose_cache,
+            &mut pose_cache,
             0,
             &atlas,
             &ship,
@@ -4924,7 +4893,7 @@ mod tests {
         ) else {
             panic!("expected PoseMasked shadow for Ship unit");
         };
-        let ship_texels = pose_cache.borrow().texels(ship_entry);
+        let ship_texels = pose_cache.texels(ship_entry);
         assert_eq!(ship_texels.iter().filter(|&&b| b == 0).count(), 16);
         assert_eq!(ship_texels.iter().filter(|&&b| b != 0).count(), 20);
 
@@ -4933,7 +4902,7 @@ mod tests {
         // collapse), do not fall into Retained (which only masks slope 0).
         assert!(matches!(
             prepare_ground_unit_shadow(
-                &pose_cache,
+                &mut pose_cache,
                 0,
                 &atlas,
                 &flat_drive,
@@ -4951,7 +4920,7 @@ mod tests {
         let tunnel = make_unit(LocomotorKind::Tunnel);
         assert!(matches!(
             prepare_ground_unit_shadow(
-                &pose_cache,
+                &mut pose_cache,
                 0,
                 &atlas,
                 &tunnel,

@@ -25,7 +25,9 @@ use crate::assets::asset_manager::AssetManager;
 use crate::assets::vpl_file::VplFile;
 use crate::render::atlas_growth::{SPRITE_PADDING, ShelfCursor};
 use crate::render::batch::{BatchRenderer, BatchTexture};
-use crate::render::unit_atlas::{PoseTilt, UnitModel, UnitSpriteEntry, UnitSpriteKey};
+use crate::render::unit_atlas::{
+    PoseTilt, UnitModel, UnitShadowPart, UnitSpriteEntry, UnitSpriteKey,
+};
 use crate::render::voxel_gpu::{GpuImage, PagePass, VoxelGpu};
 use crate::render::vxl_raster::{VoxelImage, VxlLighting, VxlSprite};
 use crate::rules::ruleset::RuleSet;
@@ -272,13 +274,12 @@ impl VxlPoseFrameCache {
     pub fn stamp_shadow_parts(
         &self,
         atlas: &crate::render::unit_atlas::UnitAtlas,
-        parts: &[crate::render::unit_atlas::UnitShadowPart],
+        parts: impl IntoIterator<Item = UnitShadowPart>,
         body: &mut [u8],
     ) -> bool {
-        if parts.is_empty() {
-            return false;
-        }
+        let mut stamped = false;
         for part in parts {
+            stamped = true;
             if !part.posed {
                 if !atlas.stamp_shadow_part(body, &part.entry, part.point) {
                     return false;
@@ -293,7 +294,7 @@ impl VxlPoseFrameCache {
                 body, &pixels, width, height, part.point,
             );
         }
-        true
+        stamped
     }
 
     /// The indices `entry` names on its page, as the page's texture holds
@@ -364,12 +365,13 @@ impl VxlPoseFrameCache {
         atlas: &crate::render::unit_atlas::UnitAtlas,
         key: &UnitSpriteKey,
         body_offset: [i32; 2],
-        parts: &[crate::render::unit_atlas::UnitShadowPart],
+        parts: impl IntoIterator<Item = UnitShadowPart> + Clone,
     ) -> Option<UnitSpriteEntry> {
         let pose_key = PoseTiltKey::Shadow {
             body_offset,
             parts: parts
-                .iter()
+                .clone()
+                .into_iter()
                 .map(|p| {
                     (
                         p.posed,

@@ -9,6 +9,7 @@ use super::{AtlasWrite, MaskStamp, PendingTexels, UnitAtlas, UnitSpriteEntry, Un
 
 /// The exact visible body's indexed source and placement in Unit's 256-square
 /// composite. Frame-local sources belong to VxlPoseFrameCache.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UnitShadowPart {
     pub entry: UnitSpriteEntry,
     pub point: [i32; 2],

@@ -401,7 +401,7 @@ const CELLS_TO_REMOVE: &[(&str, usize, Why)] = &[
     ("app/presentation/instances/model_art.rs", 5, LENT_CELL),
     ("app/presentation/instances/overlays.rs", 1, LENT_CELL),
     ("app/presentation/instances/shp.rs", 3, LENT_CELL),
-    ("app/presentation/instances/units.rs", 3, LENT_CELL),
+    ("app/presentation/instances/units.rs", 2, LENT_CELL),
     ("app/presentation/state.rs", 7, SHARED_DRAW),
     ("app/presentation/unit_motion.rs", 2, SHARED_DRAW),
     ("app/renderer_state.rs", 4, VISITOR_FRAME),
