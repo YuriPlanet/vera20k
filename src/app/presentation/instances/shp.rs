@@ -1797,7 +1797,7 @@ fn ares_shp_unit_shadow_piece(
             placement.map_or(body_point[1], |p| p.shadow_body_y) + point_y as f32
                 - carried_shadow_raise(entity),
         ],
-        super::foot_depth::unit_z_adjust_in(world, entity, true, placement.map(|p| p.coord))
+        super::foot_depth::unit_z_adjust(world, entity, true, placement.map(|p| p.coord))
             .wrapping_sub(2) as f32,
         policy,
     )
@@ -1829,10 +1829,10 @@ fn shp_unit_composite(
         .flatten()
         .map(|part| part.position[1] + part.size[1])
         .fold(f32::NEG_INFINITY, f32::max);
-    let z_adjust = super::foot_depth::unit_z_adjust_in(world, entity, true, coord) as f32;
+    let z_adjust = super::foot_depth::unit_z_adjust(world, entity, true, coord) as f32;
     let z_gradient = native_z::pack_voxel_z_gradient(
         ZGradient::Vertical,
-        super::foot_depth::unit_bridge_split_in(world, entity, true, coord),
+        super::foot_depth::unit_bridge_split(world, entity, true, coord),
     );
     for part in parts.into_iter().flatten() {
         part.z_adjust = z_adjust;
@@ -1863,7 +1863,7 @@ fn stock_turreted_shp_shadow_piece(
         atlas.object_shp_frame_count(&body_key.type_id)?,
         body_instance,
         [body_point[0], body_point[1] - carried_shadow_raise(entity)],
-        super::foot_depth::unit_z_adjust_in(world, entity, true, placement.map(|p| p.coord))
+        super::foot_depth::unit_z_adjust(world, entity, true, placement.map(|p| p.coord))
             .wrapping_sub(2) as f32,
         policy,
     )
