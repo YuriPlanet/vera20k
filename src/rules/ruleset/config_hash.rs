@@ -1778,6 +1778,22 @@ impl RuleSet {
                 .collect::<Vec<_>>()
                 .hash(&mut hasher);
         }
+        // Kratos AircraftAttitude changes simulation pitch and spawn child
+        // facings; customized aircraft settings join the digest while Kratos
+        // plays so default rules keep their old identity.
+        if self.kratos() && self.object_list.iter().any(|object| {
+            object.category == ObjectCategory::Aircraft
+                && *object.kratos_aircraft_attitude()
+                    != crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeData::default()
+        }) {
+            b"kratos-aircraft-attitude-v1".hash(&mut hasher);
+            self.object_list
+                .iter()
+                .filter(|object| object.category == ObjectCategory::Aircraft)
+                .map(|object| (&object.id, object.kratos_aircraft_attitude()))
+                .collect::<Vec<_>>()
+                .hash(&mut hasher);
+        }
         self.object_list
             .iter()
             .filter(|object| object.category == ObjectCategory::Building)

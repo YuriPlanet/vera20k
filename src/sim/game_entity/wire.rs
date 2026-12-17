@@ -131,6 +131,8 @@ pub struct GameEntityWireRef<'a> {
     turret_anim_frame: crate::sim::combat::gattling::TurretAnimCounter,
     cached_spatial_threat: crate::sim::house_threat::SpatialThreat,
     seldom: save_order::SavedCold<'a>,
+    kratos_aircraft_attitude:
+        Option<&'a crate::sim::aircraft::kratos_attitude::KratosAircraftAttitude>,
 }
 
 impl<'a> GameEntityWireRef<'a> {
@@ -219,7 +221,8 @@ impl<'a> GameEntityWireRef<'a> {
             parasite: &attachments.parasite,
             turret_anim_frame: hot.turret_anim_frame(),
             cached_spatial_threat: hot.cached_spatial_threat(),
-            seldom: save_order::SavedCold(&entity.seldom, hot.rearm_timer(), hot.is_selected()),
+seldom: save_order::SavedCold(&entity.seldom, hot.rearm_timer(), hot.is_selected()),
+            kratos_aircraft_attitude: entity.kratos_aircraft_attitude(),
         }
     }
 }
@@ -394,6 +397,9 @@ pub struct GameEntityWire {
     #[serde(default)]
     cached_spatial_threat: crate::sim::house_threat::SpatialThreat,
     seldom: save_order::LoadedCold,
+    #[serde(default)]
+    kratos_aircraft_attitude:
+        Option<Box<crate::sim::aircraft::kratos_attitude::KratosAircraftAttitude>>,
 }
 
 impl GameEntityWire {
@@ -475,7 +481,8 @@ impl GameEntityWire {
             || self.low_bridge_tube_state.is_some()
             || self.temporal.is_stored()
             || self.damage_fires.is_stored()
-            || self.rocking.is_some();
+            || self.rocking.is_some()
+            || self.kratos_aircraft_attitude.is_some();
         let attachments = linked.then(|| {
             Box::new(super::Attachments {
                 emp: self.emp,
@@ -498,6 +505,7 @@ impl GameEntityWire {
                 temporal: self.temporal,
                 damage_fires: self.damage_fires,
                 rocking: self.rocking,
+                kratos_aircraft_attitude: self.kratos_aircraft_attitude,
             })
         });
         let entity = GameEntity {
@@ -524,6 +532,7 @@ impl GameEntityWire {
             mission_leaf: self.mission_leaf,
             drain: self.drain,
             names_unread: NamesUnread::default(),
+_kratos_aircraft_attitude: None,
             seldom: self.seldom.0,
             door: self.door,
             module_modifiers: None,
@@ -927,5 +936,22 @@ mod tests {
         assert!(!entity.ares_weapons_disabled(45));
         let (_, loaded) = round_trip_bytes(&entity);
         assert!(loaded.ares_weapons_disabled(20));
+    }
+
+    #[test]
+    fn kratos_aircraft_attitude_round_trips_in_the_optional_attachment_state() {
+        use crate::sim::aircraft::kratos_attitude::KratosAircraftAttitude;
+
+        let mut entity = GameEntity::test_default(17, "ORCA", "Americans", 8, 8);
+        assert!(entity.attachments.is_none());
+        assert!(entity.kratos_aircraft_attitude().is_none());
+
+        let attitude = KratosAircraftAttitude::from_radians(0.25, -0.5, [11, 22, 33], 4);
+        entity.set_kratos_aircraft_attitude(attitude);
+        let (_, loaded) = round_trip_bytes(&entity);
+        assert_eq!(loaded.kratos_aircraft_attitude(), Some(&attitude));
+
+        entity.clear_kratos_aircraft_attitude();
+        assert!(entity.kratos_aircraft_attitude().is_none());
     }
 }

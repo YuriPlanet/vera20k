@@ -1211,6 +1211,14 @@ impl ObjectType {
         &self.kratos_building_range
     }
 
+    /// Kratos `AircraftAttitude.*` for this type (aircraft only; other
+    /// categories hold the defaults).
+    pub fn kratos_aircraft_attitude(
+        &self,
+    ) -> &crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeData {
+        &self.kratos_aircraft_attitude
+    }
+
     /// Phobos `HealthBar.HidePips=`.
     pub fn health_bar_hide_pips(&self) -> bool {
         self.health_bar_hide_pips

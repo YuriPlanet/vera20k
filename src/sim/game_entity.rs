@@ -395,6 +395,13 @@ pub struct GameEntity {
     /// never saved, compared or hashed.
     #[serde(skip)]
     names_unread: NamesUnread,
+    /// Kratos aircraft attitude. The state lives in [`Attachments`]; this
+    /// zero-sized field exists only so the direct `GameEntity` schema that
+    /// `save_codec::deserialize_previous` walks for historical migration tests
+    /// consumes the snapshot wire's one-byte absent `Option` tag instead of
+    /// leaving `kratos_aircraft_attitude` out of the field table.
+    #[serde(rename = "kratos_aircraft_attitude", skip_serializing, default)]
+    _kratos_aircraft_attitude: Option<()>,
 }
 
 /// Optional controllers, links and rare states. An object that has none of
@@ -490,6 +497,10 @@ struct Attachments {
     /// present only when an explicit body-rocking producer activates it.
     #[serde(default)]
     rocking: Option<Box<RockingState>>,
+    /// Kratos `AircraftAttitude` pitch/target/location for voxel Fly aircraft.
+    #[serde(default)]
+    kratos_aircraft_attitude:
+        Option<Box<crate::sim::aircraft::kratos_attitude::KratosAircraftAttitude>>,
 }
 
 /// The `BuildingClass` state. A [`Sparse`] in [`GameEntity::building`] holds

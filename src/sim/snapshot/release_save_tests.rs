@@ -141,6 +141,7 @@ module_attach_routines: "module-attach-routines", 0xA335_AD26, Skirmish;
     phobos_anim_weapon_attach_and_crater_detached:
         "phobos-anim-weapon-attach-and-crater-detached", 0xB77B_FB4D, Skirmish;
     phobos_shield_transfer_state: "phobos-shield-transfer-state", 0xECAC_4C4A, Skirmish;
+    kratos_aircraft_pitch: "kratos-aircraft-pitch", 0xE752_322A, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

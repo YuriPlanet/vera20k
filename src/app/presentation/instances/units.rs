@@ -507,7 +507,7 @@ impl VehicleGeometry {
                 0.0
             },
             tilt: match native_tilt {
-                Some(PoseTilt::FlyNormal { pitch, roll }) => [pitch, roll],
+                Some(PoseTilt::FlyNormal { pitch, roll, .. }) => [pitch, roll],
                 Some(PoseTilt::Jumpjet(angles)) => angles,
                 _ if surface_vehicle => native.angles,
                 _ => [0.0; 2],
@@ -566,10 +566,26 @@ impl VehicleGeometry {
                 result.pose.angles = drawn.tilt;
             } else if drawn.tilt != native_air.tilt {
                 let [pitch, roll] = drawn.tilt;
-                result.tilt = if pitch == 0.0 && roll == 0.0 {
+                let aircraft_pitch = match native_tilt {
+                    Some(PoseTilt::FlyNormal { aircraft_pitch, .. })
+                    | Some(PoseTilt::Fly { aircraft_pitch, .. }) => aircraft_pitch,
+                    _ => 0.0,
+                };
+                result.tilt = if pitch == 0.0 && roll == 0.0 && aircraft_pitch == 0.0 {
                     None
                 } else if kind == Some(LocomotorKind::Fly) {
-                    Some(PoseTilt::FlyNormal { pitch, roll })
+                    if matches!(native_tilt, Some(PoseTilt::Fly { .. })) {
+                        Some(PoseTilt::Fly {
+                            angles: drawn.tilt,
+                            aircraft_pitch,
+                        })
+                    } else {
+                        Some(PoseTilt::FlyNormal {
+                            pitch,
+                            roll,
+                            aircraft_pitch,
+                        })
+                    }
                 } else {
                     Some(PoseTilt::Jumpjet(drawn.tilt))
                 };
@@ -1253,7 +1269,11 @@ pub(crate) fn unit_visitor<'a>(
                     // (1, 2) bits to the facing (`0x004CF610`); the Rocket arm its
                     // PitchInitial (0x20) or PitchFinal (0x40) bit (`0x00663470`).
                     let extra = match tilt {
-                        PoseTilt::FlyNormal { .. } if geometry.transient_tilt => None,
+                        PoseTilt::FlyNormal { aircraft_pitch, .. }
+                            if geometry.transient_tilt || aircraft_pitch != 0.0 =>
+                        {
+                            None
+                        }
                         crate::render::unit_atlas::PoseTilt::FlyNormal { pitch, .. } => {
                             use crate::sim::movement::facing_class::RotationDirection;
                             let roll = match render_pose.fly_bank_direction {
@@ -1961,20 +1981,31 @@ fn normal_fly_pose(
         return None;
     };
     let speed = f64::from_bits(speed.bits());
-    if !(speed > object.fly_pitch_speed()) {
-        return None;
-    }
-    let pitch = object.fly_pitch_angle_radians();
-    let roll = match bank_direction {
-        Some(crate::sim::movement::facing_class::RotationDirection::Positive) => {
-            object.fly_roll_angle_f32()
-        }
-        Some(crate::sim::movement::facing_class::RotationDirection::Negative) => {
-            -object.fly_roll_angle_f32()
-        }
-        None => 0.0,
+    let pitching = speed > object.fly_pitch_speed();
+    let pitch = if pitching {
+        object.fly_pitch_angle_radians()
+    } else {
+        0.0
     };
-    (pitch != 0.0 || roll != 0.0).then_some(PoseTilt::FlyNormal { pitch, roll })
+    let roll = if pitching {
+        match bank_direction {
+            Some(crate::sim::movement::facing_class::RotationDirection::Positive) => {
+                object.fly_roll_angle_f32()
+            }
+            Some(crate::sim::movement::facing_class::RotationDirection::Negative) => {
+                -object.fly_roll_angle_f32()
+            }
+            None => 0.0,
+        }
+    } else {
+        0.0
+    };
+    let aircraft_pitch = entity.pose.aircraft_pitch;
+    (pitch != 0.0 || roll != 0.0 || aircraft_pitch != 0.0).then_some(PoseTilt::FlyNormal {
+        pitch,
+        roll,
+        aircraft_pitch,
+    })
 }
 
 fn body_pose_with_angles(
@@ -1999,10 +2030,17 @@ fn body_pose_with_angles(
     if matches!(entity.details().motion, Some(Motion::Rocket { .. })) {
         return (pitch != 0.0).then_some(PoseTilt::Rocket(pitch));
     }
-    entity.rocking.as_ref()?;
+    let rocking = entity.rocking.is_some();
     match locomotor {
-        LocomotorKind::Fly if entity.crashing && band != EntityDrawBand::Ground => {
-            Some(PoseTilt::Fly(angles))
+        LocomotorKind::Fly
+            if entity.crashing
+                && band != EntityDrawBand::Ground
+                && (rocking || entity.pose.aircraft_pitch != 0.0) =>
+        {
+            Some(PoseTilt::Fly {
+                angles,
+                aircraft_pitch: entity.pose.aircraft_pitch,
+            })
         }
         LocomotorKind::Jumpjet
             if tilt_crash_jumpjet && crate::map::voxel_pose::voxel_tilt_applies(angles) =>
@@ -2978,6 +3016,7 @@ mod tests {
                         0,
                         0,
                         crate::render::locomotor_visual::HighTerrainLift::Native,
+                        false,
                     )
                     .body
                 ) * 8,

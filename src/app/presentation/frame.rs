@@ -838,7 +838,8 @@ impl ObjectRecord {
             status.on_bridge(),
             hot.ion_blast_lift_pixels(),
             at.binary_frame,
-            at.options.high_terrain_lift,
+at.options.high_terrain_lift,
+            at.rules.kratos(),
         );
         let answers = Answers::of(
             entity,

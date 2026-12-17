@@ -778,6 +778,9 @@ pub struct ObjectType {
     /// Kratos `BuildingRange.*`: resolved `[AudioVisual]` defaults plus this
     /// building section's overrides; non-buildings keep the defaults.
     kratos_building_range: crate::rules::kratos_building_range::KratosBuildingRangeData,
+    /// Kratos `AircraftAttitude.*`: resolved `[AudioVisual]` defaults plus
+    /// this aircraft section's overrides; non-aircraft keep the defaults.
+    kratos_aircraft_attitude: crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeData,
     /// Phobos `HealthBar.HidePips=`: hide a building's health pips, keeping
     /// the bracket, shield bar and pip scale.
     health_bar_hide_pips: bool,

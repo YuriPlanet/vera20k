@@ -677,6 +677,15 @@ pub(super) fn hash_entity(
         0x2e8_u32.hash(hasher);
         entity.flight_attitude().hash(hasher);
     }
+    if let Some(attitude) = entity.kratos_aircraft_attitude() {
+        if attitude.is_active() {
+            0x3a71_u32.hash(hasher);
+            attitude.pitch_bits().hash(hasher);
+            attitude.target_bits().hash(hasher);
+            attitude.location.hash(hasher);
+            attitude.type_ref.hash(hasher);
+        }
+    }
     entity.foot_speed.crate_multiplier().hash(hasher);
     hot.foot_occupation_enabled().get().hash(hasher);
     let lift = entity.lift();

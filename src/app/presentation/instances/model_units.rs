@@ -217,8 +217,22 @@ fn pose_matrices(declared: &DeclaredModel, pose: &ModelUnitPose) -> [glam::Mat4;
     };
     let body_tilt = match pose.tilt {
         Some(PoseTilt::Ground(ground_pose)) => return ground(ground_pose),
-        Some(PoseTilt::Fly(angles)) => BodyTilt::Fly(angles),
-        Some(PoseTilt::FlyNormal { pitch, roll }) => BodyTilt::FlyNormal { pitch, roll },
+        Some(PoseTilt::Fly {
+            angles,
+            aircraft_pitch,
+        }) => BodyTilt::Fly {
+            angles,
+            aircraft_pitch,
+        },
+        Some(PoseTilt::FlyNormal {
+            pitch,
+            roll,
+            aircraft_pitch,
+        }) => BodyTilt::FlyNormal {
+            pitch,
+            roll,
+            aircraft_pitch,
+        },
         Some(PoseTilt::Jumpjet(angles)) => BodyTilt::Jumpjet { angles, half_sizes },
         Some(PoseTilt::Rocket(pitch)) => BodyTilt::Rocket(pitch),
         None => {

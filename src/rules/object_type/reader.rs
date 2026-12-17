@@ -116,12 +116,13 @@ impl ObjectType {
             jumpjet_defaults,
             health_text_globals,
             &crate::rules::kratos_building_range::KratosBuildingRangeGlobals::default(),
+            &crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeGlobals::default(),
         )
     }
 
-    /// Includes the game's `[AudioVisual] HealthText.*` and
-    /// `BuildingRange.*` defaults beneath this section's per-type Kratos
-    /// overrides.
+    /// Includes the game's `[AudioVisual] HealthText.*`,
+    /// `BuildingRange.*` and `AircraftAttitude.*` defaults beneath this
+    /// section's per-type Kratos overrides.
     pub fn from_ini_section_with_kratos_defaults(
         id: &str,
         section: &IniSection,
@@ -129,6 +130,7 @@ impl ObjectType {
         jumpjet_defaults: &JumpjetDefaults,
         health_text_globals: &crate::rules::kratos_health_text::KratosHealthTextGlobals,
         building_range_globals: &crate::rules::kratos_building_range::KratosBuildingRangeGlobals,
+        aircraft_attitude_globals: &crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeGlobals,
     ) -> Self {
         let armor = section.read_string("Armor", "none", 0x80);
         let (locomotor, locomotor_alias) =
@@ -359,6 +361,7 @@ impl ObjectType {
             }),
             kratos_health_text: health_text_globals.read_type(section, category),
             kratos_building_range: building_range_globals.read_type(section, category),
+            kratos_aircraft_attitude: aircraft_attitude_globals.read_type(section, category),
             health_bar_hide_pips: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("HealthBar.HidePips", false)
             }),

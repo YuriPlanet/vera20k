@@ -48,6 +48,7 @@ fn retail_rushhr_roof_below_viewport_keeps_its_visible_body() {
         sim.entities().ion_blast_lift_pixels(building.stable_id()),
         sim.session().binary_frame(),
         crate::render::locomotor_visual::HighTerrainLift::Native,
+        rules.kratos(),
     );
     let anchor =
         crate::render::locomotor_visual::building_art_anchor(pose.screen[0], pose.screen[1]);
