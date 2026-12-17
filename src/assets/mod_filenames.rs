@@ -29,6 +29,23 @@ fn reserve(size: u64, limit: usize, remaining: &mut Option<usize>) -> Option<usi
     Some(size)
 }
 
+/// An encrypted file's plaintext, read whole and checked as [`read_bounded`] checks a file.
+fn read_decrypted(
+    path: &Path,
+    limit: usize,
+    remaining: &mut Option<usize>,
+    header: Option<HeaderProbe>,
+) -> Option<Vec<u8>> {
+    let bytes = crate::util::content_crypt::read(path).ok()?;
+    if let Some(check) = header
+        && check(&bytes[..bytes.len().min(HEADER_LIMIT)]) != Ok(true)
+    {
+        return None;
+    }
+    reserve(bytes.len() as u64, limit, remaining)?;
+    Some(bytes)
+}
+
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 fn read_bounded(
     path: &Path,
@@ -36,6 +53,9 @@ fn read_bounded(
     remaining: &mut Option<usize>,
     header: Option<HeaderProbe>,
 ) -> Option<std::sync::Arc<[u8]>> {
+    if crate::util::content_crypt::file_is_encrypted(path) {
+        return read_decrypted(path, limit, remaining, header).map(Into::into);
+    }
     // The header and the size first: a file the page keeps is read whole.
     if header.is_some_and(|check| {
         file_system::read_range(path, 0, HEADER_LIMIT).map_or(true, |head| check(&head) != Ok(true))
@@ -54,6 +74,9 @@ fn read_bounded(
     header: Option<HeaderProbe>,
 ) -> Option<Vec<u8>> {
     use std::io::Read;
+    if crate::util::content_crypt::file_is_encrypted(path) {
+        return read_decrypted(path, limit, remaining, header);
+    }
     let mut file = file_system::regular_file(path).ok()?;
     let length = file.metadata().ok()?.len();
     let mut bytes = Vec::new();

@@ -86,10 +86,32 @@ pub fn installed() -> bool {
 }
 
 /// Whether the file at `path` is encrypted; false when it cannot be read.
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub fn file_is_encrypted(path: &Path) -> bool {
-    let mut prefix = [0u8; MAGIC.len()];
-    std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut prefix)).is_ok() && is_encrypted(&prefix)
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    {
+        let mut prefix = [0u8; MAGIC.len()];
+        std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut prefix)).is_ok() && is_encrypted(&prefix)
+    }
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        crate::util::file_system::read_range(path, 0, MAGIC.len()).is_ok_and(|head| is_encrypted(&head))
+    }
+}
+
+/// What a reader that read `raw` (the start or the whole of the file at `path`, as it lies on
+/// disk) should see: when `raw` is an encrypted file's, the file's whole plaintext, at most
+/// `limit` bytes; else `raw` itself.
+pub fn decrypt_read(path: &Path, raw: Vec<u8>, limit: Option<u64>) -> io::Result<Vec<u8>> {
+    if !is_encrypted(&raw) {
+        return Ok(raw);
+    }
+    let Some(file) = EncryptedFile::open_path(path)? else {
+        return Ok(raw);
+    };
+    if limit.is_some_and(|limit| file.len() > limit) {
+        return Err(io::Error::new(io::ErrorKind::FileTooLarge, "file larger than the limit"));
+    }
+    file.read_all()
 }
 
 /// The error an encrypted file gives when no decoder is installed.

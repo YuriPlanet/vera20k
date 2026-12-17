@@ -164,10 +164,7 @@ impl LocalizedTitle {
 impl CampaignManifest {
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let input = std::fs::File::open(path);
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let input = crate::util::file_system::read_shared(path).map(std::io::Cursor::new);
+        let input = crate::util::content_crypt::read(path).map(std::io::Cursor::new);
         let input = input.map_err(|error| {
             file_error(path, 1, error.to_string(), "Locate the campaign.ini file")
         })?;

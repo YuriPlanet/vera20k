@@ -101,7 +101,7 @@ pub fn prepare(
     let text = |key| strings.text(key);
     let briefing = match loaded_map_source {
         Some(LoadedMapSource::Loose { path, .. }) => {
-            crate::util::file_system::read(path).ok().and_then(|bytes| {
+            crate::util::content_crypt::read(path).ok().and_then(|bytes| {
                 crate::map::basic::briefing_text_with_csf(&bytes, strings.table())
             })
         }

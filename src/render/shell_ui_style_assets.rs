@@ -162,6 +162,11 @@ pub fn read_client_png(path: &Path) -> Option<image::RgbaImage> {
                 .read_to_end(&mut bytes)?;
             bytes
         };
+        let bytes = if crate::util::content_crypt::is_encrypted(&bytes) {
+            crate::util::content_crypt::decrypt_read(path, bytes.to_vec(), Some(MAX_UI_ART_BYTES as u64))?.into()
+        } else {
+            bytes
+        };
         anyhow::ensure!(
             bytes.len() <= MAX_UI_ART_BYTES,
             "UI picture file is too large"
