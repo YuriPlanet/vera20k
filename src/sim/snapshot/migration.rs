@@ -630,9 +630,9 @@ const PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED: u32 = 0xB77B_FB4D;
 // every old shield transfers by default, matching their single hardcoded
 // `attached` answer, and no parked shield exists.
 const PHOBOS_SHIELD_TRANSFER_STATE: u32 = 0xECAC_4C4A;
-const SHIELD_ATTACHED_FIELD: (&str, &[&str]) = ("ShieldState", &["attached"]);
-const SELDOM_SAVED_SHIELD_FIELD: (&str, &[&str]) = ("Seldom", &["saved_shield"]);
-const SHIELD_ATTACHED_LEGACY: &[u8] = &[1];
+pub(super) const SHIELD_ATTACHED_FIELD: (&str, &[&str]) = ("ShieldState", &["attached"]);
+pub(super) const SELDOM_SAVED_SHIELD_FIELD: (&str, &[&str]) = ("Seldom", &["saved_shield"]);
+pub(super) const SHIELD_ATTACHED_LEGACY: &[u8] = &[1];
 const BEFORE_CLASSIFIED_CAMEOS: &[(&str, &str)] = &[
     CAMEO_CLASS,
     SCOPED_CAMEO,
@@ -672,7 +672,7 @@ const TERRAIN_VEINHOLE_STORE: (&str, &[&str]) = (
 const ANIM_IS_VEINS: (&str, &[&str]) = ("AnimRuntime", &["is_veins"]);
 const TERRAIN_VEIN_ATTACHED: (&str, &[&str]) = ("TerrainObjectStore", &["vein_anim_attached"]);
 /// An absent `Option`: `None`.
-const NONE_OPTION: &[u8] = &[0];
+pub(super) const NONE_OPTION: &[u8] = &[0];
 /// An empty `BTreeMap`/`BTreeSet`: one zero length.
 const EMPTY_MAP: &[u8] = &[0; 8];
 /// `XXICON.SHP` as the codec writes a `String`: an eight-byte length followed
