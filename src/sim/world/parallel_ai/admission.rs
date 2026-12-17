@@ -165,6 +165,7 @@ impl Batch {
         entities: &mut EntityStore,
         paths: &mut PathBatch,
         frame: u32,
+        voice_interest: bool,
         mut voice: impl FnMut(u64),
     ) {
         for work in &self.pages {
@@ -176,7 +177,9 @@ impl Batch {
             {
                 let id = ids[work.chunk * WIDTH + usize::from(offset)];
                 paths.register(Some(slot), id, request);
-                voice(id);
+                if voice_interest {
+                    voice(id);
+                }
                 entities.count_held_move(
                     slot,
                     id,

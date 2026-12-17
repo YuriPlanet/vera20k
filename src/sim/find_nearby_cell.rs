@@ -232,11 +232,13 @@ pub struct NearbyQuery<'a> {
     pub playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
 }
 
-/// A surviving FNPC candidate. Final partition projects its cell again
-/// rather than reusing the collection-time projection.
+/// A surviving FNPC candidate, with the collection-time projection that
+/// classified it and the last shared-dummy stamp that projection made.
 #[derive(Debug, Clone, Copy)]
 struct Candidate {
     cell: (i32, i32),
+    direct: bool,
+    last_miss: Option<(i32, i32)>,
 }
 
 /// The two native semantic call sites for `FUN_006D6410`.
@@ -244,6 +246,12 @@ struct Candidate {
 enum ProjectionUse {
     Collection,
     FinalPartition,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ProjectionOutcome {
+    direct: bool,
+    last_miss: Option<(i32, i32)>,
 }
 
 /// Engine `Find_Nearby_Passable_Cell`.
@@ -268,37 +276,63 @@ pub fn find_nearby_passable_cell_with_options(
     options: NearbySearchOptions,
     frame_counter: u32,
 ) -> Option<(u16, u16)> {
-    let mut project = |_site: ProjectionUse, cx: i32, cy: i32| is_direct_candidate(q, cx, cy);
-    find_nearby_passable_cell_with_projection(seed, q, options, frame_counter, &mut project)
-}
-
-/// Internal seam that keeps projection ownership observable in focused tests.
-/// Production always supplies [`is_direct_candidate`].
-fn find_nearby_passable_cell_with_projection<F>(
-    seed: (i32, i32),
-    q: &NearbyQuery<'_>,
-    options: NearbySearchOptions,
-    frame_counter: u32,
-    project: &mut F,
-) -> Option<(u16, u16)>
-where
-    F: FnMut(ProjectionUse, i32, i32) -> bool,
-{
-    let candidates = collect_candidates_with_projection(seed, q, options, project);
+    if q.passability.bridge_aware_zone {
+        // The bridge-aware collection branch skips the projection; the final
+        // partition still runs it once for every stored candidate.
+        let mut project = |_site: ProjectionUse, cx: i32, cy: i32| is_direct_candidate(q, cx, cy);
+        return find_nearby_passable_cell_with_projection(
+            seed,
+            q,
+            options,
+            frame_counter,
+            &mut project,
+        );
+    }
+    let mut project = |_site: ProjectionUse, cx: i32, cy: i32| {
+        let candidate = crate::map::cell_index::packed_cell_coord(cx, cy);
+        let (projected, last_miss) = project_candidate_tracked(q, cx, cy);
+        ProjectionOutcome {
+            direct: projected == candidate,
+            last_miss,
+        }
+    };
+    let candidates = collect_candidates_with_projection(seed, q, options, &mut project);
     if candidates.is_empty() {
         return None;
     }
+    // Native re-projects every candidate in the final partition. With the
+    // bridge-aware branch excluded, each projection is the same pure query
+    // already run during collection, so reuse its classification. Its only
+    // side effect is the shared-dummy coord: the last candidate whose
+    // projection missed leaves the same stamp the native final pass would.
+    if let Some(last_miss) = candidates
+        .iter()
+        .rev()
+        .find_map(|candidate| candidate.last_miss)
+        && let Some(terrain) = nearby_terrain(q)
+    {
+        terrain
+            .shared_cell_dummy()
+            .stamp_coord(last_miss.0, last_miss.1);
+    }
+    select_pool(
+        &candidates,
+        |candidate| candidate.direct,
+        q.target_cell,
+        frame_counter,
+    )
+}
 
-    // Native re-runs the projection while partitioning the stored candidates;
-    // collection-time classification only owns the per-ring early-out.
+fn select_pool(
+    candidates: &[Candidate],
+    mut direct: impl FnMut(&Candidate) -> bool,
+    target_cell: Option<(i32, i32)>,
+    frame_counter: u32,
+) -> Option<(u16, u16)> {
     let mut direct_pool: Vec<&Candidate> = Vec::new();
     let mut indirect_pool: Vec<&Candidate> = Vec::new();
-    for candidate in &candidates {
-        if project(
-            ProjectionUse::FinalPartition,
-            candidate.cell.0,
-            candidate.cell.1,
-        ) {
+    for candidate in candidates {
+        if direct(candidate) {
             direct_pool.push(candidate);
         } else {
             indirect_pool.push(candidate);
@@ -314,8 +348,7 @@ where
     if pool.is_empty() {
         return None;
     }
-
-    let chosen = match q.target_cell {
+    let chosen = match target_cell {
         // Native56E6A8..56E6DE uses signed CDQ/IDIV. Nonnegative Frame has
         // this exact selection. After signed overflow a negative remainder
         // reads before the native stack array (even uninitialized bytes), so
@@ -327,8 +360,45 @@ where
             pool[nearest_to_target(pool.iter().map(|c| c.cell), target).expect("pool is non-empty")]
         }
     };
-
     cell_to_u16(chosen.cell)
+}
+
+/// Internal seam that keeps projection ownership observable in focused tests.
+/// Production's non-bridge-aware path reuses collection projections (above);
+/// the seam preserves the native double call for projection-event tests.
+fn find_nearby_passable_cell_with_projection<F>(
+    seed: (i32, i32),
+    q: &NearbyQuery<'_>,
+    options: NearbySearchOptions,
+    frame_counter: u32,
+    project: &mut F,
+) -> Option<(u16, u16)>
+where
+    F: FnMut(ProjectionUse, i32, i32) -> bool,
+{
+    let mut collect = |site: ProjectionUse, cx: i32, cy: i32| ProjectionOutcome {
+        direct: project(site, cx, cy),
+        last_miss: None,
+    };
+    let candidates = collect_candidates_with_projection(seed, q, options, &mut collect);
+    if candidates.is_empty() {
+        return None;
+    }
+
+    // Native re-runs the projection while partitioning the stored candidates;
+    // collection-time classification only owns the per-ring early-out.
+    select_pool(
+        &candidates,
+        |candidate| {
+            project(
+                ProjectionUse::FinalPartition,
+                candidate.cell.0,
+                candidate.cell.1,
+            )
+        },
+        q.target_cell,
+        frame_counter,
+    )
 }
 
 /// The index of the candidate `Find_Nearby_Passable_Cell` picks for a target
@@ -383,7 +453,7 @@ fn collect_candidates_with_projection<F>(
     project: &mut F,
 ) -> Vec<Candidate>
 where
-    F: FnMut(ProjectionUse, i32, i32) -> bool,
+    F: FnMut(ProjectionUse, i32, i32) -> ProjectionOutcome,
 {
     let mut out: Vec<Candidate> = Vec::new();
     let cap = q.radius_cap.min(RADIUS_HARD_CAP) as i32;
@@ -416,13 +486,20 @@ where
             // gamemd-derived: FNPC's bridge-aware collection branch skips
             // `FUN_006D6410` entirely; final partition below is a separate call
             // site and still projects every stored candidate.
-            let direct = if q.passability.bridge_aware_zone {
-                false
+            let outcome = if q.passability.bridge_aware_zone {
+                ProjectionOutcome {
+                    direct: false,
+                    last_miss: None,
+                }
             } else {
                 project(ProjectionUse::Collection, cx, cy)
             };
-            direct_found |= q.passability.bridge_aware_zone || direct;
-            out.push(Candidate { cell: (cx, cy) });
+            direct_found |= q.passability.bridge_aware_zone || outcome.direct;
+            out.push(Candidate {
+                cell: (cx, cy),
+                direct: outcome.direct,
+                last_miss: outcome.last_miss,
+            });
             // The candidate cap is checked after every accept, mid-ring — the
             // engine stops the moment the 24th candidate lands.
             if out.len() >= MAX_CANDIDATES {
@@ -469,6 +546,22 @@ fn project_candidate(q: &NearbyQuery<'_>, cx: i32, cy: i32) -> (i32, i32) {
     )
 }
 
+/// [`project_candidate`] retaining the coordinate of the last shared-dummy
+/// stamp its native probe sequence performed, if any.
+fn project_candidate_tracked(
+    q: &NearbyQuery<'_>,
+    cx: i32,
+    cy: i32,
+) -> ((i32, i32), Option<(i32, i32)>) {
+    let (cx, cy) = crate::map::cell_index::packed_cell_coord(cx, cy);
+    project_world_coordinate_with_terrain_tracked(
+        cx * 256 + 128,
+        cy * 256 + 128,
+        nearby_terrain(q),
+        |x, y| projection_cell_view(q, x, y),
+    )
+}
+
 fn nearby_terrain<'a>(q: &NearbyQuery<'a>) -> Option<&'a ResolvedTerrainGrid> {
     q.native_cells
         .map(|cells| cells.terrain())
@@ -490,6 +583,7 @@ fn projection_cell_view(q: &NearbyQuery<'_>, cx: i32, cy: i32) -> CellClassProje
             // existing path-grid level facade and have no dummy/flag state to read.
             signed_level: i32::from(cell_level(q, cx, cy)),
             raw_flags_0x1180: 0,
+            missed: false,
         },
         |terrain| terrain.cellclass_projection_view(cx, cy),
     )
@@ -508,6 +602,18 @@ pub(crate) fn project_world_coordinate_with_terrain<F>(
 where
     F: FnMut(i32, i32) -> CellClassProjectionView,
 {
+    project_world_coordinate_with_terrain_tracked(x, y, terrain, lookup).0
+}
+
+fn project_world_coordinate_with_terrain_tracked<F>(
+    x: i32,
+    y: i32,
+    terrain: Option<&ResolvedTerrainGrid>,
+    lookup: F,
+) -> ((i32, i32), Option<(i32, i32)>)
+where
+    F: FnMut(i32, i32) -> CellClassProjectionView,
+{
     project_candidate_with_lookup(
         i32::from(crate::util::lepton::lepton_to_cell_packed(x)),
         i32::from(crate::util::lepton::lepton_to_cell_packed(y)),
@@ -519,22 +625,33 @@ where
 /// Instruction-faithful projection kernel after world-to-cell conversion.
 /// The lookup closure represents one
 /// native `MapClass::Get_CellClass` call and must return level and flags together.
+/// Returns the projected cell and the last shared-dummy coord the sequence
+/// stamped, if any lookup missed.
 fn project_candidate_with_lookup<F>(
     cx: i32,
     cy: i32,
     terrain: Option<&ResolvedTerrainGrid>,
     mut lookup: F,
-) -> (i32, i32)
+) -> ((i32, i32), Option<(i32, i32)>)
 where
     F: FnMut(i32, i32) -> CellClassProjectionView,
 {
     let (cx, cy) = crate::map::cell_index::packed_cell_coord(cx, cy);
+    let mut last_miss = None;
 
     // Native looks up the candidate twice: first for +0x140, then for signed
     // +0x11B. Do not merge these calls; misses stamp the shared dummy twice.
+    let first = lookup(cx, cy);
+    if first.missed {
+        last_miss = Some((cx, cy));
+    }
     let candidate_is_forward_side =
-        lookup(cx, cy).raw_flags_0x1180 & crate::map::bridge_facts::BRIDGE_FLAG_FORWARD_SIDE != 0;
-    let candidate_level = lookup(cx, cy).signed_level;
+        first.raw_flags_0x1180 & crate::map::bridge_facts::BRIDGE_FLAG_FORWARD_SIDE != 0;
+    let second = lookup(cx, cy);
+    if second.missed {
+        last_miss = Some((cx, cy));
+    }
+    let candidate_level = second.signed_level;
 
     let mut probe_world_x = cx
         .wrapping_mul(crate::util::lepton::LEPTONS_PER_CELL_I32)
@@ -543,6 +660,13 @@ where
         .wrapping_mul(crate::util::lepton::LEPTONS_PER_CELL_I32)
         .wrapping_add(PROJECTION_START_LEPTONS);
 
+    // The probe advances eight leptons per iteration while one cell spans 256
+    // leptons, so the native lookup repeats the same CellClass up to 32 times.
+    // Reuse that cell's view: a real cell is immutable here (no callback in
+    // this pure projection) and a miss stamps the same coordinate again, which
+    // leaves the shared Dummy at the same last coordinate. Every distinct
+    // cell is still looked up in native first-seen order.
+    let mut cached_probe: Option<((i32, i32), CellClassProjectionView)> = None;
     loop {
         probe_world_x = probe_world_x.wrapping_sub(PROJECTION_STEP_LEPTONS);
         probe_world_y = probe_world_y.wrapping_sub(PROJECTION_STEP_LEPTONS);
@@ -550,7 +674,17 @@ where
             i32::from(crate::util::lepton::lepton_to_cell_packed(probe_world_x)),
             i32::from(crate::util::lepton::lepton_to_cell_packed(probe_world_y)),
         );
-        let probe_view = lookup(probe.0, probe.1);
+        let probe_view = match cached_probe {
+            Some((cached_cell, view)) if cached_cell == probe => view,
+            _ => {
+                let view = lookup(probe.0, probe.1);
+                cached_probe = Some((probe, view));
+                view
+            }
+        };
+        if probe_view.missed {
+            last_miss = Some(probe);
+        }
         let probe_level = if candidate_is_forward_side
             && probe_view.raw_flags_0x1180 & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL != 0
         {
@@ -578,10 +712,10 @@ where
         ));
 
         if projected_x <= cx && projected_y <= cy {
-            return probe;
+            return (probe, last_miss);
         }
         if probe == (cx, cy) {
-            return (cx, cy);
+            return ((cx, cy), last_miss);
         }
     }
 }
@@ -1176,6 +1310,32 @@ mod tests {
     use crate::map::resolved_terrain::ResolvedTerrainGrid;
 
     #[test]
+    fn projection_reuses_repeated_probe_cells_and_keeps_last_miss() {
+        // The probe steps 8 leptons inside 256-lepton cells, so the native
+        // sequence looks up each visited cell many times. The cache must avoid
+        // duplicate same-cell lookups while preserving the first candidate
+        // pair and the last miss coordinate.
+        let mut calls = Vec::new();
+        let ((x, y), last_miss) = project_candidate_with_lookup(0, 0, None, |cx, cy| {
+            calls.push((cx, cy));
+            CellClassProjectionView {
+                signed_level: 0,
+                raw_flags_0x1180: 0,
+                missed: true,
+            }
+        });
+        assert_eq!((x, y), (0, 0));
+        assert_eq!(calls[0], (0, 0));
+        assert_eq!(calls[1], (0, 0));
+        let probes = &calls[2..];
+        assert!(probes.len() > 1);
+        let mut distinct = probes.to_vec();
+        distinct.dedup();
+        assert_eq!(distinct, probes, "same-cell probe looked up twice");
+        assert_eq!(last_miss, probes.last().copied());
+    }
+
+    #[test]
     fn retreat_directional_foot_search_matches_original_visits_and_null_result() {
         let corpus = crate::test_fixture::json("tools/team_retreat.json");
         let pair =
@@ -1514,6 +1674,46 @@ mod tests {
                 find_nearby_passable_cell((20, 20), &q, 0),
                 found,
                 "{size:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn find_nearby_reused_projection_matches_native_reprojection_and_dummy_stamp() {
+        // Ring-two cells around a map-edge seed leave out-of-map cells after
+        // the last accepted candidate, which stamp the shared dummy during
+        // candidate checks. The production path must still finish with the
+        // same pick and dummy coord as the native final projection pass.
+        let open: Vec<(u16, u16)> = (7..=10)
+            .flat_map(|x| (7..=10).map(move |y| (x, y)))
+            .filter(|&(x, y)| (i32::from(x) - 9).abs().max((i32::from(y) - 9).abs()) == 2)
+            .collect();
+        for seed in [(9, 9), (5, 5)] {
+            let terrain = track_blocked_but(11, 11, &open);
+            let path_grid = PathGrid::from_resolved_terrain(&terrain);
+            let q = base_query(&terrain, &path_grid);
+            let mut project = |_, cx: i32, cy: i32| is_direct_candidate(&q, cx, cy);
+            let native = find_nearby_passable_cell_with_projection(
+                seed,
+                &q,
+                NearbySearchOptions::default(),
+                17,
+                &mut project,
+            );
+            let native_dummy = terrain.shared_cell_dummy().snapshot().coord;
+
+            terrain.shared_cell_dummy().stamp_coord(0, 0);
+            let reused = find_nearby_passable_cell_with_options(
+                seed,
+                &q,
+                NearbySearchOptions::default(),
+                17,
+            );
+            assert_eq!(reused, native, "seed {seed:?}");
+            assert_eq!(
+                terrain.shared_cell_dummy().snapshot().coord,
+                native_dummy,
+                "seed {seed:?}"
             );
         }
     }

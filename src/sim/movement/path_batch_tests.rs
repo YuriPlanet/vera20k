@@ -1895,6 +1895,78 @@ fn the_picture_leaves_turns_routes_and_scans_with_the_live_world() {
 }
 
 #[test]
+fn waiting_with_a_pass_set_matches_the_direct_map_lookup() {
+    let rules = rules();
+    let (mut sim, ids) = eight_ladders(&rules);
+    let mut batch = sim.path_batch.take().unwrap();
+    for &id in &ids {
+        batch.register(sim.substrate.entities.slot_of(id), id, CODE2);
+    }
+    batch.align(
+        sim.substrate.entities.slot_layout_version(),
+        sim.substrate.entities.slot_ids(),
+    );
+    batch.take([1; LANES], |_| {});
+    batch.congested = true;
+    let waiters = [ids[6], ids[7]];
+    let mut bits = vec![0u64; sim.substrate.entities.slot_count().div_ceil(64)];
+    for &id in &waiters[1..] {
+        let index = sim.substrate.entities.slot_of(id).unwrap().index();
+        bits[index >> 6] |= 1u64 << (index & 63);
+    }
+    let coordinated = CoordinatedSlots { bits };
+    let direct = batch.coordinated_slots(&sim.substrate.entities);
+    for &id in &waiters {
+        let slot = sim.substrate.entities.slot_of(id).unwrap();
+        for frame in 0..48 {
+            let expected = batch.waiting(slot, id, frame);
+            assert_eq!(batch.waiting_with(slot, id, frame, &direct), expected);
+            if id == waiters[1] {
+                assert_eq!(batch.waiting_with(slot, id, frame, &coordinated), None);
+            } else {
+                assert_eq!(batch.waiting_with(slot, id, frame, &coordinated), expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn coordinated_slots_map_each_file_member_to_its_current_slot() {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let (mut sim, _) = arena(&rules);
+    for y in 0..32 {
+        if !matches!(y, 8 | 9 | 18..=20) {
+            spawn(&mut sim, &rules, "HUT", (16, y));
+        }
+    }
+    let mut ids = Vec::new();
+    for x in 5..=6 {
+        for y in 5..=10 {
+            let id = spawn(&mut sim, &rules, "TANK", (x, y));
+            send(&mut sim, &rules, id, (x + 20, y));
+            sim.substrate
+                .entities
+                .mission_mut_for_test(id)
+                .unwrap()
+                .assign_transition(MissionId::from_known(MissionType::Move), 0);
+            ids.push(id);
+        }
+    }
+    batch_path_searches(&mut sim.path_batch);
+    register_as(&mut sim, &ids, WaitingRequest::NoQueue);
+    sim.answer_searches_within(&rules, ROUTES_PER_TURN);
+    let batch = sim.path_batch.as_ref().unwrap();
+    assert!(!batch.files.is_empty());
+    let coordinated = batch.coordinated_slots(&sim.substrate.entities);
+    for &id in batch.files.keys() {
+        let slot = sim.substrate.entities.slot_of(id).unwrap();
+        assert!(coordinated.contains(slot));
+    }
+    let outsider = spawn(&mut sim, &rules, "TANK", (2, 2));
+    assert!(!coordinated.contains(sim.substrate.entities.slot_of(outsider).unwrap()));
+}
+
+#[test]
 fn waiting_orders_poll_the_road_and_a_reload_rebuilds_the_schedule() {
     let rules = rules();
     let (mut sim, ids) = eight_ladders(&rules);

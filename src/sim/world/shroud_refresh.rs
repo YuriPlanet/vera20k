@@ -2719,7 +2719,7 @@ pub(crate) fn fog_viewers(
     clients
 }
 
-fn read_fog_viewers(
+pub(crate) fn read_fog_viewers(
     session: &ScenarioSession,
     houses: &Houses,
 ) -> Vec<crate::sim::intern::InternedId> {

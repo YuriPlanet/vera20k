@@ -2299,6 +2299,8 @@ impl Simulation {
             hot.stamp_mover_facts(MoverFacts::stamp(object));
         }
         substrate.entities.insert_with_hot(ge, hot);
+        // Constructor completion and tracking keep looking up this actor.
+        substrate.entities.focus(stable_id);
         if let Some(object) = obj
             && let Some(kind) = miner_kind_for_object(object)
         {

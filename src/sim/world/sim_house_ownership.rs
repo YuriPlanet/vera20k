@@ -1660,6 +1660,7 @@ impl Simulation {
                 stable_id,
                 0,
                 None,
+                None,
                 UninitContext::new(rules).with_effects(effects),
             );
         }
