@@ -856,6 +856,7 @@ impl ObjectRecord {
             hot.ion_blast_lift_pixels(),
             at.binary_frame,
             at.high_terrain,
+            at.rules().kratos(),
         );
         let answers = Answers::of(
             entity,

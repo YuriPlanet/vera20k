@@ -2183,6 +2183,7 @@ fn techno_ai_shell(
                 id,
             );
             if !techno_common_steps(sim, id, rules, ctx.overlay_registry, &mut ctx.effects, None) {
+                kratos_aircraft_update_end(sim, rules, id);
                 return;
             }
             clear_passive_target_off_mission(
@@ -2200,6 +2201,7 @@ fn techno_ai_shell(
             );
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             if !mission_counter_step(sim, id, rules, ctx, outcome) {
+                kratos_aircraft_update_end(sim, rules, id);
                 return;
             }
             // MissionClass::AI, inside this slot and before Fly Process
@@ -2210,23 +2212,28 @@ fn techno_ai_shell(
             }
             passive_acquire_step(sim, id, rules, ctx);
             if !techno_after_acquisition(sim, id, rules, ctx, outcome) {
+                kratos_aircraft_update_end(sim, rules, id);
                 return;
             }
             techno_common_post(sim, id, rules, &mut ctx.effects);
             if rules.phobos() {
                 aircraft_guard::aircraft_unlandable_damage(sim, id, rules, ctx);
             }
-            let frame = sim.session.binary_frame();
-            crate::sim::aircraft::kratos_attitude::on_update_end(
-                &mut sim.substrate.entities,
-                &sim.interner,
-                sim.map.resolved_terrain.as_ref(),
-                rules,
-                frame,
-                id,
-            );
+            kratos_aircraft_update_end(sim, rules, id);
         }
     }
+}
+
+fn kratos_aircraft_update_end(sim: &mut Simulation, rules: &RuleSet, id: u64) {
+    let frame = sim.session.binary_frame();
+    crate::sim::aircraft::kratos_attitude::on_update_end(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.map.resolved_terrain.as_ref(),
+        rules,
+        frame,
+        id,
+    );
 }
 
 #[cfg(all(test, tests_sim_world_techno))]

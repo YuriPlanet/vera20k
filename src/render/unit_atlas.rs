@@ -75,8 +75,12 @@ pub use crate::rules::voxel_frame_catalog::VxlLayer;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PoseTilt {
     /// `FlyLocomotionClass`'s crashing arm (`0x004CF610`): roll and pitch in
-    /// radians (`TechnoClass+0x328`, `+0x32C`).
-    Fly([f32; 2]),
+    /// radians (`TechnoClass+0x328`, `+0x32C`). `aircraft_pitch` is the Kratos
+    /// `AircraftAttitude` rotation applied afterwards at hook `0x004CF80D`.
+    Fly {
+        angles: [f32; 2],
+        aircraft_pitch: f32,
+    },
     /// `FlyLocomotionClass::Draw_Matrix @ 0x004CF610` normal-flight arm:
     /// optional type PitchAngle about Y and signed RollAngle about X, after
     /// SecondaryFacing yaw. This is distinct from the crashing arm's X-then-Y
@@ -1945,7 +1949,13 @@ impl UnitModel {
             return Some((vec![part_layer(part)], params, bounds));
         }
         let body_tilt = match tilt {
-            PoseTilt::Fly(angles) => vxl_raster::BodyTilt::Fly(angles),
+            PoseTilt::Fly {
+                angles,
+                aircraft_pitch,
+            } => vxl_raster::BodyTilt::Fly {
+                angles,
+                aircraft_pitch,
+            },
             PoseTilt::FlyNormal {
                 pitch,
                 roll,

@@ -222,7 +222,7 @@ impl<'a> GameEntityWireRef<'a> {
             turret_anim_frame: hot.turret_anim_frame(),
             cached_spatial_threat: hot.cached_spatial_threat(),
             seldom: save_order::SavedCold(&entity.seldom, hot.rearm_timer()),
-            kratos_aircraft_attitude: attachments.kratos_aircraft_attitude.as_deref(),
+            kratos_aircraft_attitude: entity.kratos_aircraft_attitude(),
         }
     }
 }
@@ -535,6 +535,7 @@ impl GameEntityWire {
             mission_leaf: self.mission_leaf,
             drain: self.drain,
             names_unread: NamesUnread::default(),
+            _kratos_aircraft_attitude: (),
             seldom,
         };
         (entity, hot)
@@ -1002,5 +1003,27 @@ mod tests {
         assert!(!entity.ares_weapons_disabled(45));
         let (_, loaded) = round_trip_bytes(&entity);
         assert!(loaded.ares_weapons_disabled(20));
+    }
+
+    #[test]
+    fn kratos_aircraft_attitude_round_trips_in_the_optional_attachment_state() {
+        use crate::sim::aircraft::kratos_attitude::KratosAircraftAttitude;
+
+        let mut entity = GameEntity::test_default(17, "ORCA", "Americans", 8, 8);
+        assert!(entity.attachments.is_none());
+        assert!(entity.kratos_aircraft_attitude().is_none());
+
+        let attitude = KratosAircraftAttitude {
+            pitch: 0.25,
+            target: -0.5,
+            location: [11, 22, 33],
+            type_ref: 4,
+        };
+        entity.set_kratos_aircraft_attitude(attitude);
+        let (_, loaded) = round_trip_bytes(&entity);
+        assert_eq!(loaded.kratos_aircraft_attitude(), Some(&attitude));
+
+        entity.clear_kratos_aircraft_attitude();
+        assert!(entity.kratos_aircraft_attitude().is_none());
     }
 }

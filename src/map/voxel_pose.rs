@@ -35,6 +35,8 @@ pub fn voxel_body_facing(step: u8) -> Mat4 {
 /// GetFLH6F3B9B passes a null cache key but still consumes these rotations.
 /// Kratos hook `0x004CF80D`: applied after the stock Fly matrix (normal or
 /// crashing arm) to add the component's `PitchAngle` about Y.
+/// `normal_fly_locomotor_matrix` already includes this call; crash callers
+/// wrap `crash_fly_locomotor_matrix` themselves (render and GetFLH do).
 pub fn fly_aircraft_attitude_matrix(frame: Mat4, aircraft_pitch: f32) -> Mat4 {
     if aircraft_pitch != 0.0 {
         let (sin, cos) = voxel_table_rotation(aircraft_pitch);

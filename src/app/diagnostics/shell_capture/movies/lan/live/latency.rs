@@ -248,8 +248,7 @@ pub(super) struct LatencyCapture {
 
 impl LatencyCapture {
     pub(super) fn observe_setup(&mut self, match_state: &ShellMatchView<'_>) {
-        if let Some(rtt) =
-            crate::app::lan_service::online_peer_round_trips(match_state.lan_service)
+        if let Some(rtt) = crate::app::lan_service::online_peer_round_trips(match_state.lan_service)
         {
             self.peer_rtt = Some(rtt);
         }
@@ -374,7 +373,12 @@ impl LatencyCapture {
     pub(super) fn step(&mut self, host: &mut dyn ShellCaptureHost, limit: u32) -> Result<bool> {
         // Nonblocking dispatch of completion callbacks; delayed callbacks only
         // overestimate latency, unlike CPU submission timestamps.
-        let _ = host.owners().renderer.gpu.device().poll(wgpu::PollType::Poll);
+        let _ = host
+            .owners()
+            .renderer
+            .gpu
+            .device()
+            .poll(wgpu::PollType::Poll);
         let now = ObservationTime::now();
         let needs_prepare = self.started.is_none();
         let frame = {
@@ -610,8 +614,9 @@ impl LatencyCapture {
             {
                 self.warmup = Some(json!({"passed":false,"elapsed_ms":elapsed,
                     "maximum_ms":WARMUP_LIMIT_MS,"reason":"prepared actor was not rendered and GPU-completed"}));
-                self.errors
-                    .push("prepared actor was not rendered and GPU-completed within 30000ms".into());
+                self.errors.push(
+                    "prepared actor was not rendered and GPU-completed within 30000ms".into(),
+                );
             }
             if let Some(action) = self.actions.last_mut()
                 && !action_gpu_complete(action)
@@ -733,7 +738,12 @@ impl LatencyCapture {
         Ok(false)
     }
 
-    fn issue(&mut self, host: &mut dyn ShellCaptureHost, kind: &'static str, frame: u32) -> Result<()> {
+    fn issue(
+        &mut self,
+        host: &mut dyn ShellCaptureHost,
+        kind: &'static str,
+        frame: u32,
+    ) -> Result<()> {
         let actor = self.actor.context("prepared latency actor")?;
         let (actor, target, input) = if kind == "Move" {
             let (target, at) = battle::latency_move_with_mouse(
@@ -762,12 +772,13 @@ impl LatencyCapture {
             StopReaction::default()
         };
         let owners = host.owners();
-        let sim = &owners
+        let runtime = owners
             .match_state
             .sim_runtime
             .runtime()
-            .context("latency simulation")?
-            .simulation;
+            .context("latency simulation")?;
+        let rules = &runtime.resources.rules;
+        let sim = &runtime.simulation;
         let (entity, status) = sim
             .entities()
             .get_with_status(actor)
@@ -782,6 +793,7 @@ impl LatencyCapture {
             sim.entities().ion_blast_lift_pixels(actor),
             frame,
             owners.config.high_terrain_building_lift(),
+            rules.kratos(),
         );
         log::info!(
             "Latency action issued: kind={kind} actor={actor} issue_unix_us={} frame={frame}",

@@ -617,17 +617,25 @@ impl VehicleGeometry {
             } else if drawn.tilt != native_air.tilt {
                 let [pitch, roll] = drawn.tilt;
                 let aircraft_pitch = match native_tilt {
-                    Some(PoseTilt::FlyNormal { aircraft_pitch, .. }) => aircraft_pitch,
+                    Some(PoseTilt::FlyNormal { aircraft_pitch, .. })
+                    | Some(PoseTilt::Fly { aircraft_pitch, .. }) => aircraft_pitch,
                     _ => 0.0,
                 };
                 result.tilt = if pitch == 0.0 && roll == 0.0 && aircraft_pitch == 0.0 {
                     None
                 } else if kind == Some(LocomotorKind::Fly) {
-                    Some(PoseTilt::FlyNormal {
-                        pitch,
-                        roll,
-                        aircraft_pitch,
-                    })
+                    if matches!(native_tilt, Some(PoseTilt::Fly { .. })) {
+                        Some(PoseTilt::Fly {
+                            angles: drawn.tilt,
+                            aircraft_pitch,
+                        })
+                    } else {
+                        Some(PoseTilt::FlyNormal {
+                            pitch,
+                            roll,
+                            aircraft_pitch,
+                        })
+                    }
                 } else {
                     Some(PoseTilt::Jumpjet(drawn.tilt))
                 };
@@ -2106,7 +2114,8 @@ fn body_draw(
 /// Jumpjet Draw_Matrix tilts a `TiltCrashJumpjet=` type whenever either angle
 /// passes its gate (`0x0054DCDA..0x0054DD13`), crashing or not. Rocket
 /// Draw_Matrix (`0x00663470`) pitches the body whenever CurrentPitch is not
-/// zero; at zero it is the plain facing matrix.
+/// zero; at zero it is the plain facing matrix. The Kratos aircraft-attitude
+/// pitch also keeps the crashing Fly pose when no `RockingState` exists.
 fn body_pose(
     entity: &crate::app::presentation::frame::ObjectRecord,
     band: EntityDrawBand,
@@ -2186,10 +2195,17 @@ fn body_pose_with_angles(
     if matches!(entity.details().motion, Some(Motion::Rocket { .. })) {
         return (pitch != 0.0).then_some(PoseTilt::Rocket(pitch));
     }
-    entity.rocking.as_ref()?;
+    let rocking = entity.rocking.is_some();
     match locomotor {
-        LocomotorKind::Fly if entity.crashing && band != EntityDrawBand::Ground => {
-            Some(PoseTilt::Fly(angles))
+        LocomotorKind::Fly
+            if entity.crashing
+                && band != EntityDrawBand::Ground
+                && (rocking || entity.pose.aircraft_pitch != 0.0) =>
+        {
+            Some(PoseTilt::Fly {
+                angles,
+                aircraft_pitch: entity.pose.aircraft_pitch,
+            })
         }
         LocomotorKind::Jumpjet
             if tilt_crash_jumpjet && crate::map::voxel_pose::voxel_tilt_applies(angles) =>
@@ -4677,6 +4693,7 @@ mod tests {
                         0,
                         0,
                         crate::render::locomotor_visual::HighTerrainLift::Native,
+                        false,
                     )
                     .body
                 ) * 8,

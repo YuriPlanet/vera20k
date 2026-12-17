@@ -277,3 +277,213 @@ fn disable_auto_pitch_leaves_level_aircraft_without_attitude_state() {
         0.0
     );
 }
+
+fn climbing_plane(extra: &str) -> (Simulation, RuleSet, u64) {
+    let (mut sim, rules, registry) = fixture(extra);
+    let plane = spawn_plane(&mut sim, &rules, &registry, 12, 12);
+    {
+        let entity = sim.substrate.entities.get_mut(plane).unwrap();
+        entity.position.set_exact_z_leptons_for_test(Some(500));
+        let loco = entity.locomotor.as_mut().unwrap();
+        loco.set_fly_target_height(800);
+        loco.fly_runtime_mut().unwrap().set_destination_for_test(
+            DriveCoord {
+                x: 14 * 256,
+                y: 12 * 256,
+                z: 0,
+            },
+            true,
+        );
+    }
+    for _ in 0..2 {
+        on_update(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            sim.map.resolved_terrain.as_ref(),
+            &rules,
+            0,
+            plane,
+        );
+    }
+    assert_ne!(
+        sim.substrate
+            .entities
+            .get(plane)
+            .unwrap()
+            .kratos_aircraft_pitch(),
+        0.0
+    );
+    (sim, rules, plane)
+}
+
+#[test]
+fn stopping_an_aircraft_levels_the_pitch_instead_of_reading_a_stale_fly_destination() {
+    let extra = "[General]\nKratos=yes\n[AudioVisual]\nDisableAircraftAutoPitch=no\n";
+    let (mut sim, rules, plane) = climbing_plane(extra);
+    sim.substrate
+        .entities
+        .get_mut(plane)
+        .unwrap()
+        .locomotor
+        .as_mut()
+        .unwrap()
+        .fly_runtime_mut()
+        .unwrap()
+        .set_destination_for_test(
+            DriveCoord {
+                x: 14 * 256,
+                y: 12 * 256,
+                z: 0,
+            },
+            false,
+        );
+    on_update(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.map.resolved_terrain.as_ref(),
+        &rules,
+        0,
+        plane,
+    );
+    let attitude = sim
+        .substrate
+        .entities
+        .get(plane)
+        .unwrap()
+        .kratos_aircraft_attitude()
+        .copied()
+        .expect("flight state stays stored while the target settles");
+    assert_eq!(attitude.pitch, 0.0);
+}
+
+#[test]
+fn crashing_sinking_and_limbo_aircraft_freeze_the_attitude_update() {
+    let extra = "[General]\nKratos=yes\n[AudioVisual]\nDisableAircraftAutoPitch=no\n";
+    for state in 0..3 {
+        let (mut sim, rules, plane) = climbing_plane(extra);
+        let before = *sim
+            .substrate
+            .entities
+            .get(plane)
+            .unwrap()
+            .kratos_aircraft_attitude()
+            .expect("climbing attitude");
+        {
+            let entity = sim.substrate.entities.get_mut(plane).unwrap();
+            entity
+                .locomotor
+                .as_mut()
+                .unwrap()
+                .fly_runtime_mut()
+                .unwrap()
+                .set_destination_for_test(
+                    DriveCoord {
+                        x: 14 * 256,
+                        y: 12 * 256,
+                        z: 0,
+                    },
+                    false,
+                );
+        }
+        match state {
+            0 => sim
+                .substrate
+                .entities
+                .get_mut(plane)
+                .unwrap()
+                .crash
+                .set_crashing_for_test(true),
+            1 => {
+                *sim.substrate.entities.get_mut(plane).unwrap().sinking_mut() =
+                    crate::sim::world::SinkingState::active_for_test();
+            }
+            _ => {
+                sim.substrate
+                    .entities
+                    .status_mut_for_test(plane)
+                    .unwrap()
+                    .lifecycle_mut_for_test()
+                    .set_in_limbo_for_test(true);
+            }
+        }
+        on_update(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            sim.map.resolved_terrain.as_ref(),
+            &rules,
+            0,
+            plane,
+        );
+        let after = sim
+            .substrate
+            .entities
+            .get(plane)
+            .unwrap()
+            .kratos_aircraft_attitude()
+            .copied()
+            .expect("terminal object keeps its last attitude");
+        assert_eq!(
+            after, before,
+            "state {state} must skip the update like IsDeadOrInvisible"
+        );
+    }
+}
+
+#[test]
+fn ineligible_or_disabled_aircraft_clear_an_existing_attitude() {
+    use super::kratos_attitude::KratosAircraftAttitude;
+
+    let extra = "[General]\nKratos=yes\n[AudioVisual]\nDisableAircraftAutoPitch=no\n";
+    let (mut sim, rules, plane) = climbing_plane(extra);
+    sim.substrate
+        .entities
+        .get_mut(plane)
+        .unwrap()
+        .set_is_voxel_for_test(false);
+    on_update(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.map.resolved_terrain.as_ref(),
+        &rules,
+        0,
+        plane,
+    );
+    assert!(
+        sim.substrate
+            .entities
+            .get(plane)
+            .unwrap()
+            .kratos_aircraft_attitude()
+            .is_none()
+    );
+
+    let disabled = "[General]\nKratos=no\n[AudioVisual]\nDisableAircraftAutoPitch=no\n";
+    let (mut sim, rules, registry) = fixture(disabled);
+    let plane = spawn_plane(&mut sim, &rules, &registry, 12, 12);
+    sim.substrate
+        .entities
+        .get_mut(plane)
+        .unwrap()
+        .set_kratos_aircraft_attitude(KratosAircraftAttitude {
+            pitch: -0.2,
+            target: -0.3,
+            location: [1, 2, 3],
+            type_ref: 0,
+        });
+    on_update(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.map.resolved_terrain.as_ref(),
+        &rules,
+        0,
+        plane,
+    );
+    assert!(
+        sim.substrate
+            .entities
+            .get(plane)
+            .unwrap()
+            .kratos_aircraft_attitude()
+            .is_none()
+    );
+}

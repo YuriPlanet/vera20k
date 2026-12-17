@@ -8,6 +8,10 @@
 //! Not ported (no Kratos key in this task): airport docking pose from
 //! `AircraftDockingOffsetData`, airborne Sleep -> ForceMission, and the
 //! `_smooth`/`_lockAngle` controls used only by `AircraftDive` (`UnLock`).
+//!
+//! Safety deviation: `Math::asin(hh / dist)` has no clamp in Kratos and
+//! receives NaN when `dist` is zero; this port clamps `hh / dist` to
+//! `-1..=1` and uses zero when distance is zero or non-finite.
 
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
@@ -27,7 +31,7 @@ use crate::util::fixed_math::ra2_speed_to_leptons_per_frame;
 use crate::util::native_affine as affine;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53 as Fpu};
 use crate::util::retail_trig::AcosTable;
-use glam::{Mat4, Vec4};
+use glam::{Mat4, Vec3};
 
 /// Kratos `AircraftAttitude` per-object runtime state.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -65,20 +69,24 @@ impl KratosAircraftAttitude {
     }
 }
 
-/// `angelStep = Math::atan2(20, 256)` converted to binary32.
+/// `angelStep = Math::atan2(20, 256)` converted to binary32. The value is
+/// constant for the process, so compute it once instead of per simulation tick.
 fn angel_step() -> f32 {
-    let value = native_atan2_f32(
-        NativeF32Bits::from_bits(20.0f32.to_bits()),
-        NativeF32Bits::from_bits(256.0f32.to_bits()),
-    );
-    f32::from_bits(Fpu::store_f32(value).unwrap().bits())
+    static STEP: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *STEP.get_or_init(|| {
+        let value = native_atan2_f32(
+            NativeF32Bits::from_bits(20.0f32.to_bits()),
+            NativeF32Bits::from_bits(256.0f32.to_bits()),
+        );
+        Fpu::store_f32(value).map_or(0.0, |bits| f32::from_bits(bits.bits()))
+    })
 }
 
 const LEVEL_HEIGHT: i32 = 104;
 /// Kratos `FLH.h` `BINARY_ANGLE_MAGIC`.
 const BINARY_ANGLE_MAGIC: f64 = -(360.0 / (65535.0 - 1.0)) * (std::f64::consts::PI / 180.0);
 
-fn eligible(entity: &GameEntity) -> bool {
+pub(crate) fn eligible(entity: &GameEntity) -> bool {
     entity.category() == EntityCategory::Aircraft
         && entity.is_voxel()
         && entity.locomotor.as_ref().is_some_and(|loco| {
@@ -86,14 +94,28 @@ fn eligible(entity: &GameEntity) -> bool {
         })
 }
 
-fn alive(entities: &EntityStore, id: u64) -> bool {
+fn clear_attitude(entities: &mut EntityStore, id: u64) {
+    if let Some(entity) = entities.get_mut(id) {
+        entity.clear_kratos_aircraft_attitude();
+    }
+}
+
+/// Kratos `Status.cpp` `IsDeadOrInvisible(TechnoClass*)`: absent object,
+/// zero/absent health, cleared ObjectClass Alive flag, crashing, sinking,
+/// missing type or limbo.
+fn alive(entities: &EntityStore, interner: &StringInterner, rules: &RuleSet, id: u64) -> bool {
     let Some((entity, status)) = entities.get_with_status(id) else {
         return false;
     };
     let Some(health) = entities.health(id) else {
         return false;
     };
-    entity.is_ai_alive_with(status, health) && health.is_alive() && !status.in_limbo()
+    health.is_alive()
+        && status.is_object_alive()
+        && !entity.crash.is_crashing()
+        && !entity.sinking().is_active()
+        && !status.in_limbo()
+        && interner.object_type(entity.type_ref(), rules).is_some()
 }
 
 fn is_cloaked(entity: &GameEntity) -> bool {
@@ -172,8 +194,10 @@ pub(crate) fn flh_absolute(source: [i32; 3], flh: [i32; 3], dir: u16) -> [i32; 3
     let (sin, cos) = crate::map::voxel_pose::voxel_table_rotation(theta);
     let rotated = affine::rotate_z(Mat4::IDENTITY, sin, cos);
     let matrix = affine::translate(rotated, [flh[0] as f32, flh[1] as f32, flh[2] as f32]);
-    let offset = matrix * Vec4::new(0.0, 0.0, 0.0, 1.0);
-    let offset = [offset.x, -(offset.y), offset.z];
+    let Some(point) = affine::transform_point(matrix, Vec3::ZERO) else {
+        return source;
+    };
+    let offset = [point.x, -(point.y), point.z];
     [
         source[0].wrapping_add(lround(offset[0])),
         source[1].wrapping_add(lround(offset[1])),
@@ -305,16 +329,19 @@ pub(crate) fn on_update(
     id: u64,
 ) {
     if !rules.kratos() {
+        clear_attitude(entities, id);
+        return;
+    }
+    if !entities.get(id).is_some_and(eligible) {
+        clear_attitude(entities, id);
         return;
     }
     let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
-    if !eligible(entity) {
-        return;
-    }
     let type_ref = entity.type_ref();
     let Some(object) = interner.object_type(type_ref, rules) else {
+        clear_attitude(entities, id);
         return;
     };
     let data: KratosAircraftAttitudeData = *object.kratos_aircraft_attitude();
@@ -330,16 +357,21 @@ pub(crate) fn on_update(
         .unwrap_or(body);
     let height = current_fly_height(entity, status.on_bridge(), terrain);
     let in_air = is_high_flying(entity, status, terrain, Some((rules, interner)));
-    let dead = entities.health(id).is_none_or(|health| !health.is_alive());
+    let dead = !alive(entities, interner, rules, id);
     let cloaked = is_cloaked(entity);
     let Some(fly) = entity
         .locomotor
         .as_ref()
         .and_then(|loco| loco.fly_runtime())
     else {
+        clear_attitude(entities, id);
         return;
     };
-    let dest = fly.destination();
+    let dest = motion_query::destination(entity).unwrap_or(crate::sim::components::DriveCoord {
+        x: 0,
+        y: 0,
+        z: 0,
+    });
     let moving_order = fly.moving();
     let taking_off = fly.taking_off();
     let landing = fly.landing();
@@ -445,7 +477,7 @@ pub(crate) fn on_update_end(
     frame: u32,
     id: u64,
 ) {
-    if !rules.kratos() || !alive(entities, id) {
+    if !rules.kratos() || !alive(entities, interner, rules, id) {
         return;
     }
     let Some(owner_id) = entities.get(id).and_then(|entity| {
@@ -455,7 +487,7 @@ pub(crate) fn on_update_end(
     }) else {
         return;
     };
-    if !alive(entities, owner_id) {
+    if !alive(entities, interner, rules, owner_id) {
         return;
     }
     let Some(type_ref) = entities.get(id).map(|entity| entity.type_ref()) else {

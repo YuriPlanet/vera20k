@@ -180,7 +180,10 @@ enum PagePixels {
 /// locomotor arm. Palette/house state is applied after rasterization.
 #[derive(PartialEq, Eq, Hash)]
 enum PoseTiltKey {
-    Fly([u32; 2]),
+    Fly {
+        angles: [u32; 2],
+        aircraft_pitch: u32,
+    },
     FlyNormal {
         pitch: u32,
         roll: u32,
@@ -208,7 +211,13 @@ type ShadowPartKey = (bool, usize, [u32; 2], [u32; 2], [i32; 2]);
 impl From<PoseTilt> for PoseTiltKey {
     fn from(tilt: PoseTilt) -> Self {
         match tilt {
-            PoseTilt::Fly(angles) => Self::Fly(angles.map(f32::to_bits)),
+            PoseTilt::Fly {
+                angles,
+                aircraft_pitch,
+            } => Self::Fly {
+                angles: angles.map(f32::to_bits),
+                aircraft_pitch: aircraft_pitch.to_bits(),
+            },
             PoseTilt::FlyNormal {
                 pitch,
                 roll,
@@ -1585,7 +1594,10 @@ mod tests {
                 &assets,
                 Some(&battle.rules),
                 &key,
-                PoseTilt::Fly([roll, 0.0]),
+                PoseTilt::Fly {
+                    angles: [roll, 0.0],
+                    aircraft_pitch: 0.0,
+                },
                 false,
             )
             .expect("stock SPYP VXL accepts the existing crash pose");
@@ -1611,7 +1623,10 @@ mod tests {
                 &assets,
                 Some(&battle.rules),
                 &key,
-                PoseTilt::Fly([roll, pitch]),
+                PoseTilt::Fly {
+                    angles: [roll, pitch],
+                    aircraft_pitch: 0.0,
+                },
                 false,
             )
             .expect("stock SPYP VXL accepts the existing pitched crash matrix");

@@ -641,6 +641,7 @@ fn fly_locomotor_basis(
     obj: &ObjectType,
     secondary: &crate::sim::movement::FacingClass,
     frame: u32,
+    kratos_enabled: bool,
 ) -> glam::Mat4 {
     use crate::map::voxel_pose::{
         crash_fly_locomotor_matrix, fly_aircraft_attitude_matrix, normal_fly_locomotor_matrix,
@@ -651,6 +652,11 @@ fn fly_locomotor_basis(
     if crate::sim::movement::air_movement::current_fly_height(entity, on_bridge, terrain) <= 0 {
         return voxel_body_facing(step);
     }
+    let aircraft_pitch = if kratos_enabled {
+        entity.kratos_aircraft_pitch()
+    } else {
+        0.0
+    };
     let pitching = entity
         .locomotor
         .as_ref()
@@ -673,7 +679,7 @@ fn fly_locomotor_basis(
         }
         return fly_aircraft_attitude_matrix(
             crash_fly_locomotor_matrix(step, angles),
-            entity.kratos_aircraft_pitch(),
+            aircraft_pitch,
         );
     }
     let pitch = if pitching {
@@ -690,7 +696,7 @@ fn fly_locomotor_basis(
     } else {
         0.0
     };
-    normal_fly_locomotor_matrix(step, pitch, roll, entity.kratos_aircraft_pitch())
+    normal_fly_locomotor_matrix(step, pitch, roll, aircraft_pitch)
 }
 
 fn fire_coordinate_base<'r>(
@@ -774,6 +780,7 @@ fn fire_coordinate_base<'r>(
                 obj,
                 snap.barrel_facing.as_ref().unwrap_or(&snap.hull_facing),
                 binary_frame,
+                rules.kratos(),
             ));
         }
         use crate::map::voxel_pose::{VxlSlopeBlend, ground_locomotor_matrix};

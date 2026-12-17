@@ -19,8 +19,8 @@ use crate::assets::vxl_file::{VxlFile, VxlLimb};
 use crate::map::voxel_pose::voxel_tilt_applies;
 use crate::map::voxel_pose::{
     VxlSlopeBlend, compute_slope_blend_rotation, compute_slope_rotation,
-    crash_fly_locomotor_matrix as voxel_crash_locomotor_matrix, ground_locomotor_matrix,
-    normal_fly_locomotor_matrix, voxel_body_facing, voxel_tilt_frame,
+    crash_fly_locomotor_matrix as voxel_crash_locomotor_matrix, fly_aircraft_attitude_matrix,
+    ground_locomotor_matrix, normal_fly_locomotor_matrix, voxel_body_facing, voxel_tilt_frame,
 };
 use crate::render::vxl_normals;
 #[cfg(any(test, feature = "test-support"))]
@@ -167,12 +167,10 @@ thread_local! {
 /// stock aircraft both exceeds its `PitchSpeed=` and authors a `PitchAngle=`.
 /// Native reads table sine/cosine; the same in-place rotation owner serves
 /// Fly, Jumpjet, Drive and Ship so callers cannot diverge.
-fn voxel_crash_rotation(step: u8, tilt: [f32; 2]) -> Mat4 {
-    affine::matrix_product(
-        voxel_camera_view(),
-        voxel_crash_locomotor_matrix(step, tilt),
-    )
-    .expect("finite voxel rotation")
+fn voxel_crash_rotation(step: u8, tilt: [f32; 2], aircraft_pitch: f32) -> Mat4 {
+    let crash =
+        fly_aircraft_attitude_matrix(voxel_crash_locomotor_matrix(step, tilt), aircraft_pitch);
+    affine::matrix_product(voxel_camera_view(), crash).expect("finite voxel rotation")
 }
 
 /// Normal-flight `FlyLocomotionClass::Draw_Matrix @ 0x004CF610` uses
@@ -296,9 +294,13 @@ pub fn ground_unit_pose_matrices(
 /// The locomotor Draw_Matrix arm a tilted body draws through.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BodyTilt {
-    /// `FlyLocomotionClass` Draw_Matrix's crashing arm (`0x004CF610`): roll
-    /// and pitch in radians.
-    Fly([f32; 2]),
+    /// `FlyLocomotionClass` Draw_Matrix's crashing arm (`0x004CF610`): roll and
+    /// pitch in radians. `aircraft_pitch` is the Kratos `AircraftAttitude`
+    /// rotation applied afterwards at hook `0x004CF80D`.
+    Fly {
+        angles: [f32; 2],
+        aircraft_pitch: f32,
+    },
     /// Normal-flight `FlyLocomotionClass::Draw_Matrix @ 0x004CF610`: after
     /// the strict current-speed/PitchSpeed gate, RotateY(PitchAngle) followed
     /// by signed RotateX(RollAngle), both in radians.
@@ -385,7 +387,10 @@ pub fn projectile_voxel_matrix(
 /// camera * the locomotor's matrix.
 fn voxel_params_draw_rotation(params: &VxlRenderParams, step: u8) -> Mat4 {
     match params.body_tilt {
-        Some(BodyTilt::Fly(tilt)) => voxel_crash_rotation(step, tilt),
+        Some(BodyTilt::Fly {
+            angles,
+            aircraft_pitch,
+        }) => voxel_crash_rotation(step, angles, aircraft_pitch),
         Some(BodyTilt::FlyNormal {
             pitch,
             roll,
@@ -2033,6 +2038,29 @@ mod aircraft_attitude_tests {
             body_tilt: Some(BodyTilt::FlyNormal {
                 pitch: 0.2,
                 roll: 0.1,
+                aircraft_pitch: 0.3,
+            }),
+            ..VxlRenderParams::default()
+        };
+        let draw = voxel_params_draw_rotation(&params, 10);
+        let expected_draw = affine::matrix_product(voxel_camera_view(), expected).unwrap();
+        for column in 0..4 {
+            for row in 0..4 {
+                assert!((draw.col(column)[row] - expected_draw.col(column)[row]).abs() < 1e-5);
+            }
+        }
+    }
+
+    #[test]
+    fn kratos_aircraft_pitch_appends_rotate_y_after_crash_fly_matrix() {
+        let base = voxel_crash_locomotor_matrix(10, [0.2, 0.1]);
+        let expected = fly_aircraft_attitude_matrix(base, 0.3);
+        let unlevel = voxel_crash_rotation(10, [0.2, 0.1], 0.0);
+        assert_ne!(base, expected);
+        assert_ne!(unlevel, voxel_crash_rotation(10, [0.2, 0.1], 0.3));
+        let params = VxlRenderParams {
+            body_tilt: Some(BodyTilt::Fly {
+                angles: [0.2, 0.1],
                 aircraft_pitch: 0.3,
             }),
             ..VxlRenderParams::default()

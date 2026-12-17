@@ -407,6 +407,11 @@ pub struct GameEntity {
     /// never saved, compared or hashed.
     #[serde(skip)]
     names_unread: NamesUnread,
+    /// Kratos aircraft attitude. The state lives in [`Attachments`]; this
+    /// zero-sized field keeps the direct `GameEntity` schema aligned with the
+    /// snapshot wire's historical top-level field name.
+    #[serde(rename = "kratos_aircraft_attitude", skip_serializing, default)]
+    _kratos_aircraft_attitude: (),
 }
 
 /// The parasite record of an object nothing has linked: no class, no eater,
@@ -512,7 +517,7 @@ struct Attachments {
     #[serde(default)]
     rocking: Option<Box<RockingState>>,
     /// Kratos `AircraftAttitude` pitch/target/location for voxel Fly aircraft.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     kratos_aircraft_attitude:
         Option<Box<crate::sim::aircraft::kratos_attitude::KratosAircraftAttitude>>,
 }
@@ -644,6 +649,9 @@ impl GameEntity {
     /// Kratos `AircraftAttitude` pitch in radians for presentation/GetFLH.
     #[inline]
     pub fn kratos_aircraft_pitch(&self) -> f32 {
+        if !crate::sim::aircraft::kratos_attitude::eligible(self) {
+            return 0.0;
+        }
         self.kratos_aircraft_attitude()
             .map_or(0.0, |state| state.pitch)
     }
@@ -654,9 +662,8 @@ impl GameEntity {
         &self,
     ) -> Option<&crate::sim::aircraft::kratos_attitude::KratosAircraftAttitude> {
         self.attachments
-            .as_deref()?
-            .kratos_aircraft_attitude
             .as_deref()
+            .and_then(|fields| fields.kratos_aircraft_attitude.as_deref())
     }
 
     #[inline]
@@ -3126,6 +3133,7 @@ impl GameEntity {
             mission_leaf: MissionLeafState::constructed(category, construction_frame as i32),
             drain: Sparse::default(),
             names_unread: NamesUnread::default(),
+            _kratos_aircraft_attitude: (),
             // A new object holds every rare state at its default. Its
             // paralysis clock is zeroed rather than anchored at this frame:
             // a zero-length clock has no time left, whatever its anchor.

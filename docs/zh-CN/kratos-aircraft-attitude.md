@@ -43,13 +43,13 @@ SpawnLandingDir=10
   `SetCurrent` 立即把主/副朝向设置到起飞偏移。
 - 自动俯仰角为每 tick 向目标靠近 `(float)Math::atan2(20, 256)`（零售
   `0x4CAE30` 查表值，约 `0.07310952` 弧度）；上限约为 `asin(高度差 / 距离)`。
-  正角低头（俯冲），负角抬头（爬升）。该俯仰角同时作用于
+  正角低头（俯冲），负角抬头（爬升）。安全偏差：Kratos 原式不做钳制，距离为
+  0 时会得到 NaN；VERA 将 `高度差 / 距离` 钳制到 `[-1, 1]`，距离为 0 或
+  非有限值时按 0 处理。该俯仰角同时作用于
   `Draw_Matrix`、`GetFLH` 与射击起点，并随 `GameEntity` 存档/哈希。
 - 未移植的 Kratos 附加行为（本次三个键的真实需求之外）：机场停机位方向
   （`TryGetAirportDir` / `AircraftDockingOffsetData`）、空中 `Sleep` 时强制
   `Attack`/`Enter` 任务，以及仅 `AircraftDive` 使用的 `_smooth` /
   `_lockAngle` / `UnLock`。
-- 还原度残差：坠毁中的 `PoseTilt::Fly` 渲染姿态未叠加俯仰（Flight/GetFLH
-  的坠毁矩阵已叠加）；飞行器阴影矩阵的俯仰合成、`cos` 缩放和缓存关闭提示
-  未移植；非零俯仰下 VERA 绕开体素缓存直接绘制，而不是复刻 Kratos 关闭缓存的
-  副作用。
+- 还原度残差：飞行器阴影矩阵的俯仰合成、`cos` 缩放和缓存关闭提示未移植；
+  非零俯仰下 VERA 绕开体素缓存直接绘制，而不是复刻 Kratos 关闭缓存的副作用。

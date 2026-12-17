@@ -605,7 +605,7 @@ impl FlyRuntime {
         self.target_height
     }
 
-    /// Fly+0x3C `FlightLevel`, read by Kratos `AircraftAttitude::OnUpdate`.
+    /// Fly+0x38 `FlightLevel`, read by Kratos `AircraftAttitude::OnUpdate`.
     pub fn flight_level(&self) -> i32 {
         self.target_height
     }

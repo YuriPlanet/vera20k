@@ -48,14 +48,16 @@ SpawnLandingDir=10
 - Auto pitch moves toward its target by `(float)Math::atan2(20, 256)` per tick
   (retail `0x4CAE30` table value, about `0.07310952` radians); the target is
   about `asin(height difference / distance)`. Positive pitch lowers the nose
-  (dive), negative pitch raises it (climb). The pitch feeds the draw matrix,
+  (dive), negative pitch raises it (climb). Safety deviation: Kratos does not
+  clamp the ratio and gets NaN at zero distance; VERA clamps
+  `height difference / distance` to `[-1, 1]` and uses zero for zero or
+  non-finite distance. The pitch feeds the draw matrix,
   `GetFLH` and firing origin, and is saved and hashed with `GameEntity`.
 - Not ported (outside the three keys): airport docking direction
   (`TryGetAirportDir` / `AircraftDockingOffsetData`), airborne `Sleep` forcing
   `Attack`/`Enter`, and the `_smooth` / `_lockAngle` / `UnLock` controls used
   only by `AircraftDive`.
-- Residual differences: the crashing `PoseTilt::Fly` render pose does not add
-  the attitude pitch (the Flight/GetFLH crashing matrix does); aircraft shadow
-  pitch composition, `cos` scaling and the cache-disable hint are not ported;
-  with nonzero pitch VERA bypasses the voxel cache and draws directly instead
-  of reproducing Kratos's cache-disable side effect.
+- Residual differences: aircraft shadow pitch composition, `cos` scaling and
+  the cache-disable hint are not ported; with nonzero pitch VERA bypasses the
+  voxel cache and draws directly instead of reproducing Kratos's cache-disable
+  side effect.

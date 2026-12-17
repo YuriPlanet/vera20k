@@ -52,6 +52,7 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::NATIVE_RULES_PARASITE_FIELDS,
                 super::migration::PROCESSED_TYPE_WARHEAD_JUMPJET,
                 super::migration::MIND_CONTROL_THREAT_FRAME_FIELD,
+                super::migration::KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ],
             absent_fills: &[
                 (
@@ -115,6 +116,7 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::NATIVE_RULES_PARASITE_FIELDS,
                 super::migration::PROCESSED_TYPE_WARHEAD_JUMPJET,
                 super::migration::MIND_CONTROL_THREAT_FRAME_FIELD,
+                super::migration::KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ],
             absent_fills: &[
                 ("PathBatch", "paced", &[0; 8]),
@@ -238,6 +240,7 @@ fn initial_layout() -> save_codec::PreviousLayout {
             super::migration::NATIVE_RULES_PARASITE_FIELDS,
             super::migration::PROCESSED_TYPE_WARHEAD_JUMPJET,
             super::migration::MIND_CONTROL_THREAT_FRAME_FIELD,
+            super::migration::KRATOS_AIRCRAFT_ATTITUDE_FIELD,
         ],
         absent_fills: &[
             (

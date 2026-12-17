@@ -36,6 +36,7 @@ impl RenderPose {
         ion_blast_lift: i8,
         frame: u32,
         high_terrain: crate::render::locomotor_visual::HighTerrainLift,
+        kratos_enabled: bool,
     ) -> Self {
         let (x, y) = crate::render::locomotor_visual::screen_position(entity, high_terrain);
         let secondary = entity.barrel_facing.as_ref();
@@ -59,7 +60,11 @@ impl RenderPose {
                 .as_ref()
                 .and_then(|l| l.rocket_runtime())
                 .map_or(0., |r| r.draw_pitch()),
-            aircraft_pitch: entity.kratos_aircraft_pitch(),
+            aircraft_pitch: if kratos_enabled {
+                entity.kratos_aircraft_pitch()
+            } else {
+                0.0
+            },
             visual_lift: f32::from(ion_blast_lift),
             recoil: entity.voxel_recoil(),
             slope: crate::sim::movement::slope_transition::phase_for_entity(
