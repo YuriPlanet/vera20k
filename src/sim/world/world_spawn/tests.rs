@@ -1412,52 +1412,33 @@ fn a_place_anywhere_building_is_placed_just_outside_the_playfield() {
 }
 
 #[test]
-#[ignore = "slow; CI runs it"]
-fn techno_constructor_raw_entity_constructor_is_world_spawn_only() {
-    fn collect_rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-        for entry in std::fs::read_dir(dir).expect("read source directory") {
-            let path = entry.expect("read source entry").path();
-            if path.is_dir() {
-                collect_rust_files(&path, out);
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
-                out.push(path);
-            }
-        }
+fn diagnostic_construction_spends_one_word_and_leaves_the_numeric_id_cursor_alone() {
+    let mut sim = Simulation::with_seed(519);
+    sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(618));
+    let mut rng = sim.scenario_rng.clone();
+    let owner = sim.interner.intern("Americans");
+    let unit = sim.interner.intern("MTNK");
+    for cell in 1..=4 {
+        let id = sim.insert_synthetic_techno_for_diagnostics(
+            cell,
+            2,
+            0,
+            0,
+            owner,
+            Health::new(100),
+            unit,
+            EntityCategory::Unit,
+            0,
+            6,
+            true,
+        );
+        let entity = sim.entities().get(id).unwrap();
+        assert_eq!(entity.stable_id(), id);
+        assert_eq!(entity.native_unique_id(), 0);
+        assert_eq!(entity.techno_ctor_random_word(), rng.next_u32() as u16);
+        assert_eq!(sim.scenario_rng.logical_state(), rng.logical_state());
+        assert_eq!(sim.native_unique_ids.as_ref().unwrap().current_raw(), 618);
     }
-
-    let root = crate::test_fixture::checkout_root();
-    let mut files = Vec::new();
-    collect_rust_files(&root.join("src"), &mut files);
-    let needle = ["GameEntity::", "new_at_frame_from_constructor_word("].concat();
-    let mut owners = Vec::new();
-    for path in files {
-        let source = std::fs::read_to_string(&path).expect("read Rust source");
-        let count = source.matches(&needle).count();
-        if count != 0 {
-            let relative = path
-                .strip_prefix(root)
-                .expect("source under manifest root")
-                .to_string_lossy()
-                .replace('\\', "/");
-            owners.push(relative);
-        }
-    }
-    owners.sort();
-    assert_eq!(
-        owners,
-        vec![
-            "src/sim/world/world_spawn.rs".to_string(),
-            "src/sim/world/world_spawn/construction.rs".to_string(),
-        ]
-    );
-
-    let production_zero_helper = ["new_at_frame_", "zero_for_diagnostics"].concat();
-    let game_entity_source = std::fs::read_to_string(root.join("src/sim/game_entity.rs"))
-        .expect("read GameEntity source");
-    assert!(
-        !game_entity_source.contains(&production_zero_helper),
-        "production diagnostics must not synthesize a Techno constructor word"
-    );
 }
 
 fn signed_health_rules(strength: i32) -> RuleSet {

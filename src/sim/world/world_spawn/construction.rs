@@ -12,7 +12,7 @@ use crate::sim::animation::{Animation, SequenceKind};
 use crate::sim::ares_veterancy::apply_ares_academy;
 use crate::sim::combat::Health;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::{ActorInit, GameEntity};
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternKey, InternedId, StringInterner};
 use crate::sim::movement::locomotor::LocomotorState;
@@ -189,26 +189,20 @@ pub(super) fn construct_resolved_runtime_techno(
     let uses_voxel = GameEntity::object_uses_voxel(interner.resolve(type_iid), obj, rules);
     let sight_range = sight_radius(obj.sight, rules.ares());
     let stable_id = substrate.allocate_stable_id();
-    let (techno_ctor_random_word, native_unique_id) =
-        super::fresh_identity(rng, native_unique_ids_slot);
-
-    let (mut ge, mut hot) = GameEntity::new_at_frame_from_constructor_word(
-        stable_id,
-        native_unique_id,
-        rx,
-        ry,
+    let (mut ge, mut hot) = GameEntity::construct(ActorInit {
+        identity: super::SpawnIdentity::fresh(stable_id, rng, native_unique_ids_slot),
+        cell: (rx, ry),
         z,
         facing,
-        owner_iid,
-        health,
-        type_iid,
+        owner: owner_iid,
+        type_ref: type_iid,
         category,
-        0, // veterancy = rookie for production spawns
-        sight_range,
-        uses_voxel,
-        session.binary_frame(),
-        techno_ctor_random_word,
-    );
+        health,
+        veterancy: 0,
+        vision_range: sight_range,
+        is_voxel: uses_voxel,
+        frame: session.binary_frame(),
+    });
 
     Simulation::install_techno_components(
         &mut *interner,

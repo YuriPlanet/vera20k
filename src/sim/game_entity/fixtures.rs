@@ -20,23 +20,20 @@ impl GameEntity {
         is_voxel: bool,
         construction_frame: u32,
     ) -> (Self, crate::sim::entity_store::HotRow) {
-        Self::new_at_frame_from_constructor_word(
-            stable_id,
-            0,
-            rx,
-            ry,
+        Self::construct(ActorInit {
+            identity: crate::sim::world::world_spawn::SpawnIdentity::for_test(stable_id),
+            cell: (rx, ry),
             z,
             facing,
             owner,
-            health,
             type_ref,
             category,
+            health,
             veterancy,
             vision_range,
             is_voxel,
-            construction_frame,
-            0,
-        )
+            frame: construction_frame,
+        })
     }
 
     /// Explicit frame-zero constructor for tests that do not exercise

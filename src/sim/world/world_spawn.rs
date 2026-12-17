@@ -52,7 +52,7 @@ use crate::sim::factory_owners::transfer_factory_country;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::game_entity::copy_ares_emp_to_undeployed;
-use crate::sim::game_entity::{GameEntity, GeneratedTechnoInit};
+use crate::sim::game_entity::{ActorInit, GameEntity, GeneratedTechnoInit};
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_diplomacy::computer_paranoid;
 use crate::sim::house_tracking::begin_phobos_map_objects;
@@ -179,26 +179,25 @@ pub fn insert_synthetic_techno_for_diagnostics(
     is_voxel: bool,
 ) -> u64 {
     let stable_id = substrate.allocate_stable_id();
-    let techno_ctor_random_word = rng.next_u32() as u16;
-    let (entity, hot) = GameEntity::new_at_frame_from_constructor_word(
-        stable_id,
-        // This deliberately lifecycle-free diagnostic is not a native
-        // concrete constructor and must not spend the gameplay cursor.
-        0,
-        rx,
-        ry,
+    let (entity, hot) = GameEntity::construct(ActorInit {
+        // Diagnostics spend a scenario word and leave the numeric ID cursor alone.
+        identity: SpawnIdentity {
+            stable_id,
+            native_unique_id: 0,
+            word: rng.next_u32() as u16,
+        },
+        cell: (rx, ry),
         z,
         facing,
         owner,
-        health,
         type_ref,
         category,
+        health,
         veterancy,
         vision_range,
         is_voxel,
-        binary_frame,
-        techno_ctor_random_word,
-    );
+        frame: binary_frame,
+    });
     substrate.entities.insert_with_hot(entity, hot);
     stable_id
 }
@@ -240,13 +239,41 @@ pub fn place_synthetic_for_diagnostics(
     true
 }
 
-/// Allocate in this order even when placement will fail. Generated objects
-/// already spent both effects during scenario setup.
-fn fresh_identity(
-    rng: &mut crate::sim::rng::SimRng,
-    ids: &mut Option<NativeUniqueIdCursor>,
-) -> (u16, i32) {
-    (rng.next_u32() as u16, next_native_runtime_id(ids))
+/// Issued once by the spawn transaction. Neither the live nor the generated
+/// path can build a row with an unbound identity or reuse a previous one.
+pub(in crate::sim) struct SpawnIdentity {
+    stable_id: u64,
+    native_unique_id: i32,
+    word: u16,
+}
+
+impl SpawnIdentity {
+    fn fresh(
+        stable_id: u64,
+        rng: &mut crate::sim::rng::SimRng,
+        ids: &mut Option<NativeUniqueIdCursor>,
+    ) -> Self {
+        // Spend the word before assigning the numeric ID, even on failed placement.
+        let word = rng.next_u32() as u16;
+        Self {
+            stable_id,
+            native_unique_id: next_native_runtime_id(ids),
+            word,
+        }
+    }
+
+    pub(in crate::sim) fn into_parts(self) -> (u64, i32, u16) {
+        (self.stable_id, self.native_unique_id, self.word)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(in crate::sim) fn for_test(stable_id: u64) -> Self {
+        Self {
+            stable_id,
+            native_unique_id: 0,
+            word: 0,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -486,29 +513,32 @@ impl Simulation {
                     MapEntityOwner::UnregisteredDiagnostic => self.interner.intern(&map_ent.owner),
                 };
                 let type_id = self.interner.intern(&map_ent.type_id);
-                let (techno_ctor_random_word, native_unique_id) = match init {
-                    Some(row) => (row.techno_ctor_random_word, row.native_unique_id),
-                    None => fresh_identity(&mut self.scenario_rng, &mut self.native_unique_ids),
+                let identity = match init {
+                    Some(row) => SpawnIdentity {
+                        stable_id,
+                        native_unique_id: row.native_unique_id,
+                        word: row.techno_ctor_random_word,
+                    },
+                    None => SpawnIdentity::fresh(
+                        stable_id,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                    ),
                 };
-
-                // Build the GameEntity with all required fields.
-                let (mut ge, mut hot) = GameEntity::new_at_frame_from_constructor_word(
-                    stable_id,
-                    native_unique_id,
-                    map_ent.cell_x,
-                    map_ent.cell_y,
+                let (mut ge, mut hot) = GameEntity::construct(ActorInit {
+                    identity,
+                    cell: (map_ent.cell_x, map_ent.cell_y),
                     z,
-                    map_ent.facing,
-                    owner_id,
+                    facing: map_ent.facing,
+                    owner: owner_id,
+                    type_ref: type_id,
+                    category: map_ent.category,
                     health,
-                    type_id,
-                    map_ent.category,
-                    0,
-                    sight_range,
-                    uses_voxel,
-                    self.session.binary_frame(),
-                    techno_ctor_random_word,
-                );
+                    veterancy: 0,
+                    vision_range: sight_range,
+                    is_voxel: uses_voxel,
+                    frame: self.session.binary_frame(),
+                });
                 if map_ent.category == EntityCategory::Unit {
                     let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&ge.position);
                     let mut requested = crate::sim::components::DriveCoord { x, y, z: 0 };
