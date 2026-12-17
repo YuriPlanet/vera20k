@@ -765,6 +765,115 @@ fn tube_hierarchy_dword_zone_query_matches_original_executable() {
     }
 }
 
+/// An amphibious mover crosses open water: the Amphibious row admits water
+/// and beach (matrix row 5: Ground/Beach/Water pass, Wall/Building block),
+/// so the strip keeps one zone and the cell A* finds the route.
+///
+/// This is the zone-layer half of the ALL01UMD swim: `TANY` carries
+/// `MovementZone=AmphibiousDestroyer`, and `find_path_search_zone` (table
+/// `0x007E8BF0`) hands the search the Amphibious row.
+#[test]
+fn amphibious_row_crosses_open_water() {
+    let terrain = crate::sim::pathfinding::zone_map::terrain_from_zone_classes(
+        4,
+        1,
+        &[
+            zone_class::GROUND,
+            zone_class::WATER,
+            zone_class::WATER,
+            zone_class::GROUND,
+        ],
+        &[0; 4],
+    );
+    let grid = PathGrid::from_resolved_terrain(&terrain);
+    let zones =
+        ZoneGrid::build_with_native_bridge_geometry(&grid, &terrain, &[], 4, 1, Some((4, 1)));
+    let counts = BlockerNeighborCounts::new(4, 1);
+    let search = |mz| {
+        find_layered_path_zoned_marker_detailed(
+            &grid,
+            (0, 0),
+            MovementLayer::Ground,
+            (3, 0),
+            Some(&zones),
+            mz,
+            Some(mz),
+            Some(&terrain),
+            None,
+            Some(counts.view(None)),
+            MoverSearchFacts {
+                urgency: 0,
+                foot_entry: &crate::sim::pathfinding::WalkableEntry::new(&grid),
+            },
+            true,
+            None,
+        )
+        .map(|path| path.len())
+    };
+    assert_eq!(
+        search(MovementZone::Amphibious),
+        Ok(4),
+        "the Amphibious row reaches the far shore"
+    );
+    assert!(
+        search(MovementZone::Normal).is_err(),
+        "the Normal row has no route across the split water labels"
+    );
+}
+
+/// The same building goal, read through two rows: the Infantry row admits a
+/// Building cell (matrix row 7: Building column 1) while the Amphibious row
+/// blocks it (matrix row 5: Building column 2).
+///
+/// The foot mover's search row follows the mover's own `MovementZone=`, so an
+/// amphibious infantryman ordered onto a building gets a goal cell the row
+/// marks impassable. That is the ALL01UMD failure: Tanya's sabotage order on
+/// the Psychic Dominator loses its NavCom one tick after it is admitted.
+#[test]
+fn infantry_row_admits_a_building_goal_that_the_amphibious_row_blocks() {
+    let terrain = crate::sim::pathfinding::zone_map::terrain_from_zone_classes(
+        2,
+        1,
+        &[zone_class::GROUND, zone_class::BUILDING],
+        &[0; 2],
+    );
+    let grid = PathGrid::from_resolved_terrain(&terrain);
+    let zones =
+        ZoneGrid::build_with_native_bridge_geometry(&grid, &terrain, &[], 2, 1, Some((2, 1)));
+    let counts = BlockerNeighborCounts::new(2, 1);
+    let search = |mz| {
+        find_layered_path_zoned_marker_detailed(
+            &grid,
+            (0, 0),
+            MovementLayer::Ground,
+            (1, 0),
+            Some(&zones),
+            mz,
+            Some(mz),
+            Some(&terrain),
+            None,
+            Some(counts.view(None)),
+            MoverSearchFacts {
+                urgency: 0,
+                foot_entry: &crate::sim::pathfinding::WalkableEntry::new(&grid),
+            },
+            true,
+            None,
+        )
+        .map(|path| path.len())
+    };
+    assert_eq!(
+        search(MovementZone::Infantry),
+        Ok(2),
+        "an engineer walks onto the building cell"
+    );
+    assert!(
+        search(MovementZone::Amphibious).is_err(),
+        "the amphibious row has no route to the building cell: {:?}",
+        search(MovementZone::Amphibious)
+    );
+}
+
 #[test]
 fn tube_hierarchy_native_entry_prefix_matches_original_executable() {
     let cases: serde_json::Value = serde_json::from_str(crate::test_fixture::text(

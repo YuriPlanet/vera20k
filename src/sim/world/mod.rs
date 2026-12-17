@@ -1882,6 +1882,10 @@ impl ObjectSubstrate {
 #[path = "world_tests.rs"]
 pub(crate) mod tests;
 
+#[cfg(all(test, tests_sim_world_t_z))]
+#[path = "tanya_c4_path_tests.rs"]
+mod tanya_c4_path_tests;
+
 #[cfg(all(test, tests_sim_world_p_s))]
 #[path = "smudge_integration_tests.rs"]
 mod smudge_integration_tests;
