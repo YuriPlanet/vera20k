@@ -1,4 +1,4 @@
-use super::super::{BatchRenderer, CachedUnitSprite, UnitAtlas, VxlLayer};
+use super::super::{BatchRenderer, UnitAtlas, UnitRaster, VxlLayer};
 use super::*;
 
 #[test]
@@ -114,18 +114,12 @@ fn jumpjet_native_masks_keep_ground_flight_and_frame_payloads_separate() {
         slope_type: 0,
         barrel_pitch: 0,
     };
-    let mut cached = vec![CachedUnitSprite {
-        key: body_key.clone(),
-        pixels: decode(data["body"].as_str().unwrap()),
-        width: 256,
-        height: 256,
-        offset_x: -128.,
-        offset_y: -128.,
-        native_draw_bounds: Some([-128, -128, 256, 256]),
-        shadow_center: None,
-        pool_bytes: 0,
-        hd: None,
-    }];
+    let mut cached = vec![UnitRaster::from_pixels(
+        body_key.clone(),
+        decode(data["body"].as_str().unwrap()),
+        [256, 256],
+        [-128., -128.],
+    )];
     let key_for = |caller: &serde_json::Value| UnitSpriteKey {
         type_id: "native-unit".into(),
         turret_index: 0,
@@ -153,13 +147,9 @@ fn jumpjet_native_masks_keep_ground_flight_and_frame_payloads_separate() {
         for frame in [0, GROUNDED_SHADOW_FRAME_FLAG] {
             let mut key = key.clone();
             key.frame = frame;
-            cached.push(CachedUnitSprite {
+            cached.push(UnitRaster {
                 key,
-                pixels: sprite.palette_indices.clone(),
-                width: sprite.width,
-                height: sprite.height,
-                offset_x: sprite.offset_x,
-                offset_y: sprite.offset_y,
+                sprite: sprite.clone(),
                 native_draw_bounds: Some([
                     sprite.offset_x as i32,
                     sprite.offset_y as i32,
@@ -167,8 +157,6 @@ fn jumpjet_native_masks_keep_ground_flight_and_frame_payloads_separate() {
                     sprite.height as i32,
                 ]),
                 shadow_center: center,
-                pool_bytes: 0,
-                hd: None,
             });
         }
     }
@@ -310,30 +298,21 @@ fn shadow_first_fill_hits_and_later_pictures_keep_payloads() {
         &gpu.queue,
         wgpu::TextureFormat::Bgra8UnormSrgb,
     );
-    let make = |layer, pixels: Vec<u8>, width, height, offset: [f32; 2]| CachedUnitSprite {
-        key: UnitSpriteKey {
-            type_id: "generated".into(),
-            turret_index: 0,
-            facing: 0,
-            layer,
-            frame: 0,
-            slope_type: 0,
-            barrel_pitch: 0,
-        },
-        pixels,
-        width,
-        height,
-        offset_x: offset[0],
-        offset_y: offset[1],
-        native_draw_bounds: Some([
-            offset[0] as i32,
-            offset[1] as i32,
-            width as i32,
-            height as i32,
-        ]),
-        shadow_center: None,
-        pool_bytes: 0,
-        hd: None,
+    let make = |layer, pixels: Vec<u8>, width, height, offset: [f32; 2]| {
+        UnitRaster::from_pixels(
+            UnitSpriteKey {
+                type_id: "generated".into(),
+                turret_index: 0,
+                facing: 0,
+                layer,
+                frame: 0,
+                slope_type: 0,
+                barrel_pitch: 0,
+            },
+            pixels,
+            [width, height],
+            offset,
+        )
     };
     let cache = vec![
         make(
@@ -355,6 +334,14 @@ fn shadow_first_fill_hits_and_later_pictures_keep_payloads() {
         1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1,
     ];
     assert_eq!(sample_indices(&gpu, &atlas, &shadow_key), expected);
+    let pool_size = |pixels: &[u8]| {
+        crate::render::voxel_image_cache::sprite_pool_bytes(pixels, [6, 4], [-3., -2.], None)
+    };
+    assert_eq!(
+        atlas.shadow_pool_bytes(&shadow_key),
+        Some(pool_size(&expected))
+    );
+    assert_eq!(atlas.pool_bytes(&shadow_key), Some(pool_size(&[1; 24])));
     let bomb = std::iter::from_fn(|| -> Option<(UnitSpriteEntry, [f32; 2])> {
         panic!("cache hit read new body")
     });
@@ -388,6 +375,14 @@ fn shadow_first_fill_hits_and_later_pictures_keep_payloads() {
         "20k stable shadow cache-hit CPU lookup: {:?}; no mask reads/uploads",
         start.elapsed()
     );
+    // A flush composes from the untouched template, even after upload.
+    assert!(atlas.prepare_native_shadow(&shadow_key, 1, [(body, [50., 50.])]));
+    atlas.upload(&gpu.device, &gpu.queue, &batch);
+    assert_eq!(sample_indices(&gpu, &atlas, &shadow_key), [1; 24]);
+    assert_eq!(
+        atlas.shadow_pool_bytes(&shadow_key),
+        Some(pool_size(&[1; 24]))
+    );
 }
 
 /// Shadow composition finds a part's source by its atlas placement and a
@@ -404,18 +399,8 @@ fn shadow_sources_are_found_by_placement_and_key() {
         slope_type: 0,
         barrel_pitch: 0,
     };
-    let sprite = |layer, pixels: Vec<u8>| CachedUnitSprite {
-        key: key(layer),
-        pixels,
-        width: 2,
-        height: 2,
-        offset_x: 0.,
-        offset_y: 0.,
-        native_draw_bounds: Some([0, 0, 2, 2]),
-        shadow_center: None,
-        pool_bytes: 0,
-        hd: None,
-    };
+    let sprite =
+        |layer, pixels: Vec<u8>| UnitRaster::from_pixels(key(layer), pixels, [2, 2], [0., 0.]);
     let atlas = UnitAtlas::from_test_sprites(vec![
         sprite(VxlLayer::Body, vec![7, 0, 0, 7]),
         sprite(VxlLayer::Shadow, vec![0, 9, 9, 0]),
@@ -431,6 +416,14 @@ fn shadow_sources_are_found_by_placement_and_key() {
         ..shadow
     };
     assert!(!atlas.stamp_shadow_part(&mut body, &elsewhere, [0, 0]));
+    // A new placement changes the lookup rectangle. Source lookup still
+    // uses the first template, just as a walk in insertion order would.
+    atlas.place_test_sprite(sprite(VxlLayer::Shadow, vec![1; 4]));
+    let moved = atlas.get(&key(VxlLayer::Shadow)).unwrap();
+    assert_ne!(shadow.uv_origin, moved.uv_origin);
+    assert!(!atlas.stamp_shadow_part(&mut body, &shadow, [0, 0]));
+    assert!(atlas.stamp_shadow_part(&mut body, &moved, [0, 0]));
+    assert_eq!([body[0], body[1], body[256], body[257]], [0, 1, 1, 0]);
     let resident = atlas.resident.borrow();
     let template = resident.rendered_by_key(&key(VxlLayer::Body)).unwrap();
     assert_eq!(template.pixels, [7, 0, 0, 7]);

@@ -21,7 +21,7 @@
 
 use crate::util::lookup_hash::LookupMap;
 use crate::util::time::Instant;
-use std::cell::RefCell;
+use std::cell::{Ref, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[path = "unit_shadow_cache.rs"]
@@ -215,19 +215,13 @@ pub struct UnitAtlasPageStatistics {
 /// pictures they draw live behind a `RefCell` until [`Self::upload`].
 pub struct UnitAtlas {
     /// Texture pages, created by [`Self::upload`] as first-use draws open them.
-    pub pages: Vec<UnitAtlasPage>,
+    pages: Vec<UnitAtlasPage>,
     /// HVA frame counts per (type_id, layer, turret_index). Missing entries have 1 frame.
     /// A draw takes its HVA frame as `Foot+0x538` modulo the model's count.
     pub frame_counts: BTreeMap<(smol_str::SmolStr, VxlLayer, i32), u32>,
     /// The pictures drawn so far, where they sit, and the keys still to draw.
-    /// A `RefCell`, like `shadow_masks`: the Display-order visitors place
-    /// pictures while they share the atlas through the match presentation's `&`.
+    /// Draw visitors share the atlas until upload.
     resident: RefCell<Resident>,
-    /// First eligible composed-body mask for each supported shadow key, with
-    /// the image cache's flush count when it was composed: a flush frees it
-    /// natively, so an older mask is composed again. Pictures never move, so
-    /// an uploaded mask stays where it was written.
-    shadow_masks: RefCell<HashMap<UnitSpriteKey, (u32, Vec<u8>)>>,
     /// Voxel models admitted so far. Every key derives from a model, so
     /// coverage is checked per model, never per key.
     covered: UnitAtlasDemand,
@@ -252,21 +246,11 @@ pub struct UnitAtlas {
 /// [`UnitAtlas::resident`]: the CPU side of every picture.
 #[derive(Default)]
 struct Resident {
-    /// Lookup: (type_id, facing, frame) → UV rectangle + offset data. Every
-    /// drawn unit piece looks its sprite up here.
-    entries: LookupMap<UnitSpriteKey, UnitSpriteEntry>,
-    /// Palette indices of every resident sprite; native shadow masks are
-    /// composed from them.
-    rendered_cache: Vec<CachedUnitSprite>,
-    /// Each resident sprite's index in `rendered_cache`, by key and by atlas
-    /// placement, so shadow composition ([`UnitAtlas::stamp_shadow_part`],
-    /// [`UnitAtlas::masked_shadow`]) finds its source without walking every
-    /// sprite. The cache is the truth: it only grows, through
-    /// [`Resident::place`], which keeps this index.
-    rendered_index: RenderedIndex,
-    /// Each resident sprite's native pool size
-    /// ([`crate::render::voxel_image_cache::sprite_pool_bytes`]).
-    pool_bytes: LookupMap<UnitSpriteKey, u32>,
+    /// One dense row per placed picture. Draws resolve by key and shadow
+    /// composition resolves by the page rectangle of an already drawn part.
+    entries: LookupMap<UnitSpriteKey, usize>,
+    by_place: HashMap<SpritePlace, usize>,
+    pictures: Vec<Picture>,
     /// Keys an admitted model draws that no draw has asked for yet. A key
     /// leaves when it is drawn, or fails to draw, and never returns.
     undrawn: HashSet<UnitSpriteKey>,
@@ -296,7 +280,7 @@ struct PendingTexels {
 
 /// Where a waiting rectangle's texels are.
 enum StagedTexels {
-    /// A newly placed sprite's pixels, read from `rendered_cache[index]`,
+    /// A newly placed sprite's pixels, read from `pictures[index]`,
     /// which only grows, so the index outlives the wait.
     Placed(usize),
     /// Texels written over a placed picture.
@@ -305,9 +289,9 @@ enum StagedTexels {
 
 impl StagedTexels {
     /// The texels, reading a placed sprite's from the resident cache.
-    fn bytes<'a>(&'a self, rendered_cache: &'a [CachedUnitSprite]) -> &'a [u8] {
+    fn bytes<'a>(&'a self, pictures: &'a [Picture]) -> &'a [u8] {
         match self {
-            Self::Placed(index) => &rendered_cache[*index].pixels,
+            Self::Placed(index) => &pictures[*index].pixels,
             Self::Written(texels) => texels,
         }
     }
@@ -476,8 +460,8 @@ impl UnitAtlas {
     /// The pool bytes `key`'s image takes when the original caches it,
     /// drawing it first if no draw has asked for it yet.
     pub fn pool_bytes(&self, key: &UnitSpriteKey) -> Option<u32> {
-        self.get(key)?;
-        self.resident.borrow().pool_bytes.get(key).copied()
+        let picture = self.picture(key)?;
+        picture.source.map(|_| picture.pool_bytes)
     }
 
     /// The atlas entry for `key`, its picture drawn the first time any draw
@@ -487,17 +471,19 @@ impl UnitAtlas {
     /// picture fails to draw. A picture drawn here reaches its page at the
     /// next [`Self::upload`].
     pub fn get(&self, key: &UnitSpriteKey) -> Option<UnitSpriteEntry> {
-        let resident = self.resident.borrow().entries.get(key).copied();
-        if resident.is_some() {
-            return resident;
-        }
-        self.draw_first_use(key)
+        Some(self.picture(key)?.entry)
+    }
+
+    fn picture(&self, key: &UnitSpriteKey) -> Option<Ref<'_, Picture>> {
+        let placed = self.resident.borrow().entries.get(key).copied();
+        let index = placed.or_else(|| self.draw_first_use(key))?;
+        Some(Ref::map(self.resident.borrow(), |r| &r.pictures[index]))
     }
 
     /// Rasterize `key` on its first request and place it, with the legacy
     /// shadow companion that is drawn beside a shadow template; a request for
     /// the companion draws its template.
-    fn draw_first_use(&self, key: &UnitSpriteKey) -> Option<UnitSpriteEntry> {
+    fn draw_first_use(&self, key: &UnitSpriteKey) -> Option<usize> {
         let drawn = if key.layer == VxlLayer::Shadow && key.frame == LEGACY_SHADOW_FRAME {
             UnitSpriteKey {
                 frame: 0,
@@ -559,7 +545,7 @@ impl UnitAtlas {
                 pending.origin,
                 pending.size,
                 1,
-                pending.texels.bytes(&resident.rendered_cache),
+                pending.texels.bytes(&resident.pictures),
             );
         }
         for texels in resident.hd_uploads.drain(..) {
@@ -694,7 +680,6 @@ impl UnitAtlas {
             pages: Vec::new(),
             frame_counts: BTreeMap::new(),
             resident: RefCell::default(),
-            shadow_masks: RefCell::default(),
             covered: UnitAtlasDemand::default(),
             models: HashMap::new(),
             vpl: None,
@@ -705,12 +690,23 @@ impl UnitAtlas {
     }
 }
 
-/// [`Resident::rendered_index`]: the first resident sprite of each key, and
-/// of each placement its key's entry currently names.
-#[derive(Default)]
-struct RenderedIndex {
-    by_key: HashMap<UnitSpriteKey, usize>,
-    by_place: HashMap<SpritePlace, usize>,
+/// Atlas placement and its original pixels stay fixed after insertion.
+/// Shadow uploads change the page, leaving this template available for
+/// recomposition after an image cache flush.
+struct Picture {
+    entry: UnitSpriteEntry,
+    pixels: Vec<u8>,
+    shadow_center: Option<[f32; 2]>,
+    /// First source for this key. Geometry-only fixtures have no raster.
+    source: Option<usize>,
+    pool_bytes: u32,
+    mask: Option<MaskStamp>,
+}
+
+#[derive(Clone, Copy)]
+struct MaskStamp {
+    flushes: u32,
+    pool_bytes: u32,
 }
 
 /// An atlas rectangle: page, UV origin and UV size, compared bit for bit.
@@ -729,14 +725,20 @@ impl Resident {
     /// is full, and stage its texels for the next upload. A sprite larger
     /// than the texture limit, or whose pixels do not fill it, is counted
     /// and left out.
-    fn place(&mut self, mut sprite: CachedUnitSprite, max_dim: u32) {
+    fn place(&mut self, raster: UnitRaster, max_dim: u32) {
+        let UnitRaster {
+            key,
+            mut sprite,
+            shadow_center,
+            native_draw_bounds,
+        } = raster;
         self.rendered = self.rendered.saturating_add(1);
         let [width, height] = [sprite.width, sprite.height];
-        if sprite.pixels.len() != width as usize * height as usize {
+        if sprite.palette_indices.len() != width as usize * height as usize {
             log::warn!(
                 "{} VXL sprite has {} pixels for {width}x{height}",
-                sprite.key.type_id,
-                sprite.pixels.len(),
+                key.type_id,
+                sprite.palette_indices.len(),
             );
             return;
         }
@@ -752,7 +754,7 @@ impl Resident {
                 let Some(origin) = shelf.place(width, height) else {
                     log::warn!(
                         "{} VXL sprite ({width}x{height}) exceeds the texture limit {max_dim}",
-                        sprite.key.type_id,
+                        key.type_id,
                     );
                     return;
                 };
@@ -763,15 +765,27 @@ impl Resident {
                 (page, origin)
             }
         };
-        let entry = unit_entry(&sprite, origin, page, self.page_sizes[page]);
+        let entry = unit_entry(
+            &sprite,
+            native_draw_bounds,
+            origin,
+            page,
+            self.page_sizes[page],
+        );
+        let pool_bytes = crate::render::voxel_image_cache::sprite_pool_bytes(
+            &sprite.palette_indices,
+            [width, height],
+            [sprite.offset_x, sprite.offset_y],
+            native_draw_bounds,
+        );
         self.uploads.push(PendingTexels {
             page,
             origin,
             size: [width, height],
-            texels: StagedTexels::Placed(self.rendered_cache.len()),
+            texels: StagedTexels::Placed(self.pictures.len()),
         });
         if let Some(hd) = sprite.hd.take()
-            && hd.palette_indices.len() == 4 * sprite.pixels.len()
+            && hd.palette_indices.len() == 4 * sprite.palette_indices.len()
         {
             self.hd_uploads.push(PendingTexels {
                 page,
@@ -780,13 +794,23 @@ impl Resident {
                 texels: StagedTexels::Written(hd.palette_indices.clone()),
             });
         }
-        if let Some(old) = self.entries.insert(sprite.key.clone(), entry) {
-            self.rendered_index.by_place.remove(&sprite_place(&old));
-        }
-        self.pool_bytes
-            .insert(sprite.key.clone(), sprite.pool_bytes);
-        self.rendered_cache.push(sprite);
-        self.index_rendered(self.rendered_cache.len() - 1);
+        let index = self.pictures.len();
+        let source = if let Some(old) = self.entries.insert(key, index) {
+            let previous = &self.pictures[old];
+            self.by_place.remove(&sprite_place(&previous.entry));
+            previous.source.unwrap_or(index)
+        } else {
+            index
+        };
+        self.by_place.entry(sprite_place(&entry)).or_insert(source);
+        self.pictures.push(Picture {
+            entry,
+            pixels: sprite.palette_indices,
+            shadow_center,
+            source: Some(source),
+            pool_bytes,
+            mask: None,
+        });
     }
 
     /// Stage `texels` over the picture `entry` names, written after every
@@ -810,49 +834,26 @@ impl Resident {
         });
         self.uploads.push(PendingTexels {
             page: entry.page,
-            origin: [
-                (entry.uv_origin[0] * page_width as f32).round() as u32,
-                (entry.uv_origin[1] * page_height as f32).round() as u32,
-            ],
-            size: entry.pixel_size.map(|side| side as u32),
+            origin,
+            size,
             texels: StagedTexels::Written(texels),
         });
     }
 
-    /// Index `rendered_cache[index]` under its key and its key's placement,
-    /// keeping the first sprite of each, as a walk in cache order finds it.
-    fn index_rendered(&mut self, index: usize) {
-        let key = &self.rendered_cache[index].key;
-        let first = *self
-            .rendered_index
-            .by_key
-            .entry(key.clone())
-            .or_insert(index);
-        if let Some(entry) = self.entries.get(key) {
-            self.rendered_index
-                .by_place
-                .entry(sprite_place(entry))
-                .or_insert(first);
-        }
+    fn rendered_by_key(&self, key: &UnitSpriteKey) -> Option<&Picture> {
+        let current = &self.pictures[*self.entries.get(key)?];
+        Some(&self.pictures[current.source?])
     }
 
-    /// The first resident sprite with `key`.
-    fn rendered_by_key(&self, key: &UnitSpriteKey) -> Option<&CachedUnitSprite> {
-        let index = *self.rendered_index.by_key.get(key)?;
-        Some(&self.rendered_cache[index])
-    }
-
-    /// The first resident sprite whose key's entry is placed at `part`'s
-    /// page and UV rectangle.
-    fn rendered_by_place(&self, part: &UnitSpriteEntry) -> Option<&CachedUnitSprite> {
-        let index = *self.rendered_index.by_place.get(&sprite_place(part))?;
-        Some(&self.rendered_cache[index])
+    fn rendered_by_place(&self, part: &UnitSpriteEntry) -> Option<&Picture> {
+        Some(&self.pictures[*self.by_place.get(&sprite_place(part))?])
     }
 }
 
 /// UV rectangle and draw data of `sprite` placed at `origin` on a page.
 fn unit_entry(
-    sprite: &CachedUnitSprite,
+    sprite: &VxlSprite,
+    native_draw_bounds: Option<[i32; 4]>,
     origin: [u32; 2],
     page: usize,
     page_size: [u32; 2],
@@ -870,7 +871,7 @@ fn unit_entry(
         pixel_size: [sprite.width as f32, sprite.height as f32],
         offset_x: sprite.offset_x,
         offset_y: sprite.offset_y,
-        native_draw_bounds: sprite.native_draw_bounds,
+        native_draw_bounds,
         page,
     }
 }
@@ -878,8 +879,8 @@ fn unit_entry(
 /// One key's rendered sprite and, for a prepared native shadow, its companion
 /// with the legacy shadow geometry (keyed at `LEGACY_SHADOW_FRAME`).
 struct RenderedKey {
-    sprite: CachedUnitSprite,
-    legacy_shadow: Option<CachedUnitSprite>,
+    sprite: UnitRaster,
+    legacy_shadow: Option<UnitRaster>,
 }
 
 /// `key`'s picture, `hd` as [`UnitModel::render`]'s.
@@ -901,18 +902,20 @@ fn render_unit_key(
         let mut fallback_key = key.clone();
         fallback_key.frame = LEGACY_SHADOW_FRAME;
         let (fallback, _) = model.render(&fallback_key, vpl, None, pose, hd)?;
-        Some(CachedUnitSprite::from_rendered(RenderedSprite {
+        Some(UnitRaster {
             key: fallback_key,
             sprite: fallback,
             native_draw_bounds: None,
-        }))
+            shadow_center: None,
+        })
     })
     .flatten();
-    let mut cached = CachedUnitSprite::from_rendered(RenderedSprite {
+    let mut cached = UnitRaster {
         key: key.clone(),
         sprite,
         native_draw_bounds,
-    });
+        shadow_center: None,
+    };
     if key.layer == VxlLayer::Shadow
         && native_draw_bounds.is_some()
         && let Some(shadow) = model.shadow
@@ -936,55 +939,41 @@ fn render_unit_key(
     })
 }
 
-/// A rendered sprite before it is placed on a page.
-struct RenderedSprite {
+/// One raster awaiting placement. Placement releases the depth buffer and
+/// hands the palette indices to the resident picture.
+struct UnitRaster {
     key: UnitSpriteKey,
     sprite: VxlSprite,
     native_draw_bounds: Option<[i32; 4]>,
-}
-
-/// Cached rendered unit sprite — palette indices only, depth buffer stripped.
-/// Depth is only used during VXL compositing (body+turret+barrel merge),
-/// not after placement. One byte per pixel (palette index, post-VPL).
-struct CachedUnitSprite {
-    key: UnitSpriteKey,
-    /// Palette-index pixels (1 byte each, width × height total).
-    pixels: Vec<u8>,
-    width: u32,
-    height: u32,
-    offset_x: f32,
-    offset_y: f32,
-    native_draw_bounds: Option<[i32; 4]>,
-    ///756860 adds its mask displacement to this fractional center before
-    ///truncating. Source: the same model/key/HVA geometry as these pixels.
     shadow_center: Option<[f32; 2]>,
-    /// The pool bytes the original's image cache takes for these pixels
-    /// ([`crate::render::voxel_image_cache::sprite_pool_bytes`]), counted
-    /// once where the sprite is rasterized.
-    pool_bytes: u32,
-    /// VERA's HD art picture, until [`Resident::place`] stages it.
-    hd: Option<std::sync::Arc<vxl_raster::VxlHd>>,
 }
 
-impl CachedUnitSprite {
-    fn from_rendered(rs: RenderedSprite) -> Self {
-        let pool_bytes = crate::render::voxel_image_cache::sprite_pool_bytes(
-            &rs.sprite.palette_indices,
-            [rs.sprite.width, rs.sprite.height],
-            [rs.sprite.offset_x, rs.sprite.offset_y],
-            rs.native_draw_bounds,
-        );
+#[cfg(any(test, feature = "test-support"))]
+impl UnitRaster {
+    fn from_pixels(
+        key: UnitSpriteKey,
+        palette_indices: Vec<u8>,
+        [width, height]: [u32; 2],
+        [offset_x, offset_y]: [f32; 2],
+    ) -> Self {
         Self {
-            key: rs.key,
-            pixels: rs.sprite.palette_indices,
-            width: rs.sprite.width,
-            height: rs.sprite.height,
-            offset_x: rs.sprite.offset_x,
-            offset_y: rs.sprite.offset_y,
-            native_draw_bounds: rs.native_draw_bounds,
+            key,
+            sprite: VxlSprite {
+                palette_indices,
+                depth: Vec::new(),
+                width,
+                height,
+                offset_x,
+                offset_y,
+                hd: None,
+            },
+            native_draw_bounds: Some([
+                offset_x as i32,
+                offset_y as i32,
+                width as i32,
+                height as i32,
+            ]),
             shadow_center: None,
-            pool_bytes,
-            hd: rs.sprite.hd,
         }
     }
 }
@@ -2450,14 +2439,25 @@ impl UnitAtlas {
 
     /// An atlas whose pictures sit at these entries, with no pages.
     pub fn from_test_entries(entries: HashMap<UnitSpriteKey, UnitSpriteEntry>) -> Self {
-        let atlas = Self::new(8192);
-        atlas.resident.borrow_mut().entries = entries.into_iter().collect();
+        let mut atlas = Self::new(8192);
+        let resident = atlas.resident.get_mut();
+        for (key, entry) in entries {
+            resident.entries.insert(key, resident.pictures.len());
+            resident.pictures.push(Picture {
+                entry,
+                pixels: Vec::new(),
+                shadow_center: None,
+                source: None,
+                pool_bytes: 0,
+                mask: None,
+            });
+        }
         atlas
     }
 
     /// An atlas with these sprites placed as first-use draws place them,
     /// staged for the next [`Self::upload`].
-    fn from_test_sprites(sprites: Vec<CachedUnitSprite>) -> Self {
+    fn from_test_sprites(sprites: Vec<UnitRaster>) -> Self {
         let atlas = Self::new(8192);
         for sprite in sprites {
             atlas.place_test_sprite(sprite);
@@ -2474,30 +2474,14 @@ impl UnitAtlas {
                 .map(|(key, pixels, width, height)| {
                     let offset_x = -(width as f32) / 2.0;
                     let offset_y = -(height as f32) / 2.0;
-                    CachedUnitSprite {
-                        key,
-                        pixels,
-                        width,
-                        height,
-                        offset_x,
-                        offset_y,
-                        native_draw_bounds: Some([
-                            offset_x as i32,
-                            offset_y as i32,
-                            width as i32,
-                            height as i32,
-                        ]),
-                        shadow_center: None,
-                        pool_bytes: 0,
-                        hd: None,
-                    }
+                    UnitRaster::from_pixels(key, pixels, [width, height], [offset_x, offset_y])
                 })
                 .collect(),
         )
     }
 
     /// Place `sprite` as a first-use draw does.
-    fn place_test_sprite(&self, sprite: CachedUnitSprite) {
+    fn place_test_sprite(&self, sprite: UnitRaster) {
         self.resident
             .borrow_mut()
             .place(sprite, self.max_texture_dim);
