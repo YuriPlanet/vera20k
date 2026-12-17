@@ -86,6 +86,13 @@ impl RangeFile {
     }
 }
 
+impl ExternalMix {
+    /// Whether this archive is decrypted as read.
+    pub(super) fn is_decrypted(&self) -> bool {
+        matches!(self.file, RangeFile::Decrypted(_))
+    }
+}
+
 pub(super) struct ExternalMix {
     file: RangeFile,
     /// Each index entry's bytes, in the index's sorted order. `None` once a

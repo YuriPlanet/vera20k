@@ -431,6 +431,11 @@ impl MixArchive {
         Self::from_data(MixData::from_mapped(data))
     }
 
+    /// Whether this archive, or the one it is nested in, was encrypted.
+    pub fn is_decrypted(&self) -> bool {
+        matches!(&self.data.bytes, MixBytes::External(external) if external.is_decrypted())
+    }
+
     pub(super) fn container_path(&self) -> Option<&Path> {
         self.container_path.as_deref()
     }

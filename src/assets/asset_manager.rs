@@ -872,6 +872,16 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         }
     }
 
+    /// Whether `name` resolves to a file the game decrypted (an encrypted
+    /// mod's, [`content_crypt`]): its plaintext must not leave this machine.
+    pub fn from_encrypted_file(&self, name: &str) -> bool {
+        if let Some(asset) = self.loose_asset(name) {
+            return content_crypt::file_is_encrypted(&asset.path);
+        }
+        self.lookup_asset_entry(name)
+            .is_some_and(|(named, _)| named.archive.is_decrypted())
+    }
+
     /// Read a loose file from the selected mod using the asset catalogue's
     /// case-insensitive lookup. Ambiguous spellings, unreadable files and
     /// oversized files are errors.
@@ -3133,6 +3143,7 @@ mod tests {
         let assets = AssetManager::from_loose_root_for_test(dir.path());
         assert_eq!(assets.get("rulesmd.ini").as_deref(), Some(&b"[General]\nName=x\n"[..]));
         assert_eq!(assets.get_shared("big.png").as_deref(), Some(&big[..]));
+        assert!(assets.from_encrypted_file("rulesmd.ini"));
     }
 
     fn empty_manager(ra2_dir: &Path) -> AssetManager {
