@@ -418,6 +418,9 @@ fn page_settings(category: Category, plan: MenuPlan) -> Vec<Setting> {
     let mut settings = category.settings();
     settings.retain(|setting| match *setting {
         Setting::Checkbox(id) => preference_visible(plan, id),
+        Setting::Slider(
+            LauncherTrackbarId::WheelZoomStep | LauncherTrackbarId::WheelZoomSmoothness,
+        ) => preference_visible(plan, LauncherCheckboxId::MouseWheelZoom),
         _ => true,
     });
     settings
@@ -462,7 +465,9 @@ fn page_rows(
                     // A level number needs a narrow box; a step name, such
                     // as Visual Details' "Medium", half the track.
                     let step_w = match id {
-                        LauncherTrackbarId::HouseColorStrength => 20,
+                        LauncherTrackbarId::HouseColorStrength
+                        | LauncherTrackbarId::WheelZoomSmoothness => 20,
+                        LauncherTrackbarId::WheelZoomStep => 28,
                         _ => 60,
                     };
                     out.push((caption, dlu(ROW_X, top, 120 - step_w, 10)));
@@ -845,10 +850,32 @@ impl LauncherOptionsLayout {
                     | LauncherCheckboxId::OriginalAi
                     | LauncherCheckboxId::AllowCheats,
                 ) => template != PauseMenuTemplate::Internet,
+                // On Android the touch controls and placement-offset sliders fill
+                // the primary Controls column; place the wheel zoom sliders in
+                // the second column below so 640x480 keeps headroom.
+                #[cfg(target_os = "android")]
+                Setting::Slider(
+                    LauncherTrackbarId::WheelZoomStep | LauncherTrackbarId::WheelZoomSmoothness,
+                ) if category == Category::Controls => false,
                 _ => true,
             })
             .collect();
         let end = page_rows(controls, &settings, first_row, px);
+        #[cfg(target_os = "android")]
+        if category == Category::Controls
+            && preference_visible(plan, LauncherCheckboxId::MouseWheelZoom)
+        {
+            let dx = dlu_rect(260, 0, 0, 0).x - dlu_rect(ROW_X, 0, 0, 0).x;
+            page_rows(
+                controls,
+                &[
+                    Setting::Slider(LauncherTrackbarId::WheelZoomStep),
+                    Setting::Slider(LauncherTrackbarId::WheelZoomSmoothness),
+                ],
+                first_row,
+                |rect| px(rect.translate(dx, 0)),
+            );
+        }
         let show_page_button = match category {
             Category::General => plan.shows_system(SystemElement::CheckForUpdates),
             Category::Interface => plan.shows_battle(BattleElement::EditLayout),
@@ -1295,6 +1322,12 @@ impl OptionsDialogState {
             LauncherTrackbarId::HouseColorStrength => {
                 return Cow::Owned(self.house_color_strength().to_string());
             }
+            LauncherTrackbarId::WheelZoomStep => {
+                return Cow::Owned(format!("{}%", self.wheel_zoom_step()));
+            }
+            LauncherTrackbarId::WheelZoomSmoothness => {
+                return Cow::Owned(self.wheel_zoom_smoothness().to_string());
+            }
             _ => id
                 .steps()
                 .get(position)
@@ -1687,26 +1720,30 @@ impl OptionsDialogState {
                 Control::Setting(Setting::Slider(id)) => {
                     let base = id.value_base();
                     let position = base + i32::from(self.trackbar_position(id));
-                    node.with(Prop::Min, Value::Int(base))
+                    let show_value = if layout.category == Category::Enhancements
+                        && layout.surface == OptionsSurface::Launcher
+                    {
+                        launcher_pages::shows_value(id)
+                    } else {
+                        id.plaque_reserve() > 0
+                    };
+                    let mut node = node
+                        .with(Prop::Min, Value::Int(base))
                         .with(
                             Prop::Max,
                             Value::Int(base + i32::from(self.trackbar_maximum(id))),
                         )
                         .with(Prop::Step, Value::Int(1))
                         .with(Prop::Pos, Value::Int(position))
-                        .with(
-                            Prop::ShowValue,
-                            Value::Bool(
-                                if layout.category == Category::Enhancements
-                                    && layout.surface == OptionsSurface::Launcher
-                                {
-                                    launcher_pages::shows_value(id)
-                                } else {
-                                    id.plaque_reserve() > 0
-                                },
-                            ),
-                        )
-                        .with(Prop::Enabled, Value::Bool(self.trackbar_enabled(id)))
+                        .with(Prop::ShowValue, Value::Bool(show_value))
+                        .with(Prop::Enabled, Value::Bool(self.trackbar_enabled(id)));
+                    if show_value && id == LauncherTrackbarId::WheelZoomStep {
+                        node = node.with(
+                            Prop::Text,
+                            Value::Text(self.slider_step(id).into_owned()),
+                        );
+                    }
+                    node
                 }
                 // The boxes toggle on the press (`0x006163A0`).
                 Control::Setting(Setting::Checkbox(id)) => {
@@ -2469,6 +2506,68 @@ mod tests {
                 .find(|(control, _)| *control == Control::Setting(Setting::Slider(id)))
                 .unwrap();
             assert!(node.props.contains(&(Prop::ShowValue, Value::Bool(true))));
+        }
+    }
+
+    #[test]
+    fn wheel_zoom_sliders_place_cleanly_format_values_and_emit_events() {
+        use LauncherOptionsEvent as Event;
+        use LauncherTrackbarId::{WheelZoomSmoothness, WheelZoomStep};
+
+        let mut dialog = state();
+        assert_eq!(dialog.wheel_zoom_step(), 3);
+        assert_eq!(dialog.wheel_zoom_smoothness(), 6);
+        assert_eq!(dialog.slider_step(WheelZoomStep), "3%");
+        assert_eq!(dialog.slider_step(WheelZoomSmoothness), "6");
+
+        dialog.set_trackbar_position(WheelZoomStep, 9);
+        dialog.set_trackbar_position(WheelZoomSmoothness, 0);
+        assert_eq!(dialog.wheel_zoom_step(), 10);
+        assert_eq!(dialog.wheel_zoom_smoothness(), 0);
+        assert_eq!(dialog.slider_step(WheelZoomStep), "10%");
+        assert_eq!(dialog.slider_step(WheelZoomSmoothness), "0");
+        assert_eq!(
+            dialog.drain_output().events,
+            [
+                Event::WheelZoomStepChanged(10),
+                Event::WheelZoomSmoothnessChanged(0),
+            ]
+        );
+
+        let enhancements = page(Category::Enhancements);
+        let controls = in_game((640, 480), Category::Controls, false);
+        for layout in [&enhancements, &controls] {
+            let step = layout.trackbar_rect(WheelZoomStep).unwrap();
+            let smooth = layout.trackbar_rect(WheelZoomSmoothness).unwrap();
+            assert!(disjoint(step, smooth));
+            assert!(step.y + step.h <= layout.status_help.y);
+            assert!(smooth.y + smooth.h <= layout.status_help.y);
+            for (other, rect) in layout.settings() {
+                if !matches!(
+                    other,
+                    Setting::Slider(WheelZoomStep | WheelZoomSmoothness)
+                ) {
+                    assert!(disjoint(step, rect), "{other:?} overlaps WheelZoomStep");
+                    assert!(
+                        disjoint(smooth, rect),
+                        "{other:?} overlaps WheelZoomSmoothness"
+                    );
+                }
+            }
+        }
+        let wanted = dialog.shell_wanted(&enhancements);
+        for id in [WheelZoomStep, WheelZoomSmoothness] {
+            let (_, node) = wanted
+                .iter()
+                .find(|(control, _)| *control == Control::Setting(Setting::Slider(id)))
+                .unwrap();
+            assert!(node.props.contains(&(Prop::ShowValue, Value::Bool(true))));
+            if id == WheelZoomStep {
+                assert!(
+                    node.props
+                        .contains(&(Prop::Text, Value::Text("10%".to_owned())))
+                );
+            }
         }
     }
 

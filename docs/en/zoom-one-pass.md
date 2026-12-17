@@ -200,14 +200,16 @@ Left:
 - **One zoom model.** `ViewDistanceTier`, `cycle_view_distance` and replay's
   `apply_zoom` are gone; `camera::wheel_zoom` serves the live
   wheel (with `MouseWheelZoom=` on, cursor over the battlefield) and replay
-  alike. Each notch multiplies `zoom_target` by 2^(1/23) (~3.0%, twenty-three
-  notches double it), capped at ±3 notches per OS event; trackpad and browser
-  pixel deltas are normalized by the window scale factor and converted to
-  fractional notches (`/ 100` logical px, clamped to ±3), so they zoom by the
-  same factor per notch.
-- **Motion** A critically damped spring moves in log scale. From rest it
-  covers 90% of the distance in about 325 ms. Further clicks carry the
-  current velocity. Each event advances the previous target to its own
+  alike. Each notch multiplies `zoom_target` by `1 + WheelZoomStep / 100`
+  (default 3% per notch, configurable `1..=20%` via `[VERA] WheelZoomStep=`),
+  capped at ±3 notches per OS event; trackpad and browser pixel deltas are
+  normalized by the window scale factor and converted to fractional notches
+  (`/ 100` logical px, clamped to ±3), so they zoom by the same factor per
+  notch.
+- **Motion** A critically damped spring moves in log scale, tuned via
+  `[VERA] WheelZoomSmoothness=` (`0` = instant, `1..=10` smooth glide, default
+  `6` covering 90% of the distance from rest in about 325 ms). Further clicks
+  carry the current velocity. Each event advances the previous target to its own
   timestamp, even when several arrive between draws. A reverse click that
   would still leave the camera moving
   the wrong way starts from the displayed scale. Live play, replay and
@@ -221,15 +223,14 @@ Left:
   The resets (middle button, wheel zoom turned off, a capture's `wheel_zoom`,
   HD art's start) ease around the battlefield's centre
   (`ease_zoom_around`), the middle button and turning it off back to 1.
-- **Range** The wheel and touch pinch stop past the point where
-  the playable map fits the tactical viewport, leaving a framing margin where
-  the map fills about 84% (`2^(-1/4)`) of the limiting axis. A small map never
-  forces a zoom above 1.
-  The absolute range is 1/128 to 4. The camera checks the current playable
-  rectangle, including after loading a save, resizing the viewport or a
-  mission expanding the map. A fully visible axis stays centred. At other
-  distances below 1 a pan can expose a narrow border. The game masks the
-  space beyond the map in black after the world layers and before the HUD.
+- **Range** The wheel and touch pinch stop as soon as either axis reaches the
+  full playable map extent (`max(view_w / map_w, view_h / map_h)`), so zooming
+  out and panning never expose space outside the map edges. A small map that
+  already fits inside the viewport at stock distance never forces a zoom above
+  1, and any oversized axis stays centred with the area outside the map masked
+  in black. The absolute range is 1/128 to 4. The camera checks the current
+  playable rectangle, including after loading a save, resizing the viewport or a
+  mission expanding the map.
 - **Input stays in frame pixels / wheel zoom.** Every CPU screen-world
   conversion (`screen_point_to_world`, band box, spawn pointer, planning
   points, touch pan) is `frame_px / zoom_level + camera`, correct at any

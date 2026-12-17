@@ -485,19 +485,42 @@ pub fn set_camera_position(
 pub const MIN_ZOOM: f32 = 1.0 / 128.0;
 /// The closest wheel zoom: a world pixel four frame pixels wide.
 pub const MAX_ZOOM: f32 = 4.0;
-/// Wheel notches that double (or halve) the zoom: 2^(1/23) (~3.0%) per notch.
-const NOTCHES_PER_DOUBLING: f32 = 23.0;
 
-/// Playable-map fill fraction on the limiting axis at full zoom-out (`2^(-1/4)`
-/// ≈ 84.1%), leaving comfortable dark framing around the whole battlefield and
-/// bounding the zoomed-out edge panning margin.
-fn whole_map_fill() -> f32 {
-    (-0.25_f32).exp2()
+/// Per-notch wheel zoom factor for `[VERA] WheelZoomStep=` (`1..=20%`).
+fn wheel_zoom_step_factor(step_percent: u8) -> f32 {
+    let step =
+        crate::ui::main_menu_dialogs::options::clamp_wheel_zoom_step(i32::from(step_percent));
+    1.0 + f32::from(step) / 100.0
 }
 
-/// Zoom floor with framing margin past the point where the whole battlefield
-/// fits. A small map that already fits at the stock distance never forces the
-/// player's camera to zoom in.
+/// Critically damped spring frequencies (rad/s) for `[VERA] WheelZoomSmoothness=`
+/// levels `1..=10` (`0` is instant / no spring; `6` is the default `12.0` rad/s).
+const WHEEL_ZOOM_SMOOTHNESS_OMEGA: [f64; 10] = [
+    40.0, // 1: ~97 ms to 90%
+    28.0, // 2: ~139 ms to 90%
+    22.0, // 3: ~177 ms to 90%
+    18.0, // 4: ~216 ms to 90%
+    14.5, // 5: ~268 ms to 90%
+    12.0, // 6: ~324 ms to 90% (default)
+    10.0, // 7: ~389 ms to 90%
+    8.5,  // 8: ~458 ms to 90%
+    7.0,  // 9: ~556 ms to 90%
+    6.0,  // 10: ~648 ms to 90%
+];
+
+fn wheel_zoom_omega(smoothness: u8) -> Option<f64> {
+    let level = crate::ui::main_menu_dialogs::options::clamp_wheel_zoom_smoothness(i32::from(
+        smoothness,
+    ));
+    level
+        .checked_sub(1)
+        .map(|index| WHEEL_ZOOM_SMOOTHNESS_OMEGA[usize::from(index)])
+}
+
+/// Zoom floor that keeps the tactical viewport inside the playable map on both
+/// axes so zooming out never exposes space outside the map edges. A small map
+/// that is already smaller than the viewport at stock distance never forces
+/// the player's camera to zoom in above 1.
 fn whole_map_zoom(view: (f32, f32), map: (f32, f32)) -> f32 {
     if ![view.0, view.1, map.0, map.1]
         .iter()
@@ -505,8 +528,13 @@ fn whole_map_zoom(view: (f32, f32), map: (f32, f32)) -> f32 {
     {
         return 0.5;
     }
-    let fit = (view.0 / map.0).min(view.1 / map.1);
-    (fit * whole_map_fill()).clamp(MIN_ZOOM, 1.0)
+    let mut cover = (view.0 / map.0).max(view.1 / map.1);
+    // Guard against f32 division rounding down by 1 ULP, which would make the
+    // visible extent slightly wider or taller than the playable area.
+    if cover < 1.0 && (view.0 / cover > map.0 || view.1 / cover > map.1) {
+        cover = cover.next_up();
+    }
+    cover.clamp(MIN_ZOOM, 1.0)
 }
 
 // ---------------------------------------------------------------------------
@@ -2095,8 +2123,8 @@ impl ZoomMotion {
         }
     }
 
-    fn wheel_target(&self, lines: f32) -> f32 {
-        let factor = (lines / NOTCHES_PER_DOUBLING).exp2();
+    fn wheel_target(&self, lines: f32, step_percent: u8) -> f32 {
+        let factor = wheel_zoom_step_factor(step_percent).powf(lines);
         let target = self.target * factor;
         // Opposite clicks in one input batch cancel. Once moving, a reversal
         // must not keep chasing an old burst ahead of the displayed view.
@@ -2124,17 +2152,21 @@ impl ZoomMotion {
         }
     }
 
-    fn advance(&mut self, seconds: f64) {
+    fn advance(&mut self, seconds: f64, omega: Option<f64>) {
+        let Some(omega) = omega else {
+            *self = Self::new(self.target);
+            return;
+        };
         if seconds <= 0.0 {
             return;
         }
         // Exact solution of a critically damped spring in log scale. From
-        // rest (1 + w*t) * exp(-w*t) leaves 10% of the gap after ~325 ms.
-        const OMEGA: f64 = 12.0;
+        // rest (1 + w*t) * exp(-w*t) leaves 10% of the gap after ~3.89 / w s
+        // (~325 ms at default smoothness 6, w = 12.0).
         let target = f64::from(self.target);
         let error = (self.level / target).ln();
-        let slope = self.velocity + OMEGA * error;
-        let decay = (-OMEGA * seconds).exp();
+        let slope = self.velocity + omega * error;
+        let decay = (-omega * seconds).exp();
         let remaining = (error + slope * seconds) * decay;
         // A closer target (for example after resizing) can put the old
         // velocity on a path through it. Stop exactly there, without bounce.
@@ -2142,16 +2174,16 @@ impl ZoomMotion {
             *self = Self::new(self.target);
         } else {
             self.level = target * remaining.exp();
-            self.velocity = (self.velocity - OMEGA * slope * seconds) * decay;
+            self.velocity = (self.velocity - omega * slope * seconds) * decay;
         }
     }
 }
 
 /// VERA wheel zoom, live match and replay alike: each notch multiplies the
-/// zoom target by 2^(1/23) (~3.0%, twenty-three notches double it), a wheel-up
-/// notch (`lines > 0`) zooming in. Trackpad and browser pixel deltas arrive as
-/// fractional notches normalized by the window scale factor (`handler.rs`), so
-/// they zoom by the same factor per notch.
+/// zoom target by `1 + WheelZoomStep / 100` (default 3% per notch, configurable
+/// `1..=20%`), a wheel-up notch (`lines > 0`) zooming in. Trackpad and browser
+/// pixel deltas arrive as fractional notches normalized by the window scale
+/// factor (`handler.rs`), so they zoom by the same factor per notch.
 ///
 /// Zooming in anchors on the cursor, as a 3D camera dollies toward the point it
 /// is aimed at; zooming out anchors on the tactical viewport centre so the view
@@ -2183,30 +2215,43 @@ pub fn wheel_zoom(
         settings,
     );
     let centre = [cw as f32 / 2.0, ch as f32 / 2.0];
-    wheel_zoom_at(input, lines, now, floor, centre, |input| {
-        clamp_camera_to_playable_area(platform, renderer, input, world, settings, sw, sh);
-    });
+    wheel_zoom_at(
+        input,
+        lines,
+        now,
+        floor,
+        centre,
+        settings.wheel_zoom_step(),
+        settings.wheel_zoom_smoothness(),
+        |input| {
+            clamp_camera_to_playable_area(platform, renderer, input, world, settings, sw, sh);
+        },
+    );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn wheel_zoom_at(
     input: &mut MatchInputState,
     lines: f32,
     now: Instant,
     minimum: f32,
     centre: [f32; 2],
-    clamp: impl FnOnce(&mut MatchInputState),
+    step_percent: u8,
+    smoothness: u8,
+    mut clamp: impl FnMut(&mut MatchInputState),
 ) {
     if !lines.is_finite() || lines == 0.0 {
         return;
     }
+    let omega = wheel_zoom_omega(smoothness);
     // A second notch can arrive between two draws. Finish the time up to
     // this event with the previous target and anchor before accepting it.
     if !zoom_settled(input) {
         let seconds = input.zoom_mut().elapsed_at(Some(now));
-        advance_zoom(input, minimum, seconds);
+        advance_zoom_with(input, minimum, seconds, omega);
         clamp(input);
     }
-    let target = input.zoom_mut().wheel_target(lines).max(minimum);
+    let target = input.zoom_mut().wheel_target(lines, step_percent).max(minimum);
     if (target / input.zoom_target()).ln().abs() < 1e-6 {
         return;
     }
@@ -2216,7 +2261,10 @@ fn wheel_zoom_at(
         [input.cursor_x(), input.cursor_y()]
     };
     ease_zoom_around(input, anchor, target);
-    if !zoom_settled(input) {
+    if omega.is_none() {
+        advance_zoom_with(input, minimum, 0.0, None);
+        clamp(input);
+    } else if !zoom_settled(input) {
         input.zoom_mut().last_update = Some(now);
     }
 }
@@ -2541,11 +2589,25 @@ pub fn animate_zoom(
     let sh = renderer.render_height(screen) as f32;
     let floor = minimum_zoom(platform, input, world, settings, sw, sh);
     let seconds = input.zoom_mut().elapsed(clock);
-    advance_zoom(input, floor, seconds);
+    let omega = wheel_zoom_omega(settings.wheel_zoom_smoothness());
+    advance_zoom_with(input, floor, seconds, omega);
     clamp_camera_to_playable_area(platform, renderer, input, world, settings, sw, sh);
 }
 
+#[cfg(test)]
 fn advance_zoom(input: &mut MatchInputState, minimum: f32, seconds: f64) {
+    let omega = wheel_zoom_omega(
+        crate::ui::main_menu_dialogs::options::WHEEL_ZOOM_SMOOTHNESS_DEFAULT,
+    );
+    advance_zoom_with(input, minimum, seconds, omega);
+}
+
+fn advance_zoom_with(
+    input: &mut MatchInputState,
+    minimum: f32,
+    seconds: f64,
+    omega: Option<f64>,
+) {
     // Limit the destination before moving the anchor. Extra wheel events at
     // the limit must leave the camera still and reverse on the first notch.
     let target = input.zoom_target().clamp(minimum, MAX_ZOOM);
@@ -2554,7 +2616,7 @@ fn advance_zoom(input: &mut MatchInputState, minimum: f32, seconds: f64) {
         return;
     }
     let previous = input.zoom_level();
-    input.zoom_mut().advance(seconds);
+    input.zoom_mut().advance(seconds, omega);
     let zoom = input.zoom_level();
     if previous == zoom {
         return;
@@ -3384,16 +3446,14 @@ fn clamp_camera_point_to_rect(
     let (x_min, y_min, area_w, area_h) = shown_world_rect(area);
     let visible_w = viewport.0 / zoom;
     let visible_h = viewport.1 / zoom;
-    // Below 1x, let each edge come into view. The allowance grows smoothly
-    // up to half the whole-map framing margin on either side, then disappears
-    // as that axis fits. An oversized view stays centered even while edge scrolling.
-    let border = 0.5 * (1.0 - zoom.clamp(whole_map_fill(), 1.0));
+    // Keep fitting axes strictly inside the playable map at every zoom level so
+    // panning never exposes space outside the map edges; an oversized axis on a
+    // genuinely tiny map stays centered even while edge scrolling.
     let clamp_axis = |value: f32, low: f32, extent: f32, visible: f32| {
         if extent <= visible {
             low + (extent - visible) / 2.0
         } else {
-            let margin = (visible * border).min((extent - visible) / 2.0);
-            value.clamp(low - margin, low + extent - visible + margin)
+            value.clamp(low, low + extent - visible)
         }
     };
     let x = clamp_axis(point.0, x_min, area_w, visible_w);
@@ -4079,30 +4139,44 @@ const TEST_VIEWPORT_CENTRE: [f32; 2] = [600.0, 400.0];
 
 #[cfg(test)]
 fn wheel_event(input: &mut MatchInputState, lines: f32) {
+    use crate::ui::main_menu_dialogs::options::{
+        WHEEL_ZOOM_SMOOTHNESS_DEFAULT, WHEEL_ZOOM_STEP_DEFAULT,
+    };
     let now = input.zoom_mut().last_update.unwrap_or_else(Instant::now);
-    wheel_zoom_at(input, lines, now, MIN_ZOOM, TEST_VIEWPORT_CENTRE, |_| {});
+    wheel_zoom_at(
+        input,
+        lines,
+        now,
+        MIN_ZOOM,
+        TEST_VIEWPORT_CENTRE,
+        WHEEL_ZOOM_STEP_DEFAULT,
+        WHEEL_ZOOM_SMOOTHNESS_DEFAULT,
+        |_| {},
+    );
 }
 
 #[cfg(test)]
 #[test]
 fn wheel_zoom_is_continuous_anchors_in_on_cursor_out_on_centre_and_clamps() {
     use crate::app::input::state::MatchInputState;
+    use crate::ui::main_menu_dialogs::options::WHEEL_ZOOM_STEP_DEFAULT;
+    let step = wheel_zoom_step_factor(WHEEL_ZOOM_STEP_DEFAULT);
     let mut input = MatchInputState::new(Default::default());
     input.set_camera_position(300.0, 200.0);
     input.set_cursor_position(640.0, 100.0);
-    // Twenty-three notches double the zoom (~3.0% per notch); half a notch (a
-    // trackpad) moves it by 2^(1/46), not to a discrete tier.
+    // Default 3% per notch; half a notch (a trackpad) moves by 1.03^0.5, not
+    // to a discrete tier.
     wheel_event(&mut input, 1.0);
-    assert!((input.zoom_target() - (1.0 / NOTCHES_PER_DOUBLING).exp2()).abs() < 1e-6);
-    assert!((1.028..=1.032).contains(&input.zoom_target()));
-    wheel_event(&mut input, NOTCHES_PER_DOUBLING - 1.0);
-    assert!((input.zoom_target() - 2.0).abs() < 1e-6);
+    assert!((input.zoom_target() - step).abs() < 1e-6);
+    assert!((1.029..=1.031).contains(&input.zoom_target()));
+    wheel_event(&mut input, 9.0);
+    assert!((input.zoom_target() - step.powi(10)).abs() < 1e-5);
     assert_eq!(input.zoom_level(), 1.0, "the ease is animate_zoom's");
     assert_eq!(input.zoom_anchor_screen(), [640.0, 100.0]);
     assert_eq!(input.zoom_anchor_world(), [940.0, 300.0]);
     input.set_zoom_target(1.0);
     wheel_event(&mut input, -0.5);
-    assert!((input.zoom_target() - (0.5 / NOTCHES_PER_DOUBLING).exp2().recip()).abs() < 1e-6);
+    assert!((input.zoom_target() - step.powf(-0.5)).abs() < 1e-6);
     assert_eq!(input.zoom_anchor_screen(), TEST_VIEWPORT_CENTRE);
     assert_eq!(
         input.zoom_anchor_world(),
@@ -4114,9 +4188,48 @@ fn wheel_zoom_is_continuous_anchors_in_on_cursor_out_on_centre_and_clamps() {
     // The ends hold; no notch is lost to a tier.
     wheel_event(&mut input, -300.0);
     assert_eq!(input.zoom_target(), MIN_ZOOM);
-    wheel_event(&mut input, 300.0);
+    wheel_event(&mut input, 350.0);
     assert_eq!(input.zoom_target(), MAX_ZOOM);
     assert_eq!(input.zoom_anchor_screen(), [640.0, 100.0]);
+
+    // Custom step percentage and instant smoothness (0) apply immediately around
+    // the cursor when zooming in and the viewport centre when zooming out.
+    let mut custom = MatchInputState::new(Default::default());
+    custom.set_camera_position(300.0, 200.0);
+    custom.set_cursor_position(640.0, 100.0);
+    let now = Instant::now();
+    wheel_zoom_at(
+        &mut custom,
+        1.0,
+        now,
+        MIN_ZOOM,
+        TEST_VIEWPORT_CENTRE,
+        10,
+        0,
+        |_| {},
+    );
+    assert!(zoom_settled(&custom));
+    assert!((custom.zoom_level() - 1.10).abs() < 1e-6);
+    assert!(((940.0 - custom.camera_x()) * 1.10 - 640.0).abs() < 1e-3);
+    assert!(((300.0 - custom.camera_y()) * 1.10 - 100.0).abs() < 1e-3);
+    let centre_world = (
+        custom.camera_x() + TEST_VIEWPORT_CENTRE[0] / custom.zoom_level(),
+        custom.camera_y() + TEST_VIEWPORT_CENTRE[1] / custom.zoom_level(),
+    );
+    wheel_zoom_at(
+        &mut custom,
+        -1.0,
+        now,
+        MIN_ZOOM,
+        TEST_VIEWPORT_CENTRE,
+        10,
+        0,
+        |_| {},
+    );
+    assert!(zoom_settled(&custom));
+    assert!((custom.zoom_level() - 1.0).abs() < 1e-6);
+    assert!((custom.camera_x() + TEST_VIEWPORT_CENTRE[0] - centre_world.0).abs() < 1e-3);
+    assert!((custom.camera_y() + TEST_VIEWPORT_CENTRE[1] - centre_world.1).abs() < 1e-3);
 }
 
 /// Half a tile on **both** axes from the tile corner — the Y half is the one

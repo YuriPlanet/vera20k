@@ -128,7 +128,7 @@ impl MapPresentationProfile {
         ensure!(
             camera::zoom_settled(match_state.input) && (zoom - target).abs() <= 1e-6,
             "presentation.wheel_zoom settled at zoom {zoom}, not {target} \
-             (the view stops at the whole-battlefield framing limit)"
+             (the view stops at the playable map edges)"
         );
         Ok(())
     }

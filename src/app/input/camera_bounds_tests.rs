@@ -128,21 +128,28 @@ fn oversized_local_bounds_keep_scroll_and_cinematic_focus_stable() {
 }
 
 #[test]
-fn whole_map_framing_margin_frames_shifted_maps_in_wide_and_tall_views() {
+fn zoom_floor_covers_the_viewport_without_exposing_outside_map_edges() {
     for (view, map) in [
         ((1198., 736.), (7200., 3735.)),
         ((560., 992.), (19200., 9735.)),
         ((3392., 904.), (6000., 13035.)),
+        ((3272., 1440.), (7200., 3600.)),
         ((472., 448.), (30720., 15495.)),
         ((1200., 700.), (1200., 700.)),
     ] {
         let floor = whole_map_zoom(view, map);
-        let fraction = (map.0 * floor / view.0).max(map.1 * floor / view.1);
-        assert!((fraction - 0.840_896_4).abs() < 1e-6);
+        // At full zoom-out neither axis shows more than the playable map, and
+        // the limiting axis touches the playable map's edges exactly.
+        assert!(view.0 / floor <= map.0, "x overruns map for {view:?} / {map:?}");
+        assert!(view.1 / floor <= map.1, "y overruns map for {view:?} / {map:?}");
+        let fill = (map.0 * floor / view.0).min(map.1 * floor / view.1);
+        assert!((fill - 1.0).abs() < 1e-5, "limiting axis fill {fill}");
+        let area = (-120., 75., map.0, map.1);
+        let (x_min, y_min, area_w, area_h) = shown_world_rect(area);
         for point in [(-1e6, -1e6), (1e6, 1e6)] {
-            let (x, y) = clamp_camera_point_to_rect(point, (-120., 75., map.0, map.1), view, floor);
-            assert!((x + view.0 / floor / 2. - (-150. + map.0 / 2.)).abs() < 0.01);
-            assert!((y + view.1 / floor / 2. - (75. + map.1 / 2.)).abs() < 0.01);
+            let (x, y) = clamp_camera_point_to_rect(point, area, view, floor);
+            assert!(x >= x_min && x + view.0 / floor <= x_min + area_w + 1e-3);
+            assert!(y >= y_min && y + view.1 / floor <= y_min + area_h + 1e-3);
         }
     }
     assert_eq!(whole_map_zoom((1500., 900.), (360., 315.)), 1.0);
@@ -150,17 +157,15 @@ fn whole_map_framing_margin_frames_shifted_maps_in_wide_and_tall_views() {
 }
 
 #[test]
-fn zoomed_out_panning_allows_a_bounded_border_and_ignores_clicks_there() {
+fn zoomed_out_panning_stays_inside_map_edges_and_outside_map_still_rejects_oversized_bars() {
     let area = (30., 0., 7200., 3600.);
     let view = (1000., 600.);
     let limit = |p, zoom| clamp_camera_point_to_rect(p, area, view, zoom);
     assert_eq!(limit((-500., -500.), 1.), (0., 0.));
     let low = limit((-1e6, -1e6), 0.25);
     let high = limit((1e6, 1e6), 0.25);
-    assert!((-320.0..-316.0).contains(&low.0));
-    assert!((-192.0..-190.0).contains(&low.1));
-    assert!((high.0 - 3200. + low.0).abs() < 0.001);
-    assert!((high.1 - 1200. + low.1).abs() < 0.001);
+    assert_eq!(low, (0., 0.));
+    assert_eq!(high, (3200., 1200.));
     let mut input = MatchInputState::new(Default::default());
     input.set_zoom_immediate(0.25);
     input.set_camera_position(-200., -120.);
@@ -270,6 +275,9 @@ fn wheel_progress_depends_on_elapsed_time_and_keeps_the_active_anchor_fixed() {
 
 #[test]
 fn wheel_events_between_draws_only_move_for_their_own_elapsed_time() {
+    use crate::ui::main_menu_dialogs::options::{
+        WHEEL_ZOOM_SMOOTHNESS_DEFAULT, WHEEL_ZOOM_STEP_DEFAULT,
+    };
     use crate::util::time::Duration;
 
     let start = Instant::now();
@@ -279,7 +287,16 @@ fn wheel_events_between_draws_only_move_for_their_own_elapsed_time() {
         let run = |poll_before_second| {
             let mut input = MatchInputState::new(Default::default());
             input.set_cursor_position(640., 100.);
-            wheel_zoom_at(&mut input, 1., start, MIN_ZOOM, TEST_VIEWPORT_CENTRE, |_| {});
+            wheel_zoom_at(
+                &mut input,
+                1.,
+                start,
+                MIN_ZOOM,
+                TEST_VIEWPORT_CENTRE,
+                WHEEL_ZOOM_STEP_DEFAULT,
+                WHEEL_ZOOM_SMOOTHNESS_DEFAULT,
+                |_| {},
+            );
             let poll = |input: &mut MatchInputState, time| {
                 let seconds = input.zoom_mut().elapsed_at(Some(time));
                 advance_zoom(input, MIN_ZOOM, seconds);
@@ -294,6 +311,8 @@ fn wheel_events_between_draws_only_move_for_their_own_elapsed_time() {
                 second,
                 MIN_ZOOM,
                 TEST_VIEWPORT_CENTRE,
+                WHEEL_ZOOM_STEP_DEFAULT,
+                WHEEL_ZOOM_SMOOTHNESS_DEFAULT,
                 |_| {},
             );
             poll(&mut input, paint);
@@ -307,16 +326,19 @@ fn wheel_events_between_draws_only_move_for_their_own_elapsed_time() {
 
 #[test]
 fn wheel_bursts_keep_momentum_but_the_first_reverse_click_changes_direction() {
+    let step = wheel_zoom_step_factor(
+        crate::ui::main_menu_dialogs::options::WHEEL_ZOOM_STEP_DEFAULT,
+    );
     for direction in [-1.0, 1.0] {
         let mut input = MatchInputState::new(Default::default());
         wheel_event(&mut input, direction);
         advance_zoom(&mut input, MIN_ZOOM, 0.040);
         let moving = input.zoom_level();
         let stamp = input.zoom_mut().last_update;
-        wheel_event(&mut input, (NOTCHES_PER_DOUBLING - 1.0) * direction);
+        wheel_event(&mut input, 9.0 * direction);
         assert_eq!(stamp, input.zoom_mut().last_update);
         let target = input.zoom_target();
-        assert!((target - 2.0_f32.powf(direction)).abs() < 1e-6);
+        assert!((target - step.powf(10.0 * direction)).abs() < 1e-5);
         advance_zoom(&mut input, MIN_ZOOM, 0.001);
         let next = input.zoom_level();
         // Compare against starting from rest at the same scale and target:
