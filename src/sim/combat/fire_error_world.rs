@@ -1278,6 +1278,30 @@ impl FireQuery for WorldQuery<'_, '_> {
         true
     }
 
+    #[inline]
+    fn kratos_target_refuses_fire(&mut self, weapon_index: i32) -> bool {
+        let Some(target) = self.target.entity else {
+            return false;
+        };
+        let Some(immune) = target.kratos_ae_stats().immune.as_ref() else {
+            return false;
+        };
+        if !immune.enabled() {
+            return false;
+        }
+        let Some(weapon) = self.slot_weapon_only(weapon_index) else {
+            return false;
+        };
+        let warhead = self
+            .preselected
+            .and_then(|(index, _, warhead)| (index == weapon_index).then_some(warhead).flatten())
+            .or_else(|| self.subject.rules.weapon_warhead(weapon));
+        let Some(warhead) = warhead else {
+            return false;
+        };
+        immune.blocks_fire(&warhead.id, warhead.temporal, warhead.is_locomotor)
+    }
+
     fn in_range(&mut self) -> bool {
         let subject = self.subject;
         let Some(target) = subject.target else {

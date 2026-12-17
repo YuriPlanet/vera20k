@@ -887,6 +887,17 @@ impl KratosAeImmune {
                 .iter()
                 .any(|name| name.eq_ignore_ascii_case(warhead_id))
     }
+
+    /// The target-side `CanFire` refusal: Kratos checks `AntiWarheads` /
+    /// `AcceptWarheads` against the weapon's warhead id
+    /// (`TechnoStatus.cpp` `OnCanFire`) and also refuses Temporal / IsLocomotor
+    /// weapons through `Immune.Temporal` / `Immune.IsLocomotor`
+    /// (`AttachEffect.cpp` `OnCanFire`).
+    pub fn blocks_fire(&self, warhead_id: &str, temporal: bool, is_locomotor: bool) -> bool {
+        self.ceases_fire(warhead_id)
+            || (temporal && self.temporal)
+            || (is_locomotor && self.is_locomotor)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]

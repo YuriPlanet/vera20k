@@ -245,7 +245,7 @@ Verdrahtete Effekt-/Statusmodule: `Status.FirepowerMultiplier`, `ArmorMultiplier
 (`Damage`, `ROF`, `Warhead`, `IgnoreArmor`, `FirepowerMultiplier`, `Peaceful`,
 `TriggeredTimes`); `DestroySelf` (`Delay`, `Peaceful`, `InTransport`); `Immune`
 (`AntiWarheads`, `AcceptWarheads`, `Radiation`, `Poison`, `PsionicWeapons`, `EMP` sowie
-`MindControl`/`Berserk`, `Psychic`, `Chrono`, `EMP` und Parasit-Immunitätsprüfungen — die
+`MindControl`/`Berserk`, `Psychic`, `Chrono`, `EMP` und Parasit-Immunitätsprüfungen; `AntiWarheads`/`AcceptWarheads` sowie `Temporal`/`IsLocomotor`-Immunität des Ziels verweigern außerdem in `CanFire` Zielerfassung und Schuss — die
 Immunitätspartikel für „keine Wirkung auf derselben Seite wie der Schütze" fehlen noch);
 das übergeordnete Aktivierungsband für Gesundheitsprozente (`ActiveWhenHealthPercent`/
 `DeactiveWhenHealthPercent` pausieren/fortsetzen und überspringen die Statusfaltung);

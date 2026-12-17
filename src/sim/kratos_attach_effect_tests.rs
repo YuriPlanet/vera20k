@@ -458,6 +458,83 @@ fn immune_anti_warheads_stops_detonation_damage() {
     assert_eq!(after, before);
 }
 
+#[test]
+fn immune_anti_warheads_refuses_fire_at_target() {
+    use crate::sim::combat::fire_error::FireError;
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AttachEffectTypes=Ward\n[Ward]\nDuration=-1\nImmune.AntiWarheads=WH\n",
+    );
+    let frame = sim.session.binary_frame();
+    if let Some((_, body)) = sim.substrate.entities.get_mut_with_body_facing(firer) {
+        body.set(0x4000, frame);
+    }
+    assert_eq!(
+        kratos_fire_error(&sim, &rules, "FIRER", firer, target),
+        FireError::Ok
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        kratos_fire_error(&sim, &rules, "FIRER", firer, target),
+        FireError::Illegal,
+        "Kratos TechnoStatus::OnCanFire refuses a warhead listed in AntiWarheads"
+    );
+}
+
+#[test]
+fn immune_temporal_refuses_temporal_warhead_fire() {
+    use crate::sim::combat::fire_error::FireError;
+    let (mut sim, rules, firer, target) = scene(
+        "Temporal=yes\n",
+        "AttachEffectTypes=Ward\n[Ward]\nDuration=-1\nImmune.Temporal=yes\n",
+    );
+    let frame = sim.session.binary_frame();
+    if let Some((_, body)) = sim.substrate.entities.get_mut_with_body_facing(firer) {
+        body.set(0x4000, frame);
+    }
+    assert_eq!(
+        kratos_fire_error(&sim, &rules, "FIRER", firer, target),
+        FireError::Ok
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        kratos_fire_error(&sim, &rules, "FIRER", firer, target),
+        FireError::Illegal,
+        "Kratos AttachEffect::OnCanFire refuses Temporal weapons against Immune.Temporal"
+    );
+}
+
+fn kratos_fire_error(
+    sim: &Simulation,
+    rules: &RuleSet,
+    firer_type: &str,
+    firer: u64,
+    target: u64,
+) -> crate::sim::combat::fire_error::FireError {
+    crate::sim::combat::fire_error_world::FireSubject {
+        occupancy: &sim.substrate.occupancy,
+        entities: &sim.substrate.entities,
+        bombs: &sim.bombs,
+        voxel_anims: &sim.substrate.voxel_anims,
+        interner: &sim.interner,
+        terrain_objects: &sim.terrain_objects,
+        session: &sim.session,
+        alliances: &sim.house_alliances,
+        active_wave_links: &sim.active_wave_links,
+        houses: &sim.houses,
+        terrain: sim.map.resolved_terrain.as_ref(),
+        overlays: sim.map.overlay_grid.as_ref(),
+        power_states: &sim.power_states,
+        rules,
+        fog: None,
+        firer: sim.substrate.entities.get(firer).unwrap(),
+        obj: rules.object(firer_type).unwrap(),
+        target: Some(crate::sim::combat::TargetKind::Entity(target)),
+        weapon_index: 0,
+    }
+    .fire_error(false)
+}
+
 fn ae_name_count(sim: &Simulation, rules: &RuleSet, id: u64, name: &str) -> usize {
     let Some(index) = rules.kratos_attach_effect_types().index_of(name) else {
         return 0;

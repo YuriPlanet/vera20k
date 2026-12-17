@@ -397,7 +397,7 @@ Wired effect/status modules: `Status.FirepowerMultiplier`, `ArmorMultiplier`,
 (`Damage`, `ROF`, `Warhead`, `IgnoreArmor`, `FirepowerMultiplier`, `Peaceful`,
 `TriggeredTimes`); `DestroySelf` (`Delay`, `Peaceful`, `InTransport`); `Immune`
 (`AntiWarheads`, `AcceptWarheads`, `Radiation`, `Poison`, `PsionicWeapons`, `EMP` plus
-`MindControl`/`Berserk`, `Psychic`, `Chrono`, `EMP` and parasite immunity predicates —
+`MindControl`/`Berserk`, `Psychic`, `Chrono`, `EMP` and parasite immunity predicates; a target's `AntiWarheads`/`AcceptWarheads` and `Temporal`/`IsLocomotor` immunities also refuse weapon targeting/fire in `CanFire` —
 the "no effect on same side as firer" immunity particles remain unwired); the top-level
 health-percentage activation band (`ActiveWhenHealthPercent`/`DeactiveWhenHealthPercent`
 pauses/resumes the effect and skips status folding); `Transform` (`Transform.Type`

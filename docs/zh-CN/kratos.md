@@ -230,7 +230,7 @@ Kratos 的 AttachEffectTypes 没有独立的类型注册表：规则中任意段
 `IgnoreArmor`、`FirepowerMultiplier`、`Peaceful`、`TriggeredTimes`）；`DestroySelf`
 （`Delay`、`Peaceful`、`InTransport`）；`Immune`（`AntiWarheads`、`AcceptWarheads`、
 `Radiation`、`Poison`、`PsionicWeapons`、`EMP`，以及 `MindControl`/`Berserk`、`Psychic`、
-`Chrono`、`EMP` 与寄生免疫检查——“对开火者同方无效”的免疫粒子等尚未接入）；
+`Chrono`、`EMP` 与寄生免疫检查；目标的 `AntiWarheads`/`AcceptWarheads` 以及 `Temporal`/`IsLocomotor` 免疫还会在 `CanFire` 中拒绝武器索敌与开火——“对开火者同方无效”的免疫粒子等尚未接入）；
 顶层健康百分比激活带（`ActiveWhenHealthPercent`/`DeactiveWhenHealthPercent` 暂停/恢复并跳过状态折叠）；
 `Transform`（`Transform.Type` 激活切换单位类型，结束或死亡时还原原类型）；
 `Counter`/`CountTrigger`（`Mark`、`Num`/`Max`/`Min`、`RemoveWhenNums`，以及伤害接收处的
