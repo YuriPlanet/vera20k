@@ -303,17 +303,14 @@ pub fn find_nearby_passable_cell_with_options(
     // Native re-projects every candidate in the final partition. With the
     // bridge-aware branch excluded, each projection is the same pure query
     // already run during collection, so reuse its classification. Its only
-    // side effect is the shared-dummy coord: the last candidate whose
-    // projection missed leaves the same stamp the native final pass would.
+    // side effect is the dummy coord: the last candidate whose projection
+    // missed leaves the same stamp the native final pass would.
     if let Some(last_miss) = candidates
         .iter()
         .rev()
         .find_map(|candidate| candidate.last_miss)
-        && let Some(terrain) = nearby_terrain(q)
     {
-        terrain
-            .shared_cell_dummy()
-            .stamp_coord(last_miss.0, last_miss.1);
+        stamp_missed_lookup(q, last_miss);
     }
     select_pool(
         &candidates,
@@ -566,6 +563,17 @@ fn nearby_terrain<'a>(q: &NearbyQuery<'a>) -> Option<&'a ResolvedTerrainGrid> {
     q.native_cells
         .map(|cells| cells.terrain())
         .or(q.resolved_terrain)
+}
+
+/// Leave the coordinate that a missed [`projection_cell_view`] lookup of `cell`
+/// leaves, on the same Dummy. A query with its own Dummy (one client's click in
+/// a network game) must not stamp the map's, which every peer shares.
+fn stamp_missed_lookup(q: &NearbyQuery<'_>, cell: (i32, i32)) {
+    if let Some(cells) = q.native_cells {
+        cells.dummy().stamp_coord(cell.0, cell.1);
+    } else if let Some(terrain) = q.resolved_terrain {
+        terrain.shared_cell_dummy().stamp_coord(cell.0, cell.1);
+    }
 }
 
 /// Sample the real cell's deck without adding a lookup that stamps the Dummy.
@@ -1307,7 +1315,7 @@ pub(crate) fn nearby_wheel_cell(
 mod tests {
     use super::*;
     use crate::map::bridge_facts::{BRIDGE_FLAG_FORWARD_SIDE, BRIDGE_FLAG_STRUCTURAL};
-    use crate::map::resolved_terrain::ResolvedTerrainGrid;
+    use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 
     #[test]
     fn projection_reuses_repeated_probe_cells_and_keeps_last_miss() {
@@ -1714,6 +1722,32 @@ mod tests {
                 terrain.shared_cell_dummy().snapshot().coord,
                 native_dummy,
                 "seed {seed:?}"
+            );
+
+            // A query with its own Dummy leaves that stamp there and the
+            // map's Dummy alone.
+            terrain.shared_cell_dummy().stamp_coord(99, 98);
+            let cells = NativeCellQuery::isolated(&terrain);
+            let isolated = NearbyQuery {
+                native_cells: Some(&cells),
+                ..q
+            };
+            let picked = find_nearby_passable_cell_with_options(
+                seed,
+                &isolated,
+                NearbySearchOptions::default(),
+                17,
+            );
+            assert_eq!(picked, native, "isolated seed {seed:?}");
+            assert_eq!(
+                cells.dummy().snapshot().coord,
+                native_dummy,
+                "isolated seed {seed:?}"
+            );
+            assert_eq!(
+                terrain.shared_cell_dummy().snapshot().coord,
+                (99, 98),
+                "isolated seed {seed:?}"
             );
         }
     }
