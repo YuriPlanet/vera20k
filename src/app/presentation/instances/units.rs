@@ -794,8 +794,7 @@ pub(crate) fn unit_visitor<'a>(
     let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
     match_state
         .match_presentation
-        .sinking_waterlines_mut()
-        .retain(|id| frame.contains(id));
+        .retain_frame_waterlines(&frame);
 
     let surface_view = crate::app::presentation::render::tactical_surface_line_viewport(
         platform,
@@ -3494,19 +3493,8 @@ pub(super) struct CompositeDrawBounds {
 }
 
 impl CompositeDrawBounds {
-    fn unit_waterline(
-        self,
-        cache: &mut crate::render::sinking::SinkingWaterlines,
-        id: u64,
-        sinking: bool,
-    ) -> Option<i16> {
-        if let Some([_, y, _, height]) = self.native {
-            cache.unit_draw(id, sinking, y.wrapping_add(height))
-        } else {
-            // Unsupported fallback geometry cannot establish a new native
-            // rectangle; an already retained +3CA still clips its body.
-            cache.retained_clip(id)
-        }
+    fn raster_bottom(self) -> Option<i32> {
+        self.native.map(|[_, y, _, height]| y.wrapping_add(height))
     }
 
     fn depth_rect(self, wants_split: bool) -> ([f32; 2], bool) {
@@ -3575,8 +3563,11 @@ impl UnitScene<'_> {
     ) -> DrawState {
         state.fx_params[3] = self.clip_height;
         if entity.category() == EntityCategory::Unit {
-            let mut cache = self.presentation.sinking_waterlines_mut();
-            let clip = bounds.unit_waterline(&mut cache, entity.stable_id(), entity.sinking);
+            let clip = self.presentation.unit_waterline(
+                entity.stable_id(),
+                entity.sinking,
+                bounds.raster_bottom(),
+            );
             crate::render::sinking::apply_waterline_clip(&mut state, clip);
         }
         state

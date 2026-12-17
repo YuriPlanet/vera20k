@@ -818,11 +818,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                     .is_some_and(|object| object.voxel_image_load().is_some())
             });
     }
-    state
-        .match_state
-        .match_presentation
-        .sinking_waterlines_mut()
-        .clear();
+    state.match_state.match_presentation.clear_waterlines();
     // Fresh SidebarClass admission silently seeds its first projection.
     // ClearScene685573 -> Mouse5BDF50 -> Sidebar6A5030 -> Power63F730:
     // fresh matches clear the retained Power fields. The saved-load route

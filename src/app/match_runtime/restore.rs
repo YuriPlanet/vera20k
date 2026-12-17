@@ -351,8 +351,7 @@ pub(crate) fn commit_prepared_load(
     state
         .match_state
         .match_presentation
-        .sinking_waterlines_mut()
-        .restore(committed.details.sinking_waterlines);
+        .restore_waterlines(committed.details.sinking_waterlines);
     state
         .match_state
         .match_presentation

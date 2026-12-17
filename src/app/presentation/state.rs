@@ -260,16 +260,33 @@ impl MatchPresentationState {
         self.dialog_ui = Default::default();
     }
 
-    pub fn sinking_waterlines(
-        &self,
-    ) -> std::cell::Ref<'_, crate::render::sinking::SinkingWaterlines> {
-        self.sinking_waterlines.borrow()
+    pub fn saved_waterlines(&self) -> Vec<(u64, i16)> {
+        self.sinking_waterlines.borrow().saved()
     }
 
-    pub fn sinking_waterlines_mut(
+    pub fn restore_waterlines(&mut self, rows: Vec<(u64, i16)>) {
+        self.sinking_waterlines.get_mut().restore(rows);
+    }
+
+    pub fn clear_waterlines(&mut self) {
+        self.sinking_waterlines.get_mut().clear();
+    }
+
+    pub(crate) fn retain_frame_waterlines(&self, frame: &super::frame::PresentationFrame) {
+        self.sinking_waterlines
+            .borrow_mut()
+            .retain(|id| frame.contains(id));
+    }
+
+    pub(crate) fn unit_waterline(
         &self,
-    ) -> std::cell::RefMut<'_, crate::render::sinking::SinkingWaterlines> {
-        self.sinking_waterlines.borrow_mut()
+        id: u64,
+        sinking: bool,
+        raster_bottom: Option<i32>,
+    ) -> Option<i16> {
+        self.sinking_waterlines
+            .borrow_mut()
+            .unit_draw(id, sinking, raster_bottom)
     }
 
     pub(crate) fn voxel_images(
