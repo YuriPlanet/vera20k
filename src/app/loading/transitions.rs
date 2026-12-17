@@ -1298,7 +1298,10 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                     });
                     // `DropshipTheme` and `DropshipStartEVA` when the screen opens.
                     let (theme, eva) = screen.as_ref().map_or((None, None), |screen| {
-                        (screen.look.theme.clone(), screen.look.start_eva.clone())
+                        (
+                            screen.opening_music_theme().map(str::to_owned),
+                            screen.look.start_eva.clone(),
+                        )
                     });
                     // Test only (test/dropship-online): VERA20K_TEST_DROPSHIP_PICKS=E1,GGI,...
                     // fills the draft as clicks would.

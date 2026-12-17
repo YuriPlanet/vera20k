@@ -85,11 +85,16 @@ impl DropshipRemasteredTheme {
         )
     }
 
-    /// Parse `[General] DropshipRemasteredTheme=`. Case, spaces, hyphens and
-    /// underscores are ignored. Unknown values fall back to `Hangar`, the
-    /// neutral original look.
-    pub fn from_ini_value(value: &str) -> Self {
-        match Self::normalized(value).as_str() {
+    /// Whether `value` names a look: `Auto` and its synonyms, or a recognised
+    /// look name or alias. Unknown values are not names.
+    pub fn is_look_value(value: &str) -> bool {
+        Self::is_auto(value) || Self::known(value).is_some()
+    }
+
+    /// The look an explicit INI value names, or `None` for `Auto` and for an
+    /// unknown value.
+    fn known(value: &str) -> Option<Self> {
+        Some(match Self::normalized(value).as_str() {
             "flightline" | "allied" | "allies" | "alliedflightline" => Self::Flightline,
             "coastal" | "coastalairbase" | "airbase" | "alliedcoastalairbase" => {
                 Self::CoastalAirbase
@@ -99,6 +104,7 @@ impl DropshipRemasteredTheme {
             }
             "redalert" | "red" | "soviet" | "soviets" | "ussr" | "sovietredalert" => Self::RedAlert,
             "winterdepot" | "winter" | "depot" | "snow" | "sovietwinterdepot" => Self::WinterDepot,
+            "hangar" => Self::Hangar,
             "dominion" | "yuri" | "imperial" | "yuridominion" => Self::Dominion,
             "psigrid" | "psi" | "psychic" | "grid" | "yuripsigrid" => Self::PsiGrid,
             "cliffside" | "cliffsidedock" | "dock" | "cliff" | "yuricliffsidedock" => {
@@ -111,8 +117,24 @@ impl DropshipRemasteredTheme {
             | "amphibiousharbor"
             | "amphibioustransport"
             | "amphibioustransportharbor" => Self::TransportHarbor,
-            _ => Self::Hangar,
-        }
+            _ => return None,
+        })
+    }
+
+    /// Parse `[General] DropshipTheme=` (or its older spelling
+    /// `DropshipRemasteredTheme=`). Case, spaces, hyphens and underscores are
+    /// ignored. Unknown values fall back to `Hangar`, the neutral original
+    /// look.
+    pub fn from_ini_value(value: &str) -> Self {
+        Self::known(value).unwrap_or(Self::Hangar)
+    }
+
+    /// Whether `DropshipTheme=value` is played as the screen's opening music
+    /// theme. In Remastered `DropshipTheme` is the look setting, so a value
+    /// that names a look belongs to the look only; other values keep the
+    /// music meaning. In the other styles the key is always the music theme.
+    pub fn plays_as_music(remastered: bool, value: &str) -> bool {
+        !(remastered && Self::is_look_value(value))
     }
 
     /// Display name (also the documentation spelling).
@@ -791,10 +813,12 @@ pub struct GeneralRules {
     /// hangar layout, with one framed bay per dropship and a unit catalog.
     /// Mutually exclusive with `dropship_sidebar`.
     pub dropship_remastered: bool,
-    /// VERA: `[General] DropshipRemasteredTheme=` (default `Auto`): the
-    /// Remastered look. `None` is `Auto`, which resolves to the look for the
-    /// player's side when the screen opens; `Some` names an explicit look or
-    /// the neutral `Hangar` fallback. Affects presentation only.
+    /// VERA: `[General] DropshipTheme=` (default `Auto`): the Remastered
+    /// look. `DropshipRemasteredTheme=` is the older spelling, still accepted
+    /// when `DropshipTheme` is absent. `None` is `Auto`, which resolves to
+    /// the look for the player's side when the screen opens; `Some` names an
+    /// explicit look or the neutral `Hangar` fallback. Affects presentation
+    /// only.
     pub dropship_remastered_theme: Option<DropshipRemasteredTheme>,
     /// `[General] HoverHeight=`, Rules+0x5CC: the Hover altitude controller's
     /// cruise height in leptons (0x00513D20). Constructor 120 (0x00665E2B).
@@ -3616,11 +3640,22 @@ impl GeneralRules {
             .unwrap_or_else(|| "Classic".into());
         let dropship_sidebar = dropship_style.eq_ignore_ascii_case("Sidebar");
         let dropship_remastered = dropship_style.eq_ignore_ascii_case("Remastered");
-        let theme_text = general_section
-            .map(|s| s.read_string("DropshipRemasteredTheme", "Auto", 32))
-            .unwrap_or_else(|| "Auto".into());
-        let dropship_remastered_theme = (!DropshipRemasteredTheme::is_auto(&theme_text))
-            .then(|| DropshipRemasteredTheme::from_ini_value(&theme_text));
+        // VERA: `[General] DropshipTheme=` names the Remastered look;
+        // `DropshipRemasteredTheme=` is the older spelling, still read when the
+        // current spelling is absent.
+        let theme_text = general_section.and_then(|section| {
+            if section.is_present("DropshipTheme") {
+                Some(section.read_string("DropshipTheme", "Auto", 32))
+            } else if section.is_present("DropshipRemasteredTheme") {
+                Some(section.read_string("DropshipRemasteredTheme", "Auto", 32))
+            } else {
+                None
+            }
+        });
+        let dropship_remastered_theme = theme_text
+            .as_deref()
+            .filter(|text| !DropshipRemasteredTheme::is_auto(text))
+            .map(DropshipRemasteredTheme::from_ini_value);
         let dropship_countdown = general_section.map_or(DROPSHIP_COUNTDOWN_DEFAULT, |s| {
             s.read_int("DropshipCountdown", DROPSHIP_COUNTDOWN_DEFAULT)
                 .clamp(5, 300)

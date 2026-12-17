@@ -619,8 +619,8 @@ fn remastered_backdrop_source(theme: DropshipRemasteredTheme) -> (&'static [u8],
 }
 
 /// The look a Remastered screen opens in: an explicit
-/// `[General] DropshipRemasteredTheme=` choice, else (`Auto`) the default for
-/// the player's `[Sides]` index. There is no on-screen style picker.
+/// `[General] DropshipTheme=` choice, else (`Auto`) the default for the
+/// player's `[Sides]` index. There is no on-screen style picker.
 fn remastered_theme_for(
     configured: Option<DropshipRemasteredTheme>,
     side: Option<SideIdx>,
@@ -674,7 +674,7 @@ pub(crate) struct DropshipScreen {
     pub(crate) column: Option<SidebarColumn>,
     /// `DropshipStyle=Remastered`: the full-window dark-glass screen.
     remastered: bool,
-    /// Remastered look chosen at open from `DropshipRemasteredTheme=` or,
+    /// Remastered look chosen at open from `DropshipTheme=` or,
     /// for `Auto`, the player's side: its palette and embedded backdrop.
     theme: DropshipRemasteredTheme,
     /// Backdrop scene for the chosen Remastered look.
@@ -684,6 +684,13 @@ pub(crate) struct DropshipScreen {
 }
 
 impl DropshipScreen {
+    /// Opening music theme (`DropshipTheme`). In Remastered the same key is
+    /// the look setting, so a recognised look value is not played as music.
+    pub(crate) fn opening_music_theme(&self) -> Option<&str> {
+        let theme = self.look.theme.as_deref()?;
+        DropshipRemasteredTheme::plays_as_music(self.remastered, theme).then_some(theme)
+    }
+
     pub(crate) fn new(
         runtime: &crate::sim::runtime::SimRuntime,
         house: InternedId,

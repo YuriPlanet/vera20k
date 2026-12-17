@@ -368,49 +368,79 @@ fn remastered_theme_key_selects_faction_looks_and_auto_default() {
     };
     // Missing or Auto follows the player's side when the screen opens.
     assert_eq!(theme(""), None);
-    assert_eq!(theme("DropshipRemasteredTheme=Auto\n"), None);
-    assert_eq!(theme("DropshipRemasteredTheme=side default\n"), None);
-    assert_eq!(theme("DropshipRemasteredTheme=\n"), None);
+    assert_eq!(theme("DropshipTheme=Auto\n"), None);
+    assert_eq!(theme("DropshipTheme=side default\n"), None);
+    assert_eq!(theme("DropshipTheme=\n"), None);
     // Allied looks, including side aliases.
     assert_eq!(
-        theme("DropshipStyle=Remastered\nDropshipRemasteredTheme=flightline\n"),
+        theme("DropshipStyle=Remastered\nDropshipTheme=flightline\n"),
         Some(Theme::Flightline)
     );
-    assert_eq!(theme("DropshipRemasteredTheme=Allied\n"), Some(Theme::Flightline));
+    assert_eq!(theme("DropshipTheme=Allied\n"), Some(Theme::Flightline));
     assert_eq!(
-        theme("DropshipRemasteredTheme=coastal airbase\n"),
+        theme("DropshipTheme=coastal airbase\n"),
         Some(Theme::CoastalAirbase)
     );
-    assert_eq!(theme("DropshipRemasteredTheme=Coastal\n"), Some(Theme::CoastalAirbase));
-    // Soviet looks, including the Red Alert default for Soviet.
-    assert_eq!(theme("DropshipRemasteredTheme=Signal Corps\n"), Some(Theme::SignalCorps));
-    assert_eq!(theme("DropshipRemasteredTheme=olive\n"), Some(Theme::SignalCorps));
-    assert_eq!(theme("DropshipRemasteredTheme=RED ALERT\n"), Some(Theme::RedAlert));
-    assert_eq!(theme("DropshipRemasteredTheme=red-alert\n"), Some(Theme::RedAlert));
-    assert_eq!(theme("DropshipRemasteredTheme=Soviet\n"), Some(Theme::RedAlert));
-    assert_eq!(theme("DropshipRemasteredTheme=winter_depot\n"), Some(Theme::WinterDepot));
-    // Yuri looks, including the Dominion default for Yuri.
-    assert_eq!(theme("DropshipRemasteredTheme=dominion\n"), Some(Theme::Dominion));
-    assert_eq!(theme("DropshipRemasteredTheme=Yuri\n"), Some(Theme::Dominion));
-    assert_eq!(theme("DropshipRemasteredTheme=psi grid\n"), Some(Theme::PsiGrid));
-    assert_eq!(theme("DropshipRemasteredTheme=PSI-GRID\n"), Some(Theme::PsiGrid));
     assert_eq!(
-        theme("DropshipRemasteredTheme=cliffside dock\n"),
+        theme("DropshipTheme=Coastal\n"),
+        Some(Theme::CoastalAirbase)
+    );
+    // Soviet looks, including the Red Alert default for Soviet.
+    assert_eq!(
+        theme("DropshipTheme=Signal Corps\n"),
+        Some(Theme::SignalCorps)
+    );
+    assert_eq!(theme("DropshipTheme=olive\n"), Some(Theme::SignalCorps));
+    assert_eq!(theme("DropshipTheme=RED ALERT\n"), Some(Theme::RedAlert));
+    assert_eq!(theme("DropshipTheme=red-alert\n"), Some(Theme::RedAlert));
+    assert_eq!(theme("DropshipTheme=Soviet\n"), Some(Theme::RedAlert));
+    assert_eq!(
+        theme("DropshipTheme=winter_depot\n"),
+        Some(Theme::WinterDepot)
+    );
+    // Yuri looks, including the Dominion default for Yuri.
+    assert_eq!(theme("DropshipTheme=dominion\n"), Some(Theme::Dominion));
+    assert_eq!(theme("DropshipTheme=Yuri\n"), Some(Theme::Dominion));
+    assert_eq!(theme("DropshipTheme=psi grid\n"), Some(Theme::PsiGrid));
+    assert_eq!(theme("DropshipTheme=PSI-GRID\n"), Some(Theme::PsiGrid));
+    assert_eq!(
+        theme("DropshipTheme=cliffside dock\n"),
         Some(Theme::CliffsideDock)
     );
-    assert_eq!(theme("DropshipRemasteredTheme=Dock\n"), Some(Theme::CliffsideDock));
+    assert_eq!(theme("DropshipTheme=Dock\n"), Some(Theme::CliffsideDock));
     // Amphibious Transport harbour concept scene and the neutral original.
     assert_eq!(
-        theme("DropshipRemasteredTheme=Transport Harbor\n"),
+        theme("DropshipTheme=Transport Harbor\n"),
         Some(Theme::TransportHarbor)
     );
-    assert_eq!(theme("DropshipRemasteredTheme=amphibious\n"), Some(Theme::TransportHarbor));
-    assert_eq!(theme("DropshipRemasteredTheme=Hangar\n"), Some(Theme::Hangar));
-    // An unknown value is the neutral original look, never a broken style.
     assert_eq!(
-        theme("DropshipRemasteredTheme=not-a-look\n"),
-        Some(Theme::Hangar)
+        theme("DropshipTheme=amphibious\n"),
+        Some(Theme::TransportHarbor)
     );
+    assert_eq!(theme("DropshipTheme=Hangar\n"), Some(Theme::Hangar));
+    // An unknown value is the neutral original look, never a broken style.
+    assert_eq!(theme("DropshipTheme=not-a-look\n"), Some(Theme::Hangar));
+    // The older key name still selects the same looks.
+    assert_eq!(
+        theme("DropshipRemasteredTheme=RedAlert\n"),
+        Some(Theme::RedAlert)
+    );
+    // In one section the current key wins over the older spelling.
+    assert_eq!(
+        theme("DropshipTheme=WinterDepot\nDropshipRemasteredTheme=Hangar\n"),
+        Some(Theme::WinterDepot)
+    );
+    // Look values in Remastered are the look setting, not a music track; other
+    // values keep their music meaning, and other styles always keep it.
+    for value in ["", "Auto", "RedAlert", "olive", "Harbor", "hangar"] {
+        assert!(Theme::is_look_value(value), "{value}");
+        assert!(!Theme::plays_as_music(true, value), "{value}");
+        assert!(Theme::plays_as_music(false, value), "{value}");
+    }
+    for value in ["not-a-look", "Grinder"] {
+        assert!(!Theme::is_look_value(value), "{value}");
+    }
+    assert!(Theme::plays_as_music(true, "Grinder"));
     // Every look round-trips its display spelling and names its side.
     assert_eq!(Theme::ALL.len(), 10);
     let mut seen = Vec::new();
@@ -432,11 +462,11 @@ fn remastered_theme_key_selects_faction_looks_and_auto_default() {
     assert_eq!(Theme::for_side(None), Theme::Flightline);
     // A mode layer overrides the mod's rules choice, like the style key.
     let mut layers = RulesLayerStack::new(IniFile::from_str(&format!(
-        "{RULES}[General]\nDropshipStyle=Remastered\nDropshipRemasteredTheme=Flightline\n"
+        "{RULES}[General]\nDropshipStyle=Remastered\nDropshipTheme=Flightline\n"
     )));
     layers.push(
         RulesLayerKind::GameMode,
-        IniFile::from_str("[General]\nDropshipRemasteredTheme=WinterDepot\n"),
+        IniFile::from_str("[General]\nDropshipTheme=WinterDepot\n"),
     );
     let merged = RuleSet::from_rules_layers(&layers).unwrap();
     assert_eq!(
@@ -445,11 +475,11 @@ fn remastered_theme_key_selects_faction_looks_and_auto_default() {
     );
     // Auto in an overriding layer hands the choice back to the side.
     let mut layers = RulesLayerStack::new(IniFile::from_str(&format!(
-        "{RULES}[General]\nDropshipRemasteredTheme=RedAlert\n"
+        "{RULES}[General]\nDropshipTheme=RedAlert\n"
     )));
     layers.push(
         RulesLayerKind::Scenario,
-        IniFile::from_str("[General]\nDropshipRemasteredTheme=Auto\n"),
+        IniFile::from_str("[General]\nDropshipTheme=Auto\n"),
     );
     let merged = RuleSet::from_rules_layers(&layers).unwrap();
     assert_eq!(merged.general.dropship_remastered_theme, None);
@@ -459,10 +489,13 @@ fn remastered_theme_key_selects_faction_looks_and_auto_default() {
     )));
     layers.push(
         RulesLayerKind::Scenario,
-        IniFile::from_str("[General]\nDropshipRemasteredTheme=Psi Grid\n"),
+        IniFile::from_str("[General]\nDropshipTheme=Psi Grid\n"),
     );
     let merged = RuleSet::from_rules_layers(&layers).unwrap();
-    assert_eq!(merged.general.dropship_remastered_theme, Some(Theme::PsiGrid));
+    assert_eq!(
+        merged.general.dropship_remastered_theme,
+        Some(Theme::PsiGrid)
+    );
 }
 
 /// Two human players in a phase, the rules' wait keys from `general`.

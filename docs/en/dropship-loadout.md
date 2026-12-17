@@ -202,7 +202,7 @@ unlimited. Each player sees only the units their country owns.
 `[General] DropshipStyle=Remastered` (VERA20K) draws the loadout screen as a
 full-window dark-glass hangar. Its backdrop is an original VERA20K 4:3 scene
 compiled into the program; the unit pictures are the same real game cameos as
-in the other styles. `DropshipRemasteredTheme=` picks one of the faction looks
+in the other styles. `DropshipTheme=` picks one of the faction looks
 (see [Remastered themes and backdrops](#remastered-themes-and-backdrops)), or
 `Auto` picks the look for the player's side.
 
@@ -233,7 +233,7 @@ grade, glass plates, accent trim, cards, placeholders, buttons and
 scrollbar); the layout, gameplay and the green/blue/red/yellow/violet
 highlight meanings stay the same.
 
-| `DropshipRemasteredTheme=` | Side | Backdrop scene | Look |
+| `DropshipTheme=` | Side | Backdrop scene | Look |
 | --- | --- | --- | --- |
 | `Auto` (default) | player's side | that side's default look | Allied opens `Flightline`, Soviet opens `RedAlert`, Yuri opens `Dominion`. |
 | `Flightline` | Allied | `allied-flightline.png`: blue and gold aircraft hangar | Navy and steel-blue glass, gold accents. |
@@ -256,7 +256,7 @@ Set the look in the same rules, mode or map layer as `DropshipStyle=`:
 ```ini
 [General]
 DropshipStyle=Remastered
-DropshipRemasteredTheme=RedAlert
+DropshipTheme=RedAlert
 ```
 
 `Auto` (the default) uses the player's side: Allied opens `Flightline`,
@@ -275,6 +275,13 @@ neutral `Hangar` look.
 The look is chosen in the INI and applied when the screen opens. There is no
 style picker on the screen and no key that changes it while the screen is
 open. `Classic` and `Sidebar` ignore the key.
+
+`DropshipTheme` also names the screen's opening music theme in the
+[Look and sound](#look-and-sound) table. With `DropshipStyle=Remastered`, a
+value that is `Auto` or names a look (including the aliases above) chooses the
+look and is not played as music; any other value keeps its music meaning.
+The older spelling `DropshipRemasteredTheme` is still accepted for the look
+when `DropshipTheme` is absent from the same section.
 
 ## Sidebar style
 
@@ -457,7 +464,7 @@ Phobos numbers them from 0.
 | VERA key | Default | Meaning |
 | --- | --- | --- |
 | `DropshipStyle` | Classic | `Classic` (the TS hangar art), `Sidebar` (the side's sidebar art; see [Sidebar style](#sidebar-style)), or `Remastered` (the full-window dark-glass layout; see [Remastered style](#remastered-style)). |
-| `DropshipRemasteredTheme` | Auto | Remastered look and backdrop: `Auto`, `Flightline`, `CoastalAirbase`, `SignalCorps`, `RedAlert`, `WinterDepot`, `Dominion`, `PsiGrid`, `CliffsideDock`, `TransportHarbor` or `Hangar` (see [Remastered themes and backdrops](#remastered-themes-and-backdrops)). `Auto` picks by the player's side; unknown values use `Hangar`. |
+| `DropshipTheme` | Auto | Remastered look and backdrop: `Auto`, `Flightline`, `CoastalAirbase`, `SignalCorps`, `RedAlert`, `WinterDepot`, `Dominion`, `PsiGrid`, `CliffsideDock`, `TransportHarbor` or `Hangar` (see [Remastered themes and backdrops](#remastered-themes-and-backdrops)). `Auto` picks by the player's side; unknown values use `Hangar`. `DropshipRemasteredTheme` is the older spelling of this key, still accepted when `DropshipTheme` is absent. |
 | `DropshipWait` | Countdown | Online: `Countdown` ends the wait when everyone is ready or the timer runs out; `All` waits until everyone presses Continue (a player who leaves counts as ready). |
 | `DropshipCountdown` | 60 | Real seconds, 5 to 300, at the match's synchronized frame rate online or game speed offline. A slow network can make the wait longer, never shorter. |
 | `DropshipStartCountdown` | 5 | Real seconds for the 5-4-3-2-1 before battle, 0 to 10, at the match's synchronized frame rate online or game speed offline; 0 skips it. A slow network can make it longer, never shorter. Offline too. |
@@ -477,7 +484,7 @@ Phobos numbers them from 0.
 | `DropshipRowLights`, `DropshipRowLightLocation1..4` | `.DGreenList`, `.DGreenListPCX`, `.DGreenAnimationsCount`, `.DGreenLocationN` | `DGREEN1..4.SHP`, none, 4, `371,10` + 50 per row |
 | `DropshipListCameoLocation1..8` | `.SidebarCameosCount`, `.SidebarCameoLocationN` | 8, the TS grid |
 | `DropshipSlotLocation1..15`, `Dropship1SlotLocation1..5` (per dropship) | `.DropshipCameosCount`, `.DropshipN.CameosCount`, `.CameoLocationM`, `.DropshipN.CameoLocationM` | 5, the TS layout |
-| `DropshipTheme` | `.Theme` | none |
+| `DropshipTheme` | `.Theme` | none. Opening music theme; in Remastered it is also the look key, see [Remastered themes and backdrops](#remastered-themes-and-backdrops) |
 | `DropshipStartEVA` | `.StartEVA` | none |
 | `DropshipBuySound`, `DropshipSellSound`, `DropshipArrowSound`, `DropshipDragSound`, `DropshipDropSound` | `.BuyClickSound`, `.SellClickSound`, `.ArrowsClickSound`, `.StartingDragDropSound`, `.EndingDragDropSound` | `GenericClick`, `SellSound`, `GUITabSound`, none, none |
 
