@@ -170,18 +170,36 @@ pub(in crate::app::input) fn hovered_entry_action(
 
     let grind_only = match hover.kind {
         HoverTargetKind::FriendlyStructure | HoverTargetKind::FriendlyUnit => false,
-        // TacticalPick classifies for the represented House. The delegated
-        // actor may still enter its own Grinder (Infantry 0x0051F0AF,
-        // Unit 0x00740122), even when that House is hostile to the viewer.
-        HoverTargetKind::EnemyStructure if sim.session().has_custom_control_grants() => {
-            let actor = sim.entities().get(actor_id)?;
-            let target = sim.entities().get(hover.stable_id)?;
-            if actor.owner() != target.owner() {
-                return None;
+        // The pick classifies for the local player, but each row asks the
+        // actor's own House: the passenger rows whether it is allied with
+        // the target's (`0x004F9A90` in Infantry `0x0051ED10..0x0051EE36`,
+        // Unit `0x0074029F..0x00740378`), CAN_LOAD and the Unit building
+        // arm whether the target's is allied with it (`0x0043C2D0` case
+        // 0xF). A campaign can hand the player a `PlayerControl=` House
+        // allied with one the player is not, so either direction lets the
+        // rows decide. TacticalPick classifies for the represented House
+        // under control grants; there a delegated actor may still enter its
+        // own Grinder (Infantry 0x0051F0AF, Unit 0x00740122), even when that
+        // House is hostile to the viewer.
+        HoverTargetKind::EnemyStructure | HoverTargetKind::EnemyUnit => {
+            let actor = sim.entities().get(actor_id)?.owner();
+            let target = sim.entities().get(hover.stable_id)?.owner();
+            if hover.kind == HoverTargetKind::EnemyStructure
+                && sim.session().has_custom_control_grants()
+                && actor == target
+            {
+                true
+            } else {
+                let alliances = sim.house_alliances();
+                if !alliances.is_allied(sim.interner(), actor, target)
+                    && !alliances.is_allied(sim.interner(), target, actor)
+                {
+                    return None;
+                }
+                false
             }
-            true
         }
-        _ => return None,
+        HoverTargetKind::HiddenEnemy => return None,
     };
     let action = entry_action_with(
         sim,
@@ -254,7 +272,7 @@ fn entry_action_with(
     sim.entry_click_action_with(control, actor_id, target_id, base, rules)
 }
 
-/// The selected objects whose action over a friendly object is Enter, Grind
+/// The selected objects whose action over an object is Enter, Grind
 /// or NoEnter ([`entry_action`]) leave `selected`, each on its own
 /// What_Action as `Selection__DispatchMultiUnitOrder`'s object loop
 /// (`0x004AE829..0x004AE85A`) asks it. Foot ClickedAction (`0x004D74E0`)
@@ -281,12 +299,9 @@ pub(super) fn entry_orders(
     force_move_key: bool,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> Option<Vec<Command>> {
-    if !matches!(
-        hover.kind,
-        HoverTargetKind::FriendlyStructure | HoverTargetKind::FriendlyUnit
-    ) && !(hover.kind == HoverTargetKind::EnemyStructure
-        && sim.session().has_custom_control_grants())
-    {
+    // Over another House's object each actor's own House decides
+    // ([`hovered_entry_action`]).
+    if hover.kind == HoverTargetKind::HiddenEnemy {
         return None;
     }
     let control = sim.control_projection();
