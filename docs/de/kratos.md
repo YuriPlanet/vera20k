@@ -320,7 +320,8 @@ ist, unterstützt `SameAmmo` und `PromoteFromMaster`/`PromoteFromSpawnOwner`, gl
 Gates und die `MobileFire`-Stopp-/Wachmissionen ab, teilt eingehenden Schaden bzw. Reparatur per
 `DamageFromMaster`/`DamageToMaster` (`AllowShareRepair`) auf, setzt eingehenden Schaden bei einem
 `Immune`-Stand auf null und liest Warhead `IgnoreStandShareDamage`, um die Aufteilung zu
-überspringen, hängt `AttachEffects`/
+überspringen, zieht bei einem `UseMasterAmmo`-Stand-Schuss eine Runde vom Master ab und
+startet dessen Nachladeuhr neu, hängt `AttachEffects`/
 `AttachEffectsFromMaster`/`AttachEffectsFromSource`/`AttachEffectsFromSpawnOwner` an,
 entfernt den Stand bei Effektende oder Pause und explodiert oder verschwindet beim Host-Tod
 gemäß `ExplodesWithMaster`; `Stand.Offset` nutzt dieselben `IsOnWorld`/`IsOnTurret`-
@@ -332,7 +333,7 @@ Laufzeitkonsumenten sind aber noch nicht angeschlossen (`ECM`, `Info`, `Pump`,
 Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates wie `AffectWho` sowie
 `Powered`/`DeactiveWhenCivilian` auf noch nicht angeschlossenen Modulen); `Stand` fehlen noch
 `VirtualUnit`/`ZOffset`/`SameTilter`/`SameMoving`/`StickOnFloor`/`IsTrain`/`Cabin*`/
-`SamePassengers`/`ExplodesWithRocket`, gemeinsamer `UseMasterAmmo`-Verbrauch,
+`SamePassengers`/`ExplodesWithRocket`,
 `ExperienceToMaster`/`ExperienceToSpawnOwner`/`SelectToMaster` und Befehlsweiterleitung sowie
 das frame-weises `UpdatePlacement(Remove)` des Upstreams für nicht belegende Stände; `AttachFire.SimulateBurst` ist angeschlossen, aber Kratos' `TrajectoryData.ReverseVelocity` (legt das anfängliche `FlipY`-Vorzeichen fest) wird noch nicht gelesen, daher ist die Anfangsspiegelung stets `+1`; `GiftBox` `InheritPassenger` (wird in Upstream v0.2.4 nur gelesen/serialisiert und als Host-Standardwert genutzt, ohne Laufzeitkonsumenten);
 `DamageReaction`/`DamageControl`-DamageText-UI

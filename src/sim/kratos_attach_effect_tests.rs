@@ -4651,3 +4651,109 @@ fn ignore_stand_share_damage_warhead_skips_master_split() {
         "the stand receives no share"
     );
 }
+
+#[test]
+fn stand_use_master_ammo_debits_the_master_and_restarts_reload() {
+    let rules = override_rules(
+        "Ammo=5\nReload=20\nAttachEffectTypes=StandMaster\n",
+        "[StandMaster]\nDuration=-1\nStand.Type=ALTUNIT\nStand.Immune=no\n\
+         Stand.UseMasterAmmo=yes\nStand.Offset=0,0,0\n",
+    );
+    let (mut sim, master, target) = override_scene(&rules);
+    sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+    let stand = sim
+        .entities()
+        .get(master)
+        .and_then(|entity| {
+            entity
+                .kratos_attach_effects()
+                .instances
+                .iter()
+                .find_map(|instance| instance.stand_id)
+        })
+        .expect("stand spawned");
+    assert_eq!(
+        sim.entities()
+            .get(master)
+            .unwrap()
+            .ammo()
+            .map(|a| a.current()),
+        Some(5)
+    );
+    assert!(sim.fire_weapon_now(
+        stand,
+        crate::sim::combat::TargetKind::Entity(target),
+        0,
+        &rules,
+        None,
+        &mut FrameEffects::empty(),
+    ));
+    assert_eq!(
+        sim.entities()
+            .get(master)
+            .unwrap()
+            .ammo()
+            .map(|a| a.current()),
+        Some(4),
+        "UseMasterAmmo debits one round from the master"
+    );
+    let frame = sim.session.binary_frame() as i32;
+    assert!(
+        sim.entities()
+            .get(master)
+            .unwrap()
+            .ammo_reload_timer()
+            .remaining(frame)
+            > 0,
+        "the master's reload clock starts after the shared shot"
+    );
+}
+
+#[test]
+fn stand_use_master_ammo_leaves_an_empty_master_untouched() {
+    let rules = override_rules(
+        "Ammo=0\nReload=20\nAttachEffectTypes=StandMaster\n",
+        "[StandMaster]\nDuration=-1\nStand.Type=ALTUNIT\nStand.Immune=no\n\
+         Stand.UseMasterAmmo=yes\nStand.Offset=0,0,0\n",
+    );
+    let (mut sim, master, target) = override_scene(&rules);
+    sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+    let stand = sim
+        .entities()
+        .get(master)
+        .and_then(|entity| {
+            entity
+                .kratos_attach_effects()
+                .instances
+                .iter()
+                .find_map(|instance| instance.stand_id)
+        })
+        .expect("stand spawned");
+    assert!(sim.fire_weapon_now(
+        stand,
+        crate::sim::combat::TargetKind::Entity(target),
+        0,
+        &rules,
+        None,
+        &mut FrameEffects::empty(),
+    ));
+    assert_eq!(
+        sim.entities()
+            .get(master)
+            .unwrap()
+            .ammo()
+            .map(|a| a.current()),
+        Some(0),
+        "an empty master does not go negative"
+    );
+    let frame = sim.session.binary_frame() as i32;
+    assert_eq!(
+        sim.entities()
+            .get(master)
+            .unwrap()
+            .ammo_reload_timer()
+            .remaining(frame),
+        0,
+        "an empty master does not start reloading"
+    );
+}

@@ -4417,6 +4417,45 @@ fn emit_admitted_fire_with_launch(
     {
         ammo.decrease_by(weapon.ammo_cost());
     }
+    // Kratos `StandExtHook.cpp:121` (hook `0x006FF66C`, after DecreaseAmmo):
+    // a Stand with `UseMasterAmmo=yes` debits one round from its master and
+    // restarts the master's reload clock when the master has ammo.
+    if rules.kratos()
+        && let Some(master_id) = world
+            .substrate
+            .entities
+            .get(snap.stable_id)
+            .and_then(|entity| entity.kratos_attach_effects().stand_link.as_ref())
+            .filter(|link| link.data.use_master_ammo)
+            .map(|link| link.master)
+        && crate::sim::kratos_attach_effect::kratos_entity_alive(
+            &world.substrate.entities,
+            master_id,
+        )
+        && world
+            .substrate
+            .entities
+            .get(master_id)
+            .and_then(|entity| entity.ammo())
+            .is_some_and(|ammo| ammo.current() > 0)
+    {
+        let master_type_ref = world
+            .substrate
+            .entities
+            .get(master_id)
+            .map(|entity| entity.type_ref());
+        if let Some(entity) = world.substrate.entities.get_mut(master_id)
+            && let Some(ammo) = entity.ammo_mut()
+        {
+            ammo.decrease_by(1);
+        }
+        if let Some(object) = master_type_ref.and_then(|type_ref| {
+            world.interner.object_type(type_ref, rules)
+        }) && let Some(entity) = world.substrate.entities.get_mut(master_id)
+        {
+            entity.start_reloading_ammo(object, binary_frame as i32);
+        }
+    }
     // `0x006FF66C`, after DecreaseAmmo (`0x006FF656`): RevealOnFire.
     if reveal_on_fire(
         world.playfield_bounds(),
