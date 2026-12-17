@@ -383,7 +383,7 @@ impl Simulation {
         }
 
         if let Some(status) = self.substrate.entities.status_mut(stable_id) {
-            status.lifecycle_mut().in_limbo = false;
+            status.lifecycle_mut().leave_limbo();
         }
         #[cfg(any(test, feature = "test-support"))]
         trace_lifecycle_for_test(
@@ -433,7 +433,7 @@ impl Simulation {
         trace_lifecycle_for_test(&mut self.lifecycle_test_events, LifecycleTestEvent::MarkPut);
         if request.placement == PlacementEvidence::MarkFailed {
             if let Some(status) = self.substrate.entities.status_mut(stable_id) {
-                status.lifecycle_mut().in_limbo = true;
+                status.lifecycle_mut().enter_limbo();
             }
             return RevealOutcome::Failed(RevealFailure::MarkFailed);
         }
@@ -481,7 +481,7 @@ impl Simulation {
         };
         if !marked {
             if let Some(status) = self.substrate.entities.status_mut(stable_id) {
-                status.lifecycle_mut().in_limbo = true;
+                status.lifecycle_mut().enter_limbo();
             }
             return RevealOutcome::Failed(RevealFailure::MarkFailed);
         }

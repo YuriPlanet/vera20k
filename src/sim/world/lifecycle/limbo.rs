@@ -82,7 +82,10 @@ pub(crate) fn raise_factory_building_limbo(
     stable_id: u64,
 ) -> Option<bool> {
     let status = entities.status_mut(stable_id)?;
-    Some(std::mem::replace(&mut status.lifecycle_mut().in_limbo, true))
+    let lifecycle = status.lifecycle_mut();
+    let prior = lifecycle.in_limbo();
+    lifecycle.enter_limbo();
+    Some(prior)
 }
 
 /// The end of [`raise_factory_building_limbo`]: the building, if
@@ -95,7 +98,12 @@ pub(crate) fn restore_factory_building_limbo(
     if let Some(prior) = prior
         && let Some(status) = entities.status_mut(stable_id)
     {
-        status.lifecycle_mut().in_limbo = prior;
+        let lifecycle = status.lifecycle_mut();
+        if prior {
+            lifecycle.enter_limbo();
+        } else {
+            lifecycle.leave_limbo();
+        }
     }
 }
 
@@ -113,7 +121,7 @@ impl Simulation {
             .or_else(|| {
                 self.substrate.voxel_anims.get(stable_id).map(|piece| {
                     let state = piece.lifecycle();
-                    (state.in_limbo, state.object_alive)
+                    (state.in_limbo(), state.object_alive())
                 })
             })
             .or_else(|| {
@@ -168,7 +176,7 @@ impl Simulation {
                 .or_else(|| {
                     self.substrate.voxel_anims.get(stable_id).map(|piece| {
                         let state = piece.lifecycle();
-                        (state.object_alive, state.cell_marked)
+                        (state.object_alive(), state.cell_marked())
                     })
                 })
                 .or_else(|| {
@@ -387,9 +395,9 @@ impl Simulation {
             stable_id,
         );
         if let Some(status) = self.substrate.entities.status_mut(stable_id) {
-            status.lifecycle_mut().in_limbo = true;
+            status.lifecycle_mut().enter_limbo();
         } else if let Some(piece) = self.substrate.voxel_anims.get_mut(stable_id) {
-            piece.lifecycle_mut().in_limbo = true;
+            piece.lifecycle_mut().enter_limbo();
         } else {
             // Ordinary Particle base fields are null and Mark(REMOVE) has
             // no cell footprint; the same Object5F4D30 body still owns its

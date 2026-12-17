@@ -625,7 +625,7 @@ fn begin_building_put(
     if status.cell_marked() {
         return None;
     }
-    status.lifecycle_mut().cell_marked = true;
+    status.lifecycle_mut().mark_cell();
     let foundation = entity.seldom.type_facts.foundation().to_owned();
     let (width, height) = foundation.dimensions();
     Some(BuildingPut {
@@ -1007,7 +1007,7 @@ pub(crate) fn unmark_entity_remove(
     if !status.cell_marked() {
         return false;
     }
-    status.lifecycle_mut().cell_marked = false;
+    status.lifecycle_mut().unmark_cell();
     let cells = entity_occupancy_cells(entity);
     let layer = cell_list_layer_for_entity(
         entity,
@@ -1281,7 +1281,7 @@ impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn add_entity_occupancy(&mut self, stable_id: u64) {
         if let Some(status) = self.substrate.entities.status_mut(stable_id) {
-            status.lifecycle_mut().in_limbo = false;
+            status.lifecycle_mut().leave_limbo();
         }
         let _ = self.mark_entity_put(stable_id, UninitContext::default());
     }

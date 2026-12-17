@@ -45,6 +45,7 @@ pub mod sim {
 
     #[cfg(any(test, feature = "test-support"))]
     pub mod ai_team_oracle_fixture;
+    pub mod animation_state;
     pub mod authority_tokens;
     pub mod bounce;
     #[cfg(any(test, feature = "test-support"))]
@@ -55,7 +56,9 @@ pub mod sim {
     pub mod command;
     pub mod command_queue;
     pub mod components;
+    pub mod credit_income_state;
     pub mod flashing_state;
+    pub mod house_threat_state;
     pub mod limpet_state;
 
     pub mod anim_class {
@@ -235,10 +238,17 @@ pub mod sim {
 
     pub mod world {
         pub mod frame_channel;
+        pub mod lifecycle_state;
+        pub mod move_sound_state;
+        pub mod mover_facts_state;
         pub mod network_queue;
+        pub mod passive_scan_state;
         #[cfg(feature = "unit-ai-split")]
         pub mod per_cell_profile;
+        pub mod playfield_membership_state;
         pub mod sound_target;
+        pub mod turret_rotate_state;
+        pub mod unit_post_state;
 
         pub use network_queue::{
             NetworkInterruption, NetworkQueueContext, NetworkQueueError, NetworkQueuePass,

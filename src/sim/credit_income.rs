@@ -15,6 +15,7 @@
 //! - Part of sim/ — depends on rules/ and sim/ only. NEVER on render/, ui/,
 //!   audio/ or net/.
 
+pub(crate) use vera20k_sim_world::sim::credit_income_state::ProduceCash;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -59,44 +60,6 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::building_operational_state;
 use crate::sim::world::gated::LifecycleTestEvents;
 
-/// `BuildingClass+0x6D0`/`+0x6D8` ProduceCash timer (oil derricks).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ProduceCash {
-    /// Seeded to the constructor's dead state (`start = construction frame`,
-    /// `duration = 0`, `BuildingClass::Constructor @ 0x0043B92B..0x0043B937`);
-    /// only a capture from a `MultiplayPassive` house (`BuildingClass::
-    /// ChangeOwner @ 0x004482DB..0x004482F9`), Grand_Opening
-    /// (`0x00445FA5..0x00445FC8`) and the re-arm in `BuildingClass::Update @
-    /// 0x0043FD5B..0x0043FD86` give it a duration. `+0x6D4`, the middle dword,
-    /// is scratch the fire test never reads. Zero-duration on every
-    /// non-derrick object. Hashed (v135) and persisted.
-    timer: CdTimer,
-}
-
-impl ProduceCash {
-    /// The constructor's dead timer, started at `construction_frame`.
-    pub(crate) fn new(construction_frame: u32) -> Self {
-        Self {
-            timer: CdTimer::started(construction_frame as i32, 0),
-        }
-    }
-
-    /// The ProduceCash timer.
-    pub(crate) fn timer(&self) -> CdTimer {
-        self.timer
-    }
-
-    /// Start the timer at `frame` with `delay` (`ProduceCashDelay`).
-    fn arm(&mut self, frame: u32, delay: i32) {
-        self.timer = CdTimer::started(frame as i32, delay);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn arm_for_test(&mut self, frame: u32, delay: i32) {
-        self.arm(frame, delay);
-    }
-}
-
 /// The type's timer (slot 0, `+0x6D0`) or upgrade slot `slot - 1`'s Ares
 /// BuildingExt timer (`AresPart::cash_upgrade_timers`), in the order Ares'
 /// ProduceCash hooks walk them. The upgrade timers sit in the object's Ares
@@ -107,7 +70,7 @@ fn ares_cash_timer_mut<'a>(
     slot: usize,
 ) -> &'a mut CdTimer {
     match slot {
-        0 => &mut produce_cash.timer,
+        0 => produce_cash.timer_mut(),
         upgrade => &mut entity.seldom.ares.cash_upgrade_timers[upgrade - 1],
     }
 }
@@ -1519,7 +1482,7 @@ mod tests {
                 .entities
                 .get_mut_with_produce_cash(id)
                 .unwrap();
-            produce_cash.timer = CdTimer::started(0, 100);
+            *produce_cash.timer_mut() = CdTimer::started(0, 100);
             sim.substrate
                 .entities
                 .mission_mut_for_test(id)
@@ -1550,7 +1513,7 @@ mod tests {
                 if pays { 20 } else { 0 }
             );
             assert_eq!(
-                sim.entities().produce_cash(id).unwrap().timer.start_frame(),
+                sim.entities().produce_cash(id).unwrap().timer().start_frame(),
                 99
             );
         }
