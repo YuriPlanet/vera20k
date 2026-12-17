@@ -493,9 +493,10 @@ branch `IsTrain` takes) aligns a non-train stand's body facing to the moving hos
 facing when its anchor location changed, advances its body animation counter every
 `WalkRate` frames, sets `StandIsMoving` and the Walk `IsReallyMoving`/Mech `IsMoving`
 byte, and clears those flags when the host stops; SHP Unit drawing reads `StandIsMoving`
-to bypass the moving gate; non-building stands run
-`UpdatePlacement(Remove)` on spawn and every sync to leave cell occupancy lists (no cell
-occupation, blocking, or cell-based targeting/splash), while `Stand.SamePassengers` remains a
+to bypass the moving gate; building and non-building stands run
+`UpdatePlacement(Remove)` on spawn and every sync to leave cell occupancy lists (Structures
+use the building Mark(REMOVE) transaction to release every multi-cell foundation cell; no
+cell occupation, blocking, or cell-based targeting/splash), while `Stand.SamePassengers` remains a
 no-op matching upstream's commented-out block; `Stand.Offset` shares
 the `IsOnWorld`/`IsOnTurret` rotation rules).
 
@@ -504,8 +505,7 @@ runtime consumers are not wired (`ECM`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, the "same side as firer" immunity particles, bullet-target
 attachment and `EffectData` dynamic activation gates such as `AffectWho` and
 `Powered`/`DeactiveWhenCivilian` on modules still waiting to be wired); `Stand` still lacks
-`ZOffset`/`IsTrain`/`Cabin*`, and building stands' multi-cell foundation
-`UpdatePlacement(Remove)` behavior; `AttachFire.SimulateBurst` is wired, but Kratos `TrajectoryData.ReverseVelocity` (which sets the initial `FlipY` sign) is not parsed yet, so the initial mirror is always `+1`; `GiftBox` `InheritPassenger` (upstream v0.2.4 only parses/serializes it and uses it as a Host default, with no runtime consumer); `DamageReaction`/`DamageControl` DamageText UI is not wired (their `Anim`/`AnimFLH`/`AnimDelay` response animations now play). Reflected damage uses the
+`ZOffset`/`IsTrain`/`Cabin*`; `AttachFire.SimulateBurst` is wired, but Kratos `TrajectoryData.ReverseVelocity` (which sets the initial `FlipY` sign) is not parsed yet, so the initial mirror is always `+1`; `GiftBox` `InheritPassenger` (upstream v0.2.4 only parses/serializes it and uses it as a Host default, with no runtime consumer); `DamageReaction`/`DamageControl` DamageText UI is not wired (their `Anim`/`AnimFLH`/`AnimDelay` response animations now play). Reflected damage uses the
 direct-damage follow-up path with the C4 warhead and `ignore_defenses` rather than gamemd's
 no-warhead `TakeDamage(amount, crewed)` call. Most of their keys are already parsed into the
 data model but not consumed yet.

@@ -7450,8 +7450,10 @@ impl Simulation {
 
     /// Kratos `StandEffect::UpdateStateTechno`/`CreateAndPutStand`
     /// (`StandEffect.cpp:33,225`): `UpdatePlacement(PlacementType::Remove)`
-    /// keeps a Foot Stand out of the map's cell lists, so it does not occupy
-    /// cells, block movement or enter cell-based targeting.
+    /// keeps a Stand out of the map's cell lists, so it does not occupy
+    /// cells, block movement or enter cell-based targeting. Structures use
+    /// the building Mark(REMOVE) transaction to release every foundation
+    /// cell instead of only the origin cell.
     fn kratos_stand_drop_placement(&mut self, stand_id: u64, rules: &RuleSet) {
         let Some(category) = self
             .substrate
@@ -7462,6 +7464,8 @@ impl Simulation {
             return;
         };
         if category == crate::map::entities::EntityCategory::Structure {
+            let _ =
+                self.unmark_entity_remove(stand_id, crate::sim::world::UninitContext::new(rules));
             return;
         }
         let bounds = self.playfield_bounds();

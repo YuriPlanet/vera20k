@@ -5195,6 +5195,61 @@ fn stand_update_placement_remove_keeps_it_out_of_cell_occupancy() {
 }
 
 #[test]
+fn stand_building_update_placement_remove_releases_every_foundation_cell() {
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [VehicleTypes]\n0=FIRER\n\
+             [BuildingTypes]\n0=BOXHOST\n\
+             [FIRER]\nStrength=500\nArmor=none\nSpeed=6\n\
+             [BOXHOST]\nStrength=500\nArmor=none\n\
+             [StandTest]\nDuration=-1\nStand.Type=BOXHOST\n",
+        ),
+        &IniFile::from_str("[BOXHOST]\nFoundation=2x2\n"),
+    )
+    .expect("building stand rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_4C);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let master = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("master");
+    let attached = sim.kratos_ae_attach_one(
+        master,
+        "StandTest",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+    let stand = sim
+        .entities()
+        .iter_sorted()
+        .find(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "BOXHOST")
+        .map(|(id, _)| id)
+        .expect("building stand spawned");
+    assert_eq!(
+        sim.entities().get(stand).unwrap().category(),
+        crate::map::entities::EntityCategory::Structure
+    );
+    let cells = crate::sim::occupancy::entity_occupancy_cells(sim.entities().get(stand).unwrap());
+    assert!(
+        cells.len() >= 4,
+        "BOXHOST's 2x2 foundation covers multiple cells: {cells:?}"
+    );
+    for &(rx, ry) in &cells {
+        assert!(
+            !sim.substrate.occupancy.contains_entity(rx, ry, stand),
+            "the building Stand is not in cell occupancy at ({rx}, {ry})"
+        );
+    }
+}
+
+#[test]
 fn stand_master_going_down_clears_targets_and_sleeps_the_stand() {
     use crate::rules::mission_data::MissionType;
     use crate::sim::combat::TargetKind;
