@@ -662,7 +662,7 @@ fn unit_self_deploy_site_refused_leaves_shared_cell_dummy_untouched() {
 }
 
 /// Client-side cell lookups used by UI modules (`Simulation::trigger_cell_coord`)
-/// and presentation-only laser tracking (`Simulation::laser_tracking_update`)
+/// and presentation-only laser tracking (`combat::laser::laser_tracking_update`)
 /// must leave the simulation's canonical fallback cell and `state_hash()`
 /// untouched when querying an unallocated map corner.
 #[test]
@@ -710,7 +710,20 @@ fn client_trigger_cell_coord_and_laser_tracking_leave_shared_cell_dummy_untouche
         stop_on_firer_convert: false,
         original_type: None,
     };
-    assert!(sim.laser_tracking_update(&rules, &follow).to.is_some());
+    assert!(
+        crate::sim::combat::laser::laser_tracking_update(
+            sim.entities(),
+            sim.interner(),
+            sim.terrain_objects(),
+            sim.resolved_terrain(),
+            &sim.effective_shared_cell_dummy(),
+            sim.session().binary_frame(),
+            &rules,
+            &follow,
+        )
+        .to
+        .is_some()
+    );
 
     assert_eq!(sim.effective_shared_cell_dummy().snapshot(), dummy_before);
     assert_eq!(sim.state_hash(), hash_before);
