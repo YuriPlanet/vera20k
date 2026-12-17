@@ -1871,6 +1871,13 @@ impl Simulation {
 /// the delay countdown reaches zero (`0x004243A1`) or a `Next=` type takes
 /// over (`0x00424925`).
 ///
+/// Phobos `AnimClass_Start_DetachedReport` hooks `0x00424CF1` for 6 bytes,
+/// replacing `mov al, [esi+0x198]` (resuming at `0x00424CF7`). When the
+/// type's `DetachedReport=` is a valid Voc index it calls
+/// `VocClass::PlayAt @ 0x007509E0` with the anim's `GetCoords()` and a null
+/// handle before the silent check, so the cue is independent of the
+/// `StartSound=` handle and still plays under `NoEffects`.
+///
 /// `AnimType+0x2F8` is one slot: `AnimTypeClass::ReadINI @ 0x00427D00`
 /// reads `Report=` into it only when `StartSound=` resolved to `-1`
 /// (`0x00428344..0x004283BC`); `config.start_sound` holds that slot.
@@ -1903,6 +1910,23 @@ pub(super) fn anim_start(
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     houses: Option<&crate::sim::houses::Houses>,
 ) {
+    // Phobos `AnimClass_Start_DetachedReport` @ 0x00424CF1: the hook runs
+    // before the silent check at 0x00424CF7, so this cue plays even when
+    // `NoEffects` is set and never owns the anim's StartSound handle.
+    if rules.phobos()
+        && let Some(detached_report) = config.phobos_detached_report.as_deref()
+        && let Some(world) = anim_absolute_coord(
+            &substrate.entities,
+            &substrate.anims,
+            resolved_terrain.as_ref(),
+            id,
+        )
+    {
+        sounds.emit(SimSoundEvent::voc_at_world_coord(
+            rules.sound_name(detached_report),
+            world,
+        ));
+    }
     let sound_name = substrate.anims.get(id).and_then(|anim| {
         (!anim.no_effects())
             .then(|| config.start_sound.as_deref())
@@ -2441,6 +2465,13 @@ fn anim_middle(
         force_big_craters: config.force_big_craters,
         width,
         height,
+        // Phobos `AnimClass_Middle_CraterDestroyTiberium` @ 0x004250E1:
+        // `Crater.DestroyTiberium=` overrides the `[General]` default; with
+        // Phobos off the stock `Reduce_Tiberium` call always runs.
+        destroy_tiberium: !rules.phobos()
+            || config
+                .phobos_crater_destroy_tiberium
+                .unwrap_or(rules.general.anim_crater_destroy_tiberium),
     };
     let coord = crate::sim::smudge_grid::SimCoord {
         x: coord.x,
