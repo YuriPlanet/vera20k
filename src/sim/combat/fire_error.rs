@@ -720,6 +720,13 @@ pub(crate) trait FireQuery {
         self.weapon(index)
             .map(|weapon| weapon.damage.wrapping_add(weapon.ambient_damage))
     }
+    /// Whether the target still reads as full health to a negative-damage
+    /// weapon's heal check. World queries replace this with the shield health
+    /// ratio while an unpenetrated shield has HP left (`HealthRatio_Wrapper`);
+    /// synthetic queries keep the stock health answer.
+    fn healing_target_full(&mut self, _weapon_index: i32, fallback_full: bool) -> bool {
+        fallback_full
+    }
     /// Whether the alternate weapon slot `index` still has a live continuous
     /// effect (fire/railgun/spark particle system or active sonic wave link).
     /// World queries short-circuit before looking up `index` when the firer
@@ -848,7 +855,12 @@ fn unit(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> Fir
                     || query.low_flying(),
                 )
         });
-        if !vehicle || target.health.is_full(facts.target_type.strength) {
+        if !vehicle
+            || query.healing_target_full(
+                facts.weapon_index,
+                target.health.is_full(facts.target_type.strength),
+            )
+        {
             return FireError::Illegal;
         }
     }
@@ -926,13 +938,23 @@ fn infantry(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) ->
     // I2 `0x0051C8FE`: a medic heals only damaged infantry. Ares 3.0
     // InfantryClass_CanFire_Heal (1004E270, hook 0x0051C913): any damaged
     // Techno (GetHealthPercentage below the threshold; 0/0 is not damaged).
-    let healable = if facts.ares {
-        target.kind.techno_class().is_some()
-            && target.health.compare_ratio(facts.target_type.strength, 1.0)
-                == crate::util::native_x87::MaskedX87Ordering::Less
+    let raw_ratio = target.health.compare_ratio(facts.target_type.strength, 1.0);
+    let raw_full = if facts.ares {
+        raw_ratio != crate::util::native_x87::MaskedX87Ordering::Less
     } else {
-        target.kind == FireTargetKind::Infantry
-            && !target.health.is_full(facts.target_type.strength)
+        target.health.is_full(facts.target_type.strength)
+    };
+    // Phobos' `HealthRatio_Wrapper` replaces the ratio only when it is at
+    // least 1.0; an unordered ratio keeps its native answer.
+    let full = if facts.ares && raw_ratio == crate::util::native_x87::MaskedX87Ordering::Unordered {
+        raw_full
+    } else {
+        query.healing_target_full(facts.weapon_index, raw_full)
+    };
+    let healable = if facts.ares {
+        target.kind.techno_class().is_some() && !full
+    } else {
+        target.kind == FireTargetKind::Infantry && !full
     };
     if weapon_value(facts, query) < 0 && !healable {
         return FireError::Illegal;

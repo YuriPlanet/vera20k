@@ -132,18 +132,23 @@ Wiederherstellen der Stromversorgung löscht beide Zustände.
 `ShieldClass::ConvertCheck` läuft, wenn dasselbe Objekt seinen Typ ändert. Ein
 Schild, dessen alter Typ `AllowTransfer.Convert` erlaubt (Rückfall auf
 `AllowTransfer.Get(Attached)`), überlebt mit unveränderten Punkten, Typ und
-Timern. Andernfalls übernimmt der Schild den `ShieldType=`-Eintrag des Ziels,
-skaliert seine Punkte mit den beiden `Strength`-Werten und skaliert oder
-startet den Wiederherstellungstimer neu; ein Ziel ohne Schildeintrag entfernt
-den Schild.
+Timern. Andernfalls übernimmt der Schild, wenn das Ziel einen `ShieldType=`-Eintrag
+hat, diesen, skaliert seine Punkte mit den beiden `Strength`-Werten und skaliert
+oder startet den Wiederherstellungstimer neu. Ein Ziel ohne Schildeintrag parkt
+den alten Schild ohne Wiederherstellung am Objekt; eine spätere Konvertierung
+zurück zu einem Typ mit Schild stellt ihn mit Punkten und Typ wieder her.
+`Attached` ist wahr für einen durch `Shield.AttachTypes` angehängten Schild und
+falsch für einen angeborenen `ShieldType=`; das ist die Standardantwort von
+`AllowTransfer`.
 
 `ShieldClass::SyncShieldToAnother` läuft zusätzlich bei `DeploysInto` und
-`UndeploysInto`. Die empfangende Einheit oder das Gebäude übernimmt Typ und
-vollständigen Zustand des Quellschilds; `ConvertCheck` am neuen Objekt behält
-diesen Typ, wenn `AllowTransfer` den Transfer zulässt, oder ändert ihn nach
-den obigen Regeln auf den eigenen `ShieldType` des Ziels bzw. löscht ihn. Das
-Quellgebäude verliert seinen Schild; die Quellenheit wird direkt danach
-deinitialisiert.
+`UndeploysInto`. Hat die empfangende Einheit oder das Gebäude einen
+Schildeintrag, übernimmt sie Typ und vollständigen Zustand des Quellschilds;
+`AllowTransfer` entscheidet, ob der Quelltyp bleibt oder der Schild nach den
+obigen Regeln auf den eigenen `ShieldType` des Ziels umgestellt wird. Ohne
+Schildeintrag parkt das Ziel den Quellschild, bis eine spätere Konvertierung ihn
+wiederherstellt. Das Quellgebäude verliert seinen Schild; die Quellenheit wird
+direkt danach deinitialisiert.
 
 ## Ziel- und Bedrohungsauswahl
 
@@ -156,6 +161,13 @@ eigene Panzerung des Techno. VERA wendet dieselbe Ersetzung in der
 Greatest-Threat-Bewertung, der passiven Akquisition, der Auto-Target-
 Kampfaufnahme, der Vergeltung und der Primär-/Sekundär-`Verses`-Wahl von
 `CanFire` an.
+
+Eine Waffe mit negativem Schaden behandelt ein Ziel mit voller Gesundheit, aber
+aktivem, beschädigtem Schild in `GetFireError`, Cursor-Aktion und
+Greatest-Threat-Auswahl als heilbar/reparierbar, wenn der gewählte
+Sprengkopf diesen Schild nicht durchdringen kann. `Shield.Penetrate` (und ein
+passendes `Shield.Penetrate.Types`) überspringt die Schildgesundheitsprüfung und
+verwendet wieder das eigene Gesundheitsverhältnis des Techno.
 
 ## Wo VERA20K es besitzt
 

@@ -31,6 +31,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::live_read_check_enabled;
 use crate::sim::mission::MissionCom;
 use crate::sim::movement::ground_pose::{object_center_xy, position_world_xy, query_object_cell};
 use crate::sim::occupancy::OccupancyGrid;
@@ -39,7 +40,6 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectState;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::live_read_check_enabled;
 use crate::sim::vision::FireFog;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
@@ -510,10 +510,9 @@ impl<'a> FireSubject<'a> {
                 || loco.is_overridden()
         }) && firer.is_warping_in();
         let deploying = class == FirerClass::Unit
-            && firer
-                .mission_leaf
-                .as_unit()
-                .is_some_and(|leaf| leaf.deploy_begin_active() != 0 || leaf.deploy_reverse_active() != 0);
+            && firer.mission_leaf.as_unit().is_some_and(|leaf| {
+                leaf.deploy_begin_active() != 0 || leaf.deploy_reverse_active() != 0
+            });
         let delayed_fire_counter = if firer.building.is_stored() {
             firer.building.pending_building_fire.remaining_ticks()
         } else {
@@ -690,8 +689,7 @@ impl<'a> FireSubject<'a> {
                         (false, false, 0)
                     };
                     let chrono_warp_latch = entity.locomotor.as_ref().is_some_and(|loco| {
-                        loco.active_kind()
-                            == crate::rules::locomotor_type::LocomotorKind::Teleport
+                        loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Teleport
                             || loco.is_overridden()
                     }) && entity.chrono_warp_latch();
                     let deploying = category == EntityCategory::Unit
@@ -972,6 +970,23 @@ impl FireQuery for WorldQuery<'_, '_> {
             *spot = Some((index, weapon, facts));
         }
         facts
+    }
+
+    /// Phobos `AresScheme::Prefix` around Unit/Infantry GetFireError: a
+    /// negative-damage weapon sees a full-health target with an active,
+    /// unpenetrated, damaged shield as damaged.
+    fn healing_target_full(&mut self, weapon_index: i32, fallback_full: bool) -> bool {
+        if !fallback_full {
+            return false;
+        }
+        let Some(target) = self.target.entity else {
+            return true;
+        };
+        let Some(weapon) = self.slot_weapon_only(weapon_index) else {
+            return true;
+        };
+        let warhead = self.subject.rules.weapon_warhead(weapon);
+        !crate::sim::shield::shield_blocks_healing_target(self.subject.rules, target, warhead)
     }
 
     /// Phobos `TechnoClass_CanFire` (`0x6FC339`): the cell arm gates the firer
@@ -1613,9 +1628,8 @@ impl FireQuery for WorldQuery<'_, '_> {
 
     #[inline]
     fn other_weapon_effect_live(&mut self, index: i32, firer: &FirerFacts) -> bool {
-        let any_particles = firer.fire_particles_live
-            || firer.railgun_particles_live
-            || firer.spark_particles_live;
+        let any_particles =
+            firer.fire_particles_live || firer.railgun_particles_live || firer.spark_particles_live;
         let wave_live = self.firer_wave_live(firer.wave_live);
         if !any_particles && !wave_live {
             return false;

@@ -788,9 +788,10 @@ fn a_temporal_warhead_still_applies_the_minimum_shield_damage() {
 
 fn conversion_rules(shield_keys: &str) -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(&format!(
-        "[VehicleTypes]\n0=TEST\n1=TEST2\n\
+        "[VehicleTypes]\n0=TEST\n1=TEST2\n2=PLAIN\n\
          [TEST]\nStrength=200\nArmor=heavy\nShieldType=TestShield\n\
          [TEST2]\nStrength=200\nArmor=heavy\nShieldType=NewShield\n\
+         [PLAIN]\nStrength=200\nArmor=heavy\n\
          [ShieldTypes]\n0=TestShield\n1=NewShield\n\
          [TestShield]\nStrength=100\nInitialStrength=100\nArmor=none\n{shield_keys}\n\
          [NewShield]\nStrength=200\nInitialStrength=200\nArmor=none\n"
@@ -1026,4 +1027,339 @@ fn a_destination_without_a_shield_removes_a_non_transferring_shield() {
             .shield
             .is_none()
     );
+    let parked = sim
+        .substrate
+        .entities
+        .get(1)
+        .unwrap()
+        .seldom
+        .saved_shield
+        .as_ref()
+        .expect("the shield is parked while the type has none");
+    assert_eq!(parked.type_name(), "TestShield");
+    assert_eq!(parked.hp(), 100);
+
+    let _ = super::convert_shield_for_type_change(
+        &mut sim.substrate.entities,
+        sim.session.binary_frame() as i32,
+        1,
+        &rules,
+        Some("TestShield"),
+    );
+    assert_eq!(shield(&sim).type_name(), "TestShield");
+    assert_eq!(shield(&sim).hp(), 100);
+    assert!(
+        sim.substrate
+            .entities
+            .get(1)
+            .unwrap()
+            .seldom
+            .saved_shield
+            .is_none()
+    );
+}
+
+/// Phobos healing target evaluation (`HealthRatio_Wrapper` / AresScheme):
+/// a negative-damage weapon treats a full-health unit whose active shield is
+/// damaged as healable, unless the warhead penetrates shields.
+#[test]
+fn negative_damage_fire_error_sees_a_damaged_unpenetrated_shield() {
+    use crate::sim::combat::fire_error::FireError;
+    use crate::sim::combat::fire_error_world::FireSubject;
+
+    let heal_rules = |warhead_keys: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[VehicleTypes]\n0=MEDV\n1=TANK\n\
+             [MEDV]\nStrength=300\nArmor=heavy\nPrimary=Mend\n\
+             [TANK]\nStrength=300\nArmor=heavy\nShieldType=TestShield\n\
+             [ShieldTypes]\n0=TestShield\n\
+             [TestShield]\nStrength=100\nInitialStrength=100\nArmor=none\n\
+             [Mend]\nDamage=-50\nROF=30\nRange=6\nWarhead=HealWH\nOmniFire=yes\n\
+             [HealWH]\nCellSpread=0\nPercentAtMax=1\n{VERSES}\n{warhead_keys}\n"
+        )))
+        .expect("heal fixture rules")
+    };
+    let scene = |rules: &RuleSet| {
+        let mut sim = Simulation::with_seed(1);
+        let firer = sim
+            .spawn_object("MEDV", "Neutral", 10, 10, 0, rules)
+            .expect("firer");
+        let target = sim
+            .spawn_object("TANK", "Neutral", 11, 10, 0, rules)
+            .expect("target");
+        for id in [firer, target] {
+            if let Some((_, mut hot)) = sim.substrate.entities.hot_slot_mut_for_test(id) {
+                hot.health_mut().set_for_test(300);
+                hot.status_mut()
+                    .lifecycle_mut_for_test()
+                    .set_in_limbo_for_test(false);
+            }
+        }
+        (sim, firer, target)
+    };
+    let error = |sim: &Simulation, rules: &RuleSet, firer: u64, target: u64| {
+        FireSubject {
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            spawn_managers: &sim.substrate.spawn_managers,
+            bombs: &sim.bombs,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
+            rules,
+            fog: None,
+            firer: sim.substrate.entities.get(firer).unwrap(),
+            obj: rules.object("MEDV").unwrap(),
+            target: Some(crate::sim::combat::TargetKind::Entity(target)),
+            weapon_index: 0,
+        }
+        .fire_error(true)
+    };
+
+    let rules = heal_rules("");
+    let (mut sim, firer, target) = scene(&rules);
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(target)
+            .unwrap()
+            .seldom
+            .shield
+            .as_ref()
+            .expect("spawn binds ShieldType")
+            .type_name(),
+        "TestShield"
+    );
+    assert_eq!(
+        error(&sim, &rules, firer, target),
+        FireError::Illegal,
+        "a full-health target with a full shield is not a heal target"
+    );
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .hp = 50;
+    assert_ne!(
+        error(&sim, &rules, firer, target),
+        FireError::Illegal,
+        "the damaged shield makes the full-health target healable"
+    );
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .hp = 0;
+    assert_eq!(
+        error(&sim, &rules, firer, target),
+        FireError::Illegal,
+        "a broken shield no longer counts"
+    );
+
+    let pen_rules = heal_rules("Shield.Penetrate=yes");
+    let (mut sim, firer, target) = scene(&pen_rules);
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .hp = 50;
+    assert_eq!(
+        error(&sim, &pen_rules, firer, target),
+        FireError::Illegal,
+        "Shield.Penetrate skips the shield health check"
+    );
+
+    use crate::sim::world::HealArmKeys;
+    use crate::sim::world::UnitRepairAction;
+    use crate::sim::world::world_orders::unit_repair_action;
+    let repair_action = |sim: &Simulation, rules: &RuleSet, actor: u64, target: u64| {
+        unit_repair_action(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            actor,
+            target,
+            sim.interner.get("Neutral").expect("Neutral house"),
+            HealArmKeys::default(),
+            rules,
+        )
+    };
+    let (mut sim, firer, target) = scene(&rules);
+    let neutral = sim.interner.intern("Neutral");
+    sim.houses_mut_for_test()
+        .register(crate::sim::house_state::HouseState::new(
+            neutral, 0, None, true, 0, 10,
+        ));
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(neutral));
+    assert_eq!(
+        repair_action(&sim, &rules, firer, target),
+        None,
+        "a full-health, full-shield ally is not a repair target"
+    );
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .hp = 50;
+    assert_eq!(
+        repair_action(&sim, &rules, firer, target),
+        Some(UnitRepairAction::Repair),
+        "a damaged shield makes a full-health ally a repair target"
+    );
+    let (mut sim, firer, target) = scene(&pen_rules);
+    let neutral = sim.interner.intern("Neutral");
+    sim.houses_mut_for_test()
+        .register(crate::sim::house_state::HouseState::new(
+            neutral, 0, None, true, 0, 10,
+        ));
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(neutral));
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .hp = 50;
+    assert_eq!(
+        repair_action(&sim, &pen_rules, firer, target),
+        None,
+        "Shield.Penetrate repairs by hull health only"
+    );
+}
+
+/// Phobos `ShieldClass::SyncShieldToAnother` / type conversion: a shield whose
+/// type allows `AllowTransfer` moves intact, while the default for an innate
+/// (non-attached) shield is to adopt the destination type and scale by
+/// `Strength`. A `Shield.AttachTypes` shield defaults `AllowTransfer` to yes.
+#[test]
+fn attached_shields_transfer_by_default_and_innate_shields_retype() {
+    let rules = conversion_rules("");
+    let (mut sim, _) = scene(&rules);
+    let old_ty = rules.shield_type("TestShield").unwrap();
+    let mut attached = ShieldState::new_attached(
+        "TestShield".to_owned(),
+        old_ty.initial_strength(),
+        old_ty.strength(),
+    );
+    attached.hp = 40;
+    sim.substrate.entities.get_mut(1).unwrap().seldom.shield = Some(Box::new(attached));
+    add_conversion_target(&mut sim, 2, "TEST2");
+    super::sync_shield_to_another(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.session.binary_frame() as i32,
+        1,
+        2,
+        &rules,
+    );
+    let destination = sim
+        .substrate
+        .entities
+        .get(2)
+        .unwrap()
+        .seldom
+        .shield
+        .as_ref()
+        .expect("the attached shield transfers");
+    assert_eq!(destination.type_name(), "TestShield");
+    assert_eq!(destination.hp(), 40);
+
+    let (mut sim, _) = scene(&rules);
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .hp = 40;
+    add_conversion_target(&mut sim, 2, "TEST2");
+    super::sync_shield_to_another(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.session.binary_frame() as i32,
+        1,
+        2,
+        &rules,
+    );
+    let destination = sim
+        .substrate
+        .entities
+        .get(2)
+        .unwrap()
+        .seldom
+        .shield
+        .as_ref()
+        .expect("the innate shield retypes");
+    assert_eq!(destination.type_name(), "NewShield");
+    assert_eq!(destination.hp(), 80, "40/100 becomes 80/200");
+}
+
+/// Production conversion path: converting to a type with no `ShieldType=`
+/// keeps the original shield parked until a later conversion restores it.
+#[test]
+fn production_conversion_parks_the_shield_across_a_shieldless_type() {
+    let rules = conversion_rules("AllowTransfer=no");
+    let (mut sim, _) = scene(&rules);
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .hp = 40;
+    let plain = crate::rules::superweapon_type::DeliveryType {
+        category: crate::rules::object_type::ObjectCategory::Vehicle,
+        id: "PLAIN".to_owned(),
+    };
+    assert!(sim.convert_techno_type(1, &plain, &rules, &mut FrameEffects::default()));
+    let entity = sim.substrate.entities.get(1).unwrap();
+    assert!(entity.seldom.shield.is_none());
+    assert_eq!(
+        entity.seldom.saved_shield.as_deref().map(ShieldState::hp),
+        Some(40)
+    );
+    let back = crate::rules::superweapon_type::DeliveryType {
+        category: crate::rules::object_type::ObjectCategory::Vehicle,
+        id: "TEST".to_owned(),
+    };
+    assert!(sim.convert_techno_type(1, &back, &rules, &mut FrameEffects::default()));
+    assert_eq!(shield(&sim).type_name(), "TestShield");
+    assert_eq!(shield(&sim).hp(), 40);
 }

@@ -113,13 +113,15 @@ Phobos 安装的钩子 `0x701900+0x6` 在 `TechnoClass::ReceiveDamage` 入口处
 
 ## 类型转换
 
-同一对象换型时会运行 `ShieldClass::ConvertCheck`。旧类型允许 `AllowTransfer.Convert`（未设时回退到 `AllowTransfer.Get(Attached)`）时，护盾连同点数、类型与计时器原样保留；否则护盾改用目标的 `ShieldType=` 条目，按两个 `Strength` 缩放点数，并重算或重启恢复计时器；目标没有护盾条目时删除护盾。
+同一对象换型时会运行 `ShieldClass::ConvertCheck`。旧类型允许 `AllowTransfer.Convert`（未设时回退到 `AllowTransfer.Get(Attached)`）时，护盾连同点数、类型与计时器原样保留；否则若目标有 `ShieldType=` 条目，护盾改用该条目，按两个 `Strength` 缩放点数，并重算或重启恢复计时器。目标没有护盾条目时，旧护盾会暂存到对象上且不恢复，之后转换回带护盾的类型时再按原点数与类型恢复。`Shield.AttachTypes` 附加的护盾 `Attached` 为真，自带 `ShieldType=` 生成的护盾为假，这也是 `AllowTransfer` 的默认答案。
 
-`DeploysInto` 与 `UndeploysInto` 还会运行 `ShieldClass::SyncShieldToAnother`。接收的车辆或建筑先取得源护盾的类型与完整状态；新对象上的 `ConvertCheck` 再在 `AllowTransfer` 允许转移时保留该类型，否则按上面的规则改用目标 `ShieldType` 或删除。源建筑会丢掉护盾；源车辆随后立即被反初始化。
+`DeploysInto` 与 `UndeploysInto` 还会运行 `ShieldClass::SyncShieldToAnother`。接收的车辆或建筑若有护盾条目，会取得源护盾的类型与完整状态，再由 `AllowTransfer` 决定保留源类型，还是按上面的规则改用目标自己的 `ShieldType`；接收方没有护盾条目时会暂存源护盾，直到之后的转换将其恢复。源建筑会丢掉护盾；源车辆随后立即被反初始化。
 
 ## 目标与威胁
 
 `TechnoClass_ReplaceArmorWithShields` 安装在四个调用点：`TechnoClass_EvalThreatRating`（`0x70CF39`）、`CanAutoTargetObject`（`0x6F7D31`）、`CanFire`（`0x6FCB64`）和 `ShouldRetaliate`（`0x708AEB`）。当护盾 `IsActive` 且候选弹头不满足 `CanBePenetrated` 时，这些调用点使用目标的护盾装甲；否则沿用科技对象自身的装甲。VERA 在最大威胁评分、被动获取、自动索敌交战、反击，以及 `CanFire` 的主/副 `Verses` 选择中应用同一替换。
+
+负伤害武器在 `GetFireError`、光标动作和最大威胁选目标时，若目标本身满血但拥有运作中且未满的护盾，且所选弹头无法穿透该护盾，则把目标视为可治疗／维修。`Shield.Penetrate`（以及命中的 `Shield.Penetrate.Types`）会跳过护盾血量判定，只按单位自身血量判断。
 
 ## VERA20K 的归属
 
