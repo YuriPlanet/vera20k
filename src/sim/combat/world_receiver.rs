@@ -1951,7 +1951,7 @@ fn commit_entity(
             && receiver_warhead.is_some()
         {
             crate::sim::combat::damage_text::emit_after_damage(
-                world,
+                world.client_world(),
                 rules,
                 run.effects(),
                 target_id,
@@ -2004,8 +2004,15 @@ fn commit_entity(
         // Techno `0x701E68`: apply the deferred immediate live-owner House
         // anger update after DamageText (`0x701DFF`) and Phobos reflect
         // (`0x701E18`).
-        let house_threat_delta =
-            receiver_health::apply_house_threat(world, rules, house_threat_pending);
+        let house_threat_delta = receiver_health::apply_house_threat(
+            &mut world.houses,
+            &world.house_alliances,
+            &world.interner,
+            &world.session,
+            world.map.resolved_terrain.as_ref(),
+            rules,
+            house_threat_pending,
+        );
         let _ = house_threat_delta;
         #[cfg(any(test, feature = "test-support"))]
         if let Some(delta) = house_threat_delta {

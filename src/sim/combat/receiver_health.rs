@@ -42,25 +42,26 @@ pub(super) struct PendingHouseThreat {
 
 /// Techno `0x701E68`: apply the deferred immediate House anger update.
 pub(super) fn apply_house_threat(
-    world: &mut Simulation,
+    houses: &mut crate::sim::houses::Houses,
+    house_alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    interner: &crate::sim::intern::StringInterner,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules: &RuleSet,
     pending: Option<PendingHouseThreat>,
 ) -> Option<i32> {
     let pending = pending?;
     if pending.apply {
         update_anger_nodes(
-            &mut world.houses,
-            &world.house_alliances,
-            &world.interner,
+            houses,
+            house_alliances,
+            interner,
             pending.victim_owner,
             pending.source_owner,
             pending.delta,
-            world.session.rule_policy(),
+            session.rule_policy(),
             rules.ares_form(),
-            crate::sim::house_strategy::NearestEnemy::of(
-                rules,
-                world.map.resolved_terrain.as_ref(),
-            ),
+            crate::sim::house_strategy::NearestEnemy::of(rules, resolved_terrain),
         );
     }
     Some(pending.delta)

@@ -10,7 +10,7 @@
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::DriveCoord;
 use crate::sim::intern::InternedId;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::world::{ClientWorld, FrameEffects};
 
 /// Client-only display request for one successful damage commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +32,7 @@ pub struct DamageTextNotice {
 /// Returns without notifying when `SkipDrawDamageText` skips.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_after_damage(
-    world: &Simulation,
+    world: ClientWorld<'_>,
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
     target_id: u64,
@@ -44,21 +44,20 @@ pub(crate) fn emit_after_damage(
     if !rules.kratos() || rules.kratos_damage_text_disabled() || damage == 0 {
         return;
     }
-    let Some(warhead) = world.interner.warhead_type(warhead_ref, rules) else {
+    let Some(warhead) = world.interner().warhead_type(warhead_ref, rules) else {
         return;
     };
     if warhead.kratos_damage_text().hidden {
         return;
     }
-    let Some((entity, status)) = world.substrate.entities.get_with_status(target_id) else {
+    let Some((entity, status)) = world.entities().get_with_status(target_id) else {
         return;
     };
     if status.in_limbo() {
         return;
     }
     if world
-        .substrate
-        .entities
+        .entities()
         .cloak(target_id)
         .is_some_and(|cloak| matches!(cloak.state(), 1 | 2))
     {
@@ -67,10 +66,10 @@ pub(crate) fn emit_after_damage(
     let coord = crate::sim::movement::ground_pose::object_get_coords(
         entity,
         status.on_bridge(),
-        world.map.resolved_terrain.as_ref(),
+        world.resolved_terrain(),
     );
     effects.emit_damage_text(
-        world.client_world(),
+        world,
         rules,
         DamageTextNotice {
             target_id,
@@ -87,6 +86,7 @@ pub(crate) fn emit_after_damage(
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
+    use crate::sim::world::Simulation;
 
     fn setup(warhead_ini: &str) -> (RuleSet, Simulation, u64, InternedId) {
         let ini = IniFile::from_str(&format!(
@@ -117,9 +117,36 @@ mod tests {
                             notice: DamageTextNotice| seen.push(notice);
             let mut effects = FrameEffects::default().with_damage_text(&mut sink);
 
-            emit_after_damage(&sim, &rules, &mut effects, actor, 12, he, false, 42);
-            emit_after_damage(&sim, &rules, &mut effects, actor, 0, he, false, 43);
-            emit_after_damage(&sim, &rules, &mut effects, actor, 12, hidden, false, 44);
+            emit_after_damage(
+                sim.client_world(),
+                &rules,
+                &mut effects,
+                actor,
+                12,
+                he,
+                false,
+                42,
+            );
+            emit_after_damage(
+                sim.client_world(),
+                &rules,
+                &mut effects,
+                actor,
+                0,
+                he,
+                false,
+                43,
+            );
+            emit_after_damage(
+                sim.client_world(),
+                &rules,
+                &mut effects,
+                actor,
+                12,
+                hidden,
+                false,
+                44,
+            );
         }
         assert_eq!(seen.len(), 1, "zero damage and hidden warhead emit nothing");
         assert_eq!(seen[0].target_id, actor);
@@ -144,7 +171,16 @@ mod tests {
                 .expect("status")
                 .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(true);
-            emit_after_damage(&sim, &rules, &mut effects, actor, 12, he, false, 1);
+            emit_after_damage(
+                sim.client_world(),
+                &rules,
+                &mut effects,
+                actor,
+                12,
+                he,
+                false,
+                1,
+            );
             sim.substrate
                 .entities
                 .status_mut_for_test(actor)
@@ -166,7 +202,16 @@ mod tests {
                     .cloak_mut_for_test()
                     .expect("cloak")
                     .set_state_for_test(state);
-                emit_after_damage(&sim, &rules, &mut effects, actor, 12, he, false, 2);
+                emit_after_damage(
+                    sim.client_world(),
+                    &rules,
+                    &mut effects,
+                    actor,
+                    12,
+                    he,
+                    false,
+                    2,
+                );
             }
             sim.substrate
                 .entities
@@ -175,8 +220,26 @@ mod tests {
                 .cloak_mut_for_test()
                 .expect("cloak")
                 .set_state_for_test(0);
-            emit_after_damage(&sim, &rules, &mut effects, actor, 12, he, true, 3);
-            emit_after_damage(&sim, &rules, &mut effects, actor, -5, he, false, 4);
+            emit_after_damage(
+                sim.client_world(),
+                &rules,
+                &mut effects,
+                actor,
+                12,
+                he,
+                true,
+                3,
+            );
+            emit_after_damage(
+                sim.client_world(),
+                &rules,
+                &mut effects,
+                actor,
+                -5,
+                he,
+                false,
+                4,
+            );
         }
         assert_eq!(seen.len(), 2, "limbo and cloak states 1/2 are skipped");
         assert!(seen[0].is_now_dead);
