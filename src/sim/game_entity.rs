@@ -34,6 +34,7 @@ mod fixtures;
 mod construction;
 pub(in crate::sim) use construction::ActorInit;
 pub(crate) use vera20k_sim_world::sim::game_entity_state::ParticleSystemSlot;
+pub use vera20k_sim_world::sim::game_entity_state::SlaveSlot;
 pub use vera20k_sim_world::sim::game_entity_state::TetherSlot;
 
 mod attach_effect;
@@ -174,32 +175,6 @@ impl Default for NamesUnread {
 impl Clone for NamesUnread {
     fn clone(&self) -> Self {
         Self(true)
-    }
-}
-
-/// Read-only view of `Sparse<SlaveLink>` inside [`Seldom`].
-#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct SlaveSlot {
-    inner: Sparse<crate::sim::slave_manager::SlaveLink>,
-}
-
-impl SlaveSlot {
-    /// The master whose manager holds this slave.
-    #[inline]
-    pub fn owner(&self) -> Option<u64> {
-        self.inner.owner()
-    }
-
-    /// The storage bales the slave carries.
-    #[inline]
-    pub fn cargo(&self) -> &[crate::sim::miner::CargoBale] {
-        self.inner.cargo()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn add_bales(&mut self, bale: crate::sim::miner::CargoBale, amount: u16) {
-        self.inner.add_bales(bale, amount);
     }
 }
 
@@ -2573,11 +2548,11 @@ impl GameEntity {
     }
 
     pub(crate) fn set_slave_owner(&mut self, owner: Option<u64>) {
-        self.seldom.slave.inner.set_owner(owner);
+        self.seldom.slave.enslave_to(owner);
     }
 
     pub(crate) fn add_slave_bales(&mut self, bale: crate::sim::miner::CargoBale, amount: u16) {
-        self.seldom.slave.inner.add_bales(bale, amount);
+        self.seldom.slave.add_bales(bale, amount);
     }
 
     pub(crate) fn move_slave_bales_to(
@@ -2585,11 +2560,11 @@ impl GameEntity {
         load: &mut Vec<crate::sim::miner::CargoBale>,
         room: usize,
     ) {
-        self.seldom.slave.inner.move_bales_to(load, room);
+        self.seldom.slave.move_bales_to(load, room);
     }
 
     pub(crate) fn take_slave_cargo(&mut self) -> Vec<crate::sim::miner::CargoBale> {
-        self.seldom.slave.inner.take_cargo()
+        self.seldom.slave.take_cargo()
     }
 
     #[inline]

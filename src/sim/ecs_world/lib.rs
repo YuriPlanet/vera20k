@@ -77,6 +77,7 @@ pub mod sim {
     pub mod mcv_deploy_state;
     pub mod occupancy_buckets;
     pub mod shield_state;
+    pub mod slave_manager_state;
     pub mod spawn_manager_state;
     pub mod tesla_charging_state;
     pub mod transport_unload_state;
@@ -134,6 +135,7 @@ pub mod sim {
     }
 
     pub mod crates {
+        pub mod effects_state;
         pub mod state;
 
         pub use state::{
@@ -287,11 +289,21 @@ pub mod sim {
     }
 
     pub mod miner {
+        pub mod miner_state;
         pub mod refinery_dock_state;
     }
 
     pub mod particles {
         pub mod spawn_state;
+    }
+
+    pub mod ext_state {
+        pub mod ext_state_state;
+        pub mod modifiers_state;
+    }
+
+    pub mod tiberium {
+        pub mod tiberium_state;
     }
 
     pub mod world {

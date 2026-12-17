@@ -3534,7 +3534,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "transient pass-scoped compaction guard keeping live-pass EntitySlot handles valid until tick end",
         ),
         (
-            "sim/slave_manager.rs",
+            "sim/slave_manager_state.rs",
             "set_owner",
             "the slave manager owns the link between a worker and its master",
         ),
