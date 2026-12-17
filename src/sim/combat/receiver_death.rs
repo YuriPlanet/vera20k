@@ -276,30 +276,8 @@ pub(crate) fn handle_death(
                 // death weapon; ordinary water deaths still run them. The
                 // plan carries that test.
                 if plan.debris {
-                    throw_debris_for_death(
-                        world.object_placement_scope_depth(),
-                        &mut world.substrate,
-                        &mut world.interner,
-                        &mut world.terrain_objects,
-                        &world.ore_growth_config,
-                        &mut world.ore_growth_state,
-                        &world.session,
-                        &mut world.scenario_rng,
-                        &mut world.native_unique_ids,
-                        &mut world.lifecycle_test_events,
-                        &world.receiver_fixture,
-                        &mut world.sound_events,
-                        &mut world.projectiles,
-                        &mut world.houses,
-                        &world.effect_anims,
-                        &mut world.map.resolved_terrain,
-                        &world.map.shared_cell_dummy,
-                        &mut world.map.overlay_grid,
-                        &mut world.map.smudge_grid,
-                        &mut world.dirty_cells,
-                        &mut world.alpha_shapes,
+                    world.death_animations(rules).throw_debris_for_death(
                         obj,
-                        rules,
                         owner,
                         glam::IVec3::new(center.0, center.1, location.z),
                         &mut voxel_debris,
@@ -605,32 +583,10 @@ fn finish_concrete_death(
                     dead_id,
                 );
                 world.apply_call_follow_ups(rules, frame_effects);
-            } else if !unit_dropped_bomb_water_splash(
-                world.object_placement_scope_depth(),
-                &mut world.substrate,
-                &mut world.interner,
-                &mut world.terrain_objects,
-                &world.ore_growth_config,
-                &mut world.ore_growth_state,
-                &world.session,
-                &mut world.scenario_rng,
-                &mut world.native_unique_ids,
-                &mut world.lifecycle_test_events,
-                &world.receiver_fixture,
-                &mut world.sound_events,
-                &mut world.projectiles,
-                &mut world.houses,
-                &world.effect_anims,
-                &mut world.map.resolved_terrain,
-                &world.map.shared_cell_dummy,
-                &mut world.map.overlay_grid,
-                &mut world.map.smudge_grid,
-                &mut world.dirty_cells,
-                &mut world.alpha_shapes,
-                rules,
-                dead_id,
-                &mut effects.explosion_effects,
-            ) {
+            } else if !world
+                .death_animations(rules)
+                .unit_dropped_bomb_water_splash(dead_id, &mut effects.explosion_effects)
+            {
                 world.unit_death_explosion(
                     rules,
                     dead_id,
@@ -640,32 +596,9 @@ fn finish_concrete_death(
                 );
             }
         }
-        EntityCategory::Aircraft => aircraft_death_explosion(
-            world.object_placement_scope_depth(),
-            &mut world.substrate,
-            &mut world.interner,
-            &mut world.terrain_objects,
-            &world.ore_growth_config,
-            &mut world.ore_growth_state,
-            &world.session,
-            &mut world.scenario_rng,
-            &mut world.native_unique_ids,
-            &mut world.lifecycle_test_events,
-            &world.receiver_fixture,
-            &mut world.sound_events,
-            &mut world.projectiles,
-            &mut world.houses,
-            &world.effect_anims,
-            &mut world.map.resolved_terrain,
-            &world.map.shared_cell_dummy,
-            &mut world.map.overlay_grid,
-            &mut world.map.smudge_grid,
-            &mut world.dirty_cells,
-            &mut world.alpha_shapes,
-            rules,
-            dead_id,
-            &mut effects.explosion_effects,
-        ),
+        EntityCategory::Aircraft => world
+            .death_animations(rules)
+            .aircraft_death_explosion(dead_id, &mut effects.explosion_effects),
         _ => {}
     }
     // `UnitClass::ReceiveDamage` then lifts the dying unit off its cell

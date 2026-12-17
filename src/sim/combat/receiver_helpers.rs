@@ -40,7 +40,7 @@ pub(super) fn start_uncloaking_for_damage(
 /// bullet's retained source house (`pSourceHouse`, initialised from
 /// `Owner->Owner` and overridden by `SetSourceHouse`) and the living firing
 /// Techno as creator.
-pub(super) fn kratos_bullet_anim_identity(
+pub(in crate::sim::combat) fn kratos_bullet_anim_identity(
     entities: &EntityStore,
     projectiles: &ProjectileStore,
     detonation: &ProjectileDetonation,
