@@ -19,7 +19,7 @@ In `artmd.ini`:
 [Animation]                       ; AnimationType
 Tiled.Interval=0                  ; integer pixels; 0 or negative keeps stock height
 Tiled.AlignToCenter=no            ; boolean, default no
-CustomPalette=                    ; Ares custom palette file name, e.g. axes~~~.pal
+CustomPalette=                    ; AnimType palette file name, e.g. axes~~~.pal
 ```
 
 ## Tiled.Interval
@@ -54,11 +54,21 @@ point. Both require `Tiled=yes` and the Phobos switch.
 
 ## Tiled palette
 
-Phobos' `AnimClass_DrawIt_Tiled_Palette` hook (`0x004236F0`) replaces the
-palette convert used by a Tiled animation with the animation type's
-`CustomPalette=`. When `CustomPalette=` is unset or its file does not load, the
-tiled column falls back to `ANIM.PAL`. The choice applies only to the Tiled
-animation type and to the Phobos switch; the sprite atlas registry and the
-tiled draw use the same `AnimPalette` context and custom-palette file, so the
-draw never asks for a key the registry did not prepare. Non-tiled animations
-keep their ordinary palette path.
+Phobos `AnimTypeExt::LoadFromINI` reads `CustomPalette=` unconditionally
+(`Ext/AnimType/Body.cpp:81`), and `AnimClass_DrawIt_Tiled_Palette`
+(`0x004236F0`) replaces the palette convert used by a Tiled animation with
+that animation type's custom palette. The hook checks neither the Ares switch
+nor `IsVeins=`, so a `Tiled=yes` animation, including `IsVeins=yes`, uses its
+loaded `CustomPalette=` with Phobos on and Ares off. When `CustomPalette=` is
+unset or its file does not load, the tiled column falls back to `ANIM.PAL`.
+Phobos constructs the palette in `PaletteMode::Temperate`
+(`Ext/AnimType/Body.h:88`); its `CreateConvert` creates a 53-row convert
+(`Utilities/Constructs.cpp:104-108`), the same row count as stock `ANIM.PAL`,
+so the tiled PaletteLight stays 53 rows for both stock and custom palettes.
+The choice applies only to the Tiled animation type and to the Phobos switch;
+the sprite atlas registry and the tiled draw use the same `AnimPalette`
+context and custom-palette file, so the draw never asks for a key the registry
+did not prepare. The raw `CustomPalette=` name is kept separately from the
+Ares custom-palette path: the key does not turn the Phobos switch on by
+itself, non-tiled animations keep the Ares/ordinary palette path, and the
+atlas entry records whether its pixels were baked through a custom palette.

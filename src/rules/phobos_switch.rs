@@ -446,7 +446,7 @@ const ART_PHOBOS_KEYS: &[&str] = &[
     "Damage.DealtByInvoker",
     "Damage.ApplyOncePerLoop",
     "Damage.ApplyFirepowerMult",
-// AnimTypeExt crater tiberium destruction and detached start cue.
+    // AnimTypeExt crater tiberium destruction and detached start cue.
     "Crater.DestroyTiberium",
     "DetachedReport",
     // AnimTypeExt appearance keys: palette, tiled geometry, cloaked

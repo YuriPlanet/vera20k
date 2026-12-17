@@ -2364,6 +2364,7 @@ mod tests {
                                 house_color: HouseColorIndex(0),
                             },
                             ShpSpriteEntry {
+                                custom_palette: false,
                                 uv_origin: [0.0, 0.0],
                                 uv_size: [1.0, 1.0],
                                 pixel_size: [8.0, 8.0],
@@ -2633,6 +2634,7 @@ mod tests {
                     (
                         key(frame),
                         ShpSpriteEntry {
+                            custom_palette: false,
                             uv_origin: [0.0, 0.0],
                             uv_size: [1.0, 1.0],
                             pixel_size: [8.0, 8.0],

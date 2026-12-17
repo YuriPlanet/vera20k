@@ -320,10 +320,17 @@ fn bounce_ground_shadow(
 /// (`0x423660`) replaces the h/2 offset with 0, so the first row is the draw
 /// point and each next Z term falls h instead. The loop stops after the tile
 /// whose row, before YDrawOffset, is above the view. Every tile draws through
-/// the literal ANIM.PAL Convert (`[0x0087F6C0]`) with no remap, the selected
+/// the animation's selected Convert with no remap, the selected
 /// flags plus Z read (`0x004236A4`), gradient 2 and the shared intensity and
 /// colour word: neither the cell, ColorScheme nor AltPalette Convert DrawIt
-/// selected reaches it. No Shadow= pass follows.
+/// selected reaches it. Stock selects the literal ANIM.PAL Convert
+/// (`[0x0087F6C0]`, 53 rows); Phobos `0x004236F0` swaps in the AnimType's
+/// `CustomPalette=` convert when loaded. Phobos constructs that
+/// `CustomPalette` in `PaletteMode::Temperate` (`AnimType/Body.h:88`) whose
+/// `CreateConvert` builds a 53-row `ConvertClass` (`Constructs.cpp:104-108`),
+/// so the Tiled light keeps 53 rows for both the stock and custom convert;
+/// [`ShpSpriteEntry::custom_palette`] records which palette baked the frame.
+/// No Shadow= pass follows.
 ///
 /// RESIDUAL: an empty frame 0 (h = 0) never moves the row, so gamemd loops
 /// forever unless the first row is already above the view; VERA draws the
@@ -337,7 +344,14 @@ fn tiled_column(
 ) -> Vec<ObjectPieceInstance> {
     let half = if align_to_center { 0 } else { height / 2 };
     let mut tile = body;
-    tile.palette_light = PaletteLight::plain(53, body.palette_light.brightness())
+    let palette_rows = if entry.custom_palette {
+        // Phobos AnimTypeExt::Palette uses Temperate mode: 53-row Convert.
+        53
+    } else {
+        // Stock ANIM.PAL convert at [0x0087F6C0]: 53-row Convert.
+        53
+    };
+    tile.palette_light = PaletteLight::plain(palette_rows, body.palette_light.brightness())
         .with_colour_word(body.palette_light.colour_word());
     tile.tint = [1.0; 3];
     tile.alpha = 1.0;

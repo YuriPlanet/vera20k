@@ -18,7 +18,7 @@ In `artmd.ini`:
 [Animation]                       ; AnimationType
 Tiled.Interval=0                  ; ganze Pixel; 0 oder negativ behält Originalhöhe
 Tiled.AlignToCenter=no            ; boolesch, Standard no
-CustomPalette=                    ; Ares-eigener Palettendateiname, z. B. axes~~~.pal
+CustomPalette=                    ; AnimType-Palettendateiname, z. B. axes~~~.pal
 ```
 
 ## Tiled.Interval
@@ -35,4 +35,23 @@ Die Schlüssel sind unabhängig: `Tiled.Interval=` ändert den Abstand, `Tiled.A
 
 ## Tiled palette
 
-Der Phobos-Hook `AnimClass_DrawIt_Tiled_Palette` (`0x004236F0`) ersetzt den Paletten-Convert einer Tiled-Animation durch das `CustomPalette=` des Animationstyps. Wenn `CustomPalette=` nicht gesetzt ist oder die Datei nicht lädt, fällt die gekachelte Spalte auf `ANIM.PAL` zurück. Die Wahl gilt nur für den Tiled-Animationstyp und den Phobos-Schalter; Atlasregistrierung und Tiled-Zeichnung nutzen denselben `AnimPalette`-Kontext und dieselbe eigene Palettendatei, sodass die Zeichnung niemals einen Schlüssel anfordert, den die Registrierung nicht vorbereitet hat. Nicht gekachelte Animationen behalten ihren gewohnten Palettenpfad.
+Phobos `AnimTypeExt::LoadFromINI` liest `CustomPalette=` bedingungslos
+(`Ext/AnimType/Body.cpp:81`), und der Hook `AnimClass_DrawIt_Tiled_Palette`
+(`0x004236F0`) ersetzt den Paletten-Convert einer Tiled-Animation durch die
+eigene Palette dieses Animationstyps. Der Hook prüft weder den Ares-Schalter
+noch `IsVeins=`; daher nutzt eine `Tiled=yes`-Animation, auch mit
+`IsVeins=yes`, ihre geladene `CustomPalette=`, wenn Phobos an und Ares aus ist.
+Wenn `CustomPalette=` nicht gesetzt ist oder die Datei nicht lädt, fällt die
+gekachelte Spalte auf `ANIM.PAL` zurück. Phobos konstruiert die Palette im
+Modus `PaletteMode::Temperate` (`Ext/AnimType/Body.h:88`); ihr `CreateConvert`
+erzeugt einen 53-zeiligen Convert (`Utilities/Constructs.cpp:104-108`), dieselbe
+Zeilenzahl wie beim ursprünglichen `ANIM.PAL`, sodass das Tiled-PaletteLight
+für Original- und eigene Palette 53 Zeilen behält. Die Wahl gilt nur für den
+Tiled-Animationstyp und den Phobos-Schalter; Atlasregistrierung und
+Tiled-Zeichnung nutzen denselben `AnimPalette`-Kontext und dieselbe eigene
+Palettendatei, sodass die Zeichnung niemals einen Schlüssel anfordert, den die
+Registrierung nicht vorbereitet hat. Der rohe `CustomPalette=`-Name wird
+getrennt vom Ares-Pfad gespeichert: Der Schlüssel schaltet den Phobos-Schalter
+nicht von selbst ein, nicht gekachelte Animationen behalten ihren
+Ares/gewöhnlichen Palettenpfad, und der Atlas-Eintrag merkt sich, ob seine
+Pixel durch eine eigene Palette gebacken wurden.

@@ -19,6 +19,7 @@ fn atlas() -> (SpriteAtlas, ShpSpriteKey, ShpSpriteEntry) {
         house_color: HouseColorIndex(0),
     };
     let entry = ShpSpriteEntry {
+        custom_palette: false,
         uv_origin: [0.0; 2],
         uv_size: [1.0; 2],
         pixel_size: [2.0; 2],
@@ -33,7 +34,14 @@ fn atlas() -> (SpriteAtlas, ShpSpriteKey, ShpSpriteEntry) {
     shadow_key.frame = 1;
     let mut atlas = SpriteAtlas::from_test_entries(HashMap::from([
         (key.clone(), entry),
-        (shadow_key, ShpSpriteEntry { page: 1, ..entry }),
+        (
+            shadow_key,
+            ShpSpriteEntry {
+                custom_palette: false,
+                page: 1,
+                ..entry
+            },
+        ),
     ]));
     atlas.set_object_shp_frame_count_for_test("MGTK", 2);
     (atlas, key, entry)
@@ -352,6 +360,7 @@ fn stock_turreted_shp_pieces_lit(
     // Eight body frames, the 32-frame turret ring from frame 8, then the
     // shadow half.
     let entry = ShpSpriteEntry {
+        custom_palette: false,
         uv_origin: [0.0; 2],
         uv_size: [1.0; 2],
         pixel_size: [2.0; 2],
@@ -374,6 +383,7 @@ fn stock_turreted_shp_pieces_lit(
                         house_color: HouseColorIndex(0),
                     },
                     ShpSpriteEntry {
+                        custom_palette: false,
                         page: u8::from(frame >= 40),
                         offset_y: if (8..40).contains(&frame) { -3.0 } else { 0.0 },
                         ..entry

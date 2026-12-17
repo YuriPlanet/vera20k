@@ -81,6 +81,7 @@ fn fixture_with_drawer(
             house_color: HouseColorIndex(0),
         },
         ShpSpriteEntry {
+            custom_palette: false,
             uv_origin: [0.25, 0.125],
             uv_size: [0.125, 0.25],
             pixel_size: [8., 6.],
@@ -278,6 +279,7 @@ fn retained_squid_light_follows_event_order_and_keeps_live_palette_colours() {
             ..global_key.clone()
         },
         ShpSpriteEntry {
+            custom_palette: false,
             source_palette: 9,
             ..*global_atlas.get(&global_key).unwrap()
         },
@@ -575,6 +577,7 @@ fn remapped_free_anim_uses_constructor_light_and_native_material() {
         house_color: HouseColorIndex(0),
     };
     let remap_entry = ShpSpriteEntry {
+        custom_palette: false,
         page: 3,
         source_palette: 9,
         ..*global_atlas.get(&key).unwrap()
@@ -624,6 +627,7 @@ fn remapped_free_anim_uses_constructor_light_and_native_material() {
             house_color: HouseColorIndex(3),
         },
         ShpSpriteEntry {
+            custom_palette: false,
             source_palette: 0,
             ..remap_entry
         },
@@ -711,6 +715,7 @@ fn a_free_tiled_anim_draws_its_start_frame_column_through_anim_pal() {
     use crate::render::sprite_atlas::tiled_anim_key;
     let (sim, rules, id, _) = fixture("TILED", "Tiled=yes\nStart=1\n", 0x600, 0);
     let entry = ShpSpriteEntry {
+        custom_palette: false,
         uv_origin: [0.25, 0.125],
         uv_size: [0.125, 0.25],
         pixel_size: [8., 6.],
@@ -725,6 +730,7 @@ fn a_free_tiled_anim_draws_its_start_frame_column_through_anim_pal() {
         (
             tiled_anim_key("TILED", 0),
             ShpSpriteEntry {
+                custom_palette: false,
                 pixel_size: [8., 10.],
                 page: 1,
                 ..entry
@@ -809,6 +815,7 @@ fn free_anim_cloaked_translucency_uses_techno_cloak_state_1_2_only() {
             house_color: HouseColorIndex(0),
         },
         ShpSpriteEntry {
+            custom_palette: false,
             uv_origin: [0.0, 0.0],
             uv_size: [1.0, 1.0],
             pixel_size: [8.0, 8.0],

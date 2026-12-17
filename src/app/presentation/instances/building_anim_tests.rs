@@ -60,6 +60,7 @@ fn fixture_with_anim_keys(
                     house_color: HouseColorIndex(1),
                 },
                 ShpSpriteEntry {
+                    custom_palette: false,
                     uv_origin: [0.0; 2],
                     uv_size: [1.0; 2],
                     pixel_size: [8.0; 2],
@@ -264,6 +265,7 @@ fn material_fixture(name: &str, keys: &str) -> (Simulation, RuleSet, u64, u64, S
             house_color: HouseColorIndex(1),
         },
         ShpSpriteEntry {
+            custom_palette: false,
             uv_origin: [0.25, 0.125],
             uv_size: [0.125, 0.25],
             pixel_size: [8.0, 6.0],
@@ -346,6 +348,7 @@ fn rgba_slot_with_palette_metadata_keeps_compatibility_replay() {
                 (
                     key.clone(),
                     ShpSpriteEntry {
+                        custom_palette: false,
                         source_palette: 0,
                         ..*entry
                     },
@@ -726,6 +729,7 @@ fn slot9_atlas(
             house_color,
         },
         ShpSpriteEntry {
+            custom_palette: false,
             uv_origin: [0.0, 0.0],
             uv_size: [1.0, 1.0],
             pixel_size: [8.0, 8.0],
@@ -757,7 +761,7 @@ fn slot9_translucency_keyframes_use_anim_own_frame_not_turret_draw_frame() {
         .unwrap()
         .building_art
         .set_turret_anim_draw_frame_for_test(Some(0));
-    let atlas = slot9_atlas(0, ShpPaletteContext::AnimScheme, HouseColorIndex(1));
+    let atlas = slot9_atlas(0, ShpPaletteContext::GlobalAnim, HouseColorIndex(0));
     let order = NativeDisplayOrder::from_world(&sim, None);
     let planned = emit_admitted(
         &sim,
@@ -772,8 +776,13 @@ fn slot9_translucency_keyframes_use_anim_own_frame_not_turret_draw_frame() {
         None,
     );
     assert_eq!(planned.len(), 1);
+    let piece = &planned[0].pieces[0].instance;
+    // With the Phobos default `TheaterPalette=no`, the non-cell-drawer
+    // `AnimPalette` light has rows, so translucency rides the indexed
+    // DrawState selector instead of `alpha`; both multiply to the opacity.
+    let opacity = piece.alpha * piece.draw_state.fx_params[0];
     assert_eq!(
-        planned[0].pieces[0].instance.alpha, 0.25,
+        opacity, 0.25,
         "key 1's 75% translucency at Animation.Value 18/20 must use the anim's own frame"
     );
 }
@@ -796,7 +805,7 @@ fn building_slot_cloaked_translucency_uses_building_cloak_state_1_2_not_3() {
             .unwrap()
             .runtime_mut_for_test()
             .current_frame = 10;
-        let atlas = slot9_atlas(10, ShpPaletteContext::AnimScheme, HouseColorIndex(1));
+        let atlas = slot9_atlas(10, ShpPaletteContext::GlobalAnim, HouseColorIndex(0));
         let order = NativeDisplayOrder::from_world(&sim, None);
         let planned = emit_admitted(
             &sim,
@@ -811,42 +820,37 @@ fn building_slot_cloaked_translucency_uses_building_cloak_state_1_2_not_3() {
             None,
         );
         assert_eq!(planned.len(), 1, "state {state}");
-        assert_eq!(
-            planned[0].pieces[0].instance.alpha, expected_alpha,
-            "building slot cloak state {state}"
-        );
+        let piece = &planned[0].pieces[0].instance;
+        let opacity = piece.alpha * piece.draw_state.fx_params[0];
+        assert_eq!(opacity, expected_alpha, "building slot cloak state {state}");
     }
 }
 
 #[test]
-fn building_slot_alt_palette_uses_owner_house_scheme_key() {
+fn building_slot_alt_palette_uses_default_scheme_before_and_after_capture() {
     let keys = "ShouldUseCellDrawer=no\nAltPalette=yes\n";
     let rules_extra = "[AudioVisual]\nAnimRemapDefaultColorScheme=Gold\n\
                        [Colors]\nGold=40,200,255\n";
-    for (owner, mapped, expected_color) in [
-        ("A", HouseColorIndex(2), HouseColorIndex(2)),
-        (
-            "Neutral",
-            crate::rules::house_colors::NO_REMAP,
-            crate::rules::house_colors::NO_REMAP,
-        ),
-    ] {
-        let (mut sim, rules, building, anim) = phobos_slot_fixture(keys, rules_extra);
-        let mut house_colors = crate::map::houses::HouseColorMap::new();
-        house_colors.insert("Gold".to_owned(), HouseColorIndex(0));
-        house_colors.insert(owner.to_owned(), mapped);
-        let owner_id = sim.interner_mut_for_test().intern(owner);
-        sim.entities_mut_for_test()
-            .get_mut_for_test(building)
-            .unwrap()
-            .set_owner_for_test(owner_id);
-        // Production building-slot anims do not carry AnimClass+0x180 in VERA;
-        // the draw takes the owning building's current house instead.
-        assert_eq!(sim.anim(anim).unwrap().owner_house(), None);
-        let atlas = slot9_atlas(0, ShpPaletteContext::AnimScheme, expected_color);
-        let order = NativeDisplayOrder::from_world(&sim, None);
-        let planned = emit_admitted(
-            &sim,
+    let (mut sim, rules, building, anim) = phobos_slot_fixture(keys, rules_extra);
+    let mut house_colors = crate::map::houses::HouseColorMap::new();
+    house_colors.insert("Gold".to_owned(), HouseColorIndex(0));
+    house_colors.insert("A".to_owned(), HouseColorIndex(2));
+    house_colors.insert("B".to_owned(), HouseColorIndex(3));
+    let owner_a = sim.intern("A");
+    let owner_b = sim.intern("B");
+    sim.entities_mut_for_test()
+        .get_mut_for_test(building)
+        .unwrap()
+        .set_owner_for_test(owner_a);
+    // Native building-slot construction (0x451890 -> 0x421EA0) leaves
+    // AnimClass::Owner (+0x180) null and never calls SetOwnerHouse (0x424CA0),
+    // so Phobos 0x4232E2 uses AnimRemapDefaultColorScheme=Gold (entry 0).
+    assert_eq!(sim.anim(anim).unwrap().owner_house(), None);
+    let atlas = slot9_atlas(0, ShpPaletteContext::AnimScheme, HouseColorIndex(0));
+    let emit = |sim: &Simulation| {
+        let order = NativeDisplayOrder::from_world(sim, None);
+        emit_admitted(
+            sim,
             &rules,
             building,
             &atlas,
@@ -856,16 +860,26 @@ fn building_slot_alt_palette_uses_owner_house_scheme_key() {
             HouseColorIndex(1),
             Some(&house_colors),
             None,
-        );
-        assert_eq!(
-            planned.len(),
-            1,
-            "building slot AltPalette owner={owner} must key AnimScheme color {expected_color:?}"
-        );
-        assert_eq!(
-            planned[0].pieces.len(),
-            1,
-            "building slot AltPalette owner={owner} must find its color-keyed atlas entry"
-        );
-    }
+        )
+    };
+    let before = emit(&sim);
+    assert_eq!(before.len(), 1, "before capture: default scheme key exists");
+    assert_eq!(before[0].pieces.len(), 1);
+
+    // A capture changes the building's owner. The slot Anim's own Owner stays
+    // null, so the draw key does not move to the new owner's colour.
+    sim.change_owner(building, owner_b);
+    assert_eq!(
+        sim.entities().get(building).unwrap().owner(),
+        owner_b,
+        "capture transfers the building"
+    );
+    assert_eq!(
+        sim.anim(anim).unwrap().owner_house(),
+        None,
+        "capture leaves the slot Anim owner null as native does"
+    );
+    let after = emit(&sim);
+    assert_eq!(after.len(), 1, "after capture: same default scheme key");
+    assert_eq!(after[0].pieces.len(), 1);
 }

@@ -682,9 +682,18 @@ pub struct AnimTypeRuntimeConfig {
     /// MakeInfantryOwner). AnimClass_Draw_SetPalette (Ares.dll 1000ACE0,
     /// hook 0x4232CE) draws the anim with it, and
     /// BulletClass_Draw_SetAnimPalette (1001A7B0, hook 0x468379) a bullet
-    /// whose Image names this AnimType; `AresCustomPalettes` in the sprite
+    /// whose Image names this AnimType; `CustomPalettes` (Ares branch) in the sprite
     /// atlas loads it for both.
     pub(crate) ares_custom_palette: Option<String>,
+    /// Phobos `AnimTypeExt::Palette` (`Body.cpp:81`) reads the same
+    /// `CustomPalette=` key unconditionally while Phobos plays; its
+    /// `CustomPalette` is constructed in `PaletteMode::Temperate`
+    /// (`Body.h:88`), whose `CreateConvert` is a 53-row Convert
+    /// (`Utilities/Constructs.cpp:104-108`). Kept apart from
+    /// `ares_custom_palette` so the Ares-way reader and its switch accounting
+    /// stay unchanged; the raw read is unrecorded (`phobos_shared_key_read`),
+    /// so the key does not turn Phobos on by itself.
+    pub(crate) phobos_custom_palette: Option<String>,
     /// Phobos `CreateUnit=` + `CreateUnit.Owner` (default `Victim`) +
     /// `CreateUnit.RemapAnim` (default no): `Some` when the animation names a
     /// unit type, which overrides the owner kind and permits remap.
@@ -941,7 +950,7 @@ pub struct AnimTypeRuntimeConfig {
     pub phobos_splash_anims: Option<Vec<String>>,
     pub phobos_splash_anims_pick_random: bool,
     pub phobos_extra_shadow: bool,
-/// Phobos `AnimTypeExt::Crater_DestroyTiberium` (`Nullable<bool>`):
+    /// Phobos `AnimTypeExt::Crater_DestroyTiberium` (`Nullable<bool>`):
     /// `None` inherits `[General] AnimCraterDestroyTiberium=`.
     pub phobos_crater_destroy_tiberium: Option<bool>,
     /// Phobos `AnimTypeExt::DetachedReport` (`ValueableIdx<VocClass>`, default
@@ -1008,6 +1017,7 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
             phobos_make_infantry_owner: _,
             ares_make_infantry_owner,
             ares_custom_palette,
+            phobos_custom_palette: _,
             phobos_create_unit: _,
             phobos_create_unit_inherit_facings: _,
             phobos_create_unit_inherit_turret_facings: _,
@@ -1100,7 +1110,7 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
             phobos_splash_anims: _,
             phobos_splash_anims_pick_random: _,
             phobos_extra_shadow: _,
-phobos_crater_destroy_tiberium: _,
+            phobos_crater_destroy_tiberium: _,
             phobos_detached_report: _,
             phobos_alt_palette_apply_lighting: _,
             phobos_alt_palette_use_invoker_fallback: _,
@@ -1685,6 +1695,9 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         } else {
             None
         },
+        phobos_custom_palette: crate::rules::phobos_switch::phobos_shared_key_read(|| {
+            section.read_name("CustomPalette", 2048).map(str::to_owned)
+        }),
         phobos_create_unit: create_unit,
         phobos_create_unit_inherit_facings: inherit_create_unit_facings,
         phobos_create_unit_inherit_turret_facings: inherit_create_unit_turret_facings,
@@ -1812,7 +1825,7 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         phobos_splash_anims,
         phobos_splash_anims_pick_random,
         phobos_extra_shadow,
-phobos_crater_destroy_tiberium,
+        phobos_crater_destroy_tiberium,
         phobos_detached_report,
         phobos_alt_palette_apply_lighting,
         phobos_alt_palette_use_invoker_fallback,
@@ -2470,6 +2483,14 @@ impl AnimTypeRuntimeConfig {
     /// loads the file itself, so this is the unresolved name.
     pub fn custom_palette(&self) -> Option<&str> {
         self.ares_custom_palette.as_deref()
+    }
+
+    /// The Phobos `AnimTypeExt::Palette` `CustomPalette=` name, read
+    /// unconditionally in the ART file. Phobos only consumes it through its
+    /// Tiled-draw hook (`0x004236F0`) and only while `phobos` is on; the name
+    /// remains unresolved (`~~~` stands for the theater extension).
+    pub fn phobos_custom_palette(&self) -> Option<&str> {
+        self.phobos_custom_palette.as_deref()
     }
 
     /// Whether this type itself reads a key whose AnimClass effect reaches
@@ -5321,7 +5342,8 @@ mod anim_runtime_metadata_tests {
             "[BARE]\nAltPalette=yes\n\
              [ENH]\nAltPalette=yes\nAltPalette.ApplyLighting=yes\n\
              AltPalette.UseInvokerFallback=yes\nTheaterPalette=no\n\
-             Tiled.Interval=40\nTiled.AlignToCenter=yes\n\
+             Tiled=yes\nTiled.Interval=40\nTiled.AlignToCenter=yes\n\
+             CustomPalette=axes~~~.pal\n\
              Translucency.Cloaked=50\n\
              Translucency.Keyframe0.Percentage=0\nTranslucency.Keyframe0.Value=25\n\
              Translucency.Keyframe1.Percentage=0.5\nTranslucency.Keyframe1.Value=75\n\
@@ -5334,6 +5356,7 @@ mod anim_runtime_metadata_tests {
         assert_eq!(bare.phobos_theater_palette, None);
         assert_eq!(bare.phobos_tiled_interval, 0);
         assert!(!bare.phobos_tiled_align_to_center);
+        assert_eq!(bare.phobos_custom_palette(), None);
         assert!(!bare.phobos_translucency.has_values());
         assert!(!bare.phobos_translucency_cloaked.has_values());
 
@@ -5343,6 +5366,12 @@ mod anim_runtime_metadata_tests {
         assert_eq!(enh.phobos_theater_palette, Some(false));
         assert_eq!(enh.phobos_tiled_interval, 40);
         assert!(enh.phobos_tiled_align_to_center);
+        assert_eq!(enh.phobos_custom_palette(), Some("axes~~~.pal"));
+        assert_eq!(
+            enh.custom_palette(),
+            None,
+            "the raw Phobos CustomPalette read does not populate the Ares field"
+        );
         assert_eq!(enh.phobos_translucency_cloaked.base(), Some(50));
         assert!(enh.phobos_translucency.has_values());
         assert_eq!(enh.phobos_translucency.keyframes().len(), 2);

@@ -341,6 +341,7 @@ fn retail_power_plant_slot_obeys_detail_without_pausing_its_ai() {
                     house_color: HouseColorIndex(0),
                 },
                 ShpSpriteEntry {
+                    custom_palette: false,
                     uv_origin: [0.0; 2],
                     uv_size: [1.0; 2],
                     pixel_size: [f32::from(image.frame_width), f32::from(image.frame_height)],

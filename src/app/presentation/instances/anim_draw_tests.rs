@@ -36,6 +36,7 @@ fn fixture(keys: &str) -> (SpriteAtlas, ShpSpriteKey, AnimTypeRuntimeConfig) {
         house_color: HouseColorIndex(2),
     };
     let entry = |page, offset_x, offset_y| ShpSpriteEntry {
+        custom_palette: false,
         page,
         offset_x,
         offset_y,
@@ -130,11 +131,13 @@ fn flat_has_one_flat_body_with_its_separate_minus_three_term() {
 fn the_tiled_column_rises_by_frame_zero_through_anim_pal_until_a_row_leaves_the_view() {
     let (source, key, config) = fixture("Tiled=yes\nFlat=yes\n");
     let tile = ShpSpriteEntry {
+        custom_palette: false,
         page: 3,
         source_palette: 9,
         ..*source.get(&key).unwrap()
     };
     let frame_zero = ShpSpriteEntry {
+        custom_palette: false,
         pixel_size: [8.0, 10.0],
         ..tile
     };
@@ -201,6 +204,49 @@ fn the_tiled_column_rises_by_frame_zero_through_anim_pal_until_a_row_leaves_the_
     assert_eq!(pieces.len(), 1);
     assert_eq!(pieces[0].instance.position, [103.0, 211.0]);
     assert_eq!(pieces[0].instance.z_adjust, -35.0);
+}
+
+#[test]
+fn tiled_custom_palette_frame_still_uses_a_53_row_temperate_light() {
+    // Phobos AnimTypeExt constructs CustomPalette in PaletteMode::Temperate
+    // (Ext/AnimType/Body.h:88), whose CreateConvert makes a 53-row Convert
+    // (Utilities/Constructs.cpp:104-108), the same row count as stock
+    // ANIM.PAL. The atlas entry's custom-palette marker must not shrink it.
+    let (source, key, config) = fixture("Tiled=yes\nFlat=yes\n");
+    let base = *source.get(&key).unwrap();
+    let custom = ShpSpriteEntry {
+        custom_palette: true,
+        page: 3,
+        ..base
+    };
+    let frame_zero = ShpSpriteEntry {
+        pixel_size: [8.0, 10.0],
+        ..custom
+    };
+    let atlas = SpriteAtlas::from_test_entries(HashMap::from([
+        (key.clone(), base),
+        (
+            crate::render::sprite_atlas::tiled_anim_key("ANIM", 1),
+            custom,
+        ),
+        (
+            crate::render::sprite_atlas::tiled_anim_key("ANIM", 0),
+            frame_zero,
+        ),
+    ]));
+    let pieces = drawn_pieces(&atlas, input(&atlas, &key, &config));
+    let tiles: Vec<_> = pieces
+        .iter()
+        .filter(|piece| piece.target == ObjectTexture::ShpPage(3))
+        .collect();
+    assert!(!tiles.is_empty());
+    for tile in tiles {
+        assert_eq!(
+            tile.instance.palette_light,
+            PaletteLight::plain(53, 600).with_colour_word(0x1234),
+            "Phobos Tiled CustomPalette uses a 53-row Temperate light"
+        );
+    }
 }
 
 #[test]
@@ -337,11 +383,13 @@ fn empty_body_bounds_still_draw_the_companion_shadow_at_the_resolved_point() {
 fn tiled_fixture(keys: &str) -> (SpriteAtlas, ShpSpriteKey, AnimTypeRuntimeConfig) {
     let (source, key, config) = fixture(&format!("Tiled=yes\n{keys}"));
     let tile = ShpSpriteEntry {
+        custom_palette: false,
         page: 3,
         source_palette: 9,
         ..*source.get(&key).unwrap()
     };
     let frame_zero = ShpSpriteEntry {
+        custom_palette: false,
         pixel_size: [8.0, 10.0],
         ..tile
     };

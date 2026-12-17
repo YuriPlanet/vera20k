@@ -18,7 +18,7 @@ support:
 [Animation]                       ; AnimationType
 Tiled.Interval=0                  ; 整数像素；0 或负值保持原版高度
 Tiled.AlignToCenter=no            ; 布尔，默认 no
-CustomPalette=                    ; Ares 自定义色盘文件名，例如 axes~~~.pal
+CustomPalette=                    ; AnimType 色盘文件名，例如 axes~~~.pal
 ```
 
 ## Tiled.Interval
@@ -35,4 +35,4 @@ CustomPalette=                    ; Ares 自定义色盘文件名，例如 axes~
 
 ## Tiled 色盘
 
-Phobos 的 `AnimClass_DrawIt_Tiled_Palette` 钩子（`0x004236F0`）将 Tiled 动画使用的色盘 Convert 替换为动画类型的 `CustomPalette=`。`CustomPalette=` 未设置或文件加载失败时，平铺列回退到 `ANIM.PAL`。该选择仅作用于 Tiled 动画类型且 Phobos 开启；图集注册与平铺绘制共用同一 `AnimPalette` 上下文和自定义色盘文件，因此绘制不会请求注册表未准备的键。非 Tiled 动画保持原有的色盘路径。
+Phobos `AnimTypeExt::LoadFromINI` 无条件读取 `CustomPalette=`（`Ext/AnimType/Body.cpp:81`），`AnimClass_DrawIt_Tiled_Palette` 钩子（`0x004236F0`）将 Tiled 动画使用的色盘 Convert 替换为该动画类型的自定义色盘。该钩子不检查 Ares 开关，也不检查 `IsVeins=`，因此在 Phobos 开启而 Ares 关闭时，`Tiled=yes` 动画（包括 `IsVeins=yes`）都会使用已加载的 `CustomPalette=`。`CustomPalette=` 未设置或文件加载失败时，平铺列回退到 `ANIM.PAL`。Phobos 以 `PaletteMode::Temperate` 构造该色盘（`Ext/AnimType/Body.h:88`），其 `CreateConvert` 创建 53 行 Convert（`Utilities/Constructs.cpp:104-108`），与原版 `ANIM.PAL` 行数相同，因此平铺 PaletteLight 在原版与自定义色盘下都保持 53 行。该选择仅作用于 Tiled 动画类型且 Phobos 开启；图集注册与平铺绘制共用同一 `AnimPalette` 上下文和自定义色盘文件，因此绘制不会请求注册表未准备的键。原始 `CustomPalette=` 名称与 Ares 自定义色盘路径分开保存：该键本身不会自动开启 Phobos 开关，非 Tiled 动画保持 Ares/普通色盘路径，图集条目记录该帧是否使用自定义色盘烘焙。

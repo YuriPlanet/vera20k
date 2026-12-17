@@ -287,6 +287,7 @@ pub fn prepare_sprite_atlas(
                         &mut shp_files,
                         asset_manager,
                         art_reg,
+                        rules,
                         anim_type,
                         loop_end,
                         *house_color,
@@ -984,11 +985,11 @@ pub fn prepare_sprite_atlas(
             });
         }
     }
-    let mut ares_palette_files: HashMap<String, Option<Palette>> = HashMap::new();
-    let mut ares_palettes = AresCustomPalettes::default();
+    let mut custom_palette_files: HashMap<String, Option<Palette>> = HashMap::new();
+    let mut custom_palettes = CustomPalettes::default();
     for key in &new_keys {
-        ares_palettes.register(key, rules, art, theater_ext, &mut |file| {
-            ares_palette_files
+        custom_palettes.register(key, rules, art, theater_ext, phobos, &mut |file| {
+            custom_palette_files
                 .entry(file.to_owned())
                 .or_insert_with(|| {
                     asset_manager
@@ -1013,7 +1014,7 @@ pub fn prepare_sprite_atlas(
                 &effects.type_ids,
                 &cell_palette_type_ids,
                 extra_available.then_some(&extra_palette_type_ids),
-                &ares_palettes,
+                &custom_palettes,
                 phobos,
             )
         })
@@ -1342,15 +1343,16 @@ pub fn prepare_sprite_atlas(
                 (palette, name)
             }
             SpritePaletteChoice::AresCustom => {
-                let name = ares_palettes
+                let name = custom_palettes
                     .file(&key)
                     .expect("chosen only when registered");
-                let palette = ares_palette_files[name]
+                let palette = custom_palette_files[name]
                     .as_ref()
                     .expect("registered only when loaded");
                 (palette, name)
             }
         };
+        let custom_palette = matches!(palette_choice, SpritePaletteChoice::AresCustom);
         let house_remap = key_house_remap(&key, palette_choice);
         let remap = (house_remap && key.house_color != crate::rules::house_colors::NO_REMAP)
             .then_some(key.house_color);
@@ -1367,6 +1369,7 @@ pub fn prepare_sprite_atlas(
             required: cell_drawer_type_ids.contains(&key.type_id.to_ascii_uppercase()),
             source: raster.sources.len() - 1,
             palette,
+            custom_palette,
             key,
         });
     }

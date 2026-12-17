@@ -45,8 +45,9 @@ pub(crate) fn build_fogged_instances(
         return ObjectLayerPass::default();
     }
     let sim = &runtime.simulation;
-    let Some(viewer) = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
-        .and_then(|owner| sim.interner().get(&owner))
+    let Some(viewer) =
+        crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
+            .and_then(|owner| sim.interner().get(&owner))
     else {
         return ObjectLayerPass::default();
     };
@@ -62,7 +63,8 @@ pub(crate) fn build_fogged_instances(
         house_colors: presentation.effective_house_color_map(),
         axis: super::depth_axis(&match_state.match_presentation),
         building_zshape: presentation
-            .atlases().building_zshape()
+            .atlases()
+            .building_zshape()
             .map(|zshape| zshape.frame_offset),
         view_left: crate::app::presentation::render::tactical_world_view(
             platform,
@@ -522,6 +524,7 @@ mod tests {
                     house_color: HouseColorIndex(1),
                 },
                 ShpSpriteEntry {
+                    custom_palette: false,
                     uv_origin: [0.0; 2],
                     uv_size: [1.0; 2],
                     pixel_size: [8.0; 2],
@@ -627,7 +630,10 @@ mod tests {
             assert_eq!(fixed.instance.position, original.instance.position);
             assert_eq!(fixed.instance.depth, original.instance.depth);
             if fixed.target != ObjectTexture::ShpPage(0) {
-                assert_eq!(fixed.instance.zshape_origin, original.instance.zshape_origin);
+                assert_eq!(
+                    fixed.instance.zshape_origin,
+                    original.instance.zshape_origin
+                );
             }
         }
 
@@ -652,9 +658,8 @@ mod tests {
         let owner = interner.intern("A");
         let building = interner.intern("TEST");
         let orphan = interner.intern("ORPHAN");
-        let art = IniFile::from_str(
-            "[TEST]\nFoundation=1x1\n[ORPHAN]\nXDrawOffset=-7\nYDrawOffset=42\n",
-        );
+        let art =
+            IniFile::from_str("[TEST]\nFoundation=1x1\n[ORPHAN]\nXDrawOffset=-7\nYDrawOffset=42\n");
         // ORPHAN is allocated after the [Animations] sweep (via DestroyAnim),
         // so its art body is unread (`art_body_read == false`) and SpriteAtlas
         // does not bake its art draw offsets; fogged.rs must not subtract them.
@@ -692,6 +697,7 @@ mod tests {
             ],
         };
         let entry = ShpSpriteEntry {
+            custom_palette: false,
             uv_origin: [0.0; 2],
             uv_size: [1.0; 2],
             pixel_size: [8.0; 2],

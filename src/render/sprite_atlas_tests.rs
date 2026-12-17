@@ -601,6 +601,7 @@ fn building_anim_shadow_frames_follow_each_attached_palette_context() {
                 &mut files,
                 &assets,
                 &art,
+                None,
                 "YATEST",
                 2,
                 color,
@@ -675,6 +676,20 @@ fn phobos_theater_palette_building_anim_keys_match_runtime_override() {
             ShpPaletteContext::GlobalAnim,
             HouseColorIndex(0),
         ),
+        (
+            // Phobos ctor hook 0x4226F6 defaults TheaterPalette to false for
+            // non-tile building slots even when ART says ShouldUseCellDrawer=yes.
+            "ShouldUseCellDrawer=yes\n",
+            true,
+            ShpPaletteContext::GlobalAnim,
+            HouseColorIndex(0),
+        ),
+        (
+            "ShouldUseCellDrawer=yes\n",
+            false,
+            ShpPaletteContext::AnimScheme,
+            HouseColorIndex(2),
+        ),
     ] {
         let art = ArtRegistry::from_ini(&crate::rules::ini_parser::IniFile::from_str(&format!(
             "[YATEST]\nShadow=yes\nLoopEnd=2\n{keys}"
@@ -689,6 +704,7 @@ fn phobos_theater_palette_building_anim_keys_match_runtime_override() {
             &mut files,
             &assets,
             &art,
+            None,
             "YATEST",
             2,
             house_color,
@@ -711,6 +727,184 @@ fn phobos_theater_palette_building_anim_keys_match_runtime_override() {
             "building anim keys must use the single effective palette context: {keys}"
         );
     }
+}
+
+/// A Phobos `AltPalette=yes` building slot has no `AnimClass::Owner` house
+/// (native ctor `0x421EA0` clears `+0x180`; `0x451890` never calls
+/// `SetOwnerHouse 0x424CA0`), so hook `0x4232E2` selects
+/// `AnimRemapDefaultColorScheme=`. Pre-registration must therefore request the
+/// same `AnimScheme` key the slot draw looks up, not the building owner's
+/// colour.
+#[test]
+fn phobos_building_slot_alt_palette_registers_default_scheme_for_runtime_key() {
+    let directory = StoredFrameTestDirectory::new();
+    std::fs::write(directory.0.join("YGTEST.SHP"), raw_shp(&[([2, 2], 1); 4]))
+        .expect("write four physical animation frames");
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let art = ArtRegistry::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[YATEST]\nShadow=yes\nLoopEnd=2\nShouldUseCellDrawer=no\nAltPalette=yes\n",
+    ));
+    let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [Colors]\nGold=0,0,0\nBlue=10,200,255\n\
+         [AudioVisual]\nAnimRemapDefaultColorScheme=Blue\n",
+    ))
+    .expect("Phobos rules");
+    assert!(rules.ares() == false);
+    let house_color = HouseColorIndex(2);
+    let config = art.anim_runtime_config("YATEST").expect("art config");
+    assert_eq!(
+        building_anim_palette_key(Some(config), true, Some(&rules), house_color),
+        (ShpPaletteContext::AnimScheme, HouseColorIndex(1)),
+        "AltPalette slot key uses AnimRemapDefaultColorScheme, not the building house"
+    );
+    let mut needed = HashSet::new();
+    let mut counts = HashMap::new();
+    let mut files = HashMap::new();
+    register_building_anim(
+        &mut needed,
+        &mut counts,
+        &mut files,
+        &assets,
+        &art,
+        Some(&rules),
+        "YATEST",
+        2,
+        house_color,
+        "tem",
+        "TEMPERATE",
+        true,
+        None,
+    );
+    assert!(needed.contains(&ShpSpriteKey {
+        palette_context: ShpPaletteContext::AnimScheme,
+        type_id: "YATEST".into(),
+        facing: 0,
+        frame: 0,
+        house_color: HouseColorIndex(1),
+    }));
+    assert!(needed.iter().all(|key| {
+        key.palette_context == ShpPaletteContext::AnimScheme
+            && key.house_color == HouseColorIndex(1)
+    }));
+}
+
+/// The real prepare transaction must register the same AltPalette
+/// `AnimScheme + AnimRemapDefaultColorScheme` key that a building-slot draw
+/// looks up, not the owning building's house colour. A slot Anim has no
+/// `AnimClass::Owner` (`0x421EA0` clears `+0x180`; `0x451890` and
+/// `BuildingClass::ChangeOwner 0x448260` never call `SetOwnerHouse 0x424CA0`),
+/// so hook `0x4232E2` uses the default scheme.
+#[test]
+fn prepare_sprite_atlas_registers_building_slot_alt_palette_default_scheme() {
+    let directory = StoredFrameTestDirectory::new();
+    std::fs::write(directory.0.join("GUN.SHP"), raw_shp(&[([2, 2], 1); 4]))
+        .expect("write building animation frames");
+    std::fs::write(directory.0.join("PLANT.SHP"), raw_shp(&[([2, 2], 2)]))
+        .expect("write building body");
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let rules_ini = crate::rules::ini_parser::IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [BuildingTypes]\n0=PLANT\n\
+         [PLANT]\nStrength=100\nImage=PLANT\nTurret=yes\nTurretAnim=GUN\n\
+         [Animations]\n0=GUN\n\
+         [AudioVisual]\nAnimRemapDefaultColorScheme=Gold\n\
+         [Colors]\nGold=0,0,0\nBlue=10,200,255\n",
+    );
+    let art_ini = crate::rules::ini_parser::IniFile::from_str(
+        "[PLANT]\nHeight=2\n\
+         [GUN]\nLayer=ground\nEnd=2\nShouldUseCellDrawer=no\nAltPalette=yes\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).expect("rules");
+    let mut art = ArtRegistry::from_ini(&art_ini);
+    art.bind_anim_frame_count_for_test("GUN", 2);
+    rules.install_art_data(art);
+    assert!(rules.phobos());
+    let object = rules.object("PLANT").expect("PLANT building type");
+    assert_eq!(
+        object.category,
+        crate::rules::object_type::ObjectCategory::Building
+    );
+    assert_eq!(object.turret_anim.as_deref(), Some("GUN"));
+    assert!(
+        crate::rules::art_data::shp_turret_anim_config(object).is_some(),
+        "rules turn TurretAnim into a building slot config"
+    );
+    assert_eq!(object.image, "PLANT");
+    let turret_config =
+        crate::rules::art_data::shp_turret_anim_config(object).expect("turret slot config");
+    assert_eq!(turret_config.anim_type, "GUN");
+    assert!(
+        rules
+            .art()
+            .resolve_metadata_entry("PLANT", "PLANT")
+            .is_some(),
+        "PLANT ART metadata resolves"
+    );
+    let colors = HouseColorMap::from([("Americans".to_owned(), HouseColorIndex(2))]);
+    let entities = crate::sim::entity_store::EntityStore::new();
+    let pairs: Vec<_> = object_pairs(&entities, &colors, &["PLANT"], None).collect();
+    assert_eq!(pairs, vec![("PLANT", HouseColorIndex(2))]);
+    let gun_config = rules
+        .art()
+        .anim_runtime_config("GUN")
+        .expect("GUN anim config");
+    assert!(gun_config.alt_palette, "GUN ART keeps AltPalette=yes");
+    assert_eq!(
+        rules.anim_remap_default_color_scheme,
+        HouseColorIndex(0),
+        "Gold is colour entry 0"
+    );
+    assert_eq!(
+        building_anim_palette_key(Some(gun_config), true, Some(&rules), HouseColorIndex(2)),
+        (ShpPaletteContext::AnimScheme, HouseColorIndex(0)),
+        "shared key helper selects the default scheme"
+    );
+    let prepared = prepare_sprite_atlas(
+        8192,
+        &entities,
+        false,
+        &assets,
+        &Palette::from_rgb(|i| [i, i, i]),
+        "tem",
+        "TEMPERATE",
+        Some(&rules),
+        Some(rules.art()),
+        &colors,
+        &["PLANT"],
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        None,
+        None,
+        None,
+    );
+    let PreparedSpriteAtlas::Raster(work, upload) = prepared else {
+        panic!("synthetic building slot must produce an atlas raster");
+    };
+    let (rendered, unrenderable, _) = upload.drawn(work.render()).expect("a drawn refresh");
+    let default_key = ShpSpriteKey {
+        palette_context: ShpPaletteContext::AnimScheme,
+        type_id: "GUN".into(),
+        facing: 0,
+        frame: 0,
+        house_color: HouseColorIndex(0),
+    };
+    assert!(
+        rendered.iter().any(|sprite| sprite.key == default_key),
+        "prepare must render AnimScheme with AnimRemapDefaultColorScheme=Gold; rendered={:?} unrenderable={:?}",
+        rendered
+            .iter()
+            .map(|sprite| &sprite.key)
+            .collect::<Vec<_>>(),
+        unrenderable
+    );
+    assert!(
+        !rendered.iter().any(|sprite| {
+            sprite.key.type_id == "GUN" && sprite.key.house_color == HouseColorIndex(2)
+        }),
+        "the building's house colour must not own a slot Anim key"
+    );
 }
 
 /// An SHP(TS) of raw frames at the canvas origin, each `size` filled with its
@@ -868,7 +1062,7 @@ fn retail_statue_bakes_against_the_theater_lib_palette() {
         &HashSet::new(),
         &HashSet::new(),
         Some(&HashSet::from(["CANEWY04".to_string()])),
-        &AresCustomPalettes::default(),
+        &CustomPalettes::default(),
         false,
     );
     assert_eq!(choice, SpritePaletteChoice::ExtraBuilding);
@@ -1566,30 +1760,6 @@ fn phobos_alt_palette_uses_owner_invoker_then_default_color_scheme() {
         anim_palette_color(&ownerless, Some(inv), &interner, &colors, Some(&rules)),
         Some(HouseColorIndex(1)),
         "only an ownerless anim uses AnimRemapDefaultColorScheme"
-    );
-    assert_eq!(
-        anim_palette_color_with_owner_house(
-            &ownerless,
-            Some(plain),
-            &interner,
-            &colors,
-            Some(&rules),
-            Some(russians),
-        ),
-        Some(HouseColorIndex(3)),
-        "a building-slot owner house overrides the Anim's own missing owner"
-    );
-    assert_eq!(
-        anim_palette_color_with_owner_house(
-            &owned,
-            Some(plain),
-            &interner,
-            &colors,
-            Some(&rules),
-            None,
-        ),
-        Some(HouseColorIndex(1)),
-        "a missing owner house uses AnimRemapDefaultColorScheme"
     );
     assert_eq!(
         anim_palette_color(&owned, Some(stock), &interner, &colors, Some(&rules)),
