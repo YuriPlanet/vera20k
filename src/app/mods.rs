@@ -439,6 +439,14 @@ fn resolve(
             format!("Could not load mod {folder}: {error}\n\nThis start uses the original game.")
         })?,
     };
+    // The manifest itself may be encrypted. In that case only the folder name is available.
+    if !crate::util::content_crypt::installed() && holds_encrypted_files(&dir) {
+        log::warn!("Mod {folder} is encrypted and no content decoder was handed over");
+        let title = ModDefinition::read(&dir)
+            .map(|info| info.title(&folder))
+            .unwrap_or_else(|_| folder.clone());
+        return Err(crate::i18n::tr_fill("VERA:ModEncrypted", &[("mod", &title)]));
+    }
     let info = ModDefinition::read(&dir)?;
     let title = info.title(&folder);
     let version = env!("VERA20K_VERSION");
@@ -452,12 +460,6 @@ fn resolve(
             "VERA:ModNeedsNewer",
             &[("mod", &title), ("needs", &needs), ("version", &version)],
         ));
-    }
-    // An encrypted mod reads only through the launcher's decoder: without one,
-    // its files would read as missing and the game would run on the rest.
-    if !crate::util::content_crypt::installed() && holds_encrypted_files(&dir) {
-        log::warn!("Mod {folder} is encrypted and no content decoder was handed over");
-        return Err(crate::i18n::tr_fill("VERA:ModEncrypted", &[("mod", &title)]));
     }
     Ok(ActiveMod {
         folder,

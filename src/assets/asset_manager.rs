@@ -121,6 +121,7 @@ impl LooseAsset {
             let file = std::fs::File::open(&self.path)?;
             let length = file.metadata()?.len();
             // An encrypted file's plaintext, a little shorter, may still fit.
+            #[cfg(all(any(unix, windows), not(target_os = "horizon")))]
             if length > maximum as u64
                 && let Some(sealed) = content_crypt::EncryptedFile::open_file(&file)?
             {

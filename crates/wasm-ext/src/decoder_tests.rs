@@ -75,5 +75,10 @@ fn a_decoder_that_loops_runs_out_of_budget() {
     assert!(err.contains("budget"), "{err}");
 }
 
-
-
+#[test]
+fn an_oversized_decoder_log_is_rejected() {
+    let noisy = XOR.replace("(i32.const 16) (i32.const 6)", "(i32.const 16) (i32.const 4097)");
+    let mut decoder = load(&noisy, &[1]).unwrap();
+    assert!(decoder.open(b"hdr").unwrap_err().contains("log line"));
+    assert!(decoder.take_log().is_empty());
+}

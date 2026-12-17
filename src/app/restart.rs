@@ -49,7 +49,10 @@ pub fn start_again(restart: Restart) {
         let passing = piped && crate::util::content_crypt::pass_to_child(&mut command);
         let mut child = command.spawn()?;
         if passing {
-            crate::util::content_crypt::finish_pass_to_child(&mut child);
+            // Exiting immediately would terminate the writer in the middle of the handoff.
+            crate::util::content_crypt::finish_pass_to_child(&mut child)?
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .map_err(std::io::Error::other)??;
         }
         Ok(child)
     });

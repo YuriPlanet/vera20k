@@ -398,9 +398,8 @@ impl MixArchive {
         })
     }
 
-    // WASI has no memory maps (memmap2's stub refuses every map), so the
-    // headless wasm determinism run reads each archive whole.
-    #[cfg(target_os = "wasi")]
+    // Without positional file reads, keep the sealed archive in memory.
+    #[cfg(any(target_os = "wasi", target_os = "horizon"))]
     fn open_file(path: &Path) -> Result<Self, AssetError> {
         let bytes = std::fs::read(path)?;
         if content_crypt::is_encrypted(&bytes) {
@@ -411,7 +410,8 @@ impl MixArchive {
 
     #[cfg(not(any(
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
-        target_os = "wasi"
+        target_os = "wasi",
+        target_os = "horizon"
     )))]
     fn open_file(path: &Path) -> Result<Self, AssetError> {
         let file = File::open(path)?;

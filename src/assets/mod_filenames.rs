@@ -36,14 +36,20 @@ fn read_decrypted(
     remaining: &mut Option<usize>,
     header: Option<HeaderProbe>,
 ) -> Option<Vec<u8>> {
-    let bytes = crate::util::content_crypt::read(path).ok()?;
-    if let Some(check) = header
-        && check(&bytes[..bytes.len().min(HEADER_LIMIT)]) != Ok(true)
-    {
-        return None;
+    use crate::util::content_crypt::EncryptedFile;
+
+    #[cfg(all(any(unix, windows), not(target_os = "horizon")))]
+    let file = EncryptedFile::open_file(&file_system::regular_file(path).ok()?).ok()??;
+    #[cfg(not(all(any(unix, windows), not(target_os = "horizon"))))]
+    let file = EncryptedFile::open_path(path).ok()??;
+    if let Some(check) = header {
+        let len = file.len().min(HEADER_LIMIT as u64) as usize;
+        if check(&file.read_vec(0, len).ok()?) != Ok(true) {
+            return None;
+        }
     }
-    reserve(bytes.len() as u64, limit, remaining)?;
-    Some(bytes)
+    reserve(file.len(), limit, remaining)?;
+    file.read_all().ok()
 }
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]

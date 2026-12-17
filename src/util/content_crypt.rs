@@ -466,9 +466,10 @@ impl Handoff {
 /// Hands the installed decoder on to a game process about to start: adds [`STDIN_FLAG`] and
 /// pipes its standard input. Call [`finish_pass_to_child`] once it has started. False, and
 /// nothing changed, when no decoder is installed.
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub fn pass_to_child(command: &mut std::process::Command) -> bool {
-    if !HANDOFF.lock().is_ok_and(|slot| slot.is_some()) {
+    if cfg!(all(target_arch = "wasm32", target_os = "unknown"))
+        || !HANDOFF.lock().is_ok_and(|slot| slot.is_some())
+    {
         return false;
     }
     command.arg(STDIN_FLAG).stdin(std::process::Stdio::piped());
@@ -476,17 +477,23 @@ pub fn pass_to_child(command: &mut std::process::Command) -> bool {
 }
 
 /// Writes the handoff to a child [`pass_to_child`] prepared, on a thread of its own so a child
-/// that never reads cannot block the caller.
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-pub fn finish_pass_to_child(child: &mut std::process::Child) {
-    let (Some(mut stdin), Some(handoff)) = (child.stdin.take(), HANDOFF.lock().ok().and_then(|slot| slot.clone())) else {
-        return;
-    };
-    let _ = std::thread::Builder::new().name("decoder-handoff".into()).spawn(move || {
-        if let Err(error) = handoff.write_to(&mut stdin) {
+/// that never reads cannot block the caller. A parent about to exit can wait for completion.
+pub fn finish_pass_to_child(
+    child: &mut std::process::Child,
+) -> io::Result<std::sync::mpsc::Receiver<io::Result<()>>> {
+    let mut stdin = child.stdin.take().ok_or_else(|| invalid("missing child input"))?;
+    let handoff = HANDOFF.lock().ok().and_then(|slot| slot.clone())
+        .ok_or_else(|| invalid("missing decoder handoff"))?;
+    let (done, completion) = std::sync::mpsc::channel();
+    std::thread::Builder::new().name("decoder-handoff".into()).spawn(move || {
+        let result = handoff.write_to(&mut stdin);
+        drop(stdin);
+        if let Err(error) = &result {
             log::warn!("Cannot hand the content decoder to a child process: {error}");
         }
-    });
+        let _ = done.send(result);
+    })?;
+    Ok(completion)
 }
 
 /// A test decoder and its files, for tests across crates: each block XORed with the key byte the

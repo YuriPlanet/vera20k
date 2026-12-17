@@ -407,8 +407,8 @@ fn start(
     // A map or mod the launcher handed over encrypted needs its decoder there too.
     let passing = crate::util::content_crypt::pass_to_child(&mut command);
     let mut child = command.spawn()?;
-    if passing {
-        crate::util::content_crypt::finish_pass_to_child(&mut child);
+    if passing && let Err(error) = crate::util::content_crypt::finish_pass_to_child(&mut child) {
+        log::warn!("Cannot start the map picture decoder handoff: {error}");
     }
     Ok(child)
 }

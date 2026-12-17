@@ -30,6 +30,10 @@ pub(crate) fn session_blob(g: &mut dyn Guest, out: i32, cap: i32) -> R<i32> {
 
 pub(crate) fn log(g: &mut dyn Guest, ptr: i32, len: i32) -> R<()> {
     charge(g, HOST_CALL_COST)?;
+    // Bound host memory independently of the guest's block-size budget.
+    if len > 4096 {
+        return Err(fail(g, crate::Invalid("decoder log line exceeds 4096 bytes".into())));
+    }
     let bytes = copy_input(g, ptr, len)?;
     let log = &mut g.ctx_mut().decoder_log;
     if log.len() == MAX_DECODER_LOG {
