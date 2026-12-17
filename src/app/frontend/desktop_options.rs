@@ -248,7 +248,8 @@ pub(super) fn run(
         .flatten();
     let mut output = patch_options(&before, &after, &bytes);
     let keyboard = if request.keyboard || request.edits_keys() {
-        keyboard::edit(&config, active, &before, &request, &mut output)?
+        // A combined save can change which commands the keyboard offers.
+        keyboard::edit(&config, active, &after, &request, &mut output)?
     } else {
         Value::Null
     };

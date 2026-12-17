@@ -111,6 +111,7 @@ fn native_fixture(input: &Value, before: &Value) -> (Simulation, RuleSet, u64) {
             "SCHPDEPL",
             false,
             &rules,
+            Some(&sim.houses),
         )
         .unwrap();
     }
@@ -406,6 +407,7 @@ fn stock_animation_constructor_matches_native_forward_reverse_and_rng() {
             "SCHPDEPL",
             reverse,
             &rules,
+            Some(&sim.houses),
         )
         .unwrap();
         let anim = sim.anim(anim_id).unwrap();
@@ -886,7 +888,13 @@ fn ammo_add_on_deploy_applies_when_the_animation_completes() {
     let (mut sim, rules, id) =
         begin_landing_cycle_with(&json!({"add_on_deploy": -2, "initial_ammo": 5}));
     assert_eq!(
-        sim.substrate.entities.get(id).unwrap().ammo().unwrap().current(),
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .ammo()
+            .unwrap()
+            .current(),
         5
     );
 
@@ -920,7 +928,13 @@ fn ammo_add_on_deploy_applies_when_the_animation_completes() {
         },
     );
     assert_eq!(
-        sim.substrate.entities.get(id).unwrap().ammo().unwrap().current(),
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .ammo()
+            .unwrap()
+            .current(),
         1
     );
 }

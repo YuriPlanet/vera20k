@@ -1074,14 +1074,16 @@ fn splits_projectile_check(
     target: u64,
     use_weapon_targeting: bool,
 ) -> bool {
-    let in_air = entities.get_with_status(target).is_some_and(|(entity, status)| {
-        crate::sim::movement::air_movement::is_high_flying(
-            entity,
-            status,
-            terrain,
-            Some((rules, interner)),
-        )
-    });
+    let in_air = entities
+        .get_with_status(target)
+        .is_some_and(|(entity, status)| {
+            crate::sim::movement::air_movement::is_high_flying(
+                entity,
+                status,
+                terrain,
+                Some((rules, interner)),
+            )
+        });
     if !use_weapon_targeting {
         return parent_aa || !in_air;
     }
@@ -1364,6 +1366,7 @@ fn admit_firing_effects(
             origin,
             velocity,
             context.owner_house,
+            None,
         );
         firing_report(
             &substrate.entities,
@@ -1508,6 +1511,7 @@ fn firing_anim(
     origin: ProjectileCoord,
     velocity: ProjectileVelocity,
     owner_house: InternedId,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let count = weapon.anim.len();
     if count == 0 {
@@ -1567,6 +1571,7 @@ fn firing_anim(
         rules,
         descriptor,
         coord,
+        houses,
     ) {
         let _ = substrate.set_anim_owner_house(anim, owner_house);
     }

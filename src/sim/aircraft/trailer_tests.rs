@@ -166,6 +166,7 @@ fn trailer_invalid_divisors_stop_before_construction_and_fail_the_frame() {
         &mut sim.alpha_shapes,
         plane,
         &rules,
+        Some(&sim.houses),
     )
     .expect("null Trailer bypasses division by zero");
     assert_eq!(constructor_state(&sim), before);
@@ -193,7 +194,8 @@ fn trailer_invalid_divisors_stop_before_construction_and_fail_the_frame() {
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             plane,
-            &rules
+            &rules,
+            Some(&sim.houses),
         )
         .is_err()
     );
@@ -235,7 +237,8 @@ fn trailer_invalid_divisors_stop_before_construction_and_fail_the_frame() {
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             plane,
-            &rules
+            &rules,
+            Some(&sim.houses),
         )
         .is_err()
     );

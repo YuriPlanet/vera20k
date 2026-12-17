@@ -2868,7 +2868,7 @@ impl Simulation {
                 &mut self.houses,
                 &mut self.power_states,
                 id,
-                rules.ares_form(),
+                rules.refreshes_temporal_factories(),
             );
         }
         //6F50FA calls the existing cloak/sensor owner before Tag34: its

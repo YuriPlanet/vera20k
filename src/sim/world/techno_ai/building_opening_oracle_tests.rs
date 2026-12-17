@@ -640,11 +640,7 @@ fn place_selects_the_original_house_order_and_primary_factory() {
     for row in controls["find"].as_array().unwrap() {
         let (mut sim, rules, owner, ids) = fixture(row["naval"] == 1);
         for (index, id) in ids.into_iter().enumerate() {
-            let (entity, mut hot) = sim
-                .substrate
-                .entities
-                .hot_slot_mut_for_test(id)
-                .unwrap();
+            let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
             // These controls supply flags and House insertion order. They
             // compare FindFactory, not the separate Limbo/sale producers.
             hot.status_mut()

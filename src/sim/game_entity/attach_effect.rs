@@ -1393,6 +1393,7 @@ mod receiver {
             rules,
             descriptor,
             world,
+            None,
         ) {
             //10058737..10058745 publishes the replacement before calling
             //old Anim.UnInit. Its pointer-expiry callback must compare

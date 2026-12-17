@@ -173,6 +173,7 @@ fn scene(rules: &RuleSet, input: &Value) -> (Simulation, AnimId) {
             ..AnimClassSpawnDescriptor::new(ty, rx, ry, sx, sy, z)
         },
         coord,
+        None,
     )
     .expect("reader-bound FLAMEGUY constructor");
     (sim, id)
@@ -588,16 +589,13 @@ fn stock_oil_derrick_death_weapon_produces_a_running_flameguy_in_master_frames()
         }
     }
     let actor_state = |id| {
-        sim.substrate
-            .entities
-            .core_of(id)
-            .map(|core| {
-                (
-                    core.health().current(),
-                    core.status().is_object_alive(),
-                    format!("{:?}", core.attack_target()),
-                )
-            })
+        sim.substrate.entities.core_of(id).map(|core| {
+            (
+                core.health().current(),
+                core.status().is_object_alive(),
+                format!("{:?}", core.attack_target()),
+            )
+        })
     };
     let (id, _) = first_runner.unwrap_or_else(|| {
         panic!(

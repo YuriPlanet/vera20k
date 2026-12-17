@@ -175,14 +175,16 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/movement/path_schedule.rs",
-        1,
+        3,
         "The worker selects route requests from ordered registrations and cursors alone. \
-         Map synchronization stays on the caller.",
+         Parallel slot-range enlist reads the same immutable registrations and slot map \
+         and writes only its own scratch. Map synchronization stays on the caller.",
     ),
     (
         "sim/parallel.rs",
-        14,
-        "the pool builder configures worker stacks and names; tasks run at their pinned callers",
+        15,
+        "the pool builder configures worker stacks and names, pool_threads \
+         reports the pool size, and tasks run at their pinned callers",
     ),
     (
         "sim/pathfinding/lib.rs",

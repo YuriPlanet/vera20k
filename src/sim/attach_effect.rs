@@ -61,24 +61,14 @@ pub(crate) fn attach_effect_duration_factors(
     rules: &crate::rules::ruleset::RuleSet,
 ) -> AttachEffectDurationFactors {
     let armor = entities.get(target_id).map_or(1.0, |target| {
-        let target_type = interner.object_type(target.type_ref(), rules);
-        let divisors = crate::sim::combat::receiver_divisors(
-            target,
-            target_type,
-            rules,
+        crate::sim::combat::current_armor_multiplier(
+            entities,
             interner,
             houses,
+            rules,
+            target_id,
             target.phobos_armor_multiplier(),
-        );
-        // `TechnoExt::GetCurrentArmorMultiplier`: unit * house * the
-        // AttachEffect product * the STRONGER rank divisor.
-        let mut armor = f64::from_bits(divisors.unit_armor.bits());
-        armor *= f64::from(f32::from_bits(divisors.house_type_armor.bits()));
-        armor *= divisors.ae_armor;
-        if let Some(rank) = divisors.rank_armor {
-            armor *= f64::from_bits(rank.bits());
-        }
-        armor
+        )
     });
     let firepower = invoker
         .and_then(|id| entities.get(id))

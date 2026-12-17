@@ -81,6 +81,7 @@ fn a_bouncing_chunk_plays_its_tiberian_sun_sounds() {
             y: 8 * 256 + 128,
             z: 20,
         },
+        None,
     )
     .unwrap();
     let mut sounds = Vec::new();

@@ -2135,7 +2135,7 @@ pub(crate) fn remove_gunner(
             &mut *power_states,
             transport_id,
             pax_id,
-            rules.ares_form(),
+            rules.refreshes_temporal_factories(),
         )
         && donor_rearming
     {

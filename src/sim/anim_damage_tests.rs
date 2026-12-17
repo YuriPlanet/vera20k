@@ -316,6 +316,7 @@ fn no_effects_accumulates_and_next_clears_the_same_retained_owner() {
         "FIRE3",
         &scene.rules,
         None,
+        Some(&scene.sim.houses),
     );
     let anim = scene.sim.anim(scene.anim).unwrap();
     assert_eq!(anim.damage_accumulator, NativeF64Bits::POSITIVE_ZERO);
@@ -421,6 +422,7 @@ fn attached_heal_anim_weapon_never_damages_nearby_objects() {
         &rules,
         AnimClassSpawnDescriptor::new(anim_type, rx, ry, sx, sy, z),
         world,
+        None,
     )
     .unwrap();
     set_anim_owner_object(

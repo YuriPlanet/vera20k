@@ -346,7 +346,9 @@ fn phobos_allow_deploy_controlled_mcv_transfers_control_to_the_yard() {
         Some(mcv_ring),
         "repacked MCV preserves the mind-control ring anim instead of destroying it on Limbo"
     );
-    let unit_ring_anim = sim.anim(mcv_ring).expect("repacked MCV ring anim stays alive");
+    let unit_ring_anim = sim
+        .anim(mcv_ring)
+        .expect("repacked MCV ring anim stays alive");
     assert!(
         !unit_ring_anim.runtime().inactive,
         "repacked MCV ring anim must remain active"
@@ -371,8 +373,14 @@ fn stock_deploy_and_repack_do_not_transfer_mind_control_when_phobos_is_off() {
          [SMIN]\nStrength=1000\nSpeed=4\nDeploysInto=SMCV\n\
          [SMCV]\nStrength=1000\nUndeploysInto=SMIN\nDeployFacing=0\nImmuneToPsionics=no\n",
         RULES
-            .replace("[VehicleTypes]\n0=MIND\n", "[VehicleTypes]\n0=MIND\n4=SMIN\n")
-            .replace("[BuildingTypes]\n0=YAPSYT\n", "[BuildingTypes]\n0=YAPSYT\n4=SMCV\n")
+            .replace(
+                "[VehicleTypes]\n0=MIND\n",
+                "[VehicleTypes]\n0=MIND\n4=SMIN\n"
+            )
+            .replace(
+                "[BuildingTypes]\n0=YAPSYT\n",
+                "[BuildingTypes]\n0=YAPSYT\n4=SMCV\n"
+            )
     );
     let rules = rules_from(&text);
     assert!(!rules.phobos());
@@ -417,8 +425,15 @@ fn stock_deploy_and_repack_do_not_transfer_mind_control_when_phobos_is_off() {
         "stock deploy does not transfer controller"
     );
     assert!(!link.permanent());
-    assert_eq!(link.ring_anim(), None, "stock deploy does not transfer ring anim");
-    assert!(victims(&sim, yuri).is_empty(), "controller releases the old unit");
+    assert_eq!(
+        link.ring_anim(),
+        None,
+        "stock deploy does not transfer ring anim"
+    );
+    assert!(
+        victims(&sim, yuri).is_empty(),
+        "controller releases the old unit"
+    );
 
     // Reverse conversion (repack) with stock rules also never transfers mind control.
     let fresh_building = spawn(&mut sim, &rules, "SMCV", "Americans", 26, 22);
@@ -544,6 +559,7 @@ fn native_mirage_ring_tail_uses_current_house_or_campaign_control_flags() {
             target,
             "MINDANIM",
             &rules,
+            Some(&sim.houses),
         );
         let owner = sim.interner.get("Americans").unwrap();
         let viewer = if input["viewer"] == input["owner"] {
@@ -2261,4 +2277,254 @@ fn ra2_can_capture_matches_game_exe_gates() {
         friendly,
         &rules
     ));
+}
+
+/// Phobos `MindControl.ThreatDelay=` (`[General]` `Valueable<int>`, default
+/// 0; `[Warhead]` `Nullable<int>` falling back to the global): a newly
+/// controlled victim's original side ignores it for automatic targeting until
+/// `CurrentFrame + delay`, a berserk or non-allied scanner ignores the delay,
+/// and a per-warhead explicit 0 suppresses a nonzero global.
+#[test]
+fn phobos_mind_control_threat_delay_capture_gate_and_warhead_override() {
+    let capture_rules = |warhead_override: &str| {
+        rules_from(
+            &RULES
+                .replace("[General]\n", "[General]\nMindControl.ThreatDelay=120\n")
+                .replace(
+                    "[Controller]\n",
+                    &format!("[Controller]\n{warhead_override}"),
+                ),
+        )
+    };
+    let shoot = |rules: &RuleSet, sim: &mut Simulation, yuri: u64, victim: u64| {
+        let warhead = sim.interner.intern("Controller");
+        let payload = crate::sim::projectile::ProjectilePayload::new(1, warhead, None, false);
+        let projectile_id = sim.substrate.allocate_stable_id();
+        sim.mind_control_detonation(
+            crate::sim::projectile::ProjectileDetonation {
+                projectile_id,
+                source_id: yuri,
+                target: crate::sim::projectile::ProjectileTarget::Entity(victim),
+                impact: crate::sim::projectile::ProjectileCoord::new(
+                    10 * 256 + 128,
+                    10 * 256 + 128,
+                    0,
+                ),
+                payload,
+                reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
+            },
+            rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+    };
+
+    let rules = capture_rules("");
+    assert!(rules.phobos());
+    assert_eq!(rules.mind_control.mind_control_threat_delay, 120);
+    assert_eq!(
+        rules
+            .warhead("Controller")
+            .unwrap()
+            .mind_control_threat_delay(),
+        None
+    );
+
+    let mut sim = sim(0x7EAD);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    sim.session.set_binary_frame_for_test(1000);
+    let victim = spawn(&mut sim, &rules, "E1", "Russians", 10, 10);
+    let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 30, 30);
+    shoot(&rules, &mut sim, yuri, victim);
+    assert_eq!(owner(&sim, victim), "YuriCountry");
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(victim)
+            .unwrap()
+            .seldom
+            .mind_control
+            .controlled_threat_frame(),
+        1120
+    );
+
+    let americans = sim.interner.intern("Americans");
+    let russians = sim.interner.intern("Russians");
+    let victim_entity = sim.substrate.entities.get(victim).unwrap();
+    assert!(
+        crate::sim::combat::combat_targeting::mind_control_threat_blocked(
+            &sim.substrate.entities,
+            &sim.interner,
+            Some(&sim.house_alliances),
+            &rules,
+            russians,
+            false,
+            victim_entity,
+            1000,
+        ),
+        "the original owner is blocked"
+    );
+    assert!(
+        !crate::sim::combat::combat_targeting::mind_control_threat_blocked(
+            &sim.substrate.entities,
+            &sim.interner,
+            Some(&sim.house_alliances),
+            &rules,
+            americans,
+            false,
+            victim_entity,
+            1000,
+        ),
+        "a non-allied scanner is not blocked"
+    );
+    assert!(
+        !crate::sim::combat::combat_targeting::mind_control_threat_blocked(
+            &sim.substrate.entities,
+            &sim.interner,
+            Some(&sim.house_alliances),
+            &rules,
+            russians,
+            true,
+            victim_entity,
+            1000,
+        ),
+        "a berserk scanner is not blocked"
+    );
+
+    let local_zero = capture_rules("MindControl.ThreatDelay=0\n");
+    assert_eq!(
+        local_zero
+            .warhead("Controller")
+            .unwrap()
+            .mind_control_threat_delay(),
+        Some(0)
+    );
+    let mut zero_sim = self::sim(0x7EAE);
+    crate::sim::arena_fixture::flat_ground(&mut zero_sim, &local_zero);
+    zero_sim.session.set_binary_frame_for_test(1000);
+    let zero_victim = spawn(&mut zero_sim, &local_zero, "E1", "Russians", 10, 10);
+    let zero_yuri = spawn(&mut zero_sim, &local_zero, "YURI", "YuriCountry", 30, 30);
+    shoot(&local_zero, &mut zero_sim, zero_yuri, zero_victim);
+    assert_eq!(
+        zero_sim
+            .substrate
+            .entities
+            .get(zero_victim)
+            .unwrap()
+            .seldom
+            .mind_control
+            .controlled_threat_frame(),
+        0,
+        "a per-warhead 0 suppresses the global delay"
+    );
+
+    let mut off_rules = capture_rules("");
+    off_rules.set_phobos_for_test(false);
+    let mut off_sim = self::sim(0x7EAF);
+    crate::sim::arena_fixture::flat_ground(&mut off_sim, &off_rules);
+    off_sim.session.set_binary_frame_for_test(1000);
+    let off_victim = spawn(&mut off_sim, &off_rules, "E1", "Russians", 10, 10);
+    let off_yuri = spawn(&mut off_sim, &off_rules, "YURI", "YuriCountry", 30, 30);
+    shoot(&off_rules, &mut off_sim, off_yuri, off_victim);
+    assert_eq!(
+        off_sim
+            .substrate
+            .entities
+            .get(off_victim)
+            .unwrap()
+            .seldom
+            .mind_control
+            .controlled_threat_frame(),
+        0,
+        "the Phobos master switch off leaves the field untouched"
+    );
+}
+
+#[test]
+fn phobos_mind_control_threat_delay_does_not_hold_permanent_control() {
+    let rules =
+        rules_from(&RULES.replace("[General]\n", "[General]\nMindControl.ThreatDelay=120\n"));
+    assert!(rules.phobos());
+    let shoot = |rules: &RuleSet, sim: &mut Simulation, yuri: u64, victim: u64| {
+        let warhead = sim.interner.intern("Controller");
+        let payload = crate::sim::projectile::ProjectilePayload::new(1, warhead, None, false);
+        let projectile_id = sim.substrate.allocate_stable_id();
+        sim.mind_control_detonation(
+            crate::sim::projectile::ProjectileDetonation {
+                projectile_id,
+                source_id: yuri,
+                target: crate::sim::projectile::ProjectileTarget::Entity(victim),
+                impact: crate::sim::projectile::ProjectileCoord::new(
+                    10 * 256 + 128,
+                    10 * 256 + 128,
+                    0,
+                ),
+                payload,
+                reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
+            },
+            rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+    };
+    for ares in [false, true] {
+        let mut rules = rules.clone();
+        rules.set_ares_for_test(ares);
+        let mut sim = self::sim(0x7EB0 + u64::from(ares));
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        sim.session.set_binary_frame_for_test(1000);
+        let victim = spawn(&mut sim, &rules, "E1", "Russians", 10, 10);
+        let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 30, 30);
+        shoot(&rules, &mut sim, yuri, victim);
+        let russians = sim.interner.intern("Russians");
+        let yuri_owner = sim.interner.intern("YuriCountry");
+        assert!(
+            crate::sim::combat::combat_targeting::mind_control_threat_blocked(
+                &sim.substrate.entities,
+                &sim.interner,
+                Some(&sim.house_alliances),
+                &rules,
+                russians,
+                false,
+                sim.substrate.entities.get(victim).unwrap(),
+                1000,
+            ),
+            "temporary control records the threat delay first (ares={ares})"
+        );
+        let mut effects = crate::sim::world::FrameEffects::default();
+        if ares {
+            assert!(sim.ares_apply_perma_mc(victim, yuri_owner, &rules, None, &mut effects));
+        } else {
+            sim.perma_capture(victim, yuri_owner, &rules, None, &mut effects);
+        }
+        let entity = sim.substrate.entities.get(victim).unwrap();
+        let link = &entity.seldom.mind_control;
+        assert!(
+            link.permanent(),
+            "permanent control is recorded (ares={ares})"
+        );
+        assert_eq!(
+            link.controller(),
+            None,
+            "permanent control has no controller"
+        );
+        assert_eq!(
+            link.controlled_threat_frame(),
+            0,
+            "permanent control does not keep the temporary threat delay (ares={ares})"
+        );
+        assert!(
+            !crate::sim::combat::combat_targeting::mind_control_threat_blocked(
+                &sim.substrate.entities,
+                &sim.interner,
+                Some(&sim.house_alliances),
+                &rules,
+                russians,
+                false,
+                entity,
+                1000,
+            ),
+            "the original owner may target a permanently controlled victim at once (ares={ares})"
+        );
+    }
 }

@@ -726,8 +726,7 @@ pub(crate) fn radiation_reaches_building(
                 }
                 rules.radiation.use_global_rad_application_delay
                     || (effective.application_delay_building > 0
-                        && binary_frame
-                            .is_multiple_of(effective.application_delay_building as u32))
+                        && binary_frame.is_multiple_of(effective.application_delay_building as u32))
             })
         },
     )

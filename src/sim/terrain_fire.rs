@@ -77,6 +77,7 @@ pub(crate) fn terrain_catch_fire(
     alpha_shapes: &mut AlphaShapes,
     terrain_id: u64,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) -> bool {
     let Some(terrain) = terrain_objects.get(terrain_id) else {
         return false;
@@ -129,6 +130,7 @@ pub(crate) fn terrain_catch_fire(
             rules,
             descriptor,
             world,
+            houses,
         ) {
             let z_adjust = substrate.anims.get(anim).map_or(0, |anim| anim.z_adjust());
             substrate.set_anim_z_adjust(anim, z_adjust.wrapping_sub(TREE_FIRE_Z_DROP));
@@ -232,6 +234,7 @@ pub(crate) fn ares_spread_forest_fire(
                 alpha_shapes,
                 neighbour,
                 rules,
+                None,
             );
         }
     }

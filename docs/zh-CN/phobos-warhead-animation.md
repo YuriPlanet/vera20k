@@ -68,7 +68,8 @@ AnimZAdjust=                       ; 整数；缺省时回退到 [AudioVisual] W
 
 `bullet_effects` 负责构造。它在 `PlayAnimAboveSurface=yes` 时把动画抬到格子
 地面，在 `PlayAnimUnderground=no` 时丢弃落到地面以下的动画，应用 `AnimZAdjust`
-（缺省回退到 `[AudioVisual] WarheadAnimZAdjust`），然后按 Phobos 的顺序逐项处理：
+（缺省回退到 `[AudioVisual] WarheadAnimZAdjust`；显式写 `AnimZAdjust=0` 不算
+未设置，它会用 0 覆盖全局值，使用动画自身的 art `ZAdjust`），然后按 Phobos 的顺序逐项处理：
 先按 `ScatterMin..ScatterMax` 个 cell 散点，再构造动画（构造器会为
 `RandomRate=`、弹跳与流星等抽取消耗 Scenario RNG），最后才选择归属方
 （`SetAnimOwnerHouseKind`，包括随机归属方的抽取）。`CreateAll` 的每一项都重复

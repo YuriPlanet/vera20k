@@ -1223,6 +1223,14 @@ impl RuleSet {
         self.npatch_fixes() || (self.fixes_original_bugs() && !self.ares)
     }
 
+    /// Recheck a factory's production queue on temporal freeze and release.
+    /// Ares already does this. The optional gameplay fixes reuse that same
+    /// queue update without enabling any other Ares rules.
+    #[inline]
+    pub fn refreshes_temporal_factories(&self) -> bool {
+        self.ares_form() || self.fixes_original_bugs()
+    }
+
     /// Whether a temporal erase pays the attacker only Record_The_Kill's
     /// alliance-gated award, as NPatch's fix (issue #2942): under NPatch's
     /// fixes or [`Self::fixes_original_bugs`]. Natively the Update's

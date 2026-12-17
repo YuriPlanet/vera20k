@@ -582,6 +582,7 @@ impl Simulation {
                     coord,
                     0,
                     1,
+                    Some(&self.houses),
                 ) {
                     install_ares_firewall_anim(
                         &mut self.substrate.entities,
@@ -640,6 +641,7 @@ impl Simulation {
                         coord,
                         1,
                         0,
+                        Some(&self.houses),
                     ) {
                         self.fog.inherit_object_fog(id, anim);
                         install_ares_firewall_anim(
@@ -686,9 +688,12 @@ fn ares_firewall_flags(
         let Some(neighbour) = ares_cell_building(occupancy, terrain, x + dx, y + dy) else {
             continue;
         };
-        let linked = entities.get_with_status(neighbour).is_some_and(|(other, status)| {
-            other.owner() == owner && !status.in_limbo() && status.is_object_alive()
-        }) && ares_is_firewall(entities, interner, neighbour, rules);
+        let linked = entities
+            .get_with_status(neighbour)
+            .is_some_and(|(other, status)| {
+                other.owner() == owner && !status.in_limbo() && status.is_object_alive()
+            })
+            && ares_is_firewall(entities, interner, neighbour, rules);
         if linked {
             flags |= 1 << (direction >> 1);
         }
@@ -1529,7 +1534,9 @@ impl Simulation {
                     effects,
                 );
                 self.object_placement_scope.close(bracket);
-                if let Some((entity, mission)) = self.substrate.entities.get_mut_with_mission(section) {
+                if let Some((entity, mission)) =
+                    self.substrate.entities.get_mut_with_mission(section)
+                {
                     crate::sim::mission::authority::queue_entity_mission_deferred(
                         entity,
                         mission,
@@ -1764,6 +1771,7 @@ fn ares_firestorm_anim(
     coord: crate::sim::anim_class::AnimWorldCoord,
     delay: u16,
     loop_count: i32,
+    houses: Option<&crate::sim::houses::Houses>,
 ) -> Option<crate::sim::anim_class::AnimId> {
     let type_name = interner.intern(name);
     let (rx, ry, sub_x, sub_y, z) = coord.to_cell_sub_z();
@@ -1797,6 +1805,7 @@ fn ares_firestorm_anim(
         rules,
         descriptor,
         coord,
+        houses,
     ) {
         Ok(anim) => Some(anim),
         Err(error) => {

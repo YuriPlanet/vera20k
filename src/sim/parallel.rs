@@ -324,6 +324,12 @@ pub fn drop_on_pool<T: Send + 'static>(value: T) {
     drop(value);
 }
 
+/// The worker pool's thread count. Callers use it only to decide whether to
+/// split independent work across the pool; results keep item order.
+pub fn pool_threads() -> usize {
+    rayon::current_num_threads()
+}
+
 /// rayon's global pool as the game starts it: each worker has the game's
 /// stack and a name. A helper's item runs on the calling thread or on a
 /// worker ([`side_by_side`]), so with rayon's default 2 MiB a deep item that

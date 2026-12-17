@@ -172,7 +172,8 @@ fn ares_a_burning_tree_spreads_to_its_flammable_neighbours() {
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         700,
-        &rules
+        &rules,
+        Some(&sim.houses),
     ));
     assert!(
         !terrain_catch_fire(
@@ -195,7 +196,8 @@ fn ares_a_burning_tree_spreads_to_its_flammable_neighbours() {
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             700,
-            &rules
+            &rules,
+            Some(&sim.houses),
         ),
         "a burning tree refuses"
     );

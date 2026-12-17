@@ -330,13 +330,10 @@ fn actor_input(entities: &mut crate::sim::entity_store::EntityStore, id: u64, na
             int(&native["dispatch"][1]),
         ),
     });
-    entities
-        .body_facing_mut_for_test(id)
-        .unwrap()
-        .snap(
-            native["primary_facing"][0].as_u64().unwrap() as u16,
-            int(&native["frame"]) as u32,
-        );
+    entities.body_facing_mut_for_test(id).unwrap().snap(
+        native["primary_facing"][0].as_u64().unwrap() as u16,
+        int(&native["frame"]) as u32,
+    );
     entities
         .attack_target_mut_for_test(id)
         .unwrap()
@@ -1140,16 +1137,8 @@ fn original_unit_move_deployment_guards_match_mission_dispatch() {
         let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
         let mission = hot.mission();
         let expected = &after["actor"];
-        assert_eq!(
-            mission.current().raw(),
-            int(&expected["mission"]),
-            "{name}"
-        );
-        assert_eq!(
-            mission.queued().raw(),
-            int(&expected["queued"]),
-            "{name}"
-        );
+        assert_eq!(mission.current().raw(), int(&expected["mission"]), "{name}");
+        assert_eq!(mission.queued().raw(), int(&expected["queued"]), "{name}");
         assert_eq!(
             mission.handler_state(),
             int(&expected["status"]) as u32,
@@ -1284,7 +1273,11 @@ fn a_guarding_war_factory_draws_its_rate_after_clearing_its_bib() {
         .spawn_object("GAWEAP", "Russians", 12, 12, 0, &rules)
         .unwrap();
     let now = sim.session.binary_frame();
-    let (entity, mission) = sim.substrate.entities.get_mut_with_mission(factory).unwrap();
+    let (entity, mission) = sim
+        .substrate
+        .entities
+        .get_mut_with_mission(factory)
+        .unwrap();
     mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(MissionType::Guard),
         suspended: MissionId::NONE,

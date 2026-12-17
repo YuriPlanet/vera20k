@@ -67,6 +67,9 @@ pub(super) struct DrawPassData<'a> {
     pub fogged_objects: &'a super::draw_plan_lowering::ObjectLayerPass,
     pub building_status_text:
         &'a crate::app::presentation::ui_overlays::BuildingStatusTextInstances,
+    /// Kratos `BuildingRange.Mode=SHP` atlas file name for the frame's
+    /// `building_range_shapes` stream, when that mode drew.
+    pub building_range_shape: Option<&'a str>,
     pub surface_effects: crate::render::terrain_draw::SurfaceLineBatch,
     pub tactical_lines: crate::render::terrain_draw::SurfaceLineBatch,
     pub persistent_lights: std::ops::Range<usize>,
@@ -1091,6 +1094,30 @@ pub(super) fn dispatch_draw_passes<S>(
             .and_then(|overlay| overlay.placement_shape()),
         pool.get("placement"),
     ) {
+        renderer.batch_renderer.draw_with_buffer_passthrough(
+            &mut pass,
+            shape.texture(),
+            buffer,
+            count,
+        );
+    }
+    // Kratos `BuildingRange` (`TacticalClass_Draw_Placement_Recheck 0x6D5116`)
+    // runs after stock PLACE cells and before the Phobos ghost (`0x6D528A`).
+    draw_pooled_surface_strokes(
+        &mut pass,
+        &renderer.batch_renderer,
+        pool,
+        "building_range_lines",
+    );
+    if let Some(name) = data.building_range_shape
+        && let Some((buffer, count)) = pool.get("building_range_shapes")
+        && count > 0
+        && let Some(shape) = match_state
+            .match_presentation
+            .atlases()
+            .selection_overlay()
+            .and_then(|overlay| overlay.building_range_shape(name))
+    {
         renderer.batch_renderer.draw_with_buffer_passthrough(
             &mut pass,
             shape.texture(),

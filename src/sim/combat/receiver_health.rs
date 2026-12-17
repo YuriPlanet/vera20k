@@ -39,6 +39,7 @@ struct ReceiverHealthHost<'world, 'input, 'effects> {
     rules: &'input RuleSet,
     effects: FrameEffects<'effects>,
     execute_world_callbacks: bool,
+    suppress_attacked_tags: bool,
     #[cfg(any(test, feature = "test-support"))]
     reached_exact_zero: bool,
 }
@@ -70,6 +71,9 @@ impl ReceiverHealthHost<'_, '_, '_> {
 impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
     fn npatch_fixes(&self) -> bool {
         self.rules.npatch_fixes()
+    }
+    fn suppress_attacked_tags(&self) -> bool {
+        self.suppress_attacked_tags
     }
     fn health(&self) -> Option<super::Health> {
         self.world.substrate.entities.health(self.event.target_id)
@@ -295,12 +299,48 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
     }
 }
 
+/// How one accepted Psychedelic hit changes the target's berserk state.
+/// Phobos replaces `0x701D6B` (`Ext/WarheadType/Hooks.cpp:693-711`) and
+/// combines the old `BerzerkDurationLeft` with the raw kernel damage via
+/// `CalcValueWithStackingMode`; a result `<= 0` jumps to `0x701DBA` without
+/// touching the active flag, team, target or mission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct PsychedelicTransition {
+    pub(super) duration: i32,
+    pub(super) activates: bool,
+}
+
+/// Compute a Psychedelic hit's timer transition. Stock (`Phobos` off) always
+/// installs the raw kernel value and runs the native activation block.
+pub(super) fn psychedelic_transition(
+    rules: &RuleSet,
+    warhead: Option<&crate::rules::warhead_type::WarheadType>,
+    current_timer: i32,
+    raw_value: i32,
+) -> PsychedelicTransition {
+    if !rules.phobos() {
+        return PsychedelicTransition {
+            duration: raw_value,
+            activates: true,
+        };
+    }
+    let mode = warhead
+        .and_then(crate::rules::warhead_type::WarheadType::psychedelic_stacking_mode)
+        .unwrap_or(rules.combat_damage.psychedelic_stacking_mode);
+    let duration = mode.apply(current_timer, raw_value);
+    PsychedelicTransition {
+        duration,
+        activates: duration > 0,
+    }
+}
+
 pub(super) fn commit_receiver_health(
     event: &EntityDamageEvent,
     caller_damage: &mut ReceiverDamage,
     world: &mut Simulation,
     rules: &RuleSet,
     receiver_outcome: Option<ResolvedReceiveDamage>,
+    psychedelic_transition: Option<PsychedelicTransition>,
     effects: &mut FrameEffects<'_>,
     execute_world_callbacks: bool,
 ) -> Option<ReceiverHealthCommit> {
@@ -332,8 +372,16 @@ pub(super) fn commit_receiver_health(
     if let Some(value) = receive_outcome.psychedelic_value {
         //701D71..701DBA returns before Object and Techno's own tail.
         //The caller owns team removal before, then target-clear/Hunt after.
+        //Phobos' 0x701D6B hook writes the combined timer; `activates` is
+        //false for a <=0 result, which skips 0x701D71..0x701DB9.
+        let transition = psychedelic_transition.unwrap_or(PsychedelicTransition {
+            duration: value,
+            activates: true,
+        });
         let target = world.substrate.entities.get_mut(target_id)?;
-        target.berserk_mut().start(value);
+        target
+            .berserk_mut()
+            .apply_psychedelic(transition.duration, transition.activates);
         return Some(ReceiverHealthCommit {
             building_entry_frame,
             state: damage::DamageState::Damaged,
@@ -392,6 +440,11 @@ pub(super) fn commit_receiver_health(
                 .module_decides(vera20k_wasm_ext_abi::triggers::EVENT_TAKE_DAMAGE)
             || (super::world_receiver::callbacks_enabled(&world.receiver_fixture)
                 && world.trigger_runtime.object_tag(target_id).is_some()));
+    let suppress_attacked_tags = rules.phobos()
+        && world
+            .interner
+            .warhead_type(event.warhead_ref, rules)
+            .is_some_and(|warhead| warhead.nonprovocative());
     let mut host = ReceiverHealthHost {
         world: &mut *world,
         event,
@@ -399,6 +452,7 @@ pub(super) fn commit_receiver_health(
         rules,
         effects: effects.reborrow(),
         execute_world_callbacks,
+        suppress_attacked_tags,
         #[cfg(any(test, feature = "test-support"))]
         reached_exact_zero: false,
     };
@@ -444,42 +498,41 @@ pub(super) fn commit_receiver_health(
     };
     let attacker_owner = event.source_house.or(live_source_owner);
     // Apply the immediate live-owner house anger update after health commit.
-    let house_threat_delta = if reached_survivor_postlude
-        && let Some(source_owner) = live_source_owner
-    {
-        let resolved = if world_unchanged {
-            Some((initial_victim_owner, initial_ty))
-        } else {
-            world.substrate.entities.get(target_id).and_then(|target| {
-                let ty = world.interner.object_type(target.type_ref(), rules)?;
-                Some((target.owner(), ty))
-            })
-        };
-        if let Some((victim_owner, ty)) = resolved {
-            let delta = receiver_anger_delta(final_packet, ty.strength, rules.type_cost(ty));
-            if execute_world_callbacks {
-                update_anger_nodes(
-                    &mut world.houses,
-                    &world.house_alliances,
-                    &world.interner,
-                    victim_owner,
-                    source_owner,
-                    delta,
-                    world.session.rule_policy(),
-                    rules.ares_form(),
-                    crate::sim::house_strategy::NearestEnemy::of(
-                        rules,
-                        world.map.resolved_terrain.as_ref(),
-                    ),
-                );
+    let house_threat_delta =
+        if reached_survivor_postlude && let Some(source_owner) = live_source_owner {
+            let resolved = if world_unchanged {
+                Some((initial_victim_owner, initial_ty))
+            } else {
+                world.substrate.entities.get(target_id).and_then(|target| {
+                    let ty = world.interner.object_type(target.type_ref(), rules)?;
+                    Some((target.owner(), ty))
+                })
+            };
+            if let Some((victim_owner, ty)) = resolved {
+                let delta = receiver_anger_delta(final_packet, ty.strength, rules.type_cost(ty));
+                if execute_world_callbacks {
+                    update_anger_nodes(
+                        &mut world.houses,
+                        &world.house_alliances,
+                        &world.interner,
+                        victim_owner,
+                        source_owner,
+                        delta,
+                        world.session.rule_policy(),
+                        rules.ares_form(),
+                        crate::sim::house_strategy::NearestEnemy::of(
+                            rules,
+                            world.map.resolved_terrain.as_ref(),
+                        ),
+                    );
+                }
+                Some(delta)
+            } else {
+                None
             }
-            Some(delta)
         } else {
             None
-        }
-    } else {
-        None
-    };
+        };
     let mut entered_techno_death = state == damage::DamageState::Dead;
     let mut postmortem_candidate = None;
     let mut positive_postlude = None;

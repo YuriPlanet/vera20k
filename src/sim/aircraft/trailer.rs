@@ -48,6 +48,7 @@ pub(crate) fn emit_aircraft_trailer(
     alpha_shapes: &mut AlphaShapes,
     id: u64,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) -> Result<(), String> {
     let Some(entity) = substrate.entities.get(id) else {
         return Ok(());
@@ -102,6 +103,7 @@ pub(crate) fn emit_aircraft_trailer(
         descriptor,
         coord,
         AnimConstructorInput::Runtime,
+        houses,
     )
     .map(|_| ())
     .map_err(|error| format!("AircraftClass::AI414F42 trailer: {error}"))

@@ -2880,6 +2880,8 @@ fn emit_building_anims(
                         instance,
                         [coord.x, coord.y, coord.z],
                     ),
+                    extra_shadow: rules.is_none_or(|rules| !rules.phobos())
+                        || config.is_none_or(|config| config.phobos_extra_shadow),
                     body: SpriteInstance {
                         depth: anim_depth,
                         tint: anim_tint,

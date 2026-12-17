@@ -203,6 +203,29 @@ pub(crate) fn pick_infantry_sublocation(
         .map(|spot| (spot, deck))
 }
 
+/// `MapClass::PickInfantrySublocation(coords, true)` (`0x004ACA10`): the
+/// priority arm skips contents and the gate, taking only the preferred
+/// infantry slot on the cell's ground/deck plane.
+pub(crate) fn pick_infantry_sublocation_priority(
+    terrain: Option<&ResolvedTerrainGrid>,
+    coords: DriveCoord,
+) -> DriveCoord {
+    let Some(terrain) = terrain else {
+        return coords;
+    };
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+    let cell = cells.lookup_world(coords.x, coords.y);
+    let (level, _) = cells.ground_fields(cell);
+    let deck =
+        cell_kernel::selects_infantry_bridge_layer(cells.flags(cell) & 0x100 != 0, level, coords.z);
+    let slot = cell_kernel::infantry_preferred_spot(CellQueryPoint {
+        x: coords.x,
+        y: coords.y,
+    });
+    let floor = super::ground_pose::query_ground_height(&cells, coords).unwrap_or(0);
+    super::walk_head::selected_head(coords, slot, floor, deck)
+}
+
 impl crate::sim::world::Simulation {
     /// `MapClass::GetCellAt @ 0x00565730` for `point`, then
     /// [`place_infantry_in_native_cell`] on that cell's ground plane without

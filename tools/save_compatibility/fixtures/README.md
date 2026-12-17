@@ -108,7 +108,8 @@ and executes the saved command before it accepts the fixture.
 | `phobos-warhead-anim.sav` | `phobos-firing-anim` (converted) | `skirmish` |
 | `kratos-anim-damage.sav` | `phobos-warhead-anim` (converted) | `skirmish` |
 | `phobos-parasite-grapple.sav` | `kratos-anim-damage` (converted) | `skirmish` |
-| `phobos-jumpjet-overrides.sav` | current writer (converted from `phobos-parasite-grapple`) | `skirmish` |
+| `phobos-jumpjet-overrides.sav` | `phobos-parasite-grapple` (converted) | `skirmish` |
+| `phobos-mind-control-threat-delay.sav` | current writer (converted from `phobos-jumpjet-overrides`) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -439,7 +440,15 @@ converted through the Phobos warhead Jumpjet override writer's migration,
 layout `0xEE1DA9BB`. It adds `ProcessedType::warhead_jumpjet`, retaining each
 warhead type's nine nullable `Jumpjet*` overrides. Every earlier world converts
 with all nine overrides unset, so each lifted target keeps its own TechnoType
-Jumpjet block. It is the current writer's frozen player save.
+Jumpjet block. It was the current writer's frozen player save until the next
+layout change added another.
+
+The `phobos-mind-control-threat-delay` fixture is the `phobos-jumpjet-overrides`
+world converted through the Phobos mind-control threat-delay writer's migration,
+layout `0x9D4F5675`. It adds `MindControlLink::controlled_threat_frame`, the
+absolute frame through which the victim's original side ignores it as an
+automatic target. Every earlier world converts with zero, no pending delay. It
+is the current writer's frozen player save.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

@@ -129,6 +129,7 @@ pub mod insignia_type;
 pub mod invulnerability_rules;
 pub mod kratos_ai_attack_friendlies;
 pub mod kratos_base_normal;
+pub mod kratos_building_range;
 pub mod kratos_crawling_flh;
 pub mod kratos_debris;
 pub mod kratos_freeze;
@@ -191,6 +192,7 @@ pub mod phobos_power_plant_enhancer;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_prone_speed_tests.rs"]
 mod phobos_prone_speed_tests;
+pub mod phobos_psychedelic;
 pub mod phobos_radiation;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_reinforcement_spawn_tests.rs"]
@@ -305,6 +307,8 @@ pub mod jumpjet_params;
 mod kratos_ai_attack_friendlies_tests;
 #[cfg(all(test, tests_rules_a_n))]
 mod kratos_base_normal_tests;
+#[cfg(all(test, tests_rules_a_n))]
+mod kratos_building_range_tests;
 #[cfg(all(test, tests_rules_a_n))]
 mod kratos_crawling_flh_tests;
 #[cfg(all(test, tests_rules_a_n))]

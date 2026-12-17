@@ -1181,11 +1181,7 @@ fn start_charge_anim(
     else {
         return;
     };
-    let damaged = requested_damage_state(
-        health,
-        object.strength,
-        rules.general.condition_yellow,
-    );
+    let damaged = requested_damage_state(health, object.strength, rules.general.condition_yellow);
     let garrisoned = !entity.passenger_role().occupants().is_empty();
     let _ = set_building_anim_slot(
         object_placement_scope_depth,

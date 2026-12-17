@@ -725,6 +725,7 @@ pub(crate) fn attach_drain_anim(
     alpha_shapes: &mut AlphaShapes,
     drainer_id: u64,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let Some(anim_name) = rules.combat_damage.drain_animation_type.as_deref() else {
         return;
@@ -770,6 +771,7 @@ pub(crate) fn attach_drain_anim(
         rules,
         descriptor,
         coord,
+        houses,
     ) {
         Ok(anim_id) => {
             if let Some(drainer) = substrate.entities.get_mut(drainer_id) {
@@ -1523,15 +1525,15 @@ mod tests {
                 .mission_mut_for_test(id)
                 .unwrap()
                 .apply_test_fixture(MissionTestFixture {
-                current: MissionId::from_raw(current),
-                queued: MissionId::from_raw(queued),
-                suspended: MissionId::NONE,
-                movement_bypass_latch: 0,
-                handler_state: 0,
-                mission_start_frame: 0,
-                ai_counter: 0,
-                dispatch_timer: MissionDispatchTimer::at_frame(0),
-            });
+                    current: MissionId::from_raw(current),
+                    queued: MissionId::from_raw(queued),
+                    suspended: MissionId::NONE,
+                    movement_bypass_latch: 0,
+                    handler_state: 0,
+                    mission_start_frame: 0,
+                    ai_counter: 0,
+                    dispatch_timer: MissionDispatchTimer::at_frame(0),
+                });
             sim.session.set_binary_frame_for_test(99);
             let before = credits(&sim.houses, owner);
             produce_cash_step(
@@ -1587,7 +1589,12 @@ mod tests {
         let result = sim.advance_tick(&[order], Some(&rules), Some(&grid), None, 67);
         assert_eq!(result.executed_commands, 1, "the Attack order is admitted");
         assert_eq!(
-            sim.substrate.entities.mission(disk).unwrap().queued().known(),
+            sim.substrate
+                .entities
+                .mission(disk)
+                .unwrap()
+                .queued()
+                .known(),
             Some(MissionType::Attack),
             "the order queues Attack"
         );
@@ -1840,6 +1847,7 @@ mod tests {
             &mut sim.alpha_shapes,
             disk,
             &rules,
+            Some(&sim.houses),
         );
         let stray = assert_drain_anim(
             &sim.substrate.entities,
@@ -1858,7 +1866,10 @@ mod tests {
         );
         run_ticks(&mut sim, &rules, 1);
         let (disc, disc_status) = sim.entities().get_with_status(disk).unwrap();
-        assert!(disc_status.is_warped_out(), "the fixture keeps the disc warped");
+        assert!(
+            disc_status.is_warped_out(),
+            "the fixture keeps the disc warped"
+        );
         assert_eq!(disc.drain.anim, None);
         assert!(anim_uninited(&sim, stray));
     }
@@ -1934,6 +1945,7 @@ mod tests {
             &mut sim.alpha_shapes,
             disk,
             &rules,
+            Some(&sim.houses),
         );
         let anim = assert_drain_anim(
             &sim.substrate.entities,
@@ -1988,6 +2000,7 @@ mod tests {
             &mut sim.alpha_shapes,
             disk,
             &rules,
+            Some(&sim.houses),
         );
         let stray = assert_drain_anim(
             &sim.substrate.entities,
@@ -2064,6 +2077,7 @@ mod tests {
             &mut sim.alpha_shapes,
             disk,
             &rules,
+            Some(&sim.houses),
         );
         let anim = assert_drain_anim(
             &sim.substrate.entities,
@@ -2109,6 +2123,7 @@ mod tests {
             &mut sim.alpha_shapes,
             disk,
             &rules,
+            Some(&sim.houses),
         );
         let anim = assert_drain_anim(
             &sim.substrate.entities,

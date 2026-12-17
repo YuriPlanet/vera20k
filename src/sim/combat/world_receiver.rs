@@ -1073,6 +1073,7 @@ pub(crate) fn commit_terrain(
                 &mut world.alpha_shapes,
                 event.stable_id,
                 rules,
+                Some(&world.houses),
             );
         }
         return (effects, caller_damage.read(&world.voxel_type_damage, rules));
@@ -1107,6 +1108,7 @@ pub(crate) fn commit_terrain(
             &mut world.alpha_shapes,
             lethal.stable_id,
             rules,
+            Some(&world.houses),
         );
     }
     // Take_Damage71BAE0: the lethal arm of a burning ordinary tree
@@ -1352,6 +1354,8 @@ fn commit_entity(
         // rewrite its damage), and the rules entry a name resolves to never
         // changes during the call, so the call resolves it once.
         let receiver_warhead = world.interner.warhead_type(event.warhead_ref, rules);
+        let nonprovocative =
+            rules.phobos() && receiver_warhead.is_some_and(|warhead| warhead.nonprovocative());
         if !run.selected_units.is_empty() {
             run.selected_units.retain(|&id| id != target_id);
         }
@@ -1812,6 +1816,7 @@ fn commit_entity(
                     Some(event.warhead_ref),
                     source_house,
                     rules,
+                    true,
                 ))
             } else {
                 Some(1.0)
@@ -1875,9 +1880,18 @@ fn commit_entity(
         // (`vt+0x1E8(0xF, 0)`). The removal runs here, before the receiver's
         // timer and flag writes, which it does not read; the other two follow
         // them, as natively.
-        let starts_berserk = receiver_outcome
+        let psychedelic_transition = receiver_outcome
             .and_then(|resolved| resolved.outcome.psychedelic_value)
-            .is_some()
+            .map(|raw| {
+                let current_timer = world
+                    .substrate
+                    .entities
+                    .get(target_id)
+                    .map_or(0, |target| target.berserk().timer());
+                let warhead = rules.warhead(world.interner.resolve(event.warhead_ref));
+                receiver_health::psychedelic_transition(rules, warhead, current_timer, raw)
+            });
+        let starts_berserk = psychedelic_transition.is_some_and(|transition| transition.activates)
             && world
                 .substrate
                 .entities
@@ -1921,6 +1935,7 @@ fn commit_entity(
             world,
             rules,
             receiver_outcome,
+            psychedelic_transition,
             run.effects(),
             true,
         )
@@ -2031,7 +2046,8 @@ fn commit_entity(
             && let Some(target) = world.substrate.entities.get(target_id)
             && let Some(object) = world.interner.object_type(target.type_ref(), rules)
         {
-            protected_techno_response = attacker_id != RAD_NO_ATTACKER
+            protected_techno_response = !nonprovocative
+                && attacker_id != RAD_NO_ATTACKER
                 && object.to_protect
                 && world.houses.contains_key(&target.owner())
                 && !owner_is_human(&world.session, &world.houses, target.owner());
@@ -2252,23 +2268,27 @@ fn commit_entity(
                 death
                     .receiver_stage_trace
                     .push(ReceiverStageTrace::ShouldRetaliate { target_id });
-                let native = combat_targeting::should_retaliate_from_substrate(
-                    &world.substrate,
-                    &world.bombs,
-                    &world.interner,
-                    &world.terrain_objects,
-                    &world.session,
-                    &world.fog,
-                    &world.house_alliances,
-                    &world.active_wave_links,
-                    &*world.team_script_vm,
-                    &world.houses,
-                    &world.map,
-                    &world.power_states,
-                    rules,
-                    target_id,
-                    attacker_id,
-                );
+                // Phobos `Nonprovocative` hook `0x708B0B` makes the native
+                // ShouldRetaliate answer false; a wasm `Retaliate` module can
+                // still override that native answer as usual.
+                let native = !nonprovocative
+                    && combat_targeting::should_retaliate_from_substrate(
+                        &world.substrate,
+                        &world.bombs,
+                        &world.interner,
+                        &world.terrain_objects,
+                        &world.session,
+                        &world.fog,
+                        &world.house_alliances,
+                        &world.active_wave_links,
+                        &*world.team_script_vm,
+                        &world.houses,
+                        &world.map,
+                        &world.power_states,
+                        rules,
+                        target_id,
+                        attacker_id,
+                    );
                 // Wasm module `Retaliate` (`ext_modules::control`).
                 wasm_retaliate = crate::sim::ext_modules::retaliate_ask(
                     &world.trigger_runtime,
@@ -2544,6 +2564,7 @@ fn commit_entity(
                     target_id,
                     event.warhead_ref,
                     foundation,
+                    Some(&world.houses),
                 );
             }
         }
@@ -2563,6 +2584,7 @@ fn commit_entity(
         // whose hit returned other than none (0) or gone (5) reports it to
         // its team; a killed member has already left it.
         if attacker_id != RAD_NO_ATTACKER
+            && !nonprovocative
             && !matches!(
                 receive_state,
                 damage::DamageState::Unaffected | damage::DamageState::AlreadyDead
@@ -2718,6 +2740,7 @@ fn commit_entity(
                     || receiver_warhead
                         .and_then(WarheadType::ares_combat)
                         .is_none_or(|combat| combat.malicious()))
+                && !nonprovocative
             {
                 let event = UnderAttackEvent {
                     rx: target.position.rx(),
@@ -2793,6 +2816,7 @@ fn commit_entity(
                     || receiver_warhead
                         .and_then(WarheadType::ares_combat)
                         .is_none_or(|combat| combat.malicious()),
+                !nonprovocative,
                 rules,
                 run.effects(),
             );

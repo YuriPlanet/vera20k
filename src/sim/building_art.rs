@@ -2167,6 +2167,7 @@ fn allocate_building_anim_slot(
         rules,
         descriptor,
         world,
+        None,
     );
     let new_id = match spawned {
         Ok(new_id) => new_id,
@@ -3418,7 +3419,9 @@ mod slot_tests {
         // coordinate commit and verify its already retained slot moves in place.
         let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
         status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
-        status.lifecycle_mut_for_test().set_cell_marked_for_test(false);
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(false);
         let outcome = sim.try_reveal_entity_with_context(
             id,
             RevealRequest {
@@ -3536,7 +3539,10 @@ mod slot_tests {
         let before_logic = sim.logic_order().to_vec();
         sim.uninit_with_rules(id, &rules);
 
-        let (building, status) = sim.entities().get_with_status(id).expect("deferred Building");
+        let (building, status) = sim
+            .entities()
+            .get_with_status(id)
+            .expect("deferred Building");
         assert!(!status.is_object_alive());
         assert!(status.in_limbo());
         assert_eq!(building.building_art.anim_slots[3], Some(anim_id));

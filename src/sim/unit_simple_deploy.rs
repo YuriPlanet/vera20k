@@ -389,6 +389,7 @@ pub(crate) fn update_unit_simple_deploy(
                         name,
                         !deploying && object.deploying_anim_reverse_for_undeploy,
                         rules,
+                        Some(&*houses),
                     )?
                 };
                 let anim = substrate
@@ -615,6 +616,7 @@ fn start_unit_deploy_anim(
     name: &str,
     reverse: bool,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) -> Result<u64, String> {
     let (entity, status) = substrate
         .entities
@@ -672,6 +674,7 @@ fn start_unit_deploy_anim(
             y: coord.y,
             z: coord.z,
         },
+        houses,
     )
     .map_err(|error| error.to_string())?;
     substrate

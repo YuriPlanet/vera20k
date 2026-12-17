@@ -182,18 +182,12 @@ pub(crate) fn trigger_play_voxel_anim_at_waypoint(
 /// authored list with no resolved entry keeps the stock `[General] Wake=` for
 /// a non-meteor and plays nothing for a meteor, as `pWakeAnim.size() > 0`
 /// decides in `HandleDebrisImpact`.
+/// Stock water wake: `[General] Wake=` for a non-meteor, none for a meteor.
 fn voxel_water_wake(
     interner: &mut StringInterner,
-    rng: &mut SimRng,
     rules: &RuleSet,
     kind: &crate::rules::voxel_anim_type::VoxelAnimType,
 ) -> Option<InternedId> {
-    if rules.phobos()
-        && let Some(picked) =
-            crate::sim::anim_class::pick_random_anim_type(interner, rng, rules, &kind.wake_anims)
-    {
-        return Some(picked);
-    }
     if kind.is_meteor {
         return None;
     }
@@ -204,31 +198,14 @@ fn voxel_water_wake(
     Some(interner.intern(wake))
 }
 
-/// Phobos `VoxelAnimTypeExt::SplashAnims` with `SplashAnims.PickRandom=`.
-/// `SplashAnims` is a `NullableVector`: an authored key replaces
-/// `[CombatDamage] SplashList=` whole even when it is empty, while an absent
-/// key keeps the fallback. The index is over the list's resolved names —
-/// Phobos stores `AnimTypeClass*` and drops a name that never bound.
+/// Stock water splash over `[CombatDamage] SplashList=`: first entry or last
+/// for a meteor.
 fn voxel_water_splash(
     interner: &mut StringInterner,
     rng: &mut SimRng,
     rules: &RuleSet,
     kind: &crate::rules::voxel_anim_type::VoxelAnimType,
 ) -> Option<InternedId> {
-    if rules.phobos() {
-        let list: &[String] = kind
-            .splash_anims
-            .as_deref()
-            .unwrap_or(&rules.combat_damage.splash_list);
-        let resolved = crate::sim::anim_class::resolved_anim_names(rules, list);
-        let index = crate::sim::voxel_anim::pick_anim_index(
-            resolved.len(),
-            kind.splash_anims_pick_random,
-            kind.is_meteor,
-            rng,
-        )?;
-        return resolved.get(index).map(|name| interner.intern(name));
-    }
     let stock = &rules.combat_damage.splash_list;
     let index = crate::sim::voxel_anim::pick_anim_index(stock.len(), false, kind.is_meteor, rng)?;
     stock.get(index).map(|name| interner.intern(name))
@@ -256,6 +233,7 @@ fn spawn_voxel_effect_anim(
     dirty_cells: &mut DirtyCells,
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
+    houses: &crate::sim::houses::Houses,
     type_name: InternedId,
     coord: AnimWorldCoord,
     delay: u16,
@@ -263,7 +241,7 @@ fn spawn_voxel_effect_anim(
     owner_house: Option<InternedId>,
 ) {
     let scope_depth = object_placement_scope.depth();
-    if let Some(owner_house) = owner_house.filter(|_| rules.phobos()) {
+    if rules.phobos() {
         crate::sim::anim_class::spawn_owned_anim(
             scope_depth,
             substrate,
@@ -284,6 +262,7 @@ fn spawn_voxel_effect_anim(
             dirty_cells,
             alpha_shapes,
             rules,
+            houses,
             type_name,
             coord,
             delay,
@@ -386,6 +365,7 @@ impl Simulation {
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
+                &self.houses,
                 type_name,
                 anim_coord(location),
                 u16::from(rules.phobos()),
@@ -567,14 +547,24 @@ impl Simulation {
             // Phobos selects the splash before drawing the wake. Constructing
             // the wake may itself consume random numbers.
             let (wake, splash) = if rules.phobos() {
-                let splash =
-                    voxel_water_splash(&mut self.interner, &mut self.scenario_rng, rules, kind);
-                let wake =
-                    voxel_water_wake(&mut self.interner, &mut self.scenario_rng, rules, kind);
+                let splash = crate::sim::anim_class::phobos_water_splash(
+                    &mut self.interner,
+                    &mut self.scenario_rng,
+                    rules,
+                    kind.splash_anims.as_deref(),
+                    kind.splash_anims_pick_random,
+                    kind.is_meteor,
+                );
+                let wake = crate::sim::anim_class::phobos_water_wake(
+                    &mut self.interner,
+                    &mut self.scenario_rng,
+                    rules,
+                    &kind.wake_anims,
+                    kind.is_meteor,
+                );
                 (wake, splash)
             } else {
-                let wake =
-                    voxel_water_wake(&mut self.interner, &mut self.scenario_rng, rules, kind);
+                let wake = voxel_water_wake(&mut self.interner, rules, kind);
                 let splash =
                     voxel_water_splash(&mut self.interner, &mut self.scenario_rng, rules, kind);
                 (wake, splash)
@@ -607,6 +597,7 @@ impl Simulation {
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
+                    &self.houses,
                     name,
                     coord,
                     0,
@@ -645,8 +636,7 @@ impl Simulation {
                                 area.warhead_ref,
                                 None,
                                 area.warhead.bright,
-                            )
-                            .with_source_house(owner_house),
+                            ),
                             reason: crate::sim::projectile::ProjectileDetonationReason::CritWarhead,
                         };
                         self.commit_attach_effect_detonations(
@@ -705,6 +695,7 @@ impl Simulation {
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
+                    &self.houses,
                     expire_id,
                     anim_coord(location),
                     0,

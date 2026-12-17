@@ -80,6 +80,7 @@ fn scene() -> (Simulation, RuleSet) {
                 &rules,
                 AnimClassSpawnDescriptor::new(kind, rx, ry, sx, sy, z),
                 world,
+                None,
             )
         }
         .unwrap();

@@ -24,8 +24,8 @@ use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::capture_manager::capture_overload_aftermath;
 use crate::sim::capture_manager::capture_overload_hit;
 use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::combat::veterancy;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::{EntitySlot, EntityStore};
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::game_entity::GameEntity;
@@ -282,8 +282,7 @@ fn phobos_house_self_heal_step(
         amount = deficit;
     }
     let is_building = entity.category() == EntityCategory::Structure;
-    let was_damaged = entity_health
-        .compare_ratio(object.strength, rules.general.condition_yellow)
+    let was_damaged = entity_health.compare_ratio(object.strength, rules.general.condition_yellow)
         != crate::util::native_x87::MaskedX87Ordering::Greater;
     if let Some(health) = substrate.entities.health_mut(id) {
         health.heal(amount);
@@ -1203,6 +1202,7 @@ pub(super) fn techno_common_steps(
         &mut sim.alpha_shapes,
         id,
         rules,
+        Some(&sim.houses),
     );
     allied_target_drop_step(
         sim.playfield_bounds(),
@@ -2382,6 +2382,7 @@ pub(super) fn behind_indicator_step(
     alpha_shapes: &mut AlphaShapes,
     id: u64,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     use crate::sim::components::AnimClassSpawnDescriptor;
     let Some(entity) = substrate.entities.get(id) else {
@@ -2471,6 +2472,7 @@ pub(super) fn behind_indicator_step(
         rules,
         descriptor,
         coord,
+        houses,
     ) && let Some(entity) = substrate.entities.get_mut(id)
     {
         entity.retain_behind_anim(anim);

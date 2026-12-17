@@ -616,9 +616,11 @@ fn find_building_of_type(
         .iter()
         .copied()
         .find(|&id| {
-            entities.get_with_status(id).is_some_and(|(building, status)| {
-                !status.in_limbo() && building.type_ref() == type_id
-            })
+            entities
+                .get_with_status(id)
+                .is_some_and(|(building, status)| {
+                    !status.in_limbo() && building.type_ref() == type_id
+                })
         })
 }
 
@@ -989,6 +991,7 @@ fn drop_payload(
             },
             bullet_id,
             owner,
+            None,
         );
     }
     let [x, y, z] = super::deck_coords(map.resolved_terrain.as_ref(), cell);

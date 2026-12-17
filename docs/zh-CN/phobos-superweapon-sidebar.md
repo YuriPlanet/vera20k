@@ -69,7 +69,7 @@ SuperWeaponSidebar.RequiredSignificance=0 ; 整数，默认 0
 
 没有 Ares 时，Phobos 读取自己的 `SidebarPCX`、`Money.Amount` 与 `SW.UseAITargeting`：`SidebarPCX=` 图像会取代 SHP 图标；负的 `Money.Amount` 是该次发射的信用点花费，所有者付不起时图标才会变暗并拒绝发射（正值则改为发放信用点）；`SW.UseAITargeting=yes` 会让点击进入手动目标选择。游戏按 Ares 运行时（[Ares](ares.md)），这三个字段仍用 Ares 的读取；`SW.UseAITargeting=yes` 的超级武器若 `SW.AITargeting.Constraints` 不通过，会变暗并拒绝发射——左侧如此，能发射之后右侧也如此。
 
-左侧边栏按原生屏幕像素布局，客户端的边栏尺寸不会缩放或改变它。Phobos 生效时，键盘设置页只在 `SuperWeaponSidebarKeysEnabled=yes` 时列出 `FireTacticalSW1..10`，只在 `ToggleSuperWeaponSidebarKeyEnabled=yes` 时列出切换命令；Phobos 关闭时这些命令仍会列出，但不起作用。
+左侧边栏按原生屏幕像素布局，客户端的边栏尺寸不会缩放或改变它。键盘设置页仅在 Phobos 生效时显示这些命令。`SuperWeaponSidebarKeysEnabled=yes` 启用 `FireTacticalSW1..10`，`ToggleSuperWeaponSidebarKeyEnabled=yes` 启用侧边栏切换命令。隐藏命令时会保留已设置的快捷键。
 
 VERA 自己的 `LeftSupportPowerBar` 选项（位于选项的实验性主开关之后）开启时会占据左边缘：此时 Phobos 列不绘制，两个栏不会重叠。
 

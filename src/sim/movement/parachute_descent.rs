@@ -57,6 +57,7 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
+use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::StructureNavigationCells;
@@ -65,7 +66,6 @@ use crate::sim::world::entity_display_layer;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::mark_entity_put_leaving_discovery;
 use crate::sim::world::lifecycle::unmark_entity_remove;
-use crate::sim::world::FrameEffects;
 
 /// Begin parachute descent for an entity at world Z `drop_z` (leptons).
 /// Returns `true` on success.
@@ -607,6 +607,7 @@ pub(crate) fn attach_parachute_anim(
         rules,
         descriptor,
         coord,
+        Some(houses),
     ) {
         Ok(anim_id) => {
             // Object::Paradrop5F5AF1 publishes +88 before5F5AFE binds
@@ -1118,7 +1119,9 @@ mod canopy_tests {
         sim.notify_anim_pointer_expired(canopy);
         assert_ne!(sim.state_hash(), expected);
         let restored: GameEntity = serde_json::from_slice(&bytes).unwrap();
-        sim.substrate.entities.insert_with_hot_for_test(restored, hot);
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(restored, hot);
         assert_eq!(sim.state_hash(), expected);
         assert_eq!(
             sim.entities().get(id).unwrap().parachute_animation(),

@@ -644,6 +644,11 @@ pub struct MindControlLink {
     /// while GetOriginalOwner70F820 returns NULL. Do not merge the pair.
     #[serde(default)]
     house_original_owner: Option<InternedId>,
+    /// Phobos `TechnoExt::BeControlledThreatFrame`: absolute frame until which
+    /// the original owner's side ignores this victim's automatic targeting and
+    /// retaliation; 0 when no delay is pending.
+    #[serde(default)]
+    controlled_threat_frame: i32,
 }
 
 /// The world hash folds the controller and ring as it always has, and the
@@ -659,6 +664,10 @@ impl std::hash::Hash for MindControlLink {
             b"trigger-house-control-v1".hash(hasher);
             self.house_controller.hash(hasher);
             self.house_original_owner.hash(hasher);
+        }
+        if self.controlled_threat_frame != 0 {
+            b"phobos-mind-control-threat-delay-v1".hash(hasher);
+            self.controlled_threat_frame.hash(hasher);
         }
     }
 }
@@ -715,6 +724,12 @@ impl MindControlLink {
     /// `+0x2C4` alone, which All_To_Hunt's Dominator arm reads (`0x0050144B`).
     pub fn permanent(&self) -> bool {
         self.permanent
+    }
+
+    /// Phobos `TechnoExt::BeControlledThreatFrame`: the frame through which
+    /// the victim's original side ignores it as an automatic target.
+    pub(crate) fn controlled_threat_frame(&self) -> i32 {
+        self.controlled_threat_frame
     }
 
     pub(crate) fn house_controller(&self) -> Option<InternedId> {
@@ -1299,6 +1314,30 @@ impl Simulation {
         self.capture_unit(controller_id, target_id, rules, registry, frame_effects)
     }
 
+    /// Test entry to a warhead capture with an explicit Phobos
+    /// `MindControl.ThreatDelay` frame, which the no-delay helper above
+    /// cannot represent from another crate's tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn capture_unit_with_threat_delay_for_test(
+        &mut self,
+        controller_id: u64,
+        target_id: u64,
+        threat_delay: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        self.capture_unit_with_ring(
+            controller_id,
+            target_id,
+            None,
+            threat_delay,
+            rules,
+            registry,
+            frame_effects,
+        )
+    }
+
     /// `CaptureManagerClass::CaptureUnit @ 0x00471D40`.
     pub(crate) fn capture_unit(
         &mut self,
@@ -1312,6 +1351,7 @@ impl Simulation {
             controller_id,
             target_id,
             None,
+            0,
             rules,
             registry,
             frame_effects,
@@ -1398,12 +1438,22 @@ impl Simulation {
         controller_id: u64,
         target_id: u64,
         ring_anim: Option<&str>,
+        threat_delay: i32,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         if rules.ra2() {
-            return self.ra2_capture_unit(controller_id, target_id, rules, registry, frame_effects);
+            let threat_frame = (rules.phobos() && threat_delay > 0)
+                .then(|| (self.session.binary_frame() as i32).wrapping_add(threat_delay));
+            return self.ra2_capture_unit(
+                controller_id,
+                target_id,
+                threat_frame,
+                rules,
+                registry,
+                frame_effects,
+            );
         }
         if !can_capture(
             &self.substrate.entities,
@@ -1487,8 +1537,11 @@ impl Simulation {
         self.substrate
             .entities
             .update_capture_manager(controller_id, |manager| manager.nodes.push(node));
+        let threat_frame = (rules.phobos() && threat_delay > 0)
+            .then(|| (self.session.binary_frame() as i32).wrapping_add(threat_delay));
         if let Some(target) = self.substrate.entities.get_mut(target_id) {
             target.seldom.mind_control.controller = Some(controller_id);
+            target.seldom.mind_control.controlled_threat_frame = threat_frame.unwrap_or(0);
         }
         reset_captured_orders(
             &self.substrate.entities,
@@ -1553,6 +1606,7 @@ impl Simulation {
                 target_id,
                 ring,
                 rules,
+                Some(&self.houses),
             );
         }
         true
@@ -1649,6 +1703,7 @@ impl Simulation {
                 id,
                 ring,
                 rules,
+                Some(&self.houses),
             );
         }
     }
@@ -1689,19 +1744,19 @@ impl Simulation {
             self.free_unit(controller, id, rules, registry, frame_effects);
         }
         self.change_owner_by_mind_control(id, house, rules, registry, frame_effects);
-        let ring = self
-            .substrate
-            .entities
-            .get_mut_with_mission(id)
-            .and_then(|(object, mission)| {
-                object.seldom.mind_control.permanent = true;
-                crate::sim::mission::authority::queue_entity_mission_deferred(
-                    object,
-                    mission,
-                    MissionId::from_known(MissionType::Guard),
-                );
-                object.seldom.mind_control.ring_anim.take()
-            });
+        let ring =
+            self.substrate
+                .entities
+                .get_mut_with_mission(id)
+                .and_then(|(object, mission)| {
+                    object.seldom.mind_control.permanent = true;
+                    crate::sim::mission::authority::queue_entity_mission_deferred(
+                        object,
+                        mission,
+                        MissionId::from_known(MissionType::Guard),
+                    );
+                    object.seldom.mind_control.ring_anim.take()
+                });
         if let Some(ring) = ring {
             destroy_anim(
                 self.object_placement_scope_depth(),
@@ -1754,6 +1809,7 @@ impl Simulation {
                 id,
                 ring,
                 rules,
+                Some(&self.houses),
             );
         }
         true
@@ -1841,6 +1897,7 @@ impl Simulation {
                 id,
                 ring,
                 rules,
+                Some(&self.houses),
             );
         }
     }
@@ -1997,10 +2054,21 @@ impl Simulation {
             .and_then(|warhead| warhead.mind_control_anim.as_deref());
         #[cfg(not(feature = "phobos"))]
         let ring_anim: Option<&str> = None;
+        // Phobos `BulletClass_Logics_ApplyMindControl` (hook 0x4692BD):
+        // `pWHExt->MindControl_ThreatDelay.Get(global)`.
+        let threat_delay = if rules.phobos() {
+            self.interner
+                .warhead_type(current.payload.warhead, rules)
+                .and_then(|warhead| warhead.mind_control_threat_delay())
+                .unwrap_or(rules.mind_control.mind_control_threat_delay)
+        } else {
+            0
+        };
         if !self.capture_unit_with_ring(
             current.source_id,
             target_id,
             ring_anim,
+            threat_delay,
             rules,
             registry,
             frame_effects,
@@ -2023,22 +2091,23 @@ impl Simulation {
             return;
         };
         let location = match initial.target {
-            ProjectileTarget::Entity(id) => self
-                .substrate
-                .entities
-                .get_with_status(id)
-                .map(|(target, status)| {
-                    let location = crate::sim::movement::ground_pose::object_location(
-                        target,
-                        status.on_bridge(),
-                        self.map.resolved_terrain.as_ref(),
-                    );
-                    AnimWorldCoord {
-                        x: location.x,
-                        y: location.y,
-                        z: location.z,
-                    }
-                }),
+            ProjectileTarget::Entity(id) => {
+                self.substrate
+                    .entities
+                    .get_with_status(id)
+                    .map(|(target, status)| {
+                        let location = crate::sim::movement::ground_pose::object_location(
+                            target,
+                            status.on_bridge(),
+                            self.map.resolved_terrain.as_ref(),
+                        );
+                        AnimWorldCoord {
+                            x: location.x,
+                            y: location.y,
+                            z: location.z,
+                        }
+                    })
+            }
             ProjectileTarget::Terrain(id) => {
                 self.terrain_objects.objects().get(&id).map(|target| {
                     let location = target.world_coord();
@@ -2147,6 +2216,7 @@ fn attach_control_ring(
     target_id: u64,
     anim_name: &str,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let Some(target) = substrate.entities.get(target_id) else {
         return;
@@ -2201,6 +2271,7 @@ fn attach_control_ring(
         rules,
         descriptor,
         coord,
+        houses,
     ) {
         Ok(anim_id) => anim_id,
         Err(error) => {
@@ -2257,6 +2328,7 @@ impl Simulation {
         &mut self,
         controller_id: u64,
         target_id: u64,
+        threat_frame: Option<i32>,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
@@ -2329,6 +2401,7 @@ impl Simulation {
             && let Some(target) = self.substrate.entities.get_mut(target_id)
         {
             target.seldom.mind_control.controller = Some(controller_id);
+            target.seldom.mind_control.controlled_threat_frame = threat_frame.unwrap_or(0);
         }
         if foot {
             crate::sim::teams::leave_team(
@@ -2373,7 +2446,7 @@ impl Simulation {
             &mut self.houses,
             &mut self.power_states,
             target_id,
-            rules.ares_form(),
+            rules.refreshes_temporal_factories(),
         );
         true
     }
@@ -2416,6 +2489,7 @@ impl Simulation {
             if rules.ra2() {
                 if let Some(victim) = self.substrate.entities.get_mut(victim_id) {
                     victim.seldom.mind_control.controller = None;
+                    victim.seldom.mind_control.controlled_threat_frame = 0;
                 }
                 announce_controlled_building(
                     &self.substrate.entities,
@@ -2559,6 +2633,7 @@ impl Simulation {
             self.apply_call_follow_ups(rules, frame_effects);
             if let Some(victim) = self.substrate.entities.get_mut(victim_id) {
                 victim.seldom.mind_control.controller = None;
+                victim.seldom.mind_control.controlled_threat_frame = 0;
             }
             self.substrate
                 .entities
@@ -2785,7 +2860,7 @@ pub(crate) fn decide_unit_fate_tail(
         &mut *houses,
         &mut *power_states,
         unit_id,
-        rules.ares_form(),
+        rules.refreshes_temporal_factories(),
     );
     let Some(unit) = substrate.entities.get(unit_id) else {
         return;
