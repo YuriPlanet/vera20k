@@ -46,6 +46,7 @@ use crate::rules::rule_policy::TeamLimitScope;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponKind;
 use crate::rules::team_ai_ini::TeamAiDefinitionSource;
+use crate::sim::ai_observation;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ExtModules;
 use crate::sim::ext_modules::module_claims;
@@ -108,7 +109,8 @@ pub(crate) fn update_team_creation(
     }
     let admission = AiTriggerAdmission::resolve(sim.session(), house);
     let team_types = select_team_types(sim, rules, owner, admission, frame_effects);
-    for team_type in team_types {
+    let selected = team_types.len();
+    for &team_type in &team_types {
         sim.create_team(team_type, Some(owner), rules);
     }
     if let Some(house) = sim.houses().get(&owner) {
@@ -126,6 +128,17 @@ pub(crate) fn update_team_creation(
                 crate::rules::personality::scale_team_delay(delay, definition.team_delay_percent)
             });
         sim.restart_house_team_creation(owner, frame, delay);
+        for team_type in team_types {
+            ai_observation::record(
+                owner,
+                "team_creation",
+                "team_created",
+                Some(team_type),
+                i64::from(frame),
+                i64::from(delay),
+                selected as i64,
+            );
+        }
     }
 }
 
@@ -214,7 +227,27 @@ pub(crate) fn select_team_types_with(
     let max_defensive = house.difficulty_value(ai.maximum_ai_defensive_teams());
     let mut picked = Vec::new();
     let roll = draw(sim, 1, 100);
-    if roll <= ratio && triggers_active {
+    if roll > ratio {
+        ai_observation::record_transition(
+            owner,
+            "team_creation",
+            "roll_above_ratio",
+            None,
+            i64::from(roll),
+            i64::from(ratio),
+            0,
+        );
+    } else if !triggers_active {
+        ai_observation::record_transition(
+            owner,
+            "team_creation",
+            "ai_triggers_inactive",
+            None,
+            i64::from(roll),
+            i64::from(ratio),
+            0,
+        );
+    } else {
         let (mut teams, defense_teams) = count_teams(sim.team_script_vm().vm(), owner);
         let mut defense_full = false;
         if teams < team_cap || defense_teams < teams / 2 {
@@ -224,9 +257,39 @@ pub(crate) fn select_team_types_with(
             defense_full = true;
             sim.destroy_team(oldest, rules);
             sim.apply_call_follow_ups(rules, frame_effects);
+            ai_observation::record(
+                owner,
+                "team_creation",
+                "defense_team_evicted",
+                None,
+                i64::from(teams),
+                i64::from(defense_teams),
+                i64::from(max_defensive),
+            );
         }
         if teams < team_cap {
             picked = draw_ai_trigger(sim, rules, owner, enemy, defense_full, eligible, draw);
+            if picked.is_empty() {
+                ai_observation::record_transition(
+                    owner,
+                    "team_creation",
+                    "no_eligible_trigger",
+                    None,
+                    i64::from(teams),
+                    i64::from(defense_teams),
+                    i64::from(team_cap),
+                );
+            }
+        } else {
+            ai_observation::record_transition(
+                owner,
+                "team_creation",
+                "team_cap_reached",
+                None,
+                i64::from(teams),
+                i64::from(team_cap),
+                i64::from(defense_teams),
+            );
         }
     }
     let vm = sim.team_script_vm().vm();
@@ -238,9 +301,27 @@ pub(crate) fn select_team_types_with(
                 .is_some_and(|team_type| picked.contains(&team_type))
     });
     if cancelled {
+        ai_observation::record_transition(
+            owner,
+            "team_creation",
+            "forming_team_blocks",
+            picked.first().copied(),
+            picked.len() as i64,
+            0,
+            0,
+        );
         return Vec::new();
     }
     for &team_type in &picked {
+        ai_observation::record_transition(
+            owner,
+            "team_creation",
+            "team_selected",
+            Some(team_type),
+            picked.len() as i64,
+            0,
+            0,
+        );
         sim.team_script_vm_mut().vm_mut().mark_autocreate(team_type);
     }
     picked

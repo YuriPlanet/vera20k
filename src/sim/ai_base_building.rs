@@ -71,6 +71,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::rule_policy::AiBasePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ai_base_site::{SiteKey, find_base_building_site, reserved_near};
+use crate::sim::ai_observation;
 use crate::sim::ai_unit_choice::{self, UnitChoiceKind};
 use crate::sim::base_plan::{BasePlanNode, pack_base_plan_cell, unpack_base_plan_cell};
 use crate::sim::build_site::{Flush, can_place_building_at, flush_for_placement};
@@ -1028,6 +1029,7 @@ pub(crate) fn choose_building(
         return;
     }
     if house.build_const_order().is_empty() {
+        ai_observation::record_transition(owner, "building", "no_construction_yard", None, 0, 0, 0);
         return;
     }
     let naval_allowed = house.ai_production().naval_allowed;
@@ -1059,6 +1061,17 @@ pub(crate) fn choose_building(
                 },
             );
         }
+        ai_observation::record_transition(
+            owner,
+            "building",
+            "extra_factory_selected",
+            rules
+                .building_type_at(factory)
+                .and_then(|ty| interner.get(&ty.id)),
+            i64::from(factory),
+            at as i64,
+            0,
+        );
         return;
     }
     let Some(mut index) = find_node(
@@ -1072,6 +1085,7 @@ pub(crate) fn choose_building(
         -1,
         registry,
     ) else {
+        ai_observation::record_transition(owner, "building", "no_open_plan_node", None, 0, 0, 0);
         return;
     };
     // `0x004FE41C..0x004FE4A4`: a naval node while naval building is off is
@@ -1090,8 +1104,28 @@ pub(crate) fn choose_building(
             -1,
             registry,
         ) else {
+            ai_observation::record_transition(
+                owner,
+                "building",
+                "no_open_plan_node",
+                None,
+                i64::from(node_type),
+                0,
+                0,
+            );
             return;
         };
+        ai_observation::record(
+            owner,
+            "building",
+            "naval_node_removed",
+            rules
+                .building_type_at(node_type)
+                .and_then(|ty| interner.get(&ty.id)),
+            i64::from(node_type),
+            0,
+            0,
+        );
         index = next;
     }
     let mut node = plan_node(&*houses, owner, index);
@@ -1110,6 +1144,15 @@ pub(crate) fn choose_building(
             overlays,
             rules,
             owner,
+        );
+        ai_observation::record_transition(
+            owner,
+            "building",
+            "perimeter_scan",
+            None,
+            index as i64,
+            0,
+            0,
         );
         return;
     }
@@ -1137,6 +1180,15 @@ pub(crate) fn choose_building(
             if let Some(house) = houses.get_mut(&owner) {
                 house.base_plan_mut().remove_equal(node);
             }
+            ai_observation::record_transition(
+                owner,
+                "building",
+                "wall_defense_built",
+                None,
+                i64::from(draw),
+                i64::from(percent),
+                index as i64,
+            );
             return;
         }
         if !crate::sim::ai_base_defense::choose_next_production(
@@ -1168,16 +1220,52 @@ pub(crate) fn choose_building(
                 remove_node(&mut *houses, owner, index);
             }
             remove_node(&mut *houses, owner, index);
+            ai_observation::record_transition(
+                owner,
+                "building",
+                "no_defense_chosen",
+                None,
+                i64::from(draw),
+                i64::from(percent),
+                index as i64,
+            );
             return;
         }
+        ai_observation::record_transition(
+            owner,
+            "building",
+            "defense_planned",
+            None,
+            i64::from(draw),
+            i64::from(percent),
+            index as i64,
+        );
         // `0x004FE6E1`: the node now holds the defense (or the WallTower its
         // cell) and takes the ordinary path.
         node = plan_node(&*houses, owner, index);
     }
     if node.type_or_control == -2 {
+        ai_observation::record_transition(
+            owner,
+            "building",
+            "control_returned",
+            None,
+            index as i64,
+            0,
+            0,
+        );
         return;
     }
     let Some(ty) = rules.building_type_at(node.type_or_control) else {
+        ai_observation::record_transition(
+            owner,
+            "building",
+            "invalid_building_type",
+            None,
+            i64::from(node.type_or_control),
+            index as i64,
+            0,
+        );
         return;
     };
     if let Some(plant) = power_plant_to_splice(
@@ -1208,6 +1296,17 @@ pub(crate) fn choose_building(
                 })
             {
                 house.base_plan_mut().move_to_end(index);
+                ai_observation::record_transition(
+                    owner,
+                    "building",
+                    "power_plant_deferred",
+                    rules
+                        .building_type_at(plant)
+                        .and_then(|ty| interner.get(&ty.id)),
+                    i64::from(plant),
+                    index as i64,
+                    0,
+                );
                 return;
             }
             house.base_plan_mut().insert(
@@ -1220,6 +1319,17 @@ pub(crate) fn choose_building(
                 },
             );
         }
+        ai_observation::record_transition(
+            owner,
+            "building",
+            "power_plant_spliced",
+            rules
+                .building_type_at(plant)
+                .and_then(|ty| interner.get(&ty.id)),
+            i64::from(plant),
+            index as i64,
+            0,
+        );
         return;
     }
     // `0x004FEA3C..0x004FEA42`.
@@ -1247,11 +1357,29 @@ pub(crate) fn choose_building(
             .expect("choosing house")
             .base_plan_mut()
             .move_to_end(index);
+        ai_observation::record_transition(
+            owner,
+            "building",
+            "player_rules_no_factory",
+            interner.get(&ty.id),
+            i64::from(node.type_or_control),
+            index as i64,
+            0,
+        );
         return;
     }
     if let Some(house) = houses.get_mut(&owner) {
         house.ai_production_mut().building_choice = node.type_or_control;
     }
+    ai_observation::record_transition(
+        owner,
+        "building",
+        "building_selected",
+        interner.get(&ty.id),
+        i64::from(node.type_or_control),
+        index as i64,
+        i64::from(node.retry_count),
+    );
 }
 
 /// VERA improvement (docs/en/vera-ai.md): the war factory a house that plays
