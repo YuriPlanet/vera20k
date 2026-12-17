@@ -1288,6 +1288,10 @@ pub fn encode_ordinary_local_command(
             let record = sim.encode_cycle_producer_record(owner, category)?;
             Some(CommandEnvelope::synchronized(record, execute_tick))
         }
+        Command::SetAttackMoveBuildings { on } => {
+            let record = sim.encode_attack_move_buildings_record(owner, on)?;
+            Some(CommandEnvelope::synchronized(record, execute_tick))
+        }
         Command::LiveGameSpeed { speed } => {
             let record = sim.encode_game_speed_record(owner, speed)?;
             Some(CommandEnvelope::synchronized(record, execute_tick))

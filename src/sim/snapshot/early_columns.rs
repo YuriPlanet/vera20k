@@ -56,6 +56,7 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::ANIM_DETACHED_REPORT_FIELD,
                 super::migration::SHIELD_ATTACHED_FIELD,
                 super::migration::SELDOM_SAVED_SHIELD_FIELD,
+                super::migration::HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ],
             absent_fills: &[
                 (
@@ -130,6 +131,7 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::ANIM_DETACHED_REPORT_FIELD,
                 super::migration::SHIELD_ATTACHED_FIELD,
                 super::migration::SELDOM_SAVED_SHIELD_FIELD,
+                super::migration::HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ],
             absent_fills: &[
                 ("PathBatch", "paced", &[0; 8]),
@@ -264,6 +266,7 @@ fn initial_layout() -> save_codec::PreviousLayout {
             super::migration::ANIM_DETACHED_REPORT_FIELD,
             super::migration::SHIELD_ATTACHED_FIELD,
             super::migration::SELDOM_SAVED_SHIELD_FIELD,
+            super::migration::HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
         ],
         absent_fills: &[
             (

@@ -562,6 +562,10 @@ pub const MODULE_MESSAGE_BYTES: usize = vera20k_wasm_ext_abi::MAX_MESSAGE_BYTES;
 pub const VERA_SILO_SUPER_OPCODE: u8 = 0x35;
 /// Layout: `type_index:i32, building_id:i32, cell:i16x2` (12 bytes).
 pub const VERA_SILO_SUPER_PAYLOAD_LEN: u8 = 12;
+/// VERA-only: the sender's attack-move buildings mode
+/// ([`AttackMoveBuildingsRecord`]), one byte: 1 on, 0 off.
+pub const VERA_ATTACK_MOVE_BUILDINGS_OPCODE: u8 = 0x38;
+pub const VERA_ATTACK_MOVE_BUILDINGS_PAYLOAD_LEN: u8 = 1;
 
 #[path = "planning_batch.rs"]
 pub mod planning_batch;
@@ -662,6 +666,7 @@ pub fn event_body_len(opcode: u8) -> Option<u8> {
         TARGET_HOUSE_OPCODE => Some(TARGET_HOUSE_PAYLOAD_LEN),
         VERA_MODULE_MESSAGE_OPCODE => Some(VERA_MODULE_MESSAGE_PAYLOAD_LEN),
         VERA_SILO_SUPER_OPCODE => Some(VERA_SILO_SUPER_PAYLOAD_LEN),
+        VERA_ATTACK_MOVE_BUILDINGS_OPCODE => Some(VERA_ATTACK_MOVE_BUILDINGS_PAYLOAD_LEN),
         // Ares 3.0 1006A130: TrenchRedirectClick (0x60) carries 10 bytes. Only
         // a game Ares plays in raises one (`context_order`'s trench Enter).
         ARES_TRENCH_REDIRECT_OPCODE => Some(ARES_TRENCH_REDIRECT_PAYLOAD_LEN),
@@ -932,6 +937,40 @@ impl PaidSuperRecord {
             ),
         };
         value.canonical().then_some(value)
+    }
+}
+
+/// VERA's attack-move buildings mode: the sender's House switches it on every
+/// peer ([`Command::SetAttackMoveBuildings`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttackMoveBuildingsRecord {
+    pub house_id: i8,
+    pub frame: i32,
+    pub on: bool,
+}
+impl AttackMoveBuildingsRecord {
+    pub fn encode(self) -> Result<CommandRecord, CommandRecordError> {
+        CommandRecord::encode(
+            VERA_ATTACK_MOVE_BUILDINGS_OPCODE,
+            i32::from(self.house_id),
+            self.frame,
+            &[u8::from(self.on)],
+        )
+    }
+    pub fn decode(record: &CommandRecord) -> Option<Self> {
+        if record.opcode() != VERA_ATTACK_MOVE_BUILDINGS_OPCODE {
+            return None;
+        }
+        let on = match record.payload().first()? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        Some(Self {
+            house_id: record.house_id(),
+            frame: record.frame_stamp(),
+            on,
+        })
     }
 }
 
@@ -2083,6 +2122,12 @@ pub enum Command {
         scope_buildings: Vec<u64>,
         repeat: bool,
     },
+    /// VERA's all-buildings mode: with `on`, the sender's attack-movers and
+    /// standing units also take every enemy building in reach
+    /// (`HouseState::attack_move_buildings`). Appended for the saved tags.
+    SetAttackMoveBuildings {
+        on: bool,
+    },
 }
 
 impl Command {
@@ -2152,7 +2197,8 @@ impl Command {
             | Self::SetLatencyFudge { .. }
             | Self::SynchronizedRecord { .. }
             | Self::AssignControlGroup { .. }
-            | Self::ModuleMessage { .. } => [None, None],
+            | Self::ModuleMessage { .. }
+            | Self::SetAttackMoveBuildings { .. } => [None, None],
         };
         ids.into_iter().flatten()
     }
@@ -2202,6 +2248,7 @@ impl Command {
             | Self::TogglePrimaryFactory { .. }
             | Self::CycleProducerFocus { .. }
             | Self::Cheer
+            | Self::SetAttackMoveBuildings { .. }
             | Self::MegaMission { .. }
             | Self::Destruct
             | Self::RemovePlayer { .. }

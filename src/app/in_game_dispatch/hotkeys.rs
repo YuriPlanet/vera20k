@@ -1474,6 +1474,20 @@ pub(crate) fn run_window_command(
     platform.window.request_redraw();
 }
 
+/// The attack-move buildings mode as the bar
+/// shows it: what the player last asked for, else the House's.
+pub(crate) fn attack_move_buildings_shown(match_state: &MatchState) -> bool {
+    match_state.input.attack_move_buildings_wanted().unwrap_or_else(|| {
+        match_state.sim_runtime.runtime().is_some_and(|rt| {
+            let sim = &rt.simulation;
+            sim.session()
+                .current_house()
+                .and_then(|house| sim.houses().get(&house))
+                .is_some_and(|house| house.attack_move_buildings())
+        })
+    })
+}
+
 /// Native command-bar IDs use the same command endpoints as keyboard input.
 /// Team right-click clears its group (6D0660); the other source actions reuse
 /// the existing input owners rather than introducing a second gameplay path.
@@ -1649,6 +1663,36 @@ pub(crate) fn dispatch_command_bar(
         }
         12 => {
             match_state.input.toggle_attack_move_mode();
+            return;
+        }
+        // The attack-move buildings mode: a House setting every peer
+        // applies (`Command::SetAttackMoveBuildings`).
+        14 => {
+            let shown = attack_move_buildings_shown(match_state);
+            let Some(rt) = match_state
+                .sim_runtime
+                .write_sim(crate::app::match_runtime::sim_host::SimWrite::Command)
+            else {
+                return;
+            };
+            let sim = &mut rt.simulation;
+            let Some(owner) = sim
+                .session()
+                .current_house()
+                .map(|id| sim.interner().resolve(id).to_owned())
+            else {
+                return;
+            };
+            let on = !shown;
+            if crate::app::input::commands::schedule_command_in_sim(
+                sim,
+                &owner,
+                crate::sim::command::Command::SetAttackMoveBuildings { on },
+            )
+            .is_some()
+            {
+                match_state.input.set_attack_move_buildings_wanted(Some(on));
+            }
             return;
         }
         13 => {

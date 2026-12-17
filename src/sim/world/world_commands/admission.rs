@@ -631,6 +631,8 @@ fn resolve_command_subject<'a>(
         Command::Select { .. } | Command::MoveFlash { .. } | Command::AssignControlGroup { .. } => {
             CommandSubject::Local
         }
+        // The sender's own House's mode; the executor finds the House.
+        Command::SetAttackMoveBuildings { .. } => CommandSubject::Local,
     }
 }
 

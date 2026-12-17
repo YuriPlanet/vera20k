@@ -18,10 +18,11 @@ pub(super) enum GlyphSide {
 }
 
 /// The button for VERA command `command` (11 zoom reset, 12 attack-move
-/// mode, 13 deselect): `button00` with its frames redrawn, or `None` for
-/// another command or art that is not the stock two-frame button.
+/// mode, 13 deselect, 14 attack-move on buildings): `button00` with its
+/// frames redrawn, or `None` for another command or art that is not the
+/// stock two-frame button.
 pub(super) fn button(button00: &ShpFile, side: GlyphSide, command: usize) -> Option<ShpFile> {
-    if !(11..=13).contains(&command) || button00.frames.len() < 2 {
+    if !(11..=14).contains(&command) || button00.frames.len() < 2 {
         return None;
     }
     let (w, h) = (usize::from(button00.width), usize::from(button00.height));
@@ -38,9 +39,11 @@ pub(super) fn button(button00: &ShpFile, side: GlyphSide, command: usize) -> Opt
             match (side, command) {
                 (GlyphSide::Allied, 11) => allied::zoom(&mut canvas, frame),
                 (GlyphSide::Allied, 12) => allied::attack_move(&mut canvas, frame),
+                (GlyphSide::Allied, 14) => allied::attack_buildings(&mut canvas, frame),
                 (GlyphSide::Allied, _) => allied::deselect(&mut canvas, frame),
                 (GlyphSide::Soviet, 11) => soviet::zoom(&mut canvas, frame),
                 (GlyphSide::Soviet, 12) => soviet::attack_move(&mut canvas, frame),
+                (GlyphSide::Soviet, 14) => soviet::attack_buildings(&mut canvas, frame),
                 (GlyphSide::Soviet, _) => soviet::deselect(&mut canvas, frame),
             }
             crate::assets::shp_file::ShpFrame {
@@ -105,7 +108,39 @@ impl Canvas {
             self.px[(y * self.w + x) as usize] = index;
         }
     }
+
+    /// `art`'s `#` cells at `(x, y)` in `body`, each with `shadow` to its
+    /// right and below where no cell is; the cells, row by row.
+    fn glyph(&mut self, art: &[&str], (x, y): (i32, i32), body: u8, shadow: u8) -> Vec<(i32, i32)> {
+        let cells: Vec<(i32, i32)> = art
+            .iter()
+            .enumerate()
+            .flat_map(|(row, line)| {
+                line.bytes()
+                    .enumerate()
+                    .filter(|&(_, byte)| byte == b'#')
+                    .map(move |(col, _)| (x + col as i32, y + row as i32))
+            })
+            .collect();
+        for &(cx, cy) in &cells {
+            for (sx, sy) in [(cx + 1, cy), (cx, cy + 1)] {
+                if !cells.contains(&(sx, sy)) {
+                    self.put(sx, sy, shadow);
+                }
+            }
+        }
+        for &(cx, cy) in &cells {
+            self.put(cx, cy, body);
+        }
+        cells
+    }
 }
+
+/// A factory, its chimney at the left: what the
+/// attack-move buildings button shows inside the attack-move ticks.
+const FACTORY: [&str; 7] = [
+    "#......", "#......", "#.#..#.", "####.##", "#######", "#.##.##", "#######",
+];
 
 /// SIDEC01's buttons: blue ramps on black (index 254).
 mod allied {
@@ -238,6 +273,12 @@ mod allied {
         }
         c.put(cx + 2, cy - 2, cap);
         c.put(cx + 3, cy - 1, cap);
+        ticks(c, frame);
+    }
+
+    /// The attack-move ticks: four crosshair ticks on the ring.
+    fn ticks(c: &mut Canvas, frame: usize) {
+        let (cx, cy) = (RING_CX, RING_CY - 1);
         let (body, navy, tip) = if frame == 0 {
             (98, 228, 28)
         } else {
@@ -273,6 +314,23 @@ mod allied {
             [(37, cy + 2), (38, cy + 2)],
             (38, cy + 1),
         );
+    }
+
+    /// A factory in the lens, inside the
+    /// attack-move ticks: attack-movers and standing units take every enemy
+    /// building.
+    pub(super) fn attack_buildings(c: &mut Canvas, frame: usize) {
+        blank_bar(c, frame);
+        let (cx, cy) = (RING_CX, RING_CY - 1);
+        let (body, shadow) = if frame == 0 { (98, 228) } else { (14, 84) };
+        let cells = c.glyph(&super::FACTORY, (cx - 3, cy - 3), body, shadow);
+        // The roof line and the chimney's top in the arrow's white core.
+        for &(x, y) in &cells {
+            if !cells.contains(&(x, y - 1)) {
+                c.put(x, y, 255);
+            }
+        }
+        ticks(c, frame);
     }
 
     /// A solid X in the lens, its shadow to the right.
@@ -383,8 +441,7 @@ mod soviet {
         c.put(lx - 1, ly - 3, r.cap);
     }
 
-    /// An arrow across the lens; four ticks on the oval's axes in the ring's
-    /// gold, each with a dark row under it.
+    /// An arrow across the lens, with the attack-move ticks.
     pub(super) fn attack_move(c: &mut Canvas, frame: usize) {
         blank_bar(c);
         let r = ramp(frame);
@@ -401,6 +458,13 @@ mod soviet {
         }
         c.put(CX + 2, cy - 2, r.cap);
         c.put(CX + 3, cy - 1, r.cap);
+        ticks(c, frame);
+    }
+
+    /// The attack-move ticks: four on the oval's axes in the ring's gold,
+    /// each with a dark row under it.
+    fn ticks(c: &mut Canvas, frame: usize) {
+        let cy = CY - 1;
         let (gold, dark) = if frame == 0 {
             (0x15, 0x59)
         } else {
@@ -417,6 +481,21 @@ mod soviet {
             c.put(tx, ty + 1, dark);
             c.put(tx + 1, ty + 1, dark);
         }
+    }
+
+    /// A factory in the lens, inside the
+    /// attack-move ticks: attack-movers and standing units take every enemy
+    /// building.
+    pub(super) fn attack_buildings(c: &mut Canvas, frame: usize) {
+        blank_bar(c);
+        let r = ramp(frame);
+        let cy = CY - 1;
+        let cells = c.glyph(&super::FACTORY, (CX - 3, cy - 3), r.body, r.shadow);
+        // The chimney's top in the cap.
+        if let Some(&(x, y)) = cells.first() {
+            c.put(x, y, r.cap);
+        }
+        ticks(c, frame);
     }
 
     /// A 1-pixel X across the lens, its shadow one pixel to the right.
@@ -470,7 +549,7 @@ mod tests {
     fn each_vera_command_gets_both_frames_with_a_glyph_on_the_base() {
         let base = plain_button([254, 7]);
         for side in [GlyphSide::Allied, GlyphSide::Soviet] {
-            for command in 11..=13 {
+            for command in 11..=14 {
                 let drawn = button(&base, side, command).expect("a button");
                 assert_eq!(drawn.frames.len(), 2);
                 for (frame, source) in drawn.frames.iter().zip(&base.frames) {
@@ -483,7 +562,7 @@ mod tests {
             }
         }
         assert!(button(&base, GlyphSide::Allied, 10).is_none());
-        assert!(button(&plain_button([0, 0]), GlyphSide::Allied, 14).is_none());
+        assert!(button(&plain_button([0, 0]), GlyphSide::Allied, 15).is_none());
     }
 
     #[test]

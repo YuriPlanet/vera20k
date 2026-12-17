@@ -120,9 +120,13 @@ pub fn update_sidebar_gadget_state(
     let planning = match_state.input.planning().active();
     // VERA's attack-move toggle's look is its mode.
     let attack_move = match_state.input.attack_move_mode();
+    // The attack-move buildings mode's is the House's, or what the player
+    // asked for until it arrives.
+    let attack_move_buildings = attack_move_buildings_look(match_state);
     let gadgets = match_state.match_presentation.sidebar_mut().gadgets_mut();
     gadgets.command_pressed[9] = planning;
     gadgets.command_pressed[12] = attack_move;
+    gadgets.command_pressed[14] = attack_move_buildings;
     // A ready tab's completed object is the frame's (`presentation::frame`).
     match_state
         .match_presentation
@@ -241,6 +245,26 @@ fn update_tab_flashes_for_owner(
             false,
         ],
     );
+}
+
+/// The attack-move buildings button's look: what the player last asked for
+/// until the local House has it, then the House's.
+fn attack_move_buildings_look(match_state: &mut PresentationMatchMut<'_>) -> bool {
+    let house = match_state.sim_runtime.runtime().is_some_and(|rt| {
+        let sim = &rt.simulation;
+        sim.session()
+            .current_house()
+            .and_then(|house| sim.houses().get(&house))
+            .is_some_and(|house| house.attack_move_buildings())
+    });
+    match match_state.input.attack_move_buildings_wanted() {
+        Some(wanted) if wanted != house => wanted,
+        Some(_) => {
+            match_state.input.set_attack_move_buildings_wanted(None);
+            house
+        }
+        None => house,
+    }
 }
 
 #[cfg(all(test, tests_app_presentation))]

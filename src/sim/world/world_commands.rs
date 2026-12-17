@@ -1455,6 +1455,12 @@ impl Simulation {
                     *entity_id,
                 ))
             }
+            Command::SetAttackMoveBuildings { on } => {
+                let owner = self.interner.key_id(command_owner).ok_or(CommandRefusal::Other)?;
+                let house = self.houses.get_mut(&owner).ok_or(CommandRefusal::Other)?;
+                house.set_attack_move_buildings(*on);
+                Ok(())
+            }
             Command::CycleProducerFocus { category } => {
                 CommandRefusal::Other.unless(production::cycle_active_producer_for_owner_category(
                     self.playfield_bounds(),
