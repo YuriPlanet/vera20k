@@ -869,6 +869,13 @@ pub struct AnimTypeRuntimeConfig {
     pub phobos_splash_anims: Option<Vec<String>>,
     pub phobos_splash_anims_pick_random: bool,
     pub phobos_extra_shadow: bool,
+    /// Phobos `AnimTypeExt::Crater_DestroyTiberium` (`Nullable<bool>`):
+    /// `None` inherits `[General] AnimCraterDestroyTiberium=`.
+    pub phobos_crater_destroy_tiberium: Option<bool>,
+    /// Phobos `AnimTypeExt::DetachedReport` (`ValueableIdx<VocClass>`, default
+    /// -1): one-shot `VocClass::PlayAt` cue played by `AnimClass::Start`
+    /// (`0x424CF1`) independently of the anim's `StartSound=` handle.
+    pub phobos_detached_report: Option<String>,
 }
 
 /// Every field folds in declaration order, as the derive did, and the Ares
@@ -999,6 +1006,8 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
             phobos_splash_anims: _,
             phobos_splash_anims_pick_random: _,
             phobos_extra_shadow: _,
+            phobos_crater_destroy_tiberium: _,
+            phobos_detached_report: _,
         } = self;
         art_body_read.hash(state);
         image.hash(state);
@@ -1464,6 +1473,8 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         phobos_splash_anims,
         phobos_splash_anims_pick_random,
         phobos_extra_shadow,
+        phobos_crater_destroy_tiberium,
+        phobos_detached_report,
     ) = crate::rules::phobos_switch::phobos_read(|| {
         (
             section.read_phobos_bool("ConstrainFireAnimsToCellSpots", true),
@@ -1489,6 +1500,10 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
             },
             section.read_phobos_bool("SplashAnims.PickRandom", false),
             section.read_phobos_bool("ExtraShadow", true),
+            section.read_phobos_nullable_bool("Crater.DestroyTiberium", None),
+            section
+                .read_name("DetachedReport", 2048)
+                .map(str::to_ascii_uppercase),
         )
     });
     AnimTypeRuntimeConfig {
@@ -1667,6 +1682,8 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         phobos_splash_anims,
         phobos_splash_anims_pick_random,
         phobos_extra_shadow,
+        phobos_crater_destroy_tiberium,
+        phobos_detached_report,
     }
 }
 

@@ -199,6 +199,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Berserk auf Verbündete](phobos-allow-berzerk-on-allies.md) (`[CombatDamage] AllowBerzerkOnAllies`)
 - [Feuer-Kinderanimationen und Trümmer-Wasseraufprall](phobos-anim-fire-and-water.md) (`SmallFire*`/`LargeFire*` für `Scorch=`/`Flamer=`, `FireAnimDisallowedLandTypes`, `ConstrainFireAnimsToCellSpots`, `AttachFireAnimsToParent` sowie `ExplodeOnWater`, `Warhead.Detonate`, `WakeAnim`, `SplashAnims*` und `ExtraShadow`)
 - [Animationswaffen, Schaden und Anhängen](phobos-animation-weapon-attach.md) (`Animation.Weapon=`, Phobos-`Damage.*`-Schlüssel, `AttachedAnimPosition=` und `Layer.UseObjectLayer=`)
+- [Krater-Erzzerstörung und unabhängiger Animationsbericht](phobos-anim-crater-sound.md) (`[General] AnimCraterDestroyTiberium`, `Crater.DestroyTiberium` pro Animation und `DetachedReport`)
 
 <a id="reference-only"></a>
 ## Nur zur Referenz
