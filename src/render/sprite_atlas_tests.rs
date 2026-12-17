@@ -1380,3 +1380,138 @@ fn a_4x_picture_is_paged_at_game_pixels_and_streams_its_resolution() {
     assert!(file.0.eq_ignore_ascii_case("PICBIG.png"));
     assert_eq!((source.canvas, source.scale), ([2, 2], 4));
 }
+
+#[test]
+fn phobos_alt_palette_uses_owner_invoker_then_default_color_scheme() {
+    use crate::rules::art_data::ArtRegistry;
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::anim_class::{AnimObject, AnimRuntime, AnimWorldCoord};
+    use crate::sim::timer::CdTimer;
+
+    let mut interner = crate::sim::intern::test_interner();
+    let wreck = interner.intern("WRECK");
+    let americans = interner.intern("Americans");
+    let russians = interner.intern("Russians");
+    let neutral = interner.intern("Neutral");
+    let colors = HouseColorMap::from([
+        ("Americans".to_owned(), HouseColorIndex(2)),
+        ("Russians".to_owned(), HouseColorIndex(3)),
+        ("Neutral".to_owned(), crate::rules::house_colors::NO_REMAP),
+    ]);
+    let make_anim = |owner_house, invoker_house| {
+        let mut anim = AnimObject::new_unattached_for_test(
+            1,
+            1,
+            wreck,
+            AnimWorldCoord { x: 0, y: 0, z: 0 },
+            AnimRuntime {
+                current_frame: 0,
+                frame_step: 1,
+                delay_remaining: 0,
+                rate_reload: 1,
+                frame_timer: CdTimer::started(0, 1),
+                loop_remaining: 0,
+                first_ai_guard: false,
+                constructor_reverse: false,
+                inactive: false,
+                paused: false,
+                is_veins: false,
+                temporal_paused: false,
+            },
+        );
+        anim.set_phobos_palette_houses_for_test(owner_house, invoker_house);
+        anim
+    };
+    let rules_with = |phobos: &str, audio: &str| {
+        let text = format!(
+            "[General]\nPhobos={phobos}\n\
+             [Colors]\nGold=0,0,0\nBlue=10,200,255\nRed=0,230,255\nGreen=60,200,255\n\
+             [AudioVisual]\n{audio}"
+        );
+        RuleSet::from_ini(&IniFile::from_str(&text)).expect("the rules read")
+    };
+    let rules = rules_with("yes", "AnimRemapDefaultColorScheme=Blue\n");
+    let art = ArtRegistry::from_ini(&IniFile::from_str(
+        "[INV]\nAltPalette=yes\nAltPalette.UseInvokerFallback=yes\n\
+         [PLAIN]\nAltPalette=yes\n\
+         [STOCK]\nAltPalette=no\n",
+    ));
+    let inv = art.anim_runtime_config("INV").unwrap();
+    let plain = art.anim_runtime_config("PLAIN").unwrap();
+    let stock = art.anim_runtime_config("STOCK").unwrap();
+
+    let owned = make_anim(Some(americans), Some(russians));
+    assert_eq!(
+        anim_palette_color(&owned, Some(inv), &interner, &colors, Some(&rules)),
+        Some(HouseColorIndex(2)),
+        "owner house beats invoker"
+    );
+    let unowned = make_anim(None, Some(russians));
+    assert_eq!(
+        anim_palette_color(&unowned, Some(inv), &interner, &colors, Some(&rules)),
+        Some(HouseColorIndex(3)),
+        "AltPalette.UseInvokerFallback uses the invoker house"
+    );
+    assert_eq!(
+        anim_palette_color(&unowned, Some(plain), &interner, &colors, Some(&rules)),
+        Some(HouseColorIndex(1)),
+        "without a fallback the unowned anim uses AnimRemapDefaultColorScheme"
+    );
+    let invoker_rules = rules_with(
+        "yes",
+        "AnimRemapDefaultColorScheme=Blue\nAnimRemapUseInvokerFallback=yes\n",
+    );
+    assert_eq!(
+        anim_palette_color(
+            &unowned,
+            Some(plain),
+            &interner,
+            &colors,
+            Some(&invoker_rules)
+        ),
+        Some(HouseColorIndex(3)),
+        "[AudioVisual] AnimRemapUseInvokerFallback is the default"
+    );
+    let neutral_owned = make_anim(Some(neutral), None);
+    assert_eq!(
+        anim_palette_color(&neutral_owned, Some(inv), &interner, &colors, Some(&rules)),
+        Some(HouseColorIndex(1)),
+        "a house with NO_REMAP falls back to the default scheme"
+    );
+    assert_eq!(
+        anim_palette_color(&owned, Some(stock), &interner, &colors, Some(&rules)),
+        None
+    );
+    let phobos_off = rules_with("no", "AnimRemapDefaultColorScheme=Blue\n");
+    assert_eq!(
+        anim_palette_color(&owned, Some(inv), &interner, &colors, Some(&phobos_off)),
+        None,
+        "AltPalette colouring is gated on Phobos"
+    );
+    let mut keyed_rules = rules_with("yes", "AnimRemapDefaultColorScheme=Blue\n");
+    keyed_rules.install_art_data(ArtRegistry::from_ini(&IniFile::from_str(
+        "[WRECK]\nAltPalette=yes\n",
+    )));
+    let keys = super::anim_remap_keys(
+        std::iter::once(&owned),
+        &interner,
+        &colors,
+        Some(&keyed_rules),
+    )
+    .collect::<Vec<_>>();
+    assert_eq!(
+        keys,
+        vec![(
+            "WRECK".to_owned(),
+            ShpPaletteContext::AnimScheme,
+            HouseColorIndex(2)
+        )],
+        "atlas coverage asks for the AltPalette scheme variant"
+    );
+    assert!(
+        super::anim_remap_keys(std::iter::once(&owned), &interner, &colors, None)
+            .next()
+            .is_none(),
+        "stock/no-rules atlas key collection does not add AltPalette variants"
+    );
+}

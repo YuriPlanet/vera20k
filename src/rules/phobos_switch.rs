@@ -446,17 +446,44 @@ const ART_PHOBOS_KEYS: &[&str] = &[
     "Damage.DealtByInvoker",
     "Damage.ApplyOncePerLoop",
     "Damage.ApplyFirepowerMult",
-    // AnimTypeExt crater tiberium destruction and detached start cue.
+// AnimTypeExt crater tiberium destruction and detached start cue.
     "Crater.DestroyTiberium",
     "DetachedReport",
+    // AnimTypeExt appearance keys: palette, tiled geometry, cloaked
+    // translucency. The Translucency keyframe family is matched by prefix in
+    // `art_phobos_input`; the stock `Translucency=` key alone selects nothing.
+    "AltPalette.ApplyLighting",
+    "AltPalette.UseInvokerFallback",
+    "TheaterPalette",
+    "Tiled.Interval",
+    "Tiled.AlignToCenter",
+    "Translucency.Cloaked",
+    "Translucency.Interpolation",
 ];
+
+fn art_phobos_key_prefix(key: &str) -> bool {
+    const PREFIXES: &[&str] = &["Translucency.Keyframe", "Translucency.Cloaked.Keyframe"];
+    PREFIXES
+        .iter()
+        .any(|prefix| key.len() >= prefix.len() && key[..prefix.len()].eq_ignore_ascii_case(prefix))
+}
 
 /// The first `(section, key)` in `art` whose key a Phobos ART reader owns.
 fn art_phobos_input(art: &crate::rules::ini_parser::IniFile) -> Option<(String, String)> {
-    ART_PHOBOS_KEYS.iter().find_map(|wanted| {
+    if let Some(found) = ART_PHOBOS_KEYS.iter().find_map(|wanted| {
         art.section_names().into_iter().find_map(|name| {
             art.section(&name)
                 .and_then(|section| section.keys().find(|key| key.eq_ignore_ascii_case(wanted)))
+                .map(|key| (name.to_string(), key.to_owned()))
+        })
+    }) {
+        return Some(found);
+    }
+    art.section_names().into_iter().find_map(|name| {
+        art.section(&name).and_then(|section| {
+            section
+                .keys()
+                .find(|key| art_phobos_key_prefix(key))
                 .map(|key| (name.to_string(), key.to_owned()))
         })
     })
@@ -494,6 +521,38 @@ mod tests {
         // The player's Off setting wins over a mod's ART key.
         assert!(
             !PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Off, &art)
+                .decide(None, &KeyReads::default())
+        );
+    }
+
+    #[test]
+    fn phobos_anim_appearance_keys_select_phobos_but_stock_translucency_does_not() {
+        for key in [
+            "AltPalette.ApplyLighting",
+            "AltPalette.UseInvokerFallback",
+            "TheaterPalette",
+            "Tiled.Interval",
+            "Tiled.AlignToCenter",
+            "Translucency.Cloaked",
+            "Translucency.Interpolation",
+            "Translucency.Keyframe0.Percentage",
+            "Translucency.Cloaked.Keyframe0.Value",
+        ] {
+            let art = IniFile::from_str(&format!("[ANIM]\n{key}=1\n"));
+            assert!(
+                art_phobos_input(&art).is_some(),
+                "{key} is a Phobos AnimTypeExt key"
+            );
+            assert!(
+                PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Auto, &art)
+                    .decide(None, &KeyReads::default()),
+                "{key} must turn Phobos on"
+            );
+        }
+        let stock = IniFile::from_str("[ANIM]\nTranslucency=50\n");
+        assert_eq!(art_phobos_input(&stock), None);
+        assert!(
+            !PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Auto, &stock)
                 .decide(None, &KeyReads::default())
         );
     }

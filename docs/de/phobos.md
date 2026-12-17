@@ -200,6 +200,9 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Feuer-Kinderanimationen und Trümmer-Wasseraufprall](phobos-anim-fire-and-water.md) (`SmallFire*`/`LargeFire*` für `Scorch=`/`Flamer=`, `FireAnimDisallowedLandTypes`, `ConstrainFireAnimsToCellSpots`, `AttachFireAnimsToParent` sowie `ExplodeOnWater`, `Warhead.Detonate`, `WakeAnim`, `SplashAnims*` und `ExtraShadow`)
 - [Animationswaffen, Schaden und Anhängen](phobos-animation-weapon-attach.md) (`Animation.Weapon=`, Phobos-`Damage.*`-Schlüssel, `AttachedAnimPosition=` und `Layer.UseObjectLayer=`)
 - [Krater-Erzzerstörung und unabhängiger Animationsbericht](phobos-anim-crater-sound.md) (`[General] AnimCraterDestroyTiberium`, `Crater.DestroyTiberium` pro Animation und `DetachedReport`)
+- [Animationspaletten und Beleuchtung](phobos-anim-palette.md) (`AltPalette` Besitzer-/Standardschema und Nebelschicht, `AltPalette.ApplyLighting=`, `[AudioVisual] AnimRemapDefaultColorScheme=`/`AnimRemapUseInvokerFallback=` und `TheaterPalette=`)
+- [Tiled-Animationsabstand und -ausrichtung](phobos-tiled-anim.md) (`Tiled.Interval=` und `Tiled.AlignToCenter=`)
+- [Transparenz getarnter Anhänge und Keyframes](phobos-cloaked-translucency.md) (`Translucency.Cloaked=`, Keyframes und Interpolation für `Translucency`/`Translucency.Cloaked`)
 
 <a id="reference-only"></a>
 ## Nur zur Referenz

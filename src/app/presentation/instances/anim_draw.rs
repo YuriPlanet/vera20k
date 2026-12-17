@@ -49,6 +49,9 @@ pub(super) struct AnimDrawInput<'a> {
     /// Phobos `AnimTypeExt::ExtraShadow` (`0x423365` hook): when off, hide
     /// the HasBounce extra shadow (ordinary `Shadow=` is unaffected).
     pub extra_shadow: bool,
+    /// Whether Phobos is active for this draw; gates its ART-only animation
+    /// appearance keys (`Tiled.Interval`, `Tiled.AlignToCenter`, ...).
+    pub phobos: bool,
 }
 
 /// DrawIt4233D2 pushes 2601 for the HasBounce ground shadow: Darken, Center,
@@ -154,11 +157,24 @@ pub(super) fn anim_draw_pieces(
     if tiled {
         if let Some(entry) = entry {
             let frame_zero = tiled_anim_key(&input.key.type_id, 0);
-            let height = atlas
+            let default_height = atlas
                 .get(&frame_zero)
                 .map_or(0, |frame| frame.pixel_size[1] as i32);
+            // Phobos `Tiled.Interval=` (`0x423654`): a positive pixel value
+            // replaces the frame-0 bounds height used by the loop and by the
+            // center hook; zero and negative values keep the stock height.
+            let height = input
+                .config
+                .filter(|_| input.phobos)
+                .map(|config| config.phobos_tiled_interval)
+                .filter(|&interval| interval > 0)
+                .unwrap_or(default_height);
+            let align_to_center = input.phobos
+                && input
+                    .config
+                    .is_some_and(|config| config.phobos_tiled_align_to_center);
             pieces.extend(
-                tiled_column(&input, entry, body, height)
+                tiled_column(&input, entry, body, height, align_to_center)
                     .into_iter()
                     .filter(|tile| visible(&tile.instance)),
             );
@@ -296,12 +312,15 @@ fn bounce_ground_shadow(
 
 /// DrawIt's Tiled arm (`0x00423644..0x0042371B`): the body frame again and
 /// again up the screen. `height` is frame 0's stored height h
-/// (`SHPStruct::GetFrameBounds @ 0x0069E7E0`). The first tile's row is the
+/// (`SHPStruct::GetFrameBounds @ 0x0069E7E0`), or Phobos
+/// `Tiled.Interval=` when positive (`0x423654`). The first tile's row is the
 /// draw point less h/2, and its Z term `YDrawOffset + ZAdjust -
 /// AdjustForZ - 50`, 48 below the ordinary body's; each next tile rises h
-/// rows and its Z term falls h/2 + h. The loop stops after the tile whose
-/// row, before YDrawOffset, is above the view. Every tile draws through the
-/// literal ANIM.PAL Convert (`[0x0087F6C0]`) with no remap, the selected
+/// rows and its Z term falls h/2 + h. Phobos `Tiled.AlignToCenter`
+/// (`0x423660`) replaces the h/2 offset with 0, so the first row is the draw
+/// point and each next Z term falls h instead. The loop stops after the tile
+/// whose row, before YDrawOffset, is above the view. Every tile draws through
+/// the literal ANIM.PAL Convert (`[0x0087F6C0]`) with no remap, the selected
 /// flags plus Z read (`0x004236A4`), gradient 2 and the shared intensity and
 /// colour word: neither the cell, ColorScheme nor AltPalette Convert DrawIt
 /// selected reaches it. No Shadow= pass follows.
@@ -314,8 +333,9 @@ fn tiled_column(
     entry: &ShpSpriteEntry,
     body: SpriteInstance,
     height: i32,
+    align_to_center: bool,
 ) -> Vec<ObjectPieceInstance> {
-    let half = height / 2;
+    let half = if align_to_center { 0 } else { height / 2 };
     let mut tile = body;
     tile.palette_light = PaletteLight::plain(53, body.palette_light.brightness())
         .with_colour_word(body.palette_light.colour_word());

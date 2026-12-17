@@ -76,6 +76,7 @@ fn input<'a>(
         legacy_policy: RenderZPolicy::ReadOnly,
         bounce_drop_px: None,
         extra_shadow: true,
+        phobos: false,
         body: SpriteInstance {
             position: [100.0 + entry.offset_x, 200.0 + entry.offset_y],
             size: entry.pixel_size,
@@ -331,4 +332,93 @@ fn empty_body_bounds_still_draw_the_companion_shadow_at_the_resolved_point() {
     );
     assert_eq!(pieces[0].instance.position, [95.0, 212.0]);
     assert_eq!(pieces[0].instance.z_adjust, -11.0);
+}
+
+fn tiled_fixture(keys: &str) -> (SpriteAtlas, ShpSpriteKey, AnimTypeRuntimeConfig) {
+    let (source, key, config) = fixture(&format!("Tiled=yes\n{keys}"));
+    let tile = ShpSpriteEntry {
+        page: 3,
+        source_palette: 9,
+        ..*source.get(&key).unwrap()
+    };
+    let frame_zero = ShpSpriteEntry {
+        pixel_size: [8.0, 10.0],
+        ..tile
+    };
+    let atlas = SpriteAtlas::from_test_entries(HashMap::from([
+        (key.clone(), *source.get(&key).unwrap()),
+        (
+            crate::render::sprite_atlas::tiled_anim_key("ANIM", 0),
+            frame_zero,
+        ),
+        (crate::render::sprite_atlas::tiled_anim_key("ANIM", 1), tile),
+    ]));
+    (atlas, key, config)
+}
+
+#[test]
+fn phobos_tiled_interval_and_align_to_center_change_the_column_geometry() {
+    let (atlas, key, config) = tiled_fixture("Tiled.Interval=30\nTiled.AlignToCenter=yes\n");
+    let mut draw = input(&atlas, &key, &config);
+    draw.phobos = true;
+    draw.viewport[1] = 170.0;
+    let pieces = drawn_pieces(&atlas, draw);
+    let tiles = &pieces[..];
+    assert_eq!(
+        tiles
+            .iter()
+            .map(|tile| (tile.instance.position, tile.instance.z_adjust))
+            .collect::<Vec<_>>(),
+        [
+            ([103.0, 211.0], -35.0),
+            ([103.0, 181.0], -65.0),
+            ([103.0, 151.0], -95.0),
+        ],
+        "AlignToCenter removes the first-row half-height and Z step becomes the interval"
+    );
+
+    // Zero and negative intervals keep frame 0's stored height; Phobos off
+    // ignores both keys even when the ART type declares them.
+    for (interval, phobos, align) in [
+        (0, true, true),
+        (-30, true, true),
+        (30, false, true),
+        (30, true, false),
+    ] {
+        let keys = format!(
+            "Tiled.Interval={interval}\nTiled.AlignToCenter={}\n",
+            if align { "yes" } else { "no" }
+        );
+        let (atlas, key, config) = tiled_fixture(&keys);
+        let mut draw = input(&atlas, &key, &config);
+        draw.phobos = phobos;
+        draw.viewport[1] = 170.0;
+        let pieces = drawn_pieces(&atlas, draw);
+        let tiles = &pieces[..];
+        let expected: &[(f32, f32)] = match (phobos, interval > 0, align) {
+            (true, true, false) => &[(196.0, -35.0), (166.0, -80.0)],
+            (true, true, true) => &[(211.0, -35.0), (181.0, -65.0), (151.0, -95.0)],
+            (true, false, true) => &[
+                (211.0, -35.0),
+                (201.0, -45.0),
+                (191.0, -55.0),
+                (181.0, -65.0),
+                (171.0, -75.0),
+            ],
+            _ => &[
+                (206.0, -35.0),
+                (196.0, -50.0),
+                (186.0, -65.0),
+                (176.0, -80.0),
+            ],
+        };
+        assert_eq!(
+            tiles
+                .iter()
+                .map(|tile| (tile.instance.position[1], tile.instance.z_adjust))
+                .collect::<Vec<_>>(),
+            expected,
+            "interval={interval}, phobos={phobos}, align={align}"
+        );
+    }
 }

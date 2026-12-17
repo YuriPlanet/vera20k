@@ -1851,7 +1851,10 @@ impl<'r> EntityAtlasCoverage<'r> {
         }
         Self {
             extra_types,
-            anim_remap_keys: collect_anim_remap_base_keys(sim, house_colors),
+            anim_remap_keys: rules.map_or_else(
+                || collect_anim_remap_base_keys(sim, house_colors),
+                |rules| collect_anim_palette_keys(sim, rules, house_colors),
+            ),
             cell_drawer_type_ids: sim
                 .resolved_terrain()
                 .into_iter()
@@ -1925,7 +1928,18 @@ pub fn collect_anim_remap_base_keys(
     sim: &crate::sim::world::Simulation,
     house_colors: &HouseColorMap,
 ) -> HashSet<AnimRemapKey> {
-    anim_remap_base_keys(sim, house_colors).collect()
+    anim_remap_base_keys(sim, house_colors, None).collect()
+}
+
+/// The atlas key of every live Anim that needs a palette variant for its
+/// owning/invoker/default scheme: explicit remaps plus Phobos `AltPalette`
+/// animations (which otherwise carry no `AnimRemap`).
+pub fn collect_anim_palette_keys(
+    sim: &crate::sim::world::Simulation,
+    rules: &RuleSet,
+    house_colors: &HouseColorMap,
+) -> HashSet<AnimRemapKey> {
+    anim_remap_base_keys(sim, house_colors, Some(rules)).collect()
 }
 
 /// The sprite keys of these FoggedObject records' pictures. Immutable
@@ -2066,7 +2080,7 @@ pub fn atlas_covers_changes<'a>(
     house_colors: &HouseColorMap,
 ) -> bool {
     let mut pairs = entity_pairs(objects.iter().copied(), house_colors, Some(interner));
-    let mut remaps = anim_remap_keys(anims.iter().copied(), interner, house_colors);
+    let mut remaps = anim_remap_keys(anims.iter().copied(), interner, house_colors, rules);
     let frozen = rules.map_or_else(HashSet::new, |rules| {
         fogged_sprite_keys(records, interner, rules, house_colors)
     });
@@ -2081,36 +2095,42 @@ pub fn atlas_covers_changes<'a>(
     }
 }
 
-/// The atlas key of every live remapped Anim.
 fn anim_remap_base_keys<'a>(
     sim: &'a crate::sim::world::Simulation,
     house_colors: &'a HouseColorMap,
+    rules: Option<&'a RuleSet>,
 ) -> impl Iterator<Item = AnimRemapKey> + 'a {
     anim_remap_keys(
         sim.anims().map(|(_, anim)| anim),
         sim.interner(),
         house_colors,
+        rules,
     )
 }
 
-/// The atlas key of each remapped Anim of `anims`. Many Anims share a type,
-/// palette and colour: each such triple gives one key, at its first Anim.
+/// The atlas key of each palette-remapped Anim of `anims`. Many Anims share
+/// a type, palette and colour: each such triple gives one key, at its first
+/// Anim.
 fn anim_remap_keys<'a>(
     anims: impl Iterator<Item = &'a crate::sim::anim_class::AnimObject> + 'a,
     interner: &'a crate::sim::intern::StringInterner,
     house_colors: &'a HouseColorMap,
+    rules: Option<&'a RuleSet>,
 ) -> impl Iterator<Item = AnimRemapKey> + 'a {
     let mut asked = crate::util::lookup_hash::LookupSet::default();
     anims.filter_map(move |anim| {
-        let color = anim_remap_color(anim, interner, house_colors)?;
-        let context = anim_remap_context(anim);
-        asked.insert((anim.type_id(), context, color)).then(|| {
-            (
-                interner.resolve(anim.type_id()).to_ascii_uppercase(),
-                context,
-                color,
-            )
-        })
+        let type_name = interner.resolve(anim.type_id());
+        let config = rules.and_then(|rules| rules.art().anim_runtime_config(type_name));
+        let (color, context) = if let Some(color) = anim_remap_color(anim, interner, house_colors) {
+            (color, anim_remap_context(anim))
+        } else {
+            let color =
+                anim_palette_color_with_config(anim, config, interner, house_colors, rules)?;
+            (color, anim_remap_context(anim))
+        };
+        asked
+            .insert((anim.type_id(), context, color))
+            .then(|| (type_name.to_ascii_uppercase(), context, color))
     })
 }
 
@@ -2123,6 +2143,78 @@ pub fn anim_remap_color(
     house_colors: &HouseColorMap,
 ) -> Option<HouseColorIndex> {
     anim_remap_color_with(anim, |house| house_scheme(interner, house_colors, house))
+}
+
+/// The palette-remap colour a draw uses, including Phobos `AltPalette`'s
+/// owner/invoker/default scheme when no explicit `AnimRemap` is attached.
+pub fn anim_palette_color(
+    anim: &crate::sim::anim_class::AnimObject,
+    config: Option<&crate::rules::art_data::AnimTypeRuntimeConfig>,
+    interner: &crate::sim::intern::StringInterner,
+    house_colors: &HouseColorMap,
+    rules: Option<&RuleSet>,
+) -> Option<HouseColorIndex> {
+    if let Some(color) = anim_remap_color(anim, interner, house_colors) {
+        return Some(color);
+    }
+    anim_palette_color_with_config(anim, config, interner, house_colors, rules)
+}
+
+fn anim_palette_color_with_config(
+    anim: &crate::sim::anim_class::AnimObject,
+    config: Option<&crate::rules::art_data::AnimTypeRuntimeConfig>,
+    interner: &crate::sim::intern::StringInterner,
+    house_colors: &HouseColorMap,
+    rules: Option<&RuleSet>,
+) -> Option<HouseColorIndex> {
+    let config = config?;
+    let rules = rules?;
+    if !config.alt_palette || !rules.phobos() {
+        return None;
+    }
+    Some(anim_alt_palette_scheme(
+        anim,
+        config,
+        interner,
+        house_colors,
+        rules,
+    ))
+}
+
+/// Phobos `AnimClass_DrawIt_AltPalette` (`0x4232E2` -> `0x4232EA`): the
+/// owner's colour scheme, the invoker fallback when enabled, then
+/// `[AudioVisual] AnimRemapDefaultColorScheme=` (entry 0 by default).
+/// `AltPalette.ApplyLighting` selects the `+1` parity in native
+/// `ColorScheme::Array`; VERA has one lit 53-row ramp per `[Colors]` entry, so
+/// the chosen entry is unchanged.
+fn anim_alt_palette_scheme(
+    anim: &crate::sim::anim_class::AnimObject,
+    config: &crate::rules::art_data::AnimTypeRuntimeConfig,
+    interner: &crate::sim::intern::StringInterner,
+    house_colors: &HouseColorMap,
+    rules: &RuleSet,
+) -> HouseColorIndex {
+    let default = rules.anim_remap_default_color_scheme;
+    let house_scheme_for = |house| {
+        let scheme = house_scheme(interner, house_colors, house);
+        if scheme == crate::rules::house_colors::NO_REMAP {
+            default
+        } else {
+            scheme
+        }
+    };
+    if let Some(house) = anim.owner_house() {
+        return house_scheme_for(house);
+    }
+    let use_invoker = config
+        .phobos_alt_palette_use_invoker_fallback
+        .unwrap_or(rules.anim_remap_use_invoker_fallback);
+    if use_invoker {
+        if let Some(house) = anim.invoker_house() {
+            return house_scheme_for(house);
+        }
+    }
+    default
 }
 
 /// [`anim_remap_color`], with each house's scheme from `scheme`: a draw that

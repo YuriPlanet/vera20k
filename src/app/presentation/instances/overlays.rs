@@ -533,10 +533,7 @@ pub(crate) fn build_display_effect_instances_with_stats(
     let mut anim_types = input
         .atlas
         .map(|atlas| AnimTypeArts::new(input.rules, atlas));
-    let mut house_schemes: crate::util::lookup_hash::LookupMap<
-        crate::sim::intern::InternedId,
-        HouseColorIndex,
-    > = Default::default();
+    let phobos = input.rules.phobos();
     for member in input.frame.display_members(sim).effects() {
         let stable_id = member.id;
         // Tactical_ObjectRenderingLoop6D8DB0 tests each member's place
@@ -668,25 +665,38 @@ pub(crate) fn build_display_effect_instances_with_stats(
         let Ok(frame) = u16::try_from(anim.runtime().current_frame.wrapping_add(start)) else {
             continue;
         };
-        let remap_color = crate::render::sprite_atlas::anim_remap_color_with(anim, |house| {
-            *house_schemes.entry(house).or_insert_with(|| {
-                crate::render::sprite_atlas::house_scheme(sim.interner(), input.house_colors, house)
-            })
-        });
+        let remap_color = crate::render::sprite_atlas::anim_palette_color(
+            anim,
+            config,
+            sim.interner(),
+            input.house_colors,
+            Some(input.rules),
+        );
+        // Phobos `TheaterPalette=` overrides the runtime cell-drawer choice
+        // (terrain tile anims default true, other anims false), except that
+        // IsVeins keeps native precedence and stays on its existing arm.
+        let cell_drawer = if config.is_some_and(|config| config.is_veins) {
+            anim.use_cell_drawer()
+        } else {
+            config
+                .and_then(|config| config.phobos_theater_palette)
+                .unwrap_or_else(|| anim.use_cell_drawer())
+        };
         let palette_light = crate::app::presentation::lighting::anim_palette_light(
             input.lighting,
             (rx, ry),
             config,
-            anim.use_cell_drawer(),
+            cell_drawer,
             anim.remap().as_ref(),
             input
                 .retained_anim_intensities
                 .and_then(|samples| samples.get(&stable_id))
                 .copied()
                 .unwrap_or(1000),
+            phobos,
         );
         let key = ShpSpriteKey {
-            palette_context: if anim.use_cell_drawer() {
+            palette_context: if cell_drawer {
                 crate::render::sprite_atlas::ShpPaletteContext::AnimCell
             } else if remap_color.is_some() {
                 crate::render::sprite_atlas::anim_remap_context(anim)
@@ -703,7 +713,7 @@ pub(crate) fn build_display_effect_instances_with_stats(
         // the ordinary native blitter. Sparse FC absence means ctor1000;
         // it is not a reason to choose the compatibility material.
         let instance_scheme = remap_color.is_some()
-            && !anim.use_cell_drawer()
+            && !cell_drawer
             && entry.is_some_and(|entry| {
                 crate::render::sprite_atlas::source_palette_indexed(entry.source_palette)
             });
@@ -763,6 +773,8 @@ pub(crate) fn build_display_effect_instances_with_stats(
             i32::from(frame_count.unwrap_or(0)),
             input.detail_level as i32,
             anim.draw_runtime(),
+            phobos,
+            anim_attached_cloaked(sim, anim),
         ) else {
             continue;
         };
@@ -838,6 +850,7 @@ pub(crate) fn build_display_effect_instances_with_stats(
                         axis: input.axis,
                         viewport: [cam_x, cam_y, sw, sh],
                         legacy_policy: parent.policy.render_z,
+                        phobos,
                         bounce_drop_px: super::anim_draw::anim_bounce_drop_px(
                             sim,
                             anim,
@@ -912,8 +925,23 @@ pub(super) fn anim_instance_alpha_with_flags(
         shp_frame_count,
         game_detail_level,
         draw_runtime,
+        false,
+        false,
     )
     .map(anim_translucency_source_alpha)
+}
+
+/// Phobos `AnimClass_DrawIt_Translucency` checks its attached object through
+/// `abstract_cast<TechnoClass*>` and alternates between `CloakState` 1
+/// (cloaking) and 2 (cloaked) only; state 3 (uncloaking) is not cloaked there.
+pub(super) fn anim_attached_cloaked(
+    sim: &crate::sim::world::Simulation,
+    anim: &crate::sim::anim_class::AnimObject,
+) -> bool {
+    anim.owner_entity()
+        .and_then(|id| sim.entities().get(id))
+        .and_then(|entity| entity.cloak())
+        .is_some_and(|cloak| matches!(cloak.state(), 1 | 2))
 }
 
 /// Keep DrawIt's selected flags for the body material and its later shadow.
@@ -924,7 +952,18 @@ pub(super) fn anim_instance_flags(
     shp_frame_count: i32,
     game_detail_level: i32,
     draw_runtime: crate::sim::anim_class::AnimDrawRuntime,
+    phobos: bool,
+    attached_cloaked: bool,
 ) -> Option<u32> {
+    let phobos_translucency = phobos.then(|| {
+        config.map_or(0, |config| {
+            i32::from(crate::rules::art_data::phobos_anim_translucency_level(
+                config,
+                current_frame,
+                attached_cloaked,
+            ))
+        })
+    });
     let result = crate::sim::anim_class::anim_translucency_selection(
         crate::sim::anim_class::AnimTranslucencyInput {
             base_flags,
@@ -938,6 +977,7 @@ pub(super) fn anim_instance_flags(
             end_frame: config.map_or(shp_frame_count, |value| value.loaded_end(shp_frame_count)),
             explicit_translucency: config.map_or(0, |value| value.translucency),
             instance_ramp: i32::from(draw_runtime.translucency_ramp),
+            phobos_translucency,
         },
     );
     result.draw.then_some(result.flags)
@@ -1502,25 +1542,26 @@ pub(crate) fn build_overlay_instances(
         .map(|g| (g.origin_y, g.world_height))
         .unwrap_or((0.0, 1.0));
 
-    let (local_house, viewer, fog, fog_of_war) = match_state
-        .sim_runtime
-        .presentation()
-        .map_or((None, None, None, false), |runtime| {
-            let sim = &runtime.simulation;
-            let local_house = crate::app::input::commands::preferred_local_owner_name(
-                &match_state.sim_runtime,
-            )
-            .as_deref()
-            .and_then(|name| sim.interner().get(name));
-            (
-                local_house,
-                local_house.filter(|_| {
-                    config.translucent_fog_enabled() && !match_state.sandbox_full_visibility()
-                }),
-                Some(sim.fog()),
-                super::helpers::effective_fog_of_war(sim, local_house),
-            )
-        });
+    let (local_house, viewer, fog, fog_of_war) =
+        match_state
+            .sim_runtime
+            .presentation()
+            .map_or((None, None, None, false), |runtime| {
+                let sim = &runtime.simulation;
+                let local_house = crate::app::input::commands::preferred_local_owner_name(
+                    &match_state.sim_runtime,
+                )
+                .as_deref()
+                .and_then(|name| sim.interner().get(name));
+                (
+                    local_house,
+                    local_house.filter(|_| {
+                        config.translucent_fog_enabled() && !match_state.sandbox_full_visibility()
+                    }),
+                    Some(sim.fog()),
+                    super::helpers::effective_fog_of_war(sim, local_house),
+                )
+            });
     let terrain = match_state
         .sim_runtime
         .presentation()
@@ -1854,7 +1895,8 @@ fn terrain_draw_frame_with_phobos(
             1i32.wrapping_add(value)
         }
     } else if is_animated {
-        stage.unwrap_or(0)
+        stage
+            .unwrap_or(0)
             .wrapping_add(damaged_flag.wrapping_mul(animation_length))
     } else if damaged {
         1
@@ -2684,7 +2726,13 @@ mod tests {
 
         // Stock rules: always uses the local player's colour regardless of wall owner.
         assert_eq!(
-            wall_remap_color(false, Some(enemy), Some(player), Some(&interner), Some(&colors)),
+            wall_remap_color(
+                false,
+                Some(enemy),
+                Some(player),
+                Some(&interner),
+                Some(&colors)
+            ),
             Some(HouseColorIndex(2)),
             "stock rules remap enemy walls with the local player's colour"
         );
@@ -2701,12 +2749,24 @@ mod tests {
 
         // Ares rules: uses the wall owner's colour, falling back to local player only when unowned.
         assert_eq!(
-            wall_remap_color(true, Some(enemy), Some(player), Some(&interner), Some(&colors)),
+            wall_remap_color(
+                true,
+                Some(enemy),
+                Some(player),
+                Some(&interner),
+                Some(&colors)
+            ),
             Some(HouseColorIndex(6)),
             "Ares remaps owned walls with the wall owner's colour"
         );
         assert_eq!(
-            wall_remap_color(true, Some(player), Some(player), Some(&interner), Some(&colors)),
+            wall_remap_color(
+                true,
+                Some(player),
+                Some(player),
+                Some(&interner),
+                Some(&colors)
+            ),
             Some(HouseColorIndex(2))
         );
         assert_eq!(
@@ -2715,7 +2775,13 @@ mod tests {
             "Ares falls back to the local player's colour when a wall has no owner"
         );
         assert_eq!(
-            wall_remap_color(true, Some(civilian), Some(player), Some(&interner), Some(&colors)),
+            wall_remap_color(
+                true,
+                Some(civilian),
+                Some(player),
+                Some(&interner),
+                Some(&colors)
+            ),
             None,
             "an owned wall whose house uses NO_REMAP stays unremapped rather than taking the player's colour"
         );
