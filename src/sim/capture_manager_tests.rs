@@ -590,7 +590,7 @@ fn native_mirage_ring_tail_uses_current_house_or_campaign_control_flags() {
             disguise.clear_unit();
         }
         let link = *entity.seldom.mind_control;
-        let ring = link.ring_anim.expect("existing owner attached the ring");
+        let ring = link.ring_anim().expect("existing owner attached the ring");
         let runtime = sim.anim(ring).unwrap().runtime().clone();
         let coord = anim_absolute_coord(
             &sim.substrate.entities,
@@ -675,7 +675,7 @@ fn a_captured_buildings_ring_sits_height_levels_above_its_centre() {
         &mut crate::sim::world::FrameEffects::default()
     ));
     let entity = sim.substrate.entities.get(plant).unwrap();
-    let ring = entity.seldom.mind_control.ring_anim.expect("ring anim");
+    let ring = entity.seldom.mind_control.ring_anim().expect("ring anim");
     let north_west = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
     let centre = anim_owner_coords(
         &sim.substrate.entities,
@@ -1509,7 +1509,7 @@ fn mind_control_state_round_trips_and_is_hashed() {
     );
     let entity = restored.substrate.entities.get(gi).unwrap();
     assert_eq!(entity.seldom.mind_control.controller(), Some(yuri));
-    assert!(entity.seldom.mind_control.ring_anim.is_some());
+    assert!(entity.seldom.mind_control.ring_anim().is_some());
 
     let linked = restored.state_hash();
     {
@@ -2168,7 +2168,7 @@ fn ra2_capture_requires_a_live_capture_manager() {
             .unwrap()
             .seldom
             .mind_control
-            .controller
+            .controller()
             .is_none()
     );
 }

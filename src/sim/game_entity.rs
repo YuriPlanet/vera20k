@@ -33,6 +33,7 @@ mod fixtures;
 
 mod construction;
 pub(in crate::sim) use construction::ActorInit;
+pub use vera20k_sim_world::sim::game_entity_state::TetherSlot;
 
 mod attach_effect;
 mod attachments;
@@ -172,26 +173,6 @@ impl Default for NamesUnread {
 impl Clone for NamesUnread {
     fn clone(&self) -> Self {
         Self(true)
-    }
-}
-
-/// Read-only view of [`crate::sim::radio::Tether`] inside [`Seldom`].
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct TetherSlot {
-    inner: crate::sim::radio::Tether,
-}
-
-impl TetherSlot {
-    /// The partner whose tether set the latch, while it is set.
-    #[inline]
-    pub const fn partner(self) -> Option<u64> {
-        self.inner.partner()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_for_test(&mut self, partner: Option<u64>) {
-        self.inner.set_for_test(partner);
     }
 }
 
@@ -652,10 +633,8 @@ macro_rules! sparse_components {
 sparse_components!(
     BuildingPart,
     AresPart,
-    crate::sim::capture_manager::MindControlLink,
     crate::sim::mission::mega_mission::MegaMission,
     crate::sim::locomotor_lift::DropCredit,
-    simple_deploy::DeployAttachment,
 );
 
 /// The part of an object's record its own turn does not read each step:
@@ -2605,15 +2584,15 @@ impl GameEntity {
     }
 
     pub(crate) fn attach_tether(&mut self, partner: u64) {
-        self.seldom.tether.inner.attach(partner);
+        self.seldom.tether.attach(partner);
     }
 
     pub(crate) fn release_tether(&mut self) {
-        self.seldom.tether.inner.release();
+        self.seldom.tether.release();
     }
 
     pub(crate) fn forget_tether(&mut self, expired: u64) {
-        self.seldom.tether.inner.forget(expired);
+        self.seldom.tether.forget(expired);
     }
 
     #[inline]

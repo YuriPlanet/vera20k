@@ -81,10 +81,10 @@ use crate::rules::mind_control_rules::CaptureReason;
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::anim_class::destroy_anim;
 use crate::sim::anim_class::spawn_anim_at_world;
-use crate::sim::anim_class::{AnimId, AnimWorldCoord};
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_entry::foot_enter_bio_reactor;
@@ -135,6 +135,8 @@ use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::{SimSoundEvent, Simulation};
+
+pub use vera20k_sim_world::sim::capture_manager_state::MindControlLink;
 
 /// The manager constructor's overload check countdown (`+0x4C = 30`).
 const OVERLOAD_FIRST_CHECK_FRAMES: i32 = 30;
@@ -624,155 +626,6 @@ pub(crate) fn outermost_transporter(entities: &EntityStore, id: u64) -> Option<u
     (current != id).then_some(current)
 }
 
-/// The victim side: `TechnoClass+0x2C0` MindControlledBy, `+0x2C4` the
-/// Psychic Dominator's permanent control and `+0x2C8` the ring anim.
-/// Written only by this module.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MindControlLink {
-    controller: Option<u64>,
-    ring_anim: Option<AnimId>,
-    /// `+0x2C4`: set by `PsyDom::MindControlArea` (`0x0053B2A2`); nothing
-    /// clears it.
-    permanent: bool,
-    /// Techno+2CC: the House controlling a trigger-transferred building.
-    /// Constructor6F2E5D=null; House50D290 writes it after ChangeOwner.
-    /// Independent of both the unit controller and the Dominator bit.
-    #[serde(default)]
-    house_controller: Option<InternedId>,
-    /// Techno+2E0: its pre-transfer House. ChangeOwner7017A0 clears only
-    /// this pointer, so a later ordinary capture can leave +2CC nonnull
-    /// while GetOriginalOwner70F820 returns NULL. Do not merge the pair.
-    #[serde(default)]
-    house_original_owner: Option<InternedId>,
-    /// Phobos `TechnoExt::BeControlledThreatFrame`: absolute frame until which
-    /// the original owner's side ignores this victim's automatic targeting and
-    /// retaliation; 0 when no delay is pending.
-    #[serde(default)]
-    controlled_threat_frame: i32,
-}
-
-/// The world hash folds the controller and ring as it always has, and the
-/// permanent byte only when it is set.
-impl std::hash::Hash for MindControlLink {
-    fn hash<H: std::hash::Hasher>(&self, hasher: &mut H) {
-        self.controller.hash(hasher);
-        self.ring_anim.hash(hasher);
-        if self.permanent {
-            0x2c4_u32.hash(hasher);
-        }
-        if self.house_controller.is_some() || self.house_original_owner.is_some() {
-            b"trigger-house-control-v1".hash(hasher);
-            self.house_controller.hash(hasher);
-            self.house_original_owner.hash(hasher);
-        }
-        if self.controlled_threat_frame != 0 {
-            b"phobos-mind-control-threat-delay-v1".hash(hasher);
-            self.controlled_threat_frame.hash(hasher);
-        }
-    }
-}
-
-impl MindControlLink {
-    /// Retail gamemd.exe TechnoClass::Detach710435..71043D clears only the
-    /// matching ring; the controller and permanent-control flag survive.
-    pub(crate) fn anim_pointer_expired(&mut self, animation: AnimId) {
-        if self.ring_anim == Some(animation) {
-            self.ring_anim = None;
-        }
-    }
-
-    /// `TechnoClass::IsMindControlled @ 0x007105E0`: a controller (`+0x2C0`)
-    /// or the Dominator's permanent control (`+0x2C4`).
-    pub fn is_mind_controlled(&self) -> bool {
-        self.controller.is_some() || self.permanent
-    }
-
-    /// Whether a ring anim (`+0x2C8`) is attached, whose visibility the
-    /// disguise update sets ([`update_disguise_ring_visibility`]).
-    pub(crate) fn has_ring_anim(&self) -> bool {
-        self.ring_anim.is_some()
-    }
-
-    /// The ring animation (`+0x2C8`) that follows a deploy or repack.
-    pub(crate) fn ring_anim(&self) -> Option<AnimId> {
-        self.ring_anim
-    }
-
-    /// Drops the ring animation when it cannot follow its victim.
-    pub(crate) fn clear_ring_anim(&mut self) {
-        self.ring_anim = None;
-    }
-
-    /// Attaches a preserved mind-control ring animation to a replacement object
-    /// during Phobos deploy or repack control transfer.
-    pub(crate) fn attach_ring_anim(&mut self, anim: AnimId) {
-        self.ring_anim = Some(anim);
-    }
-
-    /// Tests: hold `anim` as the ring anim (`+0x2C8`) without spawning it.
-    #[cfg(test)]
-    pub(crate) fn set_ring_anim_for_test(&mut self, anim: Option<AnimId>) {
-        self.ring_anim = anim;
-    }
-
-    /// `+0x2C0` MindControlledBy alone, which the deploy and repack tests
-    /// read (`0x00700ED0`, `0x00449C15`, `0x0044F614`, `0x00449D50`).
-    pub fn controller(&self) -> Option<u64> {
-        self.controller
-    }
-
-    /// `+0x2C4` alone, which All_To_Hunt's Dominator arm reads (`0x0050144B`).
-    pub fn permanent(&self) -> bool {
-        self.permanent
-    }
-
-    /// Phobos `TechnoExt::BeControlledThreatFrame`: the frame through which
-    /// the victim's original side ignores it as an automatic target.
-    pub(crate) fn controlled_threat_frame(&self) -> i32 {
-        self.controlled_threat_frame
-    }
-
-    pub(crate) fn house_controller(&self) -> Option<InternedId> {
-        self.house_controller
-    }
-
-    /// Installed Ares KillDriver10045892 clears Techno+2CC explicitly;
-    /// ordinary ChangeOwner deliberately preserves this separate controller.
-    pub(crate) fn clear_house_controller(&mut self) {
-        self.house_controller = None;
-    }
-
-    pub(crate) fn house_original_owner(&self) -> Option<InternedId> {
-        self.house_original_owner
-    }
-
-    /// The shared ChangeOwner7017A0 write, after Added_To_Game and before
-    /// the mission tail. +2CC is deliberately preserved.
-    pub(crate) fn clear_house_original_owner_on_owner_change(&mut self) {
-        self.house_original_owner = None;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn controlled_by_for_test(controller: u64) -> Self {
-        Self {
-            controller: Some(controller),
-            ..Self::default()
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn controlled_by_house_for_test(
-        controller: InternedId,
-        original: InternedId,
-    ) -> Self {
-        Self {
-            house_controller: Some(controller),
-            house_original_owner: Some(original),
-            ..Self::default()
-        }
-    }
-}
-
 /// CanCapture's victim-side gates (`0x00471C90`): gates 3-7 and 9 read the
 /// target alone; gate 2 compares its house with the controller's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -801,7 +654,7 @@ impl CaptureVictimFacts {
             || (target.category() == EntityCategory::Unit
                 && target.bunker.link().installed_in().is_some())
             || target.seldom.mind_control.is_mind_controlled()
-            || target.seldom.mind_control.house_controller.is_some()
+            || target.seldom.mind_control.house_controller().is_some()
             || crate::sim::superweapon::invulnerability::is_invulnerable(
                 target.invulnerability(),
                 frame,
@@ -1042,7 +895,7 @@ impl HouseControlWalk {
             };
             if self.restore
                 && entities.get(id).is_none_or(|entity| {
-                    entity.seldom.mind_control.house_original_owner != Some(self.selected)
+                    entity.seldom.mind_control.house_original_owner() != Some(self.selected)
                 })
             {
                 continue;
@@ -1059,9 +912,10 @@ impl HouseControlWalk {
         if let Some(entity) = entities.get_mut(id) {
             // Native writes AFTER the entire virtual ChangeOwner. The
             // shared Techno half has already cleared its old +2E0.
-            entity.seldom.mind_control.house_original_owner =
-                (!self.restore).then_some(self.selected);
-            entity.seldom.mind_control.house_controller = (!self.restore).then_some(self.incoming);
+            entity.seldom.mind_control.record_house_control(
+                (!self.restore).then_some(self.selected),
+                (!self.restore).then_some(self.incoming),
+            );
         }
     }
 }
@@ -1540,8 +1394,10 @@ impl Simulation {
         let threat_frame = (rules.phobos() && threat_delay > 0)
             .then(|| (self.session.binary_frame() as i32).wrapping_add(threat_delay));
         if let Some(target) = self.substrate.entities.get_mut(target_id) {
-            target.seldom.mind_control.controller = Some(controller_id);
-            target.seldom.mind_control.controlled_threat_frame = threat_frame.unwrap_or(0);
+            target
+                .seldom
+                .mind_control
+                .capture(controller_id, threat_frame.unwrap_or(0));
         }
         reset_captured_orders(
             &self.substrate.entities,
@@ -1672,13 +1528,13 @@ impl Simulation {
             .substrate
             .entities
             .get(id)
-            .and_then(|object| object.seldom.mind_control.controller)
+            .and_then(|object| object.seldom.mind_control.controller())
         {
             self.free_unit(controller, id, rules, registry, frame_effects);
         }
         self.change_owner_by_mind_control(id, house, rules, registry, frame_effects);
         if let Some(object) = self.substrate.entities.get_mut(id) {
-            object.seldom.mind_control.permanent = true;
+            object.seldom.mind_control.make_permanent(true);
         }
         if let Some(ring) = rules.mind_control.perma_controlled_anim.as_deref() {
             attach_control_ring(
@@ -1740,7 +1596,7 @@ impl Simulation {
         ) {
             return false;
         }
-        if let Some(controller) = object.seldom.mind_control.controller {
+        if let Some(controller) = object.seldom.mind_control.controller() {
             self.free_unit(controller, id, rules, registry, frame_effects);
         }
         self.change_owner_by_mind_control(id, house, rules, registry, frame_effects);
@@ -1749,13 +1605,13 @@ impl Simulation {
                 .entities
                 .get_mut_with_mission(id)
                 .and_then(|(object, mission)| {
-                    object.seldom.mind_control.permanent = true;
+                    object.seldom.mind_control.make_permanent(true);
                     crate::sim::mission::authority::queue_entity_mission_deferred(
                         object,
                         mission,
                         MissionId::from_known(MissionType::Guard),
                     );
-                    object.seldom.mind_control.ring_anim.take()
+                    object.seldom.mind_control.take_ring_anim()
                 });
         if let Some(ring) = ring {
             destroy_anim(
@@ -1836,14 +1692,14 @@ impl Simulation {
             .substrate
             .entities
             .get(id)
-            .and_then(|object| object.seldom.mind_control.controller)
+            .and_then(|object| object.seldom.mind_control.controller())
         {
             self.free_unit(controller, id, rules, registry, frame_effects);
         }
         self.change_owner_by_mind_control(id, house, rules, registry, frame_effects);
         let old_ring = self.substrate.entities.get_mut(id).and_then(|object| {
-            object.seldom.mind_control.permanent = permanent;
-            object.seldom.mind_control.ring_anim.take()
+            object.seldom.mind_control.make_permanent(permanent);
+            object.seldom.mind_control.take_ring_anim()
         });
         if let Some(old_ring) = old_ring {
             destroy_anim(
@@ -1933,8 +1789,8 @@ pub(crate) fn clear_permanent_control_and_ring(
     rules: &RuleSet,
 ) {
     let ring = substrate.entities.get_mut(id).and_then(|object| {
-        object.seldom.mind_control.permanent = false;
-        object.seldom.mind_control.ring_anim.take()
+        object.seldom.mind_control.make_permanent(false);
+        object.seldom.mind_control.take_ring_anim()
     });
     if let Some(ring) = ring {
         destroy_anim(
@@ -2280,7 +2136,7 @@ fn attach_control_ring(
         }
     };
     if let Some(target) = substrate.entities.get_mut(target_id) {
-        target.seldom.mind_control.ring_anim = Some(anim_id);
+        target.seldom.mind_control.attach_ring_anim(anim_id);
     }
     if building {
         substrate.set_anim_z_adjust(anim_id, BUILDING_RING_Z_ADJUST);
@@ -2301,7 +2157,7 @@ pub(crate) fn update_disguise_ring_visibility(
     let Some(entity) = substrate.entities.get(id) else {
         return;
     };
-    let Some(ring) = entity.seldom.mind_control.ring_anim else {
+    let Some(ring) = entity.seldom.mind_control.ring_anim() else {
         return;
     };
     let owner = entity.owner();
@@ -2400,8 +2256,10 @@ impl Simulation {
             .is_some()
             && let Some(target) = self.substrate.entities.get_mut(target_id)
         {
-            target.seldom.mind_control.controller = Some(controller_id);
-            target.seldom.mind_control.controlled_threat_frame = threat_frame.unwrap_or(0);
+            target
+                .seldom
+                .mind_control
+                .capture(controller_id, threat_frame.unwrap_or(0));
         }
         if foot {
             crate::sim::teams::leave_team(
@@ -2488,8 +2346,7 @@ impl Simulation {
         for (index, original_owner) in matches {
             if rules.ra2() {
                 if let Some(victim) = self.substrate.entities.get_mut(victim_id) {
-                    victim.seldom.mind_control.controller = None;
-                    victim.seldom.mind_control.controlled_threat_frame = 0;
+                    victim.seldom.mind_control.release();
                 }
                 announce_controlled_building(
                     &self.substrate.entities,
@@ -2527,7 +2384,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get_mut(victim_id)
-                .and_then(|victim| victim.seldom.mind_control.ring_anim.take())
+                .and_then(|victim| victim.seldom.mind_control.take_ring_anim())
             {
                 destroy_anim(
                     self.object_placement_scope_depth(),
@@ -2632,8 +2489,7 @@ impl Simulation {
             );
             self.apply_call_follow_ups(rules, frame_effects);
             if let Some(victim) = self.substrate.entities.get_mut(victim_id) {
-                victim.seldom.mind_control.controller = None;
-                victim.seldom.mind_control.controlled_threat_frame = 0;
+                victim.seldom.mind_control.release();
             }
             self.substrate
                 .entities
@@ -3356,10 +3212,3 @@ fn capture_decision(table: &[i32], roll: i32) -> Option<u8> {
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "capture_manager_tests.rs"]
 mod tests;
-
-#[cfg(any(test, feature = "test-support"))]
-impl MindControlLink {
-    pub fn set_controller_for_test(&mut self, controller: Option<u64>) {
-        self.controller = controller;
-    }
-}

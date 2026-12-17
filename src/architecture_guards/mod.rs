@@ -841,8 +841,8 @@ fn engine_per_client_reads_have_pinned_callers() {
                 // (`alpha_shape_draws`) asks.
                 ("sim/world/alpha_shape.rs", 1),
                 ("sim/world/camera_home.rs", 1),
-                ("sim/world/lifecycle.rs", 7),
                 ("sim/world/lifecycle/discovery.rs", 2),
+                ("sim/world/lifecycle_state.rs", 7),
                 ("sim/world/object_entry.rs", 1),
             ],
         ),
@@ -855,9 +855,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/power_system.rs", 2),
                 ("sim/production/production_tech.rs", 1),
                 ("sim/trigger_runtime/events.rs", 1),
-                ("sim/world/lifecycle.rs", 5),
-                ("sim/world/lifecycle/discovery.rs", 6),
+                ("sim/world/lifecycle/discovery.rs", 3),
                 ("sim/world/lifecycle/reveal.rs", 1),
+                ("sim/world/lifecycle_state.rs", 6),
                 ("sim/world/shroud_refresh.rs", 1),
                 ("sim/world/sim_frame_upkeep.rs", 1),
                 ("sim/world/world_commands/selection.rs", 1),
@@ -3653,13 +3653,13 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "AI_Manage_Build_Queue's mode: 2 for a harvester (0x004FE109), 1 for a building (0x004FE3AB)",
         ),
         (
-            "sim/aircraft/carryall.rs",
+            "sim/aircraft/carryall_state.rs",
             "set",
             "Foot+0x424, written by the pickup (0x00417297), the drop (0x00416C66) and an \
              ordinary aircraft unload (0x00415548)",
         ),
         (
-            "sim/building_entry.rs",
+            "sim/building_entry_state.rs",
             "set_nearest_occupiable_seek",
             "Ares writes the +0x691 seek latch with its scan's answer (0x10046A8B/0x10046ACC)",
         ),

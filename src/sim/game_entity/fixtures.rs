@@ -274,7 +274,7 @@ impl GameEntity {
     }
 
     pub fn set_tether_for_test(&mut self, partner: Option<u64>) {
-        self.seldom.tether.inner.set_for_test(partner);
+        self.seldom.tether.set_for_test(partner);
     }
 
     pub fn set_slave_for_test(&mut self, link: crate::sim::slave_manager::SlaveLink) {

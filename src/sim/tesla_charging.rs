@@ -44,38 +44,11 @@ use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF64Bits};
 use serde::{Deserialize, Serialize};
 
+pub use vera20k_sim_world::sim::tesla_charging_state::TeslaCharger;
+
 #[cfg(all(test, tests_sim_t_z))]
 #[path = "tesla_charging_tests.rs"]
 mod tests;
-
-/// Foot+68E, initially clear (constructor4D33CC). It records an automatically
-/// acquired charging target, not whether a shot has reached the building.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct TeslaCharger {
-    active: bool,
-}
-
-impl TeslaCharger {
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn for_test(active: bool) -> Self {
-        Self { active }
-    }
-
-    pub fn is_active(self) -> bool {
-        self.active
-    }
-
-    /// Infantry51B310/51B33F and a successful charging Attack scan4D4E53.
-    pub(crate) fn clear(&mut self) {
-        self.active = false;
-    }
-
-    /// The adjacency scan took a coil
-    /// ([`acquire_adjacent_tesla_coil`]).
-    pub(crate) fn engage(&mut self) {
-        self.active = true;
-    }
-}
 
 /// Building+66C's ordered pointers and +661's independent weapon latch.
 /// Constructor43B889/43B8D6 clears both. Save4541B2..4541F8 writes the list

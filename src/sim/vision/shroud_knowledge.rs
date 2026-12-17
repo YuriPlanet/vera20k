@@ -6,6 +6,8 @@ use crate::util::state_hasher::hash_records;
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
 
+pub use vera20k_sim_world::sim::vision::shroud_knowledge_state::SightFacts;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ShroudKnowledge {
     counter: i32,
@@ -404,45 +406,6 @@ impl Hash for SightAdmission {
             let [y0, y1] = ry.to_le_bytes();
             [x0, x1, y0, y1]
         });
-    }
-}
-
-/// One retained native Type Sight integer, initialized by the existing
-/// production type reader. Exact zero and effective/clamped range are queries
-/// of this authority, never independently stored facts. Re-entry and
-/// snapshots retain the raw value (`InfantryUnlimbo51E0EF`,70AF87).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SightFacts {
-    range: i32,
-}
-
-impl SightFacts {
-    /// Synthetic constructor prior; production stamps the actual type value.
-    pub(crate) const fn new(range: u16) -> Self {
-        Self {
-            range: range as i32,
-        }
-    }
-
-    /// The raw signed type Sight value in cells.
-    pub const fn range(self) -> i32 {
-        self.range
-    }
-
-    /// The type's `Sight=` is exactly 0.
-    pub(crate) const fn is_zero(self) -> bool {
-        self.range == 0
-    }
-
-    /// Construction's existing native-reader Type Sight value.
-    pub fn stamp_type_sight(&mut self, sight: i32) {
-        self.range = sight;
-    }
-
-    /// Install a fixture's range.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_vision_range_for_test(&mut self, range: u16) {
-        self.range = i32::from(range);
     }
 }
 

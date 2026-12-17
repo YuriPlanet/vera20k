@@ -470,7 +470,7 @@ fn snapshot_preserves_order_intent_and_stale_latch_then_rejects_invalid_referenc
         .unwrap()
         .seldom
         .tesla_charger
-        .active = true;
+        .activate_for_test();
     let bytes = GameSnapshot::save(&f.sim, 0, 0, "Tesla", 0);
     let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
     loaded.restore_after_snapshot_load().unwrap();
@@ -577,7 +577,7 @@ fn hash_distinguishes_charger_order_weapon_latch_and_foot_intent() {
         .unwrap()
         .seldom
         .tesla_charger
-        .active = true;
+        .activate_for_test();
     assert_ne!(latch, f.sim.state_hash());
 }
 
@@ -663,7 +663,7 @@ fn infantry_same_target_clears_intent_but_deployment_refusal_preserves_it() {
         .unwrap()
         .seldom
         .tesla_charger
-        .active = true;
+        .activate_for_test();
     f.sim
         .substrate
         .entities

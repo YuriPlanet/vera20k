@@ -53,16 +53,7 @@ use crate::sim::world::owner_is_human;
 use crate::util::fixed_math::{SIM_ZERO, SimFixed};
 
 pub use vera20k_sim_world::sim::infantry_state::InfantryRuntime;
-
-/// The Tiberian Sun web timer, Firestorm 2.0 InfantryClass `+0x370` (ctor
-/// `0x004D1F50`: Delay 0, expired), kept as the frame it runs out: a web
-/// never pauses, so its start plus its delay is all its readers need. It
-/// sits in the object's seldom part (`Seldom::web`); only a `Webby=` warhead
-/// sets it ([`GameEntity::renew_web`]), and its remainder holds the man
-/// ([`GameEntity::is_immobilized`]). Zero, which a save written without it
-/// decodes to, has run out.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct WebTimer(i32);
+pub use vera20k_sim_world::sim::infantry_state::WebTimer;
 
 impl GameEntity {
     /// The web timer's remainder at `frame`, the value Firestorm 2.0 inlines
@@ -76,7 +67,7 @@ impl GameEntity {
         {
             return 0;
         }
-        self.seldom.web.0.wrapping_sub(frame).max(0)
+        self.seldom.web.expires().wrapping_sub(frame).max(0)
     }
 
     /// Whether an infantryman's web timer still runs at `frame`.
@@ -94,7 +85,7 @@ impl GameEntity {
 
     /// The frame the web runs out (0 before any web), for the world hash.
     pub(crate) fn web_end(&self) -> i32 {
-        self.seldom.web.0
+        self.seldom.web.expires()
     }
 
     /// Firestorm 2.0 `InfantryClass::Take_Damage` `0x004D2420..0x004D2476`:
@@ -105,7 +96,7 @@ impl GameEntity {
         if self.infantry.is_none() || self.web_remaining(frame) > duration {
             return;
         }
-        self.seldom.web = WebTimer(frame.wrapping_add(duration));
+        self.seldom.web = WebTimer::until(frame.wrapping_add(duration));
         if let Some(infantry) = self.infantry.as_mut() {
             infantry.web();
         }

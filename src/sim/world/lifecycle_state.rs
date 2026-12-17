@@ -175,3 +175,198 @@ impl TerminalLifetime {
         self.dying = dying;
     }
 }
+
+/// Two type facts the removal paths read, copied onto the object:
+/// - `ObjectClass::Limbo` (`0x005F4D30`) dirties the AlphaImage-sized rect
+///   around GetCoords when the type's AlphaImage (`+0xAC`) loaded
+///   ([`LifecycleOutput::DirtyTacticalRect`]). No production path sets the
+///   fact: that rect only clears the object's glow, and the tactical A plane
+///   redraws whenever its glow list changes (`alpha_shape`).
+/// - `Occupier=`, which `FootClass::PointerExpired` (`0x004D9960`) tests to
+///   keep a capturing infantryman's NavCom on an expiring target.
+///   Construction stamps it ([`Self::stamp_occupier`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RemovalFacts {
+    #[serde(default)]
+    dirty_rect_eligible: bool,
+    #[serde(default)]
+    occupier: bool,
+}
+
+impl RemovalFacts {
+    /// Limbo dirties the object's rect.
+    pub const fn dirty_rect_eligible(self) -> bool {
+        self.dirty_rect_eligible
+    }
+
+    /// `Occupier=`.
+    pub const fn occupier(self) -> bool {
+        self.occupier
+    }
+
+    /// Construction's copy of `Occupier=`.
+    pub fn stamp_occupier(&mut self, occupier: bool) {
+        self.occupier = occupier;
+    }
+
+    /// Install a fixture's dirty-rect fact.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_dirty_rect_eligible_for_test(&mut self, value: bool) {
+        self.dirty_rect_eligible = value;
+    }
+
+    /// Install a fixture's `Occupier=`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_occupier_for_test(&mut self, value: bool) {
+        self.occupier = value;
+    }
+}
+
+/// Client-relative Techno discovery history, native +41A/+41B/+41C.
+/// Constructor6F2FB5..6F2FC1 clears all three; InitManagers6F3F40 and
+/// ChangeOwner70173B classify only the current owner. Discovery6F4960 and
+/// Conceal6F4A40 and the silent70D990 shroud probe own the retained
+/// observations. Infantry raw Save/Load
+/// preserves the bytes: never reconstruct them from the restored owner.
+/// Native peer CRC64DAB0 omits these actual-client bytes. In a VERA network
+/// world the same owner also retains each represented human's admission and
+/// the nonhuman receiver history. Those canonical fields affect shared sight
+/// and discovery callbacks and therefore DO enter the shared Rust hash.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TechnoDiscoveryHistory {
+    /// `+0x41A`: the current house owns the object.
+    owned_by_current_house: bool,
+    /// `+0x41B`: the current house has discovered it.
+    discovered_by_current_house: bool,
+    /// `+0x41C`: a single historical byte for all other receiver houses, not
+    /// a house set.
+    discovered_by_other_house: bool,
+    /// LAN/WOL +41B for every represented human, in immutable human House
+    /// registration order. Admission bounds the match to30 humans, fitting32
+    /// bits without per-object allocations; these are not raw interner IDs.
+    #[serde(default)]
+    network_human_discovery: u32,
+    /// Canonical nonhuman callback admission, independent of actual-local41C.
+    #[serde(default)]
+    network_other_discovery: bool,
+}
+
+impl TechnoDiscoveryHistory {
+    /// Discovery (`0x006F4960`) and the silent shroud probe (`0x0070D990`)
+    /// mark the current house's discovery (`+0x41B`).
+    pub fn discover_by_current_house(&mut self) {
+        self.discovered_by_current_house = true;
+    }
+
+    /// Discovery marks another house's discovery (`+0x41C`).
+    pub fn discover_by_other_house(&mut self) {
+        self.discovered_by_other_house = true;
+    }
+
+    /// A network world admits these represented humans' views.
+    pub fn admit_network_views(&mut self, views: u32) {
+        self.network_human_discovery |= views;
+    }
+
+    /// A network world's nonhuman receiver discovered the object.
+    pub fn discover_by_network_other(&mut self) {
+        self.network_other_discovery = true;
+    }
+
+    /// `network_human_discovery`.
+    pub fn network_human_discovery(&self) -> u32 {
+        self.network_human_discovery
+    }
+
+    /// `network_other_discovery`.
+    pub fn network_other_discovery(&self) -> bool {
+        self.network_other_discovery
+    }
+
+    /// `+0x41A`.
+    pub const fn owned_by_current_house(self) -> bool {
+        self.owned_by_current_house
+    }
+
+    /// `+0x41B`.
+    pub const fn discovered_by_current_house(self) -> bool {
+        self.discovered_by_current_house
+    }
+
+    /// `+0x41C`, which Discovery and Conceal read.
+    pub const fn discovered_by_other_house(self) -> bool {
+        self.discovered_by_other_house
+    }
+
+    /// VERA watching: this process's own bytes rebuilt for a newly followed
+    /// human from the history every peer keeps. `view` is that human's bit
+    /// in `network_human_discovery`; the House left behind becomes another
+    /// receiver.
+    pub fn follow_view(&mut self, owned: bool, view: u32) {
+        self.owned_by_current_house = owned;
+        self.discovered_by_current_house = self.network_human_discovery & view != 0;
+        self.discovered_by_other_house |= self.network_human_discovery & !view != 0;
+    }
+
+    pub fn clear_current_discovery(&mut self) {
+        self.discovered_by_current_house = false;
+        // A shared lifecycle clear executes in every represented native view.
+        // Preserve the independent other-receiver history, as native preserves41C.
+        self.network_human_discovery = 0;
+    }
+
+    pub fn hash_network(&self, hasher: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        b"network-discovery-v1".hash(hasher);
+        self.network_human_discovery.hash(hasher);
+        self.network_other_discovery.hash(hasher);
+    }
+
+    /// InitManagers (`0x006F3F40`) and ChangeOwner (`0x0070173B..0x00701751`)
+    /// classify only the owner byte.
+    pub fn classify_owner(&mut self, owned_by_current_house: bool) {
+        self.owned_by_current_house = owned_by_current_house;
+    }
+
+    /// Install a fixture's owner byte.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_owned_by_current_house_for_test(&mut self, owned: bool) {
+        self.owned_by_current_house = owned;
+    }
+
+    /// Install a fixture's current-house discovered byte.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_discovered_by_current_house_for_test(&mut self, discovered: bool) {
+        self.discovered_by_current_house = discovered;
+    }
+
+    /// Install a fixture's other-house discovered byte.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_discovered_by_other_house_for_test(&mut self, discovered: bool) {
+        self.discovered_by_other_house = discovered;
+    }
+
+    /// A fixture's three bytes.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test(
+        owned_by_current_house: bool,
+        discovered_by_current_house: bool,
+        discovered_by_other_house: bool,
+    ) -> Self {
+        Self {
+            owned_by_current_house,
+            discovered_by_current_house,
+            discovered_by_other_house,
+            network_human_discovery: 0,
+            network_other_discovery: false,
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl TechnoDiscoveryHistory {
+    /// Install a fixture's represented-human discovery bits.
+    pub fn set_network_human_discovery_for_test(&mut self, views: u32) {
+        self.network_human_discovery = views;
+    }
+}

@@ -102,28 +102,7 @@ use crate::sim::world::gated::BaleEvents;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 
-/// The type whose model a harvester shows while its unload latch
-/// (Unit+0x6D1) is set: the type's `UnloadingClass=`, which raising the latch
-/// installs and dropping it clears. Only the latch's two writers here touch
-/// it; the unit drawers read it in place of the object's own type.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct UnloadImage {
-    image: Option<crate::sim::intern::InternedId>,
-}
-
-impl UnloadImage {
-    /// The unloading type, while the latch is set.
-    pub const fn image(self) -> Option<crate::sim::intern::InternedId> {
-        self.image
-    }
-
-    /// Install a fixture's image.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_for_test(&mut self, image: Option<crate::sim::intern::InternedId>) {
-        self.image = image;
-    }
-}
+pub use vera20k_sim_world::sim::miner::refinery_dock_state::UnloadImage;
 
 /// The body facing the Unload window centres on (`0x0073DF8A`).
 const UNLOAD_FACING: u16 = crate::sim::radio::receive::DOCK_FACING;
@@ -822,7 +801,7 @@ fn set_unload_latch(
     let Some(entity) = substrate.entities.get_mut(id) else {
         return;
     };
-    entity.seldom.display_type_override.image = image;
+    entity.seldom.display_type_override.show(image);
 }
 
 /// Drop Unit+0x6D1: the ordinary image returns. The StageClass keeps
@@ -835,7 +814,7 @@ pub(crate) fn clear_unload_latch(substrate: &mut ObjectSubstrate, id: u64) -> bo
         return false;
     };
     if let Some(entity) = substrate.entities.get_mut(id) {
-        entity.seldom.display_type_override.image = None;
+        entity.seldom.display_type_override.show(None);
     }
     was_set
 }

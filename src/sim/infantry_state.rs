@@ -168,3 +168,25 @@ impl InfantryRuntime {
         }
     }
 }
+
+/// The Tiberian Sun web timer, Firestorm 2.0 InfantryClass `+0x370` (ctor
+/// `0x004D1F50`: Delay 0, expired), kept as the frame it runs out: a web
+/// never pauses, so its start plus its delay is all its readers need. It
+/// sits in the object's seldom part (`Seldom::web`); only a `Webby=` warhead
+/// sets it ([`GameEntity::renew_web`]), and its remainder holds the man
+/// ([`GameEntity::is_immobilized`]). Zero, which a save written without it
+/// decodes to, has run out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WebTimer(i32);
+
+impl WebTimer {
+    /// A web that runs out at `frame`.
+    pub const fn until(frame: i32) -> Self {
+        Self(frame)
+    }
+
+    /// The frame the web runs out.
+    pub const fn expires(self) -> i32 {
+        self.0
+    }
+}

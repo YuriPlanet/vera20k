@@ -45,14 +45,18 @@ pub mod sim {
 
     #[cfg(any(test, feature = "test-support"))]
     pub mod ai_team_oracle_fixture;
+    pub mod airstrike_state;
     pub mod animation_state;
     pub mod ares_tiberium_storage_state;
     pub mod authority_tokens;
+    pub mod auto_death_state;
     pub mod bounce;
     #[cfg(any(test, feature = "test-support"))]
     pub mod bridge_hierarchy_fixture;
     pub mod building_art_state;
     pub mod building_construction;
+    pub mod building_entry_state;
+    pub mod capture_manager_state;
     pub mod cell_kernel_math;
     pub mod cell_neighbors_state;
     pub mod cloak_disguise_state;
@@ -60,11 +64,18 @@ pub mod sim {
     pub mod command_queue;
     pub mod components;
     pub mod credit_income_state;
+    pub mod deploy_state;
     pub mod flashing_state;
+    pub mod game_entity_state;
     pub mod house_threat_state;
+    pub mod house_tracking_state;
     pub mod infantry_state;
     pub mod limpet_state;
+    pub mod mcv_deploy_state;
     pub mod occupancy_buckets;
+    pub mod tesla_charging_state;
+    pub mod transport_unload_state;
+    pub mod visceroid_state;
 
     pub mod anim_class {
         pub mod runtime_state;
@@ -249,8 +260,33 @@ pub mod sim {
         pub mod table;
     }
 
+    pub mod house_tracking {
+        pub mod phobos_state;
+    }
+
+    pub mod vision {
+        pub mod shroud_knowledge_state;
+    }
+
+    pub mod aircraft {
+        pub mod aircraft_state;
+        pub mod carryall_state;
+    }
+
+    pub mod game_entity {
+        pub mod distributed_fire_state;
+        pub mod gunner_state;
+        pub mod simple_deploy_state;
+    }
+
+    pub mod miner {
+        pub mod refinery_dock_state;
+    }
+
     pub mod world {
+        pub mod construction_state;
         pub mod crash_state;
+        pub mod foot_patrol_state;
         pub mod frame_channel;
         pub mod lifecycle_state;
         pub mod move_sound_state;
@@ -260,9 +296,11 @@ pub mod sim {
         #[cfg(feature = "unit-ai-split")]
         pub mod per_cell_profile;
         pub mod playfield_membership_state;
+        pub mod selection_voice_state;
         pub mod sound_target;
         pub mod turret_rotate_state;
         pub mod unit_post_state;
+        pub mod world_orders_state;
 
         pub use network_queue::{
             NetworkInterruption, NetworkQueueContext, NetworkQueueError, NetworkQueuePass,
