@@ -9,6 +9,8 @@ mod authored_health;
 mod constructed_reveal;
 mod construction;
 mod create_at;
+mod generated;
+pub use generated::{GeneratedTechnoInitError, GeneratedTechnoInitTable};
 mod mcv_deploy;
 mod wall_unlimbo;
 pub use construction::TypeFacts;
@@ -20,8 +22,6 @@ use mcv_deploy::undeploy_unit_cell;
 use crate::sim::house_tracking::HouseTracking;
 use crate::sim::miner::{Miner, MinerConfig, miner_kind_for_object};
 use crate::sim::world::FrameEffects;
-use std::collections::BTreeMap;
-use std::fmt;
 
 use super::{
     PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, SimSoundEvent, Simulation,
@@ -52,7 +52,7 @@ use crate::sim::factory_owners::transfer_factory_country;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::game_entity::copy_ares_emp_to_undeployed;
-use crate::sim::game_entity::{GameEntity, GeneratedTechnoInit, TechnoConstructorInit};
+use crate::sim::game_entity::{GameEntity, GeneratedTechnoInit};
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_diplomacy::computer_paranoid;
 use crate::sim::house_tracking::begin_phobos_map_objects;
@@ -108,139 +108,6 @@ pub(crate) use construction::{is_evacuation_civilian, structure_start_facing_app
 enum MapEntityOwner {
     Registered(InternedId),
     UnregisteredDiagnostic,
-}
-
-/// Exact generated-object constructor handoff. The later RMG lifecycle owner
-/// supplies this table after replaying all successful and discarded native
-/// constructor events on the launch Scenario cursor.
-#[derive(Debug, Clone, Default)]
-pub struct GeneratedTechnoInitTable {
-    entries: BTreeMap<usize, GeneratedTechnoInit>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum GeneratedTechnoInitError {
-    TraceOrdinalMismatch {
-        expected: usize,
-        found: usize,
-    },
-    DuplicateEntityIndex(usize),
-    MissingEntityIndex(usize),
-    UnexpectedEntityIndex(usize),
-    IdentityMismatch {
-        entity_index: usize,
-        expected_type: String,
-        found_type: String,
-        expected_cell: (u16, u16),
-        found_cell: (u16, u16),
-    },
-    UnresolvableEntity {
-        entity_index: usize,
-        techno_type: String,
-        owner: String,
-    },
-}
-
-impl fmt::Display for GeneratedTechnoInitError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TraceOrdinalMismatch { expected, found } => write!(
-                f,
-                "generated construction trace expected ordinal {expected}, found {found}"
-            ),
-            Self::DuplicateEntityIndex(index) => {
-                write!(
-                    f,
-                    "duplicate generated Techno binding for entity index {index}"
-                )
-            }
-            Self::MissingEntityIndex(index) => {
-                write!(
-                    f,
-                    "missing generated Techno binding for entity index {index}"
-                )
-            }
-            Self::UnexpectedEntityIndex(index) => {
-                write!(
-                    f,
-                    "unexpected generated Techno binding for entity index {index}"
-                )
-            }
-            Self::IdentityMismatch {
-                entity_index,
-                expected_type,
-                found_type,
-                expected_cell,
-                found_cell,
-            } => write!(
-                f,
-                "generated Techno binding {entity_index} expected {expected_type} at {expected_cell:?}, found {found_type} at {found_cell:?}"
-            ),
-            Self::UnresolvableEntity {
-                entity_index,
-                techno_type,
-                owner,
-            } => write!(
-                f,
-                "generated Techno {entity_index} cannot resolve type {techno_type} or owner {owner}"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for GeneratedTechnoInitError {}
-
-impl GeneratedTechnoInitTable {
-    pub(crate) fn try_new(
-        entries: impl IntoIterator<Item = GeneratedTechnoInit>,
-    ) -> Result<Self, GeneratedTechnoInitError> {
-        let mut by_index = BTreeMap::new();
-        for entry in entries {
-            let index = entry.entity_index;
-            if by_index.insert(index, entry).is_some() {
-                return Err(GeneratedTechnoInitError::DuplicateEntityIndex(index));
-            }
-        }
-        Ok(Self { entries: by_index })
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn entry(&self, entity_index: usize) -> Option<&GeneratedTechnoInit> {
-        self.entries.get(&entity_index)
-    }
-
-    fn validate<'a>(
-        &'a self,
-        entities: &[MapEntity],
-    ) -> Result<Vec<&'a GeneratedTechnoInit>, GeneratedTechnoInitError> {
-        if let Some((&index, _)) = self
-            .entries
-            .iter()
-            .find(|(index, _)| **index >= entities.len())
-        {
-            return Err(GeneratedTechnoInitError::UnexpectedEntityIndex(index));
-        }
-        let mut ordered = Vec::with_capacity(entities.len());
-        for (entity_index, entity) in entities.iter().enumerate() {
-            let init = self
-                .entries
-                .get(&entity_index)
-                .ok_or(GeneratedTechnoInitError::MissingEntityIndex(entity_index))?;
-            if !init.techno_type.eq_ignore_ascii_case(&entity.type_id)
-                || init.cell != (entity.cell_x, entity.cell_y)
-            {
-                return Err(GeneratedTechnoInitError::IdentityMismatch {
-                    entity_index,
-                    expected_type: init.techno_type.clone(),
-                    found_type: entity.type_id.clone(),
-                    expected_cell: init.cell,
-                    found_cell: (entity.cell_x, entity.cell_y),
-                });
-            }
-            ordered.push(init);
-        }
-        Ok(ordered)
-    }
 }
 
 impl Simulation {
@@ -312,9 +179,7 @@ pub fn insert_synthetic_techno_for_diagnostics(
     is_voxel: bool,
 ) -> u64 {
     let stable_id = substrate.allocate_stable_id();
-    let techno_ctor_random_word =
-        resolve_techno_constructor_word(&mut *rng, TechnoConstructorInit::FreshScenario, None)
-            .expect("fresh Techno constructor initialization cannot fail");
+    let techno_ctor_random_word = rng.next_u32() as u16;
     let (entity, hot) = GameEntity::new_at_frame_from_constructor_word(
         stable_id,
         // This deliberately lifecycle-free diagnostic is not a native
@@ -375,34 +240,20 @@ pub fn place_synthetic_for_diagnostics(
     true
 }
 
-fn resolve_techno_constructor_word(
+/// Allocate in this order even when placement will fail. Generated objects
+/// already spent both effects during scenario setup.
+fn fresh_identity(
     rng: &mut crate::sim::rng::SimRng,
-    init: TechnoConstructorInit,
-    expected_generated_identity: Option<(usize, &str, (u16, u16))>,
-) -> Result<u16, GeneratedTechnoInitError> {
-    match init {
-        TechnoConstructorInit::FreshScenario => Ok((rng.next_u32() & 0xFFFF) as u16),
-        TechnoConstructorInit::PreconsumedGenerated(generated) => {
-            let Some((entity_index, techno_type, cell)) = expected_generated_identity else {
-                return Err(GeneratedTechnoInitError::UnexpectedEntityIndex(
-                    generated.entity_index,
-                ));
-            };
-            if generated.entity_index != entity_index
-                || !generated.techno_type.eq_ignore_ascii_case(techno_type)
-                || generated.cell != cell
-            {
-                return Err(GeneratedTechnoInitError::IdentityMismatch {
-                    entity_index,
-                    expected_type: generated.techno_type,
-                    found_type: techno_type.to_string(),
-                    expected_cell: generated.cell,
-                    found_cell: cell,
-                });
-            }
-            Ok(generated.techno_ctor_random_word)
-        }
-    }
+    ids: &mut Option<NativeUniqueIdCursor>,
+) -> (u16, i32) {
+    (rng.next_u32() as u16, next_native_runtime_id(ids))
+}
+
+#[derive(Clone, Copy)]
+struct MapPlacement<'a> {
+    owner: MapEntityOwner,
+    object: &'a ObjectType,
+    generated: Option<&'a GeneratedTechnoInit>,
 }
 
 impl Simulation {
@@ -434,14 +285,7 @@ impl Simulation {
         resolved_terrain: Option<&ResolvedTerrainGrid>,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     ) -> u32 {
-        self.spawn_from_map_with_constructor_inits(
-            entities,
-            rules,
-            resolved_terrain,
-            overlay_registry,
-            None,
-        )
-        .expect("fresh fixed-map Techno constructor initialization cannot fail")
+        self.place_map_entities(entities, rules, resolved_terrain, overlay_registry, None)
     }
 
     /// Project generated-map Technos using constructor words already consumed
@@ -454,57 +298,51 @@ impl Simulation {
         resolved_terrain: Option<&ResolvedTerrainGrid>,
         constructor_inits: &GeneratedTechnoInitTable,
     ) -> Result<u32, GeneratedTechnoInitError> {
-        self.spawn_from_map_with_constructor_inits(
+        let inits = constructor_inits.validate(entities)?;
+        let mut placements = Vec::with_capacity(inits.len());
+        for (entity, init) in entities.iter().zip(inits) {
+            let placement = resolve_map_placement(
+                &self.interner,
+                &self.session,
+                &self.houses,
+                entity,
+                rules,
+                Some(init),
+                false,
+            )
+            .ok_or_else(|| GeneratedTechnoInitError::UnresolvableEntity {
+                entity_index: init.entity_index,
+                techno_type: entity.type_id.clone(),
+                owner: entity.owner.clone(),
+            })?;
+            placements.push(placement);
+        }
+        Ok(self.place_map_entities(
             entities,
             rules,
             resolved_terrain,
             Some(rules.overlay_registry()),
-            Some(constructor_inits),
-        )
+            Some(&placements),
+        ))
     }
 
-    fn spawn_from_map_with_constructor_inits(
+    fn place_map_entities(
         &mut self,
         entities: &[MapEntity],
         rules: &RuleSet,
         resolved_terrain: Option<&ResolvedTerrainGrid>,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        constructor_inits: Option<&GeneratedTechnoInitTable>,
-    ) -> Result<u32, GeneratedTechnoInitError> {
-        let generated_inits = constructor_inits
-            .map(|table| table.validate(entities))
-            .transpose()?;
+        generated: Option<&[MapPlacement<'_>]>,
+    ) -> u32 {
         // Generated rows already contain internal House keys. Diagnostic
         // substrates without scenario House names retain their existing key
         // projection. Fresh admitted scenarios instead resolve the original
         // narrow name.
-        let authored_names = generated_inits.is_none()
+        let authored_names = generated.is_none()
             && self
                 .houses
                 .values()
                 .any(|house| house.native_scenario_name().is_some());
-
-        if generated_inits.is_some() {
-            for (entity_index, entity) in entities.iter().enumerate() {
-                if map_entity_owner_before_constructor(
-                    &self.interner,
-                    &self.session,
-                    &self.houses,
-                    entity,
-                    rules,
-                    true,
-                    authored_names,
-                )
-                .is_none()
-                {
-                    return Err(GeneratedTechnoInitError::UnresolvableEntity {
-                        entity_index,
-                        techno_type: entity.type_id.clone(),
-                        owner: entity.owner.clone(),
-                    });
-                }
-            }
-        }
 
         // ReadScenario684685 / FullInit686B4F retain nonzero A8E7AC
         // through the authored readers (Unit743270 called at687AA7).
@@ -517,7 +355,7 @@ impl Simulation {
             rules.phobos(),
         );
         let bracket = self.object_placement_scope.open();
-        let result = 'placement: {
+        let count = {
             let mut count: u32 = 0;
             let mut follows = Vec::new();
             let mut unit_reader_finished = false;
@@ -533,22 +371,30 @@ impl Simulation {
                 // Full_Init687AA7 completes UnitReadINI743664 before entering
                 // Aircraft41B110. Generated rows preconsume construction and
                 // do not run this authored Unit reader a second time.
-                if generated_inits.is_none()
+                if generated.is_none()
                     && !unit_reader_finished
                     && map_ent.category != EntityCategory::Unit
                 {
                     link_authored_unit_followers(&mut self.substrate.entities, &follows);
                     unit_reader_finished = true;
                 }
-                let Some(owner) = map_entity_owner_before_constructor(
+                let MapPlacement {
+                    owner,
+                    object,
+                    generated: init,
+                } = if let Some(placements) = generated {
+                    placements[entity_index]
+                } else if let Some(placement) = resolve_map_placement(
                     &self.interner,
                     &self.session,
                     &self.houses,
                     map_ent,
                     rules,
-                    generated_inits.is_some(),
+                    None,
                     authored_names,
-                ) else {
+                ) {
+                    placement
+                } else {
                     log::warn!(
                         "Skipping map Techno {} owned by {} before constructor resolution",
                         map_ent.type_id,
@@ -631,64 +477,19 @@ impl Simulation {
                         .map_or(0, |cell| cell.level)
                 });
 
-                // Typed production admission has already resolved the class type.
-                let strength =
-                    authored_health::map_object_type(map_ent.category, &map_ent.type_id, rules)
-                        .expect("resolved map type")
-                        .strength;
-                let health = Health::new(strength);
-
-                let uses_voxel_default: bool = match map_ent.category {
-                    EntityCategory::Unit | EntityCategory::Aircraft => true,
-                    EntityCategory::Infantry | EntityCategory::Structure => false,
-                };
-                let uses_voxel: bool = {
-                    authored_health::map_object_type(map_ent.category, &map_ent.type_id, rules).map(
-                        |object| GameEntity::object_uses_voxel(&map_ent.type_id, object, rules),
-                    )
-                }
-                .unwrap_or(uses_voxel_default);
-
-                let sight_range =
-                    authored_health::map_object_type(map_ent.category, &map_ent.type_id, rules)
-                        .map(|obj| sight_radius(obj.sight, rules.ares()))
-                        .unwrap_or_else(|| {
-                            Self::default_vision_range_for_category(map_ent.category)
-                        });
-
+                let health = Health::new(object.strength);
+                let uses_voxel = GameEntity::object_uses_voxel(&map_ent.type_id, object, rules);
+                let sight_range = sight_radius(object.sight, rules.ares());
                 let stable_id = self.substrate.allocate_stable_id();
                 let owner_id = match owner {
                     MapEntityOwner::Registered(owner) => owner,
                     MapEntityOwner::UnregisteredDiagnostic => self.interner.intern(&map_ent.owner),
                 };
                 let type_id = self.interner.intern(&map_ent.type_id);
-                let constructor_init = generated_inits.as_ref().map_or(
-                    TechnoConstructorInit::FreshScenario,
-                    |inits| {
-                        TechnoConstructorInit::PreconsumedGenerated((*inits[entity_index]).clone())
-                    },
-                );
-                let techno_ctor_random_word = match resolve_techno_constructor_word(
-                    &mut self.scenario_rng,
-                    constructor_init,
-                    generated_inits.as_ref().map(|_| {
-                        (
-                            entity_index,
-                            map_ent.type_id.as_str(),
-                            (map_ent.cell_x, map_ent.cell_y),
-                        )
-                    }),
-                ) {
-                    Ok(word) => word,
-                    Err(error) => break 'placement Err(error),
+                let (techno_ctor_random_word, native_unique_id) = match init {
+                    Some(row) => (row.techno_ctor_random_word, row.native_unique_id),
+                    None => fresh_identity(&mut self.scenario_rng, &mut self.native_unique_ids),
                 };
-                // Concrete constructors assign after the base Techno Scenario word
-                // and before Unlimbo. Generated rows already spent both effects at
-                // their original construction point; projection must not repeat it.
-                let native_unique_id = generated_inits.as_ref().map_or_else(
-                    || next_native_runtime_id(&mut self.native_unique_ids),
-                    |inits| inits[entity_index].native_unique_id,
-                );
 
                 // Build the GameEntity with all required fields.
                 let (mut ge, mut hot) = GameEntity::new_at_frame_from_constructor_word(
@@ -742,7 +543,7 @@ impl Simulation {
                 // UnitReadINI74351B..743575 appends before Unlimbo. A failed
                 // placement deletes its Unit but retains this vector entry,
                 // shifting later Unit-array pairings in the final pass.
-                if generated_inits.is_none()
+                if generated.is_none()
                     && map_ent.category == EntityCategory::Unit
                     && let Some(index) = map_ent.follows
                 {
@@ -757,7 +558,7 @@ impl Simulation {
                     &mut self.substrate.spawn_managers,
                     &mut ge,
                     &mut hot,
-                    authored_health::map_object_type(map_ent.category, &map_ent.type_id, rules),
+                    Some(object),
                     rules,
                     construction::ComponentOrigin::Authored {
                         sub_cell: map_ent.sub_cell,
@@ -975,11 +776,11 @@ impl Simulation {
                 }
             }
 
-            if generated_inits.is_none() && !unit_reader_finished {
+            if generated.is_none() && !unit_reader_finished {
                 link_authored_unit_followers(&mut self.substrate.entities, &follows);
             }
             log::info!("Spawned {} entities", count);
-            Ok(count)
+            count
         };
         self.object_placement_scope.close(bracket);
         finish_phobos_map_objects(
@@ -988,7 +789,7 @@ impl Simulation {
             &mut self.houses,
             rules.phobos(),
         );
-        result
+        count
     }
 }
 
@@ -1018,15 +819,15 @@ fn link_authored_unit_followers(entities: &mut EntityStore, follows: &[i32]) {
     }
 }
 
-fn map_entity_owner_before_constructor(
+fn resolve_map_placement<'a>(
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
     map_ent: &MapEntity,
-    rules: &RuleSet,
-    require_owner: bool,
+    rules: &'a RuleSet,
+    generated: Option<&'a GeneratedTechnoInit>,
     authored_names: bool,
-) -> Option<MapEntityOwner> {
+) -> Option<MapPlacement<'a>> {
     let owner = if authored_names {
         // FromName50C170 is shared by all four original object readers.
         // Only BuildingReadINI44F8CB..44F8DB compares the current House
@@ -1052,15 +853,17 @@ fn map_entity_owner_before_constructor(
         crate::sim::house_state::house_state_for_owner(houses, &map_ent.owner, interner)
     {
         MapEntityOwner::Registered(house.name())
-    } else if !require_owner && houses.is_empty() {
+    } else if generated.is_none() && houses.is_empty() {
         MapEntityOwner::UnregisteredDiagnostic
     } else {
         return None;
     };
-    if authored_health::map_object_type(map_ent.category, &map_ent.type_id, rules).is_none() {
-        return None;
-    }
-    Some(owner)
+    let object = authored_health::map_object_type(map_ent.category, &map_ent.type_id, rules)?;
+    Some(MapPlacement {
+        owner,
+        object,
+        generated,
+    })
 }
 
 /// Building4408C8..4408DF asks Map4AA290/Cell47C5A0 with point(0,0),
@@ -1546,9 +1349,7 @@ impl Simulation {
             facing,
             z,
             rules,
-            TechnoConstructorInit::FreshScenario,
-        )
-        .expect("fresh Techno constructor initialization cannot fail")?;
+        );
         // This explicit adapter stands finished; authored map placement
         // uses only native discovery and animation readiness.
         let (stable_id, outcome) = self.with_buildup_bypass(|sim| {
@@ -1626,15 +1427,7 @@ impl Simulation {
         z: u8,
         rules: &RuleSet,
     ) -> Option<u64> {
-        spawn_object_limbo_at_height(
-            &mut self.substrate,
-            &mut self.interner,
-            &self.session,
-            &self.object_placement_scope,
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &mut self.houses,
-            &mut self.planning,
+        self.construct_object_limbo_at_height(
             type_id,
             owner,
             rx,
@@ -1642,6 +1435,7 @@ impl Simulation {
             facing,
             z,
             rules,
+            &mut FrameEffects::default(),
         )
     }
 }
@@ -1652,193 +1446,6 @@ impl Simulation {
 /// CargoClass without Unlimbo.
 #[cfg(any(test, feature = "test-support"))]
 pub fn spawn_object_limbo_at_height<'k>(
-    substrate: &mut ObjectSubstrate,
-    interner: &mut StringInterner,
-    session: &ScenarioSession,
-    object_placement_scope: &ObjectPlacementScope,
-    rng: &mut crate::sim::rng::SimRng,
-    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
-    houses: &mut Houses,
-    planning: &mut PlanningState,
-    type_id: impl Into<InternKey<'k>>,
-    owner: impl Into<InternKey<'k>>,
-    rx: u16,
-    ry: u16,
-    facing: u8,
-    z: u8,
-    rules: &RuleSet,
-) -> Option<u64> {
-    spawn_object_limbo_at_height_with_init(
-        substrate,
-        interner,
-        session,
-        object_placement_scope,
-        rng,
-        native_unique_ids_slot,
-        houses,
-        planning,
-        type_id,
-        owner,
-        rx,
-        ry,
-        facing,
-        z,
-        rules,
-        TechnoConstructorInit::FreshScenario,
-        &mut FrameEffects::default(),
-    )
-    .expect("fresh Techno constructor initialization cannot fail")
-}
-
-fn spawn_object_limbo_at_height_with_init<'k>(
-    substrate: &mut ObjectSubstrate,
-    interner: &mut StringInterner,
-    session: &ScenarioSession,
-    object_placement_scope: &ObjectPlacementScope,
-    rng: &mut crate::sim::rng::SimRng,
-    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
-    houses: &mut Houses,
-    planning: &mut PlanningState,
-    type_id: impl Into<InternKey<'k>>,
-    owner: impl Into<InternKey<'k>>,
-    rx: u16,
-    ry: u16,
-    facing: u8,
-    z: u8,
-    rules: &RuleSet,
-    init: TechnoConstructorInit,
-    frame_effects: &mut FrameEffects<'_>,
-) -> Result<Option<u64>, GeneratedTechnoInitError> {
-    let type_id = type_id.into();
-    let Some(obj) = interner.key_object_type(type_id, rules) else {
-        return Ok(None);
-    };
-    let owner = interner.intern_key(owner.into());
-    let type_id = interner.intern_key(type_id);
-    spawn_resolved_object_limbo_at_height_with_init(
-        substrate,
-        interner,
-        session,
-        object_placement_scope,
-        rng,
-        native_unique_ids_slot,
-        houses,
-        planning,
-        obj,
-        type_id,
-        owner,
-        rx,
-        ry,
-        facing,
-        z,
-        rules,
-        init,
-        frame_effects,
-    )
-}
-
-fn spawn_resolved_object_limbo_at_height_with_init(
-    substrate: &mut ObjectSubstrate,
-    interner: &mut StringInterner,
-    session: &ScenarioSession,
-    object_placement_scope: &ObjectPlacementScope,
-    rng: &mut crate::sim::rng::SimRng,
-    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
-    houses: &mut Houses,
-    planning: &mut PlanningState,
-    obj: &ObjectType,
-    type_id: InternedId,
-    owner: InternedId,
-    rx: u16,
-    ry: u16,
-    facing: u8,
-    z: u8,
-    rules: &RuleSet,
-    init: TechnoConstructorInit,
-    frame_effects: &mut FrameEffects<'_>,
-) -> Result<Option<u64>, GeneratedTechnoInitError> {
-    let Some((ge, hot)) = construct_resolved_runtime_techno(
-        substrate,
-        interner,
-        session,
-        object_placement_scope.depth(),
-        rng,
-        native_unique_ids_slot,
-        houses,
-        obj,
-        type_id,
-        owner,
-        rx,
-        ry,
-        facing,
-        z,
-        rules,
-        init,
-    )?
-    else {
-        return Ok(None);
-    };
-
-    let stable_id = Simulation::create_limbo(substrate, houses, ge, hot, Some(obj));
-    commit_constructor_owned_techno_children(
-        substrate,
-        interner,
-        session,
-        object_placement_scope,
-        rng,
-        native_unique_ids_slot,
-        houses,
-        planning,
-        stable_id,
-        rules,
-        frame_effects,
-    );
-    Simulation::register_house_base_building(interner, substrate, houses, stable_id, rules);
-    Ok(Some(stable_id))
-}
-
-impl Simulation {
-    /// Compatibility name for constructing and accounting the Techno identity
-    /// held from `FactoryClass::StartProduction @ 0x004C9C70` through delivery.
-    /// Production and other limbo constructors share the same manager/child
-    /// transaction; later delivery only Unlimbos this retained identity.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn create_production_object_limbo_at_height<'k>(
-        &mut self,
-        type_id: impl Into<InternKey<'k>>,
-        owner: impl Into<InternKey<'k>>,
-        rx: u16,
-        ry: u16,
-        facing: u8,
-        z: u8,
-        rules: &RuleSet,
-    ) -> Option<u64> {
-        create_production_object_limbo_at_height(
-            &mut self.substrate,
-            &mut self.interner,
-            &self.session,
-            &self.object_placement_scope,
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &mut self.houses,
-            &mut self.planning,
-            type_id,
-            owner,
-            rx,
-            ry,
-            facing,
-            z,
-            rules,
-        )
-    }
-}
-
-/// Compatibility name for constructing and accounting the Techno identity
-/// held from `FactoryClass::StartProduction @ 0x004C9C70` through delivery.
-/// Production and other limbo constructors share the same manager/child
-/// transaction; later delivery only Unlimbos this retained identity.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn create_production_object_limbo_at_height<'k>(
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
     session: &ScenarioSession,
@@ -1871,8 +1478,107 @@ pub(crate) fn create_production_object_limbo_at_height<'k>(
         facing,
         z,
         rules,
-        &mut crate::sim::world::FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
+}
+
+/// Hold the constructed object, its children and house tracking for later placement.
+pub fn construct_object_limbo_at_height<'k>(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    houses: &mut Houses,
+    planning: &mut PlanningState,
+    type_id: impl Into<InternKey<'k>>,
+    owner: impl Into<InternKey<'k>>,
+    rx: u16,
+    ry: u16,
+    facing: u8,
+    z: u8,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) -> Option<u64> {
+    let type_id = type_id.into();
+    let obj = interner.key_object_type(type_id, rules)?;
+    let owner = interner.intern_key(owner.into());
+    let type_id = interner.intern_key(type_id);
+    Some(hold_resolved_object(
+        substrate,
+        interner,
+        session,
+        object_placement_scope,
+        rng,
+        native_unique_ids_slot,
+        houses,
+        planning,
+        obj,
+        type_id,
+        owner,
+        rx,
+        ry,
+        facing,
+        z,
+        rules,
+        frame_effects,
+    ))
+}
+
+fn hold_resolved_object(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    houses: &mut Houses,
+    planning: &mut PlanningState,
+    obj: &ObjectType,
+    type_id: InternedId,
+    owner: InternedId,
+    rx: u16,
+    ry: u16,
+    facing: u8,
+    z: u8,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) -> u64 {
+    let (ge, hot) = construct_resolved_runtime_techno(
+        substrate,
+        interner,
+        session,
+        object_placement_scope.depth(),
+        rng,
+        native_unique_ids_slot,
+        houses,
+        obj,
+        type_id,
+        owner,
+        rx,
+        ry,
+        facing,
+        z,
+        rules,
+    );
+
+    let stable_id = Simulation::create_limbo(substrate, houses, ge, hot, Some(obj));
+    commit_constructor_owned_techno_children(
+        substrate,
+        interner,
+        session,
+        object_placement_scope,
+        rng,
+        native_unique_ids_slot,
+        houses,
+        planning,
+        stable_id,
+        rules,
+        frame_effects,
+    );
+    Simulation::register_house_base_building(interner, substrate, houses, stable_id, rules);
+    stable_id
 }
 
 impl Simulation {
@@ -1909,49 +1615,6 @@ impl Simulation {
             frame_effects,
         )
     }
-}
-
-/// Construct one fully initialized runtime Techno and retain it in limbo
-/// for one or more placement attempts. Starting-force creation and held
-/// production both use this identity-preserving boundary.
-pub fn construct_object_limbo_at_height<'k>(
-    substrate: &mut ObjectSubstrate,
-    interner: &mut StringInterner,
-    session: &ScenarioSession,
-    object_placement_scope: &ObjectPlacementScope,
-    rng: &mut crate::sim::rng::SimRng,
-    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
-    houses: &mut Houses,
-    planning: &mut PlanningState,
-    type_id: impl Into<InternKey<'k>>,
-    owner: impl Into<InternKey<'k>>,
-    rx: u16,
-    ry: u16,
-    facing: u8,
-    z: u8,
-    rules: &RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
-) -> Option<u64> {
-    spawn_object_limbo_at_height_with_init(
-        substrate,
-        interner,
-        session,
-        object_placement_scope,
-        rng,
-        native_unique_ids_slot,
-        houses,
-        planning,
-        type_id,
-        owner,
-        rx,
-        ry,
-        facing,
-        z,
-        rules,
-        TechnoConstructorInit::FreshScenario,
-        frame_effects,
-    )
-    .expect("fresh Techno constructor initialization cannot fail")
 }
 
 impl Simulation {
@@ -2011,7 +1674,7 @@ pub(crate) fn construct_resolved_object_limbo_at_height<'k>(
 ) -> Option<u64> {
     let owner = interner.intern_key(owner.into());
     let type_id = interner.intern(&obj.id);
-    spawn_resolved_object_limbo_at_height_with_init(
+    Some(hold_resolved_object(
         substrate,
         interner,
         session,
@@ -2028,10 +1691,8 @@ pub(crate) fn construct_resolved_object_limbo_at_height<'k>(
         facing,
         z,
         rules,
-        TechnoConstructorInit::FreshScenario,
         effects,
-    )
-    .expect("fresh Techno constructor initialization cannot fail")
+    ))
 }
 
 impl Simulation {
@@ -3959,9 +3620,7 @@ impl Simulation {
             0,
             z,
             rules,
-            TechnoConstructorInit::FreshScenario,
-        )
-        .expect("fresh Techno constructor initialization cannot fail") else {
+        ) else {
             //739A77..739AA7 restores locomotor head bits before Mark(DOWN).
             locomotor_mark_all_occupation_bits(
                 &mut self.substrate,
@@ -4427,9 +4086,7 @@ impl Simulation {
             unlimbo_facing,
             z,
             rules,
-            TechnoConstructorInit::FreshScenario,
-        )
-        .expect("fresh Techno constructor initialization cannot fail") else {
+        ) else {
             self.uninit_with_context(
                 sid,
                 super::UninitContext::new(rules).with_effects(frame_effects),

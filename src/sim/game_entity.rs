@@ -145,14 +145,6 @@ pub struct GeneratedTechnoInit {
     pub native_unique_id: i32,
 }
 
-/// The two evidence-backed ways a live Techno obtains its persistent
-/// constructor word. Only `FreshScenario` is allowed to advance Scenario RNG.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TechnoConstructorInit {
-    FreshScenario,
-    PreconsumedGenerated(GeneratedTechnoInit),
-}
-
 /// One object's +214 and network-game local group slot, read together when a
 /// conversion copies them to its new object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2999,9 +2991,7 @@ impl GameEntity {
         mission.known_current()
     }
 
-    /// Construct after the owning world funnel has resolved the explicit
-    /// `TechnoConstructorInit` capability. Kept inside `sim` so ordinary app,
-    /// render, and diagnostic code cannot silently invent the native word.
+    /// The world spawn transaction supplies the constructor word and identity.
     pub(in crate::sim) fn new_at_frame_from_constructor_word(
         stable_id: u64,
         native_unique_id: i32,

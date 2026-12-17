@@ -487,6 +487,78 @@ fn map_entity(type_id: &str, category: EntityCategory, cell: (u16, u16)) -> MapE
     }
 }
 
+#[test]
+fn generated_bindings_are_complete_and_in_map_order_before_any_actor_is_created() {
+    let rules = constructor_rules();
+    let mut sim = Simulation::with_seed(519);
+    install_american_house(&mut sim.interner, &mut sim.houses);
+    let mut map = [
+        map_entity("MTNK", EntityCategory::Unit, (7, 9)),
+        map_entity("MTNK", EntityCategory::Unit, (10, 11)),
+    ];
+    let row = |entity_index, cell| GeneratedTechnoInit {
+        entity_index,
+        techno_type: "mtnk".into(),
+        cell,
+        techno_ctor_random_word: 51 + entity_index as u16,
+        native_unique_id: 723 + entity_index as i32,
+    };
+    let first = row(0, (7, 9));
+    let second = row(1, (10, 11));
+    assert_eq!(
+        GeneratedTechnoInitTable::try_new([second.clone(), first.clone(), second.clone()])
+            .unwrap_err(),
+        GeneratedTechnoInitError::DuplicateEntityIndex(1),
+    );
+    let missing = GeneratedTechnoInitTable::try_new([second.clone()]).unwrap();
+    assert_eq!(
+        missing.validate(&map).unwrap_err(),
+        GeneratedTechnoInitError::MissingEntityIndex(0)
+    );
+    let extra = GeneratedTechnoInitTable::try_new([row(3, (0, 0))]).unwrap();
+    assert_eq!(
+        extra.validate(&map).unwrap_err(),
+        GeneratedTechnoInitError::UnexpectedEntityIndex(3)
+    );
+
+    let table = GeneratedTechnoInitTable::try_new([second, first]).unwrap();
+    let rng = sim.scenario_rng.logical_state();
+    sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(618));
+    map[1].cell_x += 1;
+    assert!(matches!(
+        sim.spawn_generated_from_map_with_resolved(&map, &rules, None, &table),
+        Err(GeneratedTechnoInitError::IdentityMismatch {
+            entity_index: 1,
+            ..
+        })
+    ));
+    map[1].cell_x -= 1;
+    map[1].owner = "Missing".into();
+    assert!(matches!(
+        sim.spawn_generated_from_map_with_resolved(&map, &rules, None, &table),
+        Err(GeneratedTechnoInitError::UnresolvableEntity {
+            entity_index: 1,
+            ..
+        })
+    ));
+    assert!(sim.entities().is_empty());
+    assert_eq!(sim.scenario_rng.logical_state(), rng);
+    map[1].owner = "Americans".into();
+    assert_eq!(
+        sim.spawn_generated_from_map_with_resolved(&map, &rules, None, &table),
+        Ok(2),
+    );
+    assert_eq!(sim.scenario_rng.logical_state(), rng);
+    assert_eq!(sim.native_unique_ids.as_ref().unwrap().current_raw(), 618);
+    assert_eq!(
+        sim.entities()
+            .values()
+            .map(|e| (e.techno_ctor_random_word(), e.native_unique_id()))
+            .collect::<Vec<_>>(),
+        [(51, 723), (52, 724)],
+    );
+}
+
 fn install_american_house(interner: &mut StringInterner, houses: &mut Houses) {
     let owner = interner.intern("Americans");
     houses.register(crate::sim::house_state::HouseState::new(
@@ -942,9 +1014,7 @@ fn discovery_owner_entry_and_lifetime_match_original_history_blocks() {
             0,
             0,
             &rules,
-            TechnoConstructorInit::FreshScenario,
         )
-        .unwrap()
         .unwrap();
         let (entity, hot) = entity;
         let row = if sight == 0 { &native[2] } else { &native[1] };
@@ -1107,9 +1177,7 @@ fn exact_sight_zero_survives_save_and_rules_less_reentry() {
             0,
             0,
             &rules,
-            TechnoConstructorInit::FreshScenario,
         )
-        .unwrap()
         .unwrap();
         let (entity, hot) = entity;
         assert_eq!(
@@ -1439,9 +1507,7 @@ fn signed_constructor_and_authored_health_consume_original_corpus() {
             0,
             0,
             &rules,
-            TechnoConstructorInit::FreshScenario,
         )
-        .unwrap()
         .unwrap();
         let (entity, hot) = entity;
         assert_eq!(entity.category(), category);
@@ -1512,9 +1578,7 @@ fn aircraft_spawn_initializes_both_facings_without_a_turret_flag() {
                 direction,
                 0,
                 &rules,
-                TechnoConstructorInit::FreshScenario,
             )
-            .unwrap()
             .unwrap();
             let mut placement = map_entity("AIR", EntityCategory::Aircraft, (6, 5));
             placement.facing = direction;
@@ -1573,9 +1637,7 @@ fn aircraft_ammo_initialization_matches_native_for_authored_and_runtime_objects(
             0,
             0,
             &rules,
-            TechnoConstructorInit::FreshScenario,
         )
-        .unwrap()
         .unwrap();
         let placement = map_entity("AIR", EntityCategory::Aircraft, (6, 5));
         assert_eq!(sim.spawn_from_map(&[placement], Some(&rules)), 1);

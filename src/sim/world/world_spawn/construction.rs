@@ -4,7 +4,6 @@
 //! callers share one constructor. Child allocation still belongs to the parent
 //! store transaction in world_spawn, after these manager descriptors exist.
 
-use super::GeneratedTechnoInitError;
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::object_type::ObjectType;
@@ -13,12 +12,11 @@ use crate::sim::animation::{Animation, SequenceKind};
 use crate::sim::ares_veterancy::apply_ares_academy;
 use crate::sim::combat::Health;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::game_entity::{GameEntity, TechnoConstructorInit};
+use crate::sim::game_entity::GameEntity;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternKey, InternedId, StringInterner};
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::native_identity::NativeUniqueIdCursor;
-use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::vision::sight_radius;
@@ -84,15 +82,12 @@ pub(super) fn construct_runtime_techno<'k>(
     facing: u8,
     z: u8,
     rules: &RuleSet,
-    init: TechnoConstructorInit,
-) -> Result<Option<(GameEntity, crate::sim::entity_store::HotRow)>, GeneratedTechnoInitError> {
+) -> Option<(GameEntity, crate::sim::entity_store::HotRow)> {
     let type_id = type_id.into();
-    let Some(obj) = interner.key_object_type(type_id, rules) else {
-        return Ok(None);
-    };
+    let obj = interner.key_object_type(type_id, rules)?;
     let owner = interner.intern_key(owner.into());
     let type_id = interner.intern_key(type_id);
-    construct_resolved_runtime_techno(
+    Some(construct_resolved_runtime_techno(
         substrate,
         interner,
         session,
@@ -108,8 +103,7 @@ pub(super) fn construct_runtime_techno<'k>(
         facing,
         z,
         rules,
-        init,
-    )
+    ))
 }
 
 /// Whether Phobos' `BuildingStartFacing` rules a building's start direction:
@@ -184,8 +178,7 @@ pub(super) fn construct_resolved_runtime_techno(
     facing: u8,
     z: u8,
     rules: &RuleSet,
-    init: TechnoConstructorInit,
-) -> Result<Option<(GameEntity, crate::sim::entity_store::HotRow)>, GeneratedTechnoInitError> {
+) -> (GameEntity, crate::sim::entity_store::HotRow) {
     // Native class constructors copy signed type Strength unchanged.
     // Original copy slices: object_health corpus / constructors.
     let health = Health::new(obj.strength);
@@ -196,8 +189,8 @@ pub(super) fn construct_resolved_runtime_techno(
     let uses_voxel = GameEntity::object_uses_voxel(interner.resolve(type_iid), obj, rules);
     let sight_range = sight_radius(obj.sight, rules.ares());
     let stable_id = substrate.allocate_stable_id();
-    let techno_ctor_random_word = super::resolve_techno_constructor_word(&mut *rng, init, None)?;
-    let native_unique_id = next_native_runtime_id(native_unique_ids_slot);
+    let (techno_ctor_random_word, native_unique_id) =
+        super::fresh_identity(rng, native_unique_ids_slot);
 
     let (mut ge, mut hot) = GameEntity::new_at_frame_from_constructor_word(
         stable_id,
@@ -253,7 +246,7 @@ pub(super) fn construct_resolved_runtime_techno(
     {
         ge.seldom.ares.ares_initial_payload.mark_created();
     }
-    Ok(Some((ge, hot)))
+    (ge, hot)
 }
 
 /// Phobos `TechnoClass_Init` (`0x6F42F7`): whether a new techno's first

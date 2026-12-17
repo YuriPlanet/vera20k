@@ -60,17 +60,6 @@ use crate::sim::world::sim_house_ownership::building_services_require_discovery;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_map_services::trace_house_ai_activation_order;
 
-impl Simulation {
-    pub(crate) fn default_vision_range_for_category(category: EntityCategory) -> u16 {
-        match category {
-            EntityCategory::Infantry => 5,
-            EntityCategory::Unit => 6,
-            EntityCategory::Aircraft => 8,
-            EntityCategory::Structure => 7,
-        }
-    }
-}
-
 /// Find whether this House has a native-eligible SpySat provider. This is
 /// the House-rung edge detector; consumers read the persisted house latch.
 /// `HouseClass::Update_SpySat @ 0x00508F60` walks the House's building

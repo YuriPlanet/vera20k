@@ -889,7 +889,7 @@ mod tests {
         cell.bridge_walkable = true;
         cell.bridge_facts.raw_flags = 0x100;
         let stable_id = sim
-            .create_production_object_limbo_at_height("DEST", "Americans", 8, 8, 0x40, 3, &rules)
+            .spawn_object_limbo_at_height("DEST", "Americans", 8, 8, 0x40, 3, &rules)
             .unwrap();
         let coord = held_naval_unit_coord(&sim.map, (8, 8));
         assert_eq!(
