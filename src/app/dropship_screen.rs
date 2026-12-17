@@ -295,7 +295,8 @@ impl RemasteredLayout {
             [x0, y0, (x1 - x0).max(1), (y1 - y0).max(1)]
         };
         let n = dropships.min(3);
-        let (group_h, group_gap, start_y, card_h, cameo_w, cameo_h, row_gap): (
+        let (group_h, group_gap, start_y, card_w, card_h, cameo_w, cameo_h, row_gap): (
+            f32,
             f32,
             f32,
             f32,
@@ -304,11 +305,11 @@ impl RemasteredLayout {
             f32,
             f32,
         ) = match n {
-            // Retail cameos include their own name band, so show the whole
-            // 60x48 picture without drawing another label on the card.
-            0 | 1 => (236.0, 0.0, 110.0, 98.0, 96.0, 77.0, 18.0),
-            2 => (236.0, 16.0, 104.0, 98.0, 96.0, 77.0, 18.0),
-            _ => (174.0, 6.0, 94.0, 72.0, 64.0, 51.0, 8.0),
+            // Retail cameos include their own name band, so each card is a
+            // 5:4 cameo tile with a 4 px frame; no separate label is drawn.
+            0 | 1 => (236.0, 0.0, 110.0, 126.0, 102.0, 118.0, 94.0, 18.0),
+            2 => (236.0, 16.0, 104.0, 126.0, 102.0, 118.0, 94.0, 18.0),
+            _ => (174.0, 6.0, 94.0, 88.0, 72.0, 80.0, 64.0, 8.0),
         };
         let mut groups = Vec::with_capacity(n);
         let mut slots = Vec::with_capacity(n * 5);
@@ -329,9 +330,11 @@ impl RemasteredLayout {
                 };
                 let gx = x + 17.0 + col as f32 * 136.0;
                 let cy = gy + row * (card_h + row_gap);
-                let card = r(gx, cy, 126.0, card_h);
-                let image_y = cy + if n <= 2 { 4.0 } else { 3.0 };
-                let image = r(gx + (126.0 - cameo_w) / 2.0, image_y, cameo_w, cameo_h);
+                // Three-dropship cards are narrower cameo tiles centered in
+                // the same three columns, so their icon still fits edge to edge.
+                let card_x = gx + (126.0 - card_w) / 2.0;
+                let card = r(card_x, cy, card_w, card_h);
+                let image = r(card_x + 4.0, cy + 4.0, cameo_w, cameo_h);
                 slots.push(card);
                 slot_images.push(image);
             }
@@ -341,10 +344,12 @@ impl RemasteredLayout {
         for i in 0..8 {
             let col = (i % 2) as f32;
             let row = (i / 2) as f32;
-            let cx = 762.0 + col * 116.0;
-            let cy = 88.0 + row * 128.0;
-            catalog_cards.push(r(cx, cy, 108.0, 118.0));
-            catalog_images.push(r(cx + 6.0, cy + 6.0, 96.0, 77.0));
+            // Tiles fill the tray evenly between the scroll buttons: 12 px
+            // side margins around the two columns and 23 px top and bottom.
+            let cx = 766.0 + col * 116.0;
+            let cy = 111.0 + row * 128.0;
+            catalog_cards.push(r(cx, cy, 108.0, 88.0));
+            catalog_images.push(r(cx + 4.0, cy + 4.0, 100.0, 80.0));
         }
         Self {
             scale,
@@ -2560,36 +2565,40 @@ fn neo_highlight_frame(
     );
 }
 
-fn neo_empty_marker(out: &mut Vec<SpriteInstance>, r: [i32; 4], u: f32) {
+/// The empty-slot placeholder's ring and plus, sized from the same inset tile
+/// a cameo occupies so empty and filled cards read at the same scale.
+fn empty_marker_shapes(r: [i32; 4]) -> ([i32; 4], i32, [[i32; 4]; 2]) {
     let cx = r[0] + r[2] / 2;
     let cy = r[1] + r[3] / 2;
-    let arm = ((11.0 * u).round() as i32).max(5);
-    let thick = ((u).round() as i32).max(1);
-    filled(
-        out,
+    let short = r[2].min(r[3]).max(16);
+    let arm = ((short as f32 * 0.30).round() as i32).max(5);
+    let thick = ((short as f32 * 0.06).round() as i32).max(2);
+    let pad = ((short as f32 * 0.09).round() as i32).max(3);
+    let half = arm + pad;
+    let ring_thick = ((short as f32 * 0.018).round() as i32).max(1);
+    let ring = [cx - half, cy - half, half * 2, half * 2];
+    let bars = [
         [cx - arm, cy - thick / 2, arm * 2, thick],
-        [0.30, 0.48, 0.68],
-        0.55,
-    );
-    filled(
-        out,
         [cx - thick / 2, cy - arm, thick, arm * 2],
-        [0.30, 0.48, 0.68],
-        0.55,
-    );
-    let ring = ((3.0 * u).round() as i32).max(2);
-    neo_border(
+    ];
+    (ring, ring_thick, bars)
+}
+
+fn neo_empty_marker(out: &mut Vec<SpriteInstance>, r: [i32; 4]) {
+    // The placeholder fills the cameo's tile, then draws an icon-sized ring
+    // and plus inside it.
+    neo_gradient(
         out,
-        [
-            cx - arm - ring,
-            cy - arm - ring,
-            (arm + ring) * 2,
-            (arm + ring) * 2,
-        ],
-        1,
-        [0.22, 0.38, 0.56],
-        0.35,
+        r,
+        [0.115, 0.205, 0.335, 0.72],
+        [0.05, 0.095, 0.165, 0.72],
+        8,
     );
+    let (ring, ring_thick, bars) = empty_marker_shapes(r);
+    neo_border(out, ring, ring_thick, [0.25, 0.43, 0.65], 0.60);
+    for bar in bars {
+        filled(out, bar, [0.33, 0.55, 0.80], 0.72);
+    }
 }
 
 fn neo_chevron(
@@ -3109,7 +3118,7 @@ fn render_remastered(
                 if fixed { 0.48 } else { 1.0 },
             );
         } else {
-            neo_empty_marker(&mut solids, *image, u);
+            neo_empty_marker(&mut solids, *image);
         }
     }
 
@@ -3261,7 +3270,7 @@ fn render_remastered(
         };
         neo_card(&mut solids, *card, u);
         let Some(ty) = screen.candidate(i) else {
-            neo_empty_marker(&mut solids, *image, u);
+            neo_empty_marker(&mut solids, *image);
             continue;
         };
         if let (Some(keys), Some(rules)) = (keys, rules)
@@ -3284,18 +3293,6 @@ fn render_remastered(
             *image,
             ty,
             if dim { 0.48 } else { 1.0 },
-        );
-
-        filled(
-            &mut solids,
-            [
-                card[0] + card[2] / 2 - (12.0 * u) as i32,
-                card[1] + card[3] - (7.0 * u) as i32,
-                (24.0 * u) as i32,
-                ((u).round() as i32).max(1),
-            ],
-            NEO_GOLD,
-            0.75,
         );
     }
 
@@ -4419,12 +4416,12 @@ mod tests {
         assert_eq!(l.slots.len(), 10);
         assert_eq!(l.groups[0], [22, 104, 432, 236]);
         assert_eq!(l.groups[1], [22, 356, 432, 236]);
-        assert_eq!(l.slots[0], [39, 115, 126, 98]);
-        assert_eq!(l.slots[4], [311, 231, 126, 98]);
-        assert_eq!(l.slots[9], [311, 483, 126, 98]);
+        assert_eq!(l.slots[0], [39, 111, 126, 102]);
+        assert_eq!(l.slots[4], [311, 231, 126, 102]);
+        assert_eq!(l.slots[9], [311, 483, 126, 102]);
         assert_eq!(l.catalog_cards.len(), 8);
-        assert_eq!(l.catalog_cards[0], [762, 88, 108, 118]);
-        assert_eq!(l.catalog_cards[7], [878, 472, 108, 118]);
+        assert_eq!(l.catalog_cards[0], [766, 111, 108, 88]);
+        assert_eq!(l.catalog_cards[7], [882, 495, 108, 88]);
         assert_eq!(l.hit(centre(l.catalog_cards[0]), 2), Some(Hit::Cameo(0)));
         assert_eq!(l.hit(centre(l.catalog_cards[7]), 2), Some(Hit::Cameo(7)));
         assert_eq!(l.hit(centre(l.slots[0]), 2), Some(Hit::Slot(0)));
@@ -4554,24 +4551,88 @@ mod tests {
         assert_eq!(size, entry.uv_size);
         assert!((aspect - 60.0 / 48.0).abs() < 1e-5);
         let l = RemasteredLayout::new([1024, 768], 2);
-        assert_eq!(l.catalog_images[0], [768, 94, 96, 77]);
-        assert_eq!(l.slot_images[0], [54, 119, 96, 77]);
+        assert_eq!(l.catalog_images[0], [770, 115, 100, 80]);
+        assert_eq!(l.slot_images[0], [43, 115, 118, 94]);
+        let three = RemasteredLayout::new([1024, 768], 3);
+        assert_eq!(three.slot_images[0][2..], [80, 64]);
+        assert_eq!(three.slots[0], [58, 105, 88, 72]);
+        assert_eq!(three.slots[14], [330, 545, 88, 72]);
         for (card, image) in l
             .catalog_cards
             .iter()
             .zip(&l.catalog_images)
             .chain(l.slots.iter().zip(&l.slot_images))
+            .chain(three.slots.iter().zip(&three.slot_images))
         {
-            assert!(image[0] >= card[0] && image[0] + image[2] <= card[0] + card[2]);
-            assert!(image[1] >= card[1] && image[1] + image[3] <= card[1] + card[3]);
+            // Each cameo tile sits inside its card with an even 4 px frame
+            // and is big enough to fill the card.
+            assert_eq!(image[0] - card[0], 4);
+            assert_eq!(image[1] - card[1], 4);
+            assert_eq!(card[0] + card[2] - (image[0] + image[2]), 4);
+            assert_eq!(card[1] + card[3] - (image[1] + image[3]), 4);
+            assert!(image[2] * 100 >= card[2] * 90);
+            assert!(image[3] * 100 >= card[3] * 88);
+            // The tile keeps the 5:4 cameo proportions (the 118 px slot
+            // width is within half a percent; the renderer aspect-fits it).
+            let tile_aspect = image[2] as f32 / image[3] as f32;
+            assert!((tile_aspect - 60.0 / 48.0).abs() < 0.01);
         }
+        // Catalog tiles are evenly framed inside the tray between the scroll
+        // buttons.
+        assert_eq!(l.catalog_cards[0][0] - l.up[0] - l.up[2], 12);
+        assert_eq!(
+            l.catalog[0] + l.catalog[2] - (l.catalog_cards[1][0] + l.catalog_cards[1][2]),
+            12
+        );
+        assert_eq!(l.catalog_cards[0][1] - l.up[1] - l.up[3], 23);
+        assert_eq!(
+            l.down[1] - (l.catalog_cards[7][1] + l.catalog_cards[7][3]),
+            23
+        );
+    }
+
+    #[test]
+    fn remastered_empty_placeholder_fills_the_cameo_tile() {
+        let l = RemasteredLayout::new([1024, 768], 2);
         let three = RemasteredLayout::new([1024, 768], 3);
-        assert_eq!(three.slot_images[0][2..], [64, 51]);
+        for image in [l.catalog_images[0], l.slot_images[0], three.slot_images[0]] {
+            let (ring, ring_thick, bars) = empty_marker_shapes(image);
+            for shape in [ring, bars[0], bars[1]] {
+                assert!(shape[0] >= image[0] && shape[0] + shape[2] <= image[0] + image[2]);
+                assert!(shape[1] >= image[1] && shape[1] + shape[3] <= image[1] + image[3]);
+            }
+            // The plus spans at least 60% of the tile's short side, with
+            // strokes thicker than a hairline, and stays inside the ring.
+            let short = image[2].min(image[3]);
+            assert!(bars[0][2] >= short * 60 / 100);
+            assert!(bars[1][3] >= short * 60 / 100);
+            assert!(bars[0][3] >= short * 5 / 100);
+            assert!(ring[0] <= bars[0][0] && ring[0] + ring[2] >= bars[0][0] + bars[0][2]);
+            assert!(ring[1] <= bars[1][1] && ring[1] + ring[3] >= bars[1][1] + bars[1][3]);
+            assert!(ring_thick >= 1);
+            // Drawing the placeholder covers exactly the cameo tile.
+            let mut solids = Vec::new();
+            neo_empty_marker(&mut solids, image);
+            let (mut min_x, mut min_y) = (f32::INFINITY, f32::INFINITY);
+            let (mut max_x, mut max_y) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+            for sprite in &solids {
+                min_x = min_x.min(sprite.position[0]);
+                min_y = min_y.min(sprite.position[1]);
+                max_x = max_x.max(sprite.position[0] + sprite.size[0]);
+                max_y = max_y.max(sprite.position[1] + sprite.size[1]);
+            }
+            assert!((min_x - image[0] as f32).abs() < 1e-3);
+            assert!((min_y - image[1] as f32).abs() < 1e-3);
+            assert!((max_x - (image[0] + image[2]) as f32).abs() < 1e-3);
+            assert!((max_y - (image[1] + image[3]) as f32).abs() < 1e-3);
+        }
     }
 
     #[test]
     fn remastered_missing_art_scales_with_cameo_area() {
-        for image in [[768, 94, 96, 77], [54, 119, 64, 51]] {
+        let l = RemasteredLayout::new([1024, 768], 2);
+        let three = RemasteredLayout::new([1024, 768], 3);
+        for image in [l.catalog_images[0], l.slot_images[0], three.slot_images[0]] {
             let bars = neo_missing_art_bars(image);
             assert_eq!(bars[0][2], image[2] * 3 / 4);
             for bar in bars {
