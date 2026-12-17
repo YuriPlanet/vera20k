@@ -12,6 +12,17 @@ Ares 3.0 korrigiert eine Reihe von Gamemd-Verhalten in `Misc/Bugfixes.cpp`, `Mis
 
 Die Buffer-Hooks lesen die Regeltyplisten über ParseList (`1005B340` und ihre Instanziierungen): den 0x800-Puffer, Komma-Tokens und **Find, nicht FindOrAllocate**, sodass ein Listenname, den keine Registrierung enthält, gelöscht wird und ihm kein Typ zugewiesen wird. Retail registriert seine Listennamen mit Ausnahme von WCLBOLT2 (damit der Weather Controller zwei Bolzen anzeigt) und die Systeme nur DamageParticleSystems-Namen (SmallGreySmokeSys). Spielpaarungen, die sich auf die Zuteilung verlassen haben, registrieren nun ihre Namen und die Oracle-Tests der ursprünglichen Zuteilungsreihenfolge laufen ohne Ares.
 
+Die Waffen-`Anim=`-Liste ist die einzige Ausnahme von dieser Regel: das
+originale gamemd alloziert in `WeaponTypeClass::ReadINI` jeden Namen, den es
+liest, und der Port behält diese Auflösung für die Liste in beiden Modi, so
+dass der Ares-Modus nur den breiteren 0x800-ParseList-Puffer des Hooks
+behält, aber nicht dessen nur-suchendes Verwerfen (#5711). Ein Name, den der
+`[Animations]`-Durchgang nicht registriert hat, tritt damit der
+Animation-Familie bei und liest seinen ART-Körper im nächsten
+Process-Durchlauf. Das Kriegskopf-`AnimList=` behält das nur-suchende Lesen
+von Ares, läuft aber nach der Waffen-Familie und findet nun auch einen dort
+gerade allozierten Namen (`YURICNTL` aus `[Controller]`).
+
 Fokussierte Tests: `sim::ares_bugfixes_tests`, plus Ares-Fälle in den Besitzertests: `techno_ai` (Luftziel), `capture_manager_tests` (Gebäudeschicksal), `unit_repair_seek_tests` (Reparaturschacht), `failed_yard_repack_tests` (erzwungener MCV-Put), `transport_unload` (Schütze), `temporal_tests` (Oberste Schicht), `tesla_charging_tests` (Einheitsladegerät), `lifecycle_tests` (Wellenwand), `burst` (Index beibehalten). Original-Oracle-Tests, deren Zeilen einen behobenen Fehler codieren, nehmen die Ares-Erwartung an oder überspringen diese Zeilen, wenn Ares spielt: die Burst-Index-Oracles, `deploy_tests` (Unload Return), `recruit_oracle_tests` (Zeilen, deren quadrierte Abstände überlaufen), `genetic_converter_tests` (abgelehnte MakeInfantry-Zeilen) und das `pending_production_tests` des Clients.
 
 Status: **portiert**; **Präsentation** (Zeichnungen, Sounds, UI-Text: nicht portiert, sofern nicht anders angegeben); **n/a** (Absturzschutz für einen Zustand, den VERA nicht erreichen kann, oder DLL/CRT/memory/logging/save plumbing); **äquivalent** (VERA verhält sich bereits in jedem Spiel wie Ares); **Rest** (Gameplay, aber sein Host ist nicht portiert); **Superwaffe** (an die Superwaffenkette übergeben).
@@ -114,7 +125,7 @@ Status: **portiert**; **Präsentation** (Zeichnungen, Sounds, UI-Text: nicht por
 | `0x672B0E` | `1005B830` | Buf_AI: die zwanzig `[AI]` Gebäudelisten über ParseList, AIForcePredictionFudge über ParseList<int> | ported: `allocate_ai_references`, `GeneralRules::ai_force_prediction_fudge` |
 | `0x7125DF`, `0x713171`, `0x713C10` | `1005BF90`, `1005C020`, `1005C040` | TechnoType DamageParticleSystems, DestroyParticleSystems, Dock, DebrisMaximums, DebrisTypes, DebrisAnims über ParseList bei `0x7125DF`; die späteren Dock- und Partikelsystem-Lesungen übersprungen | ported: `process_techno_base`, `ObjectType::debris_maximums` |
 | `0x75D660`, `0x75DAE6` | `1005C080`, `1005C0E0` | WarheadType AnimList, DebrisMaximums, DebrisTypes über ParseList bei `0x75D660`; die späteren Trümmer lauten übersprungen | ported: `process_warhead_family`, `WarheadType::debris_maximums` |
-| `0x772462` | `1005C0F0` | WeaponType `Anim=` durch ParseList | portiert: `process_weapon_family` |
+| `0x772462` | `1005C0F0` | WeaponType `Anim=` durch ParseList | portiert: `process_weapon_family` behält den 0x800-ParseList-Puffer, löst die Namen aber wie das originale gamemd mit FindOrAllocate statt mit Ares' nur-suchendem Verwerfen auf; ein `Anim=` ohne `[Animations]`-Eintrag tritt damit der Animation-Familie bei und liest seinen ART-Körper im nächsten Process-Durchlauf (#5711); das Ares-Kriegskopf-`AnimList=` läuft danach und findet nun auch einen vom Waffen-Familie angelegten Namen |
 | `0x511D16` | `1005BE70` | Länderveteranenlisten über ParseList | früher portiert (`process_house_family`) |
 | `0x4750EC`, `0x475107` | `1005BED0`, `1005BEF0` | ReadHouseTypesList (Owner, RequiredHouses, ForbiddenHouses, SecretHouses) liest in den 0x800-Puffer | portiert: `object_type`-Hauslisten; Rest: Phobos' `SuperWeaponSidebar.*Houses` (derselbe Leser) behalten 0x80 in einem `phobos`-Build, wenn das Spiel Ares spielt |
 | `0x47527C`, `0x475297` | `1005BED0`, `1005BEF0` | GetAlliesBitfield-Puffer | früher portiert (`read_houses_list`) |

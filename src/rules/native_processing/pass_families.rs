@@ -163,12 +163,23 @@ impl RulesPassProcessor {
                 state.speed = raw.read_speed("Speed", state.speed);
                 state.range_leptons = raw.read_range("Range", state.range_leptons);
                 // Ares 3.0 WeaponTypeClass_LoadFromINI_ListLength (1005C0F0,
-                // hook 0x772462): ParseList, shared 0x800 buffer, Find-only.
-                let anims = if ares_way {
-                    self.resolve_existing_list_from(&raw, "Anim", RulesTypeFamily::Animation, 0x800)
-                } else {
-                    self.resolve_list_from(&raw, "Anim", RulesTypeFamily::Animation, 0x80)
-                };
+                // hook 0x772462) keeps the stock ReadINI's ParseList shape and
+                // widens the shared buffer from 0x80 to 0x800. Its Find-only
+                // resolution drops an Anim no [Animations] sweep has built,
+                // but stock WeaponTypeClass::ReadINI FindOrAllocates every
+                // name, so the type joins the Animation family here and the
+                // next RulesClass::Process Anim sweep (ReadTypeData668EF0
+                // precedes the weapon bodies in each pass) reads its fixed-ART
+                // body. Keep that stock resolution in both modes so a weapon's
+                // Anim= binds like every other named animation without an
+                // [Animations] entry (#5711).
+                let anim_capacity = if ares_way { 0x800 } else { 0x80 };
+                let anims = self.resolve_list_from(
+                    &raw,
+                    "Anim",
+                    RulesTypeFamily::Animation,
+                    anim_capacity,
+                );
                 if let Some(anims) = anims {
                     self.family_mut(RulesTypeFamily::Weapon)[index].weapon.anim = anims;
                 }

@@ -12,6 +12,8 @@ Ares 3.0 在 `Misc/Bugfixes.cpp`、`Misc/Bugfixes.Safeguards.cpp`、`Misc/Bugfix
 
 Buffer 钩子通过 ParseList（`1005B340` 及其实例化）读取规则里的类型列表：0x800 缓冲区、逗号分隔的标记，以及 **Find 而非 FindOrAllocate**，所以注册表里没有的列表名会被丢弃，也不会为它分配类型。原版除 WCLBOLT2 之外都注册了自己的列表名（因此天气控制器显示两道闪电），而那些只有 DamageParticleSystems 才会点名的系统（SmallGreySmokeSys）则没有注册。过去依赖分配行为的夹具现在自行注册名称，验证原始分配顺序的基准测试则在无 Ares 时运行。
 
+武器的 `Anim=` 列表是这条规则唯一的例外：原版 gamemd 的 `WeaponTypeClass::ReadINI` 会为它读到的每个名字分配类型，移植在两种模式下都为该列表保留这一解析方式，因此 Ares 模式只保留钩子更宽的 0x800 ParseList 缓冲区，而不保留其仅查找丢弃（#5711）。没有被 `[Animations]` 遍注册的名字也会加入 Animation 族，并在下一个 Process 遍读取其 ART 数据。弹头的 `AnimList=` 仍沿用 Ares 的仅查找读取，但它在武器族之后运行，因此现在也能找到武器族刚分配的名字（`[Controller]` 的 `YURICNTL`）。
+
 重点测试：`sim::ares_bugfixes_tests`，以及各所有者测试里的 Ares 用例：`techno_ai`（空中目标）、`capture_manager_tests`（建筑命运）、`unit_repair_seek_tests`（维修位）、`failed_yard_repack_tests`（强制 Put MCV）、`transport_unload`（炮手）、`temporal_tests`（Top 层）、`tesla_charging_tests`（Unit 充电器）、`lifecycle_tests`（波浪墙）、`burst`（保留的索引）。有些原版基准测试的行固化了缺陷，Ares 生效时它们改用 Ares 的预期，或跳过这些行：突发索引基准、`deploy_tests`（Unload 返回值）、`recruit_oracle_tests`（平方距离溢出的行）、`genetic_converter_tests`（MakeInfantry 被拒绝的行）以及客户端的 `pending_production_tests`。
 
 状态含义：**已移植**；**表现层**（绘制、音效、界面文字：除注明外未移植）；**不适用**（VERA 无法到达的状态下的崩溃防护，或 DLL/CRT/内存/日志/存档管线）；**等价**（VERA 在任何游戏中都与 Ares 一致）；**残留**（属玩法，但其宿主尚未移植）；**超级武器**（交给超级武器链）。
@@ -114,7 +116,7 @@ Buffer 钩子通过 ParseList（`1005B340` 及其实例化）读取规则里的�
 | `0x672B0E` | `1005B830` | Buf_AI：二十个 `[AI]` 建筑列表经 ParseList，AIForcePredictionFudge 经 ParseList<int> | 已移植：`allocate_ai_references`、`GeneralRules::ai_force_prediction_fudge` |
 | `0x7125DF`, `0x713171`, `0x713C10` | `1005BF90`, `1005C020`, `1005C040` | TechnoType 的 DamageParticleSystems、DestroyParticleSystems、Dock、DebrisMaximums、DebrisTypes、DebrisAnims 在 `0x7125DF` 经 ParseList 读取；其后的 Dock 与粒子系统读取被跳过 | 已移植：`process_techno_base`、`ObjectType::debris_maximums` |
 | `0x75D660`, `0x75DAE6` | `1005C080`, `1005C0E0` | WarheadType 的 AnimList、DebrisMaximums、DebrisTypes 在 `0x75D660` 经 ParseList；其后的残骸读取被跳过 | 已移植：`process_warhead_family`、`WarheadType::debris_maximums` |
-| `0x772462` | `1005C0F0` | WeaponType 的 `Anim=` 经 ParseList | 已移植：`process_weapon_family` |
+| `0x772462` | `1005C0F0` | WeaponType 的 `Anim=` 经 ParseList | 已移植：`process_weapon_family` 保留 0x800 的 ParseList 缓冲区，但像原版 gamemd 一样用 FindOrAllocate 解析名字，而不是沿用 Ares 的仅查找丢弃；因此没有 `[Animations]` 条目的 `Anim=` 也会加入 Animation 族并在下一个 Process 遍读取其 ART 数据（#5711）；Ares 模式下随后执行的弹头 `AnimList=` 现在也能找到武器族刚分配的名字 |
 | `0x511D16` | `1005BE70` | 国家的老兵列表经 ParseList | 先前已移植（`process_house_family`） |
 | `0x4750EC`, `0x475107` | `1005BED0`, `1005BEF0` | ReadHouseTypesList（Owner、RequiredHouses、ForbiddenHouses、SecretHouses）读进 0x800 缓冲区 | 已移植：`object_type` 的阵营列表；残留：`phobos` 构建中 Phobos 的 `SuperWeaponSidebar.*Houses`（同一读取器）在 Ares 生效时仍用 0x80 |
 | `0x47527C`, `0x475297` | `1005BED0`, `1005BEF0` | GetAlliesBitfield 缓冲区 | 先前已移植（`read_houses_list`） |
