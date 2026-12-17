@@ -6,15 +6,18 @@ use super::{
 };
 use crate::sim::snapshot_restore::ManagerStores;
 
-pub(super) mod writer_lists;
+mod history;
+// The lists `history` replaced, kept as they were until the tests have compared
+// the two.
+#[cfg(all(test, tests_sim_snapshot))]
+mod writer_lists;
 
-pub(super) use writer_lists::previous_layout;
-use writer_lists::{
-    COMMANDER_FACTORY_ORDERS, COMMANDER_ORDERS_AND_NPATCH_SIDES, DERELICT_POWER_LATCH,
-    KRATOS_AIRCRAFT_ATTITUDE, NPATCH_MANAGER_STORES, RA2_BASE_DEFENSE, V0_3_8_AND_0_3_9,
-};
+use history::NewValue;
+pub(super) use history::{CURRENT, lacking};
 
 const MIGRATION_ENVELOPE_VERSION: u32 = 2;
+/// The stock desktop v0.3.8 and v0.3.9 writers share this layout.
+const V0_3_8_AND_0_3_9: u32 = 0xFD30_A463;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -55,7 +58,16 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == KRATOS_AIRCRAFT_ATTITUDE
+        && snapshot_layout() == CURRENT
+}
+
+/// What a save with layout `source` lacks, for the layouts a conversion reads.
+/// The column writers' saves are read in place by `early_columns`.
+pub(super) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
+    if super::early_columns::LAYOUTS.contains(&source) {
+        return None;
+    }
+    lacking(source)
 }
 
 fn validate_old_power_latches(snapshot: &GameSnapshot) -> Result<(), MigrationError> {
@@ -78,8 +90,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     crate::sim::game_entity::clear_legacy_spawn_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != KRATOS_AIRCRAFT_ATTITUDE
-    {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != CURRENT {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -106,23 +117,12 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
         if !remainder.is_empty() {
             return Err(MigrationError::TrailingBytes);
         }
-        // Manager stores came after commander orders. Only the first
-        // manager-store layout predates the derelict power latch. Keep
-        // the older branches explicit so later saves retain both flags.
-        let legacy = previous.uses_legacy_entity_manager_caches();
-        if (legacy && preamble.layout != DERELICT_POWER_LATCH)
-            || preamble.layout == NPATCH_MANAGER_STORES
-        {
+        // A writer that knew neither value cannot have stored it, so a save
+        // of its layout that holds one is not what it claims to be.
+        if !history::can_hold(preamble.layout, NewValue::DerelictPower) {
             validate_old_power_latches(&decoded)?;
         }
-        if legacy
-            && !matches!(
-                preamble.layout,
-                COMMANDER_FACTORY_ORDERS
-                    | COMMANDER_ORDERS_AND_NPATCH_SIDES
-                    | RA2_BASE_DEFENSE
-                    | DERELICT_POWER_LATCH
-            )
+        if !history::can_hold(preamble.layout, NewValue::CommanderFactoryOrder)
             && decoded.sim.has_commander_ordered_factory()
         {
             return Err(MigrationError::InvalidFactoryCompletion);
@@ -215,9 +215,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
     let tail = {
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
-        if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != KRATOS_AIRCRAFT_ATTITUDE
-        {
+        if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || snapshot_layout() != CURRENT {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
         if preamble.layout == snapshot_layout() {

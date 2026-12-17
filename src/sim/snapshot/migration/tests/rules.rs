@@ -26,10 +26,7 @@ fn anim_crater_detached_report_converts_zero_for_older_writers() {
         )
         .to_vec();
         migrate(&mut bytes).unwrap();
-        assert_eq!(
-            GameSnapshot::read_header(&bytes).unwrap().layout,
-            KRATOS_AIRCRAFT_ATTITUDE
-        );
+        assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, CURRENT);
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });
 }
@@ -42,25 +39,10 @@ fn kratos_writer_converts_with_default_parasite_state_and_current_round_trip_kee
     use crate::rules::ruleset::RuleSet;
 
     let previous = previous_layout(KRATOS_ANIM_DAMAGE).expect("the kratos writer");
-    assert!(previous.absent_fields.is_empty());
-    assert!(previous.common_absent_fields.is_empty());
     assert_eq!(
-        previous.always_absent_fields,
-        [
-            PROCESSED_TYPE_WARHEAD_PARASITE,
-            NATIVE_RULES_PARASITE_FIELDS,
-            PROCESSED_TYPE_WARHEAD_JUMPJET,
-            ANIM_PHOBOS_ATTACH_FIELDS,
-            MIND_CONTROL_THREAT_FRAME_FIELD,
-            ANIM_DETACHED_REPORT_FIELD,
-            SHIELD_ATTACHED_FIELD,
-            SELDOM_SAVED_SHIELD_FIELD,
-            KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-        ]
+        fill(&previous, "ProcessedType", "warhead_parasite"),
+        Some(PARASITE_DEFAULT_READ)
     );
-    assert!(previous.absent_fills.iter().any(|&(owner, field, fill)| {
-        (owner, field, fill) == ("ProcessedType", "warhead_parasite", PARASITE_DEFAULT_READ)
-    }));
     let processed = RulesLayerStack::new(IniFile::from_str("[Warheads]\n0=WH\n[WH]\n"))
         .process_with_fixed_art(&IniFile::from_str(""))
         .unwrap();
@@ -157,19 +139,6 @@ fn the_considered_as_writer_converts_the_timer_scheme_to_five() {
     use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerStack};
 
     let previous = previous_layout(PHOBOS_TEAM_CONSIDERED_AS).expect("the considered-as writer");
-    assert!(previous.absent_fields.is_empty());
-    assert_eq!(
-        previous.common_absent_fields,
-        &[
-            TIMER_BLINK_COLOR_FIELD,
-            INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-            DESTROY_ANIM_RANDOM_FIELD,
-            KEEP_TARGET_ON_MOVE_FIELD,
-            PROCESSED_TYPE_DEPLOY_DIRECTION,
-            PATH_BATCH_ORDERS,
-            ARMY_STRATEGY,
-        ]
-    );
     let processed = RulesLayerStack::new(IniFile::from_str(
         "[AudioVisual]\nTimerBlinkColorScheme=7\n\
          [VehicleTypes]\n0=T\n[T]\nImage=A\n",
@@ -235,18 +204,6 @@ fn the_timer_writer_lacks_the_land_only_image_answer() {
     use crate::rules::ruleset::RuleSet;
 
     let previous = previous_layout(PHOBOS_TIMER_BLINK_COLOR).expect("the timer writer");
-    assert!(previous.absent_fields.is_empty());
-    assert_eq!(
-        previous.common_absent_fields,
-        &[
-            INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-            DESTROY_ANIM_RANDOM_FIELD,
-            KEEP_TARGET_ON_MOVE_FIELD,
-            PROCESSED_TYPE_DEPLOY_DIRECTION,
-            PATH_BATCH_ORDERS,
-            ARMY_STRATEGY,
-        ]
-    );
     let processed = RulesLayerStack::new(IniFile::from_str(
         "[General]\nProneSpeed.Crawls=0.5\n\
          [InfantryTypes]\n0=E1\n[E1]\nImage=A\nProneSpeed=0.75\n",
@@ -308,27 +265,6 @@ fn the_merged_writer_converts_missing_cameo_to_the_stock_name() {
     use crate::rules::ruleset::{DEFAULT_MISSING_CAMEO, RuleSet};
 
     let previous = previous_layout(PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE).unwrap();
-    assert!(previous.absent_fields.is_empty());
-    assert_eq!(
-        previous.common_absent_fields,
-        &[
-            PROJECTILE_GRAVITY,
-            PROJECTILE_FIREPOWER_MULTIPLIER,
-            MISSING_CAMEO_FIELD,
-            TERRAIN_VEINHOLE,
-            TERRAIN_VEINHOLE_STORE,
-            ANIM_IS_VEINS,
-            TERRAIN_VEIN_ATTACHED,
-            TEAM_CONSIDERED_AS,
-            TIMER_BLINK_COLOR_FIELD,
-            INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-            DESTROY_ANIM_RANDOM_FIELD,
-            KEEP_TARGET_ON_MOVE_FIELD,
-            PROCESSED_TYPE_DEPLOY_DIRECTION,
-            PATH_BATCH_ORDERS,
-            ARMY_STRATEGY,
-        ]
-    );
     assert_eq!(
         save_codec::serialize(&DEFAULT_MISSING_CAMEO.to_owned()).unwrap(),
         MISSING_CAMEO_DEFAULT
@@ -371,31 +307,6 @@ fn the_ore_gathering_writer_lacks_phobos_alternate_flhs() {
     use crate::rules::ruleset::RuleSet;
 
     let previous = previous_layout(PHOBOS_ORE_GATHERING).unwrap();
-    assert!(previous.absent_fields.is_empty());
-    assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
-    assert!(previous.removed_fields.is_empty());
-    assert_eq!(
-        previous.common_absent_fields,
-        &[
-            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            CRATE_RULES_FIELDS,
-            PROJECTILE_GRAVITY,
-            PROJECTILE_FIREPOWER_MULTIPLIER,
-            MISSING_CAMEO_FIELD,
-            TERRAIN_VEINHOLE,
-            TERRAIN_VEINHOLE_STORE,
-            ANIM_IS_VEINS,
-            TERRAIN_VEIN_ATTACHED,
-            TEAM_CONSIDERED_AS,
-            TIMER_BLINK_COLOR_FIELD,
-            INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-            DESTROY_ANIM_RANDOM_FIELD,
-            KEEP_TARGET_ON_MOVE_FIELD,
-            PROCESSED_TYPE_DEPLOY_DIRECTION,
-            PATH_BATCH_ORDERS,
-            ARMY_STRATEGY,
-        ]
-    );
 
     let processed = RulesLayerStack::new(IniFile::from_str("[VehicleTypes]\n0=T\n[T]\nImage=A\n"))
         .process_with_fixed_art(&IniFile::from_str(
@@ -435,28 +346,6 @@ fn the_ore_gathering_writer_lacks_phobos_alternate_flhs() {
 #[test]
 fn the_ore_gathering_writer_lacks_the_crate_rules_improvements() {
     let previous = previous_layout(PHOBOS_ORE_GATHERING).unwrap();
-    assert_eq!(
-        previous.common_absent_fields,
-        &[
-            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            CRATE_RULES_FIELDS,
-            PROJECTILE_GRAVITY,
-            PROJECTILE_FIREPOWER_MULTIPLIER,
-            MISSING_CAMEO_FIELD,
-            TERRAIN_VEINHOLE,
-            TERRAIN_VEINHOLE_STORE,
-            ANIM_IS_VEINS,
-            TERRAIN_VEIN_ATTACHED,
-            TEAM_CONSIDERED_AS,
-            TIMER_BLINK_COLOR_FIELD,
-            INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-            DESTROY_ANIM_RANDOM_FIELD,
-            KEEP_TARGET_ON_MOVE_FIELD,
-            PROCESSED_TYPE_DEPLOY_DIRECTION,
-            PATH_BATCH_ORDERS,
-            ARMY_STRATEGY,
-        ]
-    );
 
     // The fills are the codec's encoding of the values, not hand bytes.
     assert_eq!(save_codec::serialize(&50i32).unwrap(), VEHICLE_CAP_FIFTY);
@@ -497,28 +386,6 @@ fn the_ore_gathering_writer_lacks_the_crate_rules_improvements() {
 #[test]
 fn the_alternate_flh_writer_lacks_only_the_crate_rules() {
     let previous = previous_layout(PHOBOS_ALTERNATE_FLH_PORTS).unwrap();
-    assert!(previous.absent_fields.is_empty());
-    assert_eq!(
-        previous.common_absent_fields,
-        &[
-            CRATE_RULES_FIELDS,
-            PROJECTILE_GRAVITY,
-            PROJECTILE_FIREPOWER_MULTIPLIER,
-            MISSING_CAMEO_FIELD,
-            TERRAIN_VEINHOLE,
-            TERRAIN_VEINHOLE_STORE,
-            ANIM_IS_VEINS,
-            TERRAIN_VEIN_ATTACHED,
-            TEAM_CONSIDERED_AS,
-            TIMER_BLINK_COLOR_FIELD,
-            INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-            DESTROY_ANIM_RANDOM_FIELD,
-            KEEP_TARGET_ON_MOVE_FIELD,
-            PROCESSED_TYPE_DEPLOY_DIRECTION,
-            PATH_BATCH_ORDERS,
-            ARMY_STRATEGY,
-        ]
-    );
 
     let mut current = crate::rules::crate_rules::CrateRules::default();
     current.free_mcv_present = true;
@@ -548,28 +415,6 @@ fn the_heal_base_writer_lacks_only_phobos_alternate_flhs() {
     use crate::rules::ruleset::RuleSet;
 
     let previous = previous_layout(PHOBOS_HEAL_BASE_NO_SCATTER).unwrap();
-    assert!(previous.absent_fields.is_empty());
-    assert_eq!(
-        previous.common_absent_fields,
-        &[
-            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            PROJECTILE_GRAVITY,
-            PROJECTILE_FIREPOWER_MULTIPLIER,
-            MISSING_CAMEO_FIELD,
-            TERRAIN_VEINHOLE,
-            TERRAIN_VEINHOLE_STORE,
-            ANIM_IS_VEINS,
-            TERRAIN_VEIN_ATTACHED,
-            TEAM_CONSIDERED_AS,
-            TIMER_BLINK_COLOR_FIELD,
-            INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-            DESTROY_ANIM_RANDOM_FIELD,
-            KEEP_TARGET_ON_MOVE_FIELD,
-            PROCESSED_TYPE_DEPLOY_DIRECTION,
-            PATH_BATCH_ORDERS,
-            ARMY_STRATEGY,
-        ]
-    );
 
     let processed = RulesLayerStack::new(IniFile::from_str("[VehicleTypes]\n0=T\n[T]\nImage=A\n"))
         .process_with_fixed_art(&IniFile::from_str(
@@ -596,56 +441,6 @@ fn inline_building_facts_saves_read_the_nested_facts_from_the_same_bytes() {
     use crate::sim::world::TypeFacts;
 
     let previous = previous_layout(NO_HARVESTER_AUTO_ATTACK).expect("the last inline-facts writer");
-    // Later saves added the storm, sensor deposit, AI profile, commander,
-    // Phobos key reads, deployment cue, NPatch's side rules fields, its
-    // extra-Side reader flag, RA2 Mode's base defense values, the single
-    // airstrike marker, Phobos' AlternateFLH weapon offsets, the
-    // radiation identities, the projectiles' fallback Houses and #5835's
-    // Phobos AutoDeath state, then this branch's house force and team move
-    // tuning, the shield recovery windows and idle animation. The building
-    // facts keep their original bytes.
-    let owners: Vec<_> = previous
-        .absent_fields
-        .iter()
-        .map(|(owner, _)| *owner)
-        .collect();
-    assert_eq!(
-        owners,
-        [
-            "LightningStorm",
-            "FogState",
-            "HouseState",
-            "HouseState",
-            "ProcessedRulesLayers",
-            "GlobalSoundReferences",
-            "GeneralBuildingTypes",
-            "NativeRulesRegistryState",
-            "ProcessedType",
-            "AirstrikeState",
-            "WeaponOffsets",
-            "RadiationStateWire",
-            "RadSite",
-            "Projectile",
-            "ProjectilePayload",
-            "Seldom",
-            "DigitalDisplayType",
-            "HouseTracking",
-            "AnimObject",
-            "Simulation",
-            "HouseState",
-            "TeamScriptState",
-            "GameOptions",
-            "CrateMultipliers",
-            "GameOptions",
-            "CrateMultipliers",
-            "Seldom",
-            "SavedSidebarOrder",
-            "HouseClaim",
-            "SavedSlot",
-            "ShieldState",
-            "ShieldTimers",
-        ]
-    );
     // A Building stamps all six facts; nesting them one struct deeper
     // writes the same positional bytes.
     let facts = TypeFacts::new(EntityCategory::Structure);

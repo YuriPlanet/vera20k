@@ -26,9 +26,12 @@ fn old_tunnel_cursor_may_wait_at_the_exit_but_not_pass_it() {
 
 #[test]
 fn named_conversion_keeps_bytes_after_the_snapshot() {
-    let source =
+    let mut source =
         crate::test_fixture::bytes("tools/save_compatibility/fixtures/main-5c39b4800.sav").to_vec();
-    let tail = source[source.len() - 48..].to_vec();
+    // This writer kept the managers in the envelope, so its own bytes end with
+    // the snapshot.
+    let tail = b"state the runtime resets when a player loads";
+    source.extend_from_slice(tail);
     let converted = migrate_named(source, "converted").unwrap();
     let (_, remainder) =
         save_codec::deserialize_with_remainder::<GameSnapshot>(&converted).unwrap();
@@ -57,10 +60,7 @@ fn mind_control_threat_delay_converts_zero_for_older_writers() {
             crate::test_fixture::bytes("tools/save_compatibility/fixtures/kratos-anim-damage.sav")
                 .to_vec();
         migrate(&mut bytes).unwrap();
-        assert_eq!(
-            GameSnapshot::read_header(&bytes).unwrap().layout,
-            KRATOS_AIRCRAFT_ATTITUDE
-        );
+        assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, CURRENT);
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });
 }
@@ -89,10 +89,7 @@ fn terrain_radar_color_converts_with_empty_commander_team_state() {
         )
         .to_vec();
         migrate(&mut bytes).unwrap();
-        assert_eq!(
-            GameSnapshot::read_header(&bytes).unwrap().layout,
-            KRATOS_AIRCRAFT_ATTITUDE
-        );
+        assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, CURRENT);
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });
 }
@@ -119,10 +116,7 @@ fn team_command_converts_with_zero_drop_pod_start_frame() {
             crate::test_fixture::bytes("tools/save_compatibility/fixtures/vera-team-command.sav")
                 .to_vec();
         migrate(&mut bytes).unwrap();
-        assert_eq!(
-            GameSnapshot::read_header(&bytes).unwrap().layout,
-            KRATOS_AIRCRAFT_ATTITUDE
-        );
+        assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, CURRENT);
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });
 }
@@ -173,11 +167,6 @@ fn chrono_teleport_saves_keep_their_orders_and_cannot_claim_plan_orders() {
     use crate::sim::ext_state::order_types::{OrderCommand, PendingOrder, WaypointCommand};
 
     let previous = previous_layout(PHOBOS_CHRONO_TELEPORT).expect("the chrono-teleport writer");
-    assert!(previous.absent_fields.is_empty());
-    assert!(previous.common_absent_fields.is_empty());
-    assert_eq!(previous.always_absent_fields, then_weapon_firing(&[]));
-    assert!(previous.removed_fields.is_empty());
-    assert_eq!(previous.absent_variants, BEFORE_PLAN_ORDERS);
     let order = |command| PendingOrder {
         house: 1,
         frame: 30,
@@ -211,10 +200,7 @@ fn chrono_teleport_saves_keep_their_orders_and_cannot_claim_plan_orders() {
         .to_vec();
         let original = bytes.clone();
         migrate(&mut bytes).unwrap();
-        assert_eq!(
-            GameSnapshot::read_header(&bytes).unwrap().layout,
-            KRATOS_AIRCRAFT_ATTITUDE
-        );
+        assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, CURRENT);
         // This writer's overlay high byte and terrain radar defaults sit
         // inside the converted world, so the body grows by their bytes;
         // every other byte the chrono save played stays where it was, and
@@ -281,10 +267,7 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 .to_vec();
         let original_len = bytes.len();
         migrate(&mut bytes).unwrap();
-        assert_eq!(
-            GameSnapshot::read_header(&bytes).unwrap().layout,
-            KRATOS_AIRCRAFT_ATTITUDE
-        );
+        assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, CURRENT);
         // Eight bytes of empty attached-routine map, eight bytes of empty
         // warhead-animation runtime map, plus the radar color's four
         // Option fields over this fixture's saved terrain types and cells, plus
@@ -315,19 +298,6 @@ fn ai_building_queue_saves_keep_the_old_tags_and_cannot_claim_new_orders() {
     use crate::sim::snapshot::SavedCameoId;
 
     let previous = previous_layout(AI_BUILDING_QUEUE).unwrap();
-    assert!(previous.absent_fields.is_empty());
-    assert!(previous.common_absent_fields.is_empty());
-    assert!(previous.removed_fields.is_empty());
-    assert_eq!(
-        previous.always_absent_fields,
-        then_weapon_firing(&[
-            WARP_IN_EXTRA_DELAY_FIELD,
-            GRINDING_WEAPON_FIELD,
-            TERRAIN_EXTENSION_FIELDS,
-            TERRAIN_ANIMATION_STATE_FIELDS,
-        ])
-    );
-    assert_eq!(previous.absent_variants, BEFORE_CLASSIFIED_CAMEOS);
     let id = crate::sim::intern::InternedId::default();
     for cameo in [SavedCameoId::Object(id), SavedCameoId::SuperWeapon(id)] {
         let bytes = save_codec::serialize(&cameo).unwrap();
@@ -361,7 +331,7 @@ fn ai_building_queue_saves_keep_the_old_tags_and_cannot_claim_new_orders() {
                 .to_vec();
         migrate(&mut bytes).unwrap();
         let header = GameSnapshot::read_header(&bytes).unwrap();
-        assert_eq!(header.layout, KRATOS_AIRCRAFT_ATTITUDE);
+        assert_eq!(header.layout, CURRENT);
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });
 }
@@ -377,17 +347,6 @@ fn the_ai_queue_writer_converts_with_zero_grinder_weapon_state() {
     }
 
     let previous = previous_layout(AI_BUILDING_QUEUE).expect("the AI-queue writer");
-    assert_eq!(previous.absent_fields, &[]);
-    assert_eq!(previous.common_absent_fields, &[]);
-    assert_eq!(
-        previous.always_absent_fields,
-        then_weapon_firing(&[
-            WARP_IN_EXTRA_DELAY_FIELD,
-            GRINDING_WEAPON_FIELD,
-            TERRAIN_EXTENSION_FIELDS,
-            TERRAIN_ANIMATION_STATE_FIELDS,
-        ])
-    );
     assert_eq!(
         save_codec::serialize(&GrindingWeaponStateProbe::default()).unwrap(),
         GRINDING_WEAPON_ZERO
@@ -401,21 +360,14 @@ fn the_ai_queue_writer_converts_with_zero_grinder_weapon_state() {
         save_codec::serialize(&state).unwrap(),
         [100, 0, 0, 0, 0, 0, 0, 0, 50, 0, 0, 0]
     );
-    assert!(previous.absent_fills.contains(&(
-        "BuildingPart",
-        "grinding_weapon",
-        GRINDING_WEAPON_ZERO
-    )));
+    assert!(lacks(&previous, "BuildingPart", "grinding_weapon"));
+    assert_eq!(fill(&previous, "BuildingPart", "grinding_weapon"), None);
 }
 
 #[test]
 fn old_path_batches_keep_their_turns_and_start_without_corridor_orders() {
     use crate::sim::movement::path_batch::PathBatch;
     let previous = previous_layout(PHOBOS_DEPLOY_DIRECTION).unwrap();
-    assert_eq!(
-        previous.common_absent_fields,
-        &[PATH_BATCH_ORDERS, ARMY_STRATEGY]
-    );
 
     // The frozen skirmish can have no batch. Exercise a present one
     // with a following field so a misplaced fill cannot pass unnoticed.
@@ -618,73 +570,6 @@ fn pre_derelict_manager_store_save_retains_the_original_world_bytes() {
         // back-filled; every other byte, including the envelope manager
         // stores, stays unchanged.
         let previous = previous_layout(NPATCH_MANAGER_STORES).unwrap();
-        assert_eq!(
-            previous.absent_fields,
-            &[
-                ("ProcessedType", &["ra2_base_defense"][..]),
-                ("AirstrikeState", &["marker_owner"][..]),
-                (
-                    "WeaponOffsets",
-                    &[
-                        "alternate5",
-                        "extra_turret_count",
-                        "extra_turret_offsets",
-                        "burst_per_turret",
-                        "alternate_flh_on_turret",
-                        "alternate_flh_apply_vehicle",
-                    ][..]
-                ),
-                (
-                    "RadiationStateWire",
-                    &[
-                        "site_cells",
-                        "sites_by_id",
-                        "creation_order_by_id",
-                        "next_site_id",
-                    ][..]
-                ),
-                ("RadSite", &["id"][..]),
-                ("Projectile", &["phobos_firer_house"][..]),
-                ("ProjectilePayload", &["source_house"][..]),
-                (
-                    "Seldom",
-                    &[
-                        "shield",
-                        "auto_death_timer",
-                        "should_be_dead",
-                        "passenger_deletion_timer",
-                        "phobos_revert_on_exit_latch",
-                        "phobos_placement",
-                    ][..],
-                ),
-                ("DigitalDisplayType", &["shape_history"][..]),
-                ("HouseTracking", &["phobos_limbo_counts"][..]),
-                ("AnimObject", &["invoker", "invoker_house"][..]),
-                ("Simulation", &["auto_death_objects"][..]),
-                (
-                    "HouseState",
-                    &[
-                        "force_only_target_house_enemy_mode",
-                        "force_only_target_house_enemy",
-                    ][..],
-                ),
-                (
-                    "TeamScriptState",
-                    &["phobos_move_close_enough", "phobos_move_mission_end_mode"][..],
-                ),
-                ("GameOptions", &["upgrade_crate_limit"][..]),
-                ("CrateMultipliers", &["levels"][..]),
-                ("GameOptions", &["extra_upgrade_crates"][..]),
-                ("CrateMultipliers", &["extra_levels"][..]),
-                ("Seldom", &["phobos_attach_effects"][..]),
-                ("SavedSidebarOrder", &["sw_sidebar_expanded"][..]),
-                ("HouseClaim", &["by_bot", "bot_seat"][..]),
-                ("SavedSlot", &["name"][..]),
-                SHIELD_FIELDS,
-                SHIELD_TIMER_FIELDS,
-            ]
-        );
-        assert!(previous.removed_fields.is_empty());
         let mut missing = Vec::new();
         save_codec::deserialize_previous::<GameSnapshot>(&original, previous, &mut missing)
             .unwrap();
@@ -737,49 +622,6 @@ fn older_objects_convert_with_unstarted_phobos_clocks() {
         UNSTARTED_TIMER
     );
     let previous = previous_layout(RADIATION_SITE_IDS).unwrap();
-    assert_eq!(
-        previous.absent_fields,
-        &[
-            (
-                "Seldom",
-                &[
-                    "shield",
-                    "auto_death_timer",
-                    "should_be_dead",
-                    "passenger_deletion_timer",
-                    "phobos_revert_on_exit_latch",
-                    "phobos_placement",
-                ][..],
-            ),
-            ("DigitalDisplayType", &["shape_history"][..]),
-            ("HouseTracking", &["phobos_limbo_counts"][..]),
-            ("AnimObject", &["invoker", "invoker_house"][..]),
-            ("Simulation", &["auto_death_objects"][..]),
-            (
-                "HouseState",
-                &[
-                    "force_only_target_house_enemy_mode",
-                    "force_only_target_house_enemy",
-                ][..],
-            ),
-            (
-                "TeamScriptState",
-                &["phobos_move_close_enough", "phobos_move_mission_end_mode"][..],
-            ),
-            ("GameOptions", &["upgrade_crate_limit"][..]),
-            ("CrateMultipliers", &["levels"][..]),
-            ("GameOptions", &["extra_upgrade_crates"][..]),
-            ("CrateMultipliers", &["extra_levels"][..]),
-            ("Seldom", &["phobos_attach_effects"][..]),
-            ("SavedSidebarOrder", &["sw_sidebar_expanded"][..]),
-            ("HouseClaim", &["by_bot", "bot_seat"][..]),
-            ("SavedSlot", &["name"][..]),
-            SHIELD_FIELDS,
-            SHIELD_TIMER_FIELDS,
-        ]
-    );
-    assert!(previous.removed_fields.is_empty());
-    assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
     crate::test_fixture::on_game_stack(move || {
         let mut current = crate::sim::snapshot::storage::decode(crate::test_fixture::bytes(
             "tools/save_compatibility/fixtures/brutal-queues-a4464d4c8.sav",
@@ -814,7 +656,7 @@ fn previous_factory_completion_bytes_migrate_without_a_factory_error() {
         let mut updated = original.to_vec();
         migrate(&mut updated).unwrap();
         let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-        assert_eq!(migrated.layout, KRATOS_AIRCRAFT_ATTITUDE);
+        assert_eq!(migrated.layout, CURRENT);
         GameSnapshot::load_with_resources(&updated).unwrap();
     });
 }
@@ -831,9 +673,7 @@ fn migration_leaves_unsupported_and_invalid_snapshots_byte_exact() {
     let original = bytes.clone();
     let error = migrate(&mut bytes).unwrap_err();
     assert_eq!(bytes, original);
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-        || snapshot_layout() != KRATOS_AIRCRAFT_ATTITUDE
-    {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || snapshot_layout() != CURRENT {
         assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
         return;
     }
@@ -1065,29 +905,19 @@ fn retired_driver_saves_resume_with_ordinary_computer_control() {
 #[test]
 fn team_command_save_converts_with_weapon_firing_defaults() {
     let previous = previous_layout(VERA_TEAM_COMMAND).expect("the team-command writer");
-    assert!(previous.absent_fills.iter().any(|&(owner, field, fill)| {
-        (owner, field, fill) == ("TurretSelection", "charge_turret_timer", UNSTARTED_TIMER)
-    }));
-    assert!(
-        previous
-            .absent_fills
-            .iter()
-            .any(|&(owner, field, fill)| (owner, field, fill)
-                == (
-                    "InfantryMissionLeaf",
-                    "skip_target_change_reset_sequence",
-                    &[0][..],
-                ))
+    assert_eq!(
+        fill(&previous, "TurretSelection", "charge_turret_timer"),
+        Some(UNSTARTED_TIMER)
     );
+    let latch = ("InfantryMissionLeaf", "skip_target_change_reset_sequence");
+    assert!(lacks(&previous, latch.0, latch.1));
+    assert_eq!(fill(&previous, latch.0, latch.1), None);
     crate::test_fixture::on_game_stack(|| {
         let mut bytes =
             crate::test_fixture::bytes("tools/save_compatibility/fixtures/vera-team-command.sav")
                 .to_vec();
         migrate(&mut bytes).unwrap();
-        assert_eq!(
-            GameSnapshot::read_header(&bytes).unwrap().layout,
-            KRATOS_AIRCRAFT_ATTITUDE
-        );
+        assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, CURRENT);
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });
 }
@@ -1160,10 +990,7 @@ fn drop_pod_save_converts_with_weapon_firing_defaults() {
             crate::test_fixture::bytes("tools/save_compatibility/fixtures/phobos-drop-pod.sav")
                 .to_vec();
         migrate(&mut bytes).unwrap();
-        assert_eq!(
-            GameSnapshot::read_header(&bytes).unwrap().layout,
-            KRATOS_AIRCRAFT_ATTITUDE
-        );
+        assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, CURRENT);
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });
 }
@@ -1176,10 +1003,7 @@ fn weapon_firing_save_converts_to_firing_anim_layout() {
         )
         .to_vec();
         migrate(&mut bytes).unwrap();
-        assert_eq!(
-            GameSnapshot::read_header(&bytes).unwrap().layout,
-            KRATOS_AIRCRAFT_ATTITUDE
-        );
+        assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, CURRENT);
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });
 }
@@ -1304,7 +1128,7 @@ fn warhead_anim_counters_resume_with_zeroes_from_an_older_writer() {
         migrate(&mut converted).unwrap();
         assert_eq!(
             GameSnapshot::read_preamble(&converted).unwrap().layout,
-            KRATOS_AIRCRAFT_ATTITUDE
+            CURRENT
         );
         let snapshot: GameSnapshot = save_codec::deserialize(&converted).unwrap();
         let mut objects = 0;
@@ -1396,7 +1220,7 @@ fn mind_control_save_converts_to_the_current_layout() {
         migrate(&mut current).unwrap();
         assert_eq!(
             GameSnapshot::read_metadata(&current).unwrap().layout,
-            KRATOS_AIRCRAFT_ATTITUDE
+            CURRENT
         );
         GameSnapshot::load_with_resources(&current).unwrap();
     });
