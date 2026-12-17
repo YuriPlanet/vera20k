@@ -1771,10 +1771,17 @@ fn build_planning_draw_graph(
             .then(|| planning.paths.get(&actor_id))
             .flatten();
         let has_nodes = path.is_some_and(|path| !path.nodes.is_empty());
+        // 636590 consumes a single-waypoint route whole: the token has no
+        // node left and keeps the order it staged in `current`. That staged
+        // order is the executing leg while the actor still heads for it.
+        let staged_target = path
+            .filter(|path| path.nodes.is_empty())
+            .and_then(|path| path.current.as_ref())
+            .and_then(record_coord);
         let is_deliberate = hot.mission().current().known() == Some(MissionType::Deliberate)
             || hot.mission().queued().known() == Some(MissionType::Deliberate);
         let selected = entity.seldom.selection.is_selected();
-        if !has_nodes && !selected && !is_deliberate {
+        if !has_nodes && staged_target.is_none() && !selected && !is_deliberate {
             continue;
         }
         if !entity_visible(actor_id, entity) {
@@ -1821,10 +1828,7 @@ fn build_planning_draw_graph(
                     && hot.attack_target().target().is_none()));
         let draw_action =
             mission != Some(MissionType::Guard) && !area_guard_idle && (has_nodes || selected);
-        if !draw_action && !has_nodes {
-            continue;
-        }
-        let current_leg = draw_action
+        let destination = (draw_action || staged_target.is_some())
             .then(|| {
                 crate::sim::movement::ground_pose::current_destination_coords(
                     entity,
@@ -1834,13 +1838,23 @@ fn build_planning_draw_graph(
                     terrain,
                 )
             })
-            .flatten()
-            .map(|target| PlanningDrawSegment {
-                source: actor_coord,
-                target,
-                owner,
-                bright: false,
-            });
+            .flatten();
+        // A consumed route draws only while its staged order is the leg the
+        // actor still executes. An ordinary order that replaced the plan
+        // leaves the token behind with no node; its leg is not the plan's.
+        let staged_draw = !draw_action
+            && !has_nodes
+            && staged_target.is_some()
+            && destination == staged_target;
+        if !draw_action && !staged_draw && !has_nodes {
+            continue;
+        }
+        let current_leg = destination.map(|target| PlanningDrawSegment {
+            source: actor_coord,
+            target,
+            owner,
+            bright: false,
+        });
         let (has_mega_target, mega_target) = entity.seldom.mega_mission.planning_draw_target();
         let in_limbo = hot.status().in_limbo();
         let marker_only = if in_limbo {
