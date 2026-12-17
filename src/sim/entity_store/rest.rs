@@ -494,11 +494,22 @@ impl EntityStore {
 
     /// The route stays with the scheduler. Only the local visit clocks
     /// advance, so no movement or target stamps need to change.
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub(crate) fn count_held_move(&mut self, slot: EntitySlot, id: u64, frame: u32, blocked: bool) {
         let Some(slot) = self.resolve_slot(Some(slot), id) else {
             return;
         };
+        self.count_held_move_at(slot, frame, blocked);
+    }
+
+    /// Count a held mover at a slot already validated in this pass. Callers
+    /// must keep the store layout unchanged (no insert, remove or compaction)
+    /// between resolving `slot` and this call; `continue_waits` meets that
+    /// because committing the path turn leaves the layout alone.
+    #[inline]
+    pub(crate) fn count_held_move_at(&mut self, slot: EntitySlot, frame: u32, blocked: bool) {
+        debug_assert!(self.slot_matches(slot));
         let idx = slot.index();
         let hot = &mut self.cols.hot;
         let sleep = &mut self.cols.rest.cells[idx];
