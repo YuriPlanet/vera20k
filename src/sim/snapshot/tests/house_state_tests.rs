@@ -253,7 +253,7 @@ fn wave_active_inactive_dummy_links_roundtrip_with_identical_hash() {
     for ordinal in 1..=3 {
         let stable_id = sim.substrate.allocate_stable_id();
         owner_ids.push(stable_id);
-        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
+        let (entity, hot) = GameEntity::new_at_frame_zero_for_test(
             stable_id,
             ordinal,
             2,
@@ -267,7 +267,6 @@ fn wave_active_inactive_dummy_links_roundtrip_with_identical_hash() {
             5,
             false,
         );
-        entity.seldom.in_logic_vector.set_for_test(true);
         sim.substrate.entities.insert_pair((entity, hot));
         sim.substrate
             .logic

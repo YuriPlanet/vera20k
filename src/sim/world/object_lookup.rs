@@ -60,18 +60,26 @@ impl StoredObject<'_> {
             Self::Particle(_) => ObjectKind::Particle,
         }
     }
+}
 
-    pub(super) fn in_logic(self) -> bool {
-        match self {
-            Self::Entity(actor) => actor.seldom.in_logic_vector.is_member(),
-            Self::Anim(anim) => anim.in_logic_vector(),
-            Self::VoxelAnim(piece) => piece.in_logic_vector(),
-            Self::Spotlight(light) => light.in_logic_vector(),
-            Self::ParticleSystem(system) => system.in_logic_vector(),
-            Self::Terrain(tree) => tree.in_logic_vector(),
-            Self::Projectile(projectile) => projectile.in_logic_vector(),
-            Self::Wave(wave) => wave.in_logic_vector(),
-            Self::Smudge(_) | Self::Particle(_) => false,
+impl super::Simulation {
+    /// Membership comes from the order itself. Only the dispatch hints
+    /// need binding after a load. Life, limbo and placement stay independent.
+    pub(crate) fn bind_turn_kinds(&mut self) {
+        for index in 0..self.substrate.logic.len() {
+            let id = self.substrate.logic.as_slice()[index];
+            if let Some(kind) = self
+                .substrate
+                .object_stores(
+                    &self.terrain_objects,
+                    &self.projectiles,
+                    &self.waves,
+                    self.map.smudge_grid.as_ref(),
+                )
+                .kind_of(id)
+            {
+                self.substrate.logic.bind_kind_at(index, kind);
+            }
         }
     }
 }
@@ -189,93 +197,34 @@ impl<'a> ObjectStores<'a> {
                 .particle_systems
                 .detached_particle(id)
                 .is_some_and(|(_, alive)| !alive),
-            Some(StoredObject::Terrain(tree)) => !tree.object_alive() && !tree.in_logic_vector(),
+            Some(StoredObject::Terrain(tree)) => !tree.object_alive() && !self.logic.contains(id),
             Some(StoredObject::VoxelAnim(piece)) => !piece.lifecycle().object_alive(),
-            Some(
-                object @ (StoredObject::Anim(_)
-                | StoredObject::Projectile(_)
-                | StoredObject::Wave(_)),
-            ) => !object.in_logic(),
+            Some(StoredObject::Anim(_) | StoredObject::Projectile(_) | StoredObject::Wave(_)) => {
+                !self.logic.contains(id)
+            }
         }
     }
 
-    /// The order and object-local flags must describe the same set. A
-    /// registered kind must also agree with the object we found.
+    /// A scheduled object has exactly one entry and its registered kind agrees with its store.
     #[cfg(any(debug_assertions, test, feature = "test-support"))]
     pub(super) fn debug_assert_membership(&self) {
         #[cfg(debug_assertions)]
         {
-            let order = self.logic.as_slice();
-            let mut seen = std::collections::BTreeSet::new();
-            for &id in order {
-                let first = seen.insert(id);
-                debug_assert!(first, "logic order has duplicate id {id}");
-                let object = self.get(id);
+            debug_assert_eq!(self.logic.first_duplicate_index(), None);
+            for (index, &id) in self.logic.as_slice().iter().enumerate() {
+                let kind = self.kind_of(id);
+                debug_assert!(self.logic.contains(id), "turn index missing {id}");
                 debug_assert!(
-                    object.is_some_and(StoredObject::in_logic),
-                    "logic order id {id} is missing or not membership-flagged"
+                    kind.is_some_and(ObjectKind::joins_logic),
+                    "missing or ineligible object {id}"
                 );
                 debug_assert!(
                     self.logic
-                        .kind_of(id)
-                        .is_none_or(|kind| object.map(StoredObject::kind) == Some(kind)),
-                    "logic order id {id} notes a kind whose store does not hold it"
+                        .kind_at(index, id)
+                        .is_none_or(|hint| kind == Some(hint)),
+                    "registered kind disagrees with store for {id}"
                 );
             }
-            let mut flagged = 0;
-            for kind in ObjectKind::ALL {
-                flagged += match kind {
-                    ObjectKind::Entity => self
-                        .entities
-                        .values()
-                        .filter(|entity| entity.seldom.in_logic_vector.is_member())
-                        .count(),
-                    ObjectKind::Anim => self
-                        .anims
-                        .iter()
-                        .filter(|(_, anim)| anim.in_logic_vector())
-                        .count(),
-                    ObjectKind::VoxelAnim => self
-                        .voxel_anims
-                        .iter()
-                        .filter(|(_, debris)| debris.in_logic_vector())
-                        .count(),
-                    ObjectKind::Spotlight => self
-                        .spotlights
-                        .iter()
-                        .filter(|(_, light)| light.in_logic_vector())
-                        .count(),
-                    ObjectKind::ParticleSystem => self
-                        .particle_systems
-                        .iter()
-                        .filter(|(_, system)| system.in_logic_vector())
-                        .count(),
-                    ObjectKind::Terrain => self
-                        .terrain
-                        .objects()
-                        .values()
-                        .filter(|terrain| terrain.in_logic_vector())
-                        .count(),
-                    ObjectKind::Projectile => self
-                        .projectiles
-                        .iter()
-                        .filter(|(_, projectile)| projectile.in_logic_vector())
-                        .count(),
-                    ObjectKind::Wave => self
-                        .waves
-                        .iter()
-                        .filter(|(_, wave)| wave.in_logic_vector())
-                        .count(),
-                    ObjectKind::Smudge | ObjectKind::Particle => 0,
-                };
-            }
-            debug_assert_eq!(
-                order.len(),
-                flagged,
-                "logic order length ({}) != objects flagged in_logic_vector ({})",
-                order.len(),
-                flagged
-            );
         }
     }
 }

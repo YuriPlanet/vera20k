@@ -3,7 +3,6 @@
 //! the deterministic rebuild of zones and cell order after load.
 
 use super::*;
-use crate::sim::world::rebuild_logic_membership;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::rebuild_zone_grid;
 use crate::sim::world::rng_state;
@@ -15,13 +14,7 @@ fn rebuild_load_caches(sim: &mut Simulation, terrain: ResolvedTerrainGrid) {
     // Synthetic fixtures use unchecked snapshots and often bypass the
     // monotonic allocators. Rebuild their substrate caches directly; the
     // production path uses `restore_after_snapshot_load`.
-    rebuild_logic_membership(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-    );
+    sim.bind_turn_kinds();
     sim.substrate
         .occupancy
         .restore_memberships(&sim.substrate.entities)

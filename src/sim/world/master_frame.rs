@@ -2213,12 +2213,7 @@ impl Simulation {
             )
             .debug_assert_membership();
         #[cfg(debug_assertions)]
-        debug_assert_lifecycle_consistent(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.substrate.pending_delete,
-            self.map.resolved_terrain.as_ref(),
-        );
+        debug_assert_lifecycle_consistent(&self.substrate, self.map.resolved_terrain.as_ref());
         #[cfg(debug_assertions)]
         debug_assert_factory_invariants(&self.production, self.session.tick());
         profile_phase!(DEBUG_ASSERTS);
@@ -2252,12 +2247,7 @@ impl Simulation {
             )
             .debug_assert_membership();
         #[cfg(debug_assertions)]
-        debug_assert_lifecycle_consistent(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.substrate.pending_delete,
-            self.map.resolved_terrain.as_ref(),
-        );
+        debug_assert_lifecycle_consistent(&self.substrate, self.map.resolved_terrain.as_ref());
         profile_phase!(DEBUG_ASSERTS);
         // Native GameExit mode-0 victory/defeat branches skip both
         // ScoreDialog__FillEntries `0x5C9700` and `ScoreDialog__Run `0x5C9720`.

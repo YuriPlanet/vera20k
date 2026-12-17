@@ -313,7 +313,6 @@ pub use load_object_lifecycle::LoadOverlayLifecycleError;
 pub(crate) use object_entry::EntryFacts;
 pub use object_entry::{EntryReadContext, FootEntryReceiver, entry_reads};
 pub use substrate::DeferredDeleteQueue;
-pub(crate) use substrate::LogicMembership;
 pub use substrate::{DeferredDeleteTicket, ObjectKind, ObjectSubstrate};
 pub use substrate::{EnterOrderCounter, StableIdCursor};
 pub(crate) use vera20k_sim_order::sim::logic_vector::LogicVector;
@@ -802,7 +801,6 @@ pub(crate) use sim_navigation_rebuild::publish_cell_and_assign_orphaned_zone;
 pub(crate) use sim_navigation_rebuild::publish_recalculated_cells;
 pub(crate) use sim_navigation_rebuild::rebuild_dynamic_navigation;
 pub(crate) use sim_navigation_rebuild::rebuild_dynamic_navigation_full;
-pub(crate) use sim_navigation_rebuild::rebuild_logic_membership;
 #[cfg(any(test, feature = "test-support"))]
 pub use sim_navigation_rebuild::rebuild_zone_grid;
 pub(crate) use sim_object_admission::emit_debris_voxel;

@@ -816,13 +816,6 @@ pub struct Seldom {
     ///
     /// [`Selection`]: crate::sim::world::Selection
     pub selection: crate::sim::world::Selection,
-    /// IsInLogic (`ObjectClass+0x98`), a [`LogicMembership`] that
-    /// `world::logic_vector` owns. Not saved: a load rebuilds it from the saved
-    /// vector order.
-    ///
-    /// [`LogicMembership`]: crate::sim::world::LogicMembership
-    #[serde(skip)]
-    pub in_logic_vector: crate::sim::world::LogicMembership,
     /// Techno `+0x3D4`, a [`MissionOnly`] that `sim::aircraft` owns.
     ///
     /// [`MissionOnly`]: crate::sim::aircraft::MissionOnly
@@ -2964,10 +2957,11 @@ mod lifecycle_tests {
     fn lifecycle_authority_state_axes_are_independent() {
         use crate::sim::world::ObjectLifecycle;
 
-        let mut e = GameEntity::test_default(1, "E1", "Americans", 3, 3);
+        let e = GameEntity::test_default(1, "E1", "Americans", 3, 3);
         let mut status = HotStatus::default();
+        let mut order = crate::sim::world::LogicVector::new();
         assert_eq!(status.lifecycle(), ObjectLifecycle::default());
-        assert!(!e.seldom.in_logic_vector.is_member());
+        assert!(!order.contains(e.stable_id()));
         assert!(!e.seldom.removal_facts.dirty_rect_eligible());
         assert!(!e.seldom.kill_record.is_recorded());
 
@@ -2982,7 +2976,11 @@ mod lifecycle_tests {
             status
                 .lifecycle_mut_for_test()
                 .set_cell_marked_for_test(bits & 0b00_0100 != 0);
-            e.seldom.in_logic_vector.set_for_test(bits & 0b00_1000 != 0);
+            order.set_order_for_test(if bits & 0b00_1000 != 0 {
+                vec![e.stable_id()]
+            } else {
+                vec![]
+            });
             status
                 .death_mut_for_test()
                 .set_dying_for_test(bits & 0b01_0000 != 0);
@@ -2992,7 +2990,7 @@ mod lifecycle_tests {
             assert_eq!(status.is_object_alive(), bits & 0b00_0001 != 0);
             assert_eq!(status.in_limbo(), bits & 0b00_0010 != 0);
             assert_eq!(status.cell_marked(), bits & 0b00_0100 != 0);
-            assert_eq!(e.seldom.in_logic_vector.is_member(), bits & 0b00_1000 != 0);
+            assert_eq!(order.contains(e.stable_id()), bits & 0b00_1000 != 0);
             assert_eq!(status.is_dying(), bits & 0b01_0000 != 0);
             assert_eq!(health.is_alive(), bits & 0b10_0000 != 0);
             assert_eq!(

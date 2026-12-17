@@ -83,9 +83,6 @@ pub struct TerrainObjectState {
     /// reads it for Logic admission. Native saved Load71CEB6 restores it.
     #[serde(default)]
     native_unique_id: Option<i32>,
-    /// LogicClass membership is reconstructed from the serialized mixed order.
-    #[serde(skip)]
-    in_logic_vector: bool,
     type_ref: InternedId,
     /// Retained placement, independent of the current Alive/InLimbo state.
     location: TerrainLocation,
@@ -201,7 +198,6 @@ impl TerrainObjectState {
         Self {
             stable_id,
             native_unique_id: None,
-            in_logic_vector: false,
             type_ref,
             location,
             next_in_cell: None,
@@ -302,7 +298,6 @@ impl TerrainObjectState {
         Self {
             stable_id,
             native_unique_id: None,
-            in_logic_vector: false,
             type_ref,
             location: TerrainLocation::Centered {
                 cell: (rx, ry),
@@ -447,10 +442,6 @@ impl TerrainObjectState {
         self.native_unique_id
     }
 
-    pub const fn in_logic_vector(&self) -> bool {
-        self.in_logic_vector
-    }
-
     /// ObjectClass::Unlimbo5F4FEF..5F5040 (original instructions): Terrain
     /// joins Logic only for IsLogic/SpawnsTiberium types. Modes0/5 bypass
     /// the native non-player identity (-2) exclusion; Display is independent.
@@ -573,11 +564,6 @@ impl TerrainObjectState {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_lifecycle_for_test(&mut self, lifecycle: TerrainObjectLifecycle) {
         self.lifecycle = lifecycle;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_in_logic_vector_for_test(&mut self, member: bool) {
-        self.in_logic_vector = member;
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1199,24 +1185,6 @@ impl TerrainObjectStore {
     )> {
         let animation = self.animations.get_mut(&stable_id)?;
         Some((animation, &self.tiberium_spawning_cells, &self.cells))
-    }
-
-    /// LogicClass membership of a represented object; false when the store
-    /// holds no such object.
-    pub(crate) fn set_logic_membership(&mut self, stable_id: u64, member: bool) -> bool {
-        let Some(terrain) = self.objects.get_mut(&stable_id) else {
-            return false;
-        };
-        terrain.in_logic_vector = member;
-        true
-    }
-
-    /// Every object leaves LogicClass before the membership is rebuilt from
-    /// the retained order.
-    pub(crate) fn clear_logic_memberships(&mut self) {
-        for terrain in self.objects.values_mut() {
-            terrain.in_logic_vector = false;
-        }
     }
 
     /// RemoveContent47EA90 replaces only this member's head/predecessor link.

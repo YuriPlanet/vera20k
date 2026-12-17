@@ -214,29 +214,15 @@ impl Simulation {
         stable_id: u64,
         coord: crate::sim::components::DriveCoord,
     ) -> bool {
-        place_synthetic_for_diagnostics(&mut self.substrate.entities, stable_id, coord)
+        if self.in_logic_vector(stable_id) {
+            return false;
+        }
+        let Some(entity) = self.substrate.entities.get_mut(stable_id) else {
+            return false;
+        };
+        entity.position.put_location(coord);
+        true
     }
-}
-
-/// Moves a diagnostic insert from `insert_synthetic_techno_for_diagnostics`
-/// to `coord` for the telemetry demo's stroll. No simulation system moves
-/// these lifecycle-free inserts; an object in the logic vector moves only
-/// through its locomotor, so it is refused (`false`).
-#[doc(hidden)]
-#[cfg(feature = "telemetry")]
-pub fn place_synthetic_for_diagnostics(
-    entities: &mut EntityStore,
-    stable_id: u64,
-    coord: crate::sim::components::DriveCoord,
-) -> bool {
-    let Some(entity) = entities.get_mut(stable_id) else {
-        return false;
-    };
-    if entity.seldom.in_logic_vector.is_member() {
-        return false;
-    }
-    entity.position.put_location(coord);
-    true
 }
 
 /// Issued once by the spawn transaction. Neither the live nor the generated
@@ -2306,8 +2292,6 @@ impl Simulation {
         // This boundary receives newly constructed objects. Make those constructor
         // facts explicit so storage can never imply cell or logic presence.
         hot.status_mut().lifecycle_mut().reset_constructed();
-        // ObjectClass's constructor clears IsInLogic (`0x005F398D`).
-        ge.seldom.in_logic_vector.mark(false);
         ge.seldom.kill_record.reset_constructed();
 
         hot.sync_constructed_estimated_health(hot.health().current());

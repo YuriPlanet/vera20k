@@ -756,13 +756,7 @@ impl Simulation {
                 );
                 // Release7462E2/74637A destroys this Bullet before the next
                 // constructor, including its common pointer-expiry broadcast.
-                destroy_unfired_projectile(
-                    &self.substrate.display,
-                    &mut self.substrate.call_follow_ups,
-                    &mut self.substrate.pending_delete,
-                    &self.projectiles,
-                    bullet_id,
-                );
+                destroy_unfired_projectile(&mut self.substrate, &self.projectiles, bullet_id);
                 self.apply_call_follow_ups(rules, effects);
             }
         }

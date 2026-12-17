@@ -171,7 +171,7 @@ pub(super) fn try_destroy_presentation_anim(
         || anim.attached_bullet.is_some()
         || anim.building_slot.is_some()
         || anim.damage_fire_slot.is_some()
-        || anim.in_logic_vector
+        || substrate.logic.contains(id)
         || (rules.ares()
             && interner
                 .anim_type_config(anim.type_id, rules)

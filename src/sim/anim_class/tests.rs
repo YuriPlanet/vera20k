@@ -24,7 +24,6 @@ use crate::sim::anim_class::store::present_effect_anims;
 use crate::sim::combat::Health;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::native_identity::next_native_runtime_id;
-use crate::sim::world::rebuild_logic_membership;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::resubmit_entity_display_for_test;
 use crate::sim::world::retain_process_state_for_load;
@@ -1484,13 +1483,7 @@ fn anim_store_slots_scheduler_and_hash_roundtrip() {
     let bytes = crate::util::save_codec::serialize(&sim).expect("serialize sim with AnimStore");
     let mut restored: Simulation =
         crate::util::save_codec::deserialize(&bytes).expect("deserialize AnimStore");
-    rebuild_logic_membership(
-        &mut restored.substrate,
-        &mut restored.terrain_objects,
-        &mut restored.projectiles,
-        &mut restored.waves,
-        restored.map.smudge_grid.as_ref(),
-    );
+    restored.bind_turn_kinds();
     assert_eq!(restored.live_object_order_snapshot(), expected_order);
     assert_eq!(restored.state_hash(), expected_hash);
     assert!(restored.sound_events.is_empty());

@@ -423,7 +423,6 @@ impl AnimStore {
             anim.start_sound_active = false;
             anim.presentation = Some(None);
             anim.display.marked_on_map = false;
-            anim.in_logic_vector = false;
         }
         self.queue_local_delete(id);
     }

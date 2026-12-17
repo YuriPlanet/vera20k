@@ -667,15 +667,12 @@ fn mark_boarded_transport_passenger(
 /// An accepted open-topped rider stays in the logic vector once its
 /// SetInOpenTransport has applied.
 fn debug_assert_rider_active(
-    entities: &crate::sim::entity_store::EntityStore,
+    substrate: &crate::sim::world::ObjectSubstrate,
     pax_id: u64,
     open_topped: bool,
 ) {
     debug_assert!(
-        !open_topped
-            || entities
-                .get(pax_id)
-                .is_some_and(|rider| rider.seldom.in_logic_vector.is_member()),
+        !open_topped || (substrate.entities.contains(pax_id) && substrate.logic.contains(pax_id)),
         "accepted open-topped passenger remains active"
     );
 }
@@ -1736,7 +1733,7 @@ pub fn board_passenger(
     if arm == BoardingArm::InfantryTransport {
         mark_boarded_transport_passenger(&mut sim.substrate, pax_id, carrier_id, open_topped);
         sim.apply_call_follow_ups(rules, context.effects());
-        debug_assert_rider_active(&sim.substrate.entities, pax_id, open_topped);
+        debug_assert_rider_active(&sim.substrate, pax_id, open_topped);
     }
     let boarded = if arm.building() {
         // A building's cargo shares VERA's carrier relation; Transporter
@@ -1806,7 +1803,7 @@ pub fn board_passenger(
     if arm == BoardingArm::UnitTransport {
         mark_boarded_transport_passenger(&mut sim.substrate, pax_id, carrier_id, open_topped);
         sim.apply_call_follow_ups(rules, effects);
-        debug_assert_rider_active(&sim.substrate.entities, pax_id, open_topped);
+        debug_assert_rider_active(&sim.substrate, pax_id, open_topped);
         open_topped_passengers_take_target(
             &sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,

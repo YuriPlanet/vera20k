@@ -571,7 +571,6 @@ pub(crate) fn spawn_particle_system(
     let sys = ParticleSystem {
         stable_id,
         native_unique_id,
-        in_logic_vector: false,
         type_id,
         coords,
         offset,
@@ -998,6 +997,25 @@ pub(crate) fn trigger_create_particle_system_at_waypoint(
     true
 }
 
+impl ParticleSystemStore {
+    /// This changes the completion byte only. Owner and target links remain valid.
+    fn finish_spawning_in_cell(&mut self, cell: (i16, i16)) {
+        for system in self
+            .systems
+            .values_mut()
+            .chain(self.presented.systems.values_mut())
+        {
+            let at = (
+                crate::util::lepton::lepton_to_cell_packed(system.coords.x),
+                crate::util::lepton::lepton_to_cell_packed(system.coords.y),
+            );
+            if system.alive() && at == cell {
+                system.mark_done_spawning();
+            }
+        }
+    }
+}
+
 impl Simulation {
     /// Execute89 at6DF49E..6DF518: all Alive systems whose GetCell41BEA0
     /// equals the waypoint receive virtual F8/6301E0. No type/House filter,
@@ -1011,18 +1029,7 @@ impl Simulation {
         let Some(cell) = session.waypoint_cell(waypoint) else {
             return false;
         };
-        let mark = |system: &mut ParticleSystem| {
-            let at = (
-                crate::util::lepton::lepton_to_cell_packed(system.coords.x),
-                crate::util::lepton::lepton_to_cell_packed(system.coords.y),
-            );
-            if system.alive() && at == cell {
-                system.mark_done_spawning();
-            }
-        };
-        let systems = &mut substrate.particle_systems;
-        systems.iter_mut().for_each(|(_, system)| mark(system));
-        systems.presented_systems_mut().for_each(mark);
+        substrate.particle_systems.finish_spawning_in_cell(cell);
         true
     }
 

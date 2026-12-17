@@ -64,8 +64,6 @@ pub(crate) struct Spotlight {
     target: Option<u64>,
     parent: Option<u64>,
     alive: bool,
-    #[serde(skip)]
-    in_logic_vector: bool,
 }
 impl Spotlight {
     pub(super) fn alive(&self) -> bool {
@@ -76,15 +74,6 @@ impl Spotlight {
     }
     pub(crate) fn stable_id(&self) -> u64 {
         self.stable_id
-    }
-    pub(super) fn in_logic_vector(&self) -> bool {
-        self.in_logic_vector
-    }
-    /// LogicClass membership: RegisterObject sets it (`0x0055BAC6`),
-    /// UnregisterObject clears it (`0x0055BB27`). Only the logic vector's
-    /// owner writes it, and a load rebuilds it from the saved vector.
-    pub(super) fn mark_logic_membership(&mut self, member: bool) {
-        self.in_logic_vector = member;
     }
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -112,11 +101,10 @@ impl SpotlightStore {
         if !self.order.is_empty() {
             b"building-light-objects-v1".hash(h);
             self.order.hash(h);
-            // The derived +98 flag is rebuilt from Logic after load.
             for id in &self.order {
-                let mut light = self.objects[id];
-                light.in_logic_vector = false;
-                light.hash(h);
+                self.objects[id].hash(h);
+                // The last byte of a saved light's digest was always zero.
+                false.hash(h);
             }
         }
     }
@@ -587,7 +575,6 @@ pub(crate) fn construct_spotlight(
         target: None,
         parent: Some(parent_id),
         alive: true,
-        in_logic_vector: false,
     };
     substrate.spotlights.objects.insert(id, light);
     substrate.spotlights.order.push(id);

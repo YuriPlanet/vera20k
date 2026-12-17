@@ -1209,9 +1209,6 @@ pub struct ProjectileSpawn {
 pub struct Projectile {
     id: u64,
     native_unique_id: i32,
-    /// LogicClass membership is reconstructed from the serialized mixed order.
-    #[serde(skip)]
-    in_logic_vector: bool,
     source_id: u64,
     position: ProjectileCoord,
     /// Bullet +134 and +140 are captured by Fire 4686A5/468722 and never
@@ -1287,11 +1284,6 @@ impl Projectile {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn set_in_logic_vector_for_test(&mut self, value: bool) {
-        self.in_logic_vector = value;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
     pub fn set_last_distance_half_for_test(&mut self, value: i32) {
         self.last_distance_half = value;
     }
@@ -1356,23 +1348,12 @@ impl Projectile {
         &mut self.velocity
     }
 
-    /// LogicClass membership: RegisterObject sets it (`0x0055BAC6`),
-    /// UnregisterObject clears it (`0x0055BB27`). Only the logic vector's
-    /// owner writes it, and a load rebuilds it from the saved vector.
-    pub(crate) fn mark_logic_membership(&mut self, member: bool) {
-        self.in_logic_vector = member;
-    }
-
     pub const fn id(&self) -> u64 {
         self.id
     }
 
     pub const fn native_unique_id(&self) -> i32 {
         self.native_unique_id
-    }
-
-    pub const fn in_logic_vector(&self) -> bool {
-        self.in_logic_vector
     }
 
     pub const fn source_id(&self) -> u64 {
@@ -1983,11 +1964,6 @@ impl ProjectileStore {
         self.projectiles.iter()
     }
 
-    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (&u64, &mut Projectile)> {
-        self.touched.note_all();
-        self.projectiles.iter_mut()
-    }
-
     pub(crate) fn remove(&mut self, id: u64) -> Option<Projectile> {
         let removed = self.projectiles.remove(&id);
         if removed.is_some() {
@@ -2102,7 +2078,6 @@ impl ProjectileStore {
             Projectile {
                 id,
                 native_unique_id,
-                in_logic_vector: false,
                 source_id,
                 position: zero,
                 launch_origin: zero,

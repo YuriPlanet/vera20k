@@ -106,7 +106,6 @@ impl GameEntity {
                     construction_frame,
                 ),
                 selection: Default::default(),
-                in_logic_vector: Default::default(),
                 mission_only: Default::default(),
                 on_carryall: Default::default(),
                 removal_facts: Default::default(),

@@ -3882,7 +3882,7 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                             // concrete Unit destructor parity is claimed.
                             let id = sim.substrate.allocate_stable_id();
                             let type_id = sim.interner.intern("E1");
-                            let (mut object, mut hot) =
+                            let (object, mut hot) =
                                 crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
                                     id,
                                     0,
@@ -3897,7 +3897,6 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                                     5,
                                     false,
                                 );
-                            object.seldom.in_logic_vector.set_for_test(false);
                             hot.status_mut_for_test()
                                 .lifecycle_mut_for_test()
                                 .set_in_limbo_for_test(true);

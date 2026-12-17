@@ -387,10 +387,9 @@ mod tests {
                 crate::sim::game_entity::GameEntity::test_default(id, "MTNK", "Americans", 10, 10);
             store.insert(entity);
             let slot = store.slot_of(id);
-            v.try_push_with_slot(id, ObjectKind::Entity, slot).unwrap();
+            v.try_register(id, ObjectKind::Entity, slot).unwrap();
         }
-        v.try_push_with_slot(999, ObjectKind::Projectile, None)
-            .unwrap();
+        v.try_register(999, ObjectKind::Projectile, None).unwrap();
         v.sync_entity_slots(store.slot_layout_version(), |id| store.slot_of(id));
         assert_eq!(v.entity_slots().len(), v.len());
         assert_eq!(v.entity_slots()[0], store.slot_of(1));

@@ -1807,9 +1807,14 @@ mod tests {
                 .set_for_test(None);
             let snapshot = GameSnapshot::save(&runtime.simulation, 0, 0, "native motion", 0);
             let mut restored = GameSnapshot::load(&snapshot).unwrap().sim;
-            let mut serialized_expected = runtime.simulation.projectiles.get(id).unwrap().clone();
-            serialized_expected.set_in_logic_vector_for_test(false);
-            assert_eq!(restored.projectiles.get(id), Some(&serialized_expected));
+            assert_eq!(
+                restored.projectiles.get(id),
+                runtime.simulation.projectiles.get(id)
+            );
+            assert_eq!(
+                restored.in_logic_vector(id),
+                runtime.simulation.in_logic_vector(id)
+            );
             restored.restore_after_snapshot_load().unwrap();
             assert_eq!(
                 restored.projectiles.get(id).unwrap().velocity(),

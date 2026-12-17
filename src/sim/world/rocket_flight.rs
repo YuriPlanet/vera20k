@@ -390,13 +390,7 @@ impl RocketHost for RocketProcessHost<'_> {
             &mut self.frame_effects,
         );
         // UnInit (vtable +0xF8) of the never-Fired Bullet.
-        destroy_unfired_projectile(
-            &self.sim.substrate.display,
-            &mut self.sim.substrate.call_follow_ups,
-            &mut self.sim.substrate.pending_delete,
-            &self.sim.projectiles,
-            bullet_id,
-        );
+        destroy_unfired_projectile(&mut self.sim.substrate, &self.sim.projectiles, bullet_id);
         self.sim
             .apply_call_follow_ups(self.rules, &mut self.frame_effects);
     }

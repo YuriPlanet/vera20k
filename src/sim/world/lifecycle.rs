@@ -1045,7 +1045,6 @@ pub enum LifecycleTestEvent {
     },
     RevealDisplayBoundary,
     LogicAppended,
-    LogicMembershipSet,
     ConcealDeselected,
     ConcealDestroyNotifyBoundary {
         stable_id: u64,

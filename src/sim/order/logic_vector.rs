@@ -44,6 +44,7 @@ const _: () = assert!(std::mem::size_of::<SlotKind>() == 1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogicInsertError {
+    IneligibleKind,
     Capacity,
     #[cfg(any(test, feature = "test-support"))]
     ForcedTestFailure,
@@ -56,12 +57,28 @@ impl LogicVector {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn try_push_for_test(&mut self, id: u64, kind: ObjectKind) -> Result<(), LogicInsertError> {
-        self.try_push_with_slot(id, kind, None)
+        self.push(id, kind, None)
     }
 
-    /// Reserve every column before changing the order. The caller commits
-    /// object-local membership only after this succeeds.
-    pub fn try_push_with_slot(
+    /// Return true on a new turn and false if the ID was already live.
+    /// No slot or index is published if reservation fails.
+    pub fn try_register(
+        &mut self,
+        id: u64,
+        kind: ObjectKind,
+        slot: Option<EntitySlot>,
+    ) -> Result<bool, LogicInsertError> {
+        if !kind.joins_logic() {
+            return Err(LogicInsertError::IneligibleKind);
+        }
+        if self.contains(id) {
+            return Ok(false);
+        }
+        self.push(id, kind, slot)?;
+        Ok(true)
+    }
+
+    fn push(
         &mut self,
         id: u64,
         kind: ObjectKind,
@@ -253,14 +270,13 @@ impl LogicVector {
         }
     }
 
-    /// Record the kind of `id`, which the order holds since a load or a test
-    /// order ([`Self::from_order`] knows no kinds).
-    pub fn note_kind(&mut self, id: u64, kind: ObjectKind) {
-        if let Some(i) = self.first_position(id) {
-            self.kinds[i] = SlotKind::Live(kind);
-            if kind != ObjectKind::Entity {
-                self.entity_slots[i] = None;
-            }
+    /// Classify one position of a restored order. Only live turn kinds
+    /// are valid. A fixture with missing IDs retains unknown positions.
+    pub fn bind_kind_at(&mut self, index: usize, kind: ObjectKind) {
+        if kind.joins_logic()
+            && let Some(SlotKind::Unknown) = self.kinds.get(index)
+        {
+            self.kinds[index] = SlotKind::Live(kind);
         }
     }
 
@@ -521,9 +537,34 @@ mod tests {
 
         let mut loaded: LogicVector = serde_json::from_str("[7, 7]").unwrap();
         assert_eq!(loaded.kind_of(7), None);
-        loaded.note_kind(7, ObjectKind::Wave);
+        loaded.bind_kind_at(0, ObjectKind::Wave);
         assert!(loaded.remove_first(7));
         assert_eq!(loaded.kind_of(7), Some(ObjectKind::Wave));
+    }
+
+    #[test]
+    fn repeat_registration_does_not_consume_a_number_or_the_next_reservation() {
+        let mut order = LogicVector::new();
+        assert_eq!(order.try_register(4, ObjectKind::Wave, None), Ok(true));
+        order.force_next_insert_failure_for_test();
+        assert_eq!(order.try_register(4, ObjectKind::Wave, None), Ok(false));
+        assert_eq!(
+            order.try_register(5, ObjectKind::Anim, None),
+            Err(LogicInsertError::ForcedTestFailure)
+        );
+        assert_eq!(
+            order.try_register(6, ObjectKind::Particle, None),
+            Err(LogicInsertError::IneligibleKind)
+        );
+        assert_eq!(order.append_watermark(), 1);
+        assert_eq!(order.as_slice(), &[4]);
+        order.begin_deferred_removals();
+        assert!(order.remove_first(4));
+        assert!(!order.contains(4));
+        assert_eq!(order.try_register(4, ObjectKind::Wave, None), Ok(true));
+        assert_eq!(order.first_append_number(4), Some(1));
+        order.flush_deferred_removals();
+        assert_eq!(order.as_slice(), &[4]);
     }
 
     #[test]
@@ -607,7 +648,7 @@ mod tests {
             if round % 7 == 0 {
                 order = serde_json::from_str(&saved).unwrap();
                 for (n, (id, number)) in expected.iter_mut().enumerate() {
-                    order.note_kind(*id, kind(*id));
+                    order.bind_kind_at(n, kind(*id));
                     *number = n as u64;
                 }
                 next = expected.len() as u64;

@@ -63,10 +63,6 @@ pub struct AnimObject {
     /// Precision residual: round-to-nearest replaces native PC53/chop. Near
     /// an integer threshold a long-running fire can emit on a different visit.
     pub(super) damage_accumulator: NativeF64Bits,
-    /// LogicClass membership is reconstructed from the serialized vector.
-    /// ObjectClass::Save does not persist its local membership byte.
-    #[serde(skip)]
-    pub(super) in_logic_vector: bool,
     pub(super) owner_entity: Option<u64>,
     /// Derived reverse index of Building+55C's slot reference, rebuilt on load.
     /// Independent of both Anim+118 and the Anim+CC Object-owner attachment.
@@ -212,11 +208,6 @@ impl AnimObject {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn set_in_logic_vector_for_test(&mut self, value: bool) {
-        self.in_logic_vector = value;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
     pub fn set_start_sound_active_for_test(&mut self, value: bool) {
         self.start_sound_active = value;
     }
@@ -257,13 +248,6 @@ impl AnimObject {
                 tracking.last_coords,
             )
         })
-    }
-
-    /// LogicClass membership: RegisterObject sets it (`0x0055BAC6`),
-    /// UnregisterObject clears it (`0x0055BB27`). Only the logic vector's
-    /// owner writes it, and a load rebuilds it from the saved vector.
-    pub(crate) fn mark_logic_membership(&mut self, member: bool) {
-        self.in_logic_vector = member;
     }
 
     /// Building43F738 moves a slot anim to its building's new coordinate;
@@ -451,10 +435,6 @@ impl AnimObject {
         self.terrain_attached
     }
 
-    pub const fn in_logic_vector(&self) -> bool {
-        self.in_logic_vector
-    }
-
     pub const fn owner_entity(&self) -> Option<u64> {
         self.owner_entity
     }
@@ -550,7 +530,6 @@ impl AnimObject {
             terrain_attached: false,
             no_effects: false,
             damage_accumulator: NativeF64Bits::POSITIVE_ZERO,
-            in_logic_vector: false,
             owner_entity: None,
             building_slot: None,
             building_anim: false,
@@ -641,7 +620,7 @@ impl AnimObject {
 
     /// Preserve the former field order; the new damage-fire reverse index is
     /// derived from already-hashed Building slots and never enters this fold.
-    pub(crate) fn hash_before_display(&self, hasher: &mut impl std::hash::Hasher) {
+    pub(crate) fn hash_state(&self, scheduled: bool, hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         self.stable_id.hash(hasher);
         self.native_unique_id.hash(hasher);
@@ -660,7 +639,7 @@ impl AnimObject {
         }
         self.use_cell_drawer.hash(hasher);
         self.terrain_attached.hash(hasher);
-        self.in_logic_vector.hash(hasher);
+        scheduled.hash(hasher);
         self.owner_entity.hash(hasher);
         self.building_slot.hash(hasher);
         self.start_sound_active.hash(hasher);
@@ -722,12 +701,6 @@ impl AnimObject {
             b"anim-firing-anim-v1".hash(hasher);
             tracking.hash(hasher);
         }
-    }
-}
-
-impl std::hash::Hash for AnimObject {
-    fn hash<H: std::hash::Hasher>(&self, hasher: &mut H) {
-        self.hash_before_display(hasher);
         self.display.hash(hasher);
     }
 }

@@ -1614,7 +1614,6 @@ pub(crate) fn spawn_anim_at_world_with_constructor(
         terrain_attached: descriptor.terrain_attached,
         no_effects: false,
         damage_accumulator: NativeF64Bits::ONE,
-        in_logic_vector: false,
         owner_entity: None,
         building_slot: None,
         building_anim: false,

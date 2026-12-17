@@ -896,7 +896,10 @@ mod tests {
         }
         let anim_digest = |world: &Simulation| {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            world.anim(anim).unwrap().hash(&mut hasher);
+            world
+                .anim(anim)
+                .unwrap()
+                .hash_state(world.in_logic_vector(anim), &mut hasher);
             hasher.finish()
         };
         assert_eq!(anim_digest(&restored), anim_digest(&sim));

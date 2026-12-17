@@ -427,13 +427,7 @@ fn magnetron_temporary_bullet_state_matches_original_construction() {
                     expected["after_detonate"]["source"].is_null()
                 );
             }
-            destroy_unfired_projectile(
-                &sim.substrate.display,
-                &mut sim.substrate.call_follow_ups,
-                &mut sim.substrate.pending_delete,
-                &sim.projectiles,
-                id,
-            );
+            destroy_unfired_projectile(&mut sim.substrate, &sim.projectiles, id);
             sim.apply_call_follow_ups_for_test(&rules);
             assert!(sim.projectiles.get(id).is_none());
             assert!(!sim.substrate.logic.as_slice().contains(&id));
@@ -606,13 +600,7 @@ fn magnetron_temporary_bullet_tails_match_original_rng_lights_and_ids() {
             sim.scenario_rng.native_state_hex(),
             expected["rng_after"]["scenario"]
         );
-        destroy_unfired_projectile(
-            &sim.substrate.display,
-            &mut sim.substrate.call_follow_ups,
-            &mut sim.substrate.pending_delete,
-            &sim.projectiles,
-            id,
-        );
+        destroy_unfired_projectile(&mut sim.substrate, &sim.projectiles, id);
         sim.apply_call_follow_ups_for_test(&rules);
         assert!(sim.projectiles.get(id).is_none());
     }

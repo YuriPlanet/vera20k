@@ -332,7 +332,6 @@ fn fixture() -> (Simulation, RuleSet, InternedId) {
             .get_mut_with_status_for_test(actor)
             .unwrap();
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-        entity.seldom.in_logic_vector.set_for_test(true);
         entity.locomotor = Some(
             crate::sim::movement::locomotor::LocomotorState::from_object_type(
                 rules.object("TEST").unwrap(),

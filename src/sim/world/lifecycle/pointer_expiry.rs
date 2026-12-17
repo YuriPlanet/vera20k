@@ -1003,7 +1003,7 @@ impl Simulation {
                 stable_id: expired_id,
                 cell: tree.cell(),
                 indexed: self.terrain_objects.cell_index().get(&tree.cell()) == Some(&expired_id),
-                in_logic: tree.in_logic_vector(),
+                in_logic: self.in_logic_vector(expired_id),
                 live: tree.is_live(),
             });
         }
@@ -1742,7 +1742,7 @@ impl Simulation {
                     .or_else(|| {
                         self.projectiles
                             .get(expired_id)
-                            .map(|bullet| (true, !bullet.in_logic_vector()))
+                            .map(|_| (true, !self.in_logic_vector(expired_id)))
                     })
                     .or_else(|| {
                         spotlight_alive(&self.substrate.spotlights, expired_id)

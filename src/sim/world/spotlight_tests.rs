@@ -191,7 +191,6 @@ fn original_constructor_endpoints_and_full_ai_motion_controls() {
                 target: None,
                 parent: Some(parent),
                 alive: true,
-                in_logic_vector: false,
             },
         );
         for frame in 1..=160 {
@@ -514,7 +513,6 @@ fn an_infinite_spotlight_acceleration_sweeps_as_the_masked_fpu_does() {
         target: None,
         parent: None,
         alive: true,
-        in_logic_vector: false,
     };
     advance_angle(&mut light, rules.general.spotlight);
     assert_eq!(light.rate.bits(), f64::INFINITY.to_bits());

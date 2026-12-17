@@ -21,13 +21,9 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::ares_firestorm::ares_inviso_firestorm;
 use crate::sim::combat::ares_inviso_obstacle;
 use crate::sim::combat::ares_shrapnel_flak_placement;
-#[cfg(any(debug_assertions, test, feature = "test-support"))]
-use crate::sim::entity_store::EntityStore;
 #[cfg(debug_assertions)]
 use crate::sim::movement::foot_mark::foot_mark_cell;
 use crate::sim::native_identity::next_native_runtime_id;
-#[cfg(debug_assertions)]
-use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::particles::spawn::spawn_particle_system;
 #[cfg(debug_assertions)]
 use crate::sim::production::ProductionState;
@@ -36,8 +32,6 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
-#[cfg(debug_assertions)]
-use crate::sim::world::DeferredDeleteQueue;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::alpha_shape::unlimbo_alpha_shape;
 use crate::sim::world::gated::LifecycleTestEvents;
@@ -130,10 +124,7 @@ pub(crate) fn construct_projectile(
             target,
             payload,
             position: projectiles.get(id).expect("constructed Bullet").position(),
-            in_logic: projectiles
-                .get(id)
-                .expect("constructed Bullet")
-                .in_logic_vector(),
+            in_logic: substrate.logic.contains(id),
             in_display: substrate.display.layer_of(id).is_some(),
         },
     );
@@ -422,11 +413,10 @@ pub fn admit_wave(
 /// lifecycle axes themselves are deliberately independent.
 #[cfg(debug_assertions)]
 pub(crate) fn debug_assert_lifecycle_consistent(
-    occupancy: &OccupancyGrid,
-    entities: &EntityStore,
-    pending_delete: &DeferredDeleteQueue,
+    substrate: &ObjectSubstrate,
     terrain: Option<&ResolvedTerrainGrid>,
 ) {
+    let entities = &substrate.entities;
     for (entity, status) in entities.values_with_status() {
         if !status.is_object_alive() {
             debug_assert!(
@@ -440,7 +430,7 @@ pub(crate) fn debug_assert_lifecycle_consistent(
                 entity.stable_id()
             );
             debug_assert!(
-                !entity.seldom.in_logic_vector.is_member(),
+                !substrate.logic.contains(entity.stable_id()),
                 "dead entity {} must leave LogicVector before alive clear",
                 entity.stable_id()
             );
@@ -450,7 +440,9 @@ pub(crate) fn debug_assert_lifecycle_consistent(
                 entity.stable_id()
             );
             debug_assert!(
-                pending_delete.contains_object(&entity.stable_id()),
+                substrate
+                    .pending_delete
+                    .contains_object(&entity.stable_id()),
                 "dead entity {} must remain pending until finalization",
                 entity.stable_id()
             );
@@ -484,7 +476,9 @@ pub(crate) fn debug_assert_lifecycle_consistent(
         };
         for (rx, ry) in listed {
             debug_assert!(
-                occupancy.contains_entity(rx, ry, entity.stable_id()),
+                substrate
+                    .occupancy
+                    .contains_entity(rx, ry, entity.stable_id()),
                 "cell-marked entity {} missing occupancy at ({rx}, {ry})",
                 entity.stable_id()
             );
@@ -571,7 +565,7 @@ impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_logic_order_for_test(&mut self, order: Vec<u64>) {
         self.substrate.logic.set_order_for_test(order);
-        self.rebuild_logic_membership();
+        self.bind_turn_kinds();
     }
 }
 

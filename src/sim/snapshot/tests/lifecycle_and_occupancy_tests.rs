@@ -390,7 +390,6 @@ fn lifecycle_authority_pending_boundary_roundtrips_queue_and_state() {
 
     let mut sim = Simulation::new();
     let mut entity = GameEntity::test_default(7, "MTNK", "Americans", 5, 5);
-    entity.seldom.in_logic_vector.set_for_test(false);
     entity
         .seldom
         .removal_facts

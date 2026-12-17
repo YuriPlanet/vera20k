@@ -371,10 +371,6 @@ mod tests {
 
     fn register_test_bullet(sim: &mut Simulation, id: u64, spawn: ProjectileSpawn) {
         sim.projectiles.spawn(id, spawn);
-        sim.projectiles
-            .get_mut(id)
-            .expect("spawned bullet")
-            .mark_logic_membership(true);
         sim.substrate
             .logic
             .try_push_for_test(id, crate::sim::world::ObjectKind::Projectile)

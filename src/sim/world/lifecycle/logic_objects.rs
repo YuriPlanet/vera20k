@@ -26,14 +26,12 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::vision::FogState;
 use crate::sim::world::CallFollowUps;
-use crate::sim::world::DeferredDeleteQueue;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::WorldMap;
 use crate::sim::world::alpha_shape::AlphaShapes;
 use crate::sim::world::alpha_shape::unlimbo_alpha_shape;
 use crate::sim::world::client_world;
-use crate::sim::world::display_layers::DisplayLayers;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 #[cfg(any(test, feature = "test-support"))]
@@ -43,152 +41,53 @@ use crate::sim::world::object_sound::object_sound_conceal;
 use crate::sim::world::sim_navigation_rebuild::finish_terrain_navigation_changes;
 use crate::sim::world::sim_navigation_rebuild::publish_recalculated_cells;
 
-impl Simulation {
-    /// Write the per-object `in_logic_vector` membership flag for a classified
-    /// object. The single dispatch the registration/removal contract repairs
-    /// the flag through. For a Techno it is RegisterObject's set (`0x0055BAC6`)
-    /// or UnregisterObject's clear (`0x0055BB27`).
-    pub(in crate::sim::world) fn set_logic_membership_flag(
-        terrain_objects: &mut TerrainObjectStore,
-        substrate: &mut ObjectSubstrate,
-        projectiles: &mut ProjectileStore,
-        waves: &mut WaveStore,
-        stable_id: u64,
-        kind: ObjectKind,
-        member: bool,
-    ) {
-        match kind {
-            ObjectKind::Spotlight => {
-                if let Some(l) = substrate.spotlights.get_mut(stable_id) {
-                    l.mark_logic_membership(member);
-                }
-            }
-            ObjectKind::Smudge | ObjectKind::Particle => {
-                assert!(!member, "{kind:?} {stable_id} never joins Logic");
-            }
-            ObjectKind::Anim => {
-                if let Some(anim) = substrate.anims.get_mut(stable_id) {
-                    anim.mark_logic_membership(member);
-                }
-            }
-            ObjectKind::VoxelAnim => {
-                if let Some(debris) = substrate.voxel_anims.get_mut(stable_id) {
-                    debris.mark_logic_membership(member);
-                }
-            }
-            ObjectKind::ParticleSystem => {
-                if let Some(system) = substrate.particle_systems.get_mut(stable_id) {
-                    system.mark_logic_membership(member);
-                }
-            }
-            ObjectKind::Terrain => {
-                terrain_objects.set_logic_membership(stable_id, member);
-            }
-            ObjectKind::Projectile => {
-                if let Some(projectile) = projectiles.get_mut(stable_id) {
-                    projectile.mark_logic_membership(member);
-                }
-            }
-            ObjectKind::Wave => {
-                if let Some(wave) = waves.get_mut(stable_id) {
-                    wave.mark_logic_membership(member);
-                }
-            }
-            ObjectKind::Entity => {
-                if let Some(entity) = substrate.entities.get_mut(stable_id) {
-                    entity.seldom.in_logic_vector.mark(member);
-                }
-            }
-        }
-    }
-}
-
-/// Registration commits the local flag only after the ordered append.
+/// A stored object can have at most one turn. Repeating a registration is a no-op.
 pub(super) fn register_logic_object(
     substrate: &mut ObjectSubstrate,
-    terrain_objects: &mut TerrainObjectStore,
+    terrain_objects: &TerrainObjectStore,
     lifecycle_test_events: &mut LifecycleTestEvents,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
+    projectiles: &ProjectileStore,
+    waves: &WaveStore,
     smudge_grid: Option<&SmudgeGrid>,
     stable_id: u64,
 ) -> bool {
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = lifecycle_test_events;
-    let Some(object) = substrate
+    let Some(kind) = substrate
         .object_stores(terrain_objects, projectiles, waves, smudge_grid)
-        .get(stable_id)
+        .kind_of(stable_id)
     else {
         return false;
     };
-    if object.in_logic() {
-        return true;
-    }
-    let kind = object.kind();
-    if !kind.joins_logic() {
-        return false;
-    }
     let entity_slot = if kind == ObjectKind::Entity {
         substrate.entities.slot_of(stable_id)
     } else {
         None
     };
-    if substrate
-        .logic
-        .try_push_with_slot(stable_id, kind, entity_slot)
-        .is_err()
-    {
-        return false;
+    match substrate.logic.try_register(stable_id, kind, entity_slot) {
+        Ok(true) => {
+            #[cfg(any(test, feature = "test-support"))]
+            trace_lifecycle_for_test(lifecycle_test_events, LifecycleTestEvent::LogicAppended);
+            true
+        }
+        Ok(false) => true,
+        Err(_) => false,
     }
-    #[cfg(any(test, feature = "test-support"))]
-    trace_lifecycle_for_test(lifecycle_test_events, LifecycleTestEvent::LogicAppended);
-    Simulation::set_logic_membership_flag(
-        &mut *terrain_objects,
-        &mut *substrate,
-        &mut *projectiles,
-        &mut *waves,
-        stable_id,
-        kind,
-        true,
-    );
-    #[cfg(any(test, feature = "test-support"))]
-    trace_lifecycle_for_test(
-        lifecycle_test_events,
-        LifecycleTestEvent::LogicMembershipSet,
-    );
-    true
 }
 
-/// The local flag gates removal. Clear it even if the order was missing the ID.
 pub(super) fn unregister_logic_object(
     substrate: &mut ObjectSubstrate,
-    terrain_objects: &mut TerrainObjectStore,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
+    terrain_objects: &TerrainObjectStore,
+    projectiles: &ProjectileStore,
+    waves: &WaveStore,
     smudge_grid: Option<&SmudgeGrid>,
     stable_id: u64,
 ) -> bool {
-    let Some(object) = substrate
+    substrate
         .object_stores(terrain_objects, projectiles, waves, smudge_grid)
         .get(stable_id)
-    else {
-        return false;
-    };
-    if !object.in_logic() {
-        return false;
-    }
-    let kind = object.kind();
-    let _ = substrate.logic.remove_first(stable_id);
-    Simulation::set_logic_membership_flag(
-        &mut *terrain_objects,
-        &mut *substrate,
-        &mut *projectiles,
-        &mut *waves,
-        stable_id,
-        kind,
-        false,
-    );
-    true
+        .is_some()
+        && substrate.logic.remove_first(stable_id)
 }
 
 /// Phobos `TerrainClass_FireOut_Crumbling`/`TakeDamage_NowDead_Add`
@@ -1120,23 +1019,25 @@ impl Simulation {
 /// ([`Teardown::DestroyBullet`](crate::sim::world::Teardown::DestroyBullet)), which
 /// applies it before the next constructor.
 pub(crate) fn destroy_unfired_projectile(
-    display: &DisplayLayers,
-    call_follow_ups: &mut CallFollowUps,
-    pending_delete: &mut DeferredDeleteQueue,
+    substrate: &mut ObjectSubstrate,
     projectiles: &ProjectileStore,
     id: u64,
 ) {
-    let Some(bullet) = projectiles.get(id) else {
+    if projectiles.get(id).is_none() {
         return;
-    };
+    }
     assert!(
-        !bullet.in_logic_vector() && display.layer_of(id).is_none(),
-        "temporary Bullet {id} must not be Fired before direct destruction"
+        !substrate.logic.contains(id) && substrate.display.layer_of(id).is_none(),
+        "temporary projectile {id} must not have been fired"
     );
-    pending_delete.remove(DeferredDeleteTicket::Object(id));
-    call_follow_ups.push(crate::sim::world::CallFollowUp::Teardown(
-        crate::sim::world::Teardown::DestroyBullet { id },
-    ));
+    substrate
+        .pending_delete
+        .remove(DeferredDeleteTicket::Object(id));
+    substrate
+        .call_follow_ups
+        .push(crate::sim::world::CallFollowUp::Teardown(
+            crate::sim::world::Teardown::DestroyBullet { id },
+        ));
 }
 
 /// Open-topped cargo entry hides the passenger but then directly restores

@@ -28,7 +28,6 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::validate_restored_trigger_runtime;
 use crate::sim::world::Simulation;
 use crate::sim::world::map_size_diamond;
-use crate::sim::world::rebuild_logic_membership;
 use crate::sim::world::validate_restored_spotlights;
 
 /// An ordinary player-file load re-anchors object-owned clocks after the
@@ -487,13 +486,7 @@ impl Simulation {
                 }
             }
         }
-        rebuild_logic_membership(
-            &mut self.substrate,
-            &mut self.terrain_objects,
-            &mut self.projectiles,
-            &mut self.waves,
-            self.map.smudge_grid.as_ref(),
-        );
+        self.bind_turn_kinds();
         self.substrate.rebuild_building_anim_slot_indices();
         #[cfg(debug_assertions)]
         self.substrate.debug_assert_spawn_managers();
@@ -600,7 +593,7 @@ impl Simulation {
                     reason: error.to_string(),
                 }
             })?;
-            if !terrain.in_logic_vector()
+            if !self.in_logic_vector(terrain.stable_id())
                 && terrain.joins_logic_on_unlimbo(
                     terrain_type,
                     self.session.rule_policy(),

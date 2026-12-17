@@ -107,32 +107,6 @@ impl StableIdCursor {
     }
 }
 
-/// Registration commits this object-local flag after insertion succeeds.
-/// Loading reconstructs it from the saved turn order. It is independent of
-/// placement, life and deletion state.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct LogicMembership {
-    member: bool,
-}
-
-impl LogicMembership {
-    /// The object is in the active vector.
-    pub const fn is_member(self) -> bool {
-        self.member
-    }
-
-    /// Only lifecycle registration and load reconstruction can change this flag.
-    pub(in crate::sim::world) fn mark(&mut self, member: bool) {
-        self.member = member;
-    }
-
-    /// Install a fixture's membership.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_for_test(&mut self, member: bool) {
-        self.member = member;
-    }
-}
-
 /// Owns the active-object order and the substrate's monotonic counters. Field
 /// paths are `Simulation.substrate.*`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
