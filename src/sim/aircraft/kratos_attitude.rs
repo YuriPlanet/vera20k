@@ -29,20 +29,47 @@ use crate::sim::movement::motion_query;
 use crate::util::direction_tables::native_atan2_f32;
 use crate::util::fixed_math::ra2_speed_to_leptons_per_frame;
 use crate::util::native_affine as affine;
-use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53 as Fpu};
+use crate::util::native_x87::{
+    MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF32Bits, NativeF64Bits, X87Chop53 as Fpu,
+};
 use crate::util::retail_trig::AcosTable;
 use glam::{Mat4, Vec3};
 
+fn zero_angle_bits() -> NativeF32Bits {
+    NativeF32Bits::POSITIVE_ZERO
+}
+
+/// Keep the saved wire layout byte- and schema-compatible with the previous
+/// raw `f32` fields while the runtime holds exact native bit patterns.
+mod native_f32_serde {
+    use super::NativeF32Bits;
+
+    pub fn serialize<S>(bits: &NativeF32Bits, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_f32(f32::from_bits(bits.bits()))
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<NativeF32Bits, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        <f32 as serde::Deserialize>::deserialize(deserializer)
+            .map(|value| NativeF32Bits::from_bits(value.to_bits()))
+    }
+}
+
 /// Kratos `AircraftAttitude` per-object runtime state.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename = "KratosAircraftAttitude")]
 pub(crate) struct KratosAircraftAttitude {
-    /// `PitchAngle` (Kratos component member).
-    #[serde(default)]
-    pub pitch: f32,
+    /// `PitchAngle` (Kratos component member), retained as native binary32 bits.
+    #[serde(with = "native_f32_serde", default = "zero_angle_bits")]
+    pitch: NativeF32Bits,
     /// `_targetAngle`.
-    #[serde(default)]
-    pub target: f32,
+    #[serde(with = "native_f32_serde", default = "zero_angle_bits")]
+    target: NativeF32Bits,
     /// Retained `_location` snapshot, `[X, Y, Z]` leptons.
     #[serde(default)]
     pub location: [i32; 3],
@@ -55,8 +82,8 @@ pub(crate) struct KratosAircraftAttitude {
 impl Default for KratosAircraftAttitude {
     fn default() -> Self {
         Self {
-            pitch: 0.0,
-            target: 0.0,
+            pitch: NativeF32Bits::POSITIVE_ZERO,
+            target: NativeF32Bits::POSITIVE_ZERO,
             location: [0; 3],
             type_ref: 0,
         }
@@ -64,22 +91,82 @@ impl Default for KratosAircraftAttitude {
 }
 
 impl KratosAircraftAttitude {
-    fn is_active(&self) -> bool {
-        self.pitch != 0.0 || self.target != 0.0
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn from_radians(pitch: f32, target: f32, location: [i32; 3], type_ref: u32) -> Self {
+        Self {
+            pitch: NativeF32Bits::from_bits(pitch.to_bits()),
+            target: NativeF32Bits::from_bits(target.to_bits()),
+            location,
+            type_ref,
+        }
+    }
+
+    pub(crate) fn pitch_radians(&self) -> f32 {
+        f32::from_bits(self.pitch.bits())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn target_radians(&self) -> f32 {
+        f32::from_bits(self.target.bits())
+    }
+
+    pub(crate) fn pitch_bits(&self) -> u32 {
+        self.pitch.bits()
+    }
+
+    pub(crate) fn target_bits(&self) -> u32 {
+        self.target.bits()
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        !self.pitch.is_zero() || !self.target.is_zero()
     }
 }
 
 /// `angelStep = Math::atan2(20, 256)` converted to binary32. The value is
 /// constant for the process, so compute it once instead of per simulation tick.
-fn angel_step() -> f32 {
-    static STEP: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+fn angel_step() -> NativeF32Bits {
+    static STEP: std::sync::OnceLock<NativeF32Bits> = std::sync::OnceLock::new();
     *STEP.get_or_init(|| {
         let value = native_atan2_f32(
             NativeF32Bits::from_bits(20.0f32.to_bits()),
             NativeF32Bits::from_bits(256.0f32.to_bits()),
         );
-        Fpu::store_f32(value).map_or(0.0, |bits| f32::from_bits(bits.bits()))
+        Fpu::store_f32(value).unwrap_or(NativeF32Bits::POSITIVE_ZERO)
     })
+}
+
+/// `AircraftAttitude::OnUpdate`'s binary32 pitch approach:
+/// `if (PitchAngle != target && abs(target - PitchAngle) > angelStep)
+///  PitchAngle +=/-= angelStep else PitchAngle = target`.
+///
+/// Each load, subtraction, comparison, add/sub and store uses the repository's
+/// deterministic x87 PC53/chop owner instead of host float rounding.
+pub(super) fn smooth_pitch(
+    pitch: NativeF32Bits,
+    target: NativeF32Bits,
+    step: NativeF32Bits,
+) -> NativeF32Bits {
+    let pitch_x87 = X87::load_f32(pitch);
+    let target_x87 = X87::load_f32(target);
+    let step_x87 = X87::load_f32(step);
+    if X87::compare(pitch_x87, target_x87) != MaskedX87Ordering::Equal {
+        let difference = X87::sub(target_x87, pitch_x87);
+        let magnitude = if X87::compare(difference, X87::load_i32(0)) == MaskedX87Ordering::Less {
+            X87::neg(difference)
+        } else {
+            difference
+        };
+        if X87::compare(magnitude, step_x87) == MaskedX87Ordering::Greater {
+            let moved = if X87::compare(target_x87, pitch_x87) == MaskedX87Ordering::Greater {
+                X87::add(pitch_x87, step_x87)
+            } else {
+                X87::sub(pitch_x87, step_x87)
+            };
+            return X87::store_f32_masked_chop(moved);
+        }
+    }
+    target
 }
 
 const LEVEL_HEIGHT: i32 = 104;
@@ -240,21 +327,21 @@ struct HeadContext {
 
 #[allow(clippy::too_many_arguments)]
 fn update_head_to_coord(
-    pitch: &mut f32,
-    target: &mut f32,
+    pitch: &mut NativeF32Bits,
+    target: &mut NativeF32Bits,
     head_to: [i32; 3],
     ctx: &HeadContext,
     terrain: Option<&ResolvedTerrainGrid>,
 ) {
     if ctx.dead_or_cloaked || !ctx.in_air {
-        *pitch = 0.0;
+        *pitch = NativeF32Bits::POSITIVE_ZERO;
         return;
     }
     if head_to == [0, 0, 0] {
         return;
     }
     if ctx.taking_off || ctx.landing || !ctx.has_move_order {
-        *pitch = 0.0;
+        *pitch = NativeF32Bits::POSITIVE_ZERO;
         return;
     }
     let Some(grid) = terrain else {
@@ -289,7 +376,7 @@ fn update_head_to_coord(
                             | crate::map::bridge_facts::BRIDGE_FLAG_DESTROYED_OR_RAMP)
                         != 0
                 {
-                    *target = 0.0;
+                    *target = NativeF32Bits::POSITIVE_ZERO;
                     return;
                 }
             }
@@ -299,33 +386,50 @@ fn update_head_to_coord(
     let delta_z = ctx.location[2].wrapping_sub(head_to[2]);
     let hh = delta_z.wrapping_abs();
     if z == 0 && hh < 20 {
-        *target = 0.0;
+        *target = NativeF32Bits::POSITIVE_ZERO;
         return;
     }
-    let dx = f64::from(ctx.location[0].wrapping_sub(head_to[0]));
-    let dy = f64::from(ctx.location[1].wrapping_sub(head_to[1]));
-    let dz = f64::from(delta_z);
-    let mut dist = (dx * dx + dy * dy + dz * dz).sqrt();
+    // CoordStruct::DistanceFrom squares the wrapped integer deltas in x87,
+    // adds in X, Y, Z order, then takes the square root.
+    let dx = X87::load_i32(ctx.location[0].wrapping_sub(head_to[0]));
+    let dy = X87::load_i32(ctx.location[1].wrapping_sub(head_to[1]));
+    let dz = X87::load_i32(delta_z);
+    let squared = X87::add(
+        X87::add(X87::mul(dx, dx), X87::mul(dy, dy)),
+        X87::mul(dz, dz),
+    );
+    let mut dist = f64::from_bits(X87::store_f64_masked_chop(squared).bits()).sqrt();
     if !dist.is_finite() {
         dist = f64::from_bits(ctx.current_speed.bits());
     }
+    // Safety deviation: Kratos has no clamp and divides by zero when dist is 0.
     let ratio = if dist != 0.0 && dist.is_finite() {
-        (hh as f64 / dist).clamp(-1.0, 1.0)
+        let dist_x87 = X87::load_f64(NativeF64Bits::from_bits(dist.to_bits()));
+        let raw = X87::div(X87::load_i32(hh), dist_x87);
+        let neg_one = X87::load_i32(-1);
+        let one = X87::load_i32(1);
+        let clamped = if X87::compare(raw, neg_one) == MaskedX87Ordering::Less {
+            neg_one
+        } else if X87::compare(raw, one) == MaskedX87Ordering::Greater {
+            one
+        } else {
+            raw
+        };
+        X87::store_f64_masked_chop(clamped)
     } else {
-        0.0
+        NativeF64Bits::POSITIVE_ZERO
     };
-    let Ok(argument) = Fpu::load_f64(NativeF64Bits::from_bits(ratio.to_bits())) else {
+    let Ok(argument) = Fpu::load_f64(ratio) else {
         return;
     };
     let angle = AcosTable::retail().asin_lookup(argument).1;
     let Ok(angle_f32) = Fpu::store_f32(angle) else {
         return;
     };
-    let angle = f32::from_bits(angle_f32.bits());
     if delta_z > 0 || z > 0 {
-        *target = angle;
+        *target = angle_f32;
     } else if delta_z < 0 || z < 0 {
-        *target = -angle;
+        *target = NativeF32Bits::from_bits(angle_f32.bits() ^ 0x8000_0000);
     }
 }
 
@@ -398,38 +502,29 @@ pub(crate) fn on_update(
         .and_then(|entity| entity.kratos_aircraft_attitude())
         .copied()
         .unwrap_or(KratosAircraftAttitude {
-            pitch: 0.0,
-            target: 0.0,
+            pitch: NativeF32Bits::POSITIVE_ZERO,
+            target: NativeF32Bits::POSITIVE_ZERO,
             location,
             type_ref: type_ref.index(),
         });
     if att.type_ref != type_ref.index() {
-        att.pitch = 0.0;
-        att.target = 0.0;
+        att.pitch = NativeF32Bits::POSITIVE_ZERO;
+        att.target = NativeF32Bits::POSITIVE_ZERO;
         att.location = location;
         att.type_ref = type_ref.index();
     }
 
     if !dead {
         if carryall {
-            att.pitch = 0.0;
+            att.pitch = NativeF32Bits::POSITIVE_ZERO;
         } else {
-            let step = angel_step();
-            if att.pitch != att.target && (att.target - att.pitch).abs() > step {
-                if att.target > att.pitch {
-                    att.pitch += step;
-                } else {
-                    att.pitch -= step;
-                }
-            } else {
-                att.pitch = att.target;
-            }
+            att.pitch = smooth_pitch(att.pitch, att.target, angel_step());
         }
         att.location = location;
         if data.auto_pitch_enabled() {
             let dest_empty = dest.x == 0 && dest.y == 0 && dest.z == 0;
             if dest_empty {
-                att.pitch = 0.0;
+                att.pitch = NativeF32Bits::POSITIVE_ZERO;
             } else {
                 let mut dest_pos = [dest.x, dest.y, dest.z];
                 if coord2cell(dest_pos) != coord2cell(location) {

@@ -55,6 +55,10 @@ SpawnLandingDir=10
   `height difference / distance` to `[-1, 1]` and uses zero for zero or
   non-finite distance. The pitch feeds the draw matrix,
   `GetFLH` and firing origin, and is saved and hashed with `GameEntity`.
+  `PitchAngle`/`_targetAngle` retain native binary32 bits; smoothing, squared
+  distance and the `asin` ratio division use VERA's x87 PC53/chop numeric path.
+  Residual: the distance `sqrt` uses host correctly rounded f64, differing from
+  the native FPU PC53 chop square root by at most 1 ULP.
 - Not ported (outside the three keys): airport docking direction
   (`TryGetAirportDir` / `AircraftDockingOffsetData`), airborne `Sleep` forcing
   `Attack`/`Enter`, and the `_smooth` / `_lockAngle` / `UnLock` controls used

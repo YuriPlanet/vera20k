@@ -674,10 +674,10 @@ pub(super) fn hash_entity(
         entity.flight_attitude().hash(hasher);
     }
     if let Some(attitude) = entity.kratos_aircraft_attitude() {
-        if attitude.pitch != 0.0 || attitude.target != 0.0 {
+        if attitude.is_active() {
             0x3a71_u32.hash(hasher);
-            attitude.pitch.to_bits().hash(hasher);
-            attitude.target.to_bits().hash(hasher);
+            attitude.pitch_bits().hash(hasher);
+            attitude.target_bits().hash(hasher);
             attitude.location.hash(hasher);
             attitude.type_ref.hash(hasher);
         }

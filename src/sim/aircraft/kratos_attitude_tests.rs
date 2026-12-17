@@ -425,11 +425,11 @@ fn auto_pitch_climbs_to_negative_target_and_smooths_by_atan_step() {
         .kratos_aircraft_attitude()
         .copied()
         .expect("airborne climb stores an attitude");
-    assert_eq!(first.pitch, 0.0);
+    assert_eq!(first.pitch_radians(), 0.0);
     assert!(
-        first.target < -0.1,
+        first.target_radians() < -0.1,
         "climb (flight level above height) raises the nose: {}",
-        first.target
+        first.target_radians()
     );
     on_update(
         &mut sim.substrate.entities,
@@ -449,11 +449,11 @@ fn auto_pitch_climbs_to_negative_target_and_smooths_by_atan_step() {
         .unwrap();
     let step = 0.07310952_f32;
     assert!(
-        (second.pitch + step).abs() < 1e-5,
+        (second.pitch_radians() + step).abs() < 1e-5,
         "pitch moves one atan2(20,256) step per tick: {}",
-        second.pitch
+        second.pitch_radians()
     );
-    assert!(second.target < -0.1);
+    assert!(second.target_radians() < -0.1);
     let saved = GameSnapshot::save(&sim, 0, 0, "kratos aircraft attitude", 0);
     let mut restored = GameSnapshot::load(&saved).unwrap().sim;
     restored.restore_after_snapshot_load().unwrap();
@@ -588,7 +588,7 @@ fn stopping_an_aircraft_levels_the_pitch_instead_of_reading_a_stale_fly_destinat
         .kratos_aircraft_attitude()
         .copied()
         .expect("flight state stays stored while the target settles");
-    assert_eq!(attitude.pitch, 0.0);
+    assert_eq!(attitude.pitch_radians(), 0.0);
 }
 
 #[test]
@@ -747,12 +747,12 @@ fn ineligible_or_disabled_aircraft_clear_an_existing_attitude() {
         .entities
         .get_mut(plane)
         .unwrap()
-        .set_kratos_aircraft_attitude(KratosAircraftAttitude {
-            pitch: -0.2,
-            target: -0.3,
-            location: [1, 2, 3],
-            type_ref: 0,
-        });
+        .set_kratos_aircraft_attitude(KratosAircraftAttitude::from_radians(
+            -0.2,
+            -0.3,
+            [1, 2, 3],
+            0,
+        ));
     on_update(
         &mut sim.substrate.entities,
         &sim.interner,
@@ -769,4 +769,40 @@ fn ineligible_or_disabled_aircraft_clear_an_existing_attitude() {
             .kratos_aircraft_attitude()
             .is_none()
     );
+}
+
+#[test]
+fn smoothing_compares_and_steps_pitch_at_x87_precision() {
+    use super::kratos_attitude::smooth_pitch;
+    use crate::util::native_x87::NativeF32Bits;
+
+    let step = NativeF32Bits::from_bits(0.07310952_f32.to_bits());
+    let step_value = f32::from_bits(step.bits());
+    let next = f32::from_bits(step.bits() + 1);
+    let pitch = NativeF32Bits::from_bits(((next - step_value) * 0.6).to_bits());
+    let target = NativeF32Bits::from_bits(step.bits() + 1);
+    assert_eq!(smooth_pitch(pitch, target, step), step);
+}
+
+#[test]
+fn repeated_attitude_updates_reuse_the_attachment_allocation() {
+    use super::kratos_attitude::KratosAircraftAttitude;
+
+    let extra = "[General]\nKratos=yes\n[AudioVisual]\nDisableAircraftAutoPitch=no\n";
+    let (mut sim, _rules, plane) = climbing_plane(extra);
+    let updated = KratosAircraftAttitude::from_radians(-0.2, -0.3, [4, 5, 6], 7);
+    let entity = sim.substrate.entities.get_mut(plane).unwrap();
+    let before = entity
+        .kratos_aircraft_attitude()
+        .expect("climbing plane stores an attitude")
+        as *const KratosAircraftAttitude;
+    entity.set_kratos_aircraft_attitude(updated);
+    let after = entity
+        .kratos_aircraft_attitude()
+        .expect("updated attitude stays stored") as *const KratosAircraftAttitude;
+    assert_eq!(
+        before, after,
+        "an active attitude must not allocate every tick"
+    );
+    assert_eq!(entity.kratos_aircraft_attitude(), Some(&updated));
 }

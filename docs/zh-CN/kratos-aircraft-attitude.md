@@ -48,6 +48,10 @@ SpawnLandingDir=10
   0 时会得到 NaN；VERA 将 `高度差 / 距离` 钳制到 `[-1, 1]`，距离为 0 或
   非有限值时按 0 处理。该俯仰角同时作用于
   `Draw_Matrix`、`GetFLH` 与射击起点，并随 `GameEntity` 存档/哈希。
+  `PitchAngle`/`_targetAngle` 以原生 binary32 位型保存；平滑步进、距离平方和与
+  `asin` 自变量的比例除法走 VERA 的 x87 PC53/chop 数值路径。残差：距离的
+  `sqrt` 使用宿主 f64 正确舍入，与原生 FPU 控制字下的 PC53 截断平方根最多相差
+  1 ULP。
 - 未移植的 Kratos 附加行为（本次三个键的真实需求之外）：机场停机位方向
   （`TryGetAirportDir` / `AircraftDockingOffsetData`）、空中 `Sleep` 时强制
   `Attack`/`Enter` 任务，以及仅 `AircraftDive` 使用的 `_smooth` /

@@ -946,12 +946,7 @@ mod tests {
         assert!(entity.attachments.is_none());
         assert!(entity.kratos_aircraft_attitude().is_none());
 
-        let attitude = KratosAircraftAttitude {
-            pitch: 0.25,
-            target: -0.5,
-            location: [11, 22, 33],
-            type_ref: 4,
-        };
+        let attitude = KratosAircraftAttitude::from_radians(0.25, -0.5, [11, 22, 33], 4);
         entity.set_kratos_aircraft_attitude(attitude);
         let (_, loaded) = round_trip_bytes(&entity);
         assert_eq!(loaded.kratos_aircraft_attitude(), Some(&attitude));

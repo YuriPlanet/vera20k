@@ -650,7 +650,7 @@ impl GameEntity {
     #[inline]
     pub fn kratos_aircraft_pitch(&self) -> f32 {
         self.kratos_aircraft_attitude()
-            .map_or(0.0, |state| state.pitch)
+            .map_or(0.0, |state| state.pitch_radians())
     }
 
     /// Kratos `AircraftAttitude` runtime, absent while it is at rest.
@@ -668,7 +668,12 @@ impl GameEntity {
         &mut self,
         attitude: crate::sim::aircraft::kratos_attitude::KratosAircraftAttitude,
     ) {
-        self.attachments_mut().kratos_aircraft_attitude = Some(Box::new(attitude));
+        let fields = self.attachments_mut();
+        if let Some(slot) = fields.kratos_aircraft_attitude.as_deref_mut() {
+            *slot = attitude;
+        } else {
+            fields.kratos_aircraft_attitude = Some(Box::new(attitude));
+        }
     }
 
     #[inline]
