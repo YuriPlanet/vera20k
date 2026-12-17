@@ -105,7 +105,8 @@ pub(crate) fn begin_terrain_crumbling(
     if !registered {
         return false;
     }
-    if let Some(terrain_type) = rules.terrain_object_type_case_insensitive(interner.resolve(type_ref))
+    if let Some(terrain_type) =
+        rules.terrain_object_type_case_insensitive(interner.resolve(type_ref))
         && let Some(sound) = terrain_type.crumbling_sound()
     {
         sound_events.emit(crate::sim::world::SimSoundEvent::voc_at_world_coord(
@@ -192,7 +193,7 @@ pub(crate) fn reveal_anim(
     }
     substrate.mark_anim_display(stable_id, true);
     if submit {
-        submit_anim_display(substrate, interner, stable_id, rules);
+        submit_anim_display(substrate, interner, terrain, stable_id, rules);
     }
     // `ObjectClass::Unlimbo @ 0x005F4EC0` leaves an object with id -2 out
     // of Logic in LAN and online games: the local list runs it instead

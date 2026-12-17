@@ -493,7 +493,13 @@ fn animation_display_owner_histories_match_native_and_survive_save() {
             .mark_anim_display(id, input["marked"].as_bool().unwrap());
         for observation in row["observations"].as_array().unwrap() {
             match observation["op"].as_str().unwrap() {
-                "submit" => submit_anim_display(&mut sim.substrate, &sim.interner, id, &rules),
+                "submit" => submit_anim_display(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    sim.map.resolved_terrain.as_ref(),
+                    id,
+                    &rules,
+                ),
                 "attach" => {
                     assert!(set_anim_owner_object(
                         &mut sim.substrate,
@@ -603,7 +609,14 @@ fn animation_display_owner_histories_match_native_and_survive_save() {
                 .ok()
                 .and_then(DisplayLayer::from_index);
             assert_eq!(
-                anim_display_layer(&sim.substrate.anims, &sim.interner, id, &rules),
+                anim_display_layer(
+                    &sim.substrate.anims,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    sim.map.resolved_terrain.as_ref(),
+                    id,
+                    &rules,
+                ),
                 queried
             );
             for layer in 0..5 {

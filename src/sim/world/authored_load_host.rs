@@ -409,7 +409,9 @@ mod tests {
         assert_eq!(
             crate::sim::anim_class::anim_display_layer(
                 &sim.substrate.anims,
+                &sim.substrate.entities,
                 &sim.interner,
+                sim.map.resolved_terrain.as_ref(),
                 id,
                 &rules
             ),
@@ -479,7 +481,9 @@ mod tests {
         assert_eq!(
             crate::sim::anim_class::anim_display_layer(
                 &restored.substrate.anims,
+                &restored.substrate.entities,
                 &restored.interner,
+                restored.map.resolved_terrain.as_ref(),
                 id,
                 &rules
             ),

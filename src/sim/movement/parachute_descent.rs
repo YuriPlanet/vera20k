@@ -182,7 +182,10 @@ impl crate::sim::world::Simulation {
             && let Some(layer) = new_layer
         {
             //5F4001..5F400E: resubmit only when the live layer changed.
-            Self::submit_object_display(&mut self.substrate, id, layer);
+            // This ObjectClass::AI landing edge is not one of Phobos's
+            // Jumpjet/Fly `DisplayClass::Submit` wrapper call sites, so it
+            // does not resubmit attached anims itself.
+            Self::submit_entity_display_layer(&mut self.substrate, id, layer);
         }
         // Phobos `Hooks.cpp` 1031-1032: the landing hook always reads and clears
         // `OnParachuted`, before the IsABomb test.

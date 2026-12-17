@@ -1438,6 +1438,11 @@ fn maintain_phobos_attach_effect_anim(
                         rate_reload,
                         frame_timer,
                         config.reverse,
+                        if rules.phobos() {
+                            config.phobos_attached_anim_position
+                        } else {
+                            crate::rules::art_data::AttachedAnimPosition::Default
+                        },
                     );
                     changed_in_place = true;
                 }

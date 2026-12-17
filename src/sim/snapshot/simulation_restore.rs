@@ -623,6 +623,7 @@ impl Simulation {
         if rules.phobos() {
             self.rebuild_phobos_stat_multipliers(rules);
         }
+        self.restore_phobos_anim_state_after_load(rules);
         self.validate_disk_lasers_after_restore(rules)
             .map_err(
                 |(object_id, reason)| SnapshotRestoreError::InvalidDiskLaserState {

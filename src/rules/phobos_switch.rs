@@ -419,7 +419,7 @@ const ART_PHOBOS_KEYS: &[&str] = &[
     "ShadowSizeCharacteristicHeight",
     // A BuildingType ART override of the pose-direction landing default.
     "AircraftDockingDir.DefaultToPoseDir",
-    // AnimTypeExt fire spawning and water-impact keys.
+// AnimTypeExt fire spawning and water-impact keys.
     "ConstrainFireAnimsToCellSpots",
     "FireAnimDisallowedLandTypes",
     "AttachFireAnimsToParent",
@@ -437,6 +437,13 @@ const ART_PHOBOS_KEYS: &[&str] = &[
     "SplashAnims",
     "SplashAnims.PickRandom",
     "ExtraShadow",
+    // AnimTypeExt layer/position and Phobos-only damage options. `Weapon=` and
+    // `Damage.Delay=` are shared with Ares/Kratos and deliberately excluded.
+    "Layer.UseObjectLayer",
+    "AttachedAnimPosition",
+    "Damage.DealtByInvoker",
+    "Damage.ApplyOncePerLoop",
+    "Damage.ApplyFirepowerMult",
 ];
 
 /// The first `(section, key)` in `art` whose key a Phobos ART reader owns.

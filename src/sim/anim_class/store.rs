@@ -25,6 +25,13 @@ pub struct AnimStore {
     /// [`Self::set_owner_entity`] is the owners' one writer. Rebuilt on load,
     /// never saved, compared or hashed; only looked up.
     owner_counts: LookupMap<u64, u32>,
+    /// VERA-only: how many stored anims name each Techno as Phobos
+    /// `AnimExt::Invoker` (`invoker`), so Techno destruction invalidates its
+    /// anims without scanning the array when none names it. The anims'
+    /// fields are the truth: `insert`, `remove`, `set_invoker` and
+    /// `invalidate_invoker` keep it. Rebuilt on load, never saved, compared
+    /// or hashed; only looked up.
+    invoker_counts: LookupMap<u64, u32>,
     /// Which anims may have changed since each reader last took its log
     /// ([`Self::take_touched`]). Transient: never saved, compared or hashed.
     touched: TouchLog,
@@ -147,9 +154,11 @@ impl AnimStore {
         }
         self.touched.note(id, self.anims.len());
         count_owner(&mut self.owner_counts, object.owner_entity);
+        count_invoker(&mut self.invoker_counts, object.invoker);
         let replaced = self.anims.insert(id, object);
         if let Some(replaced) = &replaced {
             uncount_owner(&mut self.owner_counts, replaced.owner_entity);
+            uncount_invoker(&mut self.invoker_counts, replaced.invoker);
         }
         replaced
     }
@@ -157,6 +166,22 @@ impl AnimStore {
     #[cfg(any(test, feature = "test-support"))]
     pub fn insert_for_test(&mut self, object: AnimObject) -> Option<AnimObject> {
         self.insert(object)
+    }
+
+    /// Move an unattached shared anim into the local list so a test can
+    /// exercise the `is_local_anim_id` gates (which skip the shared
+    /// pending-delete pre-gate) without changing shared save/hash state.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn make_local_for_test(&mut self, id: AnimId) -> Option<AnimId> {
+        if is_local_anim_id(id) {
+            return self.local.contains_key(&id).then_some(id);
+        }
+        let mut anim = self.remove(id)?;
+        let local = self.allocate_local_id();
+        anim.stable_id = local;
+        debug_assert!(anim.owner_entity.is_none());
+        self.insert(anim);
+        Some(local)
     }
 
     pub(crate) fn remove(&mut self, id: AnimId) -> Option<AnimObject> {
@@ -172,6 +197,7 @@ impl AnimStore {
         let removed = self.anims.remove(&id);
         if let Some(removed) = &removed {
             uncount_owner(&mut self.owner_counts, removed.owner_entity);
+            uncount_invoker(&mut self.invoker_counts, removed.invoker);
             self.touched.note(id, self.anims.len());
         }
         removed
@@ -205,6 +231,55 @@ impl AnimStore {
         uncount_owner(&mut self.owner_counts, replaced);
         count_owner(&mut self.owner_counts, owner);
         Some(replaced)
+    }
+
+    /// Write `id`'s Phobos invoker and invoker House together, keeping the
+    /// reverse index in step. Returns false when `id` is not stored.
+    pub(crate) fn set_invoker(
+        &mut self,
+        id: AnimId,
+        invoker: Option<u64>,
+        house: Option<InternedId>,
+    ) -> bool {
+        if is_local_anim_id(id) {
+            let Some(anim) = self.local.get_mut(&id) else {
+                return false;
+            };
+            anim.invoker = invoker;
+            anim.invoker_house = house;
+            return true;
+        }
+        let stored = self.anims.len();
+        let Some(anim) = self.anims.get_mut(&id) else {
+            return false;
+        };
+        self.touched.note(id, stored);
+        let replaced = std::mem::replace(&mut anim.invoker, invoker);
+        uncount_invoker(&mut self.invoker_counts, replaced);
+        count_invoker(&mut self.invoker_counts, invoker);
+        anim.invoker_house = house;
+        true
+    }
+
+    /// Phobos `AnimExt::InvalidateTechnoPointers` (`Ext/Anim/Body.cpp:488-503`):
+    /// clear every stored anim whose `Invoker` names the destroyed Techno,
+    /// keeping its cached `InvokerHouse`. The invoker count answers whether
+    /// any anim can name it, like Phobos' `AnimRefCount > 0` guard.
+    pub(crate) fn invalidate_invoker(&mut self, techno: u64) {
+        if !self.invoker_counts.contains_key(&techno) {
+            return;
+        }
+        let ids: Vec<AnimId> = self
+            .anims
+            .iter()
+            .filter_map(|(&id, anim)| (anim.invoker == Some(techno)).then_some(id))
+            .collect();
+        for id in ids {
+            if let Some(anim) = self.anims.get_mut(&id) {
+                anim.invoker = None;
+            }
+        }
+        self.invoker_counts.remove(&techno);
     }
 
     /// Write `id`'s terrain owner (`+0xCC` naming a TerrainClass), returning
@@ -286,6 +361,27 @@ impl AnimStore {
         another
     }
 
+    /// Every animation attached to `owner`, shared anims in Anim array order
+    /// and then attached presentation anims. Phobos
+    /// `TechnoExt::UpdateAttachedAnimLayers` scans the Anim array this way
+    /// after a parent resubmits its display, so `Layer.UseObjectLayer=`
+    /// follows a parent that changes layer.
+    pub(crate) fn attached_anim_ids(&self, owner: u64) -> SmallVec<[AnimId; 4]> {
+        let mut ids = SmallVec::new();
+        if self.owner_counts.get(&owner).is_some() {
+            ids.extend(
+                self.anims
+                    .iter()
+                    .filter(|(_, anim)| anim.owner_entity == Some(owner))
+                    .map(|(&id, _)| id),
+            );
+        }
+        if let Some(presented) = self.presented_owners.get(&owner) {
+            ids.extend(presented.iter().copied());
+        }
+        ids
+    }
+
     /// Store the independently owned attached-Bullet pointer (+0x17C).
     pub(super) fn set_attached_bullet(&mut self, id: AnimId, bullet: Option<u64>) -> bool {
         let Some(anim) = self.get_mut(id) else {
@@ -297,12 +393,15 @@ impl AnimStore {
 
     fn from_anims(anims: DenseIdMap<AnimObject>) -> Self {
         let mut owner_counts = LookupMap::default();
+        let mut invoker_counts = LookupMap::default();
         for anim in anims.values() {
             count_owner(&mut owner_counts, anim.owner_entity);
+            count_invoker(&mut invoker_counts, anim.invoker);
         }
         Self {
             anims,
             owner_counts,
+invoker_counts,
             touched: TouchLog::default(),
             looks: TouchLog::default(),
             local: DenseIdMap::new(),
@@ -359,14 +458,15 @@ impl AnimStore {
                 let resolved = match cached {
                     Some((cached_type, entry)) if cached_type == anim.type_id => entry,
                     _ => {
-                        let entry = interner
-                            .anim_type_config_handle(anim.type_id, rules)
-                            .map(|handle| {
-                                (
-                                    rules.art().anim_config(handle),
-                                    interner.is_drop_zone_anim(handle, rules),
-                                )
-                            });
+                        let entry =
+                            interner
+                                .anim_type_config_handle(anim.type_id, rules)
+                                .map(|handle| {
+                                    (
+                                        rules.art().anim_config(handle),
+                                        interner.is_drop_zone_anim(handle, rules),
+                                    )
+                                });
                         cached = Some((anim.type_id, entry));
                         entry
                     }
@@ -647,11 +747,26 @@ fn uncount_owner(counts: &mut LookupMap<u64, u32>, owner: Option<u64>) {
     }
 }
 
-fn add_presented_owner(
-    index: &mut LookupMap<u64, SmallVec<[AnimId; 2]>>,
-    owner: u64,
-    id: AnimId,
-) {
+/// Count one more stored anim naming `invoker`.
+fn count_invoker(counts: &mut LookupMap<u64, u32>, invoker: Option<u64>) {
+    if let Some(invoker) = invoker {
+        *counts.entry(invoker).or_default() += 1;
+    }
+}
+
+/// Count one fewer stored anim naming `invoker`, forgetting one none names.
+fn uncount_invoker(counts: &mut LookupMap<u64, u32>, invoker: Option<u64>) {
+    if let Some(invoker) = invoker
+        && let std::collections::hash_map::Entry::Occupied(mut count) = counts.entry(invoker)
+    {
+        *count.get_mut() -= 1;
+        if *count.get() == 0 {
+            count.remove();
+        }
+    }
+}
+
+fn add_presented_owner(index: &mut LookupMap<u64, SmallVec<[AnimId; 2]>>, owner: u64, id: AnimId) {
     let ids = index.entry(owner).or_default();
     if !ids.contains(&id) {
         ids.push(id);

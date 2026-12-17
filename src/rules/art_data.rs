@@ -715,6 +715,38 @@ pub struct AnimTypeRuntimeConfig {
     /// detonates instead of the area damage. The ordered Rules processor
     /// resolves it with the ART body (`AnimTypeReferences`).
     pub ares_weapon: Option<String>,
+    /// Phobos `AnimTypeExt::Layer_UseObjectLayer` (`Nullable<bool>`, unset by
+    /// default): when set for an attached animation, `true` uses the parent's
+    /// current layer and `false` uses the animation type's own `Layer=`. Unset
+    /// keeps stock's Ground layer for attached animations.
+    pub phobos_layer_use_object_layer: Option<bool>,
+    /// Phobos `AnimTypeExt::AttachedAnimPosition` (enum byte, Default = 0):
+    /// `Default` keeps the stock owner-relative location; `Center` anchors at
+    /// the parent's visual coordinates; `Ground` also pins the Z coordinate to
+    /// the cell floor height.
+    pub phobos_attached_anim_position: AttachedAnimPosition,
+    /// Phobos `AnimTypeExt::Weapon` (`Valueable<WeaponTypeClass*>`,
+    /// `Read<true>`): a non-null weapon detonated at the animation's
+    /// coordinates with the applied damage instead of area damage. Read on
+    /// every pass regardless of Ares; the field is consumed only while
+    /// `rules.phobos()` is on.
+    pub phobos_weapon: Option<String>,
+    /// Phobos `AnimTypeExt::Damage_Delay` (`Valueable<int>`, default 0), in
+    /// animation frames. Shared with Ares's `Damage.Delay` only when Phobos is
+    /// off; it does not by itself enable Phobos. Read with Phobos's
+    /// `Valueable<int>` parser (`Parser<int, 1>`).
+    pub phobos_damage_delay: i32,
+    /// Phobos `AnimTypeExt::Damage_DealtByInvoker` (`Nullable<bool>`): overrides
+    /// `[CombatDamage] AnimDamage.DealtByInvoker` for this animation.
+    pub phobos_damage_dealt_by_invoker: Option<bool>,
+    /// Phobos `AnimTypeExt::Damage_ApplyOncePerLoop` (`Valueable<bool>`,
+    /// default false): deliver damage only on the animation's first damage
+    /// frame each loop instead of every frame / every `Damage.Delay` frames.
+    pub phobos_damage_apply_once_per_loop: bool,
+    /// Phobos `AnimTypeExt::Damage_ApplyFirepowerMult` (`Nullable<bool>`):
+    /// overrides `[CombatDamage] AnimDamage.ApplyFirepowerMult` for this
+    /// animation.
+    pub phobos_damage_apply_firepower_mult: Option<bool>,
     /// Kratos `[AnimType] Damage.Delay=` (AnimDamageData, default 0): frames
     /// between Kratos anim damage packets.
     pub kratos_damage_delay: i32,
@@ -903,6 +935,15 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
             ares_spawns_particle_range,
             ares_damage_delay,
             ares_weapon,
+            // Phobos anim fields are hashed by `RuleSet` only when Phobos is
+            // on; Ares-only and stock games must keep their old digest.
+            phobos_layer_use_object_layer: _,
+            phobos_attached_anim_position: _,
+            phobos_weapon: _,
+            phobos_damage_delay: _,
+            phobos_damage_dealt_by_invoker: _,
+            phobos_damage_apply_once_per_loop: _,
+            phobos_damage_apply_firepower_mult: _,
             // Kratos anim damage state is hashed by `RuleSet` only when
             // Kratos's anim damage takeover is active.
             kratos_damage_delay: _,
@@ -1058,6 +1099,46 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
             ares_damage_delay.hash(state);
             ares_weapon.hash(state);
         }
+    }
+}
+
+/// Phobos `AttachedAnimPosition` (BYTE enum; Default = 0).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
+pub enum AttachedAnimPosition {
+    /// Parent's logical location / stock owner-relative anchor.
+    #[default]
+    Default,
+    /// Parent's visual center as returned by its `GetCoords`.
+    Center,
+    /// Parent's visual center, pinned to the cell floor height on Z.
+    Ground,
+}
+
+impl AttachedAnimPosition {
+    /// Phobos `detail::read<AttachedAnimPosition>` (`AnimType/Body.cpp:222`):
+    /// case-insensitive `default`, `center`/`centre`, `ground`; absent, empty or
+    /// invalid text keeps the current value.
+    pub fn from_ini(section: &IniSection) -> Self {
+        section.read_string_with(
+            "AttachedAnimPosition",
+            2048,
+            Self::Default,
+            |current, value| {
+                if value.eq_ignore_ascii_case("default") {
+                    Self::Default
+                } else if value.eq_ignore_ascii_case("center")
+                    || value.eq_ignore_ascii_case("centre")
+                {
+                    Self::Center
+                } else if value.eq_ignore_ascii_case("ground") {
+                    Self::Ground
+                } else {
+                    current
+                }
+            },
+        )
     }
 }
 
@@ -1503,6 +1584,22 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
             0
         },
         ares_weapon: None,
+        // Phobos AnimTypeExt keys. `Layer.UseObjectLayer` is Nullable<bool>;
+        // `Weapon` uses FindOrAllocate (`Read<true>`), so any non-none name is
+        // kept for resolution through the weapon registry; the Damage keys use
+        // the Phobos `TemplateDef` readers. Shared `Weapon=`/`Damage.Delay=`
+        // do not open the Phobos switch by themselves.
+        phobos_layer_use_object_layer: section
+            .read_phobos_nullable_bool("Layer.UseObjectLayer", None),
+        phobos_attached_anim_position: AttachedAnimPosition::from_ini(section),
+        phobos_weapon: section.read_type_name("Weapon", 2048).map(str::to_owned),
+        phobos_damage_delay: section.read_phobos_int("Damage.Delay", 0),
+        phobos_damage_dealt_by_invoker: section
+            .read_phobos_nullable_bool("Damage.DealtByInvoker", None),
+        phobos_damage_apply_once_per_loop: section
+            .read_phobos_bool("Damage.ApplyOncePerLoop", false),
+        phobos_damage_apply_firepower_mult: section
+            .read_phobos_nullable_bool("Damage.ApplyFirepowerMult", None),
         kratos_damage_delay,
         kratos_damage_init_delay,
         kratos_damage_kill_by_creater,
@@ -1730,6 +1827,15 @@ pub struct ArtRegistry {
     /// Each native Anim slot's immutable image projection. Unlike orphan
     /// ART metadata, these requests came from the retained ProcessedType.
     anim_type_images: HashMap<String, crate::rules::object_image::ObjectImageState>,
+    /// Whether Phobos plays in this game (`RuleSet::phobos`), set by
+    /// `RuleSet::install_art_data`. Phobos-only ART keys and the shared
+    /// `Weapon=`/`Damage.Delay=` keys only reach play through Phobos when it
+    /// is true; Ares/Kratos keep their own reads.
+    phobos: bool,
+    /// Whether Kratos plays in this game (`RuleSet::kratos`), set by
+    /// `RuleSet::install_art_data`; Kratos's reads of the shared keys count
+    /// toward play only while it is true.
+    kratos: bool,
     /// Fresh AnimType `(Theater, NewTheater)` after the Image and own ART reads.
     pub anim_theater_flags: HashMap<String, (bool, bool)>,
     /// Full deterministic Next/Trailer closure reachable from scheduler-owned roots.
@@ -1999,14 +2105,23 @@ impl AnimTypeRuntimeConfig {
     /// the simulation, or keeps unread constructor state; the keys are
     /// listed at [`ArtRegistry::anim_presentation_only`], which also follows
     /// its chain.
-    fn affects_play(&self) -> bool {
+    fn affects_play(&self, phobos: bool, kratos: bool) -> bool {
         let damage = self.damage.bits() & !(1 << 63) != 0;
-        let creates_unit = self.phobos_create_unit.is_some();
+        let creates_unit = phobos && self.phobos_create_unit.is_some();
+        let phobos_keys = phobos
+            && (self.phobos_layer_use_object_layer.is_some()
+                || self.phobos_attached_anim_position != AttachedAnimPosition::Default
+                || self.phobos_weapon.is_some()
+                || self.phobos_damage_delay != 0
+                || self.phobos_damage_dealt_by_invoker.is_some()
+                || self.phobos_damage_apply_once_per_loop
+                || self.phobos_damage_apply_firepower_mult.is_some());
         !self.art_body_read
             || damage
             || self.ares_damage_delay != 0
             || self.ares_weapon.is_some()
-            || self.kratos_anim_damage_candidate()
+            || phobos_keys
+            || (kratos && self.kratos_anim_damage_candidate())
             || self.warhead.is_some()
             || self.spawns.is_some()
             || self.spawns_particle.is_some()
@@ -2362,6 +2477,8 @@ impl ArtRegistry {
             anim_runtime_configs,
             kratos_anim_keys,
             anim_type_images: HashMap::new(),
+            phobos: false,
+            kratos: false,
             anim_theater_flags,
             scheduler_anim_types: BTreeSet::new(),
             anim_types_affecting_play: LookupSet::default(),
@@ -2384,6 +2501,8 @@ impl ArtRegistry {
             anim_runtime_configs: AnimConfigs::default(),
             kratos_anim_keys: Vec::new(),
             anim_type_images: HashMap::new(),
+            phobos: false,
+            kratos: false,
             anim_theater_flags: HashMap::new(),
             scheduler_anim_types: BTreeSet::new(),
             anim_types_affecting_play: LookupSet::default(),
@@ -2617,6 +2736,22 @@ impl ArtRegistry {
     /// A name with no AnimType constructs nothing, in the simulation or out of
     /// it, so it counts as presentation only; so does a type that reaches
     /// itself again down its chain without meeting one that affects play.
+    /// Record whether Phobos plays in this game and rebuild the play set:
+    /// Phobos-only keys and the shared `Weapon=`/`Damage.Delay=` keys count
+    /// toward play only while it does. `RuleSet::install_art_data` calls this
+    /// after the rules switch is decided.
+    /// Record which extension switches play in this game and rebuild the
+    /// play set. Shared `Weapon=`/`Damage.Delay=` reads count toward play
+    /// only while Phobos or Kratos plays; `RuleSet::install_art_data` calls
+    /// this after both switches are decided.
+    pub(crate) fn set_play_switches(&mut self, phobos: bool, kratos: bool) {
+        if self.phobos != phobos || self.kratos != kratos {
+            self.phobos = phobos;
+            self.kratos = kratos;
+            self.refresh_anim_types_affecting_play();
+        }
+    }
+
     pub fn anim_presentation_only(&self, image_id: &str) -> bool {
         with_ascii_uppercase(image_id, |key| {
             !self.anim_types_affecting_play.contains(key)
@@ -2634,7 +2769,7 @@ impl ArtRegistry {
         let mut parents: LookupMap<String, Vec<&str>> = LookupMap::default();
         let mut pending = Vec::new();
         for (key, config) in self.anim_runtime_configs.iter() {
-            if config.affects_play() {
+            if config.affects_play(self.phobos, self.kratos) {
                 pending.push(key.as_str());
             }
             for child in [
@@ -4891,5 +5026,44 @@ mod tests {
         let fire = art.anim_runtime_config("FIRE").expect("none FIRE art");
         assert_eq!(fire.phobos_splash_anims, Some(Vec::new()));
         assert_eq!(fire.phobos_small_fire_count, None);
+    }
+
+    #[test]
+    fn phobos_anim_keys_only_affect_play_when_phobos_plays() {
+        let ini = IniFile::from_str(
+            "[SHARED]\nDamage=0\nWeapon=WZAP\nDamage.Delay=2\n\
+             [ONLY]\nDamage=0\nLayer.UseObjectLayer=yes\nAttachedAnimPosition=ground\n\
+             Damage.DealtByInvoker=yes\nDamage.ApplyOncePerLoop=yes\n\
+             Damage.ApplyFirepowerMult=yes\n",
+        );
+        let mut art = ArtRegistry::from_ini(&ini);
+        assert!(art.anim_presentation_only("SHARED"));
+        assert!(art.anim_presentation_only("ONLY"));
+        art.set_play_switches(true, false);
+        assert!(!art.anim_presentation_only("SHARED"));
+        assert!(!art.anim_presentation_only("ONLY"));
+        art.set_play_switches(false, true);
+        assert!(
+            !art.anim_presentation_only("SHARED"),
+            "Kratos's existing read of Weapon= stays play-affecting while Kratos plays"
+        );
+        art.set_play_switches(false, false);
+        assert!(art.anim_presentation_only("SHARED"));
+        assert!(art.anim_presentation_only("ONLY"));
+
+        // The same shared keys retain Ares's existing play classification once
+        // the processed AnimType publishes its Ares `Weapon=`.
+        let mut ares_art =
+            ArtRegistry::from_ini(&IniFile::from_str("[ARES_ANIM]\nDamage=0\nWeapon=WZAP\n"));
+        ares_art
+            .anim_runtime_configs
+            .get_mut("ARES_ANIM")
+            .unwrap()
+            .ares_weapon = Some("WZAP".to_owned());
+        ares_art.refresh_anim_types_affecting_play();
+        assert!(
+            !ares_art.anim_presentation_only("ARES_ANIM"),
+            "Ares reads Weapon= on its own path even with Phobos and Kratos off"
+        );
     }
 }

@@ -59,7 +59,14 @@ pub fn apply_area_damage(
         overlay_registry,
         &mut death,
     );
-    world.apply_ares_emp_detonation(impact, Some(origin.0), warhead, rules, run.effects());
+    world.apply_ares_emp_detonation(
+        impact,
+        Some(origin.0),
+        origin.1,
+        warhead,
+        rules,
+        run.effects(),
+    );
     let navigation = run.finish();
     let receipt = world.absorb_noncombat_damage_effects(rules, death, pings, navigation, effects);
     AreaDamageApply {

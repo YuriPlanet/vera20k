@@ -1793,6 +1793,8 @@ pub(crate) fn spawn_anim_at_world_with_constructor_houses(
         building_anim: false,
         invoker: None,
         invoker_house: None,
+        phobos_firepower_mult: NativeF64Bits::ONE,
+        phobos_attached_position: crate::rules::art_data::AttachedAnimPosition::Default,
         from_death_unit: false,
         death_unit_facing: None,
         death_unit_has_turret: false,

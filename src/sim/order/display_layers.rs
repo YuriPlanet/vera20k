@@ -217,6 +217,17 @@ impl DisplayLayers {
         true
     }
 
+    /// Submit `id` only when its resolved layer differs from the layer it is
+    /// already registered in. Re-submitting an unchanged layer would move the
+    /// id to the end of the layer and advance the submission counter, changing
+    /// same-layer draw order even though nothing moved.
+    pub fn submit_if_layer_changed(&mut self, id: u64, layer: Option<DisplayLayer>) -> bool {
+        if layer.is_some() && self.layer_of(id) == layer {
+            return false;
+        }
+        self.submit(id, layer)
+    }
+
     /// The cached layer is a hint. A stale registration still removes
     /// the first matching member from the same shared or local layers.
     pub fn remove(&mut self, id: u64) -> bool {
@@ -592,8 +603,7 @@ mod tests {
                     .map(|&id| (display.submission_order(id).unwrap(), id))
                     .collect();
                 actual_shared.sort_unstable();
-                let actual_shared: Vec<u64> =
-                    actual_shared.into_iter().map(|(_, id)| id).collect();
+                let actual_shared: Vec<u64> = actual_shared.into_iter().map(|(_, id)| id).collect();
                 assert_eq!(
                     actual_shared, expected_shared,
                     "step {step}: layer {layer} shared submission order"
