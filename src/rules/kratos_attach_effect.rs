@@ -5289,6 +5289,12 @@ pub struct KratosAeAttachFireRules {
     pub affect_terrain: bool,
     pub affect_cell: bool,
     pub filter: KratosAeFilter,
+    pub radial_fire: bool,
+    pub radial_angle: i32,
+    pub radial_z: bool,
+    pub simulate_burst: bool,
+    pub simulate_burst_delay: i32,
+    pub simulate_burst_mode: i32,
 }
 
 impl Default for KratosAeAttachFireRules {
@@ -5310,6 +5316,12 @@ impl Default for KratosAeAttachFireRules {
             affect_terrain: true,
             affect_cell: true,
             filter: KratosAeFilter::new(),
+            radial_fire: false,
+            radial_angle: 180,
+            radial_z: true,
+            simulate_burst: false,
+            simulate_burst_delay: 7,
+            simulate_burst_mode: 0,
         }
     }
 }
@@ -5372,6 +5384,16 @@ impl KratosAeAttachFireRules {
             affect_terrain: section.read_bool("AttachFire.AffectTerrain", current.affect_terrain),
             affect_cell: section.read_bool("AttachFire.AffectCell", current.affect_cell),
             filter,
+            radial_fire: section.read_bool("AttachFire.RadialFire", current.radial_fire),
+            radial_angle: section.read_int("AttachFire.RadialAngle", current.radial_angle),
+            radial_z: section.read_bool("AttachFire.RadialZ", current.radial_z),
+            simulate_burst: section.read_bool("AttachFire.SimulateBurst", current.simulate_burst),
+            simulate_burst_delay: section.read_int(
+                "AttachFire.SimulateBurstDelay",
+                current.simulate_burst_delay,
+            ),
+            simulate_burst_mode: section
+                .read_int("AttachFire.SimulateBurstMode", current.simulate_burst_mode),
         }
     }
 }

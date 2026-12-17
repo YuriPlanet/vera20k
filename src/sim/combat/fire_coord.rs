@@ -1002,6 +1002,78 @@ pub(crate) fn kratos_custom_fire_coordinate(
     })
 }
 
+/// Kratos `RadialFire::GetBulletVelocity` (`Ext/Helper/Weapon.cpp:150`):
+/// a `Burst` fan spread over `RadialAngle` degrees around `facing`, with
+/// optional per-shot Z tilt (`RadialZ`). The native helper returns an
+/// unnormalised vector that `BulletClass::MoveTo` normalises before scaling
+/// by the bullet's speed; VERA's velocity owns both direction and magnitude,
+/// so this returns the direction scaled to `speed` leptons per frame.
+pub(crate) fn kratos_radial_fire_velocity(
+    facing: u16,
+    burst: i32,
+    split_angle: i32,
+    radial_z: bool,
+    index: i32,
+    speed: i32,
+) -> crate::sim::projectile::ProjectileVelocity {
+    use crate::sim::projectile::{ProjectileVelocity, projectile_velocity_magnitude};
+    use crate::util::native_x87::{NativeF64Bits, X87Chop53 as X};
+    let burst = burst.max(1);
+    let index = index.clamp(0, burst - 1);
+    let delta = split_angle / (burst + 1);
+    let angle = delta.wrapping_mul(index + 1);
+    let dir_rad = X::load_f64(crate::util::direction_tables::radians_from_facing16(facing))
+        .expect("a facing's radians are finite");
+    let split_rad = X::load_f64(NativeF64Bits::from_bits(
+        (f64::from(split_angle) * 0.5).to_radians().to_bits(),
+    ))
+    .expect("split angle radians are finite");
+    let angle_rad = X::load_f64(NativeF64Bits::from_bits(
+        f64::from(angle).to_radians().to_bits(),
+    ))
+    .expect("fan angle radians are finite");
+    let total = X::sub(X::add(dir_rad, split_rad), angle_rad);
+    let trig = crate::util::retail_trig::TrigTable::embedded();
+    let cos = f64::from_bits(
+        X::store_f64(trig.cos_from_table(total))
+            .expect("cosine table value is finite")
+            .bits(),
+    );
+    let sin = f64::from_bits(
+        X::store_f64(trig.sin_from_table(total))
+            .expect("sine table value is finite")
+            .bits(),
+    );
+    // `Math::Matrix3D::Translate(256, 0, 0)` and the float `deltaZ` scale.
+    let (mut x, mut y) = (256.0 * cos, -256.0 * sin);
+    let z = if radial_z {
+        let half = burst as f32 / 2.0;
+        if index as f32 - half < 0.0 {
+            index
+        } else {
+            (index - burst + 1).abs()
+        }
+    } else {
+        0
+    };
+    let delta_z = 1.0f32 / (burst as f32 / 2.0 + 1.0);
+    let z = f64::from(delta_z) * f64::from(z);
+    let raw = ProjectileVelocity::from_native(
+        [x, y, z].map(|value| NativeF64Bits::from_bits(value.to_bits())),
+    );
+    let magnitude = projectile_velocity_magnitude(raw);
+    if magnitude == 0.0 || !magnitude.is_finite() {
+        return ProjectileVelocity::new(0, 0, 0);
+    }
+    let scale = f64::from(speed) / magnitude;
+    x = x * scale;
+    y = y * scale;
+    let z = z * scale;
+    ProjectileVelocity::from_native(
+        [x, y, z].map(|value| NativeF64Bits::from_bits(value.to_bits())),
+    )
+}
+
 /// A building's two fire facings, from `+0x388`'s current facing `current`:
 /// the one GetFLH turns its FLH by (vt+0x2A8, `0x00445E50`) and FireAt's
 /// (vt+0x308, `0x0044D7D0`), which picks the 8-way muzzle anim

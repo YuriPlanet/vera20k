@@ -3922,3 +3922,191 @@ fn attach_fire_filter_gates_custom_weapon_targets() {
         "OnlyFireWhenHP allows a shooter inside its percentage range"
     );
 }
+
+fn radial_fire_rules() -> RuleSet {
+    RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [General]\nGravity=6\n\
+         [VehicleTypes]\n0=FIRER\n1=TARGET\n2=RADIALUNIT\n3=RADIALZUNIT\n\
+         4=SIMBURSTUNIT\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=PLAIN\n\
+         [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n\
+         [RADIALUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=RADIAL\n\
+         [RADIALZUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=RADIALZ\n\
+         [SIMBURSTUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=SIMBURST\n\
+         [WeaponTypes]\n0=PLAIN\n1=RADIAL\n2=RADIALZ\n3=SIMBURST\n\
+         [PLAIN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\nBurst=3\n\
+         Projectile=Shell\nSpeed=100\n\
+         [RADIAL]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\nBurst=3\n\
+         Projectile=Shell\nSpeed=100\n\
+         AttachFire.RadialFire=yes\nAttachFire.RadialAngle=90\nAttachFire.RadialZ=no\n\
+         [RADIALZ]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\nBurst=3\n\
+         Projectile=Shell\nSpeed=100\n\
+         AttachFire.RadialFire=yes\nAttachFire.RadialAngle=0\nAttachFire.RadialZ=yes\n\
+         [SIMBURST]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\nBurst=3\n\
+         Projectile=Shell\nSpeed=100\n\
+         AttachFire.SimulateBurst=yes\nAttachFire.SimulateBurstDelay=5\n\
+         AttachFire.SimulateBurstMode=2\n\
+         [Shell]\nROT=0\n\
+         [Warheads]\n0=WH\n\
+         [WH]\nCellSpread=0\n{OVERRIDE_VERSES}"
+    )))
+    .expect("radial fire rules")
+}
+
+fn radial_scene(rules: &RuleSet, seed: u64) -> (Simulation, u64, u64) {
+    let mut sim = crate::sim::arena_fixture::rival_arena(rules, seed);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let firer = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, rules)
+        .expect("firer");
+    let target = sim
+        .spawn_object("TARGET", "Russians", 21, 20, 0, rules)
+        .expect("target");
+    set_firer_facing(&mut sim, firer, 0);
+    let (entity, attack_target) = sim
+        .substrate
+        .entities
+        .get_mut_with_attack_target(firer)
+        .expect("firer attack target");
+    let note = entity.note_names();
+    attack_target.set(Some(crate::sim::combat::TargetKind::Entity(target)), note);
+    (sim, firer, target)
+}
+
+fn custom_weapon_velocities(sim: &Simulation, weapon: &str) -> Vec<[f64; 3]> {
+    let mut values: Vec<[f64; 3]> = sim
+        .projectiles
+        .iter()
+        .filter_map(|(_, projectile)| {
+            (projectile
+                .payload()
+                .installed_weapon()
+                .map(|id| sim.interner.resolve(id))
+                == Some(weapon))
+            .then(|| {
+                let velocity = projectile.velocity();
+                [
+                    f64::from_bits(velocity.x.bits()),
+                    f64::from_bits(velocity.y.bits()),
+                    f64::from_bits(velocity.z.bits()),
+                ]
+            })
+        })
+        .collect();
+    values.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap());
+    values
+}
+
+#[test]
+fn attach_fire_radial_and_simulate_burst_keys_parse_with_native_defaults() {
+    let rules = radial_fire_rules();
+    assert!(rules.kratos());
+    assert!(rules.weapon("RADIAL").is_some());
+    assert!(rules.weapon("RADIALZ").is_some());
+    assert!(rules.weapon("SIMBURST").is_some());
+    let radial_weapon = rules.weapon("RADIAL").unwrap();
+    assert!(radial_weapon.kratos_attach_effect.attach_fire.radial_fire);
+    let plain = &rules
+        .weapon("PLAIN")
+        .unwrap()
+        .kratos_attach_effect
+        .attach_fire;
+    assert!(!plain.radial_fire && !plain.simulate_burst);
+    assert_eq!(plain.radial_angle, 180);
+    assert!(plain.radial_z);
+    assert_eq!(plain.simulate_burst_delay, 7);
+    assert_eq!(plain.simulate_burst_mode, 0);
+    let radial = &rules
+        .weapon("RADIAL")
+        .unwrap()
+        .kratos_attach_effect
+        .attach_fire;
+    assert!(radial.radial_fire);
+    assert_eq!(radial.radial_angle, 90);
+    assert!(!radial.radial_z);
+    let simulate = &rules
+        .weapon("SIMBURST")
+        .unwrap()
+        .kratos_attach_effect
+        .attach_fire;
+    assert!(simulate.simulate_burst);
+    assert_eq!(simulate.simulate_burst_delay, 5);
+    assert_eq!(simulate.simulate_burst_mode, 2);
+}
+
+#[test]
+fn attach_fire_custom_burst_launches_every_shot_and_radial_fire_fans_them() {
+    let rules = radial_fire_rules();
+    let (mut sim, firer, target) = radial_scene(&rules, 0x5A_AA_60);
+    let mut effects = FrameEffects::empty();
+    assert!(sim.fire_custom_weapon_now(
+        firer,
+        crate::sim::combat::TargetKind::Entity(target),
+        "PLAIN",
+        0,
+        &rules,
+        None,
+        &mut effects,
+    ));
+    let plain = custom_weapon_velocities(&sim, "PLAIN");
+    assert_eq!(
+        plain.len(),
+        3,
+        "AttachFire spreads a Burst=3 custom weapon into all three shots"
+    );
+    assert_eq!(plain[0], plain[1]);
+    assert_eq!(plain[1], plain[2]);
+
+    let (mut sim, firer, target) = radial_scene(&rules, 0x5A_AA_61);
+    assert!(sim.fire_custom_weapon_now(
+        firer,
+        crate::sim::combat::TargetKind::Entity(target),
+        "RADIAL",
+        0,
+        &rules,
+        None,
+        &mut effects,
+    ));
+    let radial = custom_weapon_velocities(&sim, "RADIAL");
+    assert_eq!(radial.len(), 3);
+    assert!(
+        radial.iter().all(|velocity| velocity[1] < 0.0),
+        "facing 0 makes the RadialAngle=90 fan face north: {radial:?}"
+    );
+    assert!(
+        radial[0][0] < 0.0 && radial[2][0] > 0.0,
+        "outer shots spread to both sides of the facing"
+    );
+    assert!(
+        radial.iter().all(|velocity| velocity[2] == 0.0),
+        "RadialZ=no keeps every shot in the horizontal plane"
+    );
+}
+
+#[test]
+fn attach_fire_radial_z_tilts_the_middle_shot_upward() {
+    let rules = radial_fire_rules();
+    let (mut sim, firer, target) = radial_scene(&rules, 0x5A_AA_62);
+    assert!(sim.fire_custom_weapon_now(
+        firer,
+        crate::sim::combat::TargetKind::Entity(target),
+        "RADIALZ",
+        0,
+        &rules,
+        None,
+        &mut FrameEffects::empty(),
+    ));
+    let radial = custom_weapon_velocities(&sim, "RADIALZ");
+    assert_eq!(radial.len(), 3);
+    assert!(
+        radial.iter().all(|velocity| velocity[1] < 0.0),
+        "RadialAngle=0 keeps every shot on the firing facing: {radial:?}"
+    );
+    assert_eq!(
+        radial.iter().filter(|velocity| velocity[2] > 0.0).count(),
+        1,
+        "RadialZ gives the odd middle shot a positive Z velocity"
+    );
+}
