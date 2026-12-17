@@ -4408,6 +4408,28 @@ impl GameEntity {
         }
     }
 
+    /// `TechnoStatus::AttackBeaconRecruited = true`.
+    pub(crate) fn set_kratos_attack_beacon_recruited(&mut self, recruited: bool) {
+        if !recruited && !self.seldom.kratos_attach_effects.is_stored() {
+            return;
+        }
+        let mut state = self.take_kratos_attach_effects();
+        state.attack_beacon_recruited = recruited;
+        self.set_kratos_attach_effects(state);
+    }
+
+    /// `TechnoStatus::OnFire_AttackBeaconRecruit`: reads and clears the flag.
+    pub(crate) fn take_kratos_attack_beacon_recruited(&mut self) -> bool {
+        if !self.seldom.kratos_attach_effects.is_stored() {
+            return false;
+        }
+        let mut state = self.take_kratos_attach_effects();
+        let recruited = state.attack_beacon_recruited;
+        state.attack_beacon_recruited = false;
+        self.set_kratos_attach_effects(state);
+        recruited
+    }
+
     pub(crate) fn clear_kratos_attach_effects(&mut self) {
         self.seldom.kratos_attach_effects = Sparse::default();
     }

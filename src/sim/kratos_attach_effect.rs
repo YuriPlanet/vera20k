@@ -299,6 +299,10 @@ pub struct KratosAeState {
     pub turret_spin_time: i32,
     #[serde(default)]
     pub turret_spin_flip: bool,
+    /// `TechnoStatus::AttackBeaconRecruited`: set when an AttackBeacon
+    /// recruits this object; the next `OnFire` clears its target.
+    #[serde(default)]
+    pub attack_beacon_recruited: bool,
     pub stats: KratosAeStats,
 }
 
@@ -313,6 +317,7 @@ impl Default for KratosAeState {
             body_spin_flip: false,
             turret_spin_time: 0,
             turret_spin_flip: false,
+            attack_beacon_recruited: false,
             stats: KratosAeStats::IDENTITY,
         }
     }
@@ -320,7 +325,10 @@ impl Default for KratosAeState {
 
 impl KratosAeState {
     pub fn is_empty(&self) -> bool {
-        self.instances.is_empty() && self.delay_timers.is_empty() && !self.initial_attach_done
+        self.instances.is_empty()
+            && self.delay_timers.is_empty()
+            && !self.initial_attach_done
+            && !self.attack_beacon_recruited
     }
 
     pub fn mark_names(&self, types: &[KratosAeType]) -> Vec<String> {
@@ -1053,7 +1061,11 @@ pub(crate) struct KratosAeGiftBoxAction {
 
 #[derive(Clone)]
 pub(crate) struct KratosAeAutoWeaponAction {
-    host: u64,
+    /// Object that owns the AE instance and its ROF timers.
+    holder: u64,
+    /// `pShooter`: the receiver normally, or its source for an attacker mark
+    /// with `ReceiverAttack=no`.
+    shooter: u64,
     instance: usize,
     weapon_index: i32,
     weapon_name: String,
@@ -2102,16 +2114,60 @@ pub(crate) fn update_entity(
             });
             if !(data.activation.deactive_when_civilian && civilian)
                 && !(data.activation.powered && host_power_off)
-                && data.fire_to_target
             {
-                let target = entities
-                    .get_mut_with_attack_target(id)
-                    .and_then(|(_, attack_target)| attack_target.target());
-                if let Some(target) = target {
+                // `AutoWeaponEffect::TryGetShooterAndTarget`: an attacker mark
+                // lets the receiver shoot its source, or the source shoot the
+                // receiver when `ReceiverAttack=no`; otherwise the receiver
+                // either uses its own target (`FireToTarget=yes`) or a fake
+                // target at its `TargetFLH`.
+                let mut launch: Option<(u64, crate::sim::combat::TargetKind)> = None;
+                let mut end_effect = false;
+                if data.is_attacker_mark {
+                    match state.instances[idx]
+                        .source
+                        .entity
+                        .filter(|source| kratos_entity_alive(entities, *source))
+                    {
+                        Some(source) if data.receiver_attack => {
+                            launch = Some((id, crate::sim::combat::TargetKind::Entity(source)));
+                        }
+                        Some(source) => {
+                            launch = Some((source, crate::sim::combat::TargetKind::Entity(id)));
+                        }
+                        None => end_effect = true,
+                    }
+                } else if !data.receiver_attack {
+                    end_effect = true;
+                } else if data.fire_to_target {
+                    launch = entities
+                        .get_mut_with_attack_target(id)
+                        .and_then(|(_, attack_target)| attack_target.target())
+                        .map(|target| (id, target));
+                } else {
+                    let offset = KratosAeOffset {
+                        offset: data.target_flh,
+                        is_on_turret: data.is_on_turret,
+                        is_on_world: data.is_on_world,
+                        ..Default::default()
+                    };
+                    if let Some(coord) =
+                        kratos_offset_world(entities, interner, rules, id, &offset, frame)
+                    {
+                        let rx = crate::util::lepton::lepton_to_cell(coord.x)
+                            .clamp(0, i32::from(u16::MAX)) as u16;
+                        let ry = crate::util::lepton::lepton_to_cell(coord.y)
+                            .clamp(0, i32::from(u16::MAX)) as u16;
+                        launch = Some((id, crate::sim::combat::TargetKind::Cell(rx, ry)));
+                    }
+                }
+                if end_effect {
+                    state.instances[idx].ended = true;
+                }
+                if let Some((shooter, target)) = launch {
                     let frame_i32 = frame.min(i32::MAX as u32) as i32;
                     let rof_multiplier = state.stats.rof.max(0.0)
                         * entities
-                            .get(id)
+                            .get(shooter)
                             .map(|entity| {
                                 let mut mult = entity.effect_rof_multiplier().max(0.0);
                                 if let Some(obj) = interner.object_type(entity.type_ref(), rules) {
@@ -2148,7 +2204,8 @@ pub(crate) fn update_entity(
                         }
                         let rof_ticks = ((weapon.rof as f64) * rof_multiplier).max(0.0) as i32;
                         actions.auto_weapon.push(KratosAeAutoWeaponAction {
-                            host: id,
+                            holder: id,
+                            shooter,
                             instance: idx,
                             weapon_index: weapon_slot,
                             weapon_name: weapon_name.to_owned(),
@@ -2162,7 +2219,7 @@ pub(crate) fn update_entity(
                         // weapon slot; AutoWeapon still fires it through
                         // `AttachFire::FireCustomWeapon` (own ROF timer, no
                         // host ammo/ROF bookkeeping).
-                        let own_name = entities.get(id).and_then(|entity| {
+                        let own_name = entities.get(shooter).and_then(|entity| {
                             let obj = interner.object_type(entity.type_ref(), rules)?;
                             crate::sim::combat::combat_weapon::get_weapon(
                                 entity,
@@ -5703,6 +5760,7 @@ impl Simulation {
             };
             let note = candidate.note_names();
             attack_target.set(Some(target), note);
+            candidate.set_kratos_attack_beacon_recruited(true);
             recruited += 1;
         }
     }
@@ -6640,7 +6698,7 @@ impl Simulation {
         }
         for action in actions.auto_weapon {
             let fired = self.fire_custom_weapon_now(
-                action.host,
+                action.shooter,
                 action.target,
                 action.weapon_name.as_str(),
                 action.weapon_index,
@@ -6658,7 +6716,7 @@ impl Simulation {
                     .binary_frame()
                     .min(i32::MAX as u32)
                     .saturating_add(action.rof_ticks.max(0) as u32);
-                let host = action.host;
+                let host = action.holder;
                 let instance = action.instance;
                 let fire_once = action.fire_once;
                 if let Some(mut state) = self
@@ -7149,12 +7207,26 @@ impl Simulation {
         if !rules.kratos() {
             return;
         }
-        let Some(entity) = self.substrate.entities.get(holder) else {
-            return;
-        };
         if !kratos_entity_alive(&self.substrate.entities, holder) {
             return;
         }
+        // `TechnoStatus::OnFire_AttackBeaconRecruit`: a unit recruited by an
+        // AttackBeacon drops its forced target after firing once.
+        if self
+            .substrate
+            .entities
+            .get(holder)
+            .is_some_and(|entity| entity.kratos_attach_effects().attack_beacon_recruited)
+            && let Some((entity, attack_target)) =
+                self.substrate.entities.get_mut_with_attack_target(holder)
+        {
+            entity.take_kratos_attack_beacon_recruited();
+            let note = entity.note_names();
+            attack_target.set(None, note);
+        }
+        let Some(entity) = self.substrate.entities.get(holder) else {
+            return;
+        };
         let owner = entity.owner();
         if self.houses.get(&owner).is_none() {
             return;

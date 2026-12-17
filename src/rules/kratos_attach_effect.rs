@@ -4007,6 +4007,12 @@ pub struct KratosAeAutoWeapon {
     pub weapon_types: Vec<String>,
     pub random_types_num: i32,
     pub random_weights: Vec<i32>,
+    /// `AutoWeapon.FireFLH`: firing offset (for `AttachFire` / fake target).
+    pub fire_flh: [i32; 3],
+    /// `AutoWeapon.TargetFLH`, replaced by `FireFLH + MoveTo` when
+    /// `MoveTo` is non-zero.
+    pub target_flh: [i32; 3],
+    pub move_to: [i32; 3],
     pub fire_once: bool,
     pub fire_to_target: bool,
     pub is_on_target: bool,
@@ -4016,6 +4022,7 @@ pub struct KratosAeAutoWeapon {
     pub receiver_attack: bool,
     pub receiver_own_bullet: bool,
     pub attack_from_spawn_owner: bool,
+    pub launch_from_projectile: bool,
     pub elite_enabled: bool,
     pub elite_weapon_index: i32,
     pub elite_weapon_types: Vec<String>,
@@ -4032,6 +4039,9 @@ impl Default for KratosAeAutoWeapon {
             weapon_types: Vec::new(),
             random_types_num: 0,
             random_weights: Vec::new(),
+            fire_flh: [0; 3],
+            target_flh: [0; 3],
+            move_to: [0; 3],
             fire_once: false,
             fire_to_target: false,
             is_on_target: false,
@@ -4041,6 +4051,7 @@ impl Default for KratosAeAutoWeapon {
             receiver_attack: true,
             receiver_own_bullet: true,
             attack_from_spawn_owner: false,
+            launch_from_projectile: false,
             elite_enabled: false,
             elite_weapon_index: -1,
             elite_weapon_types: Vec::new(),
@@ -4085,6 +4096,16 @@ impl KratosAeAutoWeapon {
         let receiver_attack =
             section.read_bool(&format!("{title}ReceiverAttack"), self.receiver_attack);
         let receiver_own_bullet_default = self.receiver_own_bullet && receiver_attack;
+        let fire_flh = section.read_coord3(&format!("{title}FireFLH"), self.fire_flh);
+        let mut target_flh = section.read_coord3(&format!("{title}TargetFLH"), self.target_flh);
+        let move_to = section.read_coord3(&format!("{title}MoveTo"), self.move_to);
+        if move_to != [0; 3] {
+            target_flh = [
+                fire_flh[0].wrapping_add(move_to[0]),
+                fire_flh[1].wrapping_add(move_to[1]),
+                fire_flh[2].wrapping_add(move_to[2]),
+            ];
+        }
         Self {
             activation,
             enabled,
@@ -4092,6 +4113,9 @@ impl KratosAeAutoWeapon {
             weapon_types,
             random_types_num,
             random_weights,
+            fire_flh,
+            target_flh,
+            move_to,
             fire_once: section.read_bool(&format!("{title}FireOnce"), self.fire_once),
             fire_to_target: section.read_bool(&format!("{title}FireToTarget"), self.fire_to_target),
             is_on_target: section.read_bool(&format!("{title}IsOnTarget"), self.is_on_target),
@@ -4107,6 +4131,10 @@ impl KratosAeAutoWeapon {
             attack_from_spawn_owner: section.read_bool(
                 &format!("{title}AttackFromSpawnOwner"),
                 self.attack_from_spawn_owner,
+            ),
+            launch_from_projectile: section.read_bool(
+                &format!("{title}LaunchFromProjectile"),
+                self.launch_from_projectile,
             ),
             elite_enabled,
             elite_weapon_index,

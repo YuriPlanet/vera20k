@@ -1432,6 +1432,43 @@ fn attack_beacon_recruits_a_nearby_idle_unit_to_target_the_host() {
         Some(crate::sim::combat::TargetKind::Entity(target)),
         "recruited unit targets the beacon host"
     );
+    assert!(
+        sim.entities()
+            .get(recruit)
+            .expect("recruit")
+            .kratos_attach_effects()
+            .attack_beacon_recruited,
+        "recruitment sets TechnoStatus::AttackBeaconRecruited"
+    );
+    let mut effects = FrameEffects::empty();
+    sim.kratos_ae_on_fire_target(
+        recruit,
+        0,
+        (22, 20),
+        (20, 20),
+        crate::sim::combat::TargetKind::Entity(target),
+        false,
+        &rules,
+        None,
+        &mut effects,
+    );
+    assert_eq!(
+        sim.entities()
+            .hot_of(recruit)
+            .expect("recruit hot row")
+            .attack_target()
+            .target(),
+        None,
+        "OnFire_AttackBeaconRecruit clears the forced target after one shot"
+    );
+    assert!(
+        !sim.entities()
+            .get(recruit)
+            .expect("recruit")
+            .kratos_attach_effects()
+            .attack_beacon_recruited,
+        "the recruited flag clears on fire"
+    );
 }
 
 #[test]
@@ -2304,6 +2341,76 @@ fn auto_weapon_custom_types_fire_and_respect_per_weapon_rof() {
         after_second, after_first,
         "the per-AE AutoWeapon ROF timer suppresses a same-frame refire"
     );
+}
+
+#[test]
+fn auto_weapon_default_fake_target_fires_without_a_host_target() {
+    let rules = override_rules(
+        "AttachEffectTypes=Auto\n",
+        "[Auto]\nDuration=-1\nAutoWeapon.Types=GUN\nAutoWeapon.FireOnce=yes\n\
+         AutoWeapon.TargetFLH=32,0,0\n",
+    );
+    let (mut sim, firer, _target) = override_scene(&rules);
+    assert!(
+        sim.entities()
+            .hot_of(firer)
+            .expect("firer")
+            .attack_target()
+            .target()
+            .is_none(),
+        "precondition: the host has no target"
+    );
+    sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    assert!(
+        !sim.projectiles.is_empty(),
+        "AutoWeapon launches its weapon toward TargetFLH"
+    );
+    assert!(
+        sim.entities()
+            .get(firer)
+            .expect("firer")
+            .kratos_attach_effects()
+            .instances
+            .is_empty(),
+        "FireOnce consumes the AutoWeapon effect"
+    );
+}
+
+#[test]
+fn auto_weapon_attacker_mark_swaps_the_shooter_for_each_receiver_attack_mode() {
+    for receiver_attack in [true, false] {
+        let rules = override_rules(
+            "",
+            &format!(
+                "\n[Auto]\nDuration=-1\nAutoWeapon.Types=GUN\n\
+                 AutoWeapon.IsAttackerMark=yes\nAutoWeapon.ReceiverAttack={}\n\
+                 AutoWeapon.FireOnce=yes\n",
+                if receiver_attack { "yes" } else { "no" }
+            ),
+        );
+        let (mut sim, firer, target) = override_scene(&rules);
+        let firer_house = sim.entities().get(firer).expect("firer").owner();
+        let attached = sim.kratos_ae_attach_one(
+            target,
+            "Auto",
+            crate::sim::kratos_attach_effect::KratosAeAttachContext {
+                source_entity: Some(firer),
+                source_house: Some(firer_house),
+                ..Default::default()
+            },
+            &rules,
+        );
+        assert!(matches!(
+            attached,
+            crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+                | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+        ));
+        sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+        assert!(
+            sim.projectiles.len() > 0,
+            "IsAttackerMark with ReceiverAttack={receiver_attack} fired GUN"
+        );
+    }
 }
 
 #[test]

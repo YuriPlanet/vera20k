@@ -437,7 +437,8 @@ passenger/ROF/ammo/AE inheritance per `HostData`), `DestroyAnim` (plays
 the configured `Types`/`Random` animation on host death) and `AttackBeacon`
 (`Rate`/`TriggeredTimes`-paced scan of idle/guard units in range, recruiting them by
 base or `EliteData` `Types`/`Nums`/`Rate`/`RangeMin`/`RangeMax`/`Force`/`Count`/`TargetToCell`
-and total `Count` to attack the host or its cell; defaults to the
+and total `Count` to attack the host or its cell; marks recruited units with
+`AttackBeaconRecruited` and clears their forced target after their next shot; defaults to the
 host's own house and deactivates on civilian hosts; uses 3D lepton distance with
 0.5x scaling for airborne aircraft, and filters candidates with `SelectWeapon` +
 warhead-armor versus + `GetFireError` `CanAttack`), and `Animation` (plays
@@ -459,7 +460,7 @@ filling both base and elite gift lists for `GiftBox`/`Host` (overriding `EliteTy
 `WeaponIndex`, `Reload`, `ToTarget`, elite `EliteTypes`/`EliteChances`/`EliteRealLaunch`,
 `Chances`, `RealLaunch`, `TriggeredTimes` and civilian gating; a
 non-`RealLaunch` charge is forced charged before the stock `Launch` consumes it),
-`AutoWeapon` (when `WeaponIndex` is set uses the host's own weapon slot, otherwise selects from `Types` / elite `EliteTypes` with `RandomTypesNum`/`RandomWeights`, fires through `AttachFire::FireCustomWeapon` at the host's current target when `FireToTarget` is set, keeps a per-AE per-weapon-ID ROF timer and ends on `FireOnce` after launch), `ExtraFire` (on each successful host shot fires the configured extra weapons from `ExtraFire.Primary`/`Secondary` or the `ExtraFire.WeaponN` slot map when `WeaponCount>0`, including elite `ElitePrimary`/`EliteSecondary`/`EliteWeaponN`; keeps a per-instance per-weapon ROF timer governed by the weapon's `AttachFire.UseROF`/`CheckROF`, and honours `AttachFire.CheckRange`, `AttachFire.OnlyFireInTransport` and `AttachFire.Feedback` (firing at the host itself); custom shots go through `AttachFire::FireCustomWeapon` and skip `TechnoClass::Fire`, so they do not re-enter `ExtraFire`), `OverrideWeapon` (replaces the fired weapon on the host's real Fire and `Fire_Death_Weapon` paths using the last active AE's `Types`, picking among multiple candidates with `Weights` and the inclusive `MakeTargetPad`/`Hit` semantics; honours `Index` slot filtering, `Chance`, elite `EliteTypes`/`EliteWeights`/`EliteIndex`/`EliteChance` overrides and the `UseToDeathWeapon` death-weapon-only gate; `AttachFire::FireCustomWeapon` custom weapons bypass `TechnoClass::Fire` and are not replaced), `Broadcast` (uses base/elite data by host
+`AutoWeapon` (when `WeaponIndex` is set uses the shooter's own weapon slot, otherwise selects from `Types` / elite `EliteTypes` with `RandomTypesNum`/`RandomWeights`, and fires through `AttachFire::FireCustomWeapon`; `FireToTarget=yes` uses the host's current target, while default `FireToTarget=no` fires at a fake target on the cell derived from `TargetFLH`, overridden by `FireFLH + MoveTo` when `MoveTo` is non-zero; `IsAttackerMark=yes` switches the shooter between host-attacks-source and source-attacks-host by `ReceiverAttack` and ends the AE if the source dies; keeps a per-AE per-weapon-ID ROF timer and ends on `FireOnce` after launch), `ExtraFire` (on each successful host shot fires the configured extra weapons from `ExtraFire.Primary`/`Secondary` or the `ExtraFire.WeaponN` slot map when `WeaponCount>0`, including elite `ElitePrimary`/`EliteSecondary`/`EliteWeaponN`; keeps a per-instance per-weapon ROF timer governed by the weapon's `AttachFire.UseROF`/`CheckROF`, and honours `AttachFire.CheckRange`, `AttachFire.OnlyFireInTransport` and `AttachFire.Feedback` (firing at the host itself); custom shots go through `AttachFire::FireCustomWeapon` and skip `TechnoClass::Fire`, so they do not re-enter `ExtraFire`), `OverrideWeapon` (replaces the fired weapon on the host's real Fire and `Fire_Death_Weapon` paths using the last active AE's `Types`, picking among multiple candidates with `Weights` and the inclusive `MakeTargetPad`/`Hit` semantics; honours `Index` slot filtering, `Chance`, elite `EliteTypes`/`EliteWeights`/`EliteIndex`/`EliteChance` overrides and the `UseToDeathWeapon` death-weapon-only gate; `AttachFire::FireCustomWeapon` custom weapons bypass `TechnoClass::Fire` and are not replaced), `Broadcast` (uses base/elite data by host
 veterancy with power-off/civilian gating), and `Deselect` (deselects the host and rejects
 selection admission while active), and `Paintball` (folds the active
 state's `Color`/`IsHouseColor`/`ChangeColor`/`ChangeBright`/`BrightMultiplier`
@@ -479,8 +480,9 @@ attachment and `EffectData` dynamic activation gates such as `AffectWho` and
 `Powered`/`DeactiveWhenCivilian` on modules still waiting to be wired); `ExtraFire`
 `PrimaryFLH`/`SecondaryFLH`/`WeaponNFLH`, `OnBody`/`OnTarget`, `UseAlternateFLH`,
 `SimulateBurst`/`RadialFire` and the `AttachFire` filter data are not wired; `AutoWeapon`
-fake-target (`FireToTarget=no`) and `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet`
-branches; `GiftBox` `InheritPassenger` (upstream v0.2.4 only parses/serializes it and uses it as a Host default, with no runtime consumer); `AttackBeacon` AE-removal details after `TriggeredTimes` is exhausted; `DamageReaction`/`DamageControl` DamageText UI is not wired (their `Anim`/`AnimFLH`/`AnimDelay` response animations now play). Reflected damage uses the
+`ReceiverOwnBullet` ownership override, `AttackFromSpawnOwner`, `IsOnTarget` firing location
+and `LaunchFromProjectile` timing are not wired (the fake target currently aims at a cell
+rather than a separate point target); `GiftBox` `InheritPassenger` (upstream v0.2.4 only parses/serializes it and uses it as a Host default, with no runtime consumer); `DamageReaction`/`DamageControl` DamageText UI is not wired (their `Anim`/`AnimFLH`/`AnimDelay` response animations now play). Reflected damage uses the
 direct-damage follow-up path with the C4 warhead and `ignore_defenses` rather than gamemd's
 no-warhead `TakeDamage(amount, crewed)` call. Most of their keys are already parsed into the
 data model but not consumed yet.
