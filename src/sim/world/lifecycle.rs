@@ -32,7 +32,7 @@ use super::{
 use super::{FrameEffects, Simulation};
 
 pub use vera20k_sim_world::sim::world::lifecycle_state::{
-    ObjectLifecycle, RemovalFacts, TechnoDiscoveryHistory, TerminalLifetime,
+    BuildingLight, ObjectLifecycle, RemovalFacts, TechnoDiscoveryHistory, TerminalLifetime,
 };
 
 pub(crate) use discovery::discover_techno;
@@ -83,36 +83,6 @@ mod placement;
 mod pointer_expiry;
 pub(crate) mod reveal;
 mod uninit;
-
-/// A building's `HasSpotlight=` fact and its owned `BuildingLightClass`.
-/// Construction copies the fact, and a later Unlimbo recreates the light from
-/// the copy ([`Self::stamp`]). `BuildingClass::Unlimbo @
-/// 0x00441187` constructs the light after placement succeeds and
-/// `BuildingClass::Limbo @ 0x00445D81` UnInits it before the remaining
-/// building-count and base-node teardown, and the frame's drain deletes it;
-/// the building owns one only while placed with `HasSpotlight=yes`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct BuildingLight {
-    spotlight_capable: bool,
-    light: Option<u64>,
-}
-impl BuildingLight {
-    pub(crate) fn stamp(&mut self, has_spotlight: bool) {
-        self.spotlight_capable = has_spotlight;
-    }
-    pub(crate) const fn spotlight_capable(self) -> bool {
-        self.spotlight_capable
-    }
-    pub(crate) const fn light(self) -> Option<u64> {
-        self.light
-    }
-    pub(super) fn attach(&mut self, id: u64, _: crate::sim::game_entity::NameNote) {
-        self.light = Some(id);
-    }
-    pub(super) fn take(&mut self) -> Option<u64> {
-        self.light.take()
-    }
-}
 
 /// The control value `DispatchPointerExpiredCleanup @ 0x007258D0` forwards to
 /// every listener's `PointerExpired` slot (`vt+0x28`), i.e. the third argument

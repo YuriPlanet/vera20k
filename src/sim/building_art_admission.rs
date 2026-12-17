@@ -33,22 +33,7 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::LifecycleOutput;
 
-/// HasEngineer, `BuildingClass+0x6CC`. The constructor clears it; every
-/// changed-owner Building path sets it (`0x004484AF`), including transfers
-/// without an engineer. An authored `NeedsEngineer=` building without it
-/// starts disabled. Never infer it from the owner.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct HasEngineer {
-    set: bool,
-}
-
-impl HasEngineer {
-    /// The building has had an engineer, or a new owner.
-    pub(crate) const fn is_set(self) -> bool {
-        self.set
-    }
-}
+pub(crate) use vera20k_sim_world::sim::building_art_admission_state::HasEngineer;
 
 /// Building452480 / ChangeOwner4484C6: this differs from Type.Powered
 /// constructor policy. Light614 and powered-slot pause share this owner;
@@ -174,7 +159,7 @@ pub(crate) fn disable_returned_tech_building(
     let Some(entity) = entities.get_mut(id) else {
         return;
     };
-    entity.building.building_has_engineer.set = false;
+    entity.building.building_has_engineer.revoke();
     // Left for the world caller ([`CallFollowUp::BuildingStuff`]), which
     // makes it when its call returns.
     call_follow_ups.push(CallFollowUp::BuildingStuff { id, enabled: false });
@@ -195,7 +180,7 @@ pub(crate) fn enable_building_after_owner_change(
     if entity.category() != crate::map::entities::EntityCategory::Structure {
         return;
     }
-    entity.building.building_has_engineer.set = true;
+    entity.building.building_has_engineer.grant();
     if interner
         .object_type(entity.type_ref(), rules)
         .is_some_and(|o| o.needs_engineer)

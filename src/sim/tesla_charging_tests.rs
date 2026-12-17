@@ -524,7 +524,7 @@ fn snapshot_preserves_order_intent_and_stale_latch_then_rejects_invalid_referenc
             .unwrap()
             .building
             .tesla_charge
-            .chargers = invalid;
+            .set_chargers_for_test(invalid);
         let bytes = GameSnapshot::save(&f.sim, 0, 0, "Tesla-invalid", 0);
         let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
         assert!(matches!(
@@ -546,7 +546,7 @@ fn hash_distinguishes_charger_order_weapon_latch_and_foot_intent() {
         .unwrap()
         .building
         .tesla_charge
-        .chargers = f.troopers.to_vec();
+        .set_chargers_for_test(f.troopers.to_vec());
     let list = f.sim.state_hash();
     assert_ne!(initial, list);
     f.sim
@@ -556,8 +556,7 @@ fn hash_distinguishes_charger_order_weapon_latch_and_foot_intent() {
         .unwrap()
         .building
         .tesla_charge
-        .chargers
-        .reverse();
+        .set_chargers_for_test(f.troopers.iter().rev().copied().collect());
     let order = f.sim.state_hash();
     assert_ne!(list, order);
     f.sim
@@ -567,7 +566,7 @@ fn hash_distinguishes_charger_order_weapon_latch_and_foot_intent() {
         .unwrap()
         .building
         .tesla_charge
-        .overpowered = true;
+        .overpower();
     let latch = f.sim.state_hash();
     assert_ne!(order, latch);
     f.sim

@@ -4,8 +4,6 @@
 //! owns transitions and completes in the object's Techno AI turn. Only the
 //! separate Building +604 hold clock belongs to the Gate owner.
 
-use std::hash::{Hash, Hasher};
-
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
@@ -16,7 +14,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
-use crate::sim::mission::{MissionId, MissionTimer, MissionType};
+use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::world::FrameChannel;
@@ -24,33 +22,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::building_enter_idle_mode;
 
-/// Stable-open hold timer (+604), distinct from Door+350 and dispatch+C8.
-/// Every Gate seed writes duration+60C and nominal+610 to the same value;
-/// subsequent reads leave both untouched.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct BuildingGateRuntime {
-    hold_timer: MissionTimer,
-}
-
-impl Default for BuildingGateRuntime {
-    fn default() -> Self {
-        Self::at_frame(0)
-    }
-}
-
-impl BuildingGateRuntime {
-    /// Building constructor43B7CB..43B7DD anchors +604 at construction.
-    pub(crate) fn at_frame(frame: u32) -> Self {
-        Self {
-            hold_timer: MissionTimer::armed(frame, 0),
-        }
-    }
-
-    pub(crate) fn hash_state(self, hasher: &mut impl Hasher) {
-        self.hold_timer.duration().hash(hasher);
-        self.hold_timer.start_frame().hash(hasher);
-    }
-}
+pub(crate) use vera20k_sim_world::sim::gate_runtime_state::BuildingGateRuntime;
 
 /// Map578AD0: walk Ground +E4 in list order, skipping the mover. The Gate
 /// owner's directional alliance chooses Building452540 or4525F0. Only the
@@ -233,8 +205,7 @@ pub(crate) fn mission_open(
                     .building
                     .building_gate
                     .get_or_insert_with(Default::default)
-                    .hold_timer
-                    .arm(now, hold_ticks);
+                    .hold(now, hold_ticks);
                 return Simulation::mission_rate_epilogue_for(
                     &mut *rng,
                     &*substrate,
@@ -257,8 +228,7 @@ pub(crate) fn mission_open(
                 .building
                 .building_gate
                 .get_or_insert_with(Default::default)
-                .hold_timer
-                .arm(now, hold_ticks);
+                .hold(now, hold_ticks);
             //44E550 plays GateDown after starting the door; a game without
             // Ares leaves that stock sound and its redraw a residual.
             if ares && opened {
@@ -322,8 +292,8 @@ pub(crate) fn mission_open(
                 .get_or_insert_with(Default::default);
             if obstructed {
                 //44E69F: reseed; never decrement/reanchor on a read.
-                gate.hold_timer.arm(now, hold_ticks);
-            } else if gate.hold_timer.due(now) {
+                gate.hold(now, hold_ticks);
+            } else if gate.hold_timer().due(now) {
                 mission.set_handler_state(3);
             }
             Simulation::mission_rate_epilogue_for(
@@ -479,12 +449,10 @@ mod tests {
             other => panic!("unknown native phase {other}"),
         }
         let hold = &row["initial"]["hold"];
-        gate.building.building_gate = Some(BuildingGateRuntime {
-            hold_timer: MissionTimer::armed(
-                hold[0].as_i64().unwrap() as u32,
-                hold[1].as_i64().unwrap() as u32,
-            ),
-        });
+        gate.building.building_gate = Some(BuildingGateRuntime::held_for_test(
+            hold[0].as_i64().unwrap() as u32,
+            hold[1].as_i64().unwrap() as u32,
+        ));
         gate_hot.mission_mut_for_test().apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(input["current"].as_i64().unwrap_or(24) as i32),
             suspended: MissionId::NONE,
@@ -596,7 +564,7 @@ mod tests {
             native["door"],
             "{context}: Door timer"
         );
-        let hold = entity.building.building_gate.unwrap().hold_timer;
+        let hold = entity.building.building_gate.unwrap().hold_timer();
         // Native+610 is a separate nominal value, but every Gate writer
         // seeds it identically with60C and no retained read mutates either.
         assert_eq!(
@@ -851,8 +819,7 @@ mod tests {
                 "{name}: no copied Door or mission fields"
             );
             let hash = sim.state_hash();
-            let timer = &mut sim
-                .substrate
+            sim.substrate
                 .entities
                 .get_mut(GATE)
                 .unwrap()
@@ -860,8 +827,7 @@ mod tests {
                 .building_gate
                 .as_mut()
                 .unwrap()
-                .hold_timer;
-            timer.set_start_frame_for_test(timer.start_frame().wrapping_add(1));
+                .shift_hold_start_for_test(1);
             assert_ne!(sim.state_hash(), hash, "{name}: hold anchor in world hash");
             sim.substrate
                 .entities

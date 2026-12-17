@@ -54,9 +54,13 @@ pub mod sim {
     pub mod bounce;
     #[cfg(any(test, feature = "test-support"))]
     pub mod bridge_hierarchy_fixture;
+    pub mod building_art_admission_state;
     pub mod building_art_state;
     pub mod building_construction;
     pub mod building_entry_state;
+    pub mod building_power_state;
+    pub mod building_upgrades_state;
+    pub mod c4_plant_state;
     pub mod capture_manager_state;
     pub mod cell_kernel_math;
     pub mod cell_neighbors_state;
@@ -65,10 +69,12 @@ pub mod sim {
     pub mod command_queue;
     pub mod components;
     pub mod credit_income_state;
+    pub mod crew_survival_state;
     pub mod debug_event_log_state;
     pub mod deploy_state;
     pub mod flashing_state;
     pub mod game_entity_state;
+    pub mod gate_runtime_state;
     pub mod house_threat_state;
     pub mod house_tracking_state;
     pub mod infantry_state;
@@ -76,6 +82,8 @@ pub mod sim {
     pub mod locomotor_lift_state;
     pub mod mcv_deploy_state;
     pub mod occupancy_buckets;
+    pub mod power_system_state;
+    pub mod powered_unit_state;
     pub mod shield_state;
     pub mod slave_manager_state;
     pub mod spawn_manager_state;
@@ -144,6 +152,7 @@ pub mod sim {
     }
 
     pub mod docking {
+        pub mod bunker_install_state;
         pub mod bunker_link_state;
     }
 
@@ -307,10 +316,12 @@ pub mod sim {
     }
 
     pub mod world {
+        pub mod building_missions_state;
         pub mod construction_state;
         pub mod crash_state;
         pub mod foot_patrol_state;
         pub mod frame_channel;
+        pub mod gap_generator_state;
         pub mod lifecycle_state;
         pub mod move_sound_state;
         pub mod mover_facts_state;

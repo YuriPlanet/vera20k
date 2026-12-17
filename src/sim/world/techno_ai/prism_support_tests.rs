@@ -704,8 +704,8 @@ fn prism_cadence_matches_the_original() {
                     .collect();
                 assert!(armed.len() <= 1, "{at}: one arm per handler");
                 let recruit = armed.iter().find_map(|&(other, fire)| {
-                    let beam = fire.remaining_ticks == DELAY
-                        && matches!(fire.fire, DelayedFire::SupportBeam { .. });
+                    let beam = fire.remaining_ticks() == DELAY
+                        && matches!(fire.fire(), DelayedFire::SupportBeam { .. });
                     (other != id && beam).then(|| fixture.name(other).to_string())
                 });
                 assert_eq!(

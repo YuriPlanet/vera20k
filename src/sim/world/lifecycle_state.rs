@@ -179,7 +179,7 @@ impl TerminalLifetime {
 /// Two type facts the removal paths read, copied onto the object:
 /// - `ObjectClass::Limbo` (`0x005F4D30`) dirties the AlphaImage-sized rect
 ///   around GetCoords when the type's AlphaImage (`+0xAC`) loaded
-///   ([`LifecycleOutput::DirtyTacticalRect`]). No production path sets the
+///   (`LifecycleOutput::DirtyTacticalRect`). No production path sets the
 ///   fact: that rect only clears the object's glow, and the tactical A plane
 ///   redraws whenever its glow list changes (`alpha_shape`).
 /// - `Occupier=`, which `FootClass::PointerExpired` (`0x004D9960`) tests to
@@ -368,5 +368,36 @@ impl TechnoDiscoveryHistory {
     /// Install a fixture's represented-human discovery bits.
     pub fn set_network_human_discovery_for_test(&mut self, views: u32) {
         self.network_human_discovery = views;
+    }
+}
+
+/// A building's `HasSpotlight=` fact and its owned `BuildingLightClass`.
+/// Construction copies the fact, and a later Unlimbo recreates the light from
+/// the copy ([`Self::stamp`]). `BuildingClass::Unlimbo @
+/// 0x00441187` constructs the light after placement succeeds and
+/// `BuildingClass::Limbo @ 0x00445D81` UnInits it before the remaining
+/// building-count and base-node teardown, and the frame's drain deletes it;
+/// the building owns one only while placed with `HasSpotlight=yes`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct BuildingLight {
+    spotlight_capable: bool,
+    light: Option<u64>,
+}
+
+impl BuildingLight {
+    pub fn stamp(&mut self, has_spotlight: bool) {
+        self.spotlight_capable = has_spotlight;
+    }
+    pub const fn spotlight_capable(self) -> bool {
+        self.spotlight_capable
+    }
+    pub const fn light(self) -> Option<u64> {
+        self.light
+    }
+    pub fn attach(&mut self, id: u64, _: crate::sim::authority_tokens::NameNote) {
+        self.light = Some(id);
+    }
+    pub fn take(&mut self) -> Option<u64> {
+        self.light.take()
     }
 }

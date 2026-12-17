@@ -113,6 +113,7 @@ use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::native_x87::object_distance;
 
 pub(crate) use vera20k_sim_world::sim::building_entry_state::BuildingEntryLatches;
+pub(crate) use vera20k_sim_world::sim::building_entry_state::GrindingWeaponState;
 
 /// EnterBioReactor's decision (`0x004DFB87..0x004DFC81`) over its walk:
 /// each absorber from the house list's last entry as `(id, answered ROGER,
@@ -161,45 +162,6 @@ fn pick_nearest_admitted(
 fn garrison_seek_reissues(pick: u64, nav_com: Option<NavTargetRef>, mission: MissionId) -> bool {
     let heading = nav_com == Some(NavTargetRef::object(pick));
     !(heading && mission == MissionId::from_known(MissionType::Capture))
-}
-
-/// The Phobos grinder weapon's own accumulator and ROF stamp
-/// (`BuildingExt::GrindingWeapon_LastFiredFrame`/`_AccumulatedCredits`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct GrindingWeaponState {
-    last_fired_frame: i64,
-    accumulated_credits: i32,
-}
-
-impl GrindingWeaponState {
-    /// Phobos `GrindingWeapon_AccumulatedCredits += refund`, with saturation
-    /// where an authored refund could overflow the native `int`.
-    pub(crate) fn accumulate_refund(&mut self, refund: i32) {
-        self.accumulated_credits = self.accumulated_credits.saturating_add(refund);
-    }
-
-    /// `Unsorted::CurrentFrame >= LastFiredFrame + Grinding.Weapon.ROF` and
-    /// `AccumulatedCredits >= Grinding.Weapon.RequiredCredits`.
-    pub(crate) fn ready_to_fire(&self, frame: i64, rof: i32, required_credits: i32) -> bool {
-        frame >= self.last_fired_frame.saturating_add(i64::from(rof))
-            && self.accumulated_credits >= required_credits
-    }
-
-    /// `DoGrindingExtras` records the shot frame and clears the accumulator.
-    pub(crate) fn record_fire(&mut self, frame: i64) {
-        self.last_fired_frame = frame;
-        self.accumulated_credits = 0;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_last_fired_frame_for_test(&mut self, frame: i64) {
-        self.last_fired_frame = frame;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn state_for_test(&self) -> (i64, i32) {
-        (self.last_fired_frame, self.accumulated_credits)
-    }
 }
 
 /// Phobos `BuildingExt::CanGrindTechno` (`Ext/Building/Body.cpp:228..262`):

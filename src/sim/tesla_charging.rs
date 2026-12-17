@@ -42,23 +42,13 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF64Bits};
-use serde::{Deserialize, Serialize};
 
+pub(crate) use vera20k_sim_world::sim::tesla_charging_state::BuildingCharge;
 pub use vera20k_sim_world::sim::tesla_charging_state::TeslaCharger;
 
 #[cfg(all(test, tests_sim_t_z))]
 #[path = "tesla_charging_tests.rs"]
 mod tests;
-
-/// Building+66C's ordered pointers and +661's independent weapon latch.
-/// Constructor43B889/43B8D6 clears both. Save4541B2..4541F8 writes the list
-/// in order; Load453FD8..45406B restores and swizzles it. The raw object save
-/// and no-init constructor43B680 preserve +661 without re-sampling power.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct BuildingCharge {
-    chargers: Vec<u64>,
-    overpowered: bool,
-}
 
 impl crate::sim::game_entity::GameEntity {
     /// Whether this object is charging a coil ([`TeslaCharger::is_active`]).
@@ -67,83 +57,49 @@ impl crate::sim::game_entity::GameEntity {
     }
 }
 
-impl BuildingCharge {
-    pub(crate) fn chargers(&self) -> &[u64] {
-        &self.chargers
-    }
+/// The total charge layers `charge`'s retained chargers contribute for
+/// Phobos' AI latch: only a charger whose current secondary weapon has
+/// `ElectricAssault=yes` remains in the list, and its
+/// `ElectricAssaultLevel` is added. Stock counts one per charger.
+pub(crate) fn charge_levels(
+    charge: &BuildingCharge,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+) -> i32 {
+    levels(charge, entities, interner, rules, true)
+}
 
-    /// The total charge layers the retained chargers contribute for Phobos'
-    /// AI latch: only a charger whose current secondary weapon has
-    /// `ElectricAssault=yes` remains in the list, and its
-    /// `ElectricAssaultLevel` is added. Stock counts one per charger.
-    pub(crate) fn charge_levels(
-        &self,
-        entities: &EntityStore,
-        interner: &StringInterner,
-        rules: &RuleSet,
-    ) -> i32 {
-        self.levels(entities, interner, rules, true)
-    }
+/// Phobos' power-gate hook sums the secondary warhead's
+/// `ElectricAssaultLevel` for every charger `charge` retains that still has
+/// a weapon and warhead. Unlike [`charge_levels`], it neither requires
+/// `ElectricAssault=yes` nor removes stale entries; it only reads the list.
+pub(crate) fn operational_charge_levels(
+    charge: &BuildingCharge,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+) -> i32 {
+    levels(charge, entities, interner, rules, false)
+}
 
-    /// Phobos' power-gate hook sums the secondary warhead's
-    /// `ElectricAssaultLevel` for every retained charger that still has a
-    /// weapon and warhead. Unlike [`Self::charge_levels`], it neither requires
-    /// `ElectricAssault=yes` nor removes stale entries; it only reads the list.
-    pub(crate) fn operational_charge_levels(
-        &self,
-        entities: &EntityStore,
-        interner: &StringInterner,
-        rules: &RuleSet,
-    ) -> i32 {
-        self.levels(entities, interner, rules, false)
+fn levels(
+    charge: &BuildingCharge,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    require_electric_assault: bool,
+) -> i32 {
+    if !rules.phobos() {
+        return i32::try_from(charge.chargers().len()).unwrap_or(i32::MAX);
     }
-
-    fn levels(
-        &self,
-        entities: &EntityStore,
-        interner: &StringInterner,
-        rules: &RuleSet,
-        require_electric_assault: bool,
-    ) -> i32 {
-        if !rules.phobos() {
-            return i32::try_from(self.chargers.len()).unwrap_or(i32::MAX);
-        }
-        self.chargers
-            .iter()
-            .filter_map(|&id| {
-                charger_electric_assault_level(
-                    entities,
-                    interner,
-                    rules,
-                    id,
-                    require_electric_assault,
-                )
-            })
-            .fold(0i32, i32::wrapping_add)
-    }
-
-    pub(crate) fn is_overpowered(&self) -> bool {
-        self.overpowered
-    }
-
-    pub(crate) fn is_default(&self) -> bool {
-        self.chargers.is_empty() && !self.overpowered
-    }
-
-    /// Building::PointerExpired44EA77..44EAB6 removes the first matching
-    /// pointer for either callback control, without changing +661.
-    pub(crate) fn pointer_expired(&mut self, id: u64) {
-        if let Some(index) = self.chargers.iter().position(|&charger| charger == id) {
-            self.chargers.remove(index);
-        }
-    }
-
-    /// Building::MoveOverpowererToBack452820. A repeat hit refreshes order
-    /// without counting the same infantry twice.
-    fn refresh(&mut self, id: u64, _: crate::sim::game_entity::NameNote) {
-        self.pointer_expired(id);
-        self.chargers.push(id);
-    }
+    charge
+        .chargers()
+        .iter()
+        .filter_map(|&id| {
+            charger_electric_assault_level(entities, interner, rules, id, require_electric_assault)
+        })
+        .fold(0i32, i32::wrapping_add)
 }
 
 fn charger_electric_assault_level(
@@ -194,7 +150,7 @@ impl Simulation {
                 .unwrap()
                 .building
                 .tesla_charge
-                .overpowered = true;
+                .overpower();
         }
     }
 
@@ -211,7 +167,7 @@ impl Simulation {
         id: u64,
     ) {
         let building = substrate.entities.get(id).unwrap();
-        let count = building.building.tesla_charge.chargers.len();
+        let count = building.building.tesla_charge.chargers().len();
         let phobos = rules.phobos();
         // Reverse stable removal is native's order; no temporary list or
         // unconditional mutable store access is needed for unchanged chargers.
@@ -222,7 +178,7 @@ impl Simulation {
                 .unwrap()
                 .building
                 .tesla_charge
-                .chargers[index];
+                .chargers()[index];
             let keeps_target =
                 substrate.entities.attack_target_of(charger) == Some(TargetKind::Entity(id));
             let keeps_warhead = !phobos
@@ -241,19 +197,19 @@ impl Simulation {
                     .unwrap()
                     .building
                     .tesla_charge
-                    .chargers
-                    .remove(index);
+                    .prune_charger(index);
             }
         }
         let building = substrate.entities.get(id).unwrap();
         let Some(object) = interner.object_type(building.type_ref(), rules) else {
             return;
         };
-        let levels =
-            building
-                .building
-                .tesla_charge
-                .charge_levels(&substrate.entities, interner, rules);
+        let levels = charge_levels(
+            &building.building.tesla_charge,
+            &substrate.entities,
+            interner,
+            rules,
+        );
         let full_power = || {
             power_states.get(&building.owner()).is_none_or(|power| {
                 let (output, drain) = power.effective_totals();
@@ -272,14 +228,14 @@ impl Simulation {
         } else {
             levels >= 3 || (levels >= 1 && building.building_online() && full_power())
         };
-        if building.building.tesla_charge.overpowered != overpowered {
+        if building.building.tesla_charge.is_overpowered() != overpowered {
             substrate
                 .entities
                 .get_mut(id)
                 .unwrap()
                 .building
                 .tesla_charge
-                .overpowered = overpowered;
+                .latch_overpowered(overpowered);
         }
     }
 }

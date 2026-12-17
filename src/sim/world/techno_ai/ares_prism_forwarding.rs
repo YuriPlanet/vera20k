@@ -308,7 +308,7 @@ fn remove_from_network(entities: &mut EntityStore, id: u64, cease: bool) {
         entity.seldom.ares.ares_prism.charge_delay = 0;
         entity.seldom.ares.ares_prism.modifier_reserve = 0;
         entity.seldom.ares.ares_prism.damage_reserve = 0;
-        entity.building.pending_building_fire.pending = None;
+        entity.building.pending_building_fire.cancel();
     }
     set_support_target(entities, id, None);
     let count = entities
@@ -565,9 +565,10 @@ pub(super) fn mission_attack_prism(
         }
         Some(DelayedFire::SupportBeam { .. }) => {
             if let Some(entity) = substrate.entities.get_mut(id) {
-                if let Some(pending) = entity.building.pending_building_fire.pending.as_mut() {
-                    pending.fire = DelayedFire::Weapon(slot);
-                }
+                entity
+                    .building
+                    .pending_building_fire
+                    .fire_weapon_instead(slot);
                 entity.seldom.ares.ares_prism.modifier_reserve = 0;
                 entity.seldom.ares.ares_prism.damage_reserve = 0;
             }
@@ -1047,7 +1048,10 @@ fn charge_delay_set(
         .wrapping_add(link_fire)
         .wrapping_sub(entity.building.pending_building_fire.remaining_ticks());
     entity.seldom.ares.ares_prism.charge_delay = delay;
-    entity.building.prism_support_count.count = longest_chain.wrapping_sub(chain);
+    entity
+        .building
+        .prism_support_count
+        .count_chain_links(longest_chain.wrapping_sub(chain));
     if delay == 0 {
         start_charge_anim(
             object_placement_scope_depth,
@@ -1374,7 +1378,7 @@ pub(super) fn update_prism(
     }
     remove_all_senders(entities, id);
     if let Some(entity) = entities.get_mut(id) {
-        entity.building.prism_support_count.count = 0;
+        entity.building.prism_support_count.reset();
     }
     set_support_target(entities, id, None);
 }
@@ -1465,6 +1469,6 @@ fn fire_laser(
     let now = session.binary_frame() as i32;
     if let Some(entity) = entities.get_mut(id) {
         entity.start_prism_support_downtime(now, rearm);
-        entity.building.prism_support_count.count = 0;
+        entity.building.prism_support_count.reset();
     }
 }
