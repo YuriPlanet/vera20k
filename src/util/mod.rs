@@ -86,6 +86,8 @@ pub mod native_file_time;
 pub mod native_file_name;
 
 pub mod native_affine;
+pub mod voxel_pose;
+pub mod voxel_slope;
 
 // Platform services retain the standard-library types on native targets.
 pub mod file_system;

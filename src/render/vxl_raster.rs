@@ -15,17 +15,17 @@ use glam::{Mat3, Mat4, Vec3, Vec4};
 use crate::assets::hva_file::HvaFile;
 use crate::assets::vpl_file::VplFile;
 use crate::assets::vxl_file::{VxlFile, VxlLimb};
-#[cfg(any(test, feature = "test-support"))]
-use crate::map::voxel_pose::voxel_tilt_applies;
-use crate::map::voxel_pose::{
-    VxlSlopeBlend, compute_slope_blend_rotation, compute_slope_rotation,
-    crash_fly_locomotor_matrix as voxel_crash_locomotor_matrix, ground_locomotor_matrix,
-    normal_fly_locomotor_matrix, voxel_body_facing, voxel_tilt_frame,
-};
 use crate::render::vxl_normals;
 #[cfg(any(test, feature = "test-support"))]
 use crate::rules::voxel_asset_catalog::voxel_tilt_half_sizes;
 use crate::util::native_affine as affine;
+#[cfg(any(test, feature = "test-support"))]
+use crate::util::voxel_pose::voxel_tilt_applies;
+use crate::util::voxel_pose::{
+    VxlSlopeBlend, compute_slope_blend_rotation, compute_slope_rotation,
+    crash_fly_locomotor_matrix as voxel_crash_locomotor_matrix, ground_locomotor_matrix,
+    normal_fly_locomotor_matrix, voxel_body_facing, voxel_tilt_frame,
+};
 
 #[path = "vxl_native.rs"]
 mod native;
@@ -223,7 +223,7 @@ fn voxel_rocket_locomotor_matrix(step: u8, pitch: f32) -> Mat4 {
 /// `LocomotionClass::Draw_Matrix @ 0x0055A730` between a lift and a shifted,
 /// rolled and pitched frame, `T_z * F * (T_xy * R_x(roll) * R_y(pitch))`, each
 /// product `MatrixMultiply @ 0x005AF980` in the native order. The offsets are
-/// the whole voxels [`crate::map::voxel_pose::voxel_tilt_offsets`] keeps the tilted body's rim on;
+/// the whole voxels [`voxel_tilt_frame`] keeps the tilted body's rim on;
 /// the in-place rotations share the native table/float-store owners.
 fn voxel_jumpjet_tilt_locomotor_matrix(step: u8, angles: [f32; 2], half_sizes: [f32; 2]) -> Mat4 {
     let (lift, frame) = voxel_tilt_frame(angles, half_sizes);
@@ -241,7 +241,7 @@ pub struct GroundPose {
     /// `TunnelLocomotionClass::Draw_Matrix @ 0x00729B40` rotates the facing
     /// matrix by Y alone, with none of the Drive/Ship support offsets. The
     /// body therefore pivots at its own origin and sinks, which is why the
-    /// tunnel arm cannot share [`crate::map::voxel_pose::ground_locomotor_matrix`].
+    /// tunnel arm cannot share [`crate::util::voxel_pose::ground_locomotor_matrix`].
     pub tunnel_tilt: Option<f32>,
     pub body_facing: u8,
     pub slope_blend: Option<VxlSlopeBlend>,
@@ -259,7 +259,7 @@ pub fn ground_unit_pose_matrices(
     barrel_pitch: i8,
 ) -> [Mat4; 3] {
     let body = match pose.tunnel_tilt {
-        Some(angle) => crate::map::voxel_pose::tunnel_locomotor_matrix(
+        Some(angle) => crate::util::voxel_pose::tunnel_locomotor_matrix(
             voxel_facing_step(pose.body_facing),
             angle,
         ),
