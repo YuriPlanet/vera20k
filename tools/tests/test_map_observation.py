@@ -3740,6 +3740,24 @@ class MapObservationTests(unittest.TestCase):
             with self.assertRaises(observation.ValidationError):
                 observation._building(invalid, 'building')
 
+    def test_jumpjet_flight_parameter_generations_are_complete_and_typed(self):
+        base = dict(turn_rate=4, speed=14, height=500, deviation=-1, climb_bits=1,
+                    crash_bits=2, accel_bits=3, wobbles_bits=4, no_wobbles=False)
+        switches = dict(climb_ignore_building=True, rotate_on_crash=False, allow_layer_deviation=True)
+        modern = dict(base, **switches, crash_rot=-1)
+        for valid in (base, dict(base, **switches), modern, dict(modern, crash_rot=256)):
+            original = valid.copy()
+            observation._jumpjet_params(valid, 'params')
+            self.assertEqual(valid, original)
+        invalid = [dict(base, crash_rot=-1), dict(modern, other=True)]
+        for key in switches:
+            invalid.append({k: v for k, v in modern.items() if k != key})
+            invalid.append({**modern, key: 0})
+        invalid.extend(dict(modern, crash_rot=value) for value in (True, 1.0, None, 1 << 31, -(1 << 31) - 1))
+        for params in invalid:
+            with self.subTest(params=params), self.assertRaises(ValidationError):
+                observation._jumpjet_params(params, 'params')
+
     def test_animation_runtime_flags_are_optional_and_strict(self):
         legacy = self.building()['animation_slots'][0]['animation']['runtime']
         legacy.pop('temporal_paused')
