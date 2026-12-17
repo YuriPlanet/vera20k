@@ -4843,6 +4843,43 @@ fn stand_motion_rules(stand_extra: &str, master_extra: &str, gift_extra: &str) -
     rules
 }
 
+fn stand_train_rules(host_extra: &str, ae_sections: &str) -> RuleSet {
+    let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FIRER\n1=GIFT\n2=GIFT2\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
+         [Warheads]\n0=WH\n\
+         [WH]\nCellSpread=0\n\
+         [GIFT]\nStrength=100\nArmor=none\nSpeed=6\nTrainable=yes\nCost=1000\nPrimary=GUN\nLocomotor=Drive\n\
+         [GIFT2]\nStrength=100\nArmor=none\nSpeed=6\nTrainable=yes\nCost=1000\nPrimary=GUN\nLocomotor=Drive\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nTrainable=yes\nCost=1000\n{host_extra}\
+         {ae_sections}"
+    )))
+    .expect("stand train rules");
+    assert!(rules.kratos(), "Stand keys switch Kratos on");
+    rules
+}
+
+fn train_stand_world(sim: &Simulation, id: u64) -> [i32; 3] {
+    let coord = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(id).unwrap().position,
+    );
+    [coord.x, coord.y, coord.z]
+}
+
+fn set_train_master_world(sim: &mut Simulation, master: u64, to: [i32; 3]) {
+    if let Some(entity) = sim.entities_mut_for_test().get_mut(master) {
+        entity
+            .position
+            .put_location(crate::sim::sim_geo::DriveCoord {
+                x: to[0],
+                y: to[1],
+                z: to[2],
+            });
+    }
+}
+
 fn record_stand_kill(sim: &mut Simulation, rules: &RuleSet, killer: u64, victim: u64) {
     sim.substrate
         .entities
@@ -5856,4 +5893,193 @@ fn stand_same_moving_writes_walk_and_mech_animation_bytes() {
             assert_eq!(loco.walk_is_moving(), Some(false));
         }
     }
+}
+
+#[test]
+fn stand_train_cabins_follow_spaced_location_marks() {
+    let rules = stand_train_rules(
+        "StandTrainCabinLength=256\n",
+        "[StandTest]\nDuration=-1\nStand.Type=GIFT\nStand.IsTrain=yes\nStand.Offset=0,0,0\n\
+         Stand.LockDirection=yes\n",
+    );
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_50);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let master = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("master");
+    let frame = sim.session.binary_frame();
+    let east = 0x2000;
+    if let Some((_, body)) = sim.substrate.entities.get_mut_with_body_facing(master) {
+        body.snap(east, frame);
+    }
+    let stand = spawn_test_stand(&mut sim, &rules, master);
+    let origin = train_stand_world(&sim, master);
+
+    let mut positions = vec![origin];
+    for step in 1..=3 {
+        let next = [origin[0] + step * 256, origin[1], origin[2]];
+        set_train_master_world(&mut sim, master, next);
+        sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+        positions.push(next);
+        let stand_pos = train_stand_world(&sim, stand);
+        match step {
+            1 => assert_eq!(
+                stand_pos, positions[1],
+                "the first mark holds the train Stand at the current position"
+            ),
+            2 => assert_eq!(
+                stand_pos, positions[1],
+                "after one cabin length the train Stand holds the previous mark"
+            ),
+            3 => assert_eq!(
+                stand_pos, positions[2],
+                "capacity trimming keeps the newest marks and advances the cabin one mark"
+            ),
+            _ => unreachable!(),
+        }
+    }
+    assert_eq!(
+        sim.entities().body_facing(stand).unwrap().current(frame),
+        east,
+        "a train Stand takes its facing from the recorded location mark"
+    );
+}
+
+#[test]
+fn stand_train_cabins_share_marks_and_cabin_head_inserts_at_front() {
+    let rules = stand_train_rules(
+        "StandTrainCabinLength=256\n",
+        "[StandB]\nDuration=-1\nStand.Type=GIFT2\nStand.IsTrain=yes\nStand.CabinHead=yes\n\
+         Stand.Offset=0,0,0\nStand.LockDirection=yes\n\
+         [StandA]\nDuration=-1\nStand.Type=GIFT\nStand.IsTrain=yes\n\
+         Stand.Offset=0,0,0\nStand.LockDirection=yes\n",
+    );
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_51);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let master = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("master");
+    for name in ["StandB", "StandA"] {
+        assert!(matches!(
+            sim.kratos_ae_attach_one(
+                master,
+                name,
+                crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+                &rules
+            ),
+            crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+                | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+        ));
+    }
+    let order: Vec<usize> = sim
+        .entities()
+        .get(master)
+        .unwrap()
+        .kratos_attach_effects()
+        .instances
+        .iter()
+        .map(|instance| instance.type_index)
+        .collect();
+    assert_eq!(
+        order,
+        vec![
+            rules
+                .kratos_attach_effect_types()
+                .index_of("StandA")
+                .unwrap(),
+            rules
+                .kratos_attach_effect_types()
+                .index_of("StandB")
+                .unwrap(),
+        ],
+        "default train insertion puts StandA in front of the existing CabinHead StandB"
+    );
+    sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+    let stand_a = sim
+        .entities()
+        .iter_sorted()
+        .find(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "GIFT")
+        .map(|(id, _)| id)
+        .expect("StandA stand");
+    let stand_b = sim
+        .entities()
+        .iter_sorted()
+        .find(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "GIFT2")
+        .map(|(id, _)| id)
+        .expect("StandB stand");
+    let origin = train_stand_world(&sim, master);
+    let mut positions = vec![origin];
+    for step in 1..=3 {
+        let next = [origin[0] + step * 256, origin[1], origin[2]];
+        set_train_master_world(&mut sim, master, next);
+        sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+        positions.push(next);
+    }
+    assert_eq!(
+        train_stand_world(&sim, stand_a),
+        positions[2],
+        "the earlier child takes the first cabin-length mark"
+    );
+    assert_eq!(
+        train_stand_world(&sim, stand_b),
+        positions[1],
+        "the next child continues from the previous mark index"
+    );
+}
+
+#[test]
+fn stand_train_cabin_groups_order_children_like_kratos() {
+    let rules = stand_train_rules(
+        "",
+        "[G1]\nDuration=-1\nStand.Type=GIFT\nStand.IsTrain=yes\nStand.CabinGroup=5\n\
+         Stand.Offset=0,0,0\n\
+         [G2]\nDuration=-1\nStand.Type=GIFT\nStand.IsTrain=yes\nStand.CabinGroup=5\n\
+         Stand.Offset=0,0,0\n\
+         [G3]\nDuration=-1\nStand.Type=GIFT\nStand.IsTrain=yes\nStand.CabinGroup=5\n\
+         Stand.CabinHead=yes\nStand.Offset=0,0,0\n\
+         [G4]\nDuration=-1\nStand.Type=GIFT\nStand.IsTrain=yes\nStand.Offset=0,0,0\n\
+         [G5]\nDuration=-1\nStand.Type=GIFT\nStand.IsTrain=yes\nStand.CabinHead=yes\n\
+         Stand.Offset=0,0,0\n",
+    );
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_52);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let master = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("master");
+    for name in ["G1", "G2", "G3", "G4", "G5"] {
+        assert!(matches!(
+            sim.kratos_ae_attach_one(
+                master,
+                name,
+                crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+                &rules
+            ),
+            crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+                | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+        ));
+    }
+    let index = |name: &str| rules.kratos_attach_effect_types().index_of(name).unwrap();
+    let order: Vec<usize> = sim
+        .entities()
+        .get(master)
+        .unwrap()
+        .kratos_attach_effects()
+        .instances
+        .iter()
+        .map(|instance| instance.type_index)
+        .collect();
+    assert_eq!(
+        order,
+        vec![
+            index("G4"),
+            index("G2"),
+            index("G3"),
+            index("G1"),
+            index("G5")
+        ],
+        "group insertions mirror FindInsertIndex for CabinGroup and CabinHead"
+    );
 }

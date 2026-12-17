@@ -505,13 +505,23 @@ non-negative ones after it, and makes non-`IsTrain` Drive/Walk/Mech/Hover/Ship S
 their master's current display layer (resubmitting on layer changes while `IsTrain` keeps its own
 layer and ordinary keys); the `FootClass::GetZAdjustment` hook returns the master's ZAdjustment
 for a non-`IsTrain` Stand, adding 3 for a building master when `ZOffset < 0`, otherwise
-`-AdjustForZ(stand Z)`, the minimum building-animation `ZAdjust` (including turret slot 9) and -14).
+`-AdjustForZ(stand Z)`, the minimum building-animation `ZAdjust` (including turret slot 9) and -14;
+`IsTrain` train cabins are supported: the host uses its own `StandTrainCabinLength` (default 512,
+non-positive treated as 512) as the cabin spacing, records a trail mark of its current coordinate and
+facing at the front whenever it moves more than `min(16, spacing)` leptons, and drops the oldest
+mark without advancing total mileage when the mark count exceeds `(AE instance count + 1) * spacing`;
+train Stands keep a shared increasing mark cursor in child order, pick the mark at least one cabin
+spacing along the trail (falling back to `Stand.Offset` when no mark exists), and take that mark's
+coordinate and facing; attaching a train AE orders children per `CabinHead`/`CabinGroup`
+(`CabinHead=no` inserts at the front by default, `CabinHead=yes` appends, and with `CabinGroup>=0`
+a non-head child goes before the first same-group child while a head child goes before the last
+same-group child), so successive cabins occupy successive trail marks).
 
 Residual: the remaining effect/status modules are parsed into `KratosAeType` but their
 runtime consumers are not wired (`ECM`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, the "same side as firer" immunity particles, bullet-target
 attachment and `EffectData` dynamic activation gates such as `AffectWho` and
-`Powered`/`DeactiveWhenCivilian` on modules still waiting to be wired); `Stand` still lacks `IsTrain`/`Cabin*`; `AttachFire.SimulateBurst` is wired, but Kratos `TrajectoryData.ReverseVelocity` (which sets the initial `FlipY` sign) is not parsed yet, so the initial mirror is always `+1`; `GiftBox` `InheritPassenger` (upstream v0.2.4 only parses/serializes it and uses it as a Host default, with no runtime consumer); `DamageReaction`/`DamageControl` DamageText UI is not wired (their `Anim`/`AnimFLH`/`AnimDelay` response animations now play). Reflected damage uses the
+`Powered`/`DeactiveWhenCivilian` on modules still waiting to be wired); `AttachFire.SimulateBurst` is wired, but Kratos `TrajectoryData.ReverseVelocity` (which sets the initial `FlipY` sign) is not parsed yet, so the initial mirror is always `+1`; `GiftBox` `InheritPassenger` (upstream v0.2.4 only parses/serializes it and uses it as a Host default, with no runtime consumer); `DamageReaction`/`DamageControl` DamageText UI is not wired (their `Anim`/`AnimFLH`/`AnimDelay` response animations now play). Reflected damage uses the
 direct-damage follow-up path with the C4 warhead and `ignore_defenses` rather than gamemd's
 no-warhead `TakeDamage(amount, crewed)` call. Most of their keys are already parsed into the
 data model but not consumed yet.

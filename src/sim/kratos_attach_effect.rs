@@ -367,6 +367,16 @@ pub struct KratosAeStandLink {
     pub data: crate::rules::kratos_attach_effect::KratosAeStand,
 }
 
+/// One recorded trail point for Kratos `Stand.IsTrain=yes` cabins
+/// (`AttachEffect::_locationMarks` / `LocationMark`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeTrainMark {
+    #[serde(default)]
+    pub location: [i32; 3],
+    #[serde(default)]
+    pub dir: u16,
+}
+
 /// All Kratos AE state of one object.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KratosAeState {
@@ -399,6 +409,15 @@ pub struct KratosAeState {
     pub attack_beacon_recruited: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub simulate_bursts: Vec<KratosAeSimulateBurst>,
+    /// `AttachEffect::_locationMarks`, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stand_train_marks: Vec<KratosAeTrainMark>,
+    /// `AttachEffect::_lastLocation`: last position seen by `MarkLocation`.
+    #[serde(default)]
+    pub stand_train_last_location: [i32; 3],
+    /// `AttachEffect::_totalMileage`.
+    #[serde(default)]
+    pub stand_train_total_mileage: f64,
     pub stats: KratosAeStats,
 }
 
@@ -416,6 +435,9 @@ impl Default for KratosAeState {
             turret_spin_flip: false,
             attack_beacon_recruited: false,
             simulate_bursts: Vec::new(),
+            stand_train_marks: Vec::new(),
+            stand_train_last_location: [0; 3],
+            stand_train_total_mileage: 0.0,
             stats: KratosAeStats::IDENTITY,
         }
     }
@@ -647,6 +669,166 @@ fn put_state(entities: &mut EntityStore, id: u64, state: KratosAeState) {
     if let Some(entity) = entities.get_mut(id) {
         entity.set_kratos_attach_effects(state);
     }
+}
+
+/// Kratos `AttachEffect::FindInsertIndex` (`AttachEffect.cpp:1232..1286`):
+/// train Stand scripts are ordered by `CabinHead` / `CabinGroup` instead of
+/// plain attachment order.
+fn kratos_train_stand_insert_index(
+    instances: &[KratosAeInstance],
+    types: &[KratosAeType],
+    stand: &crate::rules::kratos_attach_effect::KratosAeStand,
+) -> Option<usize> {
+    let count = instances.len();
+    if !stand.enabled || !stand.is_train || count == 0 {
+        return None;
+    }
+    let matches_group = |instance: &KratosAeInstance| {
+        if instance.ended {
+            return false;
+        }
+        let Some(effect) = types.get(instance.type_index) else {
+            return false;
+        };
+        let other = &effect.residual.stand;
+        other.enabled && other.is_train && other.cabin_group == stand.cabin_group
+    };
+    if stand.cabin_head {
+        if stand.cabin_group > -1 {
+            for index in (0..count).rev() {
+                if matches_group(&instances[index]) {
+                    return Some(index);
+                }
+            }
+        }
+        None
+    } else {
+        if stand.cabin_group > -1 {
+            for (index, instance) in instances.iter().enumerate() {
+                if matches_group(instance) {
+                    return Some(index);
+                }
+            }
+        }
+        Some(0)
+    }
+}
+
+fn kratos_stand_train_space(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+) -> i32 {
+    let configured = entities
+        .get(id)
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+        .map(|object| object.kratos_attach_effect().stand_train_cabin_length)
+        .unwrap_or(512);
+    if configured > 0 { configured } else { 512 }
+}
+
+/// Kratos `AttachEffect::MarkLocation` (`AttachEffect.cpp:1318..1351`):
+/// records at most one trail point per `min(16, StandTrainCabinLength)`
+/// leptons traversed by the host.
+fn kratos_mark_train_location(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+    frame: u32,
+    state: &mut KratosAeState,
+) {
+    let space = kratos_stand_train_space(entities, interner, rules, id);
+    let mark_distance = space.min(16);
+    let Some((location, dir)) = kratos_offset_mark(
+        entities,
+        interner,
+        rules,
+        id,
+        &crate::rules::kratos_attach_effect::KratosAeOffset::default(),
+        frame,
+    ) else {
+        return;
+    };
+    let current = [location.x, location.y, location.z];
+    if state.stand_train_last_location == [0, 0, 0] {
+        state.stand_train_last_location = current;
+        return;
+    }
+    let last = state.stand_train_last_location;
+    let dx = f64::from(current[0]) - f64::from(last[0]);
+    let dy = f64::from(current[1]) - f64::from(last[1]);
+    let dz = f64::from(current[2]) - f64::from(last[2]);
+    let mileage = (dx * dx + dy * dy + dz * dz).sqrt();
+    if mileage.is_nan() || mileage <= f64::from(mark_distance) {
+        return;
+    }
+    state.stand_train_last_location = current;
+    let total = state.stand_train_total_mileage + mileage;
+    state.stand_train_marks.insert(
+        0,
+        KratosAeTrainMark {
+            location: current,
+            dir,
+        },
+    );
+    let capacity = (state.instances.len() as i64 + 1).saturating_mul(i64::from(space));
+    if total > capacity as f64 {
+        state.stand_train_marks.pop();
+    } else {
+        state.stand_train_total_mileage = total;
+    }
+}
+
+/// Kratos `AttachEffect::UpdateTrainStandLocation` (`AttachEffect.cpp:1288..1316`):
+/// picks the trail mark at least one cabin length behind the previous one and
+/// advances the shared `mark_index`.
+fn kratos_train_stand_mark(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    host: u64,
+    mark_index: &mut usize,
+) -> Option<(crate::sim::sim_geo::DriveCoord, u16)> {
+    let state = entities.get(host)?.kratos_attach_effects();
+    let marks = &state.stand_train_marks;
+    if marks.is_empty() {
+        return None;
+    }
+    let space = kratos_stand_train_space(entities, interner, rules, host);
+    let mut length = 0.0;
+    let mut pre_mark = KratosAeTrainMark::default();
+    let mut j = *mark_index;
+    while j < marks.len() {
+        *mark_index = j;
+        let mark = marks[j];
+        if pre_mark.location == [0, 0, 0] {
+            pre_mark = mark;
+            j += 1;
+            continue;
+        }
+        let dx = f64::from(mark.location[0]) - f64::from(pre_mark.location[0]);
+        let dy = f64::from(mark.location[1]) - f64::from(pre_mark.location[1]);
+        let dz = f64::from(mark.location[2]) - f64::from(pre_mark.location[2]);
+        length += (dx * dx + dy * dy + dz * dz).sqrt();
+        pre_mark = mark;
+        if length >= f64::from(space) {
+            break;
+        }
+        j += 1;
+    }
+    if pre_mark.location == [0, 0, 0] {
+        return None;
+    }
+    Some((
+        crate::sim::sim_geo::DriveCoord {
+            x: pre_mark.location[0],
+            y: pre_mark.location[1],
+            z: pre_mark.location[2],
+        },
+        pre_mark.dir,
+    ))
 }
 
 fn reset_instance_duration(instance: &mut KratosAeInstance, effect: &KratosAeType) {
@@ -954,7 +1136,13 @@ pub(crate) fn attach_one(
         instance.remaining = effect.duration;
         let initial = random_range(rng, effect.initial_random_delay, effect.initial_delay);
         instance.initial_delay = if initial > 0 { initial + 1 } else { 0 };
-        state.instances.push(instance);
+        let insert_at =
+            kratos_train_stand_insert_index(&state.instances, types, &effect.residual.stand);
+        if let Some(index) = insert_at {
+            state.instances.insert(index, instance);
+        } else {
+            state.instances.push(instance);
+        }
         put_state(entities, target, state);
         KratosAeAttachResult::Attached
     } else {
@@ -3787,6 +3975,9 @@ pub(crate) fn update_entity(
             }
         }
         facing.snap(rad as u16, frame);
+    }
+    if kratos_entity_alive(entities, id) {
+        kratos_mark_train_location(entities, interner, rules, id, frame, &mut state);
     }
     put_state(entities, id, state);
     for command in pending_attach {
@@ -7594,6 +7785,7 @@ impl Simulation {
         action: KratosAeStandAction,
         rules: &RuleSet,
         effects: &mut crate::sim::world::FrameEffects<'_>,
+        train_mark_index: &mut usize,
     ) {
         match action.kind {
             KratosAeStandActionKind::Spawn => {
@@ -7650,15 +7842,31 @@ impl Simulation {
                         .get(action.host)
                         .is_some_and(|entity| entity.crash.is_crashing());
                 let frame = self.session.binary_frame();
-                let Some((coord, mark_facing)) = kratos_offset_mark(
-                    &mut self.substrate.entities,
-                    &self.interner,
-                    rules,
-                    action.host,
-                    &action.data.offset,
-                    frame,
-                ) else {
-                    return;
+                let train_mark = if action.data.is_train {
+                    kratos_train_stand_mark(
+                        &self.substrate.entities,
+                        &self.interner,
+                        rules,
+                        action.host,
+                        train_mark_index,
+                    )
+                } else {
+                    None
+                };
+                let (coord, mark_facing) = if let Some(mark) = train_mark {
+                    mark
+                } else {
+                    let Some(mark) = kratos_offset_mark(
+                        &mut self.substrate.entities,
+                        &self.interner,
+                        rules,
+                        action.host,
+                        &action.data.offset,
+                        frame,
+                    ) else {
+                        return;
+                    };
+                    mark
                 };
                 // Kratos `StandEffect::UpdateLocation` (`StandEffect.cpp:571`):
                 // the mark moved when its non-empty world coordinate differs
@@ -8414,8 +8622,9 @@ impl Simulation {
         for action in actions.host {
             self.apply_kratos_gift_box_action(action, rules);
         }
+        let mut train_mark_index = 0usize;
         for action in actions.stand {
-            self.apply_kratos_stand_action(action, rules, _effects);
+            self.apply_kratos_stand_action(action, rules, _effects, &mut train_mark_index);
         }
         for action in actions.scatter {
             if let Some((rx, ry)) = action.destination {
