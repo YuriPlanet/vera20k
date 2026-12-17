@@ -776,6 +776,7 @@ pub(crate) fn dispatch_foot_mission(
                         occupancy: &sim.substrate.occupancy,
                         entities: &sim.substrate.entities,
                         spawn_managers: &sim.substrate.spawn_managers,
+                        capture_managers: &sim.substrate.capture_managers,
                         bombs: &sim.bombs,
                         voxel_anims: &sim.substrate.voxel_anims,
                         interner: &sim.interner,
@@ -3089,6 +3090,7 @@ fn scaled_area_guard_leash(range: i32) -> i32 {
 /// pure read, so their order is not observable.
 fn area_guard_scan_point(
     entities: &EntityStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -3107,6 +3109,7 @@ fn area_guard_scan_point(
     }
     super::target_scan::passive_scanner_type(
         entities,
+        capture_managers,
         interner,
         session,
         houses,
@@ -3135,6 +3138,7 @@ fn area_guard_scan_point(
 /// leash drops are not foreseen; those objects scan live, if at all.
 pub(super) fn foot_area_guard_scan_ahead(
     entities: &EntityStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     miners: &crate::sim::miner::MinerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -3156,6 +3160,7 @@ pub(super) fn foot_area_guard_scan_ahead(
     }
     area_guard_scan_point(
         entities,
+        capture_managers,
         voxel_anims,
         interner,
         terrain_objects,
@@ -3429,6 +3434,7 @@ pub(super) fn evaluate_foot_area_guard(
     if needs_target
         && let Some(point) = area_guard_scan_point(
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,
@@ -4284,6 +4290,7 @@ fn infantry_deployed_attack_reacquire(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.substrate.spawn_managers,
+            &sim.substrate.capture_managers,
             &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,

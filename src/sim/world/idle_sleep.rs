@@ -721,7 +721,7 @@ fn building_sleep(
         && !mission.is_constructing_or_selling()
         && entity.building.pending_c4_detonation.pending().is_none()
         && entity.building.pending_building_fire.pending().is_none()
-        && entity.capture_manager().is_none()
+        && world.capture_managers.get(id).is_none()
         && world.spawn_managers.get(id).is_none()
         && view.slave_managers.get(id).is_none()
         && entity.cloak().is_none()
@@ -871,6 +871,7 @@ pub(crate) fn infantry_sleep_at_slot(
         entities,
         view.slave_managers,
         world.spawn_managers,
+        world.capture_managers,
         slot,
         object,
         world.bombs.has_bomb(id),
@@ -958,6 +959,7 @@ fn infantry_rests(
     entities: &EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     slot: crate::sim::entity_store::EntitySlot,
     object: &ObjectType,
     bombed: bool,
@@ -983,7 +985,7 @@ fn infantry_rests(
         && !entity.falling_edge_pending()
         && !bombed
         && slave_managers.get(entity.stable_id()).is_none()
-        && entity.capture_manager().is_none()
+        && capture_managers.get(entity.stable_id()).is_none()
         && spawn_managers.get(entity.stable_id()).is_none()
         && entity.cloak().is_none()
         && entities.stage_at(slot).rests()

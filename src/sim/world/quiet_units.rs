@@ -53,6 +53,7 @@ impl Simulation {
 pub(super) fn quiet_candidate(
     entities: &EntityStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     miners: &crate::sim::miner::MinerStore,
     slot: crate::sim::entity_store::EntitySlot,
@@ -78,7 +79,7 @@ pub(super) fn quiet_candidate(
         || status.is_dying()
         || entity.active_tube().is_some()
         || slave_managers.get(entity.stable_id()).is_some()
-        || entity.capture_manager().is_some()
+        || capture_managers.get(entity.stable_id()).is_some()
         || spawn_managers.get(entity.stable_id()).is_some()
         || entity.cloak().is_some()
         || entity.pending_entry().is_some()
@@ -105,6 +106,7 @@ pub(super) fn quiet_candidate(
 pub(super) fn check_quiet(
     entities: &EntityStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
@@ -130,6 +132,7 @@ pub(super) fn check_quiet(
             quiet_candidate(
                 entities,
                 spawn_managers,
+                capture_managers,
                 slave_managers,
                 miners,
                 slot,

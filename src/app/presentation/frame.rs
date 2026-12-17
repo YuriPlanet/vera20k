@@ -931,7 +931,7 @@ impl ObjectRecord {
                         at.binary_frame.wrapping_sub(1),
                     ),
             }),
-            capture_manager: entity.capture_manager().map(|_| ()),
+            capture_manager: at.sim.capture_manager(entity.stable_id()).map(|_| ()),
             warped: entity.temporal().is_warped(),
             berserk: entity.berserk().is_active(),
             crashing: entity.crash.is_crashing(),

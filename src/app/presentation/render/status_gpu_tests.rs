@@ -1273,17 +1273,17 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                         entity.set_passenger_role_for_test(PassengerRole::transport(cargo));
                     }
                 }
+                let mut status_capture = None;
                 if let Some(count) = actor["capture_count"].as_u64() {
                     let weapon = object
                         .weapon_at(0)
                         .and_then(|name| rules.weapon(name))
                         .unwrap();
-                    crate::sim::arena_fixture::install_status_capture_count(
-                        &mut entity,
+                    status_capture = Some(crate::sim::arena_fixture::install_status_capture_count(
                         weapon.damage,
                         weapon.infinite_mind_control,
                         count as u32,
-                    );
+                    ));
                 }
                 let mut status_miner = None;
                 if actor.get("ore_bales").is_some() || actor.get("gem_bales").is_some() {
@@ -1308,6 +1308,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     assert_eq!(
                         i64::from(entity.techno_pip_fill_level(
                             status_miner.as_ref(),
+                            status_capture.as_ref(),
                             object,
                             rules,
                             None
@@ -1345,6 +1346,9 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                 sim.entities_mut_for_test().insert_pair((entity, hot));
                 if let Some(miner) = status_miner {
                     sim.install_miner_record_for_test(id, miner);
+                }
+                if let Some(capture) = status_capture {
+                    sim.install_capture_manager_for_test(id, capture);
                 }
                 sim.resubmit_entity_display_for_test(id);
                 if let Some(start) = actor["bomb_start_frame"].as_i64() {

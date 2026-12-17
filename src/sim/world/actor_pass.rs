@@ -101,7 +101,7 @@ fn stationary_move(
         || entity.is_unit_follower()
         || entity.unit_follower().is_some()
         || entity.cloak().is_some()
-        || entity.capture_manager().is_some()
+        || world.capture_managers.get(entity.stable_id()).is_some()
         || world.spawn_managers.get(entity.stable_id()).is_some()
         || entity.invulnerability().is_some()
         || entity.berserk().is_active()
@@ -177,6 +177,7 @@ impl Simulation {
                 occupancy: &self.substrate.occupancy,
                 entities: &self.substrate.entities,
                 spawn_managers: &self.substrate.spawn_managers,
+                capture_managers: &self.substrate.capture_managers,
                 bombs: &self.bombs,
                 voxel_anims: &self.substrate.voxel_anims,
                 interner: &self.interner,

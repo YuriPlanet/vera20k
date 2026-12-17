@@ -381,6 +381,7 @@ impl ActorView<'_> {
             occupancy,
             entities,
             spawn_managers,
+            capture_managers,
             bombs,
             voxel_anims,
             interner,
@@ -428,6 +429,7 @@ impl ActorView<'_> {
                 occupancy,
                 entities,
                 spawn_managers,
+                capture_managers,
                 bombs,
                 voxel_anims,
                 interner,
@@ -705,6 +707,7 @@ fn scan_ahead(
         occupancy,
         entities,
         spawn_managers,
+        capture_managers,
         bombs,
         voxel_anims,
         interner,
@@ -736,6 +739,7 @@ fn scan_ahead(
     }
     if let Some(post) = super::mission_handlers::foot_area_guard_scan_ahead(
         entities,
+        capture_managers,
         miners,
         voxel_anims,
         interner,
@@ -762,7 +766,7 @@ fn scan_ahead(
     ) {
         TargetingSlot::Skip => false,
         TargetingSlot::ArrivalHandler => matches!(
-            foot_arrival_step(occupancy, entities, spawn_managers, bombs, voxel_anims, interner, terrain_objects, session, fog, alliances, active_wave_links, houses, terrain, overlays, power_states, id, rules, overlay_registry),
+            foot_arrival_step(occupancy, entities, spawn_managers, capture_managers, bombs, voxel_anims, interner, terrain_objects, session, fog, alliances, active_wave_links, houses, terrain, overlays, power_states, id, rules, overlay_registry),
             Some(ArrivalStep::Scan { drop_tarcom, .. }) if drop_tarcom || unheld
         ),
         TargetingSlot::PassiveAcquire => {
@@ -801,6 +805,7 @@ pub(super) fn take_batched_scan(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -833,6 +838,7 @@ pub(super) fn take_batched_scan(
         occupancy,
         entities,
         spawn_managers,
+        capture_managers,
         bombs,
         voxel_anims,
         interner,

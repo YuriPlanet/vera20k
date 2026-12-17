@@ -295,6 +295,7 @@ pub(super) fn steady_visit(
                     world.occupancy,
                     world.entities,
                     world.spawn_managers,
+                    world.capture_managers,
                     world.bombs,
                     world.voxel_anims,
                     world.interner,
@@ -526,6 +527,7 @@ struct Resting<'a> {
     hidden_occupation: &'a HiddenOccupationGrid,
     entities: &'a EntityStore,
     spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
+    capture_managers: &'a crate::sim::capture_manager::CaptureManagerStore,
     slave_managers: &'a crate::sim::slave_manager::SlaveManagerStore,
     bombs: &'a crate::sim::bomb::BombList,
     interner: &'a StringInterner,
@@ -600,6 +602,7 @@ pub(super) fn steady_candidate_or_local_ticks(
         hidden_occupation: view.hidden_occupation,
         entities,
         spawn_managers: view.world.spawn_managers,
+        capture_managers: view.world.capture_managers,
         slave_managers: view.slave_managers,
         bombs: view.world.bombs,
         interner: view.world.interner,
@@ -672,7 +675,7 @@ impl Resting<'_> {
             || entity.behind_anim().is_some()
             || entity.is_falling_down()
             || self.slave_managers.get(id).is_some()
-            || entity.capture_manager().is_some()
+            || self.capture_managers.get(id).is_some()
             || self.spawn_managers.get(id).is_some()
             || entity.cloak().is_some()
             || super::techno_ai_cloak::cloak_producer_ticks(entity, object, self.rules.ares())
@@ -793,6 +796,7 @@ impl Resting<'_> {
             mark.quiet = quiet_candidate(
                 entities,
                 self.spawn_managers,
+                self.capture_managers,
                 self.slave_managers,
                 miners,
                 slot,
@@ -824,6 +828,7 @@ pub(super) fn mark_resting_after_pass(
     hidden_occupation: &HiddenOccupationGrid,
     entities: &mut EntityStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
@@ -846,6 +851,7 @@ pub(super) fn mark_resting_after_pass(
         hidden_occupation,
         entities,
         spawn_managers,
+        capture_managers,
         slave_managers,
         bombs,
         interner,

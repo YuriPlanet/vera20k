@@ -2548,6 +2548,7 @@ impl Simulation {
             &self.substrate.hidden_occupation,
             &mut self.substrate.entities,
             &self.substrate.spawn_managers,
+            &self.substrate.capture_managers,
             &self.substrate.slave_managers,
             &self.substrate.miners,
             &self.bombs,
@@ -2809,6 +2810,7 @@ impl Simulation {
                     check_quiet(
                         &sim.substrate.entities,
                         &sim.substrate.spawn_managers,
+                        &sim.substrate.capture_managers,
                         &sim.substrate.slave_managers,
                         &sim.substrate.miners,
                         &sim.bombs,
