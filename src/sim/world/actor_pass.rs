@@ -287,6 +287,11 @@ impl Simulation {
             let id = ids[index];
             (id, self.substrate.entities.resolve_slot(slots[index], id))
         };
+        let coordinated = self
+            .path_batch
+            .as_ref()
+            .map(|batch| batch.coordinated_slots(&self.substrate.entities));
+        let frame = self.session.binary_frame();
         let answers = {
             let fallback;
             let (dummy, sound) = match admission {
@@ -307,10 +312,11 @@ impl Simulation {
             };
             let wait = |slot, id| {
                 admission?;
-                let request =
-                    self.path_batch
-                        .as_ref()?
-                        .waiting(slot, id, self.session.binary_frame())?;
+                let batch = self.path_batch.as_ref()?;
+                let request = match coordinated.as_ref() {
+                    Some(coordinated) => batch.waiting_with(slot, id, frame, coordinated)?,
+                    None => batch.waiting(slot, id, frame)?,
+                };
                 traffic_wait(&view, request, slot, id)
             };
             let objects = if plan.is_some() || scan_enabled {
@@ -354,11 +360,13 @@ impl Simulation {
             );
         }
         if let Some(paths) = self.path_batch.as_mut() {
+            let voice_interest = !self.unit_voice_visit_interest.is_empty();
             plans.continue_waits(
                 self.substrate.logic.as_slice(),
                 &mut self.substrate.entities,
                 paths,
                 self.session.binary_frame(),
+                voice_interest,
                 |id| {
                     crate::sim::world::sim_frame_upkeep::record_unit_voice_visit(
                         &self.unit_voice_visit_interest,
