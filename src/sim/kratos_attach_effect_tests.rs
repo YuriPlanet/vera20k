@@ -3660,3 +3660,126 @@ fn auto_weapon_launch_from_projectile_uses_the_warhead_location() {
         "LaunchFromProjectile=no keeps the normal shooter launch point"
     );
 }
+
+fn attach_fire_filter_rules() -> RuleSet {
+    RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[Countries]\n0=Americans\n1=Russians\n\
+             [VehicleTypes]\n0=FIRER\n1=TARGET\n2=FILTERUNIT\n3=FILTERVSUNIT\n\
+             4=FILTEROWNUNIT\n5=FILTERHPUNIT\n6=FILTERFLAGUNIT\n\
+             [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=FILTER_FIRE\n\
+             [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n\
+             [FILTERUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=FILTER_FIRE\n\
+             [FILTERVSUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=FILTER_VERSUS\n\
+             [FILTEROWNUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=FILTER_OWN\n\
+             [FILTERHPUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=FILTER_HP\n\
+             [FILTERFLAGUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=FILTER_FLAG\n\
+             [WeaponTypes]\n0=FILTER_FIRE\n1=FILTER_VERSUS\n2=FILTER_OWN\n\
+             3=FILTER_HP\n4=FILTER_FLAG\n\
+             [FILTER_FIRE]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
+             [FILTER_VERSUS]\nDamage=1\nRange=5\nROF=20\nWarhead=ZERO_WH\n\
+             AttachFire.CheckVersus=yes\n\
+             [FILTER_OWN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
+             AttachFire.AffectsAllies=no\n\
+             [FILTER_HP]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
+             AttachFire.OnlyFireWhenHP=0.5,1.0\n\
+             [FILTER_FLAG]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
+             AttachFire.CheckAA=yes\nAttachFire.CheckAAOnly=yes\n\
+             AttachFire.CheckAG=yes\nAttachFire.CheckVersus=no\n\
+             AttachFire.OnlyFireWhenHP=0.9,0.1\n\
+             AttachFire.OnlyFireWhenTargetHP=0.2,0.8\n\
+             AttachFire.AffectTerrain=no\nAttachFire.AffectCell=no\n\
+             AttachFire.AffectUnit=no\nAttachFire.AffectsAllies=yes\n\
+             AttachFire.AffectsOwner=no\nAttachFire.AffectTypes=TARGET\n\
+             AttachFire.OnlyAffectMarks=Tag\n\
+             [Warheads]\n0=WH\n1=ZERO_WH\n\
+             [WH]\nCellSpread=0\n{OVERRIDE_VERSES}\
+             [ZERO_WH]\nCellSpread=0\n\
+             Verses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\n"
+    )))
+    .expect("attach fire filter rules")
+}
+
+#[test]
+fn attach_fire_filter_gates_custom_weapon_targets() {
+    let rules = attach_fire_filter_rules();
+    assert!(rules.kratos(), "AttachFire keys switch Kratos on");
+    let flags = &rules
+        .weapon("FILTER_FLAG")
+        .unwrap()
+        .kratos_attach_effect
+        .attach_fire;
+    assert!(flags.check_aa && flags.check_aa_only && flags.check_ag);
+    assert!(!flags.check_versus);
+    assert_eq!(flags.only_fire_when_hp, [0.1, 0.9]);
+    assert_eq!(flags.only_fire_when_target_hp, [0.2, 0.8]);
+    assert!(flags.check_shooter_hp && flags.check_target_hp);
+    assert!(!flags.affect_terrain && !flags.affect_cell);
+    assert!(!flags.filter.affect_unit);
+    assert!(!flags.filter.affects_owner && flags.filter.affects_allies);
+    assert_eq!(flags.filter.affect_types, ["TARGET"]);
+    assert_eq!(flags.filter.only_affect_marks, ["Tag"]);
+
+    let make_scene = |seed: u64| {
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, seed);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let firer = sim
+            .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+            .expect("firer");
+        let target = sim
+            .spawn_object("TARGET", "Russians", 21, 20, 0, &rules)
+            .expect("target");
+        (sim, firer, target)
+    };
+    let fire = |sim: &mut Simulation, firer: u64, target: u64, weapon: &str| {
+        sim.fire_custom_weapon_now(
+            firer,
+            crate::sim::combat::TargetKind::Entity(target),
+            weapon,
+            0,
+            &rules,
+            None,
+            &mut FrameEffects::empty(),
+        )
+    };
+
+    let (mut sim, firer, target) = make_scene(0x5A_AA_50);
+    assert!(
+        fire(&mut sim, firer, target, "FILTER_FIRE"),
+        "baseline custom weapon passes the default filter"
+    );
+    assert!(
+        !fire(&mut sim, firer, target, "FILTER_VERSUS"),
+        "CheckVersus refuses a warhead with zero versus"
+    );
+    assert!(
+        fire(&mut sim, firer, target, "FILTER_OWN"),
+        "AttachFire house filters allow an enemy target"
+    );
+    let ally = sim
+        .spawn_object("TARGET", "Americans", 19, 20, 0, &rules)
+        .expect("same-house target");
+    let same_house = fire(&mut sim, firer, ally, "FILTER_OWN");
+    assert!(
+        !same_house,
+        "AttachFire.AffectsAllies=no also refuses the owner's house by default"
+    );
+    sim.entities_mut_for_test()
+        .health_mut(firer)
+        .unwrap()
+        .set(100);
+    assert!(
+        !fire(&mut sim, firer, target, "FILTER_HP"),
+        "OnlyFireWhenHP refuses a shooter below its lower bound"
+    );
+
+    let (mut sim, firer, target) = make_scene(0x5A_AA_51);
+    sim.entities_mut_for_test()
+        .health_mut(firer)
+        .unwrap()
+        .set(400);
+    assert!(
+        fire(&mut sim, firer, target, "FILTER_HP"),
+        "OnlyFireWhenHP allows a shooter inside its percentage range"
+    );
+}

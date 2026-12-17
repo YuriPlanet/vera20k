@@ -5226,6 +5226,159 @@ fn warhead_house_allows(
     }
 }
 
+/// `AbstractClass::IsInAir` for the Kratos attach-fire target: terrain and
+/// cell targets are never in the air; a techno uses the stock height/flight
+/// predicate.
+pub(crate) fn kratos_attach_fire_target_in_air(
+    entities: &EntityStore,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    target: &crate::sim::combat::TargetKind,
+) -> bool {
+    let crate::sim::combat::TargetKind::Entity(target_id) = target else {
+        return false;
+    };
+    entities.get(*target_id).is_some_and(|entity| {
+        let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+        let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let height = crate::sim::movement::air_movement::object_height_in_query(
+            coord,
+            false,
+            cells.as_ref(),
+        );
+        crate::sim::movement::air_movement::object_flight_predicate(true, || height, true)
+    })
+}
+
+fn kratos_attach_fire_health_ratio(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+) -> f64 {
+    let Some(entity) = entities.get(id) else {
+        return 1.0;
+    };
+    let strength = interner
+        .object_type(entity.type_ref(), rules)
+        .map(|object| object.strength)
+        .unwrap_or(0);
+    if strength <= 0 {
+        return 1.0;
+    }
+    entities.health(id).map_or(1.0, |health| {
+        f64::from(health.current()) / f64::from(strength)
+    })
+}
+
+/// `AttachFire::FireCustomWeapon` target gate:
+/// `AttachFireData::CanFireToTarget`, then `CheckAA`/`CheckAAOnly`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn kratos_attach_fire_allows_target(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    alliances: &HouseAlliances,
+    terrain_objects: &crate::sim::terrain_object::TerrainObjectStore,
+    rules: &RuleSet,
+    shooter_id: u64,
+    attacker_override: Option<u64>,
+    owner_override: Option<InternedId>,
+    target: &crate::sim::combat::TargetKind,
+    target_in_air: bool,
+    weapon: &crate::rules::weapon_type::WeaponType,
+    attach_fire: &crate::rules::kratos_attach_effect::KratosAeAttachFireRules,
+) -> bool {
+    let attacker_id = attacker_override
+        .filter(|id| entities.get(*id).is_some())
+        .unwrap_or(shooter_id);
+    let projectile = rules.weapon_projectile(weapon);
+    let projectile_aa = projectile.is_some_and(|projectile| projectile.aa);
+    let projectile_ag = projectile.is_some_and(|projectile| projectile.ag);
+    let projectile_aa_only = projectile.is_some_and(|projectile| projectile.aa_only);
+    if target_in_air {
+        if attach_fire.check_aa && !projectile_aa {
+            return false;
+        }
+    } else if attach_fire.check_aa_only
+        && projectile_aa
+        && projectile_aa_only
+        && entities
+            .get(attacker_id)
+            .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+            .is_some_and(|object| object.land_targeting != 1)
+    {
+        return false;
+    }
+    if attach_fire.check_shooter_hp {
+        let hp = kratos_attach_fire_health_ratio(entities, interner, rules, attacker_id);
+        if hp < attach_fire.only_fire_when_hp[0] || hp > attach_fire.only_fire_when_hp[1] {
+            return false;
+        }
+    }
+    match target {
+        crate::sim::combat::TargetKind::Entity(target_id)
+            if terrain_objects.objects().contains_key(target_id) =>
+        {
+            attach_fire.affect_terrain
+        }
+        crate::sim::combat::TargetKind::Cell(..) => {
+            attach_fire.affect_cell && !(attach_fire.check_ag && !projectile_ag)
+        }
+        crate::sim::combat::TargetKind::Entity(target_id) => {
+            let Some(entity) = entities.get(*target_id) else {
+                return false;
+            };
+            if attach_fire.check_target_hp {
+                let hp = kratos_attach_fire_health_ratio(entities, interner, rules, *target_id);
+                if hp < attach_fire.only_fire_when_target_hp[0]
+                    || hp > attach_fire.only_fire_when_target_hp[1]
+                {
+                    return false;
+                }
+            }
+            let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+                return false;
+            };
+            let types = rules.kratos_attach_effect_types().types();
+            let target_marks = entity.kratos_attach_effects().mark_names(types);
+            if !attach_fire
+                .filter
+                .allows_techno_type(&object.id, category_of(entity.category()))
+                || !attach_fire.filter.allows_marks(&target_marks)
+            {
+                return false;
+            }
+            if attach_fire.check_versus {
+                let Some(warhead) = rules.weapon_warhead(weapon) else {
+                    return false;
+                };
+                let interaction = warhead.interaction(object.armor_id());
+                let verses = f64::from_bits(interaction.multiplier().bits());
+                if !(verses > 0.0) || !interaction.can_fire() {
+                    return false;
+                }
+            }
+            let attacker_house =
+                owner_override.or_else(|| entities.get(shooter_id).map(|entity| entity.owner()));
+            let target_house = entity.owner();
+            let Some(attacker_house) = attacker_house else {
+                return true;
+            };
+            let same_house = attacker_house == target_house;
+            let allied = alliances.is_allied(interner, attacker_house, target_house);
+            let civilian =
+                crate::sim::world::house_type_is_civilian(interner, houses, target_house, rules);
+            attach_fire.filter.allows_house(
+                Some(attacker_house.index()),
+                Some(target_house.index()),
+                same_house,
+                allied,
+                civilian,
+            )
+        }
+    }
+}
+
 /// `Simulation` entry points used by the combat and update call sites. Each
 /// splits the `Simulation` borrow to hand its sub-owners to the free functions.
 impl Simulation {

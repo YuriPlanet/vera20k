@@ -1941,7 +1941,43 @@ impl Simulation {
         if !ready || !target_present || rules.weapon_warhead(weapon).is_none() {
             return false;
         }
+        let target_in_air = rules.kratos()
+            && crate::sim::kratos_attach_effect::kratos_attach_fire_target_in_air(
+                &self.substrate.entities,
+                self.map.resolved_terrain.as_ref(),
+                &target,
+            );
+        if rules.kratos()
+            && !crate::sim::kratos_attach_effect::kratos_attach_fire_allows_target(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                &self.house_alliances,
+                &self.terrain_objects,
+                rules,
+                id,
+                attacker_override,
+                owner_override,
+                &target,
+                target_in_air,
+                weapon,
+                &weapon.kratos_attach_effect.attach_fire,
+            )
+        {
+            return false;
+        }
         if check_range {
+            let air_range_bonus = if target_in_air {
+                self.substrate
+                    .entities
+                    .get(id)
+                    .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
+                    .and_then(|object| object.air_range_bonus)
+                    .map_or(0, |cells| (i64::from(cells.to_bits()) * 256) >> 16)
+            } else {
+                0
+            };
+            let max_range = i64::from(weapon.range_leptons) + air_range_bonus;
             let in_range = crate::sim::combat::object_distance_to(
                 id,
                 &target,
@@ -1951,7 +1987,8 @@ impl Simulation {
                 self.map.resolved_terrain.as_ref(),
             )
             .is_some_and(|distance| {
-                distance <= weapon.range_leptons && distance >= weapon.minimum_range_leptons
+                i64::from(distance) <= max_range
+                    && i64::from(distance) >= i64::from(weapon.minimum_range_leptons)
             });
             if !in_range {
                 return false;

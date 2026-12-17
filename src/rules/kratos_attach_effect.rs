@@ -5242,6 +5242,17 @@ pub struct KratosAeAttachFireRules {
     pub only_fire_in_transport: bool,
     pub use_alternate_flh: bool,
     pub feedback: bool,
+    pub check_aa: bool,
+    pub check_aa_only: bool,
+    pub check_ag: bool,
+    pub check_versus: bool,
+    pub check_shooter_hp: bool,
+    pub check_target_hp: bool,
+    pub only_fire_when_hp: [f64; 2],
+    pub only_fire_when_target_hp: [f64; 2],
+    pub affect_terrain: bool,
+    pub affect_cell: bool,
+    pub filter: KratosAeFilter,
 }
 
 impl Default for KratosAeAttachFireRules {
@@ -5252,8 +5263,37 @@ impl Default for KratosAeAttachFireRules {
             only_fire_in_transport: false,
             use_alternate_flh: false,
             feedback: false,
+            check_aa: false,
+            check_aa_only: false,
+            check_ag: false,
+            check_versus: true,
+            check_shooter_hp: false,
+            check_target_hp: false,
+            only_fire_when_hp: [0.0, 0.0],
+            only_fire_when_target_hp: [0.0, 0.0],
+            affect_terrain: true,
+            affect_cell: true,
+            filter: KratosAeFilter::new(),
         }
     }
+}
+
+fn read_attach_fire_hp_range(section: &IniSection, key: &str) -> Option<[f64; 2]> {
+    let tokens = section.read_list(key, LIST_CAP)?;
+    if tokens.len() <= 1 {
+        return None;
+    }
+    let (Ok(first), Ok(second)) = (
+        tokens[0].trim().parse::<f64>(),
+        tokens[1].trim().parse::<f64>(),
+    ) else {
+        return None;
+    };
+    Some(if first <= second {
+        [first, second]
+    } else {
+        [second, first]
+    })
 }
 
 impl KratosAeAttachFireRules {
@@ -5262,6 +5302,18 @@ impl KratosAeAttachFireRules {
         // overrides it when present.
         let check_rof = section.read_bool("AttachFire.UseROF", current.check_rof);
         let check_rof = section.read_bool("AttachFire.CheckROF", check_rof);
+        let mut filter = read_filter(section, "AttachFire.", &current.filter);
+        // `AttachFireData::Read` repeats the house flags after `FilterData::Read`,
+        // with `AffectsOwner` seeded by the freshly read `AffectsAllies`.
+        let allies = section.read_bool("AttachFire.AffectsAllies", current.filter.affects_allies);
+        filter.affects_allies = allies;
+        filter.affects_owner = section.read_bool("AttachFire.AffectsOwner", allies);
+        filter.affects_enemies =
+            section.read_bool("AttachFire.AffectsEnemies", filter.affects_enemies);
+        filter.affects_civilian =
+            section.read_bool("AttachFire.AffectsCivilian", filter.affects_civilian);
+        let shooter_hp = read_attach_fire_hp_range(section, "AttachFire.OnlyFireWhenHP");
+        let target_hp = read_attach_fire_hp_range(section, "AttachFire.OnlyFireWhenTargetHP");
         Self {
             check_rof,
             check_range: section.read_bool("AttachFire.CheckRange", current.check_range),
@@ -5272,6 +5324,18 @@ impl KratosAeAttachFireRules {
             use_alternate_flh: section
                 .read_bool("AttachFire.UseAlternateFLH", current.use_alternate_flh),
             feedback: section.read_bool("AttachFire.Feedback", current.feedback),
+            check_aa: section.read_bool("AttachFire.CheckAA", current.check_aa),
+            check_aa_only: section.read_bool("AttachFire.CheckAAOnly", current.check_aa_only),
+            check_ag: section.read_bool("AttachFire.CheckAG", current.check_ag),
+            check_versus: section.read_bool("AttachFire.CheckVersus", current.check_versus),
+            check_shooter_hp: shooter_hp
+                .map_or(current.check_shooter_hp, |range| range != [0.0, 0.0]),
+            check_target_hp: target_hp.map_or(current.check_target_hp, |range| range != [0.0, 0.0]),
+            only_fire_when_hp: shooter_hp.unwrap_or(current.only_fire_when_hp),
+            only_fire_when_target_hp: target_hp.unwrap_or(current.only_fire_when_target_hp),
+            affect_terrain: section.read_bool("AttachFire.AffectTerrain", current.affect_terrain),
+            affect_cell: section.read_bool("AttachFire.AffectCell", current.affect_cell),
+            filter,
         }
     }
 }
