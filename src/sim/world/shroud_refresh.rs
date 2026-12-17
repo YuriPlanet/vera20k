@@ -375,10 +375,10 @@ pub(crate) fn deselect_over_player_shroud(
     let (Some(player), Some(terrain)) = (session.current_house(), resolved_terrain) else {
         return;
     };
-    let Some((entity, status)) = entities
-        .get_with_status(id)
-        .filter(|(entity, _)| entity.seldom.selection.is_selected())
-    else {
+    if !entities.is_selected(id) {
+        return;
+    }
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
     if player_owned(

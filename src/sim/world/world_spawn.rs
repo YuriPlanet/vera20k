@@ -3307,50 +3307,51 @@ impl Simulation {
                 .entities
                 .get_with_status(stable_id)
                 .and_then(|(entity, status)| {
-            let unit_type = self.interner.object_type(entity.type_ref(), rules)?;
-            let deploy_sound = if rules.ra2() {
-                rules.general.building_drop.as_deref()
-            } else {
-                unit_type.deploy_sound.as_deref()
-            };
-            let yard_obj = crate::sim::mcv_deploy::deploys_into(&self.interner, entity, rules)?;
-            let origin = deploy_origin_from_unit_cell(
-                entity.position.rx(),
-                entity.position.ry(),
-                &yard_obj.foundation,
-            );
-            Some((
-                entity.owner(),
-                origin,
-                entity.position.z(),
-                yard_obj.id.clone(),
-                yard_obj.deploy_facing,
-                (
-                    entity.seldom.selection.is_selected(),
-                    entity.veterancy.clone(),
-                    entity.object_group_copy(),
-                    self.substrate.entities.attack_target_of(stable_id),
-                ),
-                // Native rounds FacingClass::Current, including wrap at 0xff80.
-                self.substrate
-                    .entities
-                    .body_facing_dir(stable_id, self.session.binary_frame())
-                    .unwrap_or(0),
-                yard_obj.construction_yard,
-                // Both editions play at the source vehicle's Location.
-                deploy_sound.filter(|sound| !sound.is_empty()).map(|sound| {
-                    (
-                        sound,
-                        crate::sim::movement::ground_pose::object_location(
-                            entity,
-                            status.on_bridge(),
-                            self.map.resolved_terrain.as_ref(),
+                    let unit_type = self.interner.object_type(entity.type_ref(), rules)?;
+                    let deploy_sound = if rules.ra2() {
+                        rules.general.building_drop.as_deref()
+                    } else {
+                        unit_type.deploy_sound.as_deref()
+                    };
+                    let yard_obj =
+                        crate::sim::mcv_deploy::deploys_into(&self.interner, entity, rules)?;
+                    let origin = deploy_origin_from_unit_cell(
+                        entity.position.rx(),
+                        entity.position.ry(),
+                        &yard_obj.foundation,
+                    );
+                    Some((
+                        entity.owner(),
+                        origin,
+                        entity.position.z(),
+                        yard_obj.id.clone(),
+                        yard_obj.deploy_facing,
+                        (
+                            self.substrate.entities.is_selected(stable_id),
+                            entity.veterancy.clone(),
+                            entity.object_group_copy(),
+                            self.substrate.entities.attack_target_of(stable_id),
                         ),
-                    )
-                }),
-                unit_type.resource_gatherer,
-            ))
-        });
+                        // Native rounds FacingClass::Current, including wrap at 0xff80.
+                        self.substrate
+                            .entities
+                            .body_facing_dir(stable_id, self.session.binary_frame())
+                            .unwrap_or(0),
+                        yard_obj.construction_yard,
+                        // Both editions play at the source vehicle's Location.
+                        deploy_sound.filter(|sound| !sound.is_empty()).map(|sound| {
+                            (
+                                sound,
+                                crate::sim::movement::ground_pose::object_location(
+                                    entity,
+                                    status.on_bridge(),
+                                    self.map.resolved_terrain.as_ref(),
+                                ),
+                            )
+                        }),
+                        unit_type.resource_gatherer,
+                    ))
+                });
         let Some((
             owner_id,
             origin,
@@ -3670,9 +3671,7 @@ impl Simulation {
         // (`0x007399BD`) and before the MCV's tag moves over (`0x007399F8`),
         // so only its discovery/IsHumanPlayer gate differs from this raw
         // flag; `techno_select` would refuse the still-limboed building here.
-        if was_selected {
-            destination.seldom.selection.select();
-        }
+        destination_hot.inherit_selection(was_selected);
         // Construction is queued before the Unlimbo (0x007396D5), so its
         // cell-put and owner discoveries leave the yard shut while that
         // Unlimbo begins its build-up.
@@ -4050,7 +4049,7 @@ impl Simulation {
                     rx,
                     ry,
                     entity.position.z(),
-                    entity.seldom.selection.is_selected(),
+                    self.substrate.entities.is_selected(sid),
                     // Selling449FED..44A002: the unit's Unlimbo direction is
                     // the building type's DeployFacing (+0xEDC, 0x00465D70).
                     building_type.deploy_facing,
@@ -4275,14 +4274,14 @@ impl Simulation {
             rules,
         );
         converted_health.apply_in_store(&mut self.substrate.entities, new_sid);
+        // Undeploy carries the raw membership before the group and rank.
+        // This does not run selection voice or discovery callbacks.
+        if was_selected {
+            self.substrate
+                .entities
+                .set_selected_without_waking(new_sid, true);
+        }
         if let Some(unit) = self.substrate.entities.get_mut(new_sid) {
-            // RESIDUAL: native Selects the new unit (vt+0x14C, `0x0044A137`)
-            // with the voice latch cleared (`0x0044A123`); this raw flag
-            // skips its discovery/IsHumanPlayer gate, ObjectClass::Select and
-            // tag event 0x21.
-            if was_selected {
-                unit.seldom.selection.select();
-            }
             // gamemd.exe BuildingClass::Mission_Selling copies +214 at44A052.
             unit.assign_object_group_copy(source_group);
             // The VeterancyClass (`+0x150`); the rank cache (`+0x13C`) stays

@@ -140,7 +140,7 @@ pub struct ObjectRecord {
     pub(crate) rocking: Option<()>,
     pub(crate) mission: Mission,
     pub(crate) tethered: bool,
-    pub(crate) selection: crate::sim::world::Selection,
+    pub(crate) selected: bool,
     /// The answers of `GameEntity`'s own queries.
     answers: Answers,
     /// [`RenderPose::read`] at the committed binary frame.
@@ -236,8 +236,7 @@ impl ObjectDetails {
         // attack line of a `TargetLaser=` Unit, selected or not, are drawn
         // (`target_lines`, `target_laser_draws`).
         let draws_action_line = psychically_detected
-            || (entity.seldom.selection.is_selected()
-                && entity.category() != EntityCategory::Structure)
+            || (hot.is_selected() && entity.category() != EntityCategory::Structure)
             || (entity.category() == EntityCategory::Unit
                 && hot.attack_target().target().is_some()
                 && object.is_some_and(|object| object.target_laser));
@@ -924,7 +923,7 @@ impl ObjectRecord {
             rocking: entity.rocking().map(|_| ()),
             mission: Mission::of(&hot.mission()),
             tethered: entity.is_tethered(),
-            selection: entity.seldom.selection,
+            selected: hot.is_selected(),
             answers,
             place,
             seen,
@@ -1538,7 +1537,7 @@ impl ObjectRecord {
     /// object with none of these draws nothing there; each line's own tests
     /// still decide for the others.
     fn may_draw_a_line(&self) -> bool {
-        self.selection.is_selected()
+        self.selected
             || self.capture_manager.is_some()
             || self.hud.controller().is_some()
             || self.airstrike_designation().is_some()

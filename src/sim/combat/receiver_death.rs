@@ -772,14 +772,12 @@ fn finish_concrete_death(
         if rules.ares() {
             //41668B ->10048C50 reads the live selected byte here (unlike
             //Unit's entry snapshot), then calls shared survivors100464C0.
-            let selected = world
-                .substrate
-                .entities
-                .get(dead_id)
-                .is_some_and(|aircraft| {
-                    aircraft.seldom.selection.is_selected()
-                        && owner_is_human(&world.session, &world.houses, aircraft.owner())
-                });
+            let selected = world.substrate.entities.is_selected(dead_id)
+                && world
+                    .substrate
+                    .entities
+                    .owner_of(dead_id)
+                    .is_some_and(|owner| owner_is_human(&world.session, &world.houses, owner));
             let dying = crate::sim::crew_survival::DyingTransport {
                 attacker: killing_attacker(&world.substrate.entities, damage_events, dead_id),
                 ignore_defenses,

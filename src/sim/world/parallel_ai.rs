@@ -1673,10 +1673,8 @@ mod tests {
         assert!(
             sim.substrate
                 .entities
-                .get(selected_id)
+                .hot_of(selected_id)
                 .expect("selected")
-                .seldom
-                .selection
                 .is_selected()
         );
         assert!(sim.substrate.entities.is_steady_at(selected_slot));
@@ -1751,10 +1749,8 @@ mod tests {
         assert!(
             !sim.substrate
                 .entities
-                .get(selected_id)
+                .hot_of(selected_id)
                 .expect("selected")
-                .seldom
-                .selection
                 .is_selected()
         );
         assert!(sim.substrate.entities.is_steady_at(selected_slot));

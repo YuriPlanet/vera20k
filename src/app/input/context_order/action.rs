@@ -626,7 +626,7 @@ fn base_action(
                     && !(actor.is_mission_only()
                         && actor.seldom.discovery.owned_by_current_house())
                     && sim.object_is_selectable(target_id, rules)
-                    && !object.seldom.selection.is_selected()
+                    && !sim.entities().is_selected(target_id)
                     && !(warp_test && object_status.is_warped_out())
             })
     };

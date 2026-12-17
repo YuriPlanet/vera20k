@@ -591,7 +591,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
-        let selected = entity.seldom.selection.is_selected();
+        let selected = self.substrate.entities.is_selected(id);
         let focus =
             (entity.category() == EntityCategory::Structure).then(|| entity.archive_target());
         self.techno_deactivate(id, rules, effects);

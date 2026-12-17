@@ -305,8 +305,7 @@ impl BattleOpening {
                 let id = self.mcv.context("selected MCV")?;
                 let selected = simulation(capture.owners().match_state.sim_runtime)?
                     .entities()
-                    .get(id)
-                    .is_some_and(|e| e.seldom.selection.is_selected());
+                    .is_selected(id);
                 if selected {
                     if host {
                         chat_key(

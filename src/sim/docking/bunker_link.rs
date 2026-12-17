@@ -1801,13 +1801,7 @@ mod tests {
         // Native deselection preserves this live membership.
         assert!(matches!(sim.reveal(1), RevealOutcome::Revealed { .. }));
 
-        sim.substrate
-            .entities
-            .get_mut(1)
-            .unwrap()
-            .seldom
-            .selection
-            .set_selected_for_test(true);
+        sim.substrate.entities.set_selected_for_test(1, true);
         sim.substrate
             .entities
             .get_mut(1)
@@ -1842,7 +1836,7 @@ mod tests {
         assert!(unit_status.is_object_alive());
         assert!(!unit_status.in_limbo());
         assert!(unit_status.cell_marked());
-        assert!(!unit.seldom.selection.is_selected());
+        assert!(!sim.substrate.entities.is_selected(1));
         assert_eq!(unit.object_group(), -1);
         let follow: Vec<_> = sim
             .take_lifecycle_outputs_for_test()

@@ -40,7 +40,7 @@ fn fixture() -> (Simulation, RuleSet, MatchInputState) {
             5,
             false,
         );
-        entity.seldom.selection.set_selected_for_test(id != 2);
+        hot.set_selected_for_test(id != 2);
         entity.set_object_group_for_test(if id == 1 { 8 } else { 9 });
         let status = hot.status_mut_for_test();
         status
@@ -171,22 +171,8 @@ fn pending_selection_survives_load_until_the_existing_queue_owner_drains_it() {
         save_codec::serialize(&sim.pending_command_snapshot()).unwrap(),
         queued_before
     );
-    assert!(
-        !sim.entities()
-            .get(2)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected()
-    );
-    assert!(
-        sim.entities()
-            .get(3)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected()
-    );
+    assert!(!sim.entities().hot_of(2).unwrap().is_selected());
+    assert!(sim.entities().hot_of(3).unwrap().is_selected());
 
     // Model the existing queue receiver draining/refusing this command. The
     // shared reconciliation closes pending mode against committed flags;

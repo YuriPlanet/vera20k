@@ -811,11 +811,9 @@ pub struct Seldom {
     /// Independent of the retained sight-admission latch and stored footprint.
     pub(crate) sight_refresh_timers: crate::sim::vision::SightRefreshTimers,
     // --- Bool markers (were zero-size ECS components) ---
-    /// IsSelected (`ObjectClass+0x83`), a [`Selection`] that the Select and
-    /// Deselect owners (`world::world_commands`) write.
-    ///
-    /// [`Selection`]: crate::sim::world::Selection
-    pub selection: crate::sim::world::Selection,
+    /// The serialized position of the selection column.
+    #[serde(rename = "selection")]
+    wire_selection: save_order::SelectionSlot,
     /// Techno `+0x3D4`, a [`MissionOnly`] that `sim::aircraft` owns.
     ///
     /// [`MissionOnly`]: crate::sim::aircraft::MissionOnly

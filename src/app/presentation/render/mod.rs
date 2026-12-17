@@ -361,23 +361,23 @@ pub fn render_game<S>(
         .match_presentation
         .frame(state.match_state.sim_runtime)
         .is_some_and(|frame| {
-        let selected_structure = |entity: &crate::app::presentation::frame::ObjectRecord| {
-            entity.category() == crate::map::entities::EntityCategory::Structure
-                && entity.selection.is_selected()
-        };
-        let found = cursor_targets
-            .selected
-            .iter()
-            .any(|&id| frame.object(id).is_some_and(selected_structure));
-        // A pending selection lists input's order before the frame has
-        // selected it, so only a committed one must agree with the records.
-        debug_assert!(
-            state.match_state.input.selection_order_pending()
-                || found == frame.objects().any(selected_structure),
-            "a selected building is missing from the selection"
-        );
-        found
-    });
+            let selected_structure = |entity: &crate::app::presentation::frame::ObjectRecord| {
+                entity.category() == crate::map::entities::EntityCategory::Structure
+                    && entity.selected
+            };
+            let found = cursor_targets
+                .selected
+                .iter()
+                .any(|&id| frame.object(id).is_some_and(selected_structure));
+            // A pending selection lists input's order before the frame has
+            // selected it, so only a committed one must agree with the records.
+            debug_assert!(
+                state.match_state.input.selection_order_pending()
+                    || found == frame.objects().any(selected_structure),
+                "a selected building is missing from the selection"
+            );
+            found
+        });
     // FileSystem52BE61..52BFCE's PALETTE.PAL plain N53 Convert is shared
     // by Bolt, action lines, and the selected Building's 15/12 bracket colors.
     state

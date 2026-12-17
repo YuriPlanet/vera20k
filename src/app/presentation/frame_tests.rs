@@ -242,7 +242,7 @@ fn a_frame_lists_the_objects_that_can_draw_a_line() {
     let owner = sim.intern("Americans");
     let tank = sim.intern("MTNK");
     for id in [3, 7, 12, 20, 25] {
-        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             10 + id as u16,
             10,
@@ -257,7 +257,7 @@ fn a_frame_lists_the_objects_that_can_draw_a_line() {
             false,
         );
         match id {
-            7 => entity.seldom.selection.set_selected_for_test(true),
+            7 => hot.set_selected_for_test(true),
             12 => entity.set_capture_manager_for_test(Box::new(
                 CaptureManagerState::with_victims_for_test(1, false, &[25]),
             )),

@@ -266,7 +266,7 @@ fn status_objects<'f>(view: &FieldView<'f>) -> Vec<StatusObject<'f>> {
                 category: drawn_type.map_or(entity.category(), |object| object.category.into()),
                 own,
                 allied,
-                selected: entity.selection.is_selected(),
+                selected: entity.selected,
                 hovered: view.hovered == Some(entity.stable_id()),
                 health,
                 shield: shield(entity, view.rules).filter(|_| real),

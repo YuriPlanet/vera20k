@@ -626,9 +626,9 @@ fn capture_debug(
 
 fn capture_selection(sim: &Simulation) -> Vec<SelectedDebug> {
     sim.entities()
-        .values()
-        .filter(|entity| entity.seldom.selection.is_selected())
+        .selected_ids()
         .take(MAX_SELECTED)
+        .filter_map(|id| sim.entities().get(id))
         .map(|entity| capture_selected(sim, entity, sim.path_grid()))
         .collect()
 }
@@ -690,11 +690,7 @@ mod tests {
                 1,
                 true,
             );
-            sim.entity_mut_for_test(id)
-                .unwrap()
-                .seldom
-                .selection
-                .set_selected_for_test(true);
+            sim.entities_mut_for_test().set_selected_for_test(id, true);
         }
         let before = crate::util::save_codec::serialize(&sim).unwrap();
         let selected = capture_selection(&sim);

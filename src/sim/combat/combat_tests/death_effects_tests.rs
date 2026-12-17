@@ -49,11 +49,7 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
     arm_source_target(&mut sim);
     sim.substrate
         .entities
-        .get_mut(target_id)
-        .unwrap()
-        .seldom
-        .selection
-        .set_selected_for_test(true);
+        .set_selected_for_test(target_id, true);
     let delay_wh = sim.interner.intern("DelayWH");
 
     let hit = |sim: &mut crate::sim::world::Simulation| {
@@ -91,7 +87,7 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
     assert!(target_status.is_object_alive() && !target_status.in_limbo());
     assert!(sim.in_logic_vector(target.stable_id()) && target_status.cell_marked());
     assert!(
-        !target.seldom.selection.is_selected(),
+        !sim.substrate.entities.is_selected(target_id),
         "ObjectClass::Detach_All(1) deselects before detach"
     );
     assert!(sim.substrate.occupancy.contains_entity(8, 5, target_id));

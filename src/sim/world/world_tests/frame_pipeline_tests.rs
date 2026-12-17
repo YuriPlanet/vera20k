@@ -34,7 +34,6 @@ fn combatant_selection_ingress_precedes_destroy_and_is_not_replayed_at_tail() {
     infantry.set_owner_for_test(owner);
     infantry.set_type_ref_for_test(sim.interner.intern("E1"));
     infantry.set_category_for_test(EntityCategory::Infantry);
-    infantry.seldom.selection.set_selected_for_test(false);
     sim.substrate.entities.insert(infantry);
     let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
     status.lifecycle_mut_for_test().set_object_alive_for_test(true);
@@ -54,27 +53,14 @@ fn combatant_selection_ingress_precedes_destroy_and_is_not_replayed_at_tail() {
         1,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    let selected_before_logic = sim
-        .entities()
-        .get(1)
-        .unwrap()
-        .seldom
-        .selection
-        .is_selected();
+    let selected_before_logic = sim.entities().hot_of(1).unwrap().is_selected();
     sim.substrate
         .entities
         .health_mut_for_test(1)
         .unwrap()
         .set_for_test(0);
     sim.detach_all(1, true, UninitContext::default());
-    assert!(
-        !sim.entities()
-            .get(1)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected()
-    );
+    assert!(!sim.entities().hot_of(1).unwrap().is_selected());
     let (tail_count, spawned) = sim.apply_due_commands(
         &commands,
         crate::rules::ruleset::RuleSet::empty_for_test(),
@@ -83,12 +69,7 @@ fn combatant_selection_ingress_precedes_destroy_and_is_not_replayed_at_tail() {
     );
 
     assert!(
-        !sim.entities()
-            .get(1)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected(),
+        !sim.entities().hot_of(1).unwrap().is_selected(),
         "an earlier selection must not undo same-frame Destroy/Deselect"
     );
     assert!(selected_before_logic, "local Select commits before Logic");
@@ -111,14 +92,7 @@ fn combatant_selection_ingress_precedes_destroy_and_is_not_replayed_at_tail() {
         UninitContext::new(crate::rules::ruleset::RuleSet::empty_for_test())
     ));
     sim.apply_call_follow_ups_for_test(crate::rules::ruleset::RuleSet::empty_for_test());
-    assert!(
-        sim.entities()
-            .get(1)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected()
-    );
+    assert!(sim.entities().hot_of(1).unwrap().is_selected());
 }
 
 #[test]

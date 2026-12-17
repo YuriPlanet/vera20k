@@ -256,11 +256,7 @@ impl Simulation {
             })
             .collect();
             for foot in feet {
-                let selected = self
-                    .substrate
-                    .entities
-                    .get(foot)
-                    .is_some_and(|entity| entity.seldom.selection.is_selected());
+                let selected = self.substrate.entities.is_selected(foot);
                 if self.techno_limbo_with_context(foot, context.reborrow())
                     == ConcealOutcome::Concealed
                 {
@@ -326,11 +322,7 @@ impl Simulation {
         let Some(new) = new else {
             return false;
         };
-        let selected = self
-            .substrate
-            .entities
-            .get(engineer_id)
-            .is_some_and(|entity| entity.seldom.selection.is_selected());
+        let selected = self.substrate.entities.is_selected(engineer_id);
         let _ = self.techno_limbo_with_context(engineer_id, context.reborrow());
         // GetMapCoords after Remove: the cell of his retained Location.
         let Some(cell) = self

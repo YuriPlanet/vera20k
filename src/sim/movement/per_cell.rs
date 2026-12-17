@@ -2801,7 +2801,6 @@ impl Simulation {
         let category = entity.category();
         let coord_cell_xy = super::foot_path::coord_cell(position_world_coord(&entity.position));
         let cell = (entity.position.rx(), entity.position.ry());
-        let is_selected = entity.seldom.selection.is_selected();
         let has_temporal = entity.temporal_is_stored();
         let fully_cloaked = entity.cloak().is_some_and(|c| c.is_fully_cloaked());
         if let Some(bounds) = self.playfield_bounds()
@@ -2854,17 +2853,15 @@ impl Simulation {
         }
         // 0x004D8DA7..0x004D8DF5: another house's object arriving over the
         // player's shroud leaves the selection.
-        if is_selected {
-            deselect_over_player_shroud(
-                &mut self.substrate.entities,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_outputs,
-                self.map.resolved_terrain.as_ref(),
-                id,
-                |_, session, _, _, _, owner| house_is_human_player(session, &self.houses, owner),
-            );
-        }
+        deselect_over_player_shroud(
+            &mut self.substrate.entities,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_outputs,
+            self.map.resolved_terrain.as_ref(),
+            id,
+            |_, session, _, _, _, owner| house_is_human_player(session, &self.houses, owner),
+        );
         if has_temporal {
             Self::temporal_release_if_warping(
                 &mut self.substrate,

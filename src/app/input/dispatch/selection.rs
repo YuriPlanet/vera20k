@@ -179,9 +179,12 @@ pub fn selected_stable_ids_in_order(
     };
     let mut ordered = Vec::new();
     for &id in selection_order {
-        if let Some(entity) = sim.entities().get(id)
-            && (selection_order_pending || entity.seldom.selection.is_selected())
-        {
+        let keep = if selection_order_pending {
+            sim.entities().contains(id)
+        } else {
+            sim.entities().is_selected(id)
+        };
+        if keep {
             ordered.push(id);
         }
     }
@@ -228,13 +231,7 @@ fn admit_logic_selects(
     }
     for (index, &id) in logic_selects.iter().enumerate() {
         let last = !logic_selects[index + 1..].contains(&id);
-        if last
-            && sim
-                .entities()
-                .get(id)
-                .is_some_and(|entity| entity.seldom.selection.is_selected())
-            && members.insert(id)
-        {
+        if last && sim.entities().is_selected(id) && members.insert(id) {
             insert_selected_id(ordered, id, sim, rules);
         }
     }
@@ -255,11 +252,7 @@ fn admit_missing_selected_ids(
     let mut members: HashSet<_> = ordered.iter().copied().collect();
     let mut ordered = VecDeque::from(ordered);
     admit_logic_selects(&mut ordered, &mut members, sim, rules, logic_selects, true);
-    // The pool finds the few selected objects among the many, in store order.
-    let selected = sim
-        .entities()
-        .par_filter_map(|id, entity| entity.seldom.selection.is_selected().then_some(id));
-    for id in selected {
+    for id in sim.entities().selected_ids() {
         if members.insert(id) {
             insert_selected_id(&mut ordered, id, sim, rules);
         }
@@ -271,16 +264,10 @@ pub(super) fn selection_membership_committed(
     sim: &crate::sim::world::Simulation,
     ordered: &[u64],
 ) -> bool {
-    let members: HashSet<_> = ordered.iter().copied().collect();
-    let mut committed_count = 0;
-    sim.entities()
-        .values()
-        .filter(|entity| entity.seldom.selection.is_selected())
-        .all(|entity| {
-            committed_count += 1;
-            members.contains(&entity.stable_id())
-        })
-        && committed_count == ordered.len()
+    let mut members: HashSet<_> = ordered.iter().copied().collect();
+    members.len() == ordered.len()
+        && sim.entities().selected_ids().all(|id| members.remove(&id))
+        && members.is_empty()
 }
 
 /// Synchronize the app ledger after the due selection commands and lifecycle
@@ -387,11 +374,7 @@ pub fn selection_order_for_world(
     let reconciled: Vec<u64> = order
         .iter()
         .copied()
-        .filter(|id| {
-            sim.entities()
-                .get(*id)
-                .is_some_and(|entity| entity.seldom.selection.is_selected())
-        })
+        .filter(|&id| sim.entities().is_selected(id))
         .collect();
     let reconciled = admit_missing_selected_ids(reconciled, sim, rules, logic_selects);
     debug_assert!(selection_membership_committed(sim, &reconciled));

@@ -538,7 +538,7 @@ fn capture_link_coordinates_inner(
     let Some(object) = interner.object_type(controller.type_ref(), rules) else {
         return Vec::new();
     };
-    let selected = force_selected || controller.seldom.selection.is_selected();
+    let selected = force_selected || entities.is_selected(id);
     // A controller riding in a hull keeps a stale position. NPExt draws
     // from the outermost transport instead.
     let origin = if rules.npatch_fixes() {
@@ -561,7 +561,7 @@ fn capture_link_coordinates_inner(
             .filter_map(|(index, node)| {
                 let victim = entities.get(node.victim)?;
                 if !selected
-                    && !victim.seldom.selection.is_selected()
+                    && !entities.is_selected(node.victim)
                     && node.line_timer.remaining(binary_frame as i32) <= 0
                 {
                     return None;

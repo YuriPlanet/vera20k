@@ -1360,13 +1360,8 @@ fn commit_entity(
         // for every non-unit before the record is read.
         if let Some(viewer) = world.session.current_house()
             && target_category == Some(EntityCategory::Unit)
-            && world
-                .substrate
-                .entities
-                .get(target_id)
-                .is_some_and(|target| {
-                    target.owner() == viewer && target.seldom.selection.is_selected()
-                })
+            && world.substrate.entities.is_selected(target_id)
+            && world.substrate.entities.owner_of(target_id) == Some(viewer)
         {
             run.selected_units.push(target_id);
         }

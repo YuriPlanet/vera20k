@@ -2774,9 +2774,7 @@ fn selected_active_units_without_planned_nodes_draw_destination_and_badges() {
         entity
             .navigation
             .set_nav_com_for_test(Some(NavTargetRef::cell(target.0, target.1)));
-        if selected {
-            entity.seldom.selection.select();
-        }
+        sim.substrate.entities.set_selected_for_test(id, selected);
     }
 
     let graph = sim.planning_draw_graph(owner, None, None);
@@ -3058,7 +3056,7 @@ fn selected_structures_aircraft_allies_and_custom_grants_follow_active_action_ru
         entity
             .navigation
             .set_nav_com_for_test(Some(NavTargetRef::cell(dest.0, dest.1)));
-        entity.seldom.selection.select();
+        sim.substrate.entities.set_selected_for_test(id, true);
     }
     {
         sim.substrate
@@ -3071,8 +3069,7 @@ fn selected_structures_aircraft_allies_and_custom_grants_follow_active_action_ru
             .attack_target_mut_for_test(4)
             .unwrap()
             .set_for_test(Some(TargetKind::Entity(3)));
-        let structure = sim.substrate.entities.get_mut(4).unwrap();
-        structure.seldom.selection.select();
+        sim.substrate.entities.set_selected_for_test(4, true);
     }
 
     // Without custom grants: ally (1), attacking structure (4), and aircraft (5) draw;

@@ -32,9 +32,25 @@ pub struct HotRow {
     mission: MissionCom,
     aux: HotAux,
     events: EventState,
+    selected: bool,
 }
 
 impl HotRow {
+    #[inline]
+    pub const fn is_selected(&self) -> bool {
+        self.selected
+    }
+
+    /// The replacement can inherit selection before entering the store.
+    pub(in crate::sim) fn inherit_selection(&mut self, selected: bool) {
+        self.selected = selected;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_selected_for_test(&mut self, selected: bool) {
+        self.inherit_selection(selected);
+    }
+
     #[inline]
     pub const fn animation(&self) -> Option<Animation> {
         self.events.animation
@@ -73,6 +89,7 @@ impl HotRow {
                 turret_rotation_latch: TurretRotationLatch::default(),
             },
             mission: MissionCom::at_frame(construction_frame),
+            selected: false,
             aux: HotAux {
                 stage: StageClass::constructed(construction_frame as i32),
                 passive_scan: PassiveScan::new(construction_frame),
@@ -122,6 +139,7 @@ impl HotRow {
         health: Health,
         mission: MissionCom,
         animation: Option<Animation>,
+        selected: bool,
     ) -> Self {
         Self {
             core: HotCore {
@@ -137,6 +155,7 @@ impl HotRow {
                 turret_rotation_latch,
             },
             mission,
+            selected,
             aux: HotAux {
                 stage,
                 passive_scan,
@@ -428,6 +447,9 @@ pub(super) struct HotComponents {
     aux: Vec<HotAux>,
     events: Vec<EventState>,
     missions: Vec<MissionCom>,
+    /// A frame reconciles local input order in one linear read, even
+    /// when most actors sleep. Unoccupied slots always hold false.
+    selected: Vec<bool>,
 }
 
 impl HotComponents {
@@ -464,6 +486,7 @@ impl HotComponents {
         self.aux.reserve(additional);
         self.events.reserve(additional);
         self.missions.reserve(additional);
+        self.selected.reserve(additional);
     }
 
     pub(super) fn write(&mut self, edit: Placement, row: HotRow) {
@@ -471,6 +494,7 @@ impl HotComponents {
         edit.write(&mut self.aux, row.aux);
         edit.write(&mut self.events, row.events);
         edit.write(&mut self.missions, row.mission);
+        edit.write(&mut self.selected, row.selected);
     }
 
     #[inline]
@@ -480,6 +504,7 @@ impl HotComponents {
             aux: self.aux[slot],
             events: self.events[slot],
             mission: self.missions[slot],
+            selected: self.selected[slot],
         }
     }
 
@@ -488,6 +513,11 @@ impl HotComponents {
         self.aux[dest] = self.aux[src];
         self.events[dest] = self.events[src];
         self.missions[dest] = self.missions[src];
+        self.selected[dest] = self.selected[src];
+    }
+
+    pub(super) fn clear_selection(&mut self, slot: usize) {
+        self.selected[slot] = false;
     }
 
     pub(super) fn truncate(&mut self, len: usize) {
@@ -495,6 +525,7 @@ impl HotComponents {
         self.aux.truncate(len);
         self.events.truncate(len);
         self.missions.truncate(len);
+        self.selected.truncate(len);
     }
 
     #[inline]
@@ -781,3 +812,54 @@ component!(pub events.airstrike_tint: AirstrikeTintState, airstrike_tint_mut, ai
 component!(pub events.unit_death_counter: UnitDeathCounter, unit_death_counter_mut, unit_death_counter_at);
 component!(pub events.last_fire_frame: LastFireFrame, last_fire_frame_mut, last_fire_frame_at);
 component!(pub(crate) events.turret_rotate_latch: TurretRotateLatch, turret_rotate_latch_mut, turret_rotate_latch_at);
+
+impl EntityStore {
+    /// Selected actors in stable ID order. A client keeps its own ordering
+    /// of the same members while an input command is pending.
+    pub fn selected_ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.check_attached();
+        let ids = self.cols.slots.ids();
+        self.cols
+            .hot
+            .selected
+            .iter()
+            .enumerate()
+            .filter(|(_, selected)| **selected)
+            .map(move |(i, _)| ids[i])
+    }
+
+    #[inline]
+    pub fn is_selected(&self, id: u64) -> bool {
+        self.slot(id)
+            .is_some_and(|slot| self.cols.hot.selected[slot])
+    }
+
+    /// Local input cannot wake an actor or invalidate simulation plans.
+    /// Report a change only when the membership bit actually flipped.
+    pub(crate) fn set_selected_without_waking(&mut self, id: u64, selected: bool) -> Option<bool> {
+        let slot = self.slot(id)?;
+        Some(std::mem::replace(&mut self.cols.hot.selected[slot], selected) != selected)
+    }
+
+    /// Emit deselections in the same order as the actor store.
+    pub(crate) fn deselect_where_without_waking(
+        &mut self,
+        mut keep: impl FnMut(u64) -> bool,
+        mut on_deselected: impl FnMut(u64),
+    ) {
+        self.check_attached();
+        let ids = self.cols.slots.ids();
+        for (slot, selected) in self.cols.hot.selected.iter_mut().enumerate() {
+            if *selected && !keep(ids[slot]) {
+                *selected = false;
+                on_deselected(ids[slot]);
+            }
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_selected_for_test(&mut self, id: u64, selected: bool) {
+        self.set_selected_without_waking(id, selected)
+            .expect("selection fixture actor");
+    }
+}

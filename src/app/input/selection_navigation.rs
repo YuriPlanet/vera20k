@@ -801,11 +801,7 @@ mod tests {
             input.type_select_mut().set_across_map_for_test(true);
             input.replace_selection_order(vec![20], false);
             // Deselect and its normal app reconciliation have no expiry fact.
-            sim.entity_mut_for_test(20)
-                .unwrap()
-                .seldom
-                .selection
-                .set_selected_for_test(false);
+            sim.entities_mut_for_test().set_selected_for_test(20, false);
             super::super::reconcile_selection_order_for_sim(&mut input, &sim, Some(&rules), &[]);
             assert_eq!(input.category_navigation().candidates, [10, 20, 30]);
 

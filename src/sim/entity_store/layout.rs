@@ -71,6 +71,7 @@ impl EntityStore {
             .expect("a live slot has an entity");
         cols.indexes.remove(stable_id, &removed);
         cols.classes.remove(slot);
+        cols.hot.clear_selection(slot);
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();

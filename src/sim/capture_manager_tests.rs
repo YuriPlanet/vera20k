@@ -1860,13 +1860,7 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
         )
         .is_empty()
     );
-    sim.substrate
-        .entities
-        .get_mut(first)
-        .unwrap()
-        .seldom
-        .selection
-        .set_selected_for_test(true);
+    sim.substrate.entities.set_selected_for_test(first, true);
     let selected = capture_link_coordinates(
         &sim.substrate.entities,
         &sim.interner,
@@ -1884,11 +1878,7 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
     );
     sim.substrate
         .entities
-        .get_mut(controller)
-        .unwrap()
-        .seldom
-        .selection
-        .set_selected_for_test(true);
+        .set_selected_for_test(controller, true);
     assert_eq!(
         capture_link_coordinates(
             &sim.substrate.entities,

@@ -105,7 +105,7 @@ impl GameEntity {
                 sight_refresh_timers: crate::sim::vision::SightRefreshTimers::at_construction(
                     construction_frame,
                 ),
-                selection: Default::default(),
+                wire_selection: Default::default(),
                 mission_only: Default::default(),
                 on_carryall: Default::default(),
                 removal_facts: Default::default(),

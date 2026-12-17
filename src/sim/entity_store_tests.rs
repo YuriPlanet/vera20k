@@ -9,6 +9,46 @@ use crate::sim::world::MoveSoundState;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
+fn selection_membership_follows_live_slots_and_never_wakes_an_actor() {
+    let mut store = store_of([8, 2, 5, 11]);
+    store.take_looks();
+    store.take_expiry_touches_for_test();
+    let marks = store.sleep_marks_for_test(8);
+    assert_eq!(store.set_selected_without_waking(42, true), None);
+    assert_eq!(store.set_selected_without_waking(8, true), Some(true));
+    assert_eq!(store.set_selected_without_waking(8, true), Some(false));
+    store.set_selected_for_test(2, true);
+    store.set_selected_for_test(5, true);
+    let mut removed = Vec::new();
+    store.deselect_where_without_waking(|id| id == 5, |id| removed.push(id));
+    assert_eq!(removed, [2, 8]);
+    assert_eq!(store.sleep_marks_for_test(8), marks);
+    assert_eq!(store.take_looks(), Touched::Ids(Vec::new()));
+    assert_eq!(
+        store.take_expiry_touches_for_test(),
+        Touched::Ids(Vec::new())
+    );
+
+    store.set_selected_for_test(11, true);
+    store.remove(5);
+    assert!(!store.is_selected(5));
+    assert!(store.selected_ids().eq([11]));
+    store.insert(make_entity(5));
+    assert!(!store.is_selected(5));
+    store.insert(make_entity(3));
+    store.set_selected_for_test(3, true);
+    store.remove(2);
+    store.compact();
+    assert!(store.selected_ids().eq([3, 11]));
+    assert!(store.hot_of(3).unwrap().is_selected());
+    assert!(store.hot_of(11).unwrap().is_selected());
+    store.insert(make_entity(11));
+    assert!(store.selected_ids().eq([3]));
+    let restored: EntityStore = crate::util::save_codec::deserialize(&save(&store)).unwrap();
+    assert!(restored.selected_ids().eq([3]));
+}
+
+#[test]
 fn picture_records_and_their_index_share_live_slots_across_holes() {
     let mut store = EntityStore::new();
     for id in (1..=12).rev() {
@@ -353,6 +393,7 @@ fn saved_form_is_the_ordered_map_form() {
     store.set_air_membership(2, Some(12), 31);
     store.estimated_health_mut(4).unwrap().debit(17);
     store.last_fire_frame_mut(7).unwrap().set_for_test(99);
+    store.set_selected_for_test(4, true);
     let map: BTreeMap<u64, GameEntityWireRef<'_>> = [2, 4, 7]
         .into_iter()
         .map(|id| {
@@ -366,6 +407,7 @@ fn saved_form_is_the_ordered_map_form() {
     assert_eq!(saved, crate::util::save_codec::serialize(&map).unwrap());
     let restored: EntityStore = crate::util::save_codec::deserialize(&saved).unwrap();
     assert_eq!(restored.keys_sorted(), [2, 4, 7]);
+    assert!(restored.selected_ids().eq([4]));
     assert_eq!(
         registry_ids(&restored, EntityStore::techno_registry_at),
         [2, 4, 7]

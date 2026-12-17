@@ -40,8 +40,9 @@ fn mixed_selection_fixture() -> (Simulation, RuleSet) {
         let mut entity = GameEntity::test_default(id, type_name, "Americans", 10, 20);
         entity.set_type_ref_for_test(sim.intern(type_name));
         entity.set_owner_for_test(sim.intern("Americans"));
-        entity.seldom.selection.set_selected_for_test(selected);
         sim.entities_mut_for_test().insert(entity);
+        sim.entities_mut_for_test()
+            .set_selected_for_test(id, selected);
     }
     (sim, rules)
 }

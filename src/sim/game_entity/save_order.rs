@@ -3,9 +3,9 @@
 // Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
 
 //! Bridge the released save order and the early column-store layouts.
-//! The live timer belongs only to the hot row. Released files put it
-//! inside the cold fields, while the development writer put it next to
-//! the last shot. Each synchronous serde call owns its temporary value.
+//! Released files place selection and the rearm timer in the cold
+//! fields. The development writer put the timer next to the last shot.
+//! Each synchronous serde call owns its temporary column values.
 //! Restore the enclosing scope on error, nesting, and unwinding.
 
 use super::Seldom;
@@ -14,7 +14,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::cell::Cell;
 
 thread_local! {
-    static REARM: Cell<Option<RearmTimer>> = const { Cell::new(None) };
+    static COLUMNS: Cell<Option<Columns>> = const { Cell::new(None) };
     static EARLY: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -34,40 +34,84 @@ pub fn read_early_columns<T>(read: impl FnOnce() -> T) -> T {
     EARLY.with(|cell| scoped(cell, true, read))
 }
 
-/// A position in the file. This occupies no bytes in a live unit.
+#[derive(Clone, Copy, Default)]
+struct Columns {
+    rearm: RearmTimer,
+    selected: bool,
+}
+
+// A standalone cold record has no enclosing row to update.
+fn read_column(write: impl FnOnce(&mut Columns)) {
+    if let Some(mut row) = COLUMNS.get() {
+        write(&mut row);
+        COLUMNS.set(Some(row));
+    }
+}
+
+/// Both markers occupy zero bytes on live units.
+#[derive(Clone, Debug, Default)]
+pub(super) struct SelectionSlot;
+
+impl Serialize for SelectionSlot {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        COLUMNS
+            .get()
+            .unwrap_or_default()
+            .selected
+            .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SelectionSlot {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let selected = bool::deserialize(deserializer)?;
+        read_column(|row| row.selected = selected);
+        Ok(Self)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct RearmSlot;
 
 impl Serialize for RearmSlot {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        REARM.get().unwrap_or_default().serialize(serializer)
+        COLUMNS
+            .get()
+            .unwrap_or_default()
+            .rearm
+            .serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for RearmSlot {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let timer = RearmTimer::deserialize(deserializer)?;
-        REARM.set(Some(timer));
+        read_column(|row| row.rearm = timer);
         Ok(Self)
     }
 }
 
-pub(super) struct SavedCold<'a>(pub &'a Seldom, pub RearmTimer);
+pub(super) struct SavedCold<'a>(pub &'a Seldom, pub RearmTimer, pub bool);
 
 impl Serialize for SavedCold<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        REARM.with(|cell| scoped(cell, Some(self.1), || self.0.serialize(serializer)))
+        let columns = Columns {
+            rearm: self.1,
+            selected: self.2,
+        };
+        COLUMNS.with(|cell| scoped(cell, Some(columns), || self.0.serialize(serializer)))
     }
 }
 
-pub(super) struct LoadedCold(pub Box<Seldom>, pub RearmTimer);
+pub(super) struct LoadedCold(pub Box<Seldom>, pub RearmTimer, pub bool);
 
 impl<'de> Deserialize<'de> for LoadedCold {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        REARM.with(|cell| {
-            scoped(cell, None, || {
+        COLUMNS.with(|cell| {
+            scoped(cell, Some(Columns::default()), || {
                 let cold = Box::<Seldom>::deserialize(deserializer)?;
-                Ok(Self(cold, cell.get().unwrap_or_default()))
+                let row = cell.get().expect("active entity row");
+                Ok(Self(cold, row.rearm, row.selected))
             })
         })
     }

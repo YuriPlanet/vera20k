@@ -1522,7 +1522,7 @@ pub(crate) fn prepare_limbo_launch(
     // of a human player's house (IsHumanPlayer 0x0050B6F0, 0x006FF786)
     // jumping an Infantry target.
     let reselect = object.reselect_if_limboed
-        && entity.seldom.selection.is_selected()
+        && entities.is_selected(firer)
         && house_is_human_player(session, houses, entity.owner())
         && target_infantry;
     if reselect {

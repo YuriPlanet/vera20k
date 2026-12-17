@@ -53,11 +53,8 @@ fn an_all_berserk_click_follows_the_best_objects_class() {
     assert_eq!(click(&[tank, gi], None, (3, 5)), Dispatch);
     assert_eq!(click(&[gi, tank], None, (6, 5)), Nothing);
     // 0 over an object already selected does nothing (`0x004ABE0B`).
-    sim.entity_mut_for_test(friend)
-        .unwrap()
-        .seldom
-        .selection
-        .set_selected_for_test(true);
+    sim.entities_mut_for_test()
+        .set_selected_for_test(friend, true);
     assert_eq!(
         berserk_selection_click(&sim, &rules, &[orca], Some(&over_friend), (3, 5), owner),
         Nothing

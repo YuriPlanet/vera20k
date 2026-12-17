@@ -1,20 +1,5 @@
-//! Unit selection system — tracks which entities the player has selected.
-//!
-//! Manages selection state: click-to-select single units and drag-to-select
-//! groups. Each object's IsSelected byte
-//! ([`Selection`](crate::sim::world::Selection)) lives with its Select and
-//! Deselect owners in `sim::world`; the render loop reads it to draw
-//! selection highlights.
-//!
-//! ## Design
-//! - `SelectionState` tracks the current drag rectangle (if any) and provides
-//!   methods for selecting entities by screen-space rectangle or single click.
-//! - Selection is player-side state, not part of the deterministic simulation.
-//! - Drag-box excludes structures (RA2 convention: only mobile units).
-//!
-//! ## Dependency rules
-//! - Part of sim/ — depends on sim/components (Position, Owner, Selected, Category).
-//! - sim/ NEVER depends on render/, ui/, audio/, net/.
+//! Band-box gesture state. The entity store owns committed selection,
+//! and input retains click order and any commands awaiting a turn.
 
 /// Drag phase tracks the two-stage selection state machine:
 /// mouse-down sets `Pending`, reaching the effective 5px threshold activates

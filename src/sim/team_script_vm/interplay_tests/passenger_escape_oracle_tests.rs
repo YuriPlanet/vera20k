@@ -574,7 +574,7 @@ fn compare(row: &Value) {
         };
         assert_eq!(nav, expected["nav"], "{context}: NavCom");
         assert_eq!(
-            entity.seldom.selection.is_selected(),
+            sim.entities().is_selected(entity.stable_id()),
             of("select").is_some(),
             "{context}: selected"
         );

@@ -3013,9 +3013,7 @@ pub fn update_follow_camera(
         .and_then(|sim| {
             sim.entities()
                 .get_with_status(id)
-                .filter(|(entity, status)| {
-                    status.is_object_alive() && entity.seldom.selection.is_selected()
-                })
+                .filter(|(_, status)| status.is_object_alive() && sim.entities().is_selected(id))
                 .map(|(entity, status)| entity_lepton_coord(sim, entity, status.on_bridge()))
         });
     let Some((x, y, z)) = coord else {
