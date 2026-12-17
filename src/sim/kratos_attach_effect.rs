@@ -6528,6 +6528,63 @@ impl Simulation {
         }
     }
 
+    /// Kratos `StandEffect::OnRocketExplosion` (`StandEffect.cpp:1000`),
+    /// delivered from `RocketLocomotionClass::663030`'s hook (`0x66304F`)
+    /// before the rocket's own explosion: a rocket master's active Stand is
+    /// removed at once through `ExplodesOrDisappear`. `ExplodesWithMaster`
+    /// removes it peacefully; otherwise `Explodes` or `ExplodesWithRocket`
+    /// makes it explode. A warped-out Stand is left alone.
+    pub(crate) fn kratos_on_rocket_explosion(&mut self, rocket_id: u64, rules: &RuleSet) {
+        let Some(entity) = self.substrate.entities.get(rocket_id) else {
+            return;
+        };
+        let state = entity.kratos_attach_effects().clone();
+        if state.instances.is_empty() {
+            return;
+        }
+        let types = rules.kratos_attach_effect_types().types();
+        let mut removals = Vec::new();
+        for (idx, instance) in state.instances.iter().enumerate() {
+            if instance.ended {
+                continue;
+            }
+            let Some(effect) = types.get(instance.type_index) else {
+                continue;
+            };
+            let Some(stand_id) = instance.stand_id else {
+                continue;
+            };
+            if !effect.residual.stand.enabled {
+                continue;
+            }
+            let stand_warped_out = self
+                .substrate
+                .entities
+                .get_with_status(stand_id)
+                .is_some_and(|(_, status)| status.is_warped_out());
+            let data = &effect.residual.stand;
+            let explodes = !stand_warped_out
+                && !data.explodes_with_master
+                && (data.explodes || data.explodes_with_rocket);
+            removals.push((idx, stand_id, explodes));
+        }
+        if removals.is_empty() {
+            return;
+        }
+        if let Some(entity) = self.substrate.entities.get_mut(rocket_id) {
+            let mut state = entity.take_kratos_attach_effects();
+            for (idx, _, _) in &removals {
+                if let Some(instance) = state.instances.get_mut(*idx) {
+                    instance.stand_id = None;
+                }
+            }
+            entity.set_kratos_attach_effects(state);
+        }
+        for (_, stand_id, explode) in removals {
+            self.kratos_remove_stand_entity(stand_id, explode, rules);
+        }
+    }
+
     /// Kratos `GiftBox` / `Host` death opening (`GiftBoxState::OnDestroy`):
     /// spawns each configured gift at the dying object's cell.
     pub(crate) fn apply_kratos_ae_death(

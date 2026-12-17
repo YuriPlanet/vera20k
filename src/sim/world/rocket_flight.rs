@@ -448,6 +448,9 @@ impl RocketHost for RocketProcessHost<'_> {
         self.sim
             .apply_call_follow_ups(self.rules, &mut self.frame_effects);
     }
+    fn rocket_explosion(&mut self) {
+        self.sim.kratos_on_rocket_explosion(self.id, self.rules);
+    }
     fn uninit(&mut self) {
         self.sim.uninit_with_context(
             self.id,

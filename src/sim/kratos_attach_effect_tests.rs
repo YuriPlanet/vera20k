@@ -5365,3 +5365,120 @@ fn stand_order_forwarding_skips_a_selected_stand() {
             .is_none()
     );
 }
+
+#[test]
+fn stand_explodes_with_rocket_when_its_rocket_master_detonates() {
+    let rules = stand_experience_rules(
+        "Stand.Explodes=no\nStand.ExplodesWithRocket=yes\nStand.ExplodesWithMaster=no\n",
+        "MissileSpawn=yes\n",
+    );
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_4B);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let master = sim
+        .spawn_object("TARGET", "Americans", 20, 20, 0, &rules)
+        .expect("rocket master");
+    let stand = spawn_test_stand(&mut sim, &rules, master);
+    sim.kratos_on_rocket_explosion(master, &rules);
+    assert!(
+        crate::sim::kratos_attach_effect::kratos_entity_alive(sim.entities(), stand),
+        "the explosion is queued as damage instead of removing the Stand at once"
+    );
+    assert!(
+        sim.entities()
+            .get(stand)
+            .unwrap()
+            .kratos_attach_effects()
+            .stand_link
+            .is_some(),
+        "ExplodesWithRocket keeps the Stand linked until the queued hit kills it"
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
+    assert!(
+        !crate::sim::kratos_attach_effect::kratos_entity_alive(sim.entities(), stand),
+        "the Stand dies from the queued explosion"
+    );
+    assert!(
+        sim.entities()
+            .get(master)
+            .unwrap()
+            .kratos_attach_effects()
+            .instances
+            .iter()
+            .all(|instance| instance.stand_id.is_none()),
+        "the effect forgets the Stand before the rocket's own UnInit"
+    );
+}
+
+#[test]
+fn stand_rocket_explosion_without_explode_keys_removes_peacefully() {
+    // ExplodesWithRocket=no and Explodes=no: the Stand disappears without exploding.
+    let rules = stand_experience_rules(
+        "Stand.Explodes=no\nStand.ExplodesWithRocket=no\n",
+        "MissileSpawn=yes\n",
+    );
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_4C);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let master = sim
+        .spawn_object("TARGET", "Americans", 20, 20, 0, &rules)
+        .expect("rocket master");
+    let stand = spawn_test_stand(&mut sim, &rules, master);
+    sim.kratos_on_rocket_explosion(master, &rules);
+    assert!(
+        sim.entities()
+            .get(stand)
+            .unwrap()
+            .kratos_attach_effects()
+            .stand_link
+            .is_none(),
+        "without Explodes/ExplodesWithRocket the Stand is removed peacefully, not exploded"
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
+    assert!(
+        !crate::sim::kratos_attach_effect::kratos_entity_alive(sim.entities(), stand),
+        "the rocket explosion still removes the Stand"
+    );
+    assert!(
+        sim.entities()
+            .get(master)
+            .unwrap()
+            .kratos_attach_effects()
+            .instances
+            .iter()
+            .all(|instance| instance.stand_id.is_none()),
+        "the effect forgets the Stand"
+    );
+
+    // ExplodesWithMaster=yes: the Stand disappears peacefully even with ExplodesWithRocket.
+    let rules = stand_experience_rules(
+        "Stand.Explodes=no\nStand.ExplodesWithRocket=yes\nStand.ExplodesWithMaster=yes\n",
+        "MissileSpawn=yes\n",
+    );
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_4D);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let master = sim
+        .spawn_object("TARGET", "Americans", 20, 20, 0, &rules)
+        .expect("rocket master");
+    let stand = spawn_test_stand(&mut sim, &rules, master);
+    sim.kratos_on_rocket_explosion(master, &rules);
+    assert!(
+        crate::sim::kratos_attach_effect::kratos_entity_alive(sim.entities(), stand),
+        "ExplodesWithMaster removes the Stand peacefully; it stays linked only until the Teardown"
+    );
+    assert!(
+        sim.entities()
+            .get(stand)
+            .unwrap()
+            .kratos_attach_effects()
+            .stand_link
+            .is_none(),
+        "ExplodesWithMaster clears the link before the Teardown, unlike an exploding removal"
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
+    assert!(!crate::sim::kratos_attach_effect::kratos_entity_alive(
+        sim.entities(),
+        stand
+    ));
+}

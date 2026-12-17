@@ -327,8 +327,10 @@ die Auswahl mit `SelectToMaster` an den Master um, leitet die Kill-Erfahrung ein
 Eigenauszeichnung) und bei gespawntem Master mit `ExperienceToSpawnOwner` diese Erfahrung sowie
 den Kugelbesitz der Todeswaffe an den lebenden Spawn-Owner; die `Guard`/`Stop`-Befehle des Masters werden an lebende, nicht ausgewählte Stände derselben Haustruppe weitergeleitet (`Guard` erteilt AreaGuard auf der eigenen aktuellen Zelle des Stands, `Stop` erteilt IDLE); hängt `AttachEffects`/
 `AttachEffectsFromMaster`/`AttachEffectsFromSource`/`AttachEffectsFromSpawnOwner` an,
-entfernt den Stand bei Effektende oder Pause und explodiert oder verschwindet beim Host-Tod
-gemäß `ExplodesWithMaster`; `Stand.SameTilter` kopiert die um die Blickrichtungsdifferenz
+entfernt den Stand bei Effektende oder Pause, explodiert oder verschwindet beim Host-Tod
+gemäß `ExplodesWithMaster` und lässt ihn beim Detonieren eines `MissileSpawn=yes`-Raketenmasters
+sofort verschwinden (explodiert, wenn `ExplodesWithMaster=no` und `Explodes`/`ExplodesWithRocket`
+aktiv ist, sonst friedlich); `Stand.SameTilter` kopiert die um die Blickrichtungsdifferenz
 gedrehte Host-Neigung und löscht die Eigenwinkelgeschwindigkeiten des Stands,
 `Stand.StickOnFloor` setzt einen Nicht-Jumpjet-Stand auf den Boden seiner eigenen Zelle,
 solange der Host am Boden ist, `Stand.RemoveAtSinking` entfernt den Stand beim Sinken des
@@ -341,8 +343,7 @@ Laufzeitkonsumenten sind aber noch nicht angeschlossen (`ECM`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, die Immunitätspartikel für „gleiche Seite wie Schütze",
 Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates wie `AffectWho` sowie
 `Powered`/`DeactiveWhenCivilian` auf noch nicht angeschlossenen Modulen); `Stand` fehlen noch
-`ZOffset`/`SameMoving`/`IsTrain`/`Cabin*`/
-`ExplodesWithRocket` sowie das mehrzellige Fundament-`UpdatePlacement(Remove)` von
+`ZOffset`/`SameMoving`/`IsTrain`/`Cabin*` sowie das mehrzellige Fundament-`UpdatePlacement(Remove)` von
 Gebäude-Ständen; `AttachFire.SimulateBurst` ist angeschlossen, aber Kratos' `TrajectoryData.ReverseVelocity` (legt das anfängliche `FlipY`-Vorzeichen fest) wird noch nicht gelesen, daher ist die Anfangsspiegelung stets `+1`; `GiftBox` `InheritPassenger` (wird in Upstream v0.2.4 nur gelesen/serialisiert und als Host-Standardwert genutzt, ohne Laufzeitkonsumenten);
 `DamageReaction`/`DamageControl`-DamageText-UI
 ist nicht angeschlossen (die Antwortanimationen über `Anim`/`AnimFLH`/`AnimDelay` laufen jetzt); reflektierter Schaden nutzt den direkten Schadens-Follow-up mit C4-Warhead und
