@@ -16,6 +16,16 @@ use crate::util::fixed_math::SimFixed;
 /// `offset` leptons (east, south) from it. Answers what the IFV's Guard-mask
 /// scan picks and the Grizzly.
 fn repair_scan(rules: &RuleSet, offset: (i32, i32), mission: MissionType) -> (Option<u64>, u64) {
+    repair_scan_with_target(rules, offset, mission, true, None)
+}
+
+fn repair_scan_with_target(
+    rules: &RuleSet,
+    offset: (i32, i32),
+    mission: MissionType,
+    damage_hull: bool,
+    shield_hp: Option<i32>,
+) -> (Option<u64>, u64) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 1);
     intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
@@ -49,7 +59,16 @@ fn repair_scan(rules: &RuleSet, offset: (i32, i32), mission: MissionType) -> (Op
     grizzly
         .position
         .set_sub_y_for_test(SimFixed::from_num(south % 256));
-    grizzly_health.set_for_test(grizzly_health.current() / 2);
+    if damage_hull {
+        grizzly_health.set_for_test(grizzly_health.current() / 2);
+    }
+    if let Some(hp) = shield_hp {
+        grizzly.seldom.shield = Some(Box::new(crate::sim::shield::ShieldState::new(
+            "TestShield".to_owned(),
+            hp,
+            100,
+        )));
+    }
     let frame = sim.session.binary_frame();
     sim.substrate
         .mission_assign_exact(ifv, MissionId::from_known(mission), frame)
@@ -123,4 +142,35 @@ fn guarding_repair_ifv_walk(ares_way: bool) {
     assert_eq!(pick, Some(tank), "Move: inside RepairBullet's range");
     let (pick, _) = repair_scan(rules, (480, 0), MissionType::Move);
     assert_eq!(pick, None, "Move: past RepairBullet's range");
+}
+
+/// `HealthRatio_Wrapper`: a full-health allied target with a damaged,
+/// unpenetrated shield counts as repairable to a healer scan, while a full or
+/// broken shield leaves it full.
+#[test]
+fn a_guarding_repair_ifv_takes_a_full_health_ally_with_a_damaged_shield() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(
+        &crate::rules::ini_parser::IniFile::from_str(
+            "[General]\nPhobos=yes\n[ShieldTypes]\n0=TestShield\n\
+             [TestShield]\nStrength=100\nInitialStrength=100\nArmor=heavy\n",
+        ),
+    ) else {
+        return;
+    };
+    let rules = &retail.rules;
+    assert!(
+        rules.shield_type("TestShield").is_some(),
+        "the map patch registers the shield type while Phobos is on"
+    );
+    let (pick, _) = repair_scan_with_target(rules, (256, 0), MissionType::Guard, false, Some(100));
+    assert_eq!(pick, None, "a full shield leaves the ally full");
+    let (pick, tank) =
+        repair_scan_with_target(rules, (256, 0), MissionType::Guard, false, Some(50));
+    assert_eq!(
+        pick,
+        Some(tank),
+        "a damaged unpenetrated shield makes the ally repairable"
+    );
+    let (pick, _) = repair_scan_with_target(rules, (256, 0), MissionType::Guard, false, Some(0));
+    assert_eq!(pick, None, "a broken shield is not an active repair target");
 }

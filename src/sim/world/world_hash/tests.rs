@@ -2090,25 +2090,57 @@ mod building_anim_slot_hash_tests {
 
         // 1. Default shield (None) vs active shield vs damaged shield all hash differently.
         let base_hash = sim.state_hash();
-        sim.substrate
-            .entities
-            .get_mut(1)
-            .unwrap()
-            .seldom
-            .shield = Some(Box::new(ShieldState::new("S1".to_owned(), 100, 100)));
+        sim.substrate.entities.get_mut(1).unwrap().seldom.shield =
+            Some(Box::new(ShieldState::new("S1".to_owned(), 100, 100)));
         let shielded_hash = sim.state_hash();
-        assert_ne!(base_hash, shielded_hash, "Phobos shield must fold into state_hash");
-        sim.substrate
-            .entities
-            .get_mut(1)
-            .unwrap()
-            .seldom
-            .shield = Some(Box::new(ShieldState::new("S1".to_owned(), 100, 40)));
+        assert_ne!(
+            base_hash, shielded_hash,
+            "Phobos shield must fold into state_hash"
+        );
+        sim.substrate.entities.get_mut(1).unwrap().seldom.shield =
+            Some(Box::new(ShieldState::new("S1".to_owned(), 100, 40)));
         assert_ne!(
             shielded_hash,
             sim.state_hash(),
             "Phobos shield HP mutation must fold into state_hash"
         );
+
+        // Parked shield state also folds in; clearing it returns to the
+        // active-only stream without changing the payload.
+        let damaged_shield_hash = sim.state_hash();
+        sim.substrate.entities.get_mut(1).unwrap().seldom.shield = None;
+        let unshielded_hash = sim.state_hash();
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .seldom
+            .saved_shield = Some(Box::new(ShieldState::new("S1".to_owned(), 100, 100)));
+        let parked_shield_hash = sim.state_hash();
+        assert_ne!(
+            unshielded_hash, parked_shield_hash,
+            "parked Phobos shield must fold into state_hash"
+        );
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .seldom
+            .saved_shield = Some(Box::new(ShieldState::new("S1".to_owned(), 100, 40)));
+        assert_ne!(
+            parked_shield_hash,
+            sim.state_hash(),
+            "parked Phobos shield HP mutation must fold into state_hash"
+        );
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .seldom
+            .saved_shield = None;
+        sim.substrate.entities.get_mut(1).unwrap().seldom.shield =
+            Some(Box::new(ShieldState::new("S1".to_owned(), 100, 40)));
+        assert_eq!(sim.state_hash(), damaged_shield_hash);
 
         // 2. phobos_placement mutation folds into state_hash.
         let before_placed = sim.state_hash();
