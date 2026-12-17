@@ -1,4 +1,26 @@
 use super::*;
+
+fn needed_unit_keys(
+    demand: &UnitAtlasDemand,
+    assets: &AssetManager,
+    rules: Option<&RuleSet>,
+) -> (
+    HashSet<UnitSpriteKey>,
+    BTreeMap<(smol_str::SmolStr, VxlLayer, i32), u32>,
+) {
+    let mut keys = HashSet::new();
+    let mut counts = BTreeMap::new();
+    for (name, ground) in frames::variants(demand, rules) {
+        let frames = frames::ModelFrames::load(&name, ground, assets, rules);
+        keys.extend(frames.keys(&name));
+        counts.extend(
+            frames
+                .counts()
+                .map(|(layer, gun, count)| ((name.clone(), layer, gun), count)),
+        );
+    }
+    (keys, counts)
+}
 use crate::rules::ini_parser::IniFile;
 use crate::rules::voxel_frame_catalog::draws_turret_parts;
 
@@ -374,6 +396,33 @@ fn retail_ifv_atlas_covers_all_turrets_without_replicating_its_hull() {
         ..UnitAtlasDemand::default()
     };
     let (keys, _) = needed_unit_keys(&demand, &assets, Some(&battle.rules));
+    let catalog = frames::ModelFrames::load("FV", true, &assets, Some(&battle.rules));
+    let body = keys.iter().find(|k| k.layer == VxlLayer::Body).unwrap();
+    assert!(catalog.admits(body));
+    for absent in [
+        UnitSpriteKey {
+            facing: 1,
+            ..body.clone()
+        },
+        UnitSpriteKey {
+            slope_type: 17,
+            ..body.clone()
+        },
+        UnitSpriteKey {
+            barrel_pitch: 1,
+            ..body.clone()
+        },
+        UnitSpriteKey {
+            turret_index: 1,
+            ..body.clone()
+        },
+        UnitSpriteKey {
+            frame: 1,
+            ..body.clone()
+        },
+    ] {
+        assert!(!catalog.admits(&absent), "{absent:?}");
+    }
     let count = |layer| keys.iter().filter(|key| key.layer == layer).count();
     assert_eq!(count(VxlLayer::Body), 32 * 17);
     // Flight and grounded stencils for the Magnetron's lift.

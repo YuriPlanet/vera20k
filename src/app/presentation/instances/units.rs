@@ -1118,10 +1118,12 @@ pub(crate) fn unit_visitor<'a>(
                                         rules.is_some_and(|rules| rules.phobos()),
                                     )
                                 });
-                        let body_frames = body_frame_count(type_str, &atlas.frame_counts);
+                        let (body_frames, turret_frames) =
+                            atlas.animation_counts(type_str, turret_index);
                         let voxel = hd_voxels.and_then(|_| rules?.loaded_voxel_model(type_str));
                         ModelFacts {
                             body_frames,
+                            turret_frames,
                             turret_offset,
                             body_pictures: hd_voxels.zip(rules).and_then(|(hd, rules)| {
                                 super::hd_units::body_pictures_for(
@@ -1144,13 +1146,8 @@ pub(crate) fn unit_visitor<'a>(
                             },
                         }
                     });
-                let (anim_frame, turret_frame) = animation_frames_of(
-                    entity,
-                    type_str,
-                    model.body_frames,
-                    turret_index,
-                    &atlas.frame_counts,
-                );
+                let (anim_frame, turret_frame) =
+                    animation_frames_with(entity, model.body_frames, || model.turret_frames);
 
                 // Chrono teleport doesn't tint the unit — the visual effect is the
                 // WarpOut animation overlay; the unit itself stays fully opaque.
@@ -1733,11 +1730,12 @@ struct DrawnBody {
 }
 
 /// What a voxel model's draw reads by the model's name, asked once per draw
-/// ([`unit_visitor`]): its [`body_frame_count`] and its art's
+/// ([`unit_visitor`]): its body and turret frame counts and its art's
 /// `TurretOffset=`.
 #[derive(Clone, Copy)]
 struct ModelFacts {
     body_frames: u32,
+    turret_frames: Option<u32>,
     turret_offset: [i32; 3],
     /// HD art's pictures of its body, and of its turret and barrel
     /// (`hd_units`).
@@ -1773,48 +1771,10 @@ fn unit_animation_frames(
     entity: &crate::app::presentation::frame::ObjectRecord,
     model: &str,
     turret_index: i32,
-    frame_counts: &VoxelFrameCounts,
+    atlas: &crate::render::unit_atlas::UnitAtlas,
 ) -> (u32, u32) {
-    animation_frames_of(
-        entity,
-        model,
-        body_frame_count(model, frame_counts),
-        turret_index,
-        frame_counts,
-    )
-}
-
-/// The voxel frame counts of the models the unit atlas holds.
-type VoxelFrameCounts = std::collections::BTreeMap<(smol_str::SmolStr, VxlLayer, i32), u32>;
-
-/// `model`'s main HVA frame count, which [`animation_frames_of`] divides by.
-fn body_frame_count(model: &str, frame_counts: &VoxelFrameCounts) -> u32 {
-    let model = smol_str::SmolStr::new(model);
-    frame_counts
-        .get(&(model.clone(), VxlLayer::Body, 0))
-        .or_else(|| frame_counts.get(&(model, VxlLayer::Composite, 0)))
-        .copied()
-        .unwrap_or(1)
-        .max(1)
-}
-
-/// Calculate the body and turret frames with `model`'s [`body_frame_count`] in hand.
-fn animation_frames_of(
-    entity: &crate::app::presentation::frame::ObjectRecord,
-    model: &str,
-    frames: u32,
-    turret_index: i32,
-    frame_counts: &VoxelFrameCounts,
-) -> (u32, u32) {
-    animation_frames_with(entity, frames, || {
-        frame_counts
-            .get(&(
-                smol_str::SmolStr::new(model),
-                VxlLayer::Turret,
-                turret_index,
-            ))
-            .copied()
-    })
+    let (body, turret) = atlas.animation_counts(model, turret_index);
+    animation_frames_with(entity, body, || turret)
 }
 
 /// Calculate animation frames from a body frame count and the turret's,

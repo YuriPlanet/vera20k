@@ -60,8 +60,10 @@ fn building_voxel_parts_follow_native_frames_order_and_translation() {
         .enumerate()
         {
             if case[present] == true {
-                atlas.frame_counts.insert(
-                    ("BUILDING".into(), layer, 0),
+                atlas.set_test_frame_count(
+                    "BUILDING",
+                    layer,
+                    0,
                     case["motion_counts"][index].as_u64().unwrap() as u32,
                 );
             }
@@ -242,9 +244,7 @@ fn retail_building_guns_draw_the_native_crop_at_the_native_origin() {
         )]));
         // The building's loaded parts decide its arm; only this one is drawn.
         for row in draws.iter().filter(|row| row["building"] == building) {
-            atlas
-                .frame_counts
-                .insert((building.into(), layer(&row["part"]), 0), 1);
+            atlas.set_test_frame_count(building, layer(&row["part"]), 0, 1);
         }
         let mut pieces = Vec::new();
         emit_building_turret_vxl(
@@ -314,9 +314,7 @@ fn building_voxel_guns_seed_their_blit_z_with_turret_anim_z_adjust() {
         },
     );
     let mut atlas = UnitAtlas::from_test_entries(entries);
-    atlas
-        .frame_counts
-        .insert(("BUILDING".into(), VxlLayer::Turret, 0), 1);
+    atlas.set_test_frame_count("BUILDING", VxlLayer::Turret, 0, 1);
     for (anim_z_adjust, lift_px) in [(0, 0), (-60, 0), (-60, 7), (0, 7)] {
         let mut pieces = Vec::new();
         emit_building_turret_vxl(
@@ -412,7 +410,7 @@ fn building_voxel_turret_sets_view_clip_flag_only_on_uncached_or_miss_draws() {
         page: 0,
     };
     let mut atlas = UnitAtlas::from_test_entries(HashMap::from([(key, entry)]));
-    atlas.frame_counts.insert(("GUN".into(), VxlLayer::Turret, 0), 1);
+    atlas.set_test_frame_count("GUN", VxlLayer::Turret, 0, 1);
 
     let mut cache = VoxelImageCache::default();
     let emit = |cache: &mut VoxelImageCache,

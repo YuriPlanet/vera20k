@@ -48,26 +48,12 @@ const PAGE_SIZE: u32 = 4096;
 /// only 32 distinct body orientations exist. Baking finer buckets would store up to 8
 /// byte-identical copies of every sprite.
 const UNIT_FACING_STEP: u8 = 8;
-/// Number of facing directions body/composite sprites are drawn at.
-///
-/// `u16` for arithmetic headroom against the step; `bucket * step` stays below 256, so
-/// the facing derived from a bucket is still a byte.
-const UNIT_FACING_BUCKETS: u16 = crate::render::vxl_raster::VOXEL_FACING_STEPS as u16;
 // Private atlas companion, never a native HVA frame. It preserves the existing
 // geometry when a prepared native shadow's runtime caller is unsupported.
 pub const LEGACY_SHADOW_FRAME: u32 = u32::MAX;
 /// Unit73C468 separates the grounded composed mask from unmasked flight.
 /// This atlas discriminator never changes the HVA frame used by a shadow.
 pub const GROUNDED_SHADOW_FRAME_FLAG: u32 = 0x8000_0000;
-/// Turret/barrel facing quantization step: 8 = 32 buckets (11.25° per bucket).
-///
-/// Turret and barrel matrices go through the same 5-bit facing quantization as the
-/// body, so turrets step through the same 32 orientations however smoothly the
-/// simulation rotates them.
-const TURRET_FACING_STEP: u8 = 8;
-/// Number of facing directions turret/barrel sprites are drawn at.
-const TURRET_FACING_BUCKETS: u16 = crate::render::vxl_raster::VOXEL_FACING_STEPS as u16;
-
 // VxlLayer lives in rules::voxel_frame_catalog — re-exported here for convenience.
 pub use crate::rules::voxel_frame_catalog::VxlLayer;
 
@@ -216,17 +202,12 @@ pub struct UnitAtlasPageStatistics {
 pub struct UnitAtlas {
     /// Texture pages, created by [`Self::upload`] as first-use draws open them.
     pages: Vec<UnitAtlasPage>,
-    /// HVA frame counts per (type_id, layer, turret_index). Missing entries have 1 frame.
-    /// A draw takes its HVA frame as `Foot+0x538` modulo the model's count.
-    pub frame_counts: BTreeMap<(smol_str::SmolStr, VxlLayer, i32), u32>,
     /// The pictures drawn so far, where they sit, and the keys still to draw.
     /// Draw visitors share the atlas until upload.
     resident: RefCell<Resident>,
     /// Voxel models admitted so far. Every key derives from a model, so
     /// coverage is checked per model, never per key.
     covered: UnitAtlasDemand,
-    /// Each admitted model's parsed files, by the model id its keys carry.
-    models: HashMap<smol_str::SmolStr, UnitModel>,
     /// `VOXELS.VPL`, read when the first model is admitted; None draws with
     /// the rasterizer's fallback N·L shading.
     vpl: Option<VplFile>,
@@ -251,12 +232,11 @@ struct Resident {
     entries: LookupMap<UnitSpriteKey, usize>,
     by_place: HashMap<SpritePlace, usize>,
     pictures: Vec<Picture>,
-    /// Keys an admitted model draws that no draw has asked for yet. A key
-    /// leaves when it is drawn, or fails to draw, and never returns.
-    undrawn: HashSet<UnitSpriteKey>,
-    /// Each model's last rasterized pose, which its other parts of that pose
-    /// share ([`UnitModel::render`]).
-    poses: HashMap<smol_str::SmolStr, Option<PoseParts>>,
+    /// Admitted pictures that failed rasterization. A missing key outside
+    /// the frame ranges needs no entry.
+    failed: HashSet<UnitSpriteKey>,
+    /// Models own the frame ranges and last pose used to draw their parts.
+    models: HashMap<smol_str::SmolStr, AtlasModel>,
     /// The page first-use draws place on, and its free space.
     shelf: Option<GrowthShelf>,
     /// Every page's size, including those [`UnitAtlas::upload`] has not
@@ -437,7 +417,15 @@ impl UnitAtlas {
     /// UseBuffer at+DAC. UnitClass can select this model through another
     /// type's UnloadingClass (73B4D8). A differing draw needs a style variant.
     pub fn raster_style(&self, key: &UnitSpriteKey) -> Option<bool> {
-        self.models.get(&key.type_id).map(|model| model.use_buffer)
+        Some(
+            self.resident
+                .borrow()
+                .models
+                .get(&key.type_id)?
+                .model
+                .as_ref()?
+                .use_buffer,
+        )
     }
 
     /// The pool bytes `key`'s image takes when the original caches it,
@@ -476,21 +464,33 @@ impl UnitAtlas {
             key.clone()
         };
         let mut resident = self.resident.borrow_mut();
-        if !resident.undrawn.remove(&drawn) {
+        if resident.entries.contains_key(&drawn) || resident.failed.contains(&drawn) {
             return None;
         }
-        let model = self.models.get(&drawn.type_id)?;
-        let pose = resident.poses.entry(drawn.type_id.clone()).or_default();
+        let model = resident.models.get_mut(&drawn.type_id)?;
+        if !model.frames.admits(&drawn) {
+            return None;
+        }
         let Some(RenderedKey {
             sprite,
             legacy_shadow,
-        }) = render_unit_key(model, &drawn, self.vpl.as_ref(), pose, self.hd_voxels)
+        }) = render_unit_key(
+            model.model.as_ref()?,
+            &drawn,
+            self.vpl.as_ref(),
+            &mut model.pose,
+            self.hd_voxels,
+        )
         else {
             log::debug!("VXL {} produced no sprite for {drawn:?}", drawn.type_id);
+            resident.failed.insert(drawn);
             return None;
         };
         for sprite in legacy_shadow.into_iter().chain([sprite]) {
             resident.place(sprite, self.max_texture_dim);
+        }
+        if !resident.entries.contains_key(&drawn) {
+            resident.failed.insert(drawn);
         }
         resident.entries.get(key).copied()
     }
@@ -664,10 +664,8 @@ impl UnitAtlas {
     fn new(max_texture_dim: u32) -> Self {
         Self {
             pages: Vec::new(),
-            frame_counts: BTreeMap::new(),
             resident: RefCell::default(),
             covered: UnitAtlasDemand::default(),
-            models: HashMap::new(),
             vpl: None,
             max_texture_dim,
             hd_pages: Vec::new(),
@@ -943,185 +941,57 @@ pub use crate::rules::voxel_frame_catalog::{
     detect_hva_frame_count, seed_layers_for, unit_atlas_variants,
 };
 
-fn insert_unit_layer_keys(
-    needed: &mut HashSet<UnitSpriteKey>,
-    type_id: &str,
-    layer: VxlLayer,
-    turret_index: i32,
-    num_frames: u32,
-    is_ground_vehicle: bool,
-    barrel_pitches: &[i8],
-) {
-    let (step, buckets) = facing_config_for_layer(layer);
-    let slope_range = if is_ground_vehicle { 0..=16 } else { 0..=0 };
-    // VERA's stencil path has no barrel pitch: `draw_matrix` flattens the limb
-    // through the unit's facing alone. Phobos pitches the barrel about its
-    // pivot before the native flatten, so one sprite serves every pitch here.
-    let pitches: &[i8] = if matches!(layer, VxlLayer::Barrel) {
-        barrel_pitches
-    } else {
-        &[0]
-    };
-    for bucket in 0..buckets {
-        let facing = (bucket * u16::from(step)) as u8;
-        for frame in 0..num_frames {
-            for slope_type in slope_range.clone() {
-                for &barrel_pitch in pitches {
-                    needed.insert(UnitSpriteKey {
-                        type_id: type_id.into(),
-                        turret_index,
-                        facing,
-                        layer,
-                        frame,
-                        slope_type,
-                        barrel_pitch,
-                    });
-                }
+#[path = "unit_atlas_frames.rs"]
+mod frames;
+pub use frames::unit_barrel_pitches;
+
+#[derive(Default)]
+struct AtlasModel {
+    frames: frames::ModelFrames,
+    ground: bool,
+    model: Option<UnitModel>,
+    pose: Option<PoseParts>,
+}
+
+impl UnitAtlas {
+    /// Animation lengths in layer and gun order for client diagnostics.
+    pub fn frame_counts(&self, name: &str) -> Vec<(VxlLayer, i32, u32)> {
+        self.resident
+            .borrow()
+            .models
+            .get(name)
+            .into_iter()
+            .flat_map(|m| m.frames.counts())
+            .collect()
+    }
+
+    /// Hull and selected gun counts for one model in the current draw.
+    pub fn animation_counts(&self, name: &str, gun: i32) -> (u32, Option<u32>) {
+        let mut body = 1;
+        let mut turret = None;
+        let resident = self.resident.borrow();
+        let Some(model) = resident.models.get(name) else {
+            return (1, None);
+        };
+        for (layer, index, count) in model.frames.counts() {
+            match layer {
+                VxlLayer::Composite | VxlLayer::Body if index == 0 => body = count.max(1),
+                VxlLayer::Turret if index == gun => turret = Some(count),
+                _ => {}
             }
         }
-    }
-}
-
-/// Every pitch step a unit's barrel is drawn at. Unlimbo is the only writer
-/// of a unit's barrel elevation: it snaps it level and turns it toward the
-/// `FireAngle=` target ([`crate::sim::game_entity::unlimbo_barrel_target`]),
-/// so the steps are those along that turn's short arc, `d32 - 8` of each
-/// heading.
-pub fn unit_barrel_pitches(fire_angle: i32) -> Vec<i8> {
-    use crate::sim::game_entity::{BARREL_LEVEL, unlimbo_barrel_target};
-    let arc = i32::from(unlimbo_barrel_target(fire_angle).wrapping_sub(BARREL_LEVEL) as i16);
-    let mut pitches = Vec::new();
-    // One step spans 0x800; sampling every 0x100 visits each one.
-    for turned in (0..=arc.abs()).step_by(0x100) {
-        let heading = BARREL_LEVEL.wrapping_add((turned * arc.signum()) as u16);
-        let pitch = vxl_raster::voxel_facing_step_u16(heading) as i8 - 8;
-        if !pitches.contains(&pitch) {
-            pitches.push(pitch);
-        }
-    }
-    pitches
-}
-
-fn seed_unit_variant_keys(
-    needed: &mut HashSet<UnitSpriteKey>,
-    frame_counts: &mut BTreeMap<(smol_str::SmolStr, VxlLayer, i32), u32>,
-    variant: &str,
-    is_ground_vehicle: bool,
-    asset_manager: &AssetManager,
-    rules: Option<&RuleSet>,
-) {
-    let layers = seed_layers_for(asset_manager, variant, rules);
-    let building_has_turret =
-        building_voxel_names(variant, rules).is_some() && layers.contains(&(VxlLayer::Turret, 0));
-    let barrel_pitches = rules
-        .and_then(|rules| rules.object(variant))
-        .map_or_else(|| vec![0], |object| unit_barrel_pitches(object.fire_angle));
-    let shadow = rules.and_then(|rules| ShadowModel::for_type(rules, variant));
-    let mut shadow_frames = 1;
-    for (layer, turret_index) in layers {
-        let frame_key = (variant.into(), layer, turret_index);
-        let num_frames = *frame_counts.entry(frame_key).or_insert_with(|| {
-            detect_hva_frame_count(asset_manager, variant, layer, turret_index, rules)
-        });
-        if matches!(layer, VxlLayer::Body | VxlLayer::Composite) {
-            shadow_frames = num_frames;
-        }
-        insert_unit_layer_keys(
-            needed,
-            variant,
-            layer,
-            turret_index,
-            // Building draw43DA80 holds C0 at frame zero when B8 exists;
-            // a C0-only building animates that part through its own HVA.
-            if building_has_turret && layer == VxlLayer::Barrel {
-                1
-            } else {
-                num_frames
-            },
-            is_ground_vehicle,
-            &barrel_pitches,
-        );
-    }
-    // Aircraft414728 includes the body frame remainder in its shadow cache
-    // key, but707280 still samples ShadowIndex's HVA frame zero. Unit's key
-    // (73B619, 73C21E..73C287) carries no body frame.
-    if is_ground_vehicle || shadow.is_some_and(|shadow| shadow.aircraft || shadow.jumpjet) {
-        let mut shadows = HashSet::new();
-        insert_unit_layer_keys(
-            &mut shadows,
-            variant,
-            VxlLayer::Shadow,
-            0,
-            if shadow.is_some_and(|s| s.aircraft) {
-                shadow_frames
-            } else {
-                1
-            },
-            true,
-            &[0],
-        );
-        // Unit73C468's grounded mask has its own entry: on every slope under
-        // the Jumpjet suffix, and on level ground for Drive.
-        let grounded: Vec<_> = shadows
-            .iter()
-            .filter(|key| {
-                shadow.is_some_and(|shadow| {
-                    !shadow.aircraft && (shadow.jumpjet || key.slope_type == 0)
-                })
-            })
-            .map(|key| UnitSpriteKey {
-                frame: GROUNDED_SHADOW_FRAME_FLAG,
-                ..key.clone()
-            })
-            .collect();
-        needed.extend(shadows);
-        needed.extend(grounded);
-    }
-}
-
-type UnitFrameCounts = BTreeMap<(smol_str::SmolStr, VxlLayer, i32), u32>;
-
-/// Every unit sprite key the voxel models in `demand` can draw, with their
-/// HVA frame counts.
-///
-/// Ground vehicles get keys on all 17 slopes (0-16), so a draw on any ramp
-/// finds its picture.
-fn needed_unit_keys(
-    demand: &UnitAtlasDemand,
-    asset_manager: &AssetManager,
-    rules: Option<&RuleSet>,
-) -> (HashSet<UnitSpriteKey>, UnitFrameCounts) {
-    let mut needed: HashSet<UnitSpriteKey> = HashSet::new();
-    let mut frame_counts: UnitFrameCounts = BTreeMap::new();
-    for (types, is_ground_vehicle) in [(&demand.ground, true), (&demand.air, false)] {
-        for type_str in types {
-            for variant in unit_atlas_variants(type_str, rules) {
-                seed_unit_variant_keys(
-                    &mut needed,
-                    &mut frame_counts,
-                    &variant,
-                    is_ground_vehicle,
-                    asset_manager,
-                    rules,
-                );
-            }
-        }
+        (body, turret)
     }
 
-    // Building voxel guns share the part/frame/pitch owner with vehicles,
-    // while their SHP hull never enters the voxel atlas or slope variants.
-    for building_id in &demand.turrets {
-        seed_unit_variant_keys(
-            &mut needed,
-            &mut frame_counts,
-            building_id,
-            false,
-            asset_manager,
-            rules,
-        );
+    pub fn frame_count(&self, name: &str, layer: VxlLayer, gun: i32) -> Option<u32> {
+        self.resident
+            .borrow()
+            .models
+            .get(name)?
+            .frames
+            .counts()
+            .find_map(|(kind, index, count)| ((kind, index) == (layer, gun)).then_some(count))
     }
-
-    (needed, frame_counts)
 }
 
 /// Admit the world's voxel models that `atlas` lacks, making the atlas with
@@ -1200,38 +1070,25 @@ pub fn admit_world_and_image_models<'i>(
     // rest a single Composite key per facing. Multi-frame HVA units get keys
     // for each frame.
     let missing = demand.without(&atlas.covered);
-    let (needed, frame_counts) = needed_unit_keys(&missing, asset_manager, rules);
-    let mut by_model: BTreeMap<smol_str::SmolStr, Vec<UnitSpriteKey>> = BTreeMap::new();
-    for key in needed {
-        by_model.entry(key.type_id.clone()).or_default().push(key);
-    }
     let resident = atlas.resident.get_mut();
-    let mut admitted = 0;
-    for (type_id, keys) in by_model {
-        if !atlas.models.contains_key(&type_id) {
-            let Some(model) = UnitModel::load(asset_manager, &type_id, rules) else {
-                log::warn!(
-                    "No voxel model for {type_id}: its {} pictures stay undrawn",
-                    keys.len()
-                );
-                continue;
-            };
-            atlas.models.insert(type_id, model);
-        }
-        // A type seeded as an aircraft after its ground variant (or the
-        // reverse) shares its flat keys with the resident ones.
-        for key in keys {
-            if !resident.entries.contains_key(&key) && resident.undrawn.insert(key) {
-                admitted += 1;
+    for (name, ground) in frames::variants(&missing, rules) {
+        let row = resident.models.entry(name.clone()).or_default();
+        row.ground |= ground;
+        row.frames = frames::ModelFrames::load(&name, row.ground, asset_manager, rules);
+        if row.model.is_none() && !row.frames.is_empty() {
+            row.model = UnitModel::load(asset_manager, &name, rules);
+            if row.model.is_none() {
+                log::warn!("No voxel model for {name}");
             }
         }
+        // A newly admitted variant can make a previously failed picture drawable.
+        resident.failed.retain(|key| key.type_id != name);
     }
     log::info!(
-        "Unit atlas: {} new voxel models admitted in {:.1} ms; {admitted} pictures drawn on first use",
+        "Unit atlas: {} new voxel models admitted in {:.1} ms",
         missing.len(),
-        started.elapsed().as_secs_f64() * 1000.0,
+        started.elapsed().as_secs_f64() * 1000.
     );
-    atlas.frame_counts.extend(frame_counts);
     atlas.covered.extend(missing);
 }
 
@@ -2340,7 +2197,7 @@ fn pad_layer_to_union_bounds(layer: &VxlSprite, all_layers: &[&VxlSprite]) -> Vx
     }
 }
 
-/// Canonicalize body/composite facing to one of `UNIT_FACING_BUCKETS` buckets.
+/// Canonicalize body/composite facing to one of 32 orientations.
 ///
 /// Rounds to the nearest of the renderer's 32 facing steps rather than truncating,
 /// because that is what the voxel rotation matrix does. Truncating would bias every
@@ -2349,26 +2206,14 @@ pub fn canonical_unit_facing(facing: u8) -> u8 {
     vxl_raster::voxel_facing_step(facing) * UNIT_FACING_STEP
 }
 
-/// Canonicalize turret/barrel facing to one of `TURRET_FACING_BUCKETS` buckets.
+/// Canonicalize turret/barrel facing to one of 32 orientations.
 /// Accepts 16-bit DirStruct, converts to 8-bit for sprite frame selection.
 /// This is the single u16→u8 conversion point for turret rendering.
 ///
 /// Quantizes straight off the 16-bit facing — the form the original uses — so the
 /// rounding is not applied to an already-truncated byte.
 pub fn canonical_turret_facing(facing_u16: u16) -> u8 {
-    vxl_raster::voxel_facing_step_u16(facing_u16) * TURRET_FACING_STEP
-}
-
-/// Get the facing quantization step and bucket count for a given VxlLayer.
-fn facing_config_for_layer(layer: VxlLayer) -> (u8, u16) {
-    match layer {
-        VxlLayer::Body | VxlLayer::Composite | VxlLayer::Shadow => {
-            (UNIT_FACING_STEP, UNIT_FACING_BUCKETS)
-        }
-        VxlLayer::Turret | VxlLayer::Barrel | VxlLayer::TurretShadow | VxlLayer::BarrelShadow => {
-            (TURRET_FACING_STEP, TURRET_FACING_BUCKETS)
-        }
-    }
+    vxl_raster::voxel_facing_step_u16(facing_u16) * UNIT_FACING_STEP
 }
 
 // Tests extracted to unit_atlas_tests.rs to stay under 600 lines.
@@ -2442,14 +2287,25 @@ impl UnitAtlas {
             .place(sprite, self.max_texture_dim);
     }
 
-    /// Every key the admitted models draw, drawn yet or not.
-    pub fn admitted_keys(&self) -> HashSet<UnitSpriteKey> {
-        let resident = self.resident.borrow();
-        resident
-            .entries
-            .keys()
-            .chain(&resident.undrawn)
-            .cloned()
-            .collect()
+    pub fn set_test_frame_count(&mut self, name: &str, layer: VxlLayer, gun: i32, count: u32) {
+        self.resident
+            .get_mut()
+            .models
+            .entry(name.into())
+            .or_default()
+            .frames
+            .set_test_count(layer, gun, count);
+    }
+
+    #[cfg(all(test, tests_render_a_r))]
+    pub(crate) fn same_model_frames(&self, other: &Self) -> bool {
+        let left = self.resident.borrow();
+        let other = other.resident.borrow();
+        left.models.len() == other.models.len()
+            && left.models.iter().all(|(name, model)| {
+                other.models.get(name).is_some_and(|right| {
+                    model.frames == right.frames && model.model.is_some() == right.model.is_some()
+                })
+            })
     }
 }

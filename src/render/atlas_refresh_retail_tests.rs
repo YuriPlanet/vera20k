@@ -558,8 +558,7 @@ fn retail_atlas_refresh_costs() {
     admit(sim, &mut loaded_units);
     let loaded_units = loaded_units.expect("map-load unit atlas of the grown world");
     assert!(
-        units.admitted_keys() == loaded_units.admitted_keys(),
+        units.same_model_frames(&loaded_units),
         "the admissions hold the keys a map load of the same world admits"
     );
-    assert_eq!(units.frame_counts, loaded_units.frame_counts);
 }

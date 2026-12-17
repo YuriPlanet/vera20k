@@ -75,9 +75,7 @@ impl Patriot {
             })
             .collect();
         let mut voxel = UnitAtlas::from_test_entries(entries);
-        voxel
-            .frame_counts
-            .insert(("NASAM".into(), VxlLayer::Turret, 0), 1);
+        voxel.set_test_frame_count("NASAM", VxlLayer::Turret, 0, 1);
         Some(Self {
             runtime,
             id,

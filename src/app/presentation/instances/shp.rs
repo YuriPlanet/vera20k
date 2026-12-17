@@ -2066,12 +2066,7 @@ fn emit_building_turret_vxl(
     anim_z_adjust: i32,
     pieces: &mut Vec<PlannedBuildingPieceInstance>,
 ) {
-    let frame_count = |layer| {
-        unit_atlas
-            .frame_counts
-            .get(&(type_id.into(), layer, 0))
-            .copied()
-    };
+    let frame_count = |layer| unit_atlas.frame_count(type_id, layer, 0);
     let turret_frames = frame_count(VxlLayer::Turret);
     let barrel_frames = frame_count(VxlLayer::Barrel);
     let has_turret = turret_frames.is_some();
