@@ -37,6 +37,16 @@ since adjacent releases can share both the layout ID and description.
 A change to the rules digest needs no conversion step: converted saves
 carry `CONVERTED_RULES_HASH` and skip the comparison.
 
+Every writer has one row in the `WRITERS` table of
+[`migration.rs`](../../src/sim/snapshot/migration.rs): the writers it was
+built on, the fields and enum variants it added, the bytes an added field
+reads as in an older save when zero bytes are not its default, and any field
+it stopped storing. What an older save lacks is derived from the rows its
+writer was not built on. For a new layout, add its ID and one row at the end,
+built on the row that was last; a writer that joins two branches is built on
+both. Leave the older rows as they are: changing one changes how every save
+from before that writer converts, and a test pins them.
+
 Keep the published writers' inputs in the
 [release fixtures](../../tools/save_compatibility/fixtures/README.md). Add a
 frozen file from the new writer whenever the envelope or layout changes.

@@ -1,9 +1,5 @@
 //! Explicit conversions between audited player-save layouts.
 
-// Until the next commit switches conversion over, only the test that proves the
-// table equal to the hand-written lists uses it.
-#![cfg_attr(not(all(test, tests_sim_snapshot)), allow(dead_code))]
-
 use std::sync::OnceLock;
 
 use super::{
@@ -252,19 +248,15 @@ const PHOBOS_ORE_SPAWNERS: u32 = 0xCD11_912E;
 // `Economy::weed_storage`. Every earlier world has no weed store, so it
 // converts with four zero bales, which is how a Weeder house started.
 const PHOBOS_PIP_SCALE: u32 = 0xB79B_9874;
-const WEED_STORAGE: (&str, &[&str]) = ("Economy", &["weed_storage"]);
 const EMPTY_WEED_STORAGE: &[u8] = &[0; 32];
-const TERRAIN_READ_SPAWNER: (&str, &[&str]) = ("TerrainTypeReadState", &["spawns_tiberium_ext"]);
 // This writer stores Phobos insignia in every build and also includes the
 // PipScale writer's weed store. `ProcessedType.phobos_insignia` is all-zero in
 // its constructor, so the historical decoder's absent-field bytes already read
 // as the value an older world needs.
 const PHOBOS_INSIGNIA: u32 = 0xF14A_5A5B;
-const PROCESSED_TYPE_INSIGNIA: (&str, &[&str]) = ("ProcessedType", &["phobos_insignia"]);
 /// This writer also stores `JumpjetFlightParams.crash_rot`; a crash rotation
 /// of `-1` keeps the stock `0x2D00` spin.
 const PHOBOS_JUMPJET_CLIMB: u32 = 0xF7DB_4561;
-const CRASH_ROT: (&str, &[&str]) = ("JumpjetFlightParams", &["crash_rot"]);
 const NEG_ONE_I32: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF];
 /// `PhobosSpawnsTiberium::ctor()` as the codec writes it: type 0, range 1,
 /// growth stage `{3}`, one cell per animation and no particle. An old stock
@@ -283,20 +275,17 @@ const PHOBOS_SPAWNER_CTOR: &[u8] = &[
 // the older tags keep their places. Every earlier world played without the
 // switch, so it converts with no waiting order.
 const PER_FACTORY_QUEUES: u32 = 0xD0D3_C2A0;
-const PER_FACTORY_DEMAND: (&str, &[&str]) = ("ProductionState", &["demand"]);
 // Phobos' custom falling damage keeps `TechnoExt::OnParachuted` beside the
 // fall state (`ObjectFallState::on_parachuted`): an in-air type change raises
 // it and the landing reads and clears it. No earlier world could raise it, so
 // every older object converts with it clear.
 const PHOBOS_FALLING_DAMAGE: u32 = 0xF101_8E42;
-const ON_PARACHUTED: (&str, &[&str]) = ("ObjectFallState", &["on_parachuted"]);
 // Phobos' custom harvester gather animations keep a VehicleType's three
 // `OreGathering.*` lists in the processed rules (`ProcessedType::ore_gathering`)
 // in every build. No earlier writer compiled the field in, so every older
 // world's processed rules convert with the lists empty, which is the stock
 // gather animation it played. Empty lists are zero bytes and need no fill.
 const PHOBOS_ORE_GATHERING: u32 = 0x9991_E97E;
-const PROCESSED_TYPE_ORE_GATHERING: (&str, &[&str]) = ("ProcessedType", &["ore_gathering"]);
 // Each type's weapon offsets keep Phobos' own `AlternateFLHs`
 // (`WeaponOffsets::phobos_alternate_flhs`), which every rules pass that reads
 // the type appends to. No earlier writer kept them, so every older world's
@@ -304,8 +293,6 @@ const PROCESSED_TYPE_ORE_GATHERING: (&str, &[&str]) = ("ProcessedType", &["ore_g
 // its ports as that writer did: the stock five, then `AlternateFLH5`. An
 // empty list is zero bytes and needs no fill.
 const PHOBOS_ALTERNATE_FLH_PORTS: u32 = 0xCFD7_1875;
-const WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS: (&str, &[&str]) =
-    ("WeaponOffsets", &["phobos_alternate_flhs"]);
 // Phobos' crate improvements keep five `[CrateRules]` values on `CrateRules`:
 // whether `FreeMCV` was written, `CrateOnlyOnLand`, `UnitCrateVehicleCap`,
 // `HealBaseNoScatter` and `FreeMCV.CreditsThreshold`. No earlier writer stored
@@ -324,16 +311,12 @@ const PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE: u32 = 0x84E5_8A65;
 // compiled both fields out, so their worlds convert with no type gravity (the
 // live Rules value) and an unscaled payload (1.0).
 const PROJECTILE_PHOBOS_FIELDS: u32 = 0xFD8B_B179;
-const PROJECTILE_GRAVITY: (&str, &[&str]) = ("ProjectileCollisionPolicy", &["gravity"]);
-const PROJECTILE_FIREPOWER_MULTIPLIER: (&str, &[&str]) =
-    ("ProjectilePayload", &["firepower_multiplier"]);
 /// `NativeF64Bits::ONE` as the codec writes it.
 const ONE_F64: &[u8] = &[0, 0, 0, 0, 0, 0, 0xF0, 0x3F];
 /// The writer that also stores `[AudioVisual] MissingCameo=`. Every earlier
 /// writer left the field out, so their saves restore the stock `XXICON.SHP`
 /// through `MISSING_CAMEO_DEFAULT` rather than a zero-length string.
 const PHOBOS_MISSING_CAMEO: u32 = 0xF238_D1CA;
-const MISSING_CAMEO_FIELD: (&str, &[&str]) = ("NativeRulesRegistryState", &["rules_missing_cameo"]);
 /// The veinhole/weeds writer adds the monster runtime, the cell/centre indexes
 /// and the vein-animation flags. Every earlier world has no veinhole monster,
 /// so those fields convert absent: `None`, empty maps/sets and a clear
@@ -343,21 +326,15 @@ const PHOBOS_VEINHOLE_WEEDS: u32 = 0xEF6A_D7E4;
 /// earlier world has no map, so it converts with no considered types, exactly
 /// as those matches recruited.
 pub(super) const PHOBOS_TEAM_CONSIDERED_AS: u32 = 0xE803_4946;
-const TEAM_CONSIDERED_AS: (&str, &[&str]) = ("TeamScriptVm", &["member_considered_as"]);
 /// The timer-blink-colour writer stores Phobos'
 /// `[AudioVisual] TimerBlinkColorScheme=` in every build. Earlier writers
 /// compiled the field out, so their saves restore the constructor value 5,
 /// the third `[Colors]` entry the stock game blinks in.
 const PHOBOS_TIMER_BLINK_COLOR: u32 = 0xC63F_75CC;
-const TIMER_BLINK_COLOR_FIELD: (&str, &[&str]) = (
-    "NativeRulesRegistryState",
-    &["rules_timer_blink_color_scheme"],
-);
 /// The `KeepTargetOnMove` writer adds the Unit latch to every `GameEntity`.
 /// Earlier worlds never kept a target across a Move order, so their absent
 /// zero read is the constructor false.
 const PHOBOS_KEEP_TARGET_ON_MOVE: u32 = 0xEE93_CC71;
-const KEEP_TARGET_ON_MOVE_FIELD: (&str, &[&str]) = ("GameEntity", &["keep_target_on_move"]);
 /// The Phobos constructor value for `TimerBlinkColorScheme`: scheme 5.
 const TIMER_BLINK_COLOR_FIVE: &[u8] = &[5, 0, 0, 0];
 /// The prone-speed writer stores Phobos' `ProneSpeed.Crawls`/`NoCrawls`,
@@ -370,10 +347,6 @@ const PHOBOS_PRONE_SPEED_AND_LAND_ONLY: u32 = 0xEF9A_0D92;
 /// The writer after Phobos' `DestroyAnim.Random=` was added to processed
 /// techno references. Old saves leave that optional field as `None`.
 const PHOBOS_DESTROY_ANIM: u32 = 0xA024_1FB6;
-const DESTROY_ANIM_RANDOM_FIELD: (&str, &[&str]) =
-    ("TechnoTypeReferences", &["destroy_anim_random"]);
-const INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY: (&str, &[&str]) =
-    ("InfantryArt", &["secondary_fire_sequence_land_only"]);
 // The merged writer stores main's destroy-anim reference, prone-speed fields
 // and keep-target latch together with this branch's deployment keys; its test
 // build's overlay fields give the layout the frozen save check names.
@@ -395,10 +368,6 @@ const ADAPTIVE_COMMANDER: u32 = 0xA4AA_8C96;
 // writer stored no tail, so a converted save starts with an empty queue and
 // the planner refills it on the next tick.
 const AI_BUILDING_QUEUE: u32 = 0x9B31_5227;
-pub(super) const AI_BUILDING_QUEUE_FIELDS: (&str, &[&str]) = (
-    "HouseAiProduction",
-    &["queued_buildings", "queued_buildings_len"],
-);
 // The grinder extras writer stores the Phobos grinder weapon's ROF stamp and
 // refund accumulator on every building. Every earlier writer lacks the field,
 // so a converted building starts with both at zero.
@@ -414,35 +383,14 @@ const PHOBOS_TERRAIN_ANIMATION: u32 = 0xC3DE_F3C1;
 /// earlier writer lacked the field, so a converted object resumes unfrozen, the
 /// state those matches played for a warp that had already landed.
 const PHOBOS_CHRONO_TELEPORT: u32 = 0xCC17_05D7;
-pub(super) const WARP_IN_EXTRA_DELAY_FIELD: (&str, &[&str]) = ("Seldom", &["warp_in_extra_delay"]);
-const TERRAIN_EXTENSION_FIELDS: (&str, &[&str]) = ("TerrainTypeReadState", &["phobos_terrain_ext"]);
-const TERRAIN_ANIMATION_STATE_FIELDS: (&str, &[&str]) = (
-    "TerrainAnimationState",
-    &["animation_length", "has_damaged_frames"],
-);
-pub(super) const GRINDING_WEAPON_FIELD: (&str, &[&str]) = ("BuildingPart", &["grinding_weapon"]);
 /// `GrindingWeaponState::default()` as the codec writes it: i64 0, i32 0.
 const GRINDING_WEAPON_ZERO: &[u8] = &[0; 12];
-const ARMY_STRATEGY: (&str, &[&str]) = ("ArmyState", &["strategy"]);
-const ADAPTIVE_PROFILE: (&str, &str) = ("AiProfile", "Adaptive");
 // The sidebar and scoped factory orders each append one variant. All
 // prior tags retain their original payloads and wire values.
 const CLASSIFIED_CAMEOS: u32 = 0xDAF7_AA05;
-const CAMEO_CLASS: (&str, &str) = ("SavedCameoId", "ClassifiedObject");
-const SCOPED_CAMEO: (&str, &str) = ("Command", "CameoAtFactory");
 // A Wasm module's Planning Mode house orders append four variants to the
 // order queue's command. All prior tags keep their payloads and wire values.
 const PLAN_ORDERS: u32 = 0xDFF4_DA15;
-const PLAN_WAYPOINT: (&str, &str) = ("OrderCommand", "PlanWaypoint");
-const PLAN_CONNECT_CELL: (&str, &str) = ("OrderCommand", "PlanConnectCell");
-const PLAN_CONNECT_OBJECT: (&str, &str) = ("OrderCommand", "PlanConnectObject");
-const PLAN_COMMIT: (&str, &str) = ("OrderCommand", "PlanCommit");
-const BEFORE_PLAN_ORDERS: &[(&str, &str)] = &[
-    PLAN_WAYPOINT,
-    PLAN_CONNECT_CELL,
-    PLAN_CONNECT_OBJECT,
-    PLAN_COMMIT,
-];
 // The terrain-objects writer stores the rest of Phobos' TerrainType extension:
 // `IsPassable`, `CanBeBuiltOn`, `HasCrumblingFrames` and `CrumblingSound` on
 // the processed type and its retained read state, plus each live object's
@@ -450,21 +398,6 @@ const BEFORE_PLAN_ORDERS: &[(&str, &str)] = &[
 // zero bytes already read as the constructor answer: no key, not crumbling, no
 // sound, a blocking cell and no collapse in progress.
 const PHOBOS_TERRAIN_OBJECTS: u32 = 0xA82C_EA1A;
-const TERRAIN_OBJECT_TYPE_KEYS: (&str, &[&str]) = (
-    "TerrainObjectType",
-    &[
-        "is_passable",
-        "can_be_built_on",
-        "has_crumbling_frames",
-        "crumbling_sound",
-    ],
-);
-const TERRAIN_READ_KEYS: (&str, &[&str]) = (
-    "TerrainTypeReadState",
-    &["is_passable", "can_be_built_on", "has_crumbling_frames"],
-);
-const TERRAIN_OBJECT_CRUMBLING: (&str, &[&str]) =
-    ("TerrainObjectState", &["crumbling", "passable"]);
 /// The factory-restriction writer stores `ExcludeFromMultipleFactoryBonus=` on
 /// each structure's tracking facts, the per-slot `Num*_NonMFB` counters that
 /// the MultipleFactory bonus subtracts, and the `FactoryPlant` restriction each
@@ -473,53 +406,34 @@ const TERRAIN_OBJECT_CRUMBLING: (&str, &[&str]) =
 /// no restricted plant, and its bonus matches the raw counters, as those matches
 /// ran.
 const PHOBOS_FACTORY_RESTRICTIONS: u32 = 0x954F_3458;
-pub(super) const EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD: (&str, &[&str]) =
-    ("TrackingFacts", &["exclude_from_multiple_factory_bonus"]);
-pub(super) const NON_MFB_FACTORIES_FIELD: (&str, &[&str]) =
-    ("HouseTracking", &["non_mfb_factories"]);
-pub(super) const PLANT_RESTRICTIONS_FIELD: (&str, &[&str]) =
-    ("RegisteredBuilding", &["plant_restrictions"]);
-pub(super) const RESTRICTED_PLANTS_FIELD: (&str, &[&str]) =
-    ("HouseBaseState", &["restricted_plants"]);
 /// The overlay-id writer stores `[OverlayTypes]` ids above 254: a cell keeps
 /// the byte every older writer stored as the id's low byte and adds a high
 /// byte beside it. A stored byte is 0..=254 and never needs one, so every
 /// earlier writer converts with a zero high byte and its walls, ore and crates
 /// keep the id they were saved with.
 const OVERLAY_IDS_ABOVE_A_BYTE: u32 = 0x8552_7908;
-pub(super) const OVERLAY_HIGH_FIELD: (&str, &[&str]) = ("OverlayCell", &["overlay_id_high"]);
 // The attach-routines writer stores engine-side micro routines attached by
 // `AttachRoutine` (1043) in `ActionHeld::routines`. Every earlier writer
 // lacked the map, and zero bytes decode as an empty `BTreeMap`.
 const MODULE_ATTACH_ROUTINES: u32 = 0xA335_AD26;
-pub(super) const HELD_ROUTINES: (&str, &[&str]) = ("ActionHeld", &["routines"]);
 
 // The radar/palette writer stores Phobos' per-TerrainType `MinimapColor` on
 // the processed type and its retained read state, plus each live object's copy
 // of it. Every earlier writer lacks the three fields, and zero bytes already
 // read as the constructor answer: no key, so the stock terrain-object color.
 const PHOBOS_TERRAIN_RADAR_COLOR: u32 = 0x83E4_6828;
-const TERRAIN_MINIMAP_COLOR_TYPE: (&str, &[&str]) = ("TerrainObjectType", &["minimap_color"]);
-const TERRAIN_MINIMAP_COLOR_READ: (&str, &[&str]) = ("TerrainTypeReadState", &["minimap_color"]);
-const TERRAIN_MINIMAP_COLOR_OBJECT: (&str, &[&str]) = ("TerrainObjectState", &["minimap_color"]);
-const TERRAIN_MINIMAP_COLOR_CELL: (&str, &[&str]) =
-    ("ResolvedTerrainCell", &["terrain_object_minimap_color"]);
 
 // The VERA AI team-coordination writer stores each commander's alliance report
 // and canonical leader plan in `CommanderState::team`. Every earlier writer
 // lacked the field, and two zero bytes decode as `TeamCoordState::default()`
 // (`report: None, plan: None`).
 const VERA_TEAM_COMMAND: u32 = 0xE3FE_9F4A;
-pub(super) const COMMANDER_TEAM_FIELD: (&str, &[&str]) = ("CommanderState", &["team"]);
 
 // The Phobos drop-pod writer stores the frame each drop pod began carrying
 // its Foot in `DropPodFlight::start_frame`, the value Phobos reads from the
 // Foot's `ParalysisTimer.StartTime`. Every earlier writer lacked the field,
 // and four zero bytes decode as frame 0 of the pod's flight.
 const PHOBOS_DROP_POD: u32 = 0xA9AA_2420;
-pub(super) const DROP_POD_START_FRAME_FIELD: (&str, &[&str]) = ("DropPodFlight", &["start_frame"]);
-pub(super) const PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD: (&str, &[&str]) =
-    ("ProcessedType", &["phobos_drop_pod"]);
 
 // The Phobos weapon-firing writer stores the charge-turret countdown that
 // overrides the rearm timer and the infantry latch that skips the target-change
@@ -527,19 +441,12 @@ pub(super) const PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD: (&str, &[&str]) =
 // lacked both: an unstarted timer keeps the stock rearm-countdown behavior,
 // and a clear latch keeps every mission-target change.
 const PHOBOS_WEAPON_FIRING: u32 = 0xE1DC_533C;
-pub(super) const CHARGE_TURRET_TIMER_FIELD: (&str, &[&str]) =
-    ("TurretSelection", &["charge_turret_timer"]);
-pub(super) const SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD: (&str, &[&str]) = (
-    "InfantryMissionLeaf",
-    &["skip_target_change_reset_sequence"],
-);
 
 // The firing-animation writer stores each anim's Phobos `AnimExt` tracking
 // (`firing_anim`: weapon, Fire_At weapon index, burst index, last facing and
 // owner coordinate) on `AnimObject`. Every earlier writer lacked the field,
 // and its zero tag reads as `None`, an anim with no firing-anim tracking.
 const PHOBOS_FIRING_ANIM: u32 = 0xF102_E7F2;
-pub(super) const ANIM_FIRING_ANIM_FIELD: (&str, &[&str]) = ("AnimObject", &["firing_anim"]);
 
 // The warhead-animation writer stores Phobos'
 // `TechnoExt::WHAnimRemainingCreationInterval` on each saved Techno and the
@@ -547,83 +454,47 @@ pub(super) const ANIM_FIRING_ANIM_FIELD: (&str, &[&str]) = ("AnimObject", &["fir
 // simulation. Every earlier writer lacked both; four zero bytes decode as the
 // constructor count 0 and an empty map as every warhead's count 0.
 const PHOBOS_WARHEAD_ANIM: u32 = 0xF090_57D6;
-pub(super) const SELDOM_WARHEAD_ANIM_INTERVAL_FIELD: (&str, &[&str]) =
-    ("Seldom", &["wh_anim_remaining_creation_interval"]);
-pub(super) const WARHEAD_ANIM_RUNTIME_FIELD: (&str, &[&str]) =
-    ("Simulation", &["warhead_anim_runtime"]);
 
 // The Kratos anim-damage writer stores Kratos `AnimStatus` on every saved
 // anim: the damage cooldown clock, whether its initial start happened, the
 // creating Techno and whether that creator died. Every earlier writer lacked
 // all four; an unstarted clock and false/None reads as a new anim's state.
 const KRATOS_ANIM_DAMAGE: u32 = 0xF6CB_DF0F;
-pub(super) const ANIM_KRATOS_DAMAGE_FIELDS: (&str, &[&str]) = (
-    "AnimObject",
-    &[
-        "kratos_damage_timer",
-        "kratos_damage_timer_started",
-        "kratos_creator",
-        "kratos_creator_dead",
-    ],
-);
 /// The Phobos parasite writer stores each warhead type's retained
 /// `Parasite.*` pass reads (`ProcessedType::warhead_parasite`,
 /// docs/en/phobos-parasite-grapple.md). Every earlier writer lacks the field;
 /// it converts with no type-level overrides and `CullingTarget=infantry`, the
 /// constructor value those matches used.
 const PHOBOS_PARASITE: u32 = 0xEABF_04B5;
-pub(super) const PROCESSED_TYPE_WARHEAD_PARASITE: (&str, &[&str]) =
-    ("ProcessedType", &["warhead_parasite"]);
-/// Rules-registry scalars added with the same writer:
-/// `[CombatDamage] Parasite.DisableParticleSystem` (default false) and
-/// `[AudioVisual] Parasite.GrappleAnim` (outer `None`, stock SQDG). Older
-/// saves convert their all-zero reads back to those constructor values.
-pub(super) const NATIVE_RULES_PARASITE_FIELDS: (&str, &[&str]) = (
-    "NativeRulesRegistryState",
-    &[
-        "rules_parasite_disable_particle_system",
-        "rules_parasite_grapple_anim",
-    ],
-);
 /// `WarheadParasiteReadState::default()` as the codec writes it: no particle
 /// system override, no disable override, `AffectedTarget::INFANTRY` (0x08) and
 /// no grapple-animation override.
-pub(super) const PARASITE_DEFAULT_READ: &[u8] = &[0, 0, 8, 0];
+const PARASITE_DEFAULT_READ: &[u8] = &[0, 0, 8, 0];
 /// The Phobos warhead Jumpjet overrides writer stores each warhead type's
 /// retained `Jumpjet*` pass reads (`ProcessedType::warhead_jumpjet`,
 /// docs/en/phobos-jumpjet-overrides.md). Every earlier writer lacks the field;
 /// it converts with every override unset, inheriting the target type's
 /// Jumpjet block.
 const PHOBOS_JUMPJET_OVERRIDES: u32 = 0xEE1D_A9BB;
-pub(super) const PROCESSED_TYPE_WARHEAD_JUMPJET: (&str, &[&str]) =
-    ("ProcessedType", &["warhead_jumpjet"]);
 /// `JumpjetOverride::default()` as the codec writes it: nine `None` fields.
-pub(super) const JUMPJET_DEFAULT_READ: &[u8] = &[0; 9];
+const JUMPJET_DEFAULT_READ: &[u8] = &[0; 9];
 
 // The Kratos aircraft-attitude writer stores the per-aircraft automatic pitch
 // state (`GameEntity::attachments.kratos_aircraft_attitude`). Every earlier
 // writer lacked the field; the absent `Option` tag byte zero decodes as `None`.
 const KRATOS_AIRCRAFT_ATTITUDE: u32 = 0xE752_322A;
-pub(super) const KRATOS_AIRCRAFT_ATTITUDE_FIELD: (&str, &[&str]) =
-    ("GameEntity", &["kratos_aircraft_attitude"]);
 
 // The Phobos mind-control threat-delay writer stores the absolute frame
 // through which a victim's original side ignores it as an automatic target
 // (`MindControlLink::controlled_threat_frame`). Every earlier writer lacked the
 // field; four zero bytes decode as no pending delay.
 const PHOBOS_MIND_CONTROL_THREAT_DELAY: u32 = 0x9D4F_5675;
-pub(super) const MIND_CONTROL_THREAT_FRAME_FIELD: (&str, &[&str]) =
-    ("MindControlLink", &["controlled_threat_frame"]);
 
 // The Phobos animation attach/weapon writer stores two per-instance Phobos
 // `AnimExt` fields (`FirepowerMult` and the active `AttachedAnimPosition`).
 // Every earlier writer lacks both; one converts with multiplier 1.0 and
 // AttachedAnimPosition::Default (variant 0).
 const PHOBOS_ANIM_WEAPON_ATTACH: u32 = 0xAD35_9A08;
-pub(super) const ANIM_PHOBOS_ATTACH_FIELDS: (&str, &[&str]) = (
-    "AnimObject",
-    &["phobos_firepower_mult", "phobos_attached_position"],
-);
 /// `NativeF64Bits::ONE` as the codec writes it.
 const ANIM_FIREPOWER_MULT_ONE: &[u8] = ONE_F64;
 /// `AttachedAnimPosition::Default` as the codec writes a unit enum variant.
@@ -633,8 +504,6 @@ const ATTACHED_ANIM_POSITION_DEFAULT: &[u8] = &[0, 0, 0, 0];
 // (`ProcessedType::anim_references`, docs/en/phobos-anim-crater-sound.md).
 // Every earlier writer lacks the field; one zero byte decodes as `None`.
 const PHOBOS_ANIM_CRATER_DETACHED_REPORT: u32 = 0xE42D_2EFF;
-pub(super) const ANIM_DETACHED_REPORT_FIELD: (&str, &[&str]) =
-    ("AnimTypeReferences", &["detached_report"]);
 // The combined writer stores both the attach fields and `detached_report`.
 const PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED: u32 = 0xB77B_FB4D;
 // The shield transfer-state writer stores whether a live shield came from
@@ -643,76 +512,14 @@ const PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED: u32 = 0xB77B_FB4D;
 // every old shield transfers by default, matching their single hardcoded
 // `attached` answer, and no parked shield exists.
 const PHOBOS_SHIELD_TRANSFER_STATE: u32 = 0xECAC_4C4A;
-pub(super) const SHIELD_ATTACHED_FIELD: (&str, &[&str]) = ("ShieldState", &["attached"]);
-pub(super) const SELDOM_SAVED_SHIELD_FIELD: (&str, &[&str]) = ("Seldom", &["saved_shield"]);
-pub(super) const SHIELD_ATTACHED_LEGACY: &[u8] = &[1];
-const BEFORE_CLASSIFIED_CAMEOS: &[(&str, &str)] = &[
-    CAMEO_CLASS,
-    SCOPED_CAMEO,
-    PLAN_WAYPOINT,
-    PLAN_CONNECT_CELL,
-    PLAN_CONNECT_OBJECT,
-    PLAN_COMMIT,
-];
-const BEFORE_ADAPTIVE: &[(&str, &str)] = &[
-    ADAPTIVE_PROFILE,
-    CAMEO_CLASS,
-    SCOPED_CAMEO,
-    PLAN_WAYPOINT,
-    PLAN_CONNECT_CELL,
-    PLAN_CONNECT_OBJECT,
-    PLAN_COMMIT,
-];
-const PATH_BATCH_ORDERS: (&str, &[&str]) = ("PathBatch", &["arrivals", "paced", "files"]);
-const PROCESSED_TYPE_DEPLOY_DIRECTION: (&str, &[&str]) = (
-    "TechnoTypeReferences",
-    &[
-        "deploying_anims",
-        "deploying_anim_keep_unit_visible",
-        "deploying_anim_reverse_for_undeploy",
-        "deploying_anim_use_unit_drawer",
-        "deploying_anim_allow_any_direction",
-        "deploy_dir",
-        "is_simple_deployer_consider_pathfinding",
-        "is_simple_deployer_disallowed_land_types",
-    ],
-);
-const TERRAIN_VEINHOLE: (&str, &[&str]) = ("TerrainObjectState", &["veinhole"]);
-const TERRAIN_VEINHOLE_STORE: (&str, &[&str]) = (
-    "TerrainObjectStore",
-    &["veinhole_cells", "veinhole_centers"],
-);
-const ANIM_IS_VEINS: (&str, &[&str]) = ("AnimRuntime", &["is_veins"]);
-const TERRAIN_VEIN_ATTACHED: (&str, &[&str]) = ("TerrainObjectStore", &["vein_anim_attached"]);
+const SHIELD_ATTACHED_LEGACY: &[u8] = &[1];
 /// An absent `Option`: `None`.
-pub(super) const NONE_OPTION: &[u8] = &[0];
+const NONE_OPTION: &[u8] = &[0];
 /// An empty `BTreeMap`/`BTreeSet`: one zero length.
 const EMPTY_MAP: &[u8] = &[0; 8];
 /// `XXICON.SHP` as the codec writes a `String`: an eight-byte length followed
 /// by the bytes.
 const MISSING_CAMEO_DEFAULT: &[u8] = b"\x0a\x00\x00\x00\x00\x00\x00\x00XXICON.SHP";
-/// The fields every layout older than `PHOBOS_MISSING_CAMEO` lacks: Phobos'
-/// airborne-projectile state and this writer's cameo name.
-macro_rules! with_projectile_and_missing_cameo {
-    ($($field:expr),* $(,)?) => {
-        &[$($field,)* PROJECTILE_GRAVITY, PROJECTILE_FIREPOWER_MULTIPLIER, MISSING_CAMEO_FIELD,
-          TERRAIN_VEINHOLE, TERRAIN_VEINHOLE_STORE, ANIM_IS_VEINS, TERRAIN_VEIN_ATTACHED,
-          TEAM_CONSIDERED_AS, TIMER_BLINK_COLOR_FIELD,
-          INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY, DESTROY_ANIM_RANDOM_FIELD,
-          KEEP_TARGET_ON_MOVE_FIELD, PROCESSED_TYPE_DEPLOY_DIRECTION, PATH_BATCH_ORDERS, ARMY_STRATEGY]
-    };
-}
-const CRATE_RULES_FIELDS: (&str, &[&str]) = (
-    "CrateRules",
-    &[
-        "free_mcv_present",
-        "crate_only_on_land",
-        "unit_crate_vehicle_cap",
-        "heal_base_no_scatter",
-        "free_mcv_credits_threshold",
-    ],
-);
-const HEAL_BASE_NO_SCATTER_FIELD: (&str, &[&str]) = ("CrateRules", &["heal_base_no_scatter"]);
 /// `UnitCrateVehicleCap=`'s Phobos default, 50.
 const VEHICLE_CAP_FIFTY: &[u8] = &[50, 0, 0, 0];
 /// An absent `HealBaseNoScatter`: `Option::None`, which plays as true.
@@ -768,7 +575,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == KRATOS_AIRCRAFT_ATTITUDE
+        && snapshot_layout() == TARGET
 }
 
 /// A struct and the fields of it one writer added or dropped, as the save
@@ -1993,6 +1800,7 @@ const MISREAD: &[Misread] = &[
     Misread::before_manager_stores(PHOBOS_SIDEBAR_COLLAPSE),
     Misread::before_manager_stores(PHOBOS_SHIELDS),
     Misread::before_manager_stores(PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE),
+    // The layout v0.4.9 shipped.
     Misread::before_manager_stores(PHOBOS_TIMER_BLINK_COLOR),
     // The threat-delay writer was listed as lacking the field it added, so a
     // save of its own holding a mind-control link is read four bytes short.
@@ -2074,7 +1882,7 @@ fn derive(index: usize) -> Derived {
 /// What the saves of the writer with layout `source` lack, derived from
 /// [`WRITERS`]. `None` for an unknown layout and for [`TARGET`], whose saves
 /// need no conversion.
-pub(super) fn derived_previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
+pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
     static DERIVED: [OnceLock<Derived>; WRITERS.len()] = [const { OnceLock::new() }; WRITERS.len()];
     let (_, older) = WRITERS.split_last()?;
     let index = older.iter().position(|writer| writer.layout == source)?;
@@ -2086,2997 +1894,6 @@ pub(super) fn derived_previous_layout(source: u32) -> Option<save_codec::Previou
         absent_fills: &derived.absent_fills,
         removed_fields: &derived.removed_fields,
         absent_variants: &derived.absent_variants,
-    })
-}
-
-pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
-    const IMAGE_FLAGS: (&str, &[&str]) = ("ObjectImageState", &["alternate_theater_art"]);
-    const ALPHA_LISTENER: (&str, &[&str]) = ("AlphaShape", &["anim_listener"]);
-    const DECK: (&str, &[&str]) = ("BridgeCellFacts", &["fixed_deck_level"]);
-    // The pending cell was a bare (x, y) point, the struct's first field.
-    const PENDING_DECK: (&str, &[&str]) = ("PendingBridgeCell", &["corrected_deck_level"]);
-    const SPIN: (&str, &[&str]) = ("FlyRuntime", &["spinning", "spin_rate"]);
-    const DEGRADES: (&str, &[&str]) = ("HouseState", &["ares_degrades"]);
-    const ICE_TIMER: (&str, &[&str]) = ("ScenarioSession", &["ice_growth_timer"]);
-    const ICE_CRACKS: (&str, &[&str]) = ("WorldMap", &["ice_cracks"]);
-    const ICE_SINK: (&str, &[&str]) = ("SinkingState", &["ice"]);
-    const DENT: (&str, &[&str]) = ("WorldMap", &["terrain_dent"]);
-    const LIMPETS: (&str, &[&str]) = ("Seldom", &["limpets"]);
-    const LIMPETED: (&str, &[&str]) = ("FootSpeedState", &["limpeted"]);
-    const ANIM_SOUNDS: (&str, &[&str]) = ("AnimTypeReferences", &["bounce_sound", "expire_sound"]);
-    const KRATOS_INPUTS: (&str, &[&str]) = ("ProcessedRulesLayers", &["kratos_inputs"]);
-    const KRATOS_OFFSETS: (&str, &[&str]) = ("WeaponOffsets", &["crawling", "elite_crawling"]);
-    const WEB: (&str, &[&str]) = ("InfantryRuntime", &["webbed"]);
-    const WEB_TIMER: (&str, &[&str]) = ("Seldom", &["web"]);
-    const WARHEAD_WEB: (&str, &[&str]) = ("WarheadAnimReadState", &["web"]);
-    const STRUGGLE: (&str, &[&str]) = ("InfantrySequenceBank", &["struggle"]);
-    const EXT_MODULES: (&str, &[&str]) = ("Simulation", &["ext_modules"]);
-    const MODULE_TRIGGERS: (&str, &[&str]) = ("TriggerRuntime", &["module"]);
-    const CONTROL_POINT_STATE: (&str, &[&str]) = ("SavedExtModules", &["projectiles", "motions"]);
-    const NATIVE_ROTS: (&str, &[&str]) = ("ModifierStore", &["native_rots"]);
-    const IMAGE_SWAP: (&str, &[&str]) = ("ObjectImageState", &["image_swap"]);
-    // Worlds older than the NPatch switch stored no key reads either: their
-    // rules kept the switch off, which the all-zero empty read list restores.
-    const NPATCH_KEYS: (&str, &[&str]) = ("ProcessedRulesLayers", &["npatch_inputs"]);
-    // Worlds older than the Phobos switch stored no Phobos key reads either:
-    // their rules kept Phobos off, which the empty read list restores.
-    const PHOBOS_KEYS: (&str, &[&str]) = ("ProcessedRulesLayers", &["phobos_inputs"]);
-    // The NPatch branch writer added the launch setting; earlier saves decode
-    // it as Auto.
-    const NPATCH_SETTING_FIELD: (&str, &[&str]) = ("NPatchInputs", &["setting"]);
-    // The NPatch fix keeps the exact PrismSupportModifier beside the native
-    // scaled value; earlier saves held only the native value.
-    const NPATCH_MODIFIER: (&str, &[&str]) = ("PrismSupportRules", &["npatch_modifier"]);
-    const MESSAGES: (&str, &[&str]) = ("SavedExtModules", &["messages", "automation_allowed"]);
-    const HELD_VISUALS: (&str, &[&str]) = ("ActionHeld", &["anims", "doors", "images"]);
-    const DOORS_AND_IMAGES: (&str, &[&str]) = ("ActionHeld", &["doors", "images"]);
-    const IMAGES: (&str, &[&str]) = ("ActionHeld", &["images"]);
-    const POLICY: (&str, &[&str]) = ("HouseState", &["driver_policy"]);
-    const WARP_OUT: (&str, &[&str]) = ("GameEntity", &["being_warped_out"]);
-    // Fields added after v0.4.3: the RFC 0001 0.3.0 module production writes
-    // and each unit's sensor circle cell.
-    const HOUSE_CONTROLS: (&str, &[&str]) = ("ActionHeld", &["houses"]);
-    const LIVE_RULES: (&str, &[&str]) = ("ProductionState", &["live_rules"]);
-    const GRANTS: (&str, &[&str]) = ("ModuleTriggers", &["production_grants"]);
-    const SENSOR_CENTERS: (&str, &[&str]) = ("FogState", &["unit_sensor_centers"]);
-    // Added after the sensor cells: VERA's No Harvester Auto-Attack.
-    const HARVESTER_OPTION: (&str, &[&str]) = ("GameOptions", &["no_harvester_auto_attack"]);
-    // Added after the map owner: VERA's concurrent Lightning Storms.
-    const STORM_MORE: (&str, &[&str]) = ("LightningStorm", &["more"]);
-    // NPatch #2972's stamped building sensor/disguise deposit.
-    const NPATCH_DEPOSIT: (&str, &[&str]) = ("FogState", &["npatch_sensor_deposits"]);
-    // VERA AI's per-House AI choice.
-    const HOUSE_AI: (&str, &[&str]) = ("HouseState", &["ai_profile"]);
-    // Brutal VERA AI's commander and sim-bench's handicap.
-    const HOUSE_COMMANDER: (&str, &[&str]) = ("HouseState", &["vera_commander", "bench_handicap"]);
-    const BUILDING_DROP: (&str, &[&str]) = ("GlobalSoundReferences", &["building_drop"]);
-    // The side-feature writer's rules fields, absent from every earlier world.
-    const NPATCH_SIDE_FIELDS: (&str, &[&str]) = (
-        "GeneralBuildingTypes",
-        &[
-            "side_gate_one",
-            "side_gate_two",
-            "overlay_walls",
-            "playable_countries",
-        ],
-    );
-    // NPatch's extra-Side reader flag joined the retained rules registry with
-    // the same writer; earlier worlds read no Ares SideExt under NPatch.
-    const NPATCH_SIDE_EXTENSION_FLAG: (&str, &[&str]) =
-        ("NativeRulesRegistryState", &["npatch_side_extensions"]);
-    // RA2 Mode's derived base defense values.
-    const RA2_DEFENSE: (&str, &[&str]) = ("ProcessedType", &["ra2_base_defense"]);
-    // Phobos' single marker owner, absent from every world written before this
-    // branch. Its field sits between the Techno+294 link and the manager.
-    const AIRSTRIKE_MARKER: (&str, &[&str]) = ("AirstrikeState", &["marker_owner"]);
-    // The scenario's limboed AutoDeath object ids, absent from every world
-    // written before #5835; an old save had no such registrations.
-    const AUTO_DEATH_OBJECTS: (&str, &[&str]) = ("Simulation", &["auto_death_objects"]);
-    // Phobos `AnimExt::Invoker` and `InvokerHouse` joined every anim with
-    // #5835; no older anim names an invoker.
-    const ANIM_INVOKER: (&str, &[&str]) = ("AnimObject", &["invoker", "invoker_house"]);
-    // Phobos House limbo counters joined the retained House tracking with
-    // #5835, before the BasePlan every House serializes. RESIDUAL: the signed
-    // counts cannot be rebuilt from the saved objects, so an object limboed
-    // when converted is missing from them, and one placed before conversion
-    // stays counted after its next Limbo and Unlimbo. Only Phobos reads them.
-    const PHOBOS_LIMBO_COUNTS: (&str, &[&str]) = ("HouseTracking", &["phobos_limbo_counts"]);
-
-    // Phobos' house-wide `ForceOnlyTargetHouseEnemyMode` and its resolved
-    // boolean, appended after the legacy HouseState fields. Older worlds hold
-    // no force: both decode as None and false, which leaves the team-level
-    // `OnlyTargetHouseEnemy=` in charge.
-    const PHOBOS_FORCE_FIELDS: (&str, &[&str]) = (
-        "HouseState",
-        &[
-            "force_only_target_house_enemy_mode",
-            "force_only_target_house_enemy",
-        ],
-    );
-    // Phobos' move tuning, appended after the legacy TeamScriptState fields.
-    // Older worlds hold no tuning: both decode as -1.0 and 0, which asks for
-    // the rules' `[General] CloseEnough=` and the leader-only arrival check.
-    const PHOBOS_MOVE_FIELDS: (&str, &[&str]) = (
-        "TeamScriptState",
-        &["phobos_move_close_enough", "phobos_move_mission_end_mode"],
-    );
-    // Phobos's shield, placement history, AutoDeath and PassengerDeletion
-    // state, and the owner-change revert latch, absent from every world
-    // written before #5835.
-    const AUTO_DEATH_FIELDS: (&str, &[&str]) = (
-        "Seldom",
-        &[
-            "shield",
-            "auto_death_timer",
-            "should_be_dead",
-            "passenger_deletion_timer",
-            "phobos_revert_on_exit_latch",
-            "phobos_placement",
-        ],
-    );
-    // The retained DigitalDisplay catalog's ordered Shape history, which keeps
-    // later names for the pointer fallback; older catalogs held one name.
-    const DIGITAL_DISPLAY_SHAPE_HISTORY: (&str, &[&str]) =
-        ("DigitalDisplayType", &["shape_history"]);
-    // Phobos' sixth AlternateFLH port, UnitType multi-turret fields and
-    // AlternateFLH ART gates, absent from every world written before PR #5731.
-    const PHOBOS_ALTERNATE_FLH_OFFSETS: (&str, &[&str]) = (
-        "WeaponOffsets",
-        &[
-            "alternate5",
-            "extra_turret_count",
-            "extra_turret_offsets",
-            "burst_per_turret",
-            "alternate_flh_on_turret",
-            "alternate_flh_apply_vehicle",
-        ],
-    );
-    // Custom radiation stores its identity-keyed site registry and per-site
-    // cell contributions after retail's center-keyed fields.
-    const RADIATION_WIRE_FIELDS: (&str, &[&str]) = (
-        "RadiationStateWire",
-        &[
-            "site_cells",
-            "sites_by_id",
-            "creation_order_by_id",
-            "next_site_id",
-        ],
-    );
-    // The per-site identity joined `RadSite` with this writer; the type,
-    // owner and invoker already existed in the previous layout.
-    const RADIATION_SITE_ID_FIELD: (&str, &[&str]) = ("RadSite", &["id"]);
-    // The same writer compiled Phobos' fallback Houses into every build: the
-    // House a projectile's construction records and the one a simulated
-    // detonation keeps, read only under Phobos once the firer is gone. Older
-    // worlds kept neither, so their projectiles convert with no fallback, as
-    // those matches played.
-    const PHOBOS_FIRER_HOUSE: (&str, &[&str]) = ("Projectile", &["phobos_firer_house"]);
-    const PAYLOAD_SOURCE_HOUSE: (&str, &[&str]) = ("ProjectilePayload", &["source_house"]);
-    // Added after the Phobos team-target and move writer: VERA's Upgrade
-    // Crate Limit.
-    const UPGRADE_LIMIT_OPTION: (&str, &[&str]) = ("GameOptions", &["upgrade_crate_limit"]);
-    const UPGRADE_LEVELS: (&str, &[&str]) = ("CrateMultipliers", &["levels"]);
-    // Added after the Upgrade Crate Limit: VERA's Extra Upgrade Crates.
-    const EXTRA_CRATES_OPTION: (&str, &[&str]) = ("GameOptions", &["extra_upgrade_crates"]);
-    const EXTRA_LEVELS: (&str, &[&str]) = ("CrateMultipliers", &["extra_levels"]);
-    // AttachEffect instances joined `Seldom` after the upgrade crate writer.
-    const PHOBOS_ATTACH_EFFECT_FIELDS: (&str, &[&str]) = ("Seldom", &["phobos_attach_effects"]);
-    // The collapsed superweapon-sidebar flag joined the local sidebar envelope
-    // with the next writer; older worlds start expanded.
-    const PHOBOS_SIDEBAR_EXPANDED: (&str, &[&str]) =
-        ("SavedSidebarOrder", &["sw_sidebar_expanded"]);
-    // Bot seats joined the module claims and slots after the sidebar writer.
-    const BOT_SEAT_CLAIMS: (&str, &[&str]) = ("HouseClaim", &["by_bot", "bot_seat"]);
-    const BOT_FILE_NAMES: (&str, &[&str]) = ("SavedSlot", &["name"]);
-    // Phobos shield recovery windows and idle animation selection joined
-    // `ShieldState` with the shield writer; older worlds stored only the timer
-    // envelope and convert with no window, no idle animation and no name.
-    // `ShieldTimers` gained the two warhead-modifier clocks after those four
-    // timers; both are absent from older envelopes and read unstarted.
-    const PHOBOS_SHIELD_STATE_FIELDS: (&str, &[&str]) = (
-        "ShieldState",
-        &[
-            "respawn_modifier",
-            "self_healing_modifier",
-            "idle_anim",
-            "idle_anim_name",
-        ],
-    );
-    const PHOBOS_SHIELD_TIMER_FIELDS: (&str, &[&str]) = (
-        "ShieldTimers",
-        &["self_healing_wh_modifier", "respawn_wh_modifier"],
-    );
-    let absent_fields: &'static [_] = match source {
-        V0_3_8_AND_0_3_9 | V0_4_0 => &[
-            STORM_MORE,
-            WARP_OUT,
-            NPATCH_MODIFIER,
-            POLICY,
-            HELD_VISUALS,
-            IMAGE_FLAGS,
-            ALPHA_LISTENER,
-            DECK,
-            PENDING_DECK,
-            SPIN,
-            DEGRADES,
-            ICE_TIMER,
-            ICE_CRACKS,
-            ICE_SINK,
-            DENT,
-            LIMPETS,
-            LIMPETED,
-            ANIM_SOUNDS,
-            KRATOS_INPUTS,
-            KRATOS_OFFSETS,
-            WEB,
-            WEB_TIMER,
-            WARHEAD_WEB,
-            STRUGGLE,
-            EXT_MODULES,
-            MODULE_TRIGGERS,
-            IMAGE_SWAP,
-            NPATCH_KEYS,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        ALPHA_SHAPE_LISTENER => &[
-            STORM_MORE,
-            WARP_OUT,
-            NPATCH_MODIFIER,
-            POLICY,
-            HELD_VISUALS,
-            IMAGE_FLAGS,
-            DECK,
-            PENDING_DECK,
-            SPIN,
-            DEGRADES,
-            ICE_TIMER,
-            ICE_CRACKS,
-            ICE_SINK,
-            DENT,
-            LIMPETS,
-            LIMPETED,
-            ANIM_SOUNDS,
-            KRATOS_INPUTS,
-            KRATOS_OFFSETS,
-            WEB,
-            WEB_TIMER,
-            WARHEAD_WEB,
-            STRUGGLE,
-            EXT_MODULES,
-            MODULE_TRIGGERS,
-            IMAGE_SWAP,
-            NPATCH_KEYS,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        ALTERNATE_THEATER_ART => &[
-            STORM_MORE,
-            WARP_OUT,
-            NPATCH_MODIFIER,
-            POLICY,
-            HELD_VISUALS,
-            DECK,
-            PENDING_DECK,
-            SPIN,
-            DEGRADES,
-            ICE_TIMER,
-            ICE_CRACKS,
-            ICE_SINK,
-            DENT,
-            LIMPETS,
-            LIMPETED,
-            ANIM_SOUNDS,
-            KRATOS_INPUTS,
-            KRATOS_OFFSETS,
-            WEB,
-            WEB_TIMER,
-            WARHEAD_WEB,
-            STRUGGLE,
-            EXT_MODULES,
-            MODULE_TRIGGERS,
-            IMAGE_SWAP,
-            NPATCH_KEYS,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        BRIDGE_DECK_AND_FLY_SPIN => &[
-            STORM_MORE,
-            WARP_OUT,
-            NPATCH_MODIFIER,
-            POLICY,
-            HELD_VISUALS,
-            DEGRADES,
-            ICE_TIMER,
-            ICE_CRACKS,
-            ICE_SINK,
-            DENT,
-            LIMPETS,
-            LIMPETED,
-            ANIM_SOUNDS,
-            KRATOS_INPUTS,
-            KRATOS_OFFSETS,
-            WEB,
-            WEB_TIMER,
-            WARHEAD_WEB,
-            STRUGGLE,
-            EXT_MODULES,
-            MODULE_TRIGGERS,
-            IMAGE_SWAP,
-            NPATCH_KEYS,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        HOUSE_DEGRADES => &[
-            STORM_MORE,
-            WARP_OUT,
-            NPATCH_MODIFIER,
-            POLICY,
-            HELD_VISUALS,
-            ICE_TIMER,
-            ICE_CRACKS,
-            ICE_SINK,
-            DENT,
-            LIMPETS,
-            LIMPETED,
-            ANIM_SOUNDS,
-            KRATOS_INPUTS,
-            KRATOS_OFFSETS,
-            WEB,
-            WEB_TIMER,
-            WARHEAD_WEB,
-            STRUGGLE,
-            EXT_MODULES,
-            MODULE_TRIGGERS,
-            IMAGE_SWAP,
-            NPATCH_KEYS,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        TS_ICE => &[
-            STORM_MORE,
-            WARP_OUT,
-            NPATCH_MODIFIER,
-            POLICY,
-            HELD_VISUALS,
-            DENT,
-            LIMPETS,
-            LIMPETED,
-            ANIM_SOUNDS,
-            KRATOS_INPUTS,
-            KRATOS_OFFSETS,
-            WEB,
-            WEB_TIMER,
-            WARHEAD_WEB,
-            STRUGGLE,
-            EXT_MODULES,
-            MODULE_TRIGGERS,
-            IMAGE_SWAP,
-            NPATCH_KEYS,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        TERRAIN_DENT => &[
-            STORM_MORE,
-            WARP_OUT,
-            NPATCH_MODIFIER,
-            POLICY,
-            HELD_VISUALS,
-            LIMPETS,
-            LIMPETED,
-            ANIM_SOUNDS,
-            KRATOS_INPUTS,
-            KRATOS_OFFSETS,
-            WEB,
-            WEB_TIMER,
-            WARHEAD_WEB,
-            STRUGGLE,
-            EXT_MODULES,
-            MODULE_TRIGGERS,
-            IMAGE_SWAP,
-            NPATCH_KEYS,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        TS_LIMPETS => &[
-            STORM_MORE,
-            WARP_OUT,
-            NPATCH_MODIFIER,
-            POLICY,
-            HELD_VISUALS,
-            ANIM_SOUNDS,
-            KRATOS_INPUTS,
-            KRATOS_OFFSETS,
-            WEB,
-            WEB_TIMER,
-            WARHEAD_WEB,
-            STRUGGLE,
-            EXT_MODULES,
-            MODULE_TRIGGERS,
-            IMAGE_SWAP,
-            NPATCH_KEYS,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        TS_ANIM_SOUNDS => &[
-            STORM_MORE,
-            WARP_OUT,
-            NPATCH_MODIFIER,
-            POLICY,
-            HELD_VISUALS,
-            KRATOS_INPUTS,
-            KRATOS_OFFSETS,
-            WEB,
-            WEB_TIMER,
-            WARHEAD_WEB,
-            STRUGGLE,
-            EXT_MODULES,
-            MODULE_TRIGGERS,
-            IMAGE_SWAP,
-            NPATCH_KEYS,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        KRATOS_FLH => &[
-            STORM_MORE,
-            WARP_OUT,
-            NPATCH_MODIFIER,
-            POLICY,
-            HELD_VISUALS,
-            WEB,
-            WEB_TIMER,
-            WARHEAD_WEB,
-            STRUGGLE,
-            EXT_MODULES,
-            MODULE_TRIGGERS,
-            IMAGE_SWAP,
-            NPATCH_KEYS,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        TS_WEBS => &[
-            STORM_MORE,
-            WARP_OUT,
-            NPATCH_MODIFIER,
-            POLICY,
-            HELD_VISUALS,
-            EXT_MODULES,
-            MODULE_TRIGGERS,
-            IMAGE_SWAP,
-            NPATCH_KEYS,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        WASM_MODULES => &[
-            STORM_MORE,
-            WARP_OUT,
-            NPATCH_MODIFIER,
-            POLICY,
-            HELD_VISUALS,
-            CONTROL_POINT_STATE,
-            NATIVE_ROTS,
-            IMAGE_SWAP,
-            NPATCH_KEYS,
-            MESSAGES,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        ART_IMAGE_SWAP => &[
-            STORM_MORE,
-            WARP_OUT,
-            NPATCH_MODIFIER,
-            POLICY,
-            HELD_VISUALS,
-            EXT_MODULES,
-            MODULE_TRIGGERS,
-            NPATCH_KEYS,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        MODULES_AND_IMAGE_SWAP => &[
-            STORM_MORE,
-            WARP_OUT,
-            NPATCH_MODIFIER,
-            POLICY,
-            HELD_VISUALS,
-            CONTROL_POINT_STATE,
-            NATIVE_ROTS,
-            NPATCH_KEYS,
-            MESSAGES,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        CONTROL_POINTS => &[
-            STORM_MORE,
-            WARP_OUT,
-            NPATCH_MODIFIER,
-            POLICY,
-            HELD_VISUALS,
-            IMAGE_SWAP,
-            NPATCH_KEYS,
-            MESSAGES,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        NPATCH_INPUTS => &[
-            STORM_MORE,
-            WARP_OUT,
-            NPATCH_MODIFIER,
-            POLICY,
-            HELD_VISUALS,
-            NPATCH_SETTING_FIELD,
-            EXT_MODULES,
-            MODULE_TRIGGERS,
-            IMAGE_SWAP,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        MODULES_SWAP_AND_NPATCH => &[
-            STORM_MORE,
-            WARP_OUT,
-            NPATCH_MODIFIER,
-            POLICY,
-            HELD_VISUALS,
-            CONTROL_POINT_STATE,
-            NATIVE_ROTS,
-            NPATCH_SETTING_FIELD,
-            MESSAGES,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        CONTROL_POINTS_SWAP_AND_NPATCH => &[
-            STORM_MORE,
-            WARP_OUT,
-            NPATCH_MODIFIER,
-            POLICY,
-            HELD_VISUALS,
-            NPATCH_SETTING_FIELD,
-            MESSAGES,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        CLIENT_MESSAGES => &[
-            STORM_MORE,
-            WARP_OUT,
-            POLICY,
-            HELD_VISUALS,
-            NPATCH_SETTING_FIELD,
-            NPATCH_MODIFIER,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        HELD_ANIMS => &[
-            STORM_MORE,
-            WARP_OUT,
-            POLICY,
-            DOORS_AND_IMAGES,
-            NPATCH_SETTING_FIELD,
-            NPATCH_MODIFIER,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        HELD_DOORS => &[
-            STORM_MORE,
-            WARP_OUT,
-            POLICY,
-            IMAGES,
-            NPATCH_SETTING_FIELD,
-            NPATCH_MODIFIER,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        HELD_IMAGES => &[
-            STORM_MORE,
-            WARP_OUT,
-            POLICY,
-            NPATCH_SETTING_FIELD,
-            NPATCH_MODIFIER,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        DRIVER_POLICY => &[
-            STORM_MORE,
-            WARP_OUT,
-            NPATCH_SETTING_FIELD,
-            NPATCH_MODIFIER,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        SHARED_WARP_OUT => &[
-            STORM_MORE,
-            NPATCH_SETTING_FIELD,
-            NPATCH_MODIFIER,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        NPATCH_SETTING => &[
-            STORM_MORE,
-            WARP_OUT,
-            POLICY,
-            HELD_VISUALS,
-            CONTROL_POINT_STATE,
-            NATIVE_ROTS,
-            MESSAGES,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        NPATCH_SETTING_AND_SHARED_WARP_OUT => &[
-            STORM_MORE,
-            HOUSE_CONTROLS,
-            LIVE_RULES,
-            GRANTS,
-            SENSOR_CENTERS,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[
-            STORM_MORE,
-            HARVESTER_OPTION,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => &[
-            STORM_MORE,
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        STORM_INSTANCES => &[
-            NPATCH_DEPOSIT,
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        NPATCH_SENSOR_DEPOSIT => &[
-            HOUSE_AI,
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        VERA_AI_PROFILE | BUNKER_AIR => &[
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        VERA_AI_COMMANDER => &[
-            PHOBOS_KEYS,
-            BUILDING_DROP,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        RA2_BUILDING_DROP => &[
-            HOUSE_COMMANDER,
-            PHOBOS_KEYS,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        COMMANDER_AND_BUILDING_DROP => &[
-            PHOBOS_KEYS,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        PHOBOS_INPUTS | COMMANDER_FACTORY_ORDERS => &[
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        NPATCH_SIDE_FEATURES
-        | COMMANDER_ORDERS_AND_NPATCH_SIDES
-        | DERELICT_POWER_LATCH
-        | NPATCH_MANAGER_STORES
-        | DERELICT_MANAGER_STORES => &[
-            RA2_DEFENSE,
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        RA2_BASE_DEFENSE_AND_MANAGER_STORES => &[
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        RA2_BASE_DEFENSE => &[
-            AIRSTRIKE_MARKER,
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        PHOBOS_AIRSTRIKE_MARKER => &[
-            PHOBOS_ALTERNATE_FLH_OFFSETS,
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        RADIATION_SITE_IDS => &[
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        PHOBOS_ALTERNATE_FLH => &[
-            RADIATION_WIRE_FIELDS,
-            RADIATION_SITE_ID_FIELD,
-            PHOBOS_FIRER_HOUSE,
-            PAYLOAD_SOURCE_HOUSE,
-            AUTO_DEATH_FIELDS,
-            DIGITAL_DISPLAY_SHAPE_HISTORY,
-            PHOBOS_LIMBO_COUNTS,
-            ANIM_INVOKER,
-            AUTO_DEATH_OBJECTS,
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        AUTO_DEATH_AND_PASSENGER_DELETION => &[
-            PHOBOS_FORCE_FIELDS,
-            PHOBOS_MOVE_FIELDS,
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        PHOBOS_MOVE_TEAM_STATE => &[
-            UPGRADE_LIMIT_OPTION,
-            UPGRADE_LEVELS,
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        UPGRADE_CRATE_LIMIT => &[
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        EXTRA_UPGRADE_CRATES => &[
-            PHOBOS_ATTACH_EFFECT_FIELDS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        PHOBOS_ATTACH_EFFECT => &[
-            EXTRA_CRATES_OPTION,
-            EXTRA_LEVELS,
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES => &[
-            PHOBOS_SIDEBAR_EXPANDED,
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        PHOBOS_SIDEBAR_COLLAPSE => &[
-            BOT_SEAT_CLAIMS,
-            BOT_FILE_NAMES,
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-        ],
-        BOT_SEATS => &[PHOBOS_SHIELD_STATE_FIELDS, PHOBOS_SHIELD_TIMER_FIELDS],
-        PHOBOS_SHIELDS
-        | PHOBOS_ORE_SPAWNERS
-        | PHOBOS_PIP_SCALE
-        | PHOBOS_INSIGNIA
-        | PHOBOS_JUMPJET_CLIMB
-        | PER_FACTORY_QUEUES
-        | PHOBOS_FALLING_DAMAGE
-        | PHOBOS_ORE_GATHERING
-        | PHOBOS_CRATE_IMPROVEMENTS
-        | PHOBOS_HEAL_BASE_NO_SCATTER
-        | PHOBOS_ALTERNATE_FLH_PORTS
-        | PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE
-        | PROJECTILE_PHOBOS_FIELDS
-        | PHOBOS_MISSING_CAMEO
-        | PHOBOS_VEINHOLE_WEEDS
-        | PHOBOS_TEAM_CONSIDERED_AS
-        | PHOBOS_TIMER_BLINK_COLOR
-        | PHOBOS_DESTROY_ANIM
-        | PHOBOS_KEEP_TARGET_ON_MOVE
-        | PHOBOS_PRONE_SPEED_AND_LAND_ONLY
-        | PHOBOS_PRONE_SPEED_AND_KEEP_TARGET
-        | PHOBOS_DEPLOY_DIRECTION
-        | ASTAR_CORRIDOR
-        | MOVE_TOGETHER
-        | ADAPTIVE_COMMANDER
-        | AI_BUILDING_QUEUE
-        | CLASSIFIED_CAMEOS
-        | PHOBOS_GRINDING_EXTRAS
-        | PHOBOS_TERRAIN_ANIMATION
-        | PHOBOS_CHRONO_TELEPORT
-        | PLAN_ORDERS
-        | PHOBOS_TERRAIN_OBJECTS
-        | PHOBOS_FACTORY_RESTRICTIONS
-        | OVERLAY_IDS_ABOVE_A_BYTE
-        | MODULE_ATTACH_ROUTINES
-        | PHOBOS_TERRAIN_RADAR_COLOR
-        | VERA_TEAM_COMMAND
-        | PHOBOS_DROP_POD
-        | PHOBOS_WEAPON_FIRING
-        | PHOBOS_FIRING_ANIM
-        | PHOBOS_WARHEAD_ANIM
-        | KRATOS_ANIM_DAMAGE
-        | PHOBOS_MIND_CONTROL_THREAT_DELAY
-        | PHOBOS_PARASITE
-        | PHOBOS_JUMPJET_OVERRIDES
-        | PHOBOS_ANIM_WEAPON_ATTACH
-        | PHOBOS_ANIM_CRATER_DETACHED_REPORT
-        | PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
-        | PHOBOS_SHIELD_TRANSFER_STATE => &[],
-        _ => return None,
-    };
-    // The PipScale writer already has the spawner and weed-storage fields;
-    // only the custom-insignia extension is newer. No earlier writer stores
-    // the per-factory waiting orders, none before the falling-damage writer
-    // stores `OnParachuted`, none before the harvester-gathering writer
-    // stores the `OreGathering.*` lists, and none before the alternate FLH
-    // ports writer stores Phobos' own `AlternateFLHs`.
-    let common_absent_fields: &[(&str, &[&str])] = if source == MOVE_TOGETHER {
-        &[ARMY_STRATEGY]
-    } else if source == ASTAR_CORRIDOR {
-        &[("PathBatch", &["paced"]), ARMY_STRATEGY]
-    } else if source == PHOBOS_DEPLOY_DIRECTION {
-        &[PATH_BATCH_ORDERS, ARMY_STRATEGY]
-    } else if source == PHOBOS_PRONE_SPEED_AND_KEEP_TARGET {
-        &[
-            PROCESSED_TYPE_DEPLOY_DIRECTION,
-            PATH_BATCH_ORDERS,
-            ARMY_STRATEGY,
-        ]
-    } else if source == PHOBOS_KEEP_TARGET_ON_MOVE {
-        &[
-            INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-            DESTROY_ANIM_RANDOM_FIELD,
-            PROCESSED_TYPE_DEPLOY_DIRECTION,
-            PATH_BATCH_ORDERS,
-            ARMY_STRATEGY,
-        ]
-    } else if source == PHOBOS_DESTROY_ANIM {
-        &[
-            KEEP_TARGET_ON_MOVE_FIELD,
-            PROCESSED_TYPE_DEPLOY_DIRECTION,
-            PATH_BATCH_ORDERS,
-            ARMY_STRATEGY,
-        ]
-    } else if source == PHOBOS_PRONE_SPEED_AND_LAND_ONLY {
-        &[
-            DESTROY_ANIM_RANDOM_FIELD,
-            KEEP_TARGET_ON_MOVE_FIELD,
-            PROCESSED_TYPE_DEPLOY_DIRECTION,
-            PATH_BATCH_ORDERS,
-            ARMY_STRATEGY,
-        ]
-    } else if source == PHOBOS_TEAM_CONSIDERED_AS {
-        &[
-            TIMER_BLINK_COLOR_FIELD,
-            INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-            DESTROY_ANIM_RANDOM_FIELD,
-            KEEP_TARGET_ON_MOVE_FIELD,
-            PROCESSED_TYPE_DEPLOY_DIRECTION,
-            PATH_BATCH_ORDERS,
-            ARMY_STRATEGY,
-        ]
-    } else if source == PHOBOS_MISSING_CAMEO {
-        &[
-            TERRAIN_VEINHOLE,
-            TERRAIN_VEINHOLE_STORE,
-            ANIM_IS_VEINS,
-            TERRAIN_VEIN_ATTACHED,
-            TEAM_CONSIDERED_AS,
-            TIMER_BLINK_COLOR_FIELD,
-            INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-            DESTROY_ANIM_RANDOM_FIELD,
-            KEEP_TARGET_ON_MOVE_FIELD,
-            PROCESSED_TYPE_DEPLOY_DIRECTION,
-            PATH_BATCH_ORDERS,
-            ARMY_STRATEGY,
-        ]
-    } else if source == PROJECTILE_PHOBOS_FIELDS {
-        &[
-            MISSING_CAMEO_FIELD,
-            TERRAIN_VEINHOLE,
-            TERRAIN_VEINHOLE_STORE,
-            ANIM_IS_VEINS,
-            TERRAIN_VEIN_ATTACHED,
-            TEAM_CONSIDERED_AS,
-            TIMER_BLINK_COLOR_FIELD,
-            INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-            DESTROY_ANIM_RANDOM_FIELD,
-            KEEP_TARGET_ON_MOVE_FIELD,
-            PROCESSED_TYPE_DEPLOY_DIRECTION,
-            PATH_BATCH_ORDERS,
-            ARMY_STRATEGY,
-        ]
-    } else if source == PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE {
-        with_projectile_and_missing_cameo![]
-    } else if source == PHOBOS_ALTERNATE_FLH_PORTS {
-        with_projectile_and_missing_cameo![CRATE_RULES_FIELDS]
-    } else if source == PHOBOS_HEAL_BASE_NO_SCATTER {
-        with_projectile_and_missing_cameo![WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS]
-    } else if source == PHOBOS_CRATE_IMPROVEMENTS {
-        with_projectile_and_missing_cameo![
-            HEAL_BASE_NO_SCATTER_FIELD,
-            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS
-        ]
-    } else if source == PHOBOS_ORE_GATHERING {
-        with_projectile_and_missing_cameo![WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS, CRATE_RULES_FIELDS]
-    } else if source == PHOBOS_FALLING_DAMAGE {
-        with_projectile_and_missing_cameo![
-            PROCESSED_TYPE_ORE_GATHERING,
-            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            CRATE_RULES_FIELDS
-        ]
-    } else if source == PER_FACTORY_QUEUES {
-        with_projectile_and_missing_cameo![
-            ON_PARACHUTED,
-            PROCESSED_TYPE_ORE_GATHERING,
-            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            CRATE_RULES_FIELDS
-        ]
-    } else if source == PHOBOS_JUMPJET_CLIMB {
-        with_projectile_and_missing_cameo![
-            PER_FACTORY_DEMAND,
-            ON_PARACHUTED,
-            PROCESSED_TYPE_ORE_GATHERING,
-            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            CRATE_RULES_FIELDS
-        ]
-    } else if source == PHOBOS_INSIGNIA {
-        with_projectile_and_missing_cameo![
-            CRASH_ROT,
-            PER_FACTORY_DEMAND,
-            ON_PARACHUTED,
-            PROCESSED_TYPE_ORE_GATHERING,
-            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            CRATE_RULES_FIELDS
-        ]
-    } else if source == PHOBOS_PIP_SCALE {
-        with_projectile_and_missing_cameo![
-            PROCESSED_TYPE_INSIGNIA,
-            CRASH_ROT,
-            PER_FACTORY_DEMAND,
-            ON_PARACHUTED,
-            PROCESSED_TYPE_ORE_GATHERING,
-            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            CRATE_RULES_FIELDS
-        ]
-    } else if source == PHOBOS_ORE_SPAWNERS {
-        with_projectile_and_missing_cameo![
-            WEED_STORAGE,
-            PROCESSED_TYPE_INSIGNIA,
-            CRASH_ROT,
-            PER_FACTORY_DEMAND,
-            ON_PARACHUTED,
-            PROCESSED_TYPE_ORE_GATHERING,
-            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            CRATE_RULES_FIELDS
-        ]
-    } else if source == PHOBOS_VEINHOLE_WEEDS {
-        &[
-            TEAM_CONSIDERED_AS,
-            TIMER_BLINK_COLOR_FIELD,
-            INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-            DESTROY_ANIM_RANDOM_FIELD,
-            KEEP_TARGET_ON_MOVE_FIELD,
-            PROCESSED_TYPE_DEPLOY_DIRECTION,
-            PATH_BATCH_ORDERS,
-            ARMY_STRATEGY,
-        ]
-    } else if source == PHOBOS_TIMER_BLINK_COLOR {
-        // It has every timer field; only the prone ART answer and both newer
-        // fields are absent.
-        &[
-            INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-            DESTROY_ANIM_RANDOM_FIELD,
-            KEEP_TARGET_ON_MOVE_FIELD,
-            PROCESSED_TYPE_DEPLOY_DIRECTION,
-            PATH_BATCH_ORDERS,
-            ARMY_STRATEGY,
-        ]
-    } else if source == PHOBOS_PRONE_SPEED_AND_LAND_ONLY {
-        &[
-            DESTROY_ANIM_RANDOM_FIELD,
-            KEEP_TARGET_ON_MOVE_FIELD,
-            PROCESSED_TYPE_DEPLOY_DIRECTION,
-            PATH_BATCH_ORDERS,
-            ARMY_STRATEGY,
-        ]
-    } else if source == PHOBOS_DESTROY_ANIM {
-        &[
-            KEEP_TARGET_ON_MOVE_FIELD,
-            PROCESSED_TYPE_DEPLOY_DIRECTION,
-            PATH_BATCH_ORDERS,
-            ARMY_STRATEGY,
-        ]
-    } else if matches!(
-        source,
-        ADAPTIVE_COMMANDER
-            | AI_BUILDING_QUEUE
-            | CLASSIFIED_CAMEOS
-            | PHOBOS_GRINDING_EXTRAS
-            | PHOBOS_TERRAIN_ANIMATION
-            | PHOBOS_CHRONO_TELEPORT
-            | PHOBOS_TERRAIN_OBJECTS
-            | PHOBOS_FACTORY_RESTRICTIONS
-            | OVERLAY_IDS_ABOVE_A_BYTE
-            | MODULE_ATTACH_ROUTINES
-            | PHOBOS_TERRAIN_RADAR_COLOR
-            | VERA_TEAM_COMMAND
-            | PHOBOS_DROP_POD
-            | PHOBOS_WEAPON_FIRING
-            | PHOBOS_FIRING_ANIM
-            | PHOBOS_WARHEAD_ANIM
-            | KRATOS_ANIM_DAMAGE
-            | PHOBOS_MIND_CONTROL_THREAT_DELAY
-            | PHOBOS_PARASITE
-            | PHOBOS_JUMPJET_OVERRIDES
-            | PHOBOS_ANIM_WEAPON_ATTACH
-            | PHOBOS_ANIM_CRATER_DETACHED_REPORT
-            | PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
-            | PHOBOS_SHIELD_TRANSFER_STATE
-            | PLAN_ORDERS
-    ) {
-        &[]
-    } else {
-        with_projectile_and_missing_cameo![
-            TERRAIN_READ_SPAWNER,
-            WEED_STORAGE,
-            PROCESSED_TYPE_INSIGNIA,
-            CRASH_ROT,
-            PER_FACTORY_DEMAND,
-            ON_PARACHUTED,
-            PROCESSED_TYPE_ORE_GATHERING,
-            WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-            CRATE_RULES_FIELDS
-        ]
-    };
-    let always_absent_fields: &'static [(&'static str, &'static [&'static str])] =
-        if source == PHOBOS_SHIELD_TRANSFER_STATE {
-            &[KRATOS_AIRCRAFT_ATTITUDE_FIELD]
-        } else if source == PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED {
-            &[
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if source == PHOBOS_ANIM_CRATER_DETACHED_REPORT {
-            &[
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if source == PHOBOS_ANIM_WEAPON_ATTACH {
-            &[
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if source == PHOBOS_MIND_CONTROL_THREAT_DELAY {
-            &[
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if source == PHOBOS_JUMPJET_OVERRIDES {
-            &[
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if source == PHOBOS_PARASITE {
-            &[
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if source == KRATOS_ANIM_DAMAGE {
-            &[
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if source == PHOBOS_WARHEAD_ANIM {
-            &[
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if source == PHOBOS_FIRING_ANIM {
-            &[
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if source == PHOBOS_WEAPON_FIRING {
-            &[
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if source == PHOBOS_DROP_POD {
-            &[
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if source == VERA_TEAM_COMMAND {
-            &[
-                DROP_POD_START_FRAME_FIELD,
-                PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if source == PHOBOS_TERRAIN_RADAR_COLOR {
-            &[
-                COMMANDER_TEAM_FIELD,
-                DROP_POD_START_FRAME_FIELD,
-                PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if source == MODULE_ATTACH_ROUTINES {
-            &[
-                TERRAIN_MINIMAP_COLOR_TYPE,
-                TERRAIN_MINIMAP_COLOR_READ,
-                TERRAIN_MINIMAP_COLOR_OBJECT,
-                TERRAIN_MINIMAP_COLOR_CELL,
-                COMMANDER_TEAM_FIELD,
-                DROP_POD_START_FRAME_FIELD,
-                PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if source == OVERLAY_IDS_ABOVE_A_BYTE {
-            &[
-                HELD_ROUTINES,
-                TERRAIN_MINIMAP_COLOR_TYPE,
-                TERRAIN_MINIMAP_COLOR_READ,
-                TERRAIN_MINIMAP_COLOR_OBJECT,
-                TERRAIN_MINIMAP_COLOR_CELL,
-                COMMANDER_TEAM_FIELD,
-                DROP_POD_START_FRAME_FIELD,
-                PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if source == PHOBOS_FACTORY_RESTRICTIONS {
-            &[
-                OVERLAY_HIGH_FIELD,
-                HELD_ROUTINES,
-                TERRAIN_MINIMAP_COLOR_TYPE,
-                TERRAIN_MINIMAP_COLOR_READ,
-                TERRAIN_MINIMAP_COLOR_OBJECT,
-                TERRAIN_MINIMAP_COLOR_CELL,
-                COMMANDER_TEAM_FIELD,
-                DROP_POD_START_FRAME_FIELD,
-                PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if source == PHOBOS_TERRAIN_OBJECTS {
-            &[
-                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
-                NON_MFB_FACTORIES_FIELD,
-                PLANT_RESTRICTIONS_FIELD,
-                RESTRICTED_PLANTS_FIELD,
-                OVERLAY_HIGH_FIELD,
-                HELD_ROUTINES,
-                TERRAIN_MINIMAP_COLOR_TYPE,
-                TERRAIN_MINIMAP_COLOR_READ,
-                TERRAIN_MINIMAP_COLOR_OBJECT,
-                TERRAIN_MINIMAP_COLOR_CELL,
-                COMMANDER_TEAM_FIELD,
-                DROP_POD_START_FRAME_FIELD,
-                PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if matches!(source, PLAN_ORDERS | PHOBOS_CHRONO_TELEPORT) {
-            &[
-                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
-                NON_MFB_FACTORIES_FIELD,
-                PLANT_RESTRICTIONS_FIELD,
-                RESTRICTED_PLANTS_FIELD,
-                TERRAIN_OBJECT_TYPE_KEYS,
-                TERRAIN_READ_KEYS,
-                TERRAIN_OBJECT_CRUMBLING,
-                OVERLAY_HIGH_FIELD,
-                HELD_ROUTINES,
-                TERRAIN_MINIMAP_COLOR_TYPE,
-                TERRAIN_MINIMAP_COLOR_READ,
-                TERRAIN_MINIMAP_COLOR_OBJECT,
-                TERRAIN_MINIMAP_COLOR_CELL,
-                COMMANDER_TEAM_FIELD,
-                DROP_POD_START_FRAME_FIELD,
-                PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if source == PHOBOS_TERRAIN_ANIMATION {
-            &[
-                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
-                NON_MFB_FACTORIES_FIELD,
-                PLANT_RESTRICTIONS_FIELD,
-                RESTRICTED_PLANTS_FIELD,
-                WARP_IN_EXTRA_DELAY_FIELD,
-                TERRAIN_OBJECT_TYPE_KEYS,
-                TERRAIN_READ_KEYS,
-                TERRAIN_OBJECT_CRUMBLING,
-                OVERLAY_HIGH_FIELD,
-                HELD_ROUTINES,
-                TERRAIN_MINIMAP_COLOR_TYPE,
-                TERRAIN_MINIMAP_COLOR_READ,
-                TERRAIN_MINIMAP_COLOR_OBJECT,
-                TERRAIN_MINIMAP_COLOR_CELL,
-                COMMANDER_TEAM_FIELD,
-                DROP_POD_START_FRAME_FIELD,
-                PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if source == PHOBOS_GRINDING_EXTRAS {
-            &[
-                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
-                NON_MFB_FACTORIES_FIELD,
-                PLANT_RESTRICTIONS_FIELD,
-                RESTRICTED_PLANTS_FIELD,
-                WARP_IN_EXTRA_DELAY_FIELD,
-                TERRAIN_EXTENSION_FIELDS,
-                TERRAIN_ANIMATION_STATE_FIELDS,
-                TERRAIN_OBJECT_TYPE_KEYS,
-                TERRAIN_READ_KEYS,
-                TERRAIN_OBJECT_CRUMBLING,
-                OVERLAY_HIGH_FIELD,
-                HELD_ROUTINES,
-                TERRAIN_MINIMAP_COLOR_TYPE,
-                TERRAIN_MINIMAP_COLOR_READ,
-                TERRAIN_MINIMAP_COLOR_OBJECT,
-                TERRAIN_MINIMAP_COLOR_CELL,
-                COMMANDER_TEAM_FIELD,
-                DROP_POD_START_FRAME_FIELD,
-                PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
-            &[
-                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
-                NON_MFB_FACTORIES_FIELD,
-                PLANT_RESTRICTIONS_FIELD,
-                RESTRICTED_PLANTS_FIELD,
-                WARP_IN_EXTRA_DELAY_FIELD,
-                GRINDING_WEAPON_FIELD,
-                TERRAIN_EXTENSION_FIELDS,
-                TERRAIN_ANIMATION_STATE_FIELDS,
-                TERRAIN_OBJECT_TYPE_KEYS,
-                TERRAIN_READ_KEYS,
-                TERRAIN_OBJECT_CRUMBLING,
-                OVERLAY_HIGH_FIELD,
-                HELD_ROUTINES,
-                TERRAIN_MINIMAP_COLOR_TYPE,
-                TERRAIN_MINIMAP_COLOR_READ,
-                TERRAIN_MINIMAP_COLOR_OBJECT,
-                TERRAIN_MINIMAP_COLOR_CELL,
-                COMMANDER_TEAM_FIELD,
-                DROP_POD_START_FRAME_FIELD,
-                PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        } else {
-            &[
-                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
-                NON_MFB_FACTORIES_FIELD,
-                PLANT_RESTRICTIONS_FIELD,
-                RESTRICTED_PLANTS_FIELD,
-                WARP_IN_EXTRA_DELAY_FIELD,
-                AI_BUILDING_QUEUE_FIELDS,
-                GRINDING_WEAPON_FIELD,
-                TERRAIN_EXTENSION_FIELDS,
-                TERRAIN_ANIMATION_STATE_FIELDS,
-                TERRAIN_OBJECT_TYPE_KEYS,
-                TERRAIN_READ_KEYS,
-                TERRAIN_OBJECT_CRUMBLING,
-                OVERLAY_HIGH_FIELD,
-                HELD_ROUTINES,
-                TERRAIN_MINIMAP_COLOR_TYPE,
-                TERRAIN_MINIMAP_COLOR_READ,
-                TERRAIN_MINIMAP_COLOR_OBJECT,
-                TERRAIN_MINIMAP_COLOR_CELL,
-                COMMANDER_TEAM_FIELD,
-                DROP_POD_START_FRAME_FIELD,
-                PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        };
-    Some(save_codec::PreviousLayout {
-        absent_fields,
-        common_absent_fields,
-        always_absent_fields,
-        absent_fills: &[
-            ("BuildingPart", "grinding_weapon", GRINDING_WEAPON_ZERO),
-            ("TerrainObjectType", "minimap_color", NONE_OPTION),
-            ("TerrainTypeReadState", "minimap_color", NONE_OPTION),
-            ("TerrainObjectState", "minimap_color", NONE_OPTION),
-            (
-                "ResolvedTerrainCell",
-                "terrain_object_minimap_color",
-                NONE_OPTION,
-            ),
-            ("AnimObject", "kratos_damage_timer", UNSTARTED_TIMER),
-            (
-                "AnimObject",
-                "phobos_firepower_mult",
-                ANIM_FIREPOWER_MULT_ONE,
-            ),
-            (
-                "AnimObject",
-                "phobos_attached_position",
-                ATTACHED_ANIM_POSITION_DEFAULT,
-            ),
-            ("AnimTypeReferences", "detached_report", NONE_OPTION),
-            ("ShieldState", "attached", SHIELD_ATTACHED_LEGACY),
-            ("Seldom", "saved_shield", NONE_OPTION),
-            ("ProcessedType", "warhead_parasite", PARASITE_DEFAULT_READ),
-            ("ProcessedType", "warhead_jumpjet", JUMPJET_DEFAULT_READ),
-            ("Seldom", "auto_death_timer", UNSTARTED_TIMER),
-            ("Seldom", "passenger_deletion_timer", UNSTARTED_TIMER),
-            (
-                "Seldom",
-                "wh_anim_remaining_creation_interval",
-                &[0, 0, 0, 0],
-            ),
-            ("Simulation", "warhead_anim_runtime", EMPTY_MAP),
-            ("TurretSelection", "charge_turret_timer", UNSTARTED_TIMER),
-            (
-                "InfantryMissionLeaf",
-                "skip_target_change_reset_sequence",
-                &[0],
-            ),
-            ("Seldom", "phobos_attach_effects", EMPTY_ATTACH_EFFECT_LIST),
-            ("SavedSidebarOrder", "sw_sidebar_expanded", &[1]),
-            (
-                "TerrainTypeReadState",
-                "spawns_tiberium_ext",
-                PHOBOS_SPAWNER_CTOR,
-            ),
-            ("Economy", "weed_storage", EMPTY_WEED_STORAGE),
-            ("JumpjetFlightParams", "crash_rot", NEG_ONE_I32),
-            ("CrateRules", "unit_crate_vehicle_cap", VEHICLE_CAP_FIFTY),
-            (
-                "CrateRules",
-                "heal_base_no_scatter",
-                HEAL_BASE_NO_SCATTER_ABSENT,
-            ),
-            (
-                "CrateRules",
-                "free_mcv_credits_threshold",
-                CREDITS_THRESHOLD_1500,
-            ),
-            ("ProjectilePayload", "firepower_multiplier", ONE_F64),
-            (
-                "NativeRulesRegistryState",
-                "rules_missing_cameo",
-                MISSING_CAMEO_DEFAULT,
-            ),
-            (
-                "NativeRulesRegistryState",
-                "rules_timer_blink_color_scheme",
-                TIMER_BLINK_COLOR_FIVE,
-            ),
-            ("TerrainObjectState", "veinhole", NONE_OPTION),
-            ("TerrainObjectStore", "veinhole_cells", EMPTY_MAP),
-            ("TerrainObjectStore", "veinhole_centers", EMPTY_MAP),
-            ("AnimRuntime", "is_veins", &[0]),
-            ("TerrainObjectStore", "vein_anim_attached", EMPTY_MAP),
-            ("PathBatch", "arrivals", EMPTY_MAP),
-            ("PathBatch", "paced", EMPTY_MAP),
-            ("PathBatch", "files", EMPTY_MAP),
-            (
-                "TechnoTypeReferences",
-                "deploying_anim_reverse_for_undeploy",
-                &[1],
-            ),
-            (
-                "TechnoTypeReferences",
-                "deploying_anim_use_unit_drawer",
-                &[1],
-            ),
-        ],
-        // Six manager caches lived on GameEntity until the manager-store
-        // writer moved them into the envelope block.
-        removed_fields: match source {
-            RADIATION_SITE_IDS
-            | NPATCH_MANAGER_STORES
-            | DERELICT_MANAGER_STORES
-            | RA2_BASE_DEFENSE_AND_MANAGER_STORES
-            | PHOBOS_AIRSTRIKE_MARKER
-            | PHOBOS_ALTERNATE_FLH
-            | AUTO_DEATH_AND_PASSENGER_DELETION
-            | PHOBOS_MOVE_TEAM_STATE
-            | UPGRADE_CRATE_LIMIT
-            | EXTRA_UPGRADE_CRATES
-            | PHOBOS_ATTACH_EFFECT
-            | BOT_SEATS
-            | PHOBOS_ORE_SPAWNERS
-            | PHOBOS_PIP_SCALE
-            | PHOBOS_INSIGNIA
-            | PHOBOS_JUMPJET_CLIMB
-            | PER_FACTORY_QUEUES
-            | PHOBOS_FALLING_DAMAGE
-            | PHOBOS_ORE_GATHERING
-            | PHOBOS_CRATE_IMPROVEMENTS
-            | PHOBOS_HEAL_BASE_NO_SCATTER
-            | PHOBOS_ALTERNATE_FLH_PORTS
-            | PROJECTILE_PHOBOS_FIELDS
-            | PHOBOS_MISSING_CAMEO
-            | PHOBOS_VEINHOLE_WEEDS
-            | PHOBOS_TEAM_CONSIDERED_AS
-            | PHOBOS_PRONE_SPEED_AND_LAND_ONLY
-            | PHOBOS_DESTROY_ANIM
-            | PHOBOS_KEEP_TARGET_ON_MOVE
-            | PHOBOS_PRONE_SPEED_AND_KEEP_TARGET
-            | PHOBOS_DEPLOY_DIRECTION
-            | ASTAR_CORRIDOR
-            | MOVE_TOGETHER
-            | ADAPTIVE_COMMANDER
-            | AI_BUILDING_QUEUE
-            | CLASSIFIED_CAMEOS
-            | PHOBOS_GRINDING_EXTRAS
-            | PHOBOS_TERRAIN_ANIMATION
-            | PHOBOS_CHRONO_TELEPORT
-            | PLAN_ORDERS
-            | PHOBOS_TERRAIN_OBJECTS
-            | PHOBOS_FACTORY_RESTRICTIONS
-            | OVERLAY_IDS_ABOVE_A_BYTE
-            | MODULE_ATTACH_ROUTINES
-            | PHOBOS_TERRAIN_RADAR_COLOR
-            | VERA_TEAM_COMMAND
-            | PHOBOS_DROP_POD
-            | PHOBOS_WEAPON_FIRING
-            | PHOBOS_FIRING_ANIM
-            | PHOBOS_WARHEAD_ANIM
-            | KRATOS_ANIM_DAMAGE
-            | PHOBOS_MIND_CONTROL_THREAT_DELAY
-            | PHOBOS_PARASITE
-            | PHOBOS_JUMPJET_OVERRIDES
-            | PHOBOS_ANIM_WEAPON_ATTACH
-            | PHOBOS_ANIM_CRATER_DETACHED_REPORT
-            | PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
-            | PHOBOS_SHIELD_TRANSFER_STATE => &[],
-            _ => &[(
-                "GameEntity",
-                &[
-                    "miner",
-                    "slave_manager",
-                    "cloak",
-                    "capture_manager",
-                    "spawn_manager",
-                    "bomb",
-                ],
-            )],
-        },
-        // Each appended variant kept the older tags in place.
-        absent_variants: match source {
-            V0_3_8_AND_0_3_9 => &[
-                ("LocomotorKind", "Mech"),
-                ("WeaponSlot", "BunkerAir"),
-                ADAPTIVE_PROFILE,
-                CAMEO_CLASS,
-                SCOPED_CAMEO,
-                PLAN_WAYPOINT,
-                PLAN_CONNECT_CELL,
-                PLAN_CONNECT_OBJECT,
-                PLAN_COMMIT,
-            ],
-            BUNKER_AIR
-            | VERA_AI_COMMANDER
-            | RA2_BUILDING_DROP
-            | COMMANDER_AND_BUILDING_DROP
-            | PHOBOS_INPUTS
-            | COMMANDER_FACTORY_ORDERS
-            | COMMANDER_ORDERS_AND_NPATCH_SIDES
-            | RA2_BASE_DEFENSE
-            | DERELICT_POWER_LATCH
-            | NPATCH_MANAGER_STORES
-            | DERELICT_MANAGER_STORES
-            | RA2_BASE_DEFENSE_AND_MANAGER_STORES
-            | PHOBOS_AIRSTRIKE_MARKER
-            | PHOBOS_ALTERNATE_FLH
-            | RADIATION_SITE_IDS
-            | AUTO_DEATH_AND_PASSENGER_DELETION
-            | NPATCH_SIDE_FEATURES
-            | PHOBOS_MOVE_TEAM_STATE
-            | UPGRADE_CRATE_LIMIT
-            | EXTRA_UPGRADE_CRATES
-            | PHOBOS_ATTACH_EFFECT
-            | BOT_SEATS
-            | PHOBOS_ORE_SPAWNERS
-            | PHOBOS_PIP_SCALE
-            | PHOBOS_INSIGNIA
-            | PHOBOS_JUMPJET_CLIMB
-            | PER_FACTORY_QUEUES
-            | PHOBOS_FALLING_DAMAGE
-            | PHOBOS_ORE_GATHERING
-            | PHOBOS_CRATE_IMPROVEMENTS
-            | PHOBOS_HEAL_BASE_NO_SCATTER
-            | PHOBOS_ALTERNATE_FLH_PORTS
-            | PROJECTILE_PHOBOS_FIELDS
-            | PHOBOS_MISSING_CAMEO
-            | PHOBOS_VEINHOLE_WEEDS
-            | PHOBOS_TEAM_CONSIDERED_AS
-            | PHOBOS_PRONE_SPEED_AND_LAND_ONLY
-            | PHOBOS_DESTROY_ANIM
-            | PHOBOS_KEEP_TARGET_ON_MOVE
-            | PHOBOS_PRONE_SPEED_AND_KEEP_TARGET
-            | PHOBOS_DEPLOY_DIRECTION
-            | ASTAR_CORRIDOR
-            | MOVE_TOGETHER => BEFORE_ADAPTIVE,
-            ADAPTIVE_COMMANDER | AI_BUILDING_QUEUE => BEFORE_CLASSIFIED_CAMEOS,
-            CLASSIFIED_CAMEOS
-            | PHOBOS_GRINDING_EXTRAS
-            | PHOBOS_TERRAIN_ANIMATION
-            | PHOBOS_CHRONO_TELEPORT => BEFORE_PLAN_ORDERS,
-            PLAN_ORDERS
-            | PHOBOS_TERRAIN_OBJECTS
-            | PHOBOS_FACTORY_RESTRICTIONS
-            | OVERLAY_IDS_ABOVE_A_BYTE
-            | MODULE_ATTACH_ROUTINES
-            | PHOBOS_TERRAIN_RADAR_COLOR
-            | VERA_TEAM_COMMAND
-            | PHOBOS_DROP_POD
-            | PHOBOS_WEAPON_FIRING
-            | PHOBOS_FIRING_ANIM
-            | PHOBOS_WARHEAD_ANIM
-            | KRATOS_ANIM_DAMAGE
-            | PHOBOS_MIND_CONTROL_THREAT_DELAY
-            | PHOBOS_PARASITE
-            | PHOBOS_JUMPJET_OVERRIDES
-            | PHOBOS_ANIM_WEAPON_ATTACH
-            | PHOBOS_ANIM_CRATER_DETACHED_REPORT
-            | PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
-            | PHOBOS_SHIELD_TRANSFER_STATE => &[],
-            _ => &[
-                ("WeaponSlot", "BunkerAir"),
-                ADAPTIVE_PROFILE,
-                CAMEO_CLASS,
-                SCOPED_CAMEO,
-                PLAN_WAYPOINT,
-                PLAN_CONNECT_CELL,
-                PLAN_CONNECT_OBJECT,
-                PLAN_COMMIT,
-            ],
-        },
     })
 }
 
@@ -5100,8 +1917,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     crate::sim::game_entity::clear_legacy_spawn_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != KRATOS_AIRCRAFT_ATTITUDE
-    {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != TARGET {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -5237,9 +2053,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
     let tail = {
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
-        if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != KRATOS_AIRCRAFT_ATTITUDE
-        {
+        if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || snapshot_layout() != TARGET {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
         if preamble.layout == snapshot_layout() {
@@ -5295,109 +2109,13 @@ mod tests {
     use super::*;
     use crate::sim::world::Simulation;
 
-    const SHIELD_FIELDS: (&str, &[&str]) = (
-        "ShieldState",
-        &[
-            "respawn_modifier",
-            "self_healing_modifier",
-            "idle_anim",
-            "idle_anim_name",
-        ],
-    );
-    const SHIELD_TIMER_FIELDS: (&str, &[&str]) = (
-        "ShieldTimers",
-        &["self_healing_wh_modifier", "respawn_wh_modifier"],
-    );
-
-    /// `fields` followed by the groups later writers added, so a test names
-    /// only the fields the writer under test itself missed.
-    fn then_weapon_firing(
-        fields: &[(&'static str, &'static [&'static str])],
-    ) -> Vec<(&'static str, &'static [&'static str])> {
-        then_drop_pod(fields)
-            .into_iter()
-            .chain([
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ])
-            .collect()
-    }
-
-    fn then_drop_pod(
-        fields: &[(&'static str, &'static [&'static str])],
-    ) -> Vec<(&'static str, &'static [&'static str])> {
-        then_team_command(fields)
-            .into_iter()
-            .chain([
-                DROP_POD_START_FRAME_FIELD,
-                PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
-            ])
-            .collect()
-    }
-
-    fn then_team_command(
-        fields: &[(&'static str, &'static [&'static str])],
-    ) -> Vec<(&'static str, &'static [&'static str])> {
-        then_radar_color(fields)
-            .into_iter()
-            .chain([COMMANDER_TEAM_FIELD])
-            .collect()
-    }
-
-    fn then_radar_color(
-        fields: &[(&'static str, &'static [&'static str])],
-    ) -> Vec<(&'static str, &'static [&'static str])> {
-        then_factory_restrictions(fields)
-            .into_iter()
-            .chain([
-                TERRAIN_MINIMAP_COLOR_TYPE,
-                TERRAIN_MINIMAP_COLOR_READ,
-                TERRAIN_MINIMAP_COLOR_OBJECT,
-                TERRAIN_MINIMAP_COLOR_CELL,
-            ])
-            .collect()
-    }
-
-    fn then_factory_restrictions(
-        fields: &[(&'static str, &'static [&'static str])],
-    ) -> Vec<(&'static str, &'static [&'static str])> {
-        [
-            EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
-            NON_MFB_FACTORIES_FIELD,
-            PLANT_RESTRICTIONS_FIELD,
-            RESTRICTED_PLANTS_FIELD,
-        ]
-        .into_iter()
-        .chain(then_terrain_objects(fields))
-        .collect()
-    }
-
-    fn then_terrain_objects(
-        fields: &[(&'static str, &'static [&'static str])],
-    ) -> Vec<(&'static str, &'static [&'static str])> {
-        fields
+    /// The struct-and-field pairs a writer's saves lack.
+    fn lacks(layout: u32) -> BTreeSet<(&'static str, &'static str)> {
+        previous_layout(layout)
+            .expect("an older writer")
+            .absent_fields
             .iter()
-            .copied()
-            .chain([
-                TERRAIN_OBJECT_TYPE_KEYS,
-                TERRAIN_READ_KEYS,
-                TERRAIN_OBJECT_CRUMBLING,
-                OVERLAY_HIGH_FIELD,
-                HELD_ROUTINES,
-            ])
+            .flat_map(|&(owner, fields)| fields.iter().map(move |&field| (owner, field)))
             .collect()
     }
 
@@ -5459,10 +2177,7 @@ mod tests {
             )
             .to_vec();
             migrate(&mut bytes).unwrap();
-            assert_eq!(
-                GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
-            );
+            assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, TARGET);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -5490,494 +2205,19 @@ mod tests {
             )
             .to_vec();
             migrate(&mut bytes).unwrap();
-            assert_eq!(
-                GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
-            );
+            assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, TARGET);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), KRATOS_AIRCRAFT_ATTITUDE);
-        let shield_transfer = previous_layout(PHOBOS_SHIELD_TRANSFER_STATE)
-            .expect("the shield transfer-state writer");
-        assert!(shield_transfer.absent_fields.is_empty());
-        assert!(shield_transfer.common_absent_fields.is_empty());
         assert_eq!(
-            shield_transfer.always_absent_fields,
-            [KRATOS_AIRCRAFT_ATTITUDE_FIELD]
+            snapshot_layout(),
+            TARGET,
+            "the saved structures changed: give the new layout an id and a row at the end of \
+             WRITERS that says what it added"
         );
-        assert!(shield_transfer.removed_fields.is_empty());
-        assert!(shield_transfer.absent_variants.is_empty());
-        let combined = previous_layout(PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED)
-            .expect("the combined anim writer");
-        assert!(combined.absent_fields.is_empty());
-        assert!(combined.common_absent_fields.is_empty());
-        assert_eq!(
-            combined.always_absent_fields,
-            [
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD
-            ]
-        );
-        assert!(combined.removed_fields.is_empty());
-        assert!(combined.absent_variants.is_empty());
-        assert!(combined.absent_fills.iter().any(|&(owner, field, fill)| {
-            (owner, field, fill) == ("ShieldState", "attached", SHIELD_ATTACHED_LEGACY)
-        }));
-        assert!(combined.absent_fills.iter().any(|&(owner, field, fill)| {
-            (owner, field, fill) == ("Seldom", "saved_shield", NONE_OPTION)
-        }));
-        let crater_detached = previous_layout(PHOBOS_ANIM_CRATER_DETACHED_REPORT)
-            .expect("the crater and detached-report writer");
-        assert!(crater_detached.absent_fields.is_empty());
-        assert!(crater_detached.common_absent_fields.is_empty());
-        assert_eq!(
-            crater_detached.always_absent_fields,
-            [
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD
-            ]
-        );
-        assert!(crater_detached.removed_fields.is_empty());
-        assert!(crater_detached.absent_variants.is_empty());
-        let weapon_attach =
-            previous_layout(PHOBOS_ANIM_WEAPON_ATTACH).expect("the anim weapon-attach writer");
-        assert!(weapon_attach.absent_fields.is_empty());
-        assert!(weapon_attach.common_absent_fields.is_empty());
-        assert_eq!(
-            weapon_attach.always_absent_fields,
-            [
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD
-            ]
-        );
-        assert!(weapon_attach.removed_fields.is_empty());
-        assert!(weapon_attach.absent_variants.is_empty());
-        let mind_control = previous_layout(PHOBOS_MIND_CONTROL_THREAT_DELAY)
-            .expect("the mind-control threat-delay writer");
-        assert!(mind_control.absent_fields.is_empty());
-        assert!(mind_control.common_absent_fields.is_empty());
-        assert_eq!(
-            mind_control.always_absent_fields,
-            [
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD
-            ]
-        );
-        assert!(mind_control.removed_fields.is_empty());
-        assert!(mind_control.absent_variants.is_empty());
-        assert!(
-            mind_control
-                .absent_fills
-                .iter()
-                .any(|&(owner, field, fill)| {
-                    (owner, field, fill)
-                        == (
-                            "AnimObject",
-                            "phobos_firepower_mult",
-                            ANIM_FIREPOWER_MULT_ONE,
-                        )
-                })
-        );
-        assert!(
-            mind_control
-                .absent_fills
-                .iter()
-                .any(|&(owner, field, fill)| {
-                    (owner, field, fill)
-                        == (
-                            "AnimObject",
-                            "phobos_attached_position",
-                            ATTACHED_ANIM_POSITION_DEFAULT,
-                        )
-                })
-        );
-        assert!(
-            mind_control
-                .absent_fills
-                .iter()
-                .any(|&(owner, field, fill)| {
-                    (owner, field, fill) == ("AnimTypeReferences", "detached_report", NONE_OPTION)
-                })
-        );
-        let jumpjet =
-            previous_layout(PHOBOS_JUMPJET_OVERRIDES).expect("the Jumpjet-overrides writer");
-        assert!(jumpjet.absent_fields.is_empty());
-        assert!(jumpjet.common_absent_fields.is_empty());
-        assert_eq!(
-            jumpjet.always_absent_fields,
-            [
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD
-            ]
-        );
-        assert!(jumpjet.removed_fields.is_empty());
-        assert!(jumpjet.absent_variants.is_empty());
-        let parasite = previous_layout(PHOBOS_PARASITE).expect("the parasite writer");
-        assert!(parasite.absent_fields.is_empty());
-        assert!(parasite.common_absent_fields.is_empty());
-        assert_eq!(
-            parasite.always_absent_fields,
-            [
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        );
-        assert!(parasite.removed_fields.is_empty());
-        assert!(parasite.absent_variants.is_empty());
-        assert!(parasite.absent_fills.iter().any(|&(owner, field, fill)| {
-            (owner, field, fill) == ("ProcessedType", "warhead_jumpjet", JUMPJET_DEFAULT_READ)
-        }));
-        let kratos = previous_layout(KRATOS_ANIM_DAMAGE).expect("the kratos writer");
-        assert!(kratos.absent_fields.is_empty());
-        assert!(kratos.common_absent_fields.is_empty());
-        assert_eq!(
-            kratos.always_absent_fields,
-            [
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        );
-        assert!(kratos.removed_fields.is_empty());
-        assert!(kratos.absent_variants.is_empty());
-        let warhead_anim = previous_layout(PHOBOS_WARHEAD_ANIM).expect("the warhead-anim writer");
-        assert!(warhead_anim.absent_fields.is_empty());
-        assert!(warhead_anim.common_absent_fields.is_empty());
-        assert_eq!(
-            warhead_anim.always_absent_fields,
-            [
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        );
-        assert!(warhead_anim.removed_fields.is_empty());
-        assert!(warhead_anim.absent_variants.is_empty());
-        let firing_anim = previous_layout(PHOBOS_FIRING_ANIM).expect("the firing-anim writer");
-        assert!(firing_anim.absent_fields.is_empty());
-        assert!(firing_anim.common_absent_fields.is_empty());
-        assert_eq!(
-            firing_anim.always_absent_fields,
-            [
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        );
-        assert!(firing_anim.removed_fields.is_empty());
-        assert!(firing_anim.absent_variants.is_empty());
-        let weapon_firing =
-            previous_layout(PHOBOS_WEAPON_FIRING).expect("the weapon-firing writer");
-        assert!(weapon_firing.absent_fields.is_empty());
-        assert!(weapon_firing.common_absent_fields.is_empty());
-        assert_eq!(
-            weapon_firing.always_absent_fields,
-            [
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        );
-        assert!(weapon_firing.removed_fields.is_empty());
-        assert!(weapon_firing.absent_variants.is_empty());
-        let drop_pod = previous_layout(PHOBOS_DROP_POD).expect("the drop-pod writer");
-        assert!(drop_pod.absent_fields.is_empty());
-        assert!(drop_pod.common_absent_fields.is_empty());
-        assert_eq!(
-            drop_pod.always_absent_fields,
-            [
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        );
-        assert!(drop_pod.removed_fields.is_empty());
-        assert!(drop_pod.absent_variants.is_empty());
-        let team_command = previous_layout(VERA_TEAM_COMMAND).expect("the team-command writer");
-        assert!(team_command.absent_fields.is_empty());
-        assert!(team_command.common_absent_fields.is_empty());
-        assert_eq!(
-            team_command.always_absent_fields,
-            [
-                DROP_POD_START_FRAME_FIELD,
-                PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        );
-        assert!(team_command.removed_fields.is_empty());
-        assert!(team_command.absent_variants.is_empty());
-        let radar_color =
-            previous_layout(PHOBOS_TERRAIN_RADAR_COLOR).expect("the terrain-radar-color writer");
-        assert!(radar_color.absent_fields.is_empty());
-        assert!(radar_color.common_absent_fields.is_empty());
-        assert_eq!(
-            radar_color.always_absent_fields,
-            [
-                COMMANDER_TEAM_FIELD,
-                DROP_POD_START_FRAME_FIELD,
-                PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        );
-        assert!(radar_color.removed_fields.is_empty());
-        assert!(radar_color.absent_variants.is_empty());
-        let attach_routines =
-            previous_layout(MODULE_ATTACH_ROUTINES).expect("the attach-routines writer");
-        assert!(attach_routines.absent_fields.is_empty());
-        assert!(attach_routines.common_absent_fields.is_empty());
-        assert_eq!(
-            attach_routines.always_absent_fields,
-            [
-                TERRAIN_MINIMAP_COLOR_TYPE,
-                TERRAIN_MINIMAP_COLOR_READ,
-                TERRAIN_MINIMAP_COLOR_OBJECT,
-                TERRAIN_MINIMAP_COLOR_CELL,
-                COMMANDER_TEAM_FIELD,
-                DROP_POD_START_FRAME_FIELD,
-                PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        );
-        assert!(attach_routines.removed_fields.is_empty());
-        assert!(attach_routines.absent_variants.is_empty());
-        let previous = previous_layout(PHOBOS_GRINDING_EXTRAS).expect("the grinder-extras writer");
-        assert_eq!(
-            previous.always_absent_fields,
-            then_weapon_firing(&[
-                WARP_IN_EXTRA_DELAY_FIELD,
-                TERRAIN_EXTENSION_FIELDS,
-                TERRAIN_ANIMATION_STATE_FIELDS,
-            ])
-        );
-        let landed =
-            previous_layout(PHOBOS_TERRAIN_ANIMATION).expect("the terrain-animation writer");
-        assert!(landed.absent_fields.is_empty());
-        assert!(landed.common_absent_fields.is_empty());
-        assert_eq!(
-            landed.always_absent_fields,
-            then_weapon_firing(&[WARP_IN_EXTRA_DELAY_FIELD])
-        );
-        assert!(landed.removed_fields.is_empty());
-        assert_eq!(landed.absent_variants, BEFORE_PLAN_ORDERS);
-        let terrain_objects =
-            previous_layout(PHOBOS_TERRAIN_OBJECTS).expect("the terrain-objects writer");
-        assert_eq!(
-            terrain_objects.always_absent_fields,
-            [
-                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
-                NON_MFB_FACTORIES_FIELD,
-                PLANT_RESTRICTIONS_FIELD,
-                RESTRICTED_PLANTS_FIELD,
-                OVERLAY_HIGH_FIELD,
-                HELD_ROUTINES,
-                TERRAIN_MINIMAP_COLOR_TYPE,
-                TERRAIN_MINIMAP_COLOR_READ,
-                TERRAIN_MINIMAP_COLOR_OBJECT,
-                TERRAIN_MINIMAP_COLOR_CELL,
-                COMMANDER_TEAM_FIELD,
-                DROP_POD_START_FRAME_FIELD,
-                PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        );
-        assert!(terrain_objects.removed_fields.is_empty());
-        let orders = previous_layout(PLAN_ORDERS).expect("the plan-orders writer");
-        assert!(orders.absent_fields.is_empty());
-        assert!(orders.common_absent_fields.is_empty());
-        assert_eq!(orders.always_absent_fields, then_weapon_firing(&[]));
-        assert!(orders.removed_fields.is_empty());
-        assert!(orders.absent_variants.is_empty());
-        let restrictions =
-            previous_layout(PHOBOS_FACTORY_RESTRICTIONS).expect("the factory-restrictions writer");
-        assert!(restrictions.absent_fields.is_empty());
-        assert!(restrictions.common_absent_fields.is_empty());
-        assert_eq!(
-            restrictions.always_absent_fields,
-            [
-                OVERLAY_HIGH_FIELD,
-                HELD_ROUTINES,
-                TERRAIN_MINIMAP_COLOR_TYPE,
-                TERRAIN_MINIMAP_COLOR_READ,
-                TERRAIN_MINIMAP_COLOR_OBJECT,
-                TERRAIN_MINIMAP_COLOR_CELL,
-                COMMANDER_TEAM_FIELD,
-                DROP_POD_START_FRAME_FIELD,
-                PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        );
-        assert!(restrictions.removed_fields.is_empty());
-        assert!(restrictions.absent_variants.is_empty());
-        let wide_overlays =
-            previous_layout(OVERLAY_IDS_ABOVE_A_BYTE).expect("the overlay-id writer");
-        assert!(wide_overlays.absent_fields.is_empty());
-        assert!(wide_overlays.common_absent_fields.is_empty());
-        assert_eq!(
-            wide_overlays.always_absent_fields,
-            [
-                HELD_ROUTINES,
-                TERRAIN_MINIMAP_COLOR_TYPE,
-                TERRAIN_MINIMAP_COLOR_READ,
-                TERRAIN_MINIMAP_COLOR_OBJECT,
-                TERRAIN_MINIMAP_COLOR_CELL,
-                COMMANDER_TEAM_FIELD,
-                DROP_POD_START_FRAME_FIELD,
-                PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
-                CHARGE_TURRET_TIMER_FIELD,
-                SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
-                ANIM_FIRING_ANIM_FIELD,
-                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
-                WARHEAD_ANIM_RUNTIME_FIELD,
-                ANIM_KRATOS_DAMAGE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        );
-        assert!(wide_overlays.removed_fields.is_empty());
-        assert!(wide_overlays.absent_variants.is_empty());
     }
 
     #[test]
@@ -5988,22 +2228,6 @@ mod tests {
         use crate::rules::ruleset::RuleSet;
 
         let previous = previous_layout(KRATOS_ANIM_DAMAGE).expect("the kratos writer");
-        assert!(previous.absent_fields.is_empty());
-        assert!(previous.common_absent_fields.is_empty());
-        assert_eq!(
-            previous.always_absent_fields,
-            [
-                PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS,
-                PROCESSED_TYPE_WARHEAD_JUMPJET,
-                ANIM_PHOBOS_ATTACH_FIELDS,
-                MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD,
-                SHIELD_ATTACHED_FIELD,
-                SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
-            ]
-        );
         assert!(previous.absent_fills.iter().any(|&(owner, field, fill)| {
             (owner, field, fill) == ("ProcessedType", "warhead_parasite", PARASITE_DEFAULT_READ)
         }));
@@ -6121,10 +2345,7 @@ mod tests {
             )
             .to_vec();
             migrate(&mut bytes).unwrap();
-            assert_eq!(
-                GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
-            );
+            assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, TARGET);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -6152,10 +2373,7 @@ mod tests {
             )
             .to_vec();
             migrate(&mut bytes).unwrap();
-            assert_eq!(
-                GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
-            );
+            assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, TARGET);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -6207,11 +2425,6 @@ mod tests {
         use crate::sim::ext_state::order_types::{OrderCommand, PendingOrder, WaypointCommand};
 
         let previous = previous_layout(PHOBOS_CHRONO_TELEPORT).expect("the chrono-teleport writer");
-        assert!(previous.absent_fields.is_empty());
-        assert!(previous.common_absent_fields.is_empty());
-        assert_eq!(previous.always_absent_fields, then_weapon_firing(&[]));
-        assert!(previous.removed_fields.is_empty());
-        assert_eq!(previous.absent_variants, BEFORE_PLAN_ORDERS);
         let order = |command| PendingOrder {
             house: 1,
             frame: 30,
@@ -6245,10 +2458,7 @@ mod tests {
             .to_vec();
             let original = bytes.clone();
             migrate(&mut bytes).unwrap();
-            assert_eq!(
-                GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
-            );
+            assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, TARGET);
             // This writer's overlay high byte and terrain radar defaults sit
             // inside the converted world, so the body grows by their bytes;
             // every other byte the chrono save played stays where it was, and
@@ -6316,10 +2526,7 @@ mod tests {
             .to_vec();
             let original_len = bytes.len();
             migrate(&mut bytes).unwrap();
-            assert_eq!(
-                GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
-            );
+            assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, TARGET);
             // Eight bytes of empty attached-routine map, eight bytes of empty
             // warhead-animation runtime map, plus the radar color's four
             // Option fields over this fixture's saved terrain types and cells, plus
@@ -6345,47 +2552,14 @@ mod tests {
 
     #[test]
     fn the_classified_cameos_writer_converts_to_the_current_layout() {
-        let previous = previous_layout(CLASSIFIED_CAMEOS).expect("the classified-cameos writer");
-        assert!(previous.absent_fields.is_empty());
-        assert!(previous.common_absent_fields.is_empty());
-        assert_eq!(
-            previous.always_absent_fields,
-            then_weapon_firing(&[
-                WARP_IN_EXTRA_DELAY_FIELD,
-                GRINDING_WEAPON_FIELD,
-                TERRAIN_EXTENSION_FIELDS,
-                TERRAIN_ANIMATION_STATE_FIELDS,
-            ])
-        );
-        assert!(previous.removed_fields.is_empty());
-        assert_eq!(previous.absent_variants, BEFORE_PLAN_ORDERS);
-
         let source =
             crate::test_fixture::bytes("tools/save_compatibility/fixtures/classified-cameos.sav")
                 .to_vec();
         let converted = migrate_named(source, "converted").unwrap();
         assert_eq!(
             GameSnapshot::read_header(&converted).unwrap().layout,
-            KRATOS_AIRCRAFT_ATTITUDE
+            TARGET
         );
-    }
-
-    #[test]
-    fn the_adaptive_commander_writer_lacks_the_ai_building_tail() {
-        let previous = previous_layout(ADAPTIVE_COMMANDER).expect("the adaptive-commander writer");
-        assert_eq!(previous.absent_fields, &[]);
-        assert_eq!(
-            previous.always_absent_fields,
-            then_weapon_firing(&[
-                WARP_IN_EXTRA_DELAY_FIELD,
-                AI_BUILDING_QUEUE_FIELDS,
-                GRINDING_WEAPON_FIELD,
-                TERRAIN_EXTENSION_FIELDS,
-                TERRAIN_ANIMATION_STATE_FIELDS,
-            ])
-        );
-        assert!(previous.removed_fields.is_empty());
-        assert_eq!(previous.absent_variants, BEFORE_CLASSIFIED_CAMEOS);
     }
 
     #[test]
@@ -6395,19 +2569,6 @@ mod tests {
         use crate::sim::snapshot::SavedCameoId;
 
         let previous = previous_layout(AI_BUILDING_QUEUE).unwrap();
-        assert!(previous.absent_fields.is_empty());
-        assert!(previous.common_absent_fields.is_empty());
-        assert!(previous.removed_fields.is_empty());
-        assert_eq!(
-            previous.always_absent_fields,
-            then_weapon_firing(&[
-                WARP_IN_EXTRA_DELAY_FIELD,
-                GRINDING_WEAPON_FIELD,
-                TERRAIN_EXTENSION_FIELDS,
-                TERRAIN_ANIMATION_STATE_FIELDS,
-            ])
-        );
-        assert_eq!(previous.absent_variants, BEFORE_CLASSIFIED_CAMEOS);
         let id = crate::sim::intern::InternedId::default();
         for cameo in [SavedCameoId::Object(id), SavedCameoId::SuperWeapon(id)] {
             let bytes = save_codec::serialize(&cameo).unwrap();
@@ -6443,7 +2604,7 @@ mod tests {
             .to_vec();
             migrate(&mut bytes).unwrap();
             let header = GameSnapshot::read_header(&bytes).unwrap();
-            assert_eq!(header.layout, KRATOS_AIRCRAFT_ATTITUDE);
+            assert_eq!(header.layout, TARGET);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -6461,17 +2622,6 @@ mod tests {
         }
 
         let previous = previous_layout(AI_BUILDING_QUEUE).expect("the AI-queue writer");
-        assert_eq!(previous.absent_fields, &[]);
-        assert_eq!(previous.common_absent_fields, &[]);
-        assert_eq!(
-            previous.always_absent_fields,
-            then_weapon_firing(&[
-                WARP_IN_EXTRA_DELAY_FIELD,
-                GRINDING_WEAPON_FIELD,
-                TERRAIN_EXTENSION_FIELDS,
-                TERRAIN_ANIMATION_STATE_FIELDS,
-            ])
-        );
         assert_eq!(
             save_codec::serialize(&GrindingWeaponStateProbe::default()).unwrap(),
             GRINDING_WEAPON_ZERO
@@ -6495,11 +2645,6 @@ mod tests {
     #[test]
     fn old_path_batches_keep_their_turns_and_start_without_corridor_orders() {
         use crate::sim::movement::path_batch::PathBatch;
-        let previous = previous_layout(PHOBOS_DEPLOY_DIRECTION).unwrap();
-        assert_eq!(
-            previous.common_absent_fields,
-            &[PATH_BATCH_ORDERS, ARMY_STRATEGY]
-        );
 
         // The frozen skirmish can have no batch. Exercise a present one
         // with a following field so a misplaced fill cannot pass unnoticed.
@@ -6521,23 +2666,6 @@ mod tests {
 
     #[test]
     fn the_considered_as_writer_converts_the_previous_layout() {
-        let previous = previous_layout(PHOBOS_VEINHOLE_WEEDS).expect("the veinhole writer");
-        assert!(previous.absent_fields.is_empty());
-        assert_eq!(
-            previous.common_absent_fields,
-            &[
-                TEAM_CONSIDERED_AS,
-                TIMER_BLINK_COLOR_FIELD,
-                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-                DESTROY_ANIM_RANDOM_FIELD,
-                KEEP_TARGET_ON_MOVE_FIELD,
-                PROCESSED_TYPE_DEPLOY_DIRECTION,
-                PATH_BATCH_ORDERS,
-                ARMY_STRATEGY,
-            ]
-        );
-        assert!(previous.removed_fields.is_empty());
-        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
         crate::test_fixture::on_game_stack(|| {
             let mut current = super::super::storage::decode(crate::test_fixture::bytes(
                 "tools/save_compatibility/fixtures/brutal-queues-a4464d4c8.sav",
@@ -6546,7 +2674,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                TARGET
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -6560,19 +2688,6 @@ mod tests {
 
         let previous =
             previous_layout(PHOBOS_TEAM_CONSIDERED_AS).expect("the considered-as writer");
-        assert!(previous.absent_fields.is_empty());
-        assert_eq!(
-            previous.common_absent_fields,
-            &[
-                TIMER_BLINK_COLOR_FIELD,
-                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-                DESTROY_ANIM_RANDOM_FIELD,
-                KEEP_TARGET_ON_MOVE_FIELD,
-                PROCESSED_TYPE_DEPLOY_DIRECTION,
-                PATH_BATCH_ORDERS,
-                ARMY_STRATEGY,
-            ]
-        );
         let processed = RulesLayerStack::new(IniFile::from_str(
             "[AudioVisual]\nTimerBlinkColorScheme=7\n\
              [VehicleTypes]\n0=T\n[T]\nImage=A\n",
@@ -6591,24 +2706,6 @@ mod tests {
             "the timer field is absent"
         );
         assert_eq!(decoded.timer_blink_color_scheme(), 5);
-    }
-
-    /// The prone-speed writer predates the optional DestroyAnim.Random answer
-    /// and this branch's keep-target latch.
-    #[test]
-    fn the_prone_speed_writer_lacks_the_destroy_anim_and_keep_answers() {
-        let previous =
-            previous_layout(PHOBOS_PRONE_SPEED_AND_LAND_ONLY).expect("the prone-speed writer");
-        assert_eq!(
-            previous.common_absent_fields,
-            &[
-                DESTROY_ANIM_RANDOM_FIELD,
-                KEEP_TARGET_ON_MOVE_FIELD,
-                PROCESSED_TYPE_DEPLOY_DIRECTION,
-                PATH_BATCH_ORDERS,
-                ARMY_STRATEGY,
-            ]
-        );
     }
 
     /// An old world leaves the optional answer unset, so the General answer
@@ -6656,18 +2753,6 @@ mod tests {
         use crate::rules::ruleset::RuleSet;
 
         let previous = previous_layout(PHOBOS_TIMER_BLINK_COLOR).expect("the timer writer");
-        assert!(previous.absent_fields.is_empty());
-        assert_eq!(
-            previous.common_absent_fields,
-            &[
-                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-                DESTROY_ANIM_RANDOM_FIELD,
-                KEEP_TARGET_ON_MOVE_FIELD,
-                PROCESSED_TYPE_DEPLOY_DIRECTION,
-                PATH_BATCH_ORDERS,
-                ARMY_STRATEGY,
-            ]
-        );
         let processed = RulesLayerStack::new(IniFile::from_str(
             "[General]\nProneSpeed.Crawls=0.5\n\
              [InfantryTypes]\n0=E1\n[E1]\nImage=A\nProneSpeed=0.75\n",
@@ -6758,27 +2843,6 @@ mod tests {
         use crate::rules::ruleset::{DEFAULT_MISSING_CAMEO, RuleSet};
 
         let previous = previous_layout(PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE).unwrap();
-        assert!(previous.absent_fields.is_empty());
-        assert_eq!(
-            previous.common_absent_fields,
-            &[
-                PROJECTILE_GRAVITY,
-                PROJECTILE_FIREPOWER_MULTIPLIER,
-                MISSING_CAMEO_FIELD,
-                TERRAIN_VEINHOLE,
-                TERRAIN_VEINHOLE_STORE,
-                ANIM_IS_VEINS,
-                TERRAIN_VEIN_ATTACHED,
-                TEAM_CONSIDERED_AS,
-                TIMER_BLINK_COLOR_FIELD,
-                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-                DESTROY_ANIM_RANDOM_FIELD,
-                KEEP_TARGET_ON_MOVE_FIELD,
-                PROCESSED_TYPE_DEPLOY_DIRECTION,
-                PATH_BATCH_ORDERS,
-                ARMY_STRATEGY,
-            ]
-        );
         assert_eq!(
             save_codec::serialize(&DEFAULT_MISSING_CAMEO.to_owned()).unwrap(),
             MISSING_CAMEO_DEFAULT
@@ -6813,16 +2877,6 @@ mod tests {
     #[test]
     fn the_previous_sidebar_writer_lacks_the_collapse_flag_and_converts_expanded() {
         let previous = previous_layout(PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES).unwrap();
-        assert_eq!(
-            previous.absent_fields,
-            &[
-                ("SavedSidebarOrder", &["sw_sidebar_expanded"][..]),
-                ("HouseClaim", &["by_bot", "bot_seat"][..]),
-                ("SavedSlot", &["name"][..]),
-                SHIELD_FIELDS,
-                SHIELD_TIMER_FIELDS,
-            ]
-        );
         assert!(
             previous
                 .absent_fills
@@ -6848,49 +2902,8 @@ mod tests {
     }
 
     #[test]
-    fn the_previous_bot_seats_writer_lacks_only_the_shield_windows() {
-        let previous = previous_layout(BOT_SEATS).unwrap();
-        assert_eq!(
-            previous.absent_fields,
-            &[SHIELD_FIELDS, SHIELD_TIMER_FIELDS]
-        );
-        assert!(previous.removed_fields.is_empty());
-        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
-    }
-
-    #[test]
     fn the_shields_writer_lacks_the_later_extensions() {
         let previous = previous_layout(PHOBOS_SHIELDS).unwrap();
-        assert!(previous.absent_fields.is_empty());
-        assert_eq!(
-            previous.common_absent_fields,
-            &[
-                TERRAIN_READ_SPAWNER,
-                WEED_STORAGE,
-                PROCESSED_TYPE_INSIGNIA,
-                CRASH_ROT,
-                PER_FACTORY_DEMAND,
-                ON_PARACHUTED,
-                PROCESSED_TYPE_ORE_GATHERING,
-                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-                CRATE_RULES_FIELDS,
-                PROJECTILE_GRAVITY,
-                PROJECTILE_FIREPOWER_MULTIPLIER,
-                MISSING_CAMEO_FIELD,
-                TERRAIN_VEINHOLE,
-                TERRAIN_VEINHOLE_STORE,
-                ANIM_IS_VEINS,
-                TERRAIN_VEIN_ATTACHED,
-                TEAM_CONSIDERED_AS,
-                TIMER_BLINK_COLOR_FIELD,
-                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-                DESTROY_ANIM_RANDOM_FIELD,
-                KEEP_TARGET_ON_MOVE_FIELD,
-                PROCESSED_TYPE_DEPLOY_DIRECTION,
-                PATH_BATCH_ORDERS,
-                ARMY_STRATEGY,
-            ]
-        );
 
         let state = crate::rules::terrain_object_type::TerrainTypeReadState::new();
         let old = save_codec::serialize_previous(&state, &previous).unwrap();
@@ -6923,37 +2936,6 @@ mod tests {
     #[test]
     fn the_ore_spawner_writer_lacks_the_later_house_insignia_and_crash_rotation() {
         let previous = previous_layout(PHOBOS_ORE_SPAWNERS).unwrap();
-        assert!(previous.absent_fields.is_empty());
-        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
-        assert!(previous.removed_fields.is_empty());
-        assert_eq!(
-            previous.common_absent_fields,
-            &[
-                WEED_STORAGE,
-                PROCESSED_TYPE_INSIGNIA,
-                CRASH_ROT,
-                PER_FACTORY_DEMAND,
-                ON_PARACHUTED,
-                PROCESSED_TYPE_ORE_GATHERING,
-                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-                CRATE_RULES_FIELDS,
-                PROJECTILE_GRAVITY,
-                PROJECTILE_FIREPOWER_MULTIPLIER,
-                MISSING_CAMEO_FIELD,
-                TERRAIN_VEINHOLE,
-                TERRAIN_VEINHOLE_STORE,
-                ANIM_IS_VEINS,
-                TERRAIN_VEIN_ATTACHED,
-                TEAM_CONSIDERED_AS,
-                TIMER_BLINK_COLOR_FIELD,
-                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-                DESTROY_ANIM_RANDOM_FIELD,
-                KEEP_TARGET_ON_MOVE_FIELD,
-                PROCESSED_TYPE_DEPLOY_DIRECTION,
-                PATH_BATCH_ORDERS,
-                ARMY_STRATEGY,
-            ]
-        );
 
         let state = crate::sim::economy::Economy::default();
         let old = save_codec::serialize_previous(&state, &previous).unwrap();
@@ -6966,106 +2948,11 @@ mod tests {
         assert_eq!(decoded.weed_storage_total(), 0);
     }
 
-    #[test]
-    fn the_pip_scale_writer_lacks_the_later_insignia_and_crash_rotation() {
-        let previous = previous_layout(PHOBOS_PIP_SCALE).unwrap();
-        assert!(previous.absent_fields.is_empty());
-        assert_eq!(
-            previous.common_absent_fields,
-            &[
-                PROCESSED_TYPE_INSIGNIA,
-                CRASH_ROT,
-                PER_FACTORY_DEMAND,
-                ON_PARACHUTED,
-                PROCESSED_TYPE_ORE_GATHERING,
-                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-                CRATE_RULES_FIELDS,
-                PROJECTILE_GRAVITY,
-                PROJECTILE_FIREPOWER_MULTIPLIER,
-                MISSING_CAMEO_FIELD,
-                TERRAIN_VEINHOLE,
-                TERRAIN_VEINHOLE_STORE,
-                ANIM_IS_VEINS,
-                TERRAIN_VEIN_ATTACHED,
-                TEAM_CONSIDERED_AS,
-                TIMER_BLINK_COLOR_FIELD,
-                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-                DESTROY_ANIM_RANDOM_FIELD,
-                KEEP_TARGET_ON_MOVE_FIELD,
-                PROCESSED_TYPE_DEPLOY_DIRECTION,
-                PATH_BATCH_ORDERS,
-                ARMY_STRATEGY,
-            ]
-        );
-    }
-
-    #[test]
-    fn the_insignia_writer_lacks_only_the_jumpjet_crash_rotation() {
-        let previous = previous_layout(PHOBOS_INSIGNIA).unwrap();
-        assert!(previous.absent_fields.is_empty());
-        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
-        assert!(previous.removed_fields.is_empty());
-        assert_eq!(
-            previous.common_absent_fields,
-            &[
-                CRASH_ROT,
-                PER_FACTORY_DEMAND,
-                ON_PARACHUTED,
-                PROCESSED_TYPE_ORE_GATHERING,
-                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-                CRATE_RULES_FIELDS,
-                PROJECTILE_GRAVITY,
-                PROJECTILE_FIREPOWER_MULTIPLIER,
-                MISSING_CAMEO_FIELD,
-                TERRAIN_VEINHOLE,
-                TERRAIN_VEINHOLE_STORE,
-                ANIM_IS_VEINS,
-                TERRAIN_VEIN_ATTACHED,
-                TEAM_CONSIDERED_AS,
-                TIMER_BLINK_COLOR_FIELD,
-                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-                DESTROY_ANIM_RANDOM_FIELD,
-                KEEP_TARGET_ON_MOVE_FIELD,
-                PROCESSED_TYPE_DEPLOY_DIRECTION,
-                PATH_BATCH_ORDERS,
-                ARMY_STRATEGY,
-            ]
-        );
-    }
-
     /// The jumpjet-climb writer lacks only the per-factory waiting orders,
     /// and a production state it wrote reads back with none.
     #[test]
     fn the_jumpjet_climb_writer_lacks_only_the_per_factory_waiting_orders() {
         let previous = previous_layout(PHOBOS_JUMPJET_CLIMB).unwrap();
-        assert!(previous.absent_fields.is_empty());
-        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
-        assert!(previous.removed_fields.is_empty());
-        assert_eq!(
-            previous.common_absent_fields,
-            &[
-                PER_FACTORY_DEMAND,
-                ON_PARACHUTED,
-                PROCESSED_TYPE_ORE_GATHERING,
-                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-                CRATE_RULES_FIELDS,
-                PROJECTILE_GRAVITY,
-                PROJECTILE_FIREPOWER_MULTIPLIER,
-                MISSING_CAMEO_FIELD,
-                TERRAIN_VEINHOLE,
-                TERRAIN_VEINHOLE_STORE,
-                ANIM_IS_VEINS,
-                TERRAIN_VEIN_ATTACHED,
-                TEAM_CONSIDERED_AS,
-                TIMER_BLINK_COLOR_FIELD,
-                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-                DESTROY_ANIM_RANDOM_FIELD,
-                KEEP_TARGET_ON_MOVE_FIELD,
-                PROCESSED_TYPE_DEPLOY_DIRECTION,
-                PATH_BATCH_ORDERS,
-                ARMY_STRATEGY,
-            ]
-        );
 
         let state = crate::sim::production::ProductionState::default();
         let old = save_codec::serialize_previous(&state, &previous).unwrap();
@@ -7078,39 +2965,18 @@ mod tests {
         assert!(decoded.demands().is_empty());
     }
 
-    /// The falling-damage writer lacks the harvester gathering lists and
-    /// Phobos' alternate FLH list, and the zero bytes an absent field reads
-    /// are the gathering lists' empty default.
+    /// The falling-damage writer lacks the harvester gathering lists, and the
+    /// zero bytes an absent field reads are their empty default.
     #[test]
-    fn the_falling_damage_writer_lacks_the_ore_gathering_lists_and_phobos_ports() {
-        let previous = previous_layout(PHOBOS_FALLING_DAMAGE).unwrap();
-        assert!(previous.absent_fields.is_empty());
-        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
-        assert!(previous.removed_fields.is_empty());
-        assert_eq!(
-            previous.common_absent_fields,
-            &[
-                PROCESSED_TYPE_ORE_GATHERING,
-                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-                CRATE_RULES_FIELDS,
-                PROJECTILE_GRAVITY,
-                PROJECTILE_FIREPOWER_MULTIPLIER,
-                MISSING_CAMEO_FIELD,
-                TERRAIN_VEINHOLE,
-                TERRAIN_VEINHOLE_STORE,
-                ANIM_IS_VEINS,
-                TERRAIN_VEIN_ATTACHED,
-                TEAM_CONSIDERED_AS,
-                TIMER_BLINK_COLOR_FIELD,
-                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-                DESTROY_ANIM_RANDOM_FIELD,
-                KEEP_TARGET_ON_MOVE_FIELD,
-                PROCESSED_TYPE_DEPLOY_DIRECTION,
-                PATH_BATCH_ORDERS,
-                ARMY_STRATEGY,
-            ]
+    fn the_falling_damage_writer_reads_empty_ore_gathering_lists() {
+        assert!(lacks(PHOBOS_FALLING_DAMAGE).contains(&("ProcessedType", "ore_gathering")));
+        assert!(
+            !previous_layout(PHOBOS_FALLING_DAMAGE)
+                .unwrap()
+                .absent_fills
+                .iter()
+                .any(|&(owner, field, _)| (owner, field) == ("ProcessedType", "ore_gathering"))
         );
-
         let empty = crate::rules::object_type::PhobosOreGathering::default();
         let encoded = save_codec::serialize(&empty).unwrap();
         assert!(encoded.iter().all(|&byte| byte == 0));
@@ -7130,31 +2996,6 @@ mod tests {
         use crate::rules::ruleset::RuleSet;
 
         let previous = previous_layout(PHOBOS_ORE_GATHERING).unwrap();
-        assert!(previous.absent_fields.is_empty());
-        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
-        assert!(previous.removed_fields.is_empty());
-        assert_eq!(
-            previous.common_absent_fields,
-            &[
-                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-                CRATE_RULES_FIELDS,
-                PROJECTILE_GRAVITY,
-                PROJECTILE_FIREPOWER_MULTIPLIER,
-                MISSING_CAMEO_FIELD,
-                TERRAIN_VEINHOLE,
-                TERRAIN_VEINHOLE_STORE,
-                ANIM_IS_VEINS,
-                TERRAIN_VEIN_ATTACHED,
-                TEAM_CONSIDERED_AS,
-                TIMER_BLINK_COLOR_FIELD,
-                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-                DESTROY_ANIM_RANDOM_FIELD,
-                KEEP_TARGET_ON_MOVE_FIELD,
-                PROCESSED_TYPE_DEPLOY_DIRECTION,
-                PATH_BATCH_ORDERS,
-                ARMY_STRATEGY,
-            ]
-        );
 
         let processed =
             RulesLayerStack::new(IniFile::from_str("[VehicleTypes]\n0=T\n[T]\nImage=A\n"))
@@ -7195,28 +3036,6 @@ mod tests {
     #[test]
     fn the_ore_gathering_writer_lacks_the_crate_rules_improvements() {
         let previous = previous_layout(PHOBOS_ORE_GATHERING).unwrap();
-        assert_eq!(
-            previous.common_absent_fields,
-            &[
-                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-                CRATE_RULES_FIELDS,
-                PROJECTILE_GRAVITY,
-                PROJECTILE_FIREPOWER_MULTIPLIER,
-                MISSING_CAMEO_FIELD,
-                TERRAIN_VEINHOLE,
-                TERRAIN_VEINHOLE_STORE,
-                ANIM_IS_VEINS,
-                TERRAIN_VEIN_ATTACHED,
-                TEAM_CONSIDERED_AS,
-                TIMER_BLINK_COLOR_FIELD,
-                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-                DESTROY_ANIM_RANDOM_FIELD,
-                KEEP_TARGET_ON_MOVE_FIELD,
-                PROCESSED_TYPE_DEPLOY_DIRECTION,
-                PATH_BATCH_ORDERS,
-                ARMY_STRATEGY,
-            ]
-        );
 
         // The fills are the codec's encoding of the values, not hand bytes.
         assert_eq!(save_codec::serialize(&50i32).unwrap(), VEHICLE_CAP_FIFTY);
@@ -7257,28 +3076,6 @@ mod tests {
     #[test]
     fn the_alternate_flh_writer_lacks_only_the_crate_rules() {
         let previous = previous_layout(PHOBOS_ALTERNATE_FLH_PORTS).unwrap();
-        assert!(previous.absent_fields.is_empty());
-        assert_eq!(
-            previous.common_absent_fields,
-            &[
-                CRATE_RULES_FIELDS,
-                PROJECTILE_GRAVITY,
-                PROJECTILE_FIREPOWER_MULTIPLIER,
-                MISSING_CAMEO_FIELD,
-                TERRAIN_VEINHOLE,
-                TERRAIN_VEINHOLE_STORE,
-                ANIM_IS_VEINS,
-                TERRAIN_VEIN_ATTACHED,
-                TEAM_CONSIDERED_AS,
-                TIMER_BLINK_COLOR_FIELD,
-                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-                DESTROY_ANIM_RANDOM_FIELD,
-                KEEP_TARGET_ON_MOVE_FIELD,
-                PROCESSED_TYPE_DEPLOY_DIRECTION,
-                PATH_BATCH_ORDERS,
-                ARMY_STRATEGY,
-            ]
-        );
 
         let mut current = crate::rules::crate_rules::CrateRules::default();
         current.free_mcv_present = true;
@@ -7308,28 +3105,6 @@ mod tests {
         use crate::rules::ruleset::RuleSet;
 
         let previous = previous_layout(PHOBOS_HEAL_BASE_NO_SCATTER).unwrap();
-        assert!(previous.absent_fields.is_empty());
-        assert_eq!(
-            previous.common_absent_fields,
-            &[
-                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-                PROJECTILE_GRAVITY,
-                PROJECTILE_FIREPOWER_MULTIPLIER,
-                MISSING_CAMEO_FIELD,
-                TERRAIN_VEINHOLE,
-                TERRAIN_VEINHOLE_STORE,
-                ANIM_IS_VEINS,
-                TERRAIN_VEIN_ATTACHED,
-                TEAM_CONSIDERED_AS,
-                TIMER_BLINK_COLOR_FIELD,
-                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-                DESTROY_ANIM_RANDOM_FIELD,
-                KEEP_TARGET_ON_MOVE_FIELD,
-                PROCESSED_TYPE_DEPLOY_DIRECTION,
-                PATH_BATCH_ORDERS,
-                ARMY_STRATEGY,
-            ]
-        );
 
         let processed =
             RulesLayerStack::new(IniFile::from_str("[VehicleTypes]\n0=T\n[T]\nImage=A\n"))
@@ -7349,233 +3124,6 @@ mod tests {
         assert_eq!([sixth.forward, sixth.lateral, sixth.height], [0; 3]);
         let fifth = object.alternate_fire_flh(5, true);
         assert_eq!([fifth.forward, fifth.lateral, fifth.height], [60, 0, 0]);
-    }
-
-    #[test]
-    fn the_crate_improvements_writer_lacks_heal_base_and_alternate_flhs() {
-        let previous = previous_layout(PHOBOS_CRATE_IMPROVEMENTS).unwrap();
-        assert!(previous.absent_fields.is_empty());
-        assert_eq!(
-            previous.common_absent_fields,
-            &[
-                HEAL_BASE_NO_SCATTER_FIELD,
-                WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
-                PROJECTILE_GRAVITY,
-                PROJECTILE_FIREPOWER_MULTIPLIER,
-                MISSING_CAMEO_FIELD,
-                TERRAIN_VEINHOLE,
-                TERRAIN_VEINHOLE_STORE,
-                ANIM_IS_VEINS,
-                TERRAIN_VEIN_ATTACHED,
-                TEAM_CONSIDERED_AS,
-                TIMER_BLINK_COLOR_FIELD,
-                INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
-                DESTROY_ANIM_RANDOM_FIELD,
-                KEEP_TARGET_ON_MOVE_FIELD,
-                PROCESSED_TYPE_DEPLOY_DIRECTION,
-                PATH_BATCH_ORDERS,
-                ARMY_STRATEGY,
-            ]
-        );
-    }
-
-    #[test]
-    fn the_previous_airstrike_marker_writer_lacks_only_later_phobos_fields() {
-        let previous = previous_layout(PHOBOS_AIRSTRIKE_MARKER).unwrap();
-        assert_eq!(
-            previous.absent_fields,
-            &[
-                (
-                    "WeaponOffsets",
-                    &[
-                        "alternate5",
-                        "extra_turret_count",
-                        "extra_turret_offsets",
-                        "burst_per_turret",
-                        "alternate_flh_on_turret",
-                        "alternate_flh_apply_vehicle",
-                    ][..]
-                ),
-                (
-                    "RadiationStateWire",
-                    &[
-                        "site_cells",
-                        "sites_by_id",
-                        "creation_order_by_id",
-                        "next_site_id",
-                    ][..]
-                ),
-                ("RadSite", &["id"][..]),
-                ("Projectile", &["phobos_firer_house"][..]),
-                ("ProjectilePayload", &["source_house"][..]),
-                (
-                    "Seldom",
-                    &[
-                        "shield",
-                        "auto_death_timer",
-                        "should_be_dead",
-                        "passenger_deletion_timer",
-                        "phobos_revert_on_exit_latch",
-                        "phobos_placement",
-                    ][..],
-                ),
-                ("DigitalDisplayType", &["shape_history"][..]),
-                ("HouseTracking", &["phobos_limbo_counts"][..]),
-                ("AnimObject", &["invoker", "invoker_house"][..]),
-                ("Simulation", &["auto_death_objects"][..]),
-                (
-                    "HouseState",
-                    &[
-                        "force_only_target_house_enemy_mode",
-                        "force_only_target_house_enemy",
-                    ][..],
-                ),
-                (
-                    "TeamScriptState",
-                    &["phobos_move_close_enough", "phobos_move_mission_end_mode"][..],
-                ),
-                ("GameOptions", &["upgrade_crate_limit"][..]),
-                ("CrateMultipliers", &["levels"][..]),
-                ("GameOptions", &["extra_upgrade_crates"][..]),
-                ("CrateMultipliers", &["extra_levels"][..]),
-                ("Seldom", &["phobos_attach_effects"][..]),
-                ("SavedSidebarOrder", &["sw_sidebar_expanded"][..]),
-                ("HouseClaim", &["by_bot", "bot_seat"][..]),
-                ("SavedSlot", &["name"][..]),
-                SHIELD_FIELDS,
-                SHIELD_TIMER_FIELDS,
-            ]
-        );
-        assert!(previous.removed_fields.is_empty());
-    }
-
-    /// The Phobos team-target and move writer lacks the upgrade crate options
-    /// and the AttachEffect list: they convert off/empty.
-    #[test]
-    fn the_previous_phobos_move_writer_lacks_the_upgrade_and_attach_effect_fields() {
-        let previous = previous_layout(PHOBOS_MOVE_TEAM_STATE).unwrap();
-        assert_eq!(
-            previous.absent_fields,
-            &[
-                ("GameOptions", &["upgrade_crate_limit"][..]),
-                ("CrateMultipliers", &["levels"][..]),
-                ("GameOptions", &["extra_upgrade_crates"][..]),
-                ("CrateMultipliers", &["extra_levels"][..]),
-                ("Seldom", &["phobos_attach_effects"][..]),
-                ("SavedSidebarOrder", &["sw_sidebar_expanded"][..]),
-                ("HouseClaim", &["by_bot", "bot_seat"][..]),
-                ("SavedSlot", &["name"][..]),
-                SHIELD_FIELDS,
-                SHIELD_TIMER_FIELDS,
-            ]
-        );
-        assert!(previous.removed_fields.is_empty());
-        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
-    }
-
-    /// The Upgrade Crate Limit writer lacks the later upgrade options and the
-    /// AttachEffect list: they convert off/empty.
-    #[test]
-    fn the_previous_upgrade_crate_limit_writer_lacks_later_fields() {
-        let previous = previous_layout(UPGRADE_CRATE_LIMIT).unwrap();
-        assert_eq!(
-            previous.absent_fields,
-            &[
-                ("GameOptions", &["extra_upgrade_crates"][..]),
-                ("CrateMultipliers", &["extra_levels"][..]),
-                ("Seldom", &["phobos_attach_effects"][..]),
-                ("SavedSidebarOrder", &["sw_sidebar_expanded"][..]),
-                ("HouseClaim", &["by_bot", "bot_seat"][..]),
-                ("SavedSlot", &["name"][..]),
-                SHIELD_FIELDS,
-                SHIELD_TIMER_FIELDS,
-            ]
-        );
-        assert!(previous.removed_fields.is_empty());
-        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
-    }
-
-    /// The Extra Upgrade Crates writer lacks the AttachEffect list and the
-    /// sidebar's collapsed flag.
-    #[test]
-    fn the_previous_extra_upgrade_crates_writer_lacks_later_local_fields() {
-        let previous = previous_layout(EXTRA_UPGRADE_CRATES).unwrap();
-        assert_eq!(
-            previous.absent_fields,
-            &[
-                ("Seldom", &["phobos_attach_effects"][..]),
-                ("SavedSidebarOrder", &["sw_sidebar_expanded"][..]),
-                ("HouseClaim", &["by_bot", "bot_seat"][..]),
-                ("SavedSlot", &["name"][..]),
-                SHIELD_FIELDS,
-                SHIELD_TIMER_FIELDS,
-            ]
-        );
-        assert!(previous.removed_fields.is_empty());
-        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
-    }
-
-    /// The AlternateFLH writer already kept the managers in the envelope and
-    /// had `WeaponSlot::BunkerAir`: only the radiation identities, the
-    /// projectiles' fallback Houses and #5835's Phobos state are new.
-    #[test]
-    fn the_previous_alternate_flh_writer_lacks_only_later_writer_fields() {
-        let previous = previous_layout(PHOBOS_ALTERNATE_FLH).unwrap();
-        assert_eq!(
-            previous.absent_fields,
-            &[
-                (
-                    "RadiationStateWire",
-                    &[
-                        "site_cells",
-                        "sites_by_id",
-                        "creation_order_by_id",
-                        "next_site_id",
-                    ][..]
-                ),
-                ("RadSite", &["id"][..]),
-                ("Projectile", &["phobos_firer_house"][..]),
-                ("ProjectilePayload", &["source_house"][..]),
-                (
-                    "Seldom",
-                    &[
-                        "shield",
-                        "auto_death_timer",
-                        "should_be_dead",
-                        "passenger_deletion_timer",
-                        "phobos_revert_on_exit_latch",
-                        "phobos_placement",
-                    ][..],
-                ),
-                ("DigitalDisplayType", &["shape_history"][..]),
-                ("HouseTracking", &["phobos_limbo_counts"][..]),
-                ("AnimObject", &["invoker", "invoker_house"][..]),
-                ("Simulation", &["auto_death_objects"][..]),
-                (
-                    "HouseState",
-                    &[
-                        "force_only_target_house_enemy_mode",
-                        "force_only_target_house_enemy",
-                    ][..],
-                ),
-                (
-                    "TeamScriptState",
-                    &["phobos_move_close_enough", "phobos_move_mission_end_mode"][..],
-                ),
-                ("GameOptions", &["upgrade_crate_limit"][..]),
-                ("CrateMultipliers", &["levels"][..]),
-                ("GameOptions", &["extra_upgrade_crates"][..]),
-                ("CrateMultipliers", &["extra_levels"][..]),
-                ("Seldom", &["phobos_attach_effects"][..]),
-                ("SavedSidebarOrder", &["sw_sidebar_expanded"][..]),
-                ("HouseClaim", &["by_bot", "bot_seat"][..]),
-                ("SavedSlot", &["name"][..]),
-                SHIELD_FIELDS,
-                SHIELD_TIMER_FIELDS,
-            ]
-        );
-        assert!(previous.removed_fields.is_empty());
-        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
     }
 
     /// v0.4.7 writes the AlternateFLH layout, and its games hold random-map
@@ -7733,73 +3281,7 @@ mod tests {
             // back-filled; every other byte, including the envelope manager
             // stores, stays unchanged.
             let previous = previous_layout(NPATCH_MANAGER_STORES).unwrap();
-            assert_eq!(
-                previous.absent_fields,
-                &[
-                    ("ProcessedType", &["ra2_base_defense"][..]),
-                    ("AirstrikeState", &["marker_owner"][..]),
-                    (
-                        "WeaponOffsets",
-                        &[
-                            "alternate5",
-                            "extra_turret_count",
-                            "extra_turret_offsets",
-                            "burst_per_turret",
-                            "alternate_flh_on_turret",
-                            "alternate_flh_apply_vehicle",
-                        ][..]
-                    ),
-                    (
-                        "RadiationStateWire",
-                        &[
-                            "site_cells",
-                            "sites_by_id",
-                            "creation_order_by_id",
-                            "next_site_id",
-                        ][..]
-                    ),
-                    ("RadSite", &["id"][..]),
-                    ("Projectile", &["phobos_firer_house"][..]),
-                    ("ProjectilePayload", &["source_house"][..]),
-                    (
-                        "Seldom",
-                        &[
-                            "shield",
-                            "auto_death_timer",
-                            "should_be_dead",
-                            "passenger_deletion_timer",
-                            "phobos_revert_on_exit_latch",
-                            "phobos_placement",
-                        ][..],
-                    ),
-                    ("DigitalDisplayType", &["shape_history"][..]),
-                    ("HouseTracking", &["phobos_limbo_counts"][..]),
-                    ("AnimObject", &["invoker", "invoker_house"][..]),
-                    ("Simulation", &["auto_death_objects"][..]),
-                    (
-                        "HouseState",
-                        &[
-                            "force_only_target_house_enemy_mode",
-                            "force_only_target_house_enemy",
-                        ][..],
-                    ),
-                    (
-                        "TeamScriptState",
-                        &["phobos_move_close_enough", "phobos_move_mission_end_mode"][..],
-                    ),
-                    ("GameOptions", &["upgrade_crate_limit"][..]),
-                    ("CrateMultipliers", &["levels"][..]),
-                    ("GameOptions", &["extra_upgrade_crates"][..]),
-                    ("CrateMultipliers", &["extra_levels"][..]),
-                    ("Seldom", &["phobos_attach_effects"][..]),
-                    ("SavedSidebarOrder", &["sw_sidebar_expanded"][..]),
-                    ("HouseClaim", &["by_bot", "bot_seat"][..]),
-                    ("SavedSlot", &["name"][..]),
-                    SHIELD_FIELDS,
-                    SHIELD_TIMER_FIELDS,
-                ]
-            );
-            assert!(previous.removed_fields.is_empty());
+            assert!(!previous.uses_legacy_entity_manager_caches());
             let mut missing = Vec::new();
             save_codec::deserialize_previous::<GameSnapshot>(&original, previous, &mut missing)
                 .unwrap();
@@ -7852,49 +3334,6 @@ mod tests {
             UNSTARTED_TIMER
         );
         let previous = previous_layout(RADIATION_SITE_IDS).unwrap();
-        assert_eq!(
-            previous.absent_fields,
-            &[
-                (
-                    "Seldom",
-                    &[
-                        "shield",
-                        "auto_death_timer",
-                        "should_be_dead",
-                        "passenger_deletion_timer",
-                        "phobos_revert_on_exit_latch",
-                        "phobos_placement",
-                    ][..],
-                ),
-                ("DigitalDisplayType", &["shape_history"][..]),
-                ("HouseTracking", &["phobos_limbo_counts"][..]),
-                ("AnimObject", &["invoker", "invoker_house"][..]),
-                ("Simulation", &["auto_death_objects"][..]),
-                (
-                    "HouseState",
-                    &[
-                        "force_only_target_house_enemy_mode",
-                        "force_only_target_house_enemy",
-                    ][..],
-                ),
-                (
-                    "TeamScriptState",
-                    &["phobos_move_close_enough", "phobos_move_mission_end_mode"][..],
-                ),
-                ("GameOptions", &["upgrade_crate_limit"][..]),
-                ("CrateMultipliers", &["levels"][..]),
-                ("GameOptions", &["extra_upgrade_crates"][..]),
-                ("CrateMultipliers", &["extra_levels"][..]),
-                ("Seldom", &["phobos_attach_effects"][..]),
-                ("SavedSidebarOrder", &["sw_sidebar_expanded"][..]),
-                ("HouseClaim", &["by_bot", "bot_seat"][..]),
-                ("SavedSlot", &["name"][..]),
-                SHIELD_FIELDS,
-                SHIELD_TIMER_FIELDS,
-            ]
-        );
-        assert!(previous.removed_fields.is_empty());
-        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
         crate::test_fixture::on_game_stack(move || {
             let mut current = super::super::storage::decode(crate::test_fixture::bytes(
                 "tools/save_compatibility/fixtures/brutal-queues-a4464d4c8.sav",
@@ -7930,7 +3369,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, KRATOS_AIRCRAFT_ATTITUDE);
+            assert_eq!(migrated.layout, TARGET);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -7942,56 +3381,6 @@ mod tests {
 
         let previous =
             previous_layout(NO_HARVESTER_AUTO_ATTACK).expect("the last inline-facts writer");
-        // Later saves added the storm, sensor deposit, AI profile, commander,
-        // Phobos key reads, deployment cue, NPatch's side rules fields, its
-        // extra-Side reader flag, RA2 Mode's base defense values, the single
-        // airstrike marker, Phobos' AlternateFLH weapon offsets, the
-        // radiation identities, the projectiles' fallback Houses and #5835's
-        // Phobos AutoDeath state, then this branch's house force and team move
-        // tuning, the shield recovery windows and idle animation. The building
-        // facts keep their original bytes.
-        let owners: Vec<_> = previous
-            .absent_fields
-            .iter()
-            .map(|(owner, _)| *owner)
-            .collect();
-        assert_eq!(
-            owners,
-            [
-                "LightningStorm",
-                "FogState",
-                "HouseState",
-                "HouseState",
-                "ProcessedRulesLayers",
-                "GlobalSoundReferences",
-                "GeneralBuildingTypes",
-                "NativeRulesRegistryState",
-                "ProcessedType",
-                "AirstrikeState",
-                "WeaponOffsets",
-                "RadiationStateWire",
-                "RadSite",
-                "Projectile",
-                "ProjectilePayload",
-                "Seldom",
-                "DigitalDisplayType",
-                "HouseTracking",
-                "AnimObject",
-                "Simulation",
-                "HouseState",
-                "TeamScriptState",
-                "GameOptions",
-                "CrateMultipliers",
-                "GameOptions",
-                "CrateMultipliers",
-                "Seldom",
-                "SavedSidebarOrder",
-                "HouseClaim",
-                "SavedSlot",
-                "ShieldState",
-                "ShieldTimers",
-            ]
-        );
         // A Building stamps all six facts; nesting them one struct deeper
         // writes the same positional bytes.
         let facts = TypeFacts::new(EntityCategory::Structure);
@@ -8021,9 +3410,7 @@ mod tests {
         let original = bytes.clone();
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
-        if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != KRATOS_AIRCRAFT_ATTITUDE
-        {
+        if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || snapshot_layout() != TARGET {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
         }
@@ -8310,10 +3697,7 @@ mod tests {
             )
             .to_vec();
             migrate(&mut bytes).unwrap();
-            assert_eq!(
-                GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
-            );
+            assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, TARGET);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -8386,10 +3770,7 @@ mod tests {
                 crate::test_fixture::bytes("tools/save_compatibility/fixtures/phobos-drop-pod.sav")
                     .to_vec();
             migrate(&mut bytes).unwrap();
-            assert_eq!(
-                GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
-            );
+            assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, TARGET);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -8402,10 +3783,7 @@ mod tests {
             )
             .to_vec();
             migrate(&mut bytes).unwrap();
-            assert_eq!(
-                GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
-            );
+            assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, TARGET);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -8530,7 +3908,7 @@ mod tests {
             migrate(&mut converted).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&converted).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                TARGET
             );
             let snapshot: GameSnapshot = save_codec::deserialize(&converted).unwrap();
             let mut objects = 0;
@@ -8643,7 +4021,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_metadata(&current).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                TARGET
             );
             GameSnapshot::load_with_resources(&current).unwrap();
         });
@@ -8716,168 +4094,111 @@ mod tests {
         });
     }
 
-    /// Everything a layout description says a save lacks, as one set.
-    fn lacked(layout: &save_codec::PreviousLayout) -> BTreeSet<(&'static str, &'static str)> {
-        layout
-            .absent_fields
+    #[test]
+    fn every_value_enters_the_table_once() {
+        let added: Vec<_> = WRITERS
             .iter()
-            .chain(layout.common_absent_fields)
-            .chain(layout.always_absent_fields)
+            .flat_map(|writer| writer.adds)
             .flat_map(|&(owner, fields)| fields.iter().map(move |&field| (owner, field)))
-            .collect()
-    }
-
-    /// Fields of structs that are saved only inside another field, with that
-    /// field. Where it is absent the codec reads it from its fill bytes with a
-    /// decoder that consults no list, so naming what is inside changes nothing.
-    /// The hand-written lists left these out; the table names them.
-    const SAVED_INSIDE: &[((&str, &str), (&str, &str))] = &[
-        (
-            ("SavedExtModules", "projectiles"),
-            ("Simulation", "ext_modules"),
-        ),
-        (
-            ("SavedExtModules", "motions"),
-            ("Simulation", "ext_modules"),
-        ),
-        (
-            ("SavedExtModules", "messages"),
-            ("Simulation", "ext_modules"),
-        ),
-        (
-            ("SavedExtModules", "automation_allowed"),
-            ("Simulation", "ext_modules"),
-        ),
-        (
-            ("ModifierStore", "native_rots"),
-            ("Simulation", "ext_modules"),
-        ),
-        (
-            ("NPatchInputs", "setting"),
-            ("ProcessedRulesLayers", "npatch_inputs"),
-        ),
-    ];
-
-    #[test]
-    fn the_table_describes_every_older_save_as_the_hand_written_lists_do() {
-        assert_eq!(TARGET, KRATOS_AIRCRAFT_ATTITUDE);
-        for unknown in [TARGET, 0, 0xDEAD_BEEF] {
-            assert!(previous_layout(unknown).is_none());
-            assert!(derived_previous_layout(unknown).is_none());
-        }
-        for writer in &WRITERS[..WRITERS.len() - 1] {
-            let id = writer.layout;
-            let hand = previous_layout(id)
-                .unwrap_or_else(|| panic!("{id:#010x} has no hand-written lists"));
-            let table = derived_previous_layout(id).expect("every older row converts");
-
-            let (hand_lacks, table_lacks) = (lacked(&hand), lacked(&table));
-            let missed: Vec<_> = hand_lacks.difference(&table_lacks).collect();
-            assert!(missed.is_empty(), "{id:#010x}: the table misses {missed:?}");
-            for extra in table_lacks.difference(&hand_lacks) {
-                let holder = SAVED_INSIDE
-                    .iter()
-                    .find(|(field, _)| field == extra)
-                    .map(|&(_, holder)| holder);
+            .collect();
+        let once: BTreeSet<_> = added.iter().collect();
+        assert_eq!(once.len(), added.len(), "a field is added by two writers");
+        let appended: Vec<_> = WRITERS
+            .iter()
+            .flat_map(|writer| writer.adds_variants)
+            .collect();
+        let once: BTreeSet<_> = appended.iter().collect();
+        assert_eq!(once.len(), appended.len(), "a variant is appended twice");
+        for writer in WRITERS {
+            for (index, &(owner, field, _)) in writer.reads_as.iter().enumerate() {
                 assert!(
-                    holder.is_some_and(|holder| hand_lacks.contains(&holder)),
-                    "{id:#010x}: the table adds {extra:?}"
+                    writer
+                        .adds
+                        .iter()
+                        .any(|&(of, fields)| of == owner && fields.contains(&field)),
+                    "{owner}.{field} reads as bytes in a row that does not add it"
+                );
+                assert!(
+                    !writer.reads_as[..index]
+                        .iter()
+                        .any(|&(of, other, _)| (of, other) == (owner, field)),
+                    "{owner}.{field} reads as two things"
                 );
             }
-
-            // The codec takes the first entry that names an absent field.
-            let fill = |layout: &save_codec::PreviousLayout, owner, field| {
-                layout
-                    .absent_fills
-                    .iter()
-                    .find(|&&(o, f, _)| (o, f) == (owner, field))
-                    .map(|&(_, _, bytes)| bytes)
-            };
-            for &(owner, field) in &hand_lacks {
-                assert_eq!(
-                    fill(&hand, owner, field),
-                    fill(&table, owner, field),
-                    "{id:#010x}: {owner}.{field}"
-                );
-            }
-
-            let removed = |layout: &save_codec::PreviousLayout| -> BTreeSet<_> {
-                layout
-                    .removed_fields
-                    .iter()
-                    .flat_map(|&(owner, fields)| fields.iter().map(move |&field| (owner, field)))
-                    .collect()
-            };
-            assert_eq!(removed(&hand), removed(&table), "{id:#010x}");
-
-            // The codec checks each enum's appended variants on their own, in
-            // list order.
-            let appended = |layout: &save_codec::PreviousLayout, name| -> Vec<_> {
-                layout
-                    .absent_variants
-                    .iter()
-                    .filter(|&&(of, _)| of == name)
-                    .map(|&(_, variant)| variant)
-                    .collect()
-            };
-            let enums: BTreeSet<_> = hand
-                .absent_variants
-                .iter()
-                .chain(table.absent_variants)
-                .map(|&(name, _)| name)
-                .collect();
-            for name in enums {
-                assert_eq!(
-                    appended(&hand, name),
-                    appended(&table, name),
-                    "{id:#010x}: {name}"
-                );
+            // A save from before a field existed neither lacks it nor holds
+            // it once it is dropped again, which the derivation cannot say.
+            for &(owner, fields) in writer.drops {
+                for &field in fields {
+                    assert!(
+                        !added.contains(&(owner, field)),
+                        "{owner}.{field} is both added and dropped"
+                    );
+                }
             }
         }
+        // No save can lack what the oldest writer stored.
+        let oldest = &WRITERS[0];
+        assert!(oldest.adds.is_empty() && oldest.reads_as.is_empty());
+        assert!(oldest.adds_variants.is_empty() && oldest.drops.is_empty());
     }
 
     #[test]
-    fn the_table_edits_every_frozen_save_as_the_hand_written_lists_do() {
-        crate::test_fixture::on_game_stack(|| {
-            let directory =
-                crate::test_fixture::checkout_root().join("tools/save_compatibility/fixtures");
-            let mut compared = 0;
-            for entry in std::fs::read_dir(directory).unwrap() {
-                let path = entry.unwrap().path();
-                if path.extension().is_none_or(|extension| extension != "sav") {
-                    continue;
-                }
-                let bytes = super::super::storage::decode(&std::fs::read(&path).unwrap()).unwrap();
-                let preamble = GameSnapshot::read_preamble(&bytes).unwrap();
-                let (hand, table) = (
-                    previous_layout(preamble.layout),
-                    derived_previous_layout(preamble.layout),
-                );
-                assert_eq!(hand.is_some(), table.is_some(), "{}", path.display());
-                let (Some(hand), Some(table)) = (hand, table) else {
-                    continue;
-                };
-                let edits = |layout| {
-                    crate::sim::game_entity::clear_legacy_bomb_decode();
-                    crate::sim::game_entity::clear_legacy_miner_decode();
-                    crate::sim::game_entity::clear_legacy_slave_manager_decode();
-                    crate::sim::game_entity::clear_legacy_spawn_manager_decode();
-                    let (mut missing, mut removed) = (Vec::new(), Vec::new());
-                    let (_, rest): (GameSnapshot, _) =
-                        save_codec::deserialize_previous_with_removals(
-                            &bytes,
-                            layout,
-                            &mut missing,
-                            &mut removed,
-                        )
-                        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-                    (missing, removed, rest.len())
-                };
-                assert_eq!(edits(hand), edits(table), "{}", path.display());
-                compared += 1;
-            }
-            assert!(compared >= 100, "only {compared} frozen saves compared");
-        });
+    fn a_save_lacks_what_writers_its_own_was_not_built_on_added() {
+        let attach = ("AnimObject", "phobos_firepower_mult");
+        let report = ("AnimTypeReferences", "detached_report");
+        // Two writers followed the threat-delay writer side by side and a
+        // third joined them: each side lacks the other's field, the third
+        // neither.
+        let attach_only = lacks(PHOBOS_ANIM_WEAPON_ATTACH);
+        let report_only = lacks(PHOBOS_ANIM_CRATER_DETACHED_REPORT);
+        let joined = lacks(PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED);
+        assert!(!attach_only.contains(&attach) && attach_only.contains(&report));
+        assert!(report_only.contains(&attach) && !report_only.contains(&report));
+        assert!(!joined.contains(&attach) && !joined.contains(&report));
+        // All three lack what the next writer added, and the writer before
+        // them lacks all that any of them does.
+        let before = lacks(PHOBOS_JUMPJET_OVERRIDES);
+        for later in [&attach_only, &report_only, &joined] {
+            assert!(later.contains(&("ShieldState", "attached")));
+            assert!(before.is_superset(later));
+        }
+        assert!(before.contains(&attach) && before.contains(&report));
+        // A field reads as its own row says, wherever the save comes from.
+        for writer in [PHOBOS_JUMPJET_OVERRIDES, V0_3_8_AND_0_3_9] {
+            assert!(previous_layout(writer).unwrap().absent_fills.contains(&(
+                "AnimObject",
+                "phobos_firepower_mult",
+                ANIM_FIREPOWER_MULT_ONE
+            )));
+        }
+        assert!(
+            !previous_layout(PHOBOS_ANIM_WEAPON_ATTACH)
+                .unwrap()
+                .absent_fills
+                .iter()
+                .any(|&(owner, field, _)| (owner, field) == attach)
+        );
+        assert!(previous_layout(0xDEAD_BEEF).is_none());
+    }
+
+    #[test]
+    fn only_saves_from_before_the_manager_stores_hold_the_tables_on_each_object() {
+        let on_objects = |layout| {
+            previous_layout(layout)
+                .expect("an older writer")
+                .uses_legacy_entity_manager_caches()
+        };
+        assert!(on_objects(V0_3_8_AND_0_3_9));
+        assert!(on_objects(COMMANDER_ORDERS_AND_NPATCH_SIDES));
+        assert!(on_objects(DERELICT_POWER_LATCH));
+        assert!(!on_objects(NPATCH_MANAGER_STORES));
+        assert!(!on_objects(DERELICT_MANAGER_STORES));
+        // The base-defense writer left before the tables moved; the writer
+        // after it joined both.
+        assert!(on_objects(RA2_BASE_DEFENSE));
+        assert!(!on_objects(RA2_BASE_DEFENSE_AND_MANAGER_STORES));
+        assert!(!on_objects(PHOBOS_ALTERNATE_FLH));
+        assert!(!on_objects(PHOBOS_SHIELD_TRANSFER_STATE));
     }
 
     /// Every row and kept misread folded into one number.
