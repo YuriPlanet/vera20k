@@ -76,18 +76,30 @@ impl AudioPump {
     }
 }
 
-/// Wait until a player has opened the shared output, then pump it forever.
-fn wait_for_mixer(sink: AudioSink, stop: &AtomicBool) {
-    while !stop.load(Ordering::Acquire) {
-        match crate::audio::tap_output::AudioTap::tap_if_open() {
-            Some((ring, sample_rate)) => {
-                log::info!("Live audio pump following the shared mixer at {sample_rate} Hz");
-                pump(ring, sample_rate, sink, stop);
-                return;
-            }
-            None => thread::sleep(Duration::from_millis(200)),
-        }
+/// Sink seam for the pump: production publishes to a dashboard server, while
+/// tests capture fixed blocks without a server or an audio device.
+trait AudioPublisher {
+    fn wanted(&self) -> bool;
+    fn publish(&self, payload: &[u8]);
+}
+
+impl AudioPublisher for AudioSink {
+    fn wanted(&self) -> bool {
+        AudioSink::wanted(self)
     }
+
+    fn publish(&self, payload: &[u8]) {
+        AudioSink::publish(self, payload);
+    }
+}
+
+/// Wait until a player has opened the shared output, then follow it forever.
+fn wait_for_mixer(sink: AudioSink, stop: &AtomicBool) {
+    pump(
+        &sink,
+        &|| crate::audio::tap_output::AudioTap::tap_if_open(),
+        stop,
+    );
 }
 
 impl Drop for AudioPump {
@@ -102,13 +114,36 @@ impl Drop for AudioPump {
     }
 }
 
-fn pump(ring: Arc<PcmRing>, sample_rate: u32, sink: AudioSink, stop: &AtomicBool) {
-    let block_frames = (sample_rate as u64 * u64::from(BLOCK_MS) / 1000) as usize;
-    if block_frames == 0 {
-        return;
+struct ActiveTap {
+    ring: Arc<PcmRing>,
+    sample_rate: u32,
+    block_frames: usize,
+    backlog_limit: usize,
+    samples: Vec<i16>,
+}
+
+impl ActiveTap {
+    fn new(ring: Arc<PcmRing>, sample_rate: u32) -> Option<Self> {
+        let block_frames = (sample_rate as u64 * u64::from(BLOCK_MS) / 1000) as usize;
+        if block_frames == 0 {
+            return None;
+        }
+        Some(Self {
+            ring,
+            sample_rate,
+            block_frames,
+            backlog_limit: block_frames * MAX_BACKLOG_BLOCKS,
+            samples: vec![0_i16; block_frames * CHANNELS as usize],
+        })
     }
-    let backlog_limit = block_frames * MAX_BACKLOG_BLOCKS;
-    let mut samples = vec![0_i16; block_frames * CHANNELS as usize];
+}
+
+fn pump<P, F>(sink: &P, tap: &F, stop: &AtomicBool)
+where
+    P: AudioPublisher,
+    F: Fn() -> Option<(Arc<PcmRing>, u32)>,
+{
+    let mut active: Option<ActiveTap> = None;
     let mut sequence = 0_u32;
     let mut next = Instant::now();
     let mut listening = false;
@@ -137,33 +172,57 @@ fn pump(ring: Arc<PcmRing>, sample_rate: u32, sink: AudioSink, stop: &AtomicBool
                 }
             );
         }
+        // A lost device or a changed output replaces the shared stream with a
+        // new ring and possibly a new sample rate; follow the replacement.
+        match tap() {
+            Some((ring, sample_rate)) => {
+                let changed = active.as_ref().is_none_or(|current| {
+                    !Arc::ptr_eq(&current.ring, &ring) || current.sample_rate != sample_rate
+                });
+                if changed {
+                    active = ActiveTap::new(ring, sample_rate);
+                    if let Some(current) = active.as_ref() {
+                        log::info!(
+                            "Live audio pump following the shared mixer at {} Hz",
+                            current.sample_rate
+                        );
+                        next = Instant::now();
+                    }
+                }
+            }
+            None => active = None,
+        }
+        let Some(current) = active.as_mut() else {
+            next = Instant::now() + Duration::from_millis(u64::from(BLOCK_MS));
+            continue;
+        };
         if !wanted {
             // Nothing is listening. Drop what accumulated rather than replay
             // it to the next subscriber as a burst of stale sound.
-            ring.clear();
+            current.ring.clear();
             next = Instant::now() + Duration::from_millis(u64::from(BLOCK_MS));
             continue;
         }
         // Keep the stream current: skip ahead when the listener fell behind.
-        let mut queued = ring.queued();
-        while queued > backlog_limit {
-            if ring.pop().is_none() {
+        let mut queued = current.ring.queued();
+        while queued > current.backlog_limit {
+            if current.ring.pop().is_none() {
                 break;
             }
             queued -= 1;
         }
-        let take = queued.min(block_frames);
+        let take = queued.min(current.block_frames);
         if take == 0 {
             next += Duration::from_millis(u64::from(BLOCK_MS));
             continue;
         }
         let mut written = 0;
         for _ in 0..take {
-            let Some((left, right)) = ring.pop() else {
+            let Some((left, right)) = current.ring.pop() else {
                 break;
             };
-            samples[written] = left;
-            samples[written + 1] = right;
+            current.samples[written] = left;
+            current.samples[written + 1] = right;
             written += 2;
         }
         if written == 0 {
@@ -171,10 +230,10 @@ fn pump(ring: Arc<PcmRing>, sample_rate: u32, sink: AudioSink, stop: &AtomicBool
             continue;
         }
         sink.publish(&encode_block(
-            sample_rate,
+            current.sample_rate,
             (written / 2) as u16,
             sequence,
-            &samples[..written],
+            &current.samples[..written],
         ));
         sequence = sequence.wrapping_add(1);
         next += Duration::from_millis(u64::from(BLOCK_MS));
@@ -198,6 +257,8 @@ fn encode_block(sample_rate: u32, frames: u16, sequence: u32, samples: &[i16]) -
 
 #[cfg(all(test, tests_app_leaf))]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
 
     #[test]
@@ -212,5 +273,75 @@ mod tests {
         assert_eq!(block.len(), HEADER_BYTES + 8);
         assert_eq!(&block[16..18], &1_i16.to_le_bytes());
         assert_eq!(&block[18..20], &(-1_i16).to_le_bytes());
+    }
+
+    struct FakeSink {
+        wanted: AtomicBool,
+        blocks: Mutex<Vec<Vec<u8>>>,
+    }
+
+    impl FakeSink {
+        fn new() -> Self {
+            Self {
+                wanted: AtomicBool::new(true),
+                blocks: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl AudioPublisher for FakeSink {
+        fn wanted(&self) -> bool {
+            self.wanted.load(Ordering::Acquire)
+        }
+
+        fn publish(&self, payload: &[u8]) {
+            self.blocks.lock().unwrap().push(payload.to_vec());
+        }
+    }
+
+    fn block_rate(block: &[u8]) -> u32 {
+        u32::from_le_bytes(block[4..8].try_into().expect("audio block has a header"))
+    }
+
+    fn wait_for_blocks(sink: &FakeSink, count: usize) -> Vec<Vec<u8>> {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let blocks = sink.blocks.lock().unwrap().clone();
+            if blocks.len() >= count || Instant::now() >= deadline {
+                return blocks;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn the_audio_pump_follows_a_replaced_shared_ring_and_sample_rate() {
+        let first_ring = Arc::new(PcmRing::new_for_test());
+        first_ring.push_for_test(0.5, -0.5);
+        let source = Arc::new(Mutex::new(Some((Arc::clone(&first_ring), 44_100))));
+        let sink = Arc::new(FakeSink::new());
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let sink = Arc::clone(&sink);
+            let source = Arc::clone(&source);
+            let stop = Arc::clone(&stop);
+            thread::spawn(move || {
+                pump(&*sink, &|| source.lock().unwrap().clone(), &stop);
+            })
+        };
+
+        let blocks = wait_for_blocks(&sink, 1);
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(block_rate(&blocks[0]), 44_100);
+
+        let second_ring = Arc::new(PcmRing::new_for_test());
+        second_ring.push_for_test(0.25, 0.25);
+        *source.lock().unwrap() = Some((Arc::clone(&second_ring), 48_000));
+        let blocks = wait_for_blocks(&sink, 2);
+        assert!(blocks.len() >= 2);
+        assert_eq!(block_rate(&blocks[1]), 48_000);
+
+        stop.store(true, Ordering::Release);
+        thread.join().expect("pump stops");
     }
 }

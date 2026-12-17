@@ -165,6 +165,36 @@ impl OutputHealth {
         }
     }
 
+    /// Whether a shared stream opened under this health should be replaced
+    /// for an output on `choice`: its device reported itself gone, or the
+    /// device it opened on is no longer the target.
+    pub(crate) fn stale_for(&self, choice: Option<&DeviceId>) -> bool {
+        self.stale_with(|| target_id(choice))
+    }
+
+    fn stale_with(&self, target: impl FnOnce() -> Option<DeviceId>) -> bool {
+        if self.lost.load(Ordering::Relaxed) {
+            return true;
+        }
+        let Some(opened_on) = self.opened_on.as_ref() else {
+            return false;
+        };
+        target().is_some_and(|target| &target != opened_on)
+    }
+
+    /// The lost flag this health's stream error callback writes. A player
+    /// sharing another health's stream watches the same flag.
+    pub(crate) fn lost_handle(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.lost)
+    }
+
+    /// Make this health watch another stream's lost flag, so a device loss
+    /// reported on the shared stream makes this player's reopen due even when
+    /// the target device id did not change.
+    pub(crate) fn watch_lost(&mut self, lost: Arc<AtomicBool>) {
+        self.lost = lost;
+    }
+
     /// True when another try to open the target device is due: the output
     /// is lost, or the device it should be on is another one now.
     pub fn reopen_due(&mut self, now_ms: u64) -> bool {
@@ -243,5 +273,49 @@ mod tests {
         assert!(health.reopen_due_with(1, || Some(id("headset"))));
         assert_eq!(parse_choice("  "), None);
         assert_eq!(parse_choice("not a device id"), None);
+    }
+
+    /// A shared stream moves when its device is gone or when the target is no
+    /// longer the device it opened on.
+    #[test]
+    fn a_shared_stream_is_stale_once_its_device_is_lost_or_no_longer_the_target() {
+        let host = rodio::cpal::default_host().id();
+        let id = |name: &str| DeviceId(host, name.into());
+        let mut shared = OutputHealth {
+            opened_on: Some(id("speakers")),
+            ..OutputHealth::default()
+        };
+        assert!(!shared.stale_with(|| Some(id("speakers"))));
+        assert!(shared.stale_with(|| Some(id("headset"))));
+        assert!(!shared.stale_with(|| None));
+        shared.opened_on = None;
+        assert!(!shared.stale_with(|| Some(id("headset"))));
+        shared.opened_on = Some(id("speakers"));
+        let mut report = shared.callback("Shared");
+        report(StreamError::StreamInvalidated);
+        assert!(shared.stale_with(|| Some(id("speakers"))));
+    }
+
+    /// A player watching the shared stream sees the same device loss on the
+    /// same target device, so it reopens instead of staying silent.
+    #[test]
+    fn a_player_watching_the_shared_stream_reopens_when_it_is_lost_on_the_same_device() {
+        let host = rodio::cpal::default_host().id();
+        let id = |name: &str| DeviceId(host, name.into());
+        let shared = OutputHealth {
+            opened_on: Some(id("speakers")),
+            ..OutputHealth::default()
+        };
+        let mut player = OutputHealth {
+            opened_on: Some(id("speakers")),
+            ..OutputHealth::default()
+        };
+        player.watch_lost(shared.lost_handle());
+        assert!(!player.reopen_due_with(0, || Some(id("speakers"))));
+        let mut report = shared.callback("Shared");
+        report(StreamError::DeviceNotAvailable);
+        assert!(player.reopen_due_with(1, || Some(id("speakers"))));
+        assert!(!player.reopen_due_with(2, || Some(id("speakers"))));
+        assert!(player.reopen_due_with(1 + RETRY_MS, || Some(id("speakers"))));
     }
 }

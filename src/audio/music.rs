@@ -195,10 +195,11 @@ pub struct MusicPlayer {
     not(any(test, feature = "test-support", feature = "video"))
 ))]
 fn open_music_sink(
-    health: &crate::audio::output_health::OutputHealth,
+    health: &mut crate::audio::output_health::OutputHealth,
     _device: Option<rodio::cpal::Device>,
 ) -> Result<crate::audio::tap_output::SharedOutput, String> {
-    crate::audio::tap_output::SharedOutput::open(health.choice())
+    let choice = health.choice();
+    crate::audio::tap_output::SharedOutput::open(choice, health, "Music")
         .ok_or_else(|| "no audio output".to_owned())
 }
 
@@ -235,9 +236,9 @@ impl MusicPlayer {
         if !self.health.reopen_due(now_ms) {
             return;
         }
-        let (health, target) =
+        let (mut health, target) =
             crate::audio::output_health::OutputHealth::for_choice(self.health.choice());
-        let Ok(device) = open_music_sink(&health, target) else {
+        let Ok(device) = open_music_sink(&mut health, target) else {
             return;
         };
         log::info!("Music output reopened");
@@ -307,13 +308,13 @@ impl MusicPlayer {
     /// blank for the system default; the browser build always uses its own).
     pub fn on_output(saved: &str) -> Option<Self> {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let (health, target) = crate::audio::output_health::OutputHealth::for_choice(
+        let (mut health, target) = crate::audio::output_health::OutputHealth::for_choice(
             crate::audio::output_health::parse_choice(saved),
         );
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let _ = saved;
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let device = open_music_sink(&health, target)
+        let device = open_music_sink(&mut health, target)
             .map_err(|error| log::error!("Failed to initialize music audio: {error}"))
             .ok()?;
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]

@@ -22,11 +22,11 @@
 //! this" case, and neither of them may touch the mix the ring carries.
 
 use std::num::NonZero;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use rodio::cpal;
-use rodio::cpal::traits::{DeviceTrait, StreamTrait};
+use rodio::cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rodio::mixer::{Mixer, MixerSource};
 
 use super::speaker_gate::speaker_gain;
@@ -70,6 +70,18 @@ impl PcmRing {
             head: AtomicUsize::new(0),
             tail: AtomicUsize::new(0),
         }
+    }
+
+    /// An empty ring for tests outside this crate (the dashboard audio pump).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new_for_test() -> Self {
+        Self::new()
+    }
+
+    /// Push one frame for tests outside this crate.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn push_for_test(&self, left: f32, right: f32) {
+        self.push(left, right);
     }
 
     /// Write one frame, dropping it when the ring is full.
@@ -121,6 +133,8 @@ pub struct AudioTap {
     mixer: Mixer,
     ring: Arc<PcmRing>,
     sample_rate: u32,
+    /// The shared stream's lost flag, watched by each player's output health.
+    lost: Arc<AtomicBool>,
 }
 
 impl AudioTap {
@@ -129,15 +143,16 @@ impl AudioTap {
     pub fn open(choice: Option<cpal::DeviceId>) -> Result<Self, String> {
         let cell = OUTPUT.get_or_init(|| Mutex::new(None));
         let mut slot = cell.lock().map_err(|_| "audio output lock poisoned")?;
-        if slot.is_none() {
-            *slot = Some(Shared::start(choice)?);
-        }
-        let shared = slot.as_ref().expect("opened above");
-        Ok(Self {
+        open_shared(&mut slot, choice, Shared::start)
+    }
+
+    fn from_shared(shared: &Shared) -> Self {
+        Self {
             mixer: shared.mixer.clone(),
             ring: Arc::clone(&shared.ring),
             sample_rate: shared.sample_rate,
-        })
+            lost: shared.health.lost_handle(),
+        }
     }
 
     /// The mix every player connects to.
@@ -169,8 +184,33 @@ struct Shared {
     mixer: Mixer,
     ring: Arc<PcmRing>,
     sample_rate: u32,
-    /// Held for the process. Dropping it stops all audio.
-    _stream: cpal::Stream,
+    /// The original health whose lost flag the stream's error callback writes.
+    health: crate::audio::output_health::OutputHealth,
+    /// Held for the process. Dropping it stops all audio. `None` only in
+    /// slot tests that never open a device.
+    _stream: Option<cpal::Stream>,
+}
+
+/// Join the running shared output, or replace it when its stream is stale.
+fn open_shared(
+    slot: &mut Option<Shared>,
+    choice: Option<cpal::DeviceId>,
+    start: impl FnOnce(Option<cpal::DeviceId>) -> Result<Shared, String>,
+) -> Result<AudioTap, String> {
+    if slot
+        .as_ref()
+        .is_some_and(|shared| shared.health.stale_for(choice.as_ref()))
+    {
+        log::info!("Shared audio output moving to the current output device");
+        *slot = None;
+    }
+    if let Some(shared) = slot.as_ref() {
+        return Ok(AudioTap::from_shared(shared));
+    }
+    let shared = start(choice)?;
+    let tap = AudioTap::from_shared(&shared);
+    *slot = Some(shared);
+    Ok(tap)
 }
 
 /// The process-wide output. A closed device cannot be reopened in place, and
@@ -223,7 +263,7 @@ impl Shared {
             .map_err(|error| format!("output config: {error}"))?;
         let open =
             |config: &cpal::SupportedStreamConfig| Self::start_stream(&device, &health, config);
-        if cfg!(target_os = "linux") {
+        let started = if cfg!(target_os = "linux") {
             open_linux_output(
                 &supported,
                 || device.supported_output_configs().into_iter().flatten(),
@@ -231,7 +271,8 @@ impl Shared {
             )
         } else {
             open(&supported)
-        }
+        };
+        started.map(|shared| Self { health, ..shared })
     }
 
     fn start_stream(
@@ -282,7 +323,9 @@ impl Shared {
             mixer,
             ring,
             sample_rate,
-            _stream: stream,
+            // Replaced by the stream's real health in `Shared::start`.
+            health: crate::audio::output_health::OutputHealth::default(),
+            _stream: Some(stream),
         })
     }
 }
@@ -354,14 +397,18 @@ pub enum SharedOutput {
 
 impl SharedOutput {
     /// The shared tapped output, or rodio's own sink when the tap could not
-    /// open. `choice` is the Options device pick.
-    pub fn open(choice: Option<rodio::cpal::DeviceId>) -> Option<Self> {
-        open_tap(choice).or_else(|| {
-            rodio::DeviceSinkBuilder::open_default_sink()
-                .map_err(|error| log::warn!("Default audio sink unavailable: {error}"))
-                .ok()
-                .map(Self::Device)
-        })
+    /// open. `choice` is the Options device pick. `health` watches whichever
+    /// stream opens, including the fallback sink's error callback.
+    pub fn open(
+        choice: Option<rodio::cpal::DeviceId>,
+        health: &mut crate::audio::output_health::OutputHealth,
+        output: &'static str,
+    ) -> Option<Self> {
+        if let Some(tap) = open_tap(choice) {
+            tap.watch_lost(health);
+            return Some(tap);
+        }
+        open_fallback_sink(health, output).map(Self::Device)
     }
 
     pub fn mixer(&self) -> &Mixer {
@@ -370,6 +417,86 @@ impl SharedOutput {
             Self::Device(device) => device.mixer(),
         }
     }
+
+    /// Make `health` watch the shared stream's lost flag, so a device loss
+    /// reported by the stream makes that player reopen even on the same
+    /// device id.
+    pub(crate) fn watch_lost(&self, health: &mut crate::audio::output_health::OutputHealth) {
+        if let Self::Tap(tap) = self {
+            health.watch_lost(Arc::clone(&tap.lost));
+        }
+    }
+}
+
+/// A cloneable stream error callback, so the fallback builder keeps its
+/// `Clone` bound while callers can pass the callback as one concrete type.
+trait CloneCallback: FnMut(cpal::StreamError) + Send {
+    fn clone_callback(&self) -> Box<dyn CloneCallback>;
+}
+
+impl<F> CloneCallback for F
+where
+    F: FnMut(cpal::StreamError) + Send + Clone + 'static,
+{
+    fn clone_callback(&self) -> Box<dyn CloneCallback> {
+        Box::new(self.clone())
+    }
+}
+
+impl Clone for Box<dyn CloneCallback> {
+    fn clone(&self) -> Self {
+        self.clone_callback()
+    }
+}
+
+/// Build a fallback sink with the player's lost-device callback, boxing the
+/// error callback so the builder and tests share one concrete parameter type.
+fn with_fallback_callback<T, E>(
+    health: &crate::audio::output_health::OutputHealth,
+    output: &'static str,
+    open: impl FnOnce(Box<dyn CloneCallback>) -> Result<T, E>,
+) -> Result<T, E> {
+    open(Box::new(health.callback(output)))
+}
+
+fn open_fallback_sink(
+    health: &crate::audio::output_health::OutputHealth,
+    output: &'static str,
+) -> Option<rodio::MixerDeviceSink> {
+    let host = cpal::default_host();
+    let mut open = |device: cpal::Device| {
+        with_fallback_callback(health, output, |callback| {
+            rodio::DeviceSinkBuilder::from_device(device).and_then(|builder| {
+                builder
+                    .with_error_callback(callback)
+                    .open_sink_or_fallback()
+            })
+        })
+    };
+    let mut sink = host
+        .default_output_device()
+        .ok_or(rodio::DeviceSinkError::NoDevice)
+        .and_then(&mut open)
+        .or_else(|original| {
+            let Ok(devices) = host.output_devices() else {
+                return Err(original);
+            };
+            devices
+                .filter(|device| {
+                    device
+                        .description()
+                        .map(|description| {
+                            description.driver().is_some_and(|driver| driver != "null")
+                        })
+                        .unwrap_or(false)
+                })
+                .find_map(|device| open(device).ok())
+                .ok_or(original)
+        })
+        .map_err(|error| log::warn!("Default audio sink unavailable: {error}"))
+        .ok()?;
+    sink.log_on_drop(false);
+    Some(sink)
 }
 
 #[cfg(not(test))]
@@ -533,5 +660,91 @@ mod tests {
         assert_eq!(quantize(2.0), i16::MAX);
         assert_eq!(quantize(-2.0), -i16::MAX);
         assert_eq!(quantize(0.0), 0);
+    }
+
+    #[test]
+    fn a_shared_tap_hands_its_stream_lost_flag_to_a_watching_player() {
+        let (mixer, _source) = rodio::mixer::mixer(
+            NonZero::new(MIX_CHANNELS).expect("two channels"),
+            NonZero::new(48_000).expect("nonzero rate"),
+        );
+        let lost = Arc::new(AtomicBool::new(false));
+        let output = SharedOutput::Tap(AudioTap {
+            mixer,
+            ring: Arc::new(PcmRing::new()),
+            sample_rate: 48_000,
+            lost: Arc::clone(&lost),
+        });
+        let mut health = crate::audio::output_health::OutputHealth::default();
+        output.watch_lost(&mut health);
+        assert!(!health.reopen_due(0));
+        lost.store(true, Ordering::Relaxed);
+        assert!(health.reopen_due(1));
+    }
+
+    #[test]
+    fn opening_a_stale_shared_slot_replaces_it_for_both_players() {
+        let old_health = crate::audio::output_health::OutputHealth::default();
+        let mut report = old_health.callback("Shared");
+        report(cpal::StreamError::DeviceNotAvailable);
+        let (old_mixer, _old_source) = rodio::mixer::mixer(
+            NonZero::new(MIX_CHANNELS).expect("two channels"),
+            NonZero::new(48_000).expect("nonzero rate"),
+        );
+        let old_ring = Arc::new(PcmRing::new());
+        let mut slot = Some(Shared {
+            mixer: old_mixer,
+            ring: Arc::clone(&old_ring),
+            sample_rate: 48_000,
+            health: old_health,
+            _stream: None,
+        });
+
+        let (new_mixer, _new_source) = rodio::mixer::mixer(
+            NonZero::new(MIX_CHANNELS).expect("two channels"),
+            NonZero::new(48_000).expect("nonzero rate"),
+        );
+        let new_ring = Arc::new(PcmRing::new());
+        let new_health = crate::audio::output_health::OutputHealth::default();
+        let new_lost = new_health.lost_handle();
+        let first = open_shared(&mut slot, None, |_choice| {
+            Ok(Shared {
+                mixer: new_mixer,
+                ring: Arc::clone(&new_ring),
+                sample_rate: 48_000,
+                health: new_health,
+                _stream: None,
+            })
+        })
+        .expect("the stale shared output is replaced");
+        let second = open_shared(&mut slot, None, |_choice| -> Result<Shared, String> {
+            panic!("a fresh shared output is joined, not restarted")
+        })
+        .expect("the new shared output is joined");
+
+        assert!(Arc::ptr_eq(&first.ring(), &new_ring));
+        assert!(Arc::ptr_eq(&second.ring(), &new_ring));
+        assert!(!Arc::ptr_eq(&first.ring(), &old_ring));
+        let mut first_health = crate::audio::output_health::OutputHealth::default();
+        SharedOutput::Tap(first).watch_lost(&mut first_health);
+        let mut second_health = crate::audio::output_health::OutputHealth::default();
+        SharedOutput::Tap(second).watch_lost(&mut second_health);
+        assert!(!first_health.reopen_due(0));
+        assert!(!second_health.reopen_due(0));
+        new_lost.store(true, Ordering::Relaxed);
+        assert!(first_health.reopen_due(1));
+        assert!(second_health.reopen_due(1));
+    }
+
+    #[test]
+    fn a_fallback_sink_uses_the_players_lost_callback() {
+        let mut health = crate::audio::output_health::OutputHealth::default();
+        let result = with_fallback_callback(&health, "Test", |mut report| {
+            report(cpal::StreamError::DeviceNotAvailable);
+            Ok::<(), ()>(())
+        });
+        // The test only needs to prove the callback reaches the player.
+        assert!(result.is_ok());
+        assert!(health.reopen_due(0));
     }
 }

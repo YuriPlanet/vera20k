@@ -1339,10 +1339,11 @@ fn sfx_buffer_frames(sample_rate: u32, supported: &rodio::cpal::SupportedBufferS
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 )))]
 fn open_sfx_sink(
-    health: &crate::audio::output_health::OutputHealth,
+    health: &mut crate::audio::output_health::OutputHealth,
     _device: Option<rodio::cpal::Device>,
 ) -> Result<SfxOutput, String> {
-    crate::audio::tap_output::SharedOutput::open(health.choice())
+    let choice = health.choice();
+    crate::audio::tap_output::SharedOutput::open(choice, health, "SFX")
         .ok_or_else(|| "no audio output device".to_owned())
 }
 
@@ -1412,13 +1413,13 @@ impl SfxPlayer {
     /// blank for the system default; the browser build always uses its own).
     pub fn on_output(saved: &str) -> Option<Self> {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let (health, target) = crate::audio::output_health::OutputHealth::for_choice(
+        let (mut health, target) = crate::audio::output_health::OutputHealth::for_choice(
             crate::audio::output_health::parse_choice(saved),
         );
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let _ = saved;
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let opened = open_sfx_sink(&health, target);
+        let opened = open_sfx_sink(&mut health, target);
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let opened = open_sfx_sink();
         let device = opened
@@ -2501,9 +2502,9 @@ impl SfxPlayer {
         if !self.health.reopen_due(now_ms) {
             return;
         }
-        let (health, target) =
+        let (mut health, target) =
             crate::audio::output_health::OutputHealth::for_choice(self.health.choice());
-        let Ok(device) = open_sfx_sink(&health, target) else {
+        let Ok(device) = open_sfx_sink(&mut health, target) else {
             return;
         };
         log::info!("SFX output reopened");
