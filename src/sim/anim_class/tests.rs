@@ -34,6 +34,8 @@ use serde::Serialize;
 mod make_infantry;
 #[path = "owner_attachment_tests.rs"]
 mod owner_attachment;
+#[path = "phobos_fire_tests.rs"]
+mod phobos_fire;
 
 /// Phobos' `AnimClass_AI_Early @ 0x423B95` replacement of the stock
 /// `HideIfNoOre` test: the anim's cell `Get_Tiberium_Value @ 0x00485020`

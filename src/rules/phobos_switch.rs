@@ -419,6 +419,24 @@ const ART_PHOBOS_KEYS: &[&str] = &[
     "ShadowSizeCharacteristicHeight",
     // A BuildingType ART override of the pose-direction landing default.
     "AircraftDockingDir.DefaultToPoseDir",
+    // AnimTypeExt fire spawning and water-impact keys.
+    "ConstrainFireAnimsToCellSpots",
+    "FireAnimDisallowedLandTypes",
+    "AttachFireAnimsToParent",
+    "SmallFireCount",
+    "SmallFireAnims",
+    "SmallFireChances",
+    "SmallFireDistances",
+    "LargeFireCount",
+    "LargeFireAnims",
+    "LargeFireChances",
+    "LargeFireDistances",
+    "ExplodeOnWater",
+    "Warhead.Detonate",
+    "WakeAnim",
+    "SplashAnims",
+    "SplashAnims.PickRandom",
+    "ExtraShadow",
 ];
 
 /// The first `(section, key)` in `art` whose key a Phobos ART reader owns.

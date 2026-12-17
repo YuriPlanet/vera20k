@@ -805,9 +805,78 @@ pub(crate) fn spawn_owned_anim(
     owner_object: Option<u64>,
     invoker: Option<u64>,
 ) -> Option<AnimId> {
+    spawn_owned_anim_ext(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        type_name,
+        world_coord,
+        1,
+        delay,
+        draw_flags,
+        Some(owner_house),
+        owner_object,
+        invoker,
+        Some(owner_house),
+    )
+}
+
+/// Phobos `GameCreate<AnimClass>` with an explicit `loopCount`, optional
+/// `Owner` house (`SetAnimOwnerHouseKind(..., false, true)`) and a copied
+/// `Invoker`/`InvokerHouse` pair.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_owned_anim_ext(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    type_name: InternedId,
+    world_coord: AnimWorldCoord,
+    loop_count: i32,
+    delay: u16,
+    draw_flags: u32,
+    owner_house: Option<InternedId>,
+    owner_object: Option<u64>,
+    invoker: Option<u64>,
+    invoker_house: Option<InternedId>,
+) -> Option<AnimId> {
     let (rx, ry, sub_x, sub_y, z) = world_coord.to_cell_sub_z();
     let descriptor = AnimClassSpawnDescriptor {
         delay,
+        loop_count,
         draw_flags,
         owner: owner_object,
         ..AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, z)
@@ -837,8 +906,10 @@ pub(crate) fn spawn_owned_anim(
         world_coord,
     )
     .ok()?;
-    substrate.set_anim_owner_house(id, owner_house);
-    substrate.set_anim_invoker(id, invoker, Some(owner_house));
+    if let Some(owner_house) = owner_house {
+        substrate.set_anim_owner_house(id, owner_house);
+    }
+    substrate.set_anim_invoker(id, invoker, invoker_house);
     Some(id)
 }
 
@@ -872,6 +943,45 @@ pub(crate) fn resolved_anim_names<'a>(rules: &RuleSet, names: &'a [String]) -> V
         .map(String::as_str)
         .filter(|name| rules.has_anim_type(name))
         .collect()
+}
+
+/// Phobos `HandleDebrisImpact`/`VoxelAnim` water wake: a non-empty resolved
+/// `WakeAnim=` list replaces `[General] Wake=` (one `CreateRandomAnim` draw
+/// over the resolved names); a meteor plays no stock wake.
+pub(crate) fn phobos_water_wake(
+    interner: &mut StringInterner,
+    rng: &mut crate::sim::rng::SimRng,
+    rules: &RuleSet,
+    wake_anims: &[String],
+    is_meteor: bool,
+) -> Option<InternedId> {
+    if let Some(picked) = pick_random_anim_type(interner, rng, rules, wake_anims) {
+        return Some(picked);
+    }
+    if is_meteor {
+        return None;
+    }
+    let wake = rules.general.wake.name.as_str();
+    (!wake.is_empty()).then(|| interner.intern(wake))
+}
+
+/// Phobos `HandleDebrisImpact` water splash: a present `SplashAnims=` (even an
+/// empty or all-unresolved list) replaces `[CombatDamage] SplashList=`;
+/// `PickRandom` draws over the resolved list, otherwise a meteor takes its
+/// last entry and anything else its first.
+pub(crate) fn phobos_water_splash(
+    interner: &mut StringInterner,
+    rng: &mut crate::sim::rng::SimRng,
+    rules: &RuleSet,
+    splash_anims: Option<&[String]>,
+    pick_random: bool,
+    is_meteor: bool,
+) -> Option<InternedId> {
+    let list: &[String] = splash_anims.unwrap_or(&rules.combat_damage.splash_list);
+    let resolved = resolved_anim_names(rules, list);
+    let index =
+        crate::sim::voxel_anim::pick_anim_index(resolved.len(), pick_random, is_meteor, rng)?;
+    resolved.get(index).map(|name| interner.intern(name))
 }
 
 pub fn spawn_anim_at_world(
@@ -1762,10 +1872,11 @@ pub(crate) fn spawn_anim_at_world_with_constructor(
         anim_start(
             object_placement_scope_depth,
             substrate,
-            &*interner,
+            interner,
             terrain_objects,
             ore_growth_config,
             ore_growth_state,
+            session,
             scenario_rng,
             native_unique_ids_slot,
             lifecycle_test_events,
