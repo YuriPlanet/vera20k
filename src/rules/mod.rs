@@ -130,6 +130,7 @@ pub mod invulnerability_rules;
 pub mod kratos_ai_attack_friendlies;
 pub mod kratos_base_normal;
 pub mod kratos_crawling_flh;
+pub mod kratos_damage_text;
 pub mod kratos_debris;
 pub mod kratos_freeze;
 pub mod kratos_health_text;
@@ -309,6 +310,8 @@ mod kratos_base_normal_tests;
 mod kratos_crawling_flh_tests;
 #[cfg(all(test, tests_rules_a_n))]
 mod kratos_debris_tests;
+#[cfg(all(test, tests_rules_a_n))]
+mod kratos_damage_text_tests;
 #[cfg(all(test, tests_rules_a_n))]
 mod kratos_health_text_tests;
 pub mod locomotor_type;

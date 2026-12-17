@@ -222,12 +222,12 @@ fn health_text_for_style(
     }
 }
 
-fn rounded_even(width: u32) -> i32 {
+pub(super) fn rounded_even(width: u32) -> i32 {
     let width = width as i32;
     if width % 2 == 0 { width } else { width + 1 }
 }
 
-fn font_size(font: &BitFont) -> [i32; 2] {
+pub(super) fn font_size(font: &BitFont) -> [i32; 2] {
     // PrintTextManager::GetFontSize: average the 15 glyph widths of the
     // digit/operator corpus (integer/cell width from native measurement), then
     // round up to an even width, and use the font's cell height.
@@ -236,12 +236,12 @@ fn font_size(font: &BitFont) -> [i32; 2] {
     [width, font.cell_height() as i32]
 }
 
-fn text_step_x(font: &BitFont, ch: char) -> i32 {
+pub(super) fn text_step_x(font: &BitFont, ch: char) -> i32 {
     let mut encoded = [0u8; 4];
     rounded_even(font.text_width(ch.encode_utf8(&mut encoded)))
 }
 
-fn text_tint(color: [u8; 3]) -> [f32; 3] {
+pub(super) fn text_tint(color: [u8; 3]) -> [f32; 3] {
     // Native DrawText writes the colour through the 16-bit presentation
     // surface (`RGB_To_Int`), so match the RGB565 round trip.
     let rgba = crate::render::native_surface_format::ACTIVE_RETAIL_RGB565_PRESENTATION
@@ -357,7 +357,7 @@ fn build_text(
     })
 }
 
-fn shp_frame_offset(ch: char) -> i32 {
+pub(super) fn shp_frame_offset(ch: char) -> i32 {
     match ch {
         '0'..='9' => ch as i32 - '0' as i32,
         '+' => 10,

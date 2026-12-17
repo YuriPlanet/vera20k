@@ -34,6 +34,7 @@ pub use vera20k_sim_world::sim::combat::burst;
 mod burst_tests;
 pub mod cell_spread;
 pub mod combat_aoe;
+pub mod damage_text;
 pub(crate) mod combat_targeting;
 pub mod combat_weapon;
 pub(crate) mod crit;

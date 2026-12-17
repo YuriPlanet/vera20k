@@ -56,6 +56,7 @@ Kratos=yes
 - [碎片落水、动画伤害与 VXL 碎片](kratos-debris-water-and-vxl.md)（`AllowDamageIfDebrisHitWater`、`WakeAnimOnWater`、`ExpireAnimOnWater`、`AllowMakeVoxelDebrisByKratos`）
 - [移动建造节点](kratos-mobile-base-nodes.md)（`AllowUnitAsBaseNormal`、`AllowJumpjetAsBaseNormal`、`AllowStandAsBaseNormal`、`BaseNormal`、`EligibileForAllyBuilding`）
 - [血量文字](kratos-health-text.md)（`HealthText.*`）
+- [伤害数字](kratos-damage-text.md)（`DamageText.*`）
 
 ## 原作者与项目
 
@@ -102,6 +103,10 @@ VERA20K 的 GPLv3 组合作品保留该许可证。
   `src/Ext/TechnoType/HealthTextData.h`、`src/Ext/TechnoType/HealthText.cpp`、
   `src/Ext/Common/PrintTextData.h`、`src/Ext/Common/PrintTextManager.cpp`
   与 `src/Hooks/TechnoExtHook.cpp`。
+- 伤害数字（`DamageText.*`）— **双杀步枪（ChrisLv_CN）**，
+  `src/Ext/TechnoType/DamageTextData.h`、`src/Ext/TechnoType/DamageText.cpp`、
+  `src/Ext/Common/PrintTextData.h`、`src/Ext/Common/PrintTextManager.cpp`、
+  `src/Hooks/TechnoExtHook.cpp` 与 `src/Hooks/GScreenHook.cpp`。
 
 ## VERA20K 移植署名
 

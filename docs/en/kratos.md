@@ -67,6 +67,7 @@ a game loads carry it, so a save, a replay and every peer reach the same answer.
 - [Debris water behavior, animation damage and VXL debris](kratos-debris-water-and-vxl.md) (`AllowDamageIfDebrisHitWater`, `WakeAnimOnWater`, `ExpireAnimOnWater`, `AllowMakeVoxelDebrisByKratos`)
 - [Mobile base nodes](kratos-mobile-base-nodes.md) (`AllowUnitAsBaseNormal`, `AllowJumpjetAsBaseNormal`, `AllowStandAsBaseNormal`, `BaseNormal`, `EligibileForAllyBuilding`)
 - [Health text](kratos-health-text.md) (`HealthText.*`)
+- [Damage text](kratos-damage-text.md) (`DamageText.*`)
 
 ## Original project and authors
 
@@ -118,6 +119,11 @@ The features ported here originate with:
   **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/HealthTextData.h`,
   `src/Ext/TechnoType/HealthText.cpp`, `src/Ext/Common/PrintTextData.h`,
   `src/Ext/Common/PrintTextManager.cpp` and `src/Hooks/TechnoExtHook.cpp`.
+- Damage text (`DamageText.*`) -
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/DamageTextData.h`,
+  `src/Ext/TechnoType/DamageText.cpp`, `src/Ext/Common/PrintTextData.h`,
+  `src/Ext/Common/PrintTextManager.cpp`, `src/Hooks/TechnoExtHook.cpp` and
+  `src/Hooks/GScreenHook.cpp`.
 
 ## VERA20K porting credits
 
