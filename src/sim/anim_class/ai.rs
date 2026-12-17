@@ -108,6 +108,32 @@ impl AnimGates {
     }
 }
 
+/// Result of the animation's damage step: whether receiver callbacks changed
+/// the shared bridge state, and whether the original would skip the
+/// `0x42464C` `ObjectAlive` check (`SkipDamage = 0x42465D` in Phobos
+/// `AnimClass_AI_Damage`) before `Middle` and the boundary tail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AnimDamageStep {
+    bridge_state_changed: bool,
+    skip_object_alive_check: bool,
+}
+
+impl AnimDamageStep {
+    fn resume_at_continue(bridge_state_changed: bool) -> Self {
+        Self {
+            bridge_state_changed,
+            skip_object_alive_check: false,
+        }
+    }
+
+    fn skip_to_middle() -> Self {
+        Self {
+            bridge_state_changed: false,
+            skip_object_alive_check: true,
+        }
+    }
+}
+
 impl Simulation {
     pub fn visit_anim(
         &mut self,
@@ -179,7 +205,7 @@ impl Simulation {
         // Fast path for plain presentation local animations (muzzle flashes,
         // impact puffs, trails) that have no world-affecting hooks.
         if is_presentation
-            && super::store::is_local_anim_id(id)
+            && super::is_local_anim_id(id)
             && !(rules.ares() && !config.alpha_image.is_empty())
             && !config.is_flaming_guy
             && !gates.firing_anim_tracked
@@ -345,6 +371,7 @@ impl Simulation {
                                     next,
                                     rules,
                                     overlay_registry,
+                                    Some(&self.houses),
                                 );
                             }
                             return Ok(false);
@@ -420,6 +447,18 @@ impl Simulation {
                     config_handle = handle;
                     config = rules.art().anim_config(config_handle);
                 }
+                // A firing-anim type switch may change the type's Layer and
+                // Layer.UseObjectLayer answer. Unattached anims update only
+                // when the resolved layer differs; attached anim layers
+                // refresh only through the Phobos Jumpjet/Fly HasParachute
+                // DisplayClass::Submit wrapper.
+                refresh_anim_display_after_type_switch(
+                    &mut self.substrate,
+                    &self.interner,
+                    self.map.resolved_terrain.as_ref(),
+                    id,
+                    rules,
+                );
             }
             let Some(reread) = self.anim(id).map(AnimGates::of) else {
                 return Ok(false);
@@ -499,8 +538,7 @@ impl Simulation {
                 config.trailer_seperation,
                 rules.ares(),
             )
-            && (super::store::is_local_anim_id(id)
-                || !self.substrate.pending_delete.contains_object(&id))
+            && (super::is_local_anim_id(id) || !self.substrate.pending_delete.contains_object(&id))
             && rules.art().anim_runtime_config(trailer_name).is_some()
         {
             // The trailer spawns at GetCoords after the body moved the anim.
@@ -560,7 +598,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -571,6 +608,7 @@ impl Simulation {
                 descriptor,
                 world_coord,
                 constructor,
+                Some(&self.houses),
             ) {
                 Ok(spawned) => {
                     if let Some(house) = kratos_owner {
@@ -669,16 +707,16 @@ impl Simulation {
                 anim_start(
                     self.object_placement_scope_depth(),
                     &mut self.substrate,
-                    &self.interner,
+                    &mut self.interner,
                     &mut self.terrain_objects,
                     &self.ore_growth_config,
                     &mut self.ore_growth_state,
+                    &self.session,
                     &mut self.scenario_rng,
                     &mut self.native_unique_ids,
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -690,6 +728,7 @@ impl Simulation {
                     &config,
                     rules,
                     overlay_registry,
+                    Some(&self.houses),
                 );
             }
             return Ok(false);
@@ -709,8 +748,7 @@ impl Simulation {
         }
         // AnimAI4243AE..4243B6 checks Object+90 after first-AI/delay.
         // FlamingGuyAI can retire this receiver before the ordinary tail.
-        if !super::store::is_local_anim_id(id) && self.substrate.pending_delete.contains_object(&id)
-        {
+        if !super::is_local_anim_id(id) && self.substrate.pending_delete.contains_object(&id) {
             return Ok(false);
         }
         // Phobos `AnimExt::VeinAttackAI` (hook 0x4243BC): an `IsVeins=`
@@ -824,11 +862,12 @@ impl Simulation {
         {
             advance_anim_boundary(anim, config)
         } else {
-            bridge_state_changed = if kratos_damage_candidate {
+            let mut skip_object_alive_check = false;
+            if kratos_damage_candidate {
                 // Kratos 0x424513 hook: `Explosion_Damage()` replaces stock
                 // damage and the Ares Damage.Delay hook, then resumes at
                 // 0x42464C (ObjectAlive check + Middle + boundary).
-                self.kratos_anim_damage(
+                bridge_state_changed = self.kratos_anim_damage(
                     id,
                     config,
                     rules,
@@ -836,14 +875,21 @@ impl Simulation {
                     false,
                     overlay_registry,
                     frame_effects,
-                )
+                );
             } else {
-                self.anim_frame_damage(id, config, rules, overlay_registry, frame_effects)
-            };
+                let step =
+                    self.anim_frame_damage(id, config, rules, overlay_registry, frame_effects);
+                bridge_state_changed = step.bridge_state_changed;
+                skip_object_alive_check = step.skip_object_alive_check;
+            }
             // AnimAI42464C checks only ObjectAlive after receiver callbacks.
             // Ordinary Anim retirement queues retained storage; scalar deletion
             // removes it. Owner expiry's inactive byte is a later-visit gate.
-            if self.anim(id).is_none() || self.substrate.pending_delete.contains_object(&id) {
+            // Phobos's `SkipDamage = 0x42465D` jumps over that check straight
+            // to the Middle path, so only the `Continue` outcome guards here.
+            if !skip_object_alive_check
+                && (self.anim(id).is_none() || self.substrate.pending_delete.contains_object(&id))
+            {
                 return Ok(bridge_state_changed);
             }
             let middle = self
@@ -853,15 +899,16 @@ impl Simulation {
                 anim_middle(
                     self.object_placement_scope_depth(),
                     &mut self.substrate,
-                    &self.interner,
+                    &mut self.interner,
                     &mut self.terrain_objects,
                     &self.ore_growth_config,
                     &mut self.ore_growth_state,
+                    &self.session,
                     &mut self.scenario_rng,
                     &mut self.native_unique_ids,
                     &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -873,6 +920,7 @@ impl Simulation {
                     config,
                     rules,
                     overlay_registry,
+                    Some(&self.houses),
                 );
             }
             let Some(anim) = self.substrate.anims.get_mut(id) else {
@@ -1008,10 +1056,255 @@ impl Simulation {
                     next,
                     rules,
                     overlay_registry,
+                    Some(&self.houses),
                 );
             }
         }
         Ok(bridge_state_changed)
+    }
+
+    /// Phobos `AnimClass_AI_Damage` (`Ext/Anim/Hooks.cpp:36..157`): installed
+    /// at `0x42453E` after removing Ares's `0x424538` hook; `SkipDamage =
+    /// 0x42465D`, `Continue = 0x42464C`. `Damage=` is rounded (not truncated)
+    /// and `Damage.Delay=` counts animation frames. `IsInert` is checked before
+    /// any accumulator write. With `Damage.DealtByInvoker=yes` (type override
+    /// or global), damage passes the stored invoker and its cached house and
+    /// `Damage.ApplyFirepowerMult` scales the result (only inside that branch,
+    /// refreshing `FirepowerMult` on the first damage frame).
+    fn anim_frame_damage_phobos(
+        &mut self,
+        id: AnimId,
+        config: &AnimTypeRuntimeConfig,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> AnimDamageStep {
+        let (
+            type_id,
+            terrain_owner,
+            current_frame,
+            invoker_slot,
+            invoker_house_slot,
+            owner_house_slot,
+            owner_entity,
+            owner_terrain,
+            building_anim,
+            parent_building,
+            accumulator_bits,
+            firepower_bits,
+        ) = {
+            let Some(anim) = self.anim(id) else {
+                return AnimDamageStep::skip_to_middle();
+            };
+            // Phobos checks IsInert before the accumulator update.
+            if anim.no_effects {
+                return AnimDamageStep::skip_to_middle();
+            }
+            (
+                anim.type_id,
+                anim.owner_terrain.is_some(),
+                anim.runtime.current_frame,
+                anim.invoker,
+                anim.invoker_house,
+                anim.owner_house,
+                anim.owner_entity,
+                anim.owner_terrain,
+                anim.building_anim,
+                anim.building_slot().map(|(building, _)| building),
+                anim.damage_accumulator,
+                anim.phobos_firepower_mult,
+            )
+        };
+        let delay = config.phobos_damage_delay;
+        let first_damage = current_frame == delay.wrapping_sub(1).max(1);
+        let damage = f64::from_bits(config.damage.bits());
+        let multiplier = if terrain_owner { 5 } else { 1 };
+        let mut accumulator = f64::from_bits(accumulator_bits.bits());
+        let store_accumulator = |sim: &mut Self, value: f64| {
+            let bits = canonical_f64_bits(value);
+            if let Some(anim) = sim.substrate.anims.get_mut(id) {
+                anim.damage_accumulator = NativeF64Bits::from_bits(bits);
+            }
+        };
+        let mut applied;
+        if config.phobos_damage_apply_once_per_loop {
+            // No accumulator update in this branch, including on skipped
+            // loops.
+            if !first_damage {
+                return AnimDamageStep::skip_to_middle();
+            }
+            applied = phobos_round_i32(damage).wrapping_mul(multiplier);
+        } else if delay <= 0 || damage < 1.0 {
+            let total = f64::from(multiplier) * damage + accumulator;
+            if total >= 1.0 {
+                let rounded = phobos_round_i32(total);
+                accumulator = total - f64::from(rounded);
+                applied = rounded;
+                store_accumulator(self, accumulator);
+            } else {
+                store_accumulator(self, total);
+                return AnimDamageStep::skip_to_middle();
+            }
+        } else {
+            accumulator += 1.0;
+            if accumulator < f64::from(delay) {
+                store_accumulator(self, accumulator);
+                return AnimDamageStep::skip_to_middle();
+            }
+            applied = phobos_round_i32(damage).wrapping_mul(multiplier);
+            store_accumulator(self, 0.0);
+        }
+        if applied <= 0 {
+            return AnimDamageStep::skip_to_middle();
+        }
+        let dealt_by_invoker = config
+            .phobos_damage_dealt_by_invoker
+            .unwrap_or(rules.combat_damage.anim_damage_dealt_by_invoker);
+        let apply_firepower = config
+            .phobos_damage_apply_firepower_mult
+            .unwrap_or(rules.combat_damage.anim_damage_apply_firepower_mult);
+        let mut invoker = None;
+        let mut owner_house = owner_house_slot;
+        let mut firepower = f64::from_bits(firepower_bits.bits());
+        if dealt_by_invoker {
+            invoker = invoker_slot.filter(|id| self.substrate.entities.get(*id).is_some());
+            if invoker.is_none() {
+                if let Some(owner) =
+                    owner_entity.filter(|id| self.substrate.entities.get(*id).is_some())
+                {
+                    invoker = Some(owner);
+                } else if building_anim {
+                    invoker =
+                        parent_building.filter(|id| self.substrate.entities.get(*id).is_some());
+                }
+            }
+            if invoker_house_slot.is_some() {
+                owner_house = invoker_house_slot;
+            }
+            if let Some(inv) = invoker {
+                if invoker_house_slot.is_none() {
+                    owner_house = self
+                        .substrate
+                        .entities
+                        .get(inv)
+                        .map(|entity| entity.owner());
+                }
+                if first_damage
+                    && apply_firepower
+                    && let Some(entity) = self.substrate.entities.get(inv)
+                {
+                    let multiplier = crate::sim::combat::crit::current_firepower_multiplier(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.houses,
+                        rules,
+                        entity,
+                    );
+                    firepower = multiplier;
+                    let bits = canonical_f64_bits(multiplier);
+                    if let Some(anim) = self.substrate.anims.get_mut(id) {
+                        anim.phobos_firepower_mult = NativeF64Bits::from_bits(bits);
+                    }
+                }
+            }
+            if apply_firepower {
+                applied = phobos_trunc_i32(f64::from(applied) * firepower);
+            }
+        }
+        if owner_house.is_none() {
+            if let Some(owner) =
+                owner_entity.filter(|id| self.substrate.entities.get(*id).is_some())
+            {
+                owner_house = self
+                    .substrate
+                    .entities
+                    .get(owner)
+                    .map(|entity| entity.owner());
+            } else if building_anim
+                && let Some(building) =
+                    parent_building.filter(|id| self.substrate.entities.get(*id).is_some())
+            {
+                owner_house = self
+                    .substrate
+                    .entities
+                    .get(building)
+                    .map(|entity| entity.owner());
+            }
+        }
+        let Some(coord) = anim_absolute_coord(
+            &self.substrate.entities,
+            &self.substrate.anims,
+            self.map.resolved_terrain.as_ref(),
+            id,
+        ) else {
+            return AnimDamageStep::skip_to_middle();
+        };
+        if let Some(weapon_name) = config.phobos_weapon.as_deref() {
+            if let Some(weapon) = rules.weapon(weapon_name) {
+                let target = if let Some(owner) =
+                    owner_entity.filter(|id| self.substrate.entities.get(*id).is_some())
+                {
+                    crate::sim::projectile::ProjectileTarget::Entity(owner)
+                } else if let Some(terrain) = owner_terrain {
+                    crate::sim::projectile::ProjectileTarget::Terrain(terrain)
+                } else {
+                    crate::sim::projectile::ProjectileTarget::None
+                };
+                phobos_anim_weapon_detonation(
+                    &mut self.substrate.call_follow_ups,
+                    &mut self.interner,
+                    id,
+                    weapon,
+                    applied,
+                    crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z),
+                    invoker.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
+                    owner_house,
+                    target,
+                    overlay_registry.is_some(),
+                );
+                self.apply_call_follow_ups(rules, effects);
+            }
+            // Phobos's Weapon FindOrAllocate path never falls back to the
+            // animation's own Warhead. A name with no loaded WeaponType is the
+            // blank allocated weapon (zero Damage, null Warhead/Projectile),
+            // so it has no effect; `Weapon=none` parses to null and reaches
+            // the Warhead branch above.
+            return AnimDamageStep::resume_at_continue(false);
+        }
+        let fallback = if self.interner.resolve(type_id) == "INVISO" {
+            Some(rules.bridge_warheads.c4_name.as_str())
+        } else {
+            rules.combat_damage.flame_damage2()
+        };
+        let resolved = config
+            .warhead
+            .as_deref()
+            .and_then(|name| rules.warhead(name).map(|warhead| (name, warhead)))
+            .or_else(|| {
+                fallback.and_then(|name| rules.warhead(name).map(|warhead| (name, warhead)))
+            });
+        let Some((name, warhead)) = resolved else {
+            return AnimDamageStep::skip_to_middle();
+        };
+        let warhead_ref = self.interner.intern(name);
+        AnimDamageStep::resume_at_continue(
+            crate::sim::combat::world_receiver::apply_area_damage(
+                self,
+                rules,
+                overlay_registry,
+                crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z),
+                applied,
+                warhead,
+                true,
+                (
+                    invoker.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
+                    owner_house,
+                    warhead_ref,
+                ),
+                effects,
+            )
+            .bridge_state_changed,
+        )
     }
 
     /// AnimClass::AI424513..424647, after the stage/timer commit. Debit the
@@ -1024,14 +1317,24 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) -> AnimDamageStep {
         let ares = rules.ares_form();
-        let Some(anim) = self.anim(id) else {
-            return false;
-        };
-        if !deals_frame_damage(config, anim) {
-            return false;
+        {
+            let Some(anim) = self.anim(id) else {
+                return AnimDamageStep::resume_at_continue(false);
+            };
+            if !deals_frame_damage(config, anim) {
+                return AnimDamageStep::resume_at_continue(false);
+            }
         }
+        if rules.phobos() {
+            // Phobos's hook patches Ares's 0x424538 hook and runs at
+            // 0x42453E, so it takes precedence whenever Phobos is on.
+            return self.anim_frame_damage_phobos(id, config, rules, overlay_registry, effects);
+        }
+        let Some(anim) = self.anim(id) else {
+            return AnimDamageStep::resume_at_continue(false);
+        };
         let damage = f64::from_bits(config.damage.bits());
         // 0x00424538..0x0042455E: an owner whose WhatAmI is Terrain (0x24)
         // scales Damage by 5.0 (0x007E3568). A tree owner is kept in
@@ -1086,7 +1389,7 @@ impl Simulation {
                 counted < 1.0
             };
             if short {
-                return false;
+                return AnimDamageStep::resume_at_continue(false);
             }
             let whole = if delayed {
                 ares_truncate(damage).wrapping_mul(multiplier)
@@ -1094,7 +1397,7 @@ impl Simulation {
                 ares_truncate(counted)
             };
             if whole < 1 || no_effects {
-                return false;
+                return AnimDamageStep::resume_at_continue(false);
             }
             store(
                 self,
@@ -1126,7 +1429,7 @@ impl Simulation {
                     overlay_registry.is_some(),
                 );
                 self.apply_call_follow_ups(rules, effects);
-                return false;
+                return AnimDamageStep::resume_at_continue(false);
             }
             whole
         } else {
@@ -1134,7 +1437,7 @@ impl Simulation {
             let accumulated = accumulator + increment;
             store(self, accumulated);
             if !(accumulated >= 1.0) || no_effects {
-                return false;
+                return AnimDamageStep::resume_at_continue(false);
             }
             //4245AC..4245D5 consumes Math7C5F00's low signed32 result, including
             // masked conversion/overflow, and subtracts that signed integer.
@@ -1159,7 +1462,7 @@ impl Simulation {
         let Some((name, warhead)) =
             warhead_name.and_then(|name| rules.warhead(name).map(|warhead| (name, warhead)))
         else {
-            return false;
+            return AnimDamageStep::resume_at_continue(false);
         };
         let Some(coord) = anim_absolute_coord(
             &self.substrate.entities,
@@ -1167,25 +1470,104 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             id,
         ) else {
-            return false;
+            return AnimDamageStep::resume_at_continue(false);
         };
         let warhead_ref = self.interner.intern(name);
-        crate::sim::combat::world_receiver::apply_area_damage(
-            self,
-            rules,
-            overlay_registry,
-            crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z),
-            whole,
-            warhead,
-            true,
-            (
-                crate::sim::combat::RAD_NO_ATTACKER,
-                source_house,
-                warhead_ref,
-            ),
-            effects,
+        AnimDamageStep::resume_at_continue(
+            crate::sim::combat::world_receiver::apply_area_damage(
+                self,
+                rules,
+                overlay_registry,
+                crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z),
+                whole,
+                warhead,
+                true,
+                (
+                    crate::sim::combat::RAD_NO_ATTACKER,
+                    source_house,
+                    warhead_ref,
+                ),
+                effects,
+            )
+            .bridge_state_changed,
         )
-        .bridge_state_changed
+    }
+}
+
+/// Phobos `WeaponTypeExt::DetonateAt` from the animation-damage hook: Phobos
+/// `BulletExt::Detonate` creates a bullet of the weapon's projectile at the
+/// animation's coordinates with its `pTarget` set to the owner object, the
+/// detonation source/damage/house and the weapon itself installed, marks it
+/// instant and explodes it once. This is [`ProjectileDetonationReason::
+/// AttachEffectShot`] (no cluster loop); the target is the animation's owner
+/// object rather than Ares's looked-up cell.
+#[allow(clippy::too_many_arguments)]
+fn phobos_anim_weapon_detonation(
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    id: AnimId,
+    weapon: &crate::rules::weapon_type::WeaponType,
+    damage: i32,
+    coord: crate::sim::projectile::ProjectileCoord,
+    source_id: u64,
+    source_house: Option<InternedId>,
+    target: crate::sim::projectile::ProjectileTarget,
+    registry: bool,
+) {
+    let Some(warhead) = weapon.warhead.as_deref() else {
+        return;
+    };
+    let payload = crate::sim::projectile::ProjectilePayload::new(
+        damage,
+        interner.intern(warhead),
+        weapon
+            .projectile
+            .as_deref()
+            .map(|name| interner.intern(name)),
+        weapon.bright,
+    )
+    .with_installed_weapon(Some(interner.intern(&weapon.id)))
+    .with_source_house(source_house);
+    let detonation = crate::sim::projectile::ProjectileDetonation {
+        projectile_id: id,
+        source_id,
+        target,
+        impact: coord,
+        payload,
+        reason: crate::sim::projectile::ProjectileDetonationReason::AttachEffectShot,
+    };
+    call_follow_ups.push(crate::sim::world::CallFollowUp::LogicDetonation {
+        detonation,
+        registry,
+    });
+}
+
+fn canonical_f64_bits(value: f64) -> u64 {
+    if value.is_nan() {
+        0x7ff8_0000_0000_0000
+    } else {
+        value.to_bits()
+    }
+}
+
+/// `static_cast<int>(std::round(value))` as MSVC x86 compiles it: round half
+/// away from zero, then `cvttsd2si` (out of range / NaN -> `INT_MIN`).
+fn phobos_round_i32(value: f64) -> i32 {
+    let rounded = value.round();
+    if rounded.is_finite() && rounded >= f64::from(i32::MIN) && rounded < 2_147_483_648.0 {
+        rounded as i32
+    } else {
+        i32::MIN
+    }
+}
+
+/// `static_cast<int>(value)` as MSVC x86 compiles it: truncate toward zero,
+/// out of range / NaN -> `INT_MIN`.
+fn phobos_trunc_i32(value: f64) -> i32 {
+    if value.is_finite() && value >= f64::from(i32::MIN) && value < 2_147_483_648.0 {
+        value.trunc() as i32
+    } else {
+        i32::MIN
     }
 }
 
@@ -1489,6 +1871,13 @@ impl Simulation {
 /// the delay countdown reaches zero (`0x004243A1`) or a `Next=` type takes
 /// over (`0x00424925`).
 ///
+/// Phobos `AnimClass_Start_DetachedReport` hooks `0x00424CF1` for 6 bytes,
+/// replacing `mov al, [esi+0x198]` (resuming at `0x00424CF7`). When the
+/// type's `DetachedReport=` is a valid Voc index it calls
+/// `VocClass::PlayAt @ 0x007509E0` with the anim's `GetCoords()` and a null
+/// handle before the silent check, so the cue is independent of the
+/// `StartSound=` handle and still plays under `NoEffects`.
+///
 /// `AnimType+0x2F8` is one slot: `AnimTypeClass::ReadINI @ 0x00427D00`
 /// reads `Report=` into it only when `StartSound=` resolved to `-1`
 /// (`0x00428344..0x004283BC`); `config.start_sound` holds that slot.
@@ -1498,16 +1887,16 @@ impl Simulation {
 pub(super) fn anim_start(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
-    interner: &StringInterner,
+    interner: &mut StringInterner,
     terrain_objects: &mut TerrainObjectStore,
     ore_growth_config: &OreGrowthConfig,
     ore_growth_state: &mut OreGrowthState,
+    session: &crate::sim::scenario_session::ScenarioSession,
     rng: &mut SimRng,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1519,7 +1908,25 @@ pub(super) fn anim_start(
     config: &AnimTypeRuntimeConfig,
     rules: &RuleSet,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
+    // Phobos `AnimClass_Start_DetachedReport` @ 0x00424CF1: the hook runs
+    // before the silent check at 0x00424CF7, so this cue plays even when
+    // `NoEffects` is set and never owns the anim's StartSound handle.
+    if rules.phobos()
+        && let Some(detached_report) = config.phobos_detached_report.as_deref()
+        && let Some(world) = anim_absolute_coord(
+            &substrate.entities,
+            &substrate.anims,
+            resolved_terrain.as_ref(),
+            id,
+        )
+    {
+        sounds.emit(SimSoundEvent::voc_at_world_coord(
+            rules.sound_name(detached_report),
+            world,
+        ));
+    }
     let sound_name = substrate.anims.get(id).and_then(|anim| {
         (!anim.no_effects())
             .then(|| config.start_sound.as_deref())
@@ -1576,11 +1983,12 @@ pub(super) fn anim_start(
             terrain_objects,
             ore_growth_config,
             ore_growth_state,
+            session,
             rng,
             native_unique_ids_slot,
             lifecycle_test_events,
+            sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -1592,6 +2000,7 @@ pub(super) fn anim_start(
             config,
             rules,
             overlay_registry,
+            houses,
         );
     }
 
@@ -1671,13 +2080,13 @@ pub(super) fn begin_chain_reaction<'r>(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
     alpha_shapes: &mut AlphaShapes,
     coord: AnimWorldCoord,
     location: AnimWorldCoord,
     rules: &'r RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) -> Result<Option<ChainReaction<'r>>, AnimSpawnError> {
     let ares = rules.ares_form();
     let registry = rules.overlay_registry();
@@ -1789,7 +2198,6 @@ pub(super) fn begin_chain_reaction<'r>(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             &mut map.resolved_terrain,
             &map.shared_cell_dummy,
             &mut map.overlay_grid,
@@ -1800,6 +2208,7 @@ pub(super) fn begin_chain_reaction<'r>(
             descriptor,
             child_coord,
             AnimConstructorInput::Runtime,
+            houses,
         ) {
             Ok(child) => {
                 // 424E72..424E95 assigns Convert and retained Cell
@@ -1896,15 +2305,16 @@ pub(super) fn finish_chain_reaction(
 fn anim_middle(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
-    interner: &StringInterner,
+    interner: &mut StringInterner,
     terrain_objects: &mut TerrainObjectStore,
     ore_growth_config: &OreGrowthConfig,
     ore_growth_state: &mut OreGrowthState,
+    session: &crate::sim::scenario_session::ScenarioSession,
     rng: &mut SimRng,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1916,6 +2326,7 @@ fn anim_middle(
     config: &AnimTypeRuntimeConfig,
     rules: &RuleSet,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     if let Some(kind) = config
         .spawns_particle
@@ -1933,10 +2344,8 @@ fn anim_middle(
                 native_unique_ids_slot,
                 lifecycle_test_events,
                 projectiles,
-                waves,
                 resolved_terrain.as_ref(),
                 shared_cell_dummy,
-                smudge_grid_slot.as_ref(),
                 alpha_shapes,
                 id,
                 kind,
@@ -1953,9 +2362,7 @@ fn anim_middle(
                     native_unique_ids_slot,
                     lifecycle_test_events,
                     projectiles,
-                    waves,
                     resolved_terrain.as_ref(),
-                    smudge_grid_slot.as_ref(),
                     alpha_shapes,
                     kind,
                     glam::IVec3::new(coord.x, coord.y, coord.z),
@@ -1964,7 +2371,8 @@ fn anim_middle(
             }
         }
     }
-    if !(config.scorch || config.crater) {
+    let phobos_fire = rules.phobos() && (config.scorch || config.flamer);
+    if !(config.scorch || config.crater) && !phobos_fire {
         return;
     }
     let (Some(stored), Some(coord)) = (
@@ -1987,6 +2395,61 @@ fn anim_middle(
     if stored.z.wrapping_sub(ground) >= ANIM_MIDDLE_MAX_HEIGHT {
         return;
     }
+    if phobos_fire {
+        let parent = substrate.anims.get(id).map(|anim| {
+            let land_type = resolved_terrain
+                .as_ref()
+                .map(|terrain| {
+                    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+                    let cell = cells.lookup_world(coord.x, coord.y);
+                    let land_type = cells.land_type(cell);
+                    u8::try_from(land_type).unwrap_or(u8::MAX)
+                })
+                .unwrap_or(0);
+            crate::sim::anim_class::phobos_fire::FireAnimParent {
+                coord: AnimWorldCoord {
+                    x: coord.x,
+                    y: coord.y,
+                    z: coord.z,
+                },
+                land_type,
+                owner_house: anim.owner_house,
+                owner_object: anim.owner_entity,
+                invoker: anim.invoker,
+                invoker_house: anim.invoker_house,
+            }
+        });
+        if let Some(parent) = parent {
+            let mut world = crate::sim::anim_class::phobos_fire::FireAnimWorld {
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                alpha_shapes,
+                houses,
+                rules,
+            };
+            crate::sim::anim_class::phobos_fire::spawn_phobos_fire_anims(
+                &mut world, parent, config,
+            );
+        }
+    }
+    if !(config.scorch || config.crater) {
+        return;
+    }
     // The middle frame's size is on the ART entry, which the lookup
     // finds by the name in ASCII uppercase, on the stack.
     let (width, height) = substrate
@@ -2002,6 +2465,13 @@ fn anim_middle(
         force_big_craters: config.force_big_craters,
         width,
         height,
+        // Phobos `AnimClass_Middle_CraterDestroyTiberium` @ 0x004250E1:
+        // `Crater.DestroyTiberium=` overrides the `[General]` default; with
+        // Phobos off the stock `Reduce_Tiberium` call always runs.
+        destroy_tiberium: !rules.phobos()
+            || config
+                .phobos_crater_destroy_tiberium
+                .unwrap_or(rules.general.anim_crater_destroy_tiberium),
     };
     let coord = crate::sim::smudge_grid::SimCoord {
         x: coord.x,
@@ -2051,10 +2521,8 @@ fn ares_spawn_particles_around(
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     terrain: Option<&ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     id: AnimId,
     kind: crate::rules::particle_type::ParticleTypeId,
@@ -2116,9 +2584,7 @@ fn ares_spawn_particles_around(
             native_unique_ids_slot,
             lifecycle_test_events,
             projectiles,
-            waves,
             terrain,
-            smudge_grid,
             alpha_shapes,
             kind,
             glam::IVec3::new(x, y, z),
@@ -2156,6 +2622,7 @@ pub(super) fn switch_anim_type(
     next: &str,
     rules: &RuleSet,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     // `Next=` is held as a name and interned only once its config is
     // found: a switch can be the name's first use, and interned ids are
@@ -2231,6 +2698,11 @@ pub(super) fn switch_anim_type(
     substrate.anims.note_look(id);
     if let Some(anim) = substrate.anims.get_mut(id) {
         anim.type_id = type_id;
+        anim.phobos_attached_position = if rules.phobos() {
+            config.phobos_attached_anim_position
+        } else {
+            crate::rules::art_data::AttachedAnimPosition::Default
+        };
         anim.damage_accumulator = NativeF64Bits::POSITIVE_ZERO;
         anim.effective_end = effective_end;
         anim.effective_loop_end = effective_loop_end;
@@ -2251,16 +2723,16 @@ pub(super) fn switch_anim_type(
     anim_start(
         object_placement_scope_depth,
         substrate,
-        &*interner,
+        interner,
         terrain_objects,
         ore_growth_config,
         ore_growth_state,
+        session,
         rng,
         native_unique_ids_slot,
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -2272,7 +2744,35 @@ pub(super) fn switch_anim_type(
         config,
         rules,
         overlay_registry,
+        houses,
     );
+    // `Next=` replaces the anim's Type, so its Layer and UseObjectLayer answer
+    // may change. Unattached anims update only when the resolved layer differs;
+    // an attached anim's layer is refreshed only by the Phobos Jumpjet/Fly
+    // HasParachute DisplayClass::Submit wrapper, never by Next= itself.
+    refresh_anim_display_after_type_switch(
+        substrate,
+        &*interner,
+        resolved_terrain.as_ref(),
+        id,
+        rules,
+    );
+}
+
+fn refresh_anim_display_after_type_switch(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: AnimId,
+    rules: &RuleSet,
+) {
+    let Some(anim) = substrate.anims.get(id) else {
+        return;
+    };
+    if anim.owner_entity.is_some() || anim.owner_terrain.is_some() {
+        return;
+    }
+    super::submit_anim_display(substrate, interner, terrain, id, rules);
 }
 
 /// The damage step's gate (`AnimClass::AI 0x00424513..0x00424532`): the

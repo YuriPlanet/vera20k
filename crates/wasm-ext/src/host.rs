@@ -43,7 +43,14 @@ pub(crate) struct Ctx {
     pub client_init: bool,
     /// Client modules: `client_random`'s xorshift64 state, never 0.
     pub rng: u64,
+    /// Decoder modules: the session blob `session_blob` hands out.
+    pub session: Arc<[u8]>,
+    /// Decoder modules: the lines `log` wrote, the latest [`MAX_DECODER_LOG`].
+    pub decoder_log: Vec<String>,
 }
+
+/// The decoder log lines a context keeps.
+pub(crate) const MAX_DECODER_LOG: usize = 64;
 
 // SAFETY: `host` and `client` are non-null only inside a module call, which
 // holds the `&mut dyn SimHost` or `&mut dyn ClientHost` it came from for its
@@ -64,6 +71,8 @@ impl Ctx {
             budget: 0,
             client_init: false,
             rng: 1,
+            session: Arc::from(&[][..]),
+            decoder_log: Vec::new(),
         }
     }
 }

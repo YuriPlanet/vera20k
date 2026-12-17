@@ -423,7 +423,7 @@ impl MapElectricBoltObservation {
                 "spawn_timer_bits": system.spawn_timer().bits(),
                 "in_limbo": system.in_limbo(),
                 "display_layer": sim.display_layers().layer_of(id).map(|layer| layer.index()),
-                "done_spawning": system.done_spawning(), "in_logic_vector": system.in_logic_vector(),
+                "done_spawning": system.done_spawning(), "in_logic_vector": sim.in_logic_vector(id),
                 "owner_entity": system.owner_entity(), "attached_entity": match system.target_ref() { Some(crate::sim::combat::TargetKind::Entity(id)) => Some(id), _ => None },
                 "particles": particles}));
         }
@@ -511,7 +511,7 @@ impl MapEffectObservation {
                 "owner_house": debris.owner_house().map(|owner| sim.interner().resolve(owner)),
                 "stored_leptons": [location.x, location.y, location.z],
                 "duration": debris.duration(), "marked_for_deletion": debris.marked_for_deletion(),
-                "in_logic_vector": debris.in_logic_vector(),
+                "in_logic_vector": sim.in_logic_vector(id),
                 "object_alive": lifecycle.object_alive(), "in_limbo": lifecycle.in_limbo(),
                 "bounce_position_bits": bounce.position().map(|value| value.bits()),
                 "bounce_velocity_bits": bounce.velocity().map(|value| value.bits())})
@@ -524,7 +524,7 @@ impl MapEffectObservation {
                 json!({"stable_id": id, "native_id": bullet.native_unique_id(),
                     "weapon": weapon, "type_id": type_id, "source_id": bullet.source_id(),
                     "physical_leptons": [bullet.position().x, bullet.position().y, bullet.position().z],
-                    "in_logic_vector": bullet.in_logic_vector(), "awaiting_anim": bullet.awaiting_anim(),
+                    "in_logic_vector": sim.in_logic_vector(id), "awaiting_anim": bullet.awaiting_anim(),
                     "visual_frame": bullet.visual().runtime_frame,
                     "visual_countdown": bullet.visual().runtime_countdown})
             }).collect::<Vec<_>>()
@@ -538,7 +538,7 @@ impl MapEffectObservation {
                         "type_id": sim.interner().resolve(anim.type_id()),
                         "stored_leptons": [anim.world_coord().x, anim.world_coord().y, anim.world_coord().z],
                         "physical_leptons": absolute, "owner_entity": anim.owner_entity(),
-                        "in_logic_vector": anim.in_logic_vector(), "completed": anim.completed(),
+                        "in_logic_vector": sim.in_logic_vector(id), "completed": anim.completed(),
                         "effective_end": anim.effective_end(), "effective_loop_end": anim.effective_loop_end(),
                         "draw_flags": anim.draw_flags(), "z_adjust": anim.z_adjust(),
                         "hidden": anim.draw_runtime().hidden,
@@ -552,7 +552,7 @@ impl MapEffectObservation {
                 let target = wave.target();
                 let polygon = wave.sonic_draw_geometry([0, 0]).map(|geometry| geometry.polygon);
                 json!({"stable_id": id, "wave_type": wave.wave_type(), "owner_id": wave.owner_id(),
-                    "in_logic_vector": wave.in_logic_vector(), "lifetime": wave.lifetime(),
+                    "in_logic_vector": sim.in_logic_vector(id), "lifetime": wave.lifetime(),
                     "active_geometry": wave.active_geometry(), "decaying": wave.decaying(),
                     "direction_octant": wave.direction_octant(),
                     "source_leptons": [source.x, source.y, source.z],

@@ -332,7 +332,6 @@ fn fixture() -> (Simulation, RuleSet, InternedId) {
             .get_mut_with_status_for_test(actor)
             .unwrap();
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-        entity.seldom.in_logic_vector.set_for_test(true);
         entity.locomotor = Some(
             crate::sim::movement::locomotor::LocomotorState::from_object_type(
                 rules.object("TEST").unwrap(),
@@ -2775,9 +2774,7 @@ fn selected_active_units_without_planned_nodes_draw_destination_and_badges() {
         entity
             .navigation
             .set_nav_com_for_test(Some(NavTargetRef::cell(target.0, target.1)));
-        if selected {
-            entity.seldom.selection.select();
-        }
+        sim.substrate.entities.set_selected_for_test(id, selected);
     }
 
     let graph = sim.planning_draw_graph(owner, None, None);
@@ -3059,7 +3056,7 @@ fn selected_structures_aircraft_allies_and_custom_grants_follow_active_action_ru
         entity
             .navigation
             .set_nav_com_for_test(Some(NavTargetRef::cell(dest.0, dest.1)));
-        entity.seldom.selection.select();
+        sim.substrate.entities.set_selected_for_test(id, true);
     }
     {
         sim.substrate
@@ -3072,8 +3069,7 @@ fn selected_structures_aircraft_allies_and_custom_grants_follow_active_action_ru
             .attack_target_mut_for_test(4)
             .unwrap()
             .set_for_test(Some(TargetKind::Entity(3)));
-        let structure = sim.substrate.entities.get_mut(4).unwrap();
-        structure.seldom.selection.select();
+        sim.substrate.entities.set_selected_for_test(4, true);
     }
 
     // Without custom grants: ally (1), attacking structure (4), and aircraft (5) draw;
@@ -3390,7 +3386,7 @@ fn planned_harvest_for_two_units_keeps_one_shared_waypoint_after_group_spread() 
     use crate::sim::combat::TargetKind;
     use crate::sim::command::{Command, CommandEnvelope, CommandSender};
     use crate::sim::mission::MissionType;
-    use crate::sim::world::command_schedule::adjust_staged_megamission_destinations;
+    use crate::sim::world::group_orders::adjust_staged_megamission_destinations;
 
     let (mut sim, rules, owner) = fixture();
     let mut group: Vec<CommandEnvelope> = [1u64, 2]
@@ -3410,26 +3406,9 @@ fn planned_harvest_for_two_units_keeps_one_shared_waypoint_after_group_spread() 
         })
         .collect();
     adjust_staged_megamission_destinations(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.substrate.slave_managers,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.fog,
-        &sim.house_alliances,
-        &*sim.team_script_vm,
-        &sim.houses,
+        sim.entry_reads(&rules),
         sim.map.zone_grid.as_ref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
         &mut group,
-        &rules,
         None,
     );
     for command in &group {

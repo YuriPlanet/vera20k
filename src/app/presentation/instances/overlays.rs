@@ -23,8 +23,8 @@ use crate::rules::overlay_types::OverlayTypeFlags;
 use crate::rules::overlay_types::is_bridge_overlay_index;
 
 use super::helpers::{
-    ANIM_DRAW_DEPTH_BIAS_PX, TacticalAdmission, apply_shape_z_adjust, compute_sprite_depth_params,
-    in_view, projection_admitted,
+    ANIM_DRAW_DEPTH_BIAS_PX, LocalTacticalView, apply_shape_z_adjust, compute_sprite_depth_params,
+    in_view,
 };
 
 /// Map terrain entries remain the render metadata source, but once rules-backed
@@ -270,8 +270,8 @@ pub(crate) struct DisplayEffectInputs<'a> {
 impl DisplayEffectInputs<'_> {
     /// The battlefield every Display member is admitted in, as gamemd
     /// admits them all in one rect (Tactical6D2140, 0xB0CE28).
-    pub(crate) fn tactical_admission(&self) -> TacticalAdmission {
-        TacticalAdmission::of(self.camera, self.tactical, self.zoom)
+    pub(crate) fn tactical_admission(&self) -> LocalTacticalView {
+        LocalTacticalView::from_viewport(self.camera, self.tactical, self.zoom)
     }
 }
 
@@ -344,9 +344,9 @@ fn anim_draw_point(
     frame: &crate::app::presentation::frame::PresentationFrame,
     anim: &crate::sim::anim_class::AnimObject,
     id: u64,
-    view: TacticalAdmission,
+    view: LocalTacticalView,
 ) -> Option<AnimDrawPoint> {
-    anim_screen_point(frame, anim, id).filter(|point| projection_admitted(point.center, view))
+    anim_screen_point(frame, anim, id).filter(|point| view.contains_world_point(point.center))
 }
 
 /// Building slot Anim `id`, when its Display encounter can reach its
@@ -357,7 +357,7 @@ pub(super) fn admitted_slot_anim<'a>(
     sim: &'a crate::sim::world::Simulation,
     frame: &crate::app::presentation::frame::PresentationFrame,
     id: u64,
-    view: TacticalAdmission,
+    view: LocalTacticalView,
 ) -> Option<&'a crate::sim::anim_class::AnimObject> {
     sim.anim(id)
         .filter(|anim| anim.is_building_anim() && anim_draw_point(frame, anim, id, view).is_some())
@@ -438,10 +438,9 @@ fn passed_by_effect_plans_nothing(
     if let EffectKind::Anim(_) = member.kind {
         return input.sim.anim(id).is_none_or(|anim| {
             anim_screen_point(input.frame, anim, id).is_none_or(|point| {
-                !projection_admitted(
-                    point.for_draw(input.unit_motion).center,
-                    input.tactical_admission(),
-                )
+                !input
+                    .tactical_admission()
+                    .contains_world_point(point.for_draw(input.unit_motion).center)
             })
         });
     }
@@ -553,7 +552,7 @@ pub(crate) fn build_display_effect_instances_with_stats(
         let member = &member;
         let admitted = member
             .point()
-            .is_some_and(|point| projection_admitted(point, admission));
+            .is_some_and(|point| admission.contains_world_point(point));
         if !admitted {
             debug_assert!(
                 passed_by_effect_plans_nothing(input, member, &context, ground_order),
@@ -844,6 +843,8 @@ pub(crate) fn build_display_effect_instances_with_stats(
                             anim,
                             drawn_coord,
                         ),
+                        extra_shadow: !input.rules.phobos()
+                            || config.is_none_or(|config| config.phobos_extra_shadow),
                     },
                     pieces,
                 )

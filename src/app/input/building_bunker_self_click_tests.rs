@@ -457,7 +457,9 @@ fn stock_installed_tank_bunker_self_click_is_inert_but_its_tank_can_deploy() {
             serde_json::to_value(b.building.bunker_runtime).unwrap()["state"],
             "Occupied"
         );
-        assert!(!t_status.in_limbo() && t_status.in_playfield() && !t.seldom.selection.is_selected());
+        assert!(
+            !t_status.in_limbo() && t_status.in_playfield() && !sim.entities().is_selected(tank)
+        );
     }
     let hover = point_select(&mut scene, bunker, &local);
     let before = query_snapshot(&scene, bunker, tank);

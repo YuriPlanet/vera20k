@@ -679,6 +679,21 @@ impl RuleSet {
             )
             .hash(&mut hasher);
         }
+        if self.phobos()
+            && (self.combat_damage.anim_damage_dealt_by_invoker
+                || self.combat_damage.anim_damage_apply_firepower_mult)
+        {
+            // Phobos anim damage attribution/firepower globals change how every
+            // animation's damage is resolved. Tagged only when enabled so a
+            // Phobos game not using them keeps its earlier digest.
+            b"phobos-anim-damage-globals-v1".hash(&mut hasher);
+            self.combat_damage
+                .anim_damage_dealt_by_invoker
+                .hash(&mut hasher);
+            self.combat_damage
+                .anim_damage_apply_firepower_mult
+                .hash(&mut hasher);
+        }
         if self.phobos {
             // `InfantryAutoDeploy` changes whether a computer infantryman
             // leaves the Foot body for the deploy arm. Keep stock data out of
@@ -3342,6 +3357,11 @@ impl RuleSet {
                 wake_globals.hash(&mut hasher);
                 type_wakes.hash(&mut hasher);
             }
+            let fire_globals = (&general.small_fire.name, &general.large_fire.name);
+            if !fire_globals.0.is_empty() || !fire_globals.1.is_empty() {
+                b"phobos-fire-anim-globals-v1".hash(&mut hasher);
+                fire_globals.hash(&mut hasher);
+            }
         }
         if self.npatch() {
             b"npatch-features-v1".hash(&mut hasher);
@@ -4145,6 +4165,9 @@ impl RuleSet {
         types.extend(self.art_registry.scheduler_anim_types().iter().cloned());
         let mut phobos_anim_owners = Vec::new();
         let mut phobos_death_fact_flags = Vec::new();
+        let mut phobos_anim_fire = Vec::new();
+        let mut phobos_anim_elements = Vec::new();
+        let mut phobos_crater_destroy = Vec::new();
         let mut kratos_anim_damage_types = Vec::new();
         for name in types {
             name.hash(hasher);
@@ -4189,10 +4212,58 @@ impl RuleSet {
                     || config.phobos_create_unit_inherit_turret_facings
                 {
                     phobos_death_fact_flags.push((
-                        name,
+                        name.clone(),
                         config.phobos_create_unit_inherit_facings,
                         config.phobos_create_unit_inherit_turret_facings,
                     ));
+                }
+                if config.phobos_fire_behavior_custom() {
+                    phobos_anim_fire.push((
+                        name.clone(),
+                        (
+                            config.phobos_constrain_fire_anims_to_cell_spots,
+                            config.phobos_fire_anim_disallowed_land_types,
+                            config.phobos_attach_fire_anims_to_parent,
+                            config.phobos_small_fire_count,
+                            config.phobos_small_fire_anims.clone(),
+                            config.phobos_small_fire_chances.clone(),
+                            config.phobos_small_fire_distances.clone(),
+                        ),
+                        (
+                            config.phobos_large_fire_count,
+                            config.phobos_large_fire_anims.clone(),
+                            config.phobos_large_fire_chances.clone(),
+                            config.phobos_large_fire_distances.clone(),
+                            config.phobos_explode_on_water,
+                            config.phobos_warhead_detonate,
+                            config.phobos_wake_anim.clone(),
+                            config.phobos_splash_anims.clone(),
+                            config.phobos_splash_anims_pick_random,
+                        ),
+                    ));
+                }
+                let attached_position = config.phobos_attached_anim_position;
+                if config.phobos_layer_use_object_layer.is_some()
+                    || attached_position != crate::rules::art_data::AttachedAnimPosition::Default
+                    || config.phobos_weapon.is_some()
+                    || config.phobos_damage_delay != 0
+                    || config.phobos_damage_dealt_by_invoker.is_some()
+                    || config.phobos_damage_apply_once_per_loop
+                    || config.phobos_damage_apply_firepower_mult.is_some()
+                {
+                    phobos_anim_elements.push((
+                        name.clone(),
+                        config.phobos_layer_use_object_layer,
+                        attached_position,
+                        config.phobos_weapon.clone(),
+                        config.phobos_damage_delay,
+                        config.phobos_damage_dealt_by_invoker,
+                        config.phobos_damage_apply_once_per_loop,
+                        config.phobos_damage_apply_firepower_mult,
+                    ));
+                }
+                if let Some(destroy) = config.phobos_crater_destroy_tiberium {
+                    phobos_crater_destroy.push((name.clone(), destroy));
                 }
             }
         }
@@ -4203,6 +4274,21 @@ impl RuleSet {
         if !phobos_death_fact_flags.is_empty() {
             b"phobos-anim-death-facts-v1".hash(hasher);
             phobos_death_fact_flags.hash(hasher);
+        }
+        if !phobos_anim_fire.is_empty() {
+            b"phobos-anim-fire-v1".hash(hasher);
+            phobos_anim_fire.hash(hasher);
+        }
+        if !phobos_anim_elements.is_empty() {
+            b"phobos-anim-elements-v1".hash(hasher);
+            phobos_anim_elements.hash(hasher);
+        }
+        if self.phobos()
+            && (!self.general.anim_crater_destroy_tiberium || !phobos_crater_destroy.is_empty())
+        {
+            b"phobos-anim-crater-destroy-v1".hash(hasher);
+            self.general.anim_crater_destroy_tiberium.hash(hasher);
+            phobos_crater_destroy.hash(hasher);
         }
         if self.kratos() && include_kratos_anim_damage {
             b"kratos-anim-damage-types-v1".hash(hasher);
@@ -4896,5 +4982,71 @@ mod tests {
             corridor.matches_previous_simulation_save(&corridor_ini, old_pathfinder),
             "the pre-base-normal pathfinder fallback still matches"
         );
+    }
+
+    #[test]
+    fn phobos_extra_shadow_only_art_key_keeps_simulation_config_hash() {
+        let rules_for = |extra_shadow: bool| {
+            let art_text = format!(
+                "[FIRE]\nStart=0\nRate=1\nScorch=yes\nExtraShadow={}\n",
+                if extra_shadow { "yes" } else { "no" }
+            );
+            let art_ini = IniFile::from_str(&art_text);
+            let mut rules = RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
+                &IniFile::from_str("[General]\nPhobos=yes\n[Animations]\n0=FIRE\n"),
+                &art_ini,
+                &[],
+            )
+            .unwrap();
+            let mut art = crate::rules::art_data::ArtRegistry::from_ini(&art_ini);
+            art.bind_anim_frame_count_for_test("FIRE", 2);
+            rules.install_art_fixture(art);
+            rules
+        };
+        let yes = rules_for(true);
+        let no = rules_for(false);
+        assert!(yes.simulation_config_hash() != 0);
+        assert_eq!(
+            yes.simulation_config_hash(),
+            no.simulation_config_hash(),
+            "ExtraShadow changes only presentation and stays out of the simulation digest"
+        );
+    }
+
+    #[test]
+    fn phobos_anim_damage_and_attach_fields_enter_the_config_hash() {
+        let hash = |art: &str, global: &str| {
+            let rules = IniFile::from_str(&format!(
+                "[General]\nPhobos=yes\n{global}[Animations]\n0=KRAT\n"
+            ));
+            let art = IniFile::from_str(&format!("[KRAT]\nRate=450\n{art}"));
+            let mut processed = RuleSet::from_ini_with_fixed_art_for_test(&rules, &art).unwrap();
+            processed.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+            processed.simulation_config_hash()
+        };
+        let base = hash("", "");
+        assert_eq!(base, hash("AttachedAnimPosition=default\n", ""));
+        assert_eq!(
+            base,
+            hash(
+                "Damage.DealtByInvoker=<default>\nDamage.ApplyFirepowerMult=<default>\n",
+                ""
+            )
+        );
+        assert_ne!(base, hash("", "AnimDamage.DealtByInvoker=yes\n"));
+        assert_ne!(base, hash("", "AnimDamage.ApplyFirepowerMult=yes\n"));
+        for art in [
+            "AttachedAnimPosition=center\n",
+            "AttachedAnimPosition=ground\n",
+            "Layer.UseObjectLayer=yes\n",
+            "Layer.UseObjectLayer=no\n",
+            "Damage.Delay=3\n",
+            "Damage.DealtByInvoker=yes\n",
+            "Damage.ApplyOncePerLoop=yes\n",
+            "Damage.ApplyFirepowerMult=yes\n",
+            "Weapon=WZAP\n",
+        ] {
+            assert_ne!(base, hash(art, ""), "{art}");
+        }
     }
 }

@@ -458,11 +458,9 @@ mod tests {
         let mut sim_ser = rival_arena(&rules, 0x81);
         let id_par = spawn_anim(&mut sim_par, &rules, "PUFF", 3);
         let id_ser = spawn_anim(&mut sim_ser, &rules, "PUFF", 3);
-        use crate::sim::anim_class::AnimTouchReader;
         use crate::sim::touch_log::Touched;
 
-        let reader = AnimTouchReader::ExpiryListeners;
-        let _ = sim_par.substrate.anims.take_touched(reader);
+        let _ = sim_par.substrate.anims.take_touched();
         assert_eq!(id_par, id_ser);
 
         // Step 1: first_ai_guard clears purely.
@@ -526,7 +524,7 @@ mod tests {
         assert!(apply_pure_anim_batch(&mut sim_par.substrate.anims, &[id_par], &plans).is_empty());
 
         assert!(matches!(
-            sim_par.substrate.anims.take_touched(reader),
+            sim_par.substrate.anims.take_touched(),
             Touched::Ids(ids) if ids.is_empty()
         ));
 

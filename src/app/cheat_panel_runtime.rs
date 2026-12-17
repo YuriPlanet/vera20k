@@ -359,15 +359,15 @@ pub fn service(
         .and_then(|owner| rt.simulation.houses().get(&owner))
         .map_or(0, |house| house.economy().credits());
     let selected_units = current_owner.map_or(0, |owner| {
-        rt.simulation
-            .entities()
-            .values_with_status()
+        let entities = rt.simulation.entities();
+        entities
+            .selected_ids()
+            .filter_map(|id| entities.get_with_status(id))
             .filter(|(e, status)| {
                 e.owner() == owner
                     && status.is_object_alive()
                     && !status.is_dying()
                     && e.category() != EntityCategory::Structure
-                    && e.seldom.selection.is_selected()
             })
             .count()
     });

@@ -4,8 +4,8 @@
 //! [`ModifierStore`] is the one owner: it holds every modifier by handle,
 //! expires them in the module phase, drops those of a removed object, and is
 //! saved and hashed with the modules. Each object with modifiers carries
-//! derived stats and counts by origin and group in [`ModifierTerms`] in
-//! `Seldom`. The store rebuilds them on addition, removal, expiry and load.
+//! derived stats and counts by origin and group in [`ModifierTerms`]. The
+//! store rebuilds them on addition, removal, expiry and load.
 //! Objects and properties without modifier terms keep their original stats.
 //!
 //! Wired properties and where they compose:
@@ -860,15 +860,16 @@ impl ModifierStore {
         let Some((entity, body_facing)) = entities.get_mut_with_body_facing(target) else {
             return;
         };
-        entity.refresh_module_modifiers(self);
-        let rot_held = entity
-            .module_terms()
+        let terms = self.terms_for(target);
+        let rot_held = terms
+            .as_ref()
             .is_some_and(|terms| !terms.stat(Stat::Rot).is_none());
+        entity.install_module_terms(terms);
         self.apply_rot(entity, body_facing, target, rot_held);
     }
 
     /// Compose the derived terms from the store's handle order.
-    pub(crate) fn terms_for(&self, target: u64) -> Option<Box<ModifierTerms>> {
+    fn terms_for(&self, target: u64) -> Option<Box<ModifierTerms>> {
         let mut stats: [Terms; Stat::COUNT] = std::array::from_fn(|_| Terms::NONE);
         let mut added = [0i64; Stat::COUNT];
         let mut group_counts = BTreeMap::new();

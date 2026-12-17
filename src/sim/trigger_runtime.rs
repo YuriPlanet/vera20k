@@ -554,6 +554,13 @@ struct TriggerIndexes {
         usize,
         crate::util::lookup_hash::LookupMap<crate::sim::intern::InternedId, Option<usize>>,
     ),
+    /// Derived cache: `team_types.len()` and ASCII-lowercased TeamType name to
+    /// its TeamType Tag ordinal. `attach_team_trigger_tag` otherwise scans the
+    /// whole `team_types` vector once per distinct TeamType.
+    team_type_tag_by_name: (
+        usize,
+        crate::util::lookup_hash::LookupMap<String, Option<usize>>,
+    ),
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -988,7 +995,7 @@ impl TriggerRuntime {
     }
 
     /// VERA-only match-checksum terms
-    /// ([`Simulation::compute_multiplayer_frame_checksum`]): each set
+    /// ([`Simulation::multiplayer_frame_checksum`]): each set
     /// Scenario global, then each set local (high bit set), then each live
     /// trigger in registration order with what `TriggerClass::ComputeCRC @
     /// 0x00726790` folds (type, Destroyed `+0x30`, Enabled, the timer's

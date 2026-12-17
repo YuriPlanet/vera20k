@@ -5,7 +5,6 @@ use crate::sim::combat::combat_aoe::{
     AoEAirImpact, AoELayerContext, AreaDamageReceiver, TerrainCollectionView,
     apply_aoe_damage_with_terrain,
 };
-use crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum;
 use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::snapshot::GameSnapshot;
@@ -120,26 +119,10 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
     expected.fold_object(ChecksumObject::new(896, 896, 0x24, 0));
     let mut draws = sim.scenario_rng.clone();
     expected.fold_value(draws.next_u32());
-    let checksum = compute_retail_multiplayer_checksum(
-        &sim.substrate.logic,
-        &sim.substrate.display,
-        &sim.substrate.entities,
-        &sim.substrate.anims,
-        &sim.substrate.voxel_anims,
-        &sim.substrate.spotlights,
-        &sim.substrate.particle_systems,
-        &sim.terrain_objects,
-        &mut sim.scenario_rng,
-        &sim.projectiles,
-        &sim.waves,
-        &sim.houses,
-        sim.map.smudge_grid.as_ref(),
-        sim.session.binary_frame(),
-    )
-    .unwrap();
+    let checksum = sim.retail_multiplayer_checksum().unwrap();
     assert_eq!(checksum.value, expected.value());
     assert_eq!(checksum.diagnostic_rng_sample, draws.next_u32());
-    let plane = crate::sim::movement::bump_crush::build_blocker_neighbor_counts_with_overlays(
+    let plane = crate::sim::movement::blockers::rebuild_counts(
         &sim.substrate.entities,
         8,
         8,

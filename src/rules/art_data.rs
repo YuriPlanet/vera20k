@@ -715,6 +715,38 @@ pub struct AnimTypeRuntimeConfig {
     /// detonates instead of the area damage. The ordered Rules processor
     /// resolves it with the ART body (`AnimTypeReferences`).
     pub ares_weapon: Option<String>,
+    /// Phobos `AnimTypeExt::Layer_UseObjectLayer` (`Nullable<bool>`, unset by
+    /// default): when set for an attached animation, `true` uses the parent's
+    /// current layer and `false` uses the animation type's own `Layer=`. Unset
+    /// keeps stock's Ground layer for attached animations.
+    pub phobos_layer_use_object_layer: Option<bool>,
+    /// Phobos `AnimTypeExt::AttachedAnimPosition` (enum byte, Default = 0):
+    /// `Default` keeps the stock owner-relative location; `Center` anchors at
+    /// the parent's visual coordinates; `Ground` also pins the Z coordinate to
+    /// the cell floor height.
+    pub phobos_attached_anim_position: AttachedAnimPosition,
+    /// Phobos `AnimTypeExt::Weapon` (`Valueable<WeaponTypeClass*>`,
+    /// `Read<true>`): a non-null weapon detonated at the animation's
+    /// coordinates with the applied damage instead of area damage. Read on
+    /// every pass regardless of Ares; the field is consumed only while
+    /// `rules.phobos()` is on.
+    pub phobos_weapon: Option<String>,
+    /// Phobos `AnimTypeExt::Damage_Delay` (`Valueable<int>`, default 0), in
+    /// animation frames. Shared with Ares's `Damage.Delay` only when Phobos is
+    /// off; it does not by itself enable Phobos. Read with Phobos's
+    /// `Valueable<int>` parser (`Parser<int, 1>`).
+    pub phobos_damage_delay: i32,
+    /// Phobos `AnimTypeExt::Damage_DealtByInvoker` (`Nullable<bool>`): overrides
+    /// `[CombatDamage] AnimDamage.DealtByInvoker` for this animation.
+    pub phobos_damage_dealt_by_invoker: Option<bool>,
+    /// Phobos `AnimTypeExt::Damage_ApplyOncePerLoop` (`Valueable<bool>`,
+    /// default false): deliver damage only on the animation's first damage
+    /// frame each loop instead of every frame / every `Damage.Delay` frames.
+    pub phobos_damage_apply_once_per_loop: bool,
+    /// Phobos `AnimTypeExt::Damage_ApplyFirepowerMult` (`Nullable<bool>`):
+    /// overrides `[CombatDamage] AnimDamage.ApplyFirepowerMult` for this
+    /// animation.
+    pub phobos_damage_apply_firepower_mult: Option<bool>,
     /// Kratos `[AnimType] Damage.Delay=` (AnimDamageData, default 0): frames
     /// between Kratos anim damage packets.
     pub kratos_damage_delay: i32,
@@ -810,6 +842,40 @@ pub struct AnimTypeRuntimeConfig {
     /// Kratos `[AnimType] ExpireAnimOnWater=`: `None` keeps the stock
     /// `SplashList=` choice; an authored name replaces it.
     pub kratos_expire_anim_on_water: Option<String>,
+    /// Phobos `AnimTypeExt` fire/water keys (`src/Ext/AnimType/Body.cpp`,
+    /// `LoadFromINIFile`). Read in every ART body; only a game with Phobos on
+    /// consumes them.
+    pub phobos_constrain_fire_anims_to_cell_spots: bool,
+    /// `Nullable<LandTypeFlags>`: `None` selects the `Scorch=`-dependent
+    /// default (`Water|Rock|Beach|Ice` for a scorch, none otherwise).
+    pub phobos_fire_anim_disallowed_land_types: Option<u16>,
+    /// `Nullable<bool>`: `None` selects `Scorch=` (true for scorch, false
+    /// otherwise).
+    pub phobos_attach_fire_anims_to_parent: Option<bool>,
+    /// `Nullable<int>`: `None` selects `1 + Flamer`.
+    pub phobos_small_fire_count: Option<i32>,
+    pub phobos_small_fire_anims: Vec<String>,
+    pub phobos_small_fire_chances: Vec<crate::util::native_x87::NativeF64Bits>,
+    pub phobos_small_fire_distances: Vec<crate::util::native_x87::NativeF64Bits>,
+    pub phobos_large_fire_count: i32,
+    pub phobos_large_fire_anims: Vec<String>,
+    pub phobos_large_fire_chances: Vec<crate::util::native_x87::NativeF64Bits>,
+    pub phobos_large_fire_distances: Vec<crate::util::native_x87::NativeF64Bits>,
+    pub phobos_explode_on_water: bool,
+    pub phobos_warhead_detonate: bool,
+    pub phobos_wake_anim: Vec<String>,
+    /// `NullableVector<AnimTypeClass*>`: `Some` replaces the global
+    /// `[CombatDamage] SplashList=` even when it resolves empty.
+    pub phobos_splash_anims: Option<Vec<String>>,
+    pub phobos_splash_anims_pick_random: bool,
+    pub phobos_extra_shadow: bool,
+    /// Phobos `AnimTypeExt::Crater_DestroyTiberium` (`Nullable<bool>`):
+    /// `None` inherits `[General] AnimCraterDestroyTiberium=`.
+    pub phobos_crater_destroy_tiberium: Option<bool>,
+    /// Phobos `AnimTypeExt::DetachedReport` (`ValueableIdx<VocClass>`, default
+    /// -1): one-shot `VocClass::PlayAt` cue played by `AnimClass::Start`
+    /// (`0x424CF1`) independently of the anim's `StartSound=` handle.
+    pub phobos_detached_report: Option<String>,
 }
 
 /// Every field folds in declaration order, as the derive did, and the Ares
@@ -876,6 +942,15 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
             ares_spawns_particle_range,
             ares_damage_delay,
             ares_weapon,
+            // Phobos anim fields are hashed by `RuleSet` only when Phobos is
+            // on; Ares-only and stock games must keep their old digest.
+            phobos_layer_use_object_layer: _,
+            phobos_attached_anim_position: _,
+            phobos_weapon: _,
+            phobos_damage_delay: _,
+            phobos_damage_dealt_by_invoker: _,
+            phobos_damage_apply_once_per_loop: _,
+            phobos_damage_apply_firepower_mult: _,
             // Kratos anim damage state is hashed by `RuleSet` only when
             // Kratos's anim damage takeover is active.
             kratos_damage_delay: _,
@@ -914,6 +989,25 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
             expire_sound,
             kratos_wake_anim_on_water,
             kratos_expire_anim_on_water,
+            phobos_constrain_fire_anims_to_cell_spots: _,
+            phobos_fire_anim_disallowed_land_types: _,
+            phobos_attach_fire_anims_to_parent: _,
+            phobos_small_fire_count: _,
+            phobos_small_fire_anims: _,
+            phobos_small_fire_chances: _,
+            phobos_small_fire_distances: _,
+            phobos_large_fire_count: _,
+            phobos_large_fire_anims: _,
+            phobos_large_fire_chances: _,
+            phobos_large_fire_distances: _,
+            phobos_explode_on_water: _,
+            phobos_warhead_detonate: _,
+            phobos_wake_anim: _,
+            phobos_splash_anims: _,
+            phobos_splash_anims_pick_random: _,
+            phobos_extra_shadow: _,
+            phobos_crater_destroy_tiberium: _,
+            phobos_detached_report: _,
         } = self;
         art_body_read.hash(state);
         image.hash(state);
@@ -1014,6 +1108,46 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
             ares_damage_delay.hash(state);
             ares_weapon.hash(state);
         }
+    }
+}
+
+/// Phobos `AttachedAnimPosition` (BYTE enum; Default = 0).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
+pub enum AttachedAnimPosition {
+    /// Parent's logical location / stock owner-relative anchor.
+    #[default]
+    Default,
+    /// Parent's visual center as returned by its `GetCoords`.
+    Center,
+    /// Parent's visual center, pinned to the cell floor height on Z.
+    Ground,
+}
+
+impl AttachedAnimPosition {
+    /// Phobos `detail::read<AttachedAnimPosition>` (`AnimType/Body.cpp:222`):
+    /// case-insensitive `default`, `center`/`centre`, `ground`; absent, empty or
+    /// invalid text keeps the current value.
+    pub fn from_ini(section: &IniSection) -> Self {
+        section.read_string_with(
+            "AttachedAnimPosition",
+            2048,
+            Self::Default,
+            |current, value| {
+                if value.eq_ignore_ascii_case("default") {
+                    Self::Default
+                } else if value.eq_ignore_ascii_case("center")
+                    || value.eq_ignore_ascii_case("centre")
+                {
+                    Self::Center
+                } else if value.eq_ignore_ascii_case("ground") {
+                    Self::Ground
+                } else {
+                    current
+                }
+            },
+        )
     }
 }
 
@@ -1253,6 +1387,18 @@ fn anim_section_kratos_only_key(section: &IniSection) -> Option<&'static str> {
         .find(|key| section.peek_value(key).is_some())
 }
 
+fn read_phobos_double_bits_list(
+    section: &IniSection,
+    key: &str,
+) -> Vec<crate::util::native_x87::NativeF64Bits> {
+    section
+        .read_phobos_double_list(key)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|value| crate::util::native_x87::NativeF64Bits::from_bits(value.to_bits()))
+        .collect()
+}
+
 fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
     // The Ares AnimTypeExt keys are read only for Rules read the Ares way.
     let ares_way = crate::rules::ares_switch::ares_way();
@@ -1307,6 +1453,59 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
                     && section.read_ares_bool("CreateUnit.InheritTurretFacings", false),
             )
         });
+    // Phobos `AnimTypeExt` fire and water-impact keys. Read inside
+    // `phobos_read` so an ART-only mod key is recorded as a Phobos input.
+    let (
+        phobos_constrain_fire_anims_to_cell_spots,
+        phobos_fire_anim_disallowed_land_types,
+        phobos_attach_fire_anims_to_parent,
+        phobos_small_fire_count,
+        phobos_small_fire_anims,
+        phobos_small_fire_chances,
+        phobos_small_fire_distances,
+        phobos_large_fire_count,
+        phobos_large_fire_anims,
+        phobos_large_fire_chances,
+        phobos_large_fire_distances,
+        phobos_explode_on_water,
+        phobos_warhead_detonate,
+        phobos_wake_anim,
+        phobos_splash_anims,
+        phobos_splash_anims_pick_random,
+        phobos_extra_shadow,
+        phobos_crater_destroy_tiberium,
+        phobos_detached_report,
+    ) = crate::rules::phobos_switch::phobos_read(|| {
+        (
+            section.read_phobos_bool("ConstrainFireAnimsToCellSpots", true),
+            section.read_phobos_nullable_land_type_flags("FireAnimDisallowedLandTypes", None),
+            section.read_phobos_nullable_bool("AttachFireAnimsToParent", None),
+            section.read_phobos_nullable_int("SmallFireCount", None),
+            crate::rules::voxel_anim_type::read_anim_name_list(section, "SmallFireAnims")
+                .unwrap_or_default(),
+            read_phobos_double_bits_list(section, "SmallFireChances"),
+            read_phobos_double_bits_list(section, "SmallFireDistances"),
+            section.read_phobos_int("LargeFireCount", 1),
+            crate::rules::voxel_anim_type::read_anim_name_list(section, "LargeFireAnims")
+                .unwrap_or_default(),
+            read_phobos_double_bits_list(section, "LargeFireChances"),
+            read_phobos_double_bits_list(section, "LargeFireDistances"),
+            section.read_phobos_bool("ExplodeOnWater", false),
+            section.read_phobos_bool("Warhead.Detonate", false),
+            crate::rules::voxel_anim_type::read_anim_name_list(section, "WakeAnim")
+                .unwrap_or_default(),
+            match section.read_name("SplashAnims", 0x800) {
+                Some(value) if value.eq_ignore_ascii_case("<default>") => None,
+                _ => crate::rules::voxel_anim_type::read_anim_name_list(section, "SplashAnims"),
+            },
+            section.read_phobos_bool("SplashAnims.PickRandom", false),
+            section.read_phobos_bool("ExtraShadow", true),
+            section.read_phobos_nullable_bool("Crater.DestroyTiberium", None),
+            section
+                .read_name("DetachedReport", 2048)
+                .map(str::to_ascii_uppercase),
+        )
+    });
     AnimTypeRuntimeConfig {
         art_body_read: true,
         image: section.read_string("Image", &section.name, 0x19),
@@ -1400,6 +1599,22 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
             0
         },
         ares_weapon: None,
+        // Phobos AnimTypeExt keys. `Layer.UseObjectLayer` is Nullable<bool>;
+        // `Weapon` uses FindOrAllocate (`Read<true>`), so any non-none name is
+        // kept for resolution through the weapon registry; the Damage keys use
+        // the Phobos `TemplateDef` readers. Shared `Weapon=`/`Damage.Delay=`
+        // do not open the Phobos switch by themselves.
+        phobos_layer_use_object_layer: section
+            .read_phobos_nullable_bool("Layer.UseObjectLayer", None),
+        phobos_attached_anim_position: AttachedAnimPosition::from_ini(section),
+        phobos_weapon: section.read_type_name("Weapon", 2048).map(str::to_owned),
+        phobos_damage_delay: section.read_phobos_int("Damage.Delay", 0),
+        phobos_damage_dealt_by_invoker: section
+            .read_phobos_nullable_bool("Damage.DealtByInvoker", None),
+        phobos_damage_apply_once_per_loop: section
+            .read_phobos_bool("Damage.ApplyOncePerLoop", false),
+        phobos_damage_apply_firepower_mult: section
+            .read_phobos_nullable_bool("Damage.ApplyFirepowerMult", None),
         kratos_damage_delay,
         kratos_damage_init_delay,
         kratos_damage_kill_by_creater,
@@ -1450,6 +1665,25 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         kratos_expire_anim_on_water: crate::rules::kratos_switch::kratos_read(|| {
             read_kratos_water_anim(section, "ExpireAnimOnWater")
         }),
+        phobos_constrain_fire_anims_to_cell_spots,
+        phobos_fire_anim_disallowed_land_types,
+        phobos_attach_fire_anims_to_parent,
+        phobos_small_fire_count,
+        phobos_small_fire_anims,
+        phobos_small_fire_chances,
+        phobos_small_fire_distances,
+        phobos_large_fire_count,
+        phobos_large_fire_anims,
+        phobos_large_fire_chances,
+        phobos_large_fire_distances,
+        phobos_explode_on_water,
+        phobos_warhead_detonate,
+        phobos_wake_anim,
+        phobos_splash_anims,
+        phobos_splash_anims_pick_random,
+        phobos_extra_shadow,
+        phobos_crater_destroy_tiberium,
+        phobos_detached_report,
     }
 }
 
@@ -1469,6 +1703,10 @@ fn read_kratos_water_anim(section: &IniSection, key: &str) -> Option<String> {
 /// child anims one at a time, so a value near `i32::MAX` freezes the match the
 /// first time it fires; retail spawns at most 7 (`METSMALL`).
 pub(crate) const SPAWN_COUNT_LIMIT: i32 = 256;
+
+/// Upper bound on each Phobos `SmallFireCount=`/`LargeFireCount=` loop so a
+/// malformed negative or huge value cannot spawn without limit.
+pub const PHOBOS_FIRE_ANIM_COUNT_LIMIT: i32 = 64;
 
 /// VERA's bound on `NumParticles=`: an anim with `SpawnsParticle=` births
 /// that many particles at once, so a value near `i32::MAX` freezes the match
@@ -1606,6 +1844,15 @@ pub struct ArtRegistry {
     /// Each native Anim slot's immutable image projection. Unlike orphan
     /// ART metadata, these requests came from the retained ProcessedType.
     anim_type_images: HashMap<String, crate::rules::object_image::ObjectImageState>,
+    /// Whether Phobos plays in this game (`RuleSet::phobos`), set by
+    /// `RuleSet::install_art_data`. Phobos-only ART keys and the shared
+    /// `Weapon=`/`Damage.Delay=` keys only reach play through Phobos when it
+    /// is true; Ares/Kratos keep their own reads.
+    phobos: bool,
+    /// Whether Kratos plays in this game (`RuleSet::kratos`), set by
+    /// `RuleSet::install_art_data`; Kratos's reads of the shared keys count
+    /// toward play only while it is true.
+    kratos: bool,
     /// Fresh AnimType `(Theater, NewTheater)` after the Image and own ART reads.
     pub anim_theater_flags: HashMap<String, (bool, bool)>,
     /// Full deterministic Next/Trailer closure reachable from scheduler-owned roots.
@@ -1789,6 +2036,62 @@ const fn header_end(raw_count: i32, shadow: bool) -> i32 {
 }
 
 impl AnimTypeRuntimeConfig {
+    /// Phobos `FireAnimDisallowedLandTypes.Get(Scorch ? DefaultDisallowed : None)`:
+    /// Water (bit 2), Rock (3), Beach (6) and Ice (8) for a scorch anim.
+    pub fn phobos_fire_disallowed_land_types(&self) -> u16 {
+        self.phobos_fire_anim_disallowed_land_types
+            .unwrap_or_else(|| {
+                if self.scorch {
+                    1 << 2 | 1 << 3 | 1 << 6 | 1 << 8
+                } else {
+                    0
+                }
+            })
+    }
+
+    /// Phobos `AttachFireAnimsToParent.Get(Scorch)`: defaults to the
+    /// type's `Scorch=` flag.
+    pub fn phobos_attach_fire_anims_to_parent(&self) -> bool {
+        self.phobos_attach_fire_anims_to_parent
+            .unwrap_or(self.scorch)
+    }
+
+    /// Phobos `SmallFireCount.Get(1 + Flamer)`, clamped to the fire spawn
+    /// budget.
+    pub fn phobos_small_fire_count(&self) -> usize {
+        let count = self
+            .phobos_small_fire_count
+            .unwrap_or(1 + i32::from(self.flamer));
+        count.clamp(0, PHOBOS_FIRE_ANIM_COUNT_LIMIT) as usize
+    }
+
+    /// Phobos `LargeFireCount`, clamped to the fire spawn budget.
+    pub fn phobos_large_fire_count(&self) -> usize {
+        self.phobos_large_fire_count
+            .clamp(0, PHOBOS_FIRE_ANIM_COUNT_LIMIT) as usize
+    }
+
+    /// Whether any Phobos fire/water-impact key leaves its stock default and
+    /// therefore makes the type simulation-relevant.
+    pub(crate) fn phobos_fire_behavior_custom(&self) -> bool {
+        !self.phobos_constrain_fire_anims_to_cell_spots
+            || self.phobos_fire_anim_disallowed_land_types.is_some()
+            || self.phobos_attach_fire_anims_to_parent.is_some()
+            || self.phobos_small_fire_count.is_some()
+            || !self.phobos_small_fire_anims.is_empty()
+            || !self.phobos_small_fire_chances.is_empty()
+            || !self.phobos_small_fire_distances.is_empty()
+            || self.phobos_large_fire_count != 1
+            || !self.phobos_large_fire_anims.is_empty()
+            || !self.phobos_large_fire_chances.is_empty()
+            || !self.phobos_large_fire_distances.is_empty()
+            || self.phobos_explode_on_water
+            || self.phobos_warhead_detonate
+            || !self.phobos_wake_anim.is_empty()
+            || self.phobos_splash_anims.is_some()
+            || self.phobos_splash_anims_pick_random
+    }
+
     /// AnimType `End` (`+0x2C0`), which `AnimClass::DrawIt`'s `Translucent=`
     /// ladder divides (`0x004230AC`). A bound type carries the loaded value;
     /// for one not yet bound, it is what binding would load from a SHP of
@@ -1819,14 +2122,23 @@ impl AnimTypeRuntimeConfig {
     /// the simulation, or keeps unread constructor state; the keys are
     /// listed at [`ArtRegistry::anim_presentation_only`], which also follows
     /// its chain.
-    fn affects_play(&self) -> bool {
+    fn affects_play(&self, phobos: bool, kratos: bool) -> bool {
         let damage = self.damage.bits() & !(1 << 63) != 0;
-        let creates_unit = self.phobos_create_unit.is_some();
+        let creates_unit = phobos && self.phobos_create_unit.is_some();
+        let phobos_keys = phobos
+            && (self.phobos_layer_use_object_layer.is_some()
+                || self.phobos_attached_anim_position != AttachedAnimPosition::Default
+                || self.phobos_weapon.is_some()
+                || self.phobos_damage_delay != 0
+                || self.phobos_damage_dealt_by_invoker.is_some()
+                || self.phobos_damage_apply_once_per_loop
+                || self.phobos_damage_apply_firepower_mult.is_some());
         !self.art_body_read
             || damage
             || self.ares_damage_delay != 0
             || self.ares_weapon.is_some()
-            || self.kratos_anim_damage_candidate()
+            || phobos_keys
+            || (kratos && self.kratos_anim_damage_candidate())
             || self.warhead.is_some()
             || self.spawns.is_some()
             || self.spawns_particle.is_some()
@@ -1850,6 +2162,7 @@ impl AnimTypeRuntimeConfig {
             || self.random_loop_delay.is_some()
             || self.kratos_wake_anim_on_water.is_some()
             || self.kratos_expire_anim_on_water.is_some()
+            || self.phobos_fire_behavior_custom()
     }
 }
 
@@ -2181,6 +2494,8 @@ impl ArtRegistry {
             anim_runtime_configs,
             kratos_anim_keys,
             anim_type_images: HashMap::new(),
+            phobos: false,
+            kratos: false,
             anim_theater_flags,
             scheduler_anim_types: BTreeSet::new(),
             anim_types_affecting_play: LookupSet::default(),
@@ -2203,6 +2518,8 @@ impl ArtRegistry {
             anim_runtime_configs: AnimConfigs::default(),
             kratos_anim_keys: Vec::new(),
             anim_type_images: HashMap::new(),
+            phobos: false,
+            kratos: false,
             anim_theater_flags: HashMap::new(),
             scheduler_anim_types: BTreeSet::new(),
             anim_types_affecting_play: LookupSet::default(),
@@ -2436,6 +2753,22 @@ impl ArtRegistry {
     /// A name with no AnimType constructs nothing, in the simulation or out of
     /// it, so it counts as presentation only; so does a type that reaches
     /// itself again down its chain without meeting one that affects play.
+    /// Record whether Phobos plays in this game and rebuild the play set:
+    /// Phobos-only keys and the shared `Weapon=`/`Damage.Delay=` keys count
+    /// toward play only while it does. `RuleSet::install_art_data` calls this
+    /// after the rules switch is decided.
+    /// Record which extension switches play in this game and rebuild the
+    /// play set. Shared `Weapon=`/`Damage.Delay=` reads count toward play
+    /// only while Phobos or Kratos plays; `RuleSet::install_art_data` calls
+    /// this after both switches are decided.
+    pub(crate) fn set_play_switches(&mut self, phobos: bool, kratos: bool) {
+        if self.phobos != phobos || self.kratos != kratos {
+            self.phobos = phobos;
+            self.kratos = kratos;
+            self.refresh_anim_types_affecting_play();
+        }
+    }
+
     pub fn anim_presentation_only(&self, image_id: &str) -> bool {
         with_ascii_uppercase(image_id, |key| {
             !self.anim_types_affecting_play.contains(key)
@@ -2453,7 +2786,7 @@ impl ArtRegistry {
         let mut parents: LookupMap<String, Vec<&str>> = LookupMap::default();
         let mut pending = Vec::new();
         for (key, config) in self.anim_runtime_configs.iter() {
-            if config.affects_play() {
+            if config.affects_play(self.phobos, self.kratos) {
                 pending.push(key.as_str());
             }
             for child in [
@@ -4619,5 +4952,135 @@ mod tests {
         assert_eq!(entry.phobos_shadow_index_frame, 4);
         assert_eq!(entry.phobos_shadow_indices_frames, vec![7, -1]);
         assert_eq!(entry.phobos_shadow_size_characteristic_height, Some(1200));
+    }
+
+    #[test]
+    fn phobos_fire_and_water_anim_keys_read_with_their_defaults() {
+        let art = ArtRegistry::from_ini(&IniFile::from_str("[FIRE]\nScorch=yes\n"));
+        let scorch = art.anim_runtime_config("FIRE").expect("FIRE art");
+        assert!(scorch.phobos_constrain_fire_anims_to_cell_spots);
+        assert_eq!(scorch.phobos_fire_anim_disallowed_land_types, None);
+        assert_eq!(
+            scorch.phobos_fire_disallowed_land_types(),
+            (1 << 2) | (1 << 3) | (1 << 6) | (1 << 8)
+        );
+        assert!(scorch.phobos_attach_fire_anims_to_parent());
+        assert_eq!(scorch.phobos_small_fire_count(), 1);
+        assert_eq!(scorch.phobos_large_fire_count(), 1);
+        assert!(!scorch.phobos_explode_on_water);
+        assert!(!scorch.phobos_warhead_detonate);
+        assert!(scorch.phobos_wake_anim.is_empty());
+        assert_eq!(scorch.phobos_splash_anims, None);
+        assert!(!scorch.phobos_splash_anims_pick_random);
+        assert!(scorch.phobos_extra_shadow);
+        assert!(!scorch.phobos_fire_behavior_custom());
+        let shadow_only = ArtRegistry::from_ini(&IniFile::from_str("[FILE]\nExtraShadow=no\n"));
+        let shadow = shadow_only.anim_runtime_config("FILE").expect("FILE art");
+        assert!(!shadow.phobos_extra_shadow);
+        assert!(
+            !shadow.phobos_fire_behavior_custom(),
+            "ExtraShadow is presentation-only and does not enter the simulation hash fold"
+        );
+
+        let art = ArtRegistry::from_ini(&IniFile::from_str("[FLAME]\nFlamer=yes\n"));
+        let flamer = art.anim_runtime_config("FLAME").expect("FLAME art");
+        assert_eq!(flamer.phobos_fire_disallowed_land_types(), 0);
+        assert!(!flamer.phobos_attach_fire_anims_to_parent());
+        assert_eq!(flamer.phobos_small_fire_count(), 2);
+
+        let art = ArtRegistry::from_ini(&IniFile::from_str(
+            "[FIRE]\nScorch=yes\nConstrainFireAnimsToCellSpots=no\n\
+             FireAnimDisallowedLandTypes=none\nAttachFireAnimsToParent=no\n\
+             SmallFireCount=3\nSmallFireAnims=A,B\n\
+             SmallFireChances=25%,0.5,bad,0.75\nSmallFireDistances=0.25,0.625\n\
+             LargeFireCount=2\nLargeFireAnims=L\nLargeFireChances=0.5,1.0\n\
+             LargeFireDistances=1.5\nExplodeOnWater=yes\nWarhead.Detonate=yes\n\
+             WakeAnim=W1,W2\nSplashAnims=S1,S2\nSplashAnims.PickRandom=yes\n\
+             ExtraShadow=no\n",
+        ));
+        let fire = art.anim_runtime_config("FIRE").expect("tuned FIRE art");
+        assert!(!fire.phobos_constrain_fire_anims_to_cell_spots);
+        assert_eq!(fire.phobos_fire_anim_disallowed_land_types, Some(0));
+        assert_eq!(fire.phobos_attach_fire_anims_to_parent, Some(false));
+        assert_eq!(fire.phobos_small_fire_count(), 3);
+        assert_eq!(fire.phobos_small_fire_anims, ["A", "B"]);
+        let chances: Vec<f64> = fire
+            .phobos_small_fire_chances
+            .iter()
+            .map(|bits| f64::from_bits(bits.bits()))
+            .collect();
+        assert_eq!(chances, [0.25, 0.5, 0.75]);
+        let distances: Vec<f64> = fire
+            .phobos_small_fire_distances
+            .iter()
+            .map(|bits| f64::from_bits(bits.bits()))
+            .collect();
+        assert_eq!(distances, [0.25, 0.625]);
+        assert_eq!(fire.phobos_large_fire_count, 2);
+        assert_eq!(fire.phobos_large_fire_anims, ["L"]);
+        assert!(fire.phobos_explode_on_water);
+        assert!(fire.phobos_warhead_detonate);
+        assert_eq!(fire.phobos_wake_anim, ["W1", "W2"]);
+        assert_eq!(
+            fire.phobos_splash_anims,
+            Some(vec!["S1".into(), "S2".into()])
+        );
+        assert!(fire.phobos_splash_anims_pick_random);
+        assert!(!fire.phobos_extra_shadow);
+        assert!(fire.phobos_fire_behavior_custom());
+
+        // `Nullable<LandTypeFlags>::Read<false, true>`: only `<default>` clears;
+        // `none` is an explicit empty disallow set.
+        let art = ArtRegistry::from_ini(&IniFile::from_str(
+            "[FIRE]\nScorch=yes\nFireAnimDisallowedLandTypes=<default>\nSplashAnims=<default>\n",
+        ));
+        let fire = art.anim_runtime_config("FIRE").expect("default FIRE art");
+        assert_eq!(fire.phobos_fire_anim_disallowed_land_types, None);
+        assert_eq!(fire.phobos_splash_anims, None);
+        let art = ArtRegistry::from_ini(&IniFile::from_str(
+            "[FIRE]\nSplashAnims=<none>\nSmallFireCount=none\n",
+        ));
+        let fire = art.anim_runtime_config("FIRE").expect("none FIRE art");
+        assert_eq!(fire.phobos_splash_anims, Some(Vec::new()));
+        assert_eq!(fire.phobos_small_fire_count, None);
+    }
+
+    #[test]
+    fn phobos_anim_keys_only_affect_play_when_phobos_plays() {
+        let ini = IniFile::from_str(
+            "[SHARED]\nDamage=0\nWeapon=WZAP\nDamage.Delay=2\n\
+             [ONLY]\nDamage=0\nLayer.UseObjectLayer=yes\nAttachedAnimPosition=ground\n\
+             Damage.DealtByInvoker=yes\nDamage.ApplyOncePerLoop=yes\n\
+             Damage.ApplyFirepowerMult=yes\n",
+        );
+        let mut art = ArtRegistry::from_ini(&ini);
+        assert!(art.anim_presentation_only("SHARED"));
+        assert!(art.anim_presentation_only("ONLY"));
+        art.set_play_switches(true, false);
+        assert!(!art.anim_presentation_only("SHARED"));
+        assert!(!art.anim_presentation_only("ONLY"));
+        art.set_play_switches(false, true);
+        assert!(
+            !art.anim_presentation_only("SHARED"),
+            "Kratos's existing read of Weapon= stays play-affecting while Kratos plays"
+        );
+        art.set_play_switches(false, false);
+        assert!(art.anim_presentation_only("SHARED"));
+        assert!(art.anim_presentation_only("ONLY"));
+
+        // The same shared keys retain Ares's existing play classification once
+        // the processed AnimType publishes its Ares `Weapon=`.
+        let mut ares_art =
+            ArtRegistry::from_ini(&IniFile::from_str("[ARES_ANIM]\nDamage=0\nWeapon=WZAP\n"));
+        ares_art
+            .anim_runtime_configs
+            .get_mut("ARES_ANIM")
+            .unwrap()
+            .ares_weapon = Some("WZAP".to_owned());
+        ares_art.refresh_anim_types_affecting_play();
+        assert!(
+            !ares_art.anim_presentation_only("ARES_ANIM"),
+            "Ares reads Weapon= on its own path even with Phobos and Kratos off"
+        );
     }
 }

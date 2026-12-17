@@ -163,7 +163,6 @@ fn start_grapple_roll(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -199,7 +198,6 @@ fn start_grapple_roll(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -321,7 +319,6 @@ impl Simulation {
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
                         &mut self.projectiles,
-                        &mut self.waves,
                         &mut self.map.resolved_terrain,
                         &self.map.shared_cell_dummy,
                         &mut self.map.overlay_grid,
@@ -375,7 +372,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -434,7 +430,6 @@ impl Simulation {
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
                         &mut self.projectiles,
-                        &mut self.waves,
                         &mut self.map.resolved_terrain,
                         &self.map.shared_cell_dummy,
                         &mut self.map.overlay_grid,
@@ -533,7 +528,6 @@ fn grapple_wakes(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -579,7 +573,6 @@ fn grapple_wakes(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -591,6 +584,7 @@ fn grapple_wakes(
             0,
             0,
             rules,
+            None,
         );
     }
 }
@@ -608,7 +602,6 @@ fn grapple_splashes(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -651,7 +644,6 @@ fn grapple_splashes(
                 lifecycle_test_events,
                 sounds,
                 projectiles,
-                waves,
                 resolved_terrain,
                 shared_cell_dummy,
                 overlay_grid,
@@ -663,6 +655,7 @@ fn grapple_splashes(
                 2,
                 -10,
                 rules,
+                None,
             );
         }
     }
@@ -681,7 +674,6 @@ fn spawn_grapple_effect(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -693,6 +685,7 @@ fn spawn_grapple_effect(
     delay: i32,
     z_adjust: i32,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let type_id = interner.intern(name);
     let (rx, ry, sx, sy, z) = position.to_cell_sub_z();
@@ -715,7 +708,6 @@ fn spawn_grapple_effect(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -725,6 +717,7 @@ fn spawn_grapple_effect(
         rules,
         descriptor,
         position,
+        houses,
     ) {
         log::debug!("grapple effect [{name}] did not construct: {error}");
     }

@@ -85,12 +85,7 @@ pub(super) fn mission_patrol(
     //reader4DC8C9 belongs to the old WaypointPath producer502160, for which
     //no enabled fresh-skirmish call has been established. That separate
     //legacy planning chain remains outside this handler's represented state.
-    let state = sim
-        .substrate
-        .entities
-        .mission(id)
-        .unwrap()
-        .handler_state();
+    let state = sim.substrate.entities.mission(id).unwrap().handler_state();
     match state {
         0 => {
             let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
@@ -1050,10 +1045,7 @@ fn healthy_allied_building_for_engineer(
 }
 
 fn set_state(entities: &mut EntityStore, id: u64, state: u32) {
-    entities
-        .mission_mut(id)
-        .unwrap()
-        .set_handler_state(state);
+    entities.mission_mut(id).unwrap().set_handler_state(state);
 }
 
 /// Enter_Idle_Mode, then state 3 on whatever mission it leaves, left for

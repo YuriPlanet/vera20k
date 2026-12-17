@@ -567,14 +567,6 @@ pub fn source_palette_indexed(source_palette: u32) -> bool {
     source_palette != 0 && source_palette & crate::render::picture_atlas::PICTURE_HOUSE == 0
 }
 
-/// A single page of the multi-page sprite atlas.
-/// Each page is a separate GPU texture with its own bind group.
-pub struct SpriteAtlasPage {
-    /// The page's palette indices (`BatchRenderer::create_indexed_page`),
-    /// bound beside the atlas's palette rows.
-    pub texture: BatchTexture,
-}
-
 /// Initial palette capacity. Distinct names/house colours grow this texture
 /// without changing row identities, bounded by the device's actual 2D limit.
 const SHP_PALETTE_ROWS: u32 = 256;
@@ -752,7 +744,7 @@ impl EffectRegistry {
 pub struct SpriteAtlas {
     /// Atlas pages — each is a separate GPU texture. The map-load pack fills
     /// as few as the texture limit allows; refreshes append growth pages.
-    pub pages: Vec<SpriteAtlasPage>,
+    pages: Vec<BatchTexture>,
     /// Lookup: (type_id, facing, frame, house_color) → UV rectangle + offset + page.
     entries: HashMap<ShpSpriteKey, ShpSpriteEntry>,
     /// The SHP file and frame each entry's indices decoded from, for a reader
@@ -883,7 +875,7 @@ fn collect_effect_names(rules: &RuleSet) -> Vec<String> {
 
 impl SpriteAtlas {
     fn new(
-        pages: Vec<SpriteAtlasPage>,
+        pages: Vec<BatchTexture>,
         entries: HashMap<ShpSpriteKey, ShpSpriteEntry>,
         palettes: ShpPalettes,
     ) -> Self {
@@ -992,7 +984,7 @@ impl SpriteAtlas {
                 };
                 let texture =
                     crate::render::picture_zoom::page_texture(device, queue, batch, &page.page);
-                self.pages.push(SpriteAtlasPage { texture });
+                self.pages.push(texture);
                 self.picture_pages.insert(index);
                 // UVs in game pixels over the page's extent in game pixels.
                 let [width, height] = page.page.uv_extent();
@@ -1362,14 +1354,9 @@ impl SpriteAtlas {
         self.entries.len()
     }
 
-    /// Number of atlas pages.
-    pub fn page_count(&self) -> usize {
-        self.pages.len()
-    }
-
-    /// Get a specific atlas page by index.
-    pub fn page(&self, idx: usize) -> Option<&SpriteAtlasPage> {
-        self.pages.get(idx)
+    /// Uploaded textures in page index order. Only the atlas can replace a page.
+    pub fn pages(&self) -> &[BatchTexture] {
+        &self.pages
     }
 
     /// VERA-only, experimental (`docs/en/picture-model-art.md`): the page
@@ -1384,7 +1371,7 @@ impl SpriteAtlas {
     /// the one held before at the same index. None when no page index is left.
     pub fn install_model_page(&mut self, texture: BatchTexture) -> Option<usize> {
         if let Some(index) = self.model_page {
-            self.pages[index].texture = texture;
+            self.pages[index] = texture;
             return Some(index);
         }
         let index = self.pages.len();
@@ -1392,7 +1379,7 @@ impl SpriteAtlas {
             log::warn!("Sprite atlas: no page left for declared models");
             return None;
         }
-        self.pages.push(SpriteAtlasPage { texture });
+        self.pages.push(texture);
         self.picture_pages.insert(index);
         self.model_page = Some(index);
         Some(index)
@@ -1510,7 +1497,7 @@ impl SpriteAtlas {
             let hd = self.hd.as_ref().and_then(Option::as_ref);
             for (index, page) in self.pages.iter_mut().enumerate() {
                 if !self.picture_pages.contains(&index) && !hd.is_some_and(|hd| hd.is_page(index)) {
-                    batch.rebind_indexed_palette(device, &mut page.texture, &palette_rows);
+                    batch.rebind_indexed_palette(device, page, &palette_rows);
                 }
             }
             if let Some(hd) = hd {
@@ -1527,7 +1514,7 @@ impl SpriteAtlas {
                 let size = [width, height].map(|side| GROWTH_PAGE_SIZE.max(side).min(max_dim));
                 let (texture, source_indices) =
                     batch.create_indexed_page(device, size[0], size[1], &palette_rows);
-                pages.push(SpriteAtlasPage { texture });
+                pages.push(texture);
                 let page = pages.len() - 1;
                 growth_indices.insert(page, source_indices);
                 log::info!("Sprite atlas growth page {page} ({}x{})", size[0], size[1]);
@@ -1535,7 +1522,7 @@ impl SpriteAtlas {
             },
         );
         for group in placed {
-            let texture = &self.pages[group.page].texture;
+            let texture = &self.pages[group.page];
             write_sprite_band(
                 queue,
                 &self.growth_indices[&group.page],
@@ -3600,7 +3587,7 @@ impl ShpAtlasUpload {
             atlas.sprite_count().saturating_sub(previous_count),
             started.elapsed().as_secs_f64() * 1000.0,
             atlas.sprite_count(),
-            atlas.page_count(),
+            atlas.pages.len(),
             atlas.unrenderable.len(),
         );
         // The match-start memory peak is what the low-memory killer sees
@@ -4279,7 +4266,7 @@ fn create_packed_shp_atlas(
         let (texture, source_indices) =
             batch.create_indexed_page(device, page.size[0], page.size[1], &palette_rows);
         indices.push(source_indices);
-        atlas.pages.push(SpriteAtlasPage { texture });
+        atlas.pages.push(texture);
         for &(idx, origin) in &page.placed {
             atlas.admit_placed_sprite(
                 &plan.sprites[idx],
@@ -4300,12 +4287,12 @@ fn log_shp_atlas_pack(atlas: &SpriteAtlas, max_texture_dim: u32) {
     let texels: u64 = atlas
         .pages
         .iter()
-        .map(|page| u64::from(page.texture.width) * u64::from(page.texture.height))
+        .map(|page| u64::from(page.width) * u64::from(page.height))
         .sum();
     let sizes: Vec<String> = atlas
         .pages
         .iter()
-        .map(|page| format!("{}x{}", page.texture.width, page.texture.height))
+        .map(|page| format!("{}x{}", page.width, page.height))
         .collect();
     log::info!(
         "Sprite atlas packed into {} page(s) of at most {max_texture_dim} px: {} ({:.0} MiB), {} palette row(s)",
@@ -4490,7 +4477,7 @@ mod projectile_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 impl SpriteAtlas {
-    pub fn from_test_pages(pages: Vec<SpriteAtlasPage>) -> Self {
+    pub fn from_test_pages(pages: Vec<BatchTexture>) -> Self {
         Self::new(pages, HashMap::new(), ShpPalettes::default())
     }
 
@@ -4521,7 +4508,7 @@ impl SpriteAtlas {
         let palette_rows = palettes.upload(device, queue);
         let (texture, page) = batch.create_indexed_page(device, size[0], size[1], &palette_rows);
         atlas_growth::write_texels(queue, &page, [0, 0], size, 1, indices);
-        let atlas = Self::new(vec![SpriteAtlasPage { texture }], HashMap::new(), palettes);
+        let atlas = Self::new(vec![texture], HashMap::new(), palettes);
         (atlas, row + 1)
     }
 }

@@ -282,10 +282,7 @@ fn prepare_save<'a>(
         .duration_since(crate::util::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let mut sinking_waterlines = match_state
-        .match_presentation
-        .sinking_waterlines()
-        .saved();
+    let mut sinking_waterlines = match_state.match_presentation.saved_waterlines();
     sinking_waterlines.retain(|(id, _)| sim.entities().contains(*id));
     let presentation = &match_state.match_presentation;
     let active_tab = saved_active_tab(presentation.sidebar().active_tab());

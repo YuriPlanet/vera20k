@@ -61,7 +61,6 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -140,7 +139,6 @@ pub(crate) fn teleport_warp_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -151,6 +149,7 @@ pub(crate) fn teleport_warp_anim(
     arrival: bool,
     chronoshift: bool,
     rules: &crate::rules::ruleset::RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return;
@@ -209,7 +208,6 @@ pub(crate) fn teleport_warp_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -219,6 +217,7 @@ pub(crate) fn teleport_warp_anim(
         rules,
         descriptor,
         world,
+        houses,
     ) {
         // An art type that never bound draws nothing natively either; see
         // `spawn_combat_explosion_anim`.

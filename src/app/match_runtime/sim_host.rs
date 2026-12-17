@@ -315,6 +315,8 @@ impl SimHost {
         ))]
         return sim_thread_available()
             && self.worker.as_ref().is_some_and(|worker| worker.running)
+            // The browser's decoder is also a JavaScript instance owned by this thread.
+            && !crate::util::content_crypt::installed()
             && !self.has_ext_modules();
         #[cfg(not(all(
             feature = "wasm-threads",

@@ -1,188 +1,26 @@
-//! Narrow mutable SoA column views over [`EntityStore`].
-//!
-//! Keeps multi-column mutable hand-outs out of `entity_store.rs` so adding hot
-//! SoA columns does not turn `EntityStore` into a combinatorial monolith of
-//! `get_mut_with_X_and_Y` methods. All fields stay private so column ownership
-//! remains closed.
-//!
-//! ## Dependency rules
-//! - Part of `sim/`; depends only on `sim/` component owner types.
-//! - `sim/` NEVER depends on `render/`, `ui/`, `audio/`, `net/`.
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
 
-use crate::sim::combat::{Health, TarCom};
+//! Mutable component access through the entity store. Each method applies
+//! the wake and invalidation policy for the fields that can change.
+
+use super::{EntitySlot, EntityStore, HotComponents, HotMut, HotStatus, MovementHotMut};
+use crate::sim::animation::{Animation, BodyFrameCounter, UnitDeathCounter, UnitFiringCounter};
+use crate::sim::combat::gattling::TurretAnimCounter;
 use crate::sim::combat::rof::RearmTimer;
+use crate::sim::combat::world_fire::LastFireFrame;
+use crate::sim::combat::{Health, TarCom};
+use crate::sim::credit_income::ProduceCash;
+use crate::sim::estimated_health::EstimatedHealth;
+use crate::sim::flashing::Flashing;
 use crate::sim::game_entity::GameEntity;
-use crate::sim::mission::{MissionCom, MissionType};
+use crate::sim::house_threat::SpatialThreat;
+use crate::sim::mission::MissionCom;
 use crate::sim::movement::FacingClass;
 use crate::sim::stage::StageClass;
-
-use super::hot_status::HotStatus;
-use super::{EntityStore, EntryMut};
-
-/// Disjoint mutable view of one entity's hot SoA columns.
-///
-/// Returned alongside `&mut GameEntity` from [`EntityStore::hot_slot_mut`].
-/// All fields remain private so column ownership stays closed.
-pub struct HotMut<'a> {
-    status: &'a mut HotStatus,
-    health: &'a mut Health,
-    mission: &'a mut MissionCom,
-    body_facing: &'a mut FacingClass,
-    attack_target: &'a mut TarCom,
-    rearm_timer: &'a mut RearmTimer,
-    stage: &'a mut StageClass,
-}
-
-impl<'a> HotMut<'a> {
-    #[inline]
-    pub(super) fn from_parts(
-        status: &'a mut HotStatus,
-        health: &'a mut Health,
-        mission: &'a mut MissionCom,
-        body_facing: &'a mut FacingClass,
-        attack_target: &'a mut TarCom,
-        rearm_timer: &'a mut RearmTimer,
-        stage: &'a mut StageClass,
-    ) -> Self {
-        Self {
-            status,
-            health,
-            mission,
-            body_facing,
-            attack_target,
-            rearm_timer,
-            stage,
-        }
-    }
-
-    #[inline]
-    pub fn status(&self) -> HotStatus {
-        *self.status
-    }
-
-    #[inline]
-    pub fn status_mut(&mut self) -> &mut HotStatus {
-        self.status
-    }
-
-    #[inline]
-    pub fn health(&self) -> Health {
-        *self.health
-    }
-
-    #[inline]
-    pub fn health_mut(&mut self) -> &mut Health {
-        self.health
-    }
-
-    #[inline]
-    pub fn is_alive(&self) -> bool {
-        self.health.is_alive()
-    }
-
-    #[inline]
-    pub fn mission(&self) -> MissionCom {
-        *self.mission
-    }
-
-    #[inline]
-    pub fn mission_mut(&mut self) -> &mut MissionCom {
-        self.mission
-    }
-
-    #[inline]
-    pub fn current_mission(&self) -> MissionType {
-        self.mission.known_current()
-    }
-
-    #[inline]
-    pub(crate) fn stage_and_mission_mut(&mut self) -> (&mut StageClass, &mut MissionCom) {
-        (self.stage, self.mission)
-    }
-
-    #[inline]
-    pub(crate) fn status_and_health_mut(&mut self) -> (&mut HotStatus, &mut Health) {
-        (self.status, self.health)
-    }
-
-    #[inline]
-    pub fn body_facing(&self) -> FacingClass {
-        *self.body_facing
-    }
-
-    #[inline]
-    pub fn body_facing_mut(&mut self) -> &mut FacingClass {
-        self.body_facing
-    }
-
-    #[inline]
-    pub fn attack_target(&self) -> TarCom {
-        *self.attack_target
-    }
-
-    #[inline]
-    pub fn attack_target_mut(&mut self) -> &mut TarCom {
-        self.attack_target
-    }
-
-    #[inline]
-    pub fn rearm_timer(&self) -> RearmTimer {
-        *self.rearm_timer
-    }
-
-    #[inline]
-    pub fn rearm_timer_mut(&mut self) -> &mut RearmTimer {
-        self.rearm_timer
-    }
-
-    #[inline]
-    pub fn stage(&self) -> StageClass {
-        *self.stage
-    }
-
-    #[inline]
-    pub fn stage_mut(&mut self) -> &mut StageClass {
-        self.stage
-    }
-}
-
-/// Narrow non-expiry mutable view of movement-owned hot columns for pure
-/// ground movement commits (`EntityStore::edit_movement`).
-///
-/// Deliberately excludes `attack_target` and any other pointer-expiry name
-/// holder so steady-preserving movement commits cannot mutate expiry names.
-pub(crate) struct MovementHotMut<'a> {
-    status: &'a mut HotStatus,
-    body_facing: &'a mut FacingClass,
-}
-
-impl<'a> MovementHotMut<'a> {
-    #[inline]
-    pub(super) fn from_parts(
-        status: &'a mut HotStatus,
-        body_facing: &'a mut FacingClass,
-    ) -> Self {
-        Self {
-            status,
-            body_facing,
-        }
-    }
-
-    #[inline]
-    pub(crate) fn status(&self) -> HotStatus {
-        *self.status
-    }
-
-    #[inline]
-    pub(crate) fn status_mut(&mut self) -> &mut HotStatus {
-        self.status
-    }
-
-    #[inline]
-    pub(crate) fn body_facing_mut(&mut self) -> &mut FacingClass {
-        self.body_facing
-    }
-}
+use crate::sim::superweapon::airstrike_tint::AirstrikeTintState;
+use crate::sim::world::{MoveSoundState, MoverFacts, PassiveScan, TurretRotateLatch};
 
 impl EntityStore {
     /// Mutate `stable_id`'s packed [`HotStatus`] column directly without
@@ -191,7 +29,7 @@ impl EntityStore {
     pub(crate) fn status_mut(&mut self, stable_id: u64) -> Option<&mut HotStatus> {
         let slot = self.slot(stable_id)?;
         self.note_hand_out_without_expiry(stable_id, slot);
-        self.wake_slot(slot);
+        self.cols.rest.wake(slot);
         Some(self.cols.hot.status_mut(slot))
     }
 
@@ -201,7 +39,7 @@ impl EntityStore {
     pub(crate) fn health_mut(&mut self, stable_id: u64) -> Option<&mut Health> {
         let slot = self.slot(stable_id)?;
         self.note_hand_out_without_expiry(stable_id, slot);
-        self.wake_slot(slot);
+        self.cols.rest.wake(slot);
         Some(self.cols.hot.health_mut(slot))
     }
 
@@ -211,7 +49,7 @@ impl EntityStore {
     pub(crate) fn mission_mut(&mut self, stable_id: u64) -> Option<&mut MissionCom> {
         let slot = self.slot(stable_id)?;
         self.note_hand_out_without_expiry(stable_id, slot);
-        self.wake_slot(slot);
+        self.cols.rest.wake(slot);
         Some(self.cols.hot.mission_mut(slot))
     }
 
@@ -222,11 +60,7 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<(&mut GameEntity, &mut MissionCom)> {
-        let slot = self.slot(stable_id)?;
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_mut()?;
-        Some((entity, self.cols.hot.mission_mut(slot)))
+        self.actor_with(stable_id, HotComponents::mission_mut)
     }
 
     /// Borrow `stable_id`'s cold `GameEntity` alongside its dense [`Health`]
@@ -236,11 +70,7 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<(&mut GameEntity, &mut Health)> {
-        let slot = self.slot(stable_id)?;
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_mut()?;
-        Some((entity, self.cols.hot.health_mut(slot)))
+        self.actor_with(stable_id, HotComponents::health_mut)
     }
 
     /// Borrow both the cold `GameEntity` and its packed [`HotStatus`] column
@@ -250,11 +80,7 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<(&mut GameEntity, &mut HotStatus)> {
-        let slot = self.slot(stable_id)?;
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_mut()?;
-        Some((entity, self.cols.hot.status_mut(slot)))
+        self.actor_with(stable_id, HotComponents::status_mut)
     }
 
     /// Conditional dual entity + [`HotStatus`] hand-out: entities `admit`
@@ -271,8 +97,7 @@ impl EntityStore {
         if !admit(entity, status) {
             return None;
         }
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
+        self.prepare_actor_edit(stable_id, slot);
         let entity = self.cols.entities[slot].as_mut()?;
         Some((entity, self.cols.hot.status_mut(slot)))
     }
@@ -281,11 +106,7 @@ impl EntityStore {
     /// view over its hot SoA columns in a single lookup.
     #[inline]
     pub(crate) fn hot_slot_mut(&mut self, stable_id: u64) -> Option<(&mut GameEntity, HotMut<'_>)> {
-        let slot = self.slot(stable_id)?;
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_mut()?;
-        Some((entity, self.cols.hot.hot_mut(slot)))
+        self.actor_with(stable_id, HotComponents::hot_mut)
     }
 
     /// Begin an Ares building chronoshift: sets both the shared warp-out flag
@@ -310,24 +131,6 @@ impl EntityStore {
 
     #[cfg(any(test, feature = "test-support"))]
     #[inline]
-    pub fn status_mut_for_test(&mut self, stable_id: u64) -> Option<&mut HotStatus> {
-        self.status_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    #[inline]
-    pub fn health_mut_for_test(&mut self, stable_id: u64) -> Option<&mut Health> {
-        self.health_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    #[inline]
-    pub fn mission_mut_for_test(&mut self, stable_id: u64) -> Option<&mut MissionCom> {
-        self.mission_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    #[inline]
     pub fn get_mut_with_status_for_test(
         &mut self,
         stable_id: u64,
@@ -347,31 +150,303 @@ impl EntityStore {
         let _ = entity.note_names();
         Some((entity, hot))
     }
-}
-
-impl<'a> EntryMut<'a> {
-    /// Read the entry's packed [`HotStatus`] without handing the entity out.
     #[inline]
-    pub(in crate::sim) fn status(&self) -> HotStatus {
-        self.store.cols.hot.status(self.slot)
+    pub fn body_frame_counter_mut(&mut self, stable_id: u64) -> Option<&mut BodyFrameCounter> {
+        self.local_component(stable_id, HotComponents::body_frame_counter_mut)
     }
 
-    /// Read the entry's dense [`Health`] without handing the entity out.
     #[inline]
-    pub(in crate::sim) fn health(&self) -> Health {
-        self.store.cols.hot.health(self.slot)
+    pub(in crate::sim) fn unit_firing_counter_mut(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut UnitFiringCounter> {
+        self.local_component(stable_id, HotComponents::unit_firing_counter_mut)
     }
 
-    /// Hand out the entry's cold entity alongside its [`HotMut`] view.
     #[inline]
-    pub(in crate::sim) fn into_hot_mut(self) -> (&'a mut GameEntity, HotMut<'a>) {
-        let id = self.id();
-        let store = self.store;
-        store.note_hand_out(id, self.slot);
-        store.wake_slot(self.slot);
-        let entity = store.cols.entities[self.slot]
-            .as_mut()
-            .expect("the walk visits filled slots only");
-        (entity, store.cols.hot.hot_mut(self.slot))
+    pub(in crate::sim) fn unit_firing_counter_mut_if(
+        &mut self,
+        stable_id: u64,
+        admit: impl FnOnce(UnitFiringCounter) -> bool,
+    ) -> Option<&mut UnitFiringCounter> {
+        self.local_component_if(stable_id, HotComponents::unit_firing_counter_mut, admit)
+    }
+
+    #[inline]
+    pub(in crate::sim) fn unit_death_counter_mut(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut UnitDeathCounter> {
+        self.local_component(stable_id, HotComponents::unit_death_counter_mut)
+    }
+
+    #[inline]
+    pub(in crate::sim) fn estimated_health_mut(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut EstimatedHealth> {
+        self.local_component(stable_id, HotComponents::estimated_health_mut)
+    }
+
+    #[inline]
+    pub(in crate::sim) fn last_fire_frame_mut(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut LastFireFrame> {
+        self.local_component(stable_id, HotComponents::last_fire_frame_mut)
+    }
+
+    #[inline]
+    pub(in crate::sim) fn turret_rotate_latch_mut(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut TurretRotateLatch> {
+        self.local_component(stable_id, HotComponents::turret_rotate_latch_mut)
+    }
+
+    #[inline]
+    pub(in crate::sim) fn airstrike_tint_mut(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut AirstrikeTintState> {
+        self.local_component(stable_id, HotComponents::airstrike_tint_mut)
+    }
+
+    #[inline]
+    pub(in crate::sim) fn airstrike_tint_mut_if(
+        &mut self,
+        stable_id: u64,
+        admit: impl FnOnce(AirstrikeTintState) -> bool,
+    ) -> Option<&mut AirstrikeTintState> {
+        self.local_component_if(stable_id, HotComponents::airstrike_tint_mut, admit)
+    }
+
+    #[inline]
+    pub(in crate::sim) fn mover_facts_mut(&mut self, stable_id: u64) -> Option<&mut MoverFacts> {
+        let slot = self.slot(stable_id)?;
+        self.note_entry_blocker_at(stable_id, slot);
+        self.cols.rest.wake(slot);
+        Some(self.cols.hot.mover_facts_mut(slot))
+    }
+
+    #[inline]
+    pub fn move_sound_mut(&mut self, stable_id: u64) -> Option<&mut MoveSoundState> {
+        self.local_component(stable_id, HotComponents::move_sound_mut)
+    }
+
+    #[inline]
+    pub(in crate::sim) fn passive_scan_mut(&mut self, stable_id: u64) -> Option<&mut PassiveScan> {
+        self.local_component(stable_id, HotComponents::passive_scan_mut)
+    }
+
+    #[inline]
+    pub(in crate::sim) fn produce_cash_mut(&mut self, stable_id: u64) -> Option<&mut ProduceCash> {
+        self.local_component(stable_id, HotComponents::produce_cash_mut)
+    }
+
+    #[inline]
+    pub(in crate::sim) fn turret_anim_frame_mut(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut TurretAnimCounter> {
+        self.local_component(stable_id, HotComponents::turret_anim_frame_mut)
+    }
+
+    #[inline]
+    pub(in crate::sim) fn cached_spatial_threat_mut(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut SpatialThreat> {
+        self.local_component(stable_id, HotComponents::cached_spatial_threat_mut)
+    }
+
+    #[inline]
+    pub(in crate::sim) fn rearm_timer_mut(&mut self, stable_id: u64) -> Option<&mut RearmTimer> {
+        self.local_component(stable_id, HotComponents::rearm_timer_mut)
+    }
+
+    /// Borrow both the entity and its `RearmTimer` column disjointly.
+    #[inline]
+    pub(in crate::sim) fn get_mut_with_rearm_timer(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<(&mut GameEntity, &mut RearmTimer)> {
+        self.actor_with(stable_id, HotComponents::rearm_timer_mut)
+    }
+
+    #[inline]
+    pub(in crate::sim) fn body_facing_mut(&mut self, stable_id: u64) -> Option<&mut FacingClass> {
+        let slot = self.slot(stable_id)?;
+        self.note_hand_out_without_expiry(stable_id, slot);
+        self.cols.rest.wake(slot);
+        Some(self.cols.hot.body_facing_mut(slot))
+    }
+
+    /// Borrow both the entity and its `FacingClass` column disjointly.
+    #[inline]
+    pub(in crate::sim) fn get_mut_with_body_facing(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<(&mut GameEntity, &mut FacingClass)> {
+        self.actor_with(stable_id, HotComponents::body_facing_mut)
+    }
+
+    /// Borrow both the entity and its `TarCom` column disjointly, noting the
+    /// hand-out in `ExpiryListeners` so pointer-expiry refreshes see new names.
+    #[inline]
+    pub(in crate::sim) fn get_mut_with_attack_target(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<(&mut GameEntity, &mut TarCom)> {
+        self.actor_with(stable_id, HotComponents::attack_target_mut)
+    }
+
+    /// Borrow the entity, `TarCom`, and `PassiveScan` disjointly for target
+    /// assignment admission.
+    #[inline]
+    pub(in crate::sim) fn get_mut_with_target_and_passive_scan(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<(&mut GameEntity, &mut TarCom, &mut PassiveScan)> {
+        let (actor, (target, scan)) =
+            self.actor_with(stable_id, HotComponents::attack_target_and_passive_scan_mut)?;
+        Some((actor, target, scan))
+    }
+
+    #[inline]
+    pub(in crate::sim) fn flashing_mut(&mut self, stable_id: u64) -> Option<&mut Flashing> {
+        self.local_component(stable_id, HotComponents::flashing_mut)
+    }
+
+    /// Borrow both the entity and its `Flashing` column disjointly.
+    #[inline]
+    pub(in crate::sim) fn get_mut_with_flashing(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<(&mut GameEntity, &mut Flashing)> {
+        self.actor_with(stable_id, HotComponents::flashing_mut)
+    }
+
+    /// Borrow both the entity and its `ProduceCash` column disjointly.
+    #[inline]
+    pub(in crate::sim) fn get_mut_with_produce_cash(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<(&mut GameEntity, &mut ProduceCash)> {
+        self.actor_with(stable_id, HotComponents::produce_cash_mut)
+    }
+
+    /// Borrow both the entity and its `PassiveScan` column disjointly.
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub(in crate::sim) fn get_mut_with_passive_scan(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<(&mut GameEntity, &mut PassiveScan)> {
+        self.actor_with(stable_id, HotComponents::passive_scan_mut)
+    }
+
+    #[inline]
+    pub(in crate::sim) fn stage_mut(&mut self, stable_id: u64) -> Option<&mut StageClass> {
+        self.local_component(stable_id, HotComponents::stage_mut)
+    }
+
+    /// Borrow both the entity and its `StageClass` column disjointly.
+    #[inline]
+    pub(in crate::sim) fn get_mut_with_stage(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<(&mut GameEntity, &mut StageClass)> {
+        self.actor_with(stable_id, HotComponents::stage_mut)
+    }
+
+    /// Conditional dual entity + `StageClass` hand-out: entities `admit`
+    /// refuses stay out of the touch logs and keep their resting marks.
+    #[inline]
+    pub(in crate::sim) fn get_mut_if_with_stage(
+        &mut self,
+        stable_id: u64,
+        admit: impl FnOnce(&GameEntity, StageClass) -> bool,
+    ) -> Option<(&mut GameEntity, &mut StageClass)> {
+        let slot = self.slot(stable_id)?;
+        let entity = self.cols.entities[slot].as_ref()?;
+        let stage = self.cols.hot.stage(slot);
+        if !admit(entity, stage) {
+            return None;
+        }
+        self.prepare_actor_edit(stable_id, slot);
+        let entity = self.cols.entities[slot].as_mut()?;
+        Some((entity, self.cols.hot.stage_mut(slot)))
+    }
+
+    /// A death sequence can advance or switch the sprite, but cannot
+    /// replace it or mutate any other part of the actor.
+    pub(crate) fn death_sprite_mut(
+        &mut self,
+        id: u64,
+    ) -> Option<(&mut HotStatus, Option<&mut Animation>)> {
+        let slot = self.slot(id)?;
+        self.note_hand_out_without_expiry(id, slot);
+        self.cols.rest.wake(slot);
+        Some(self.cols.hot.death_sprite_mut(slot))
+    }
+
+    /// Movement owns the live pose and facing. A local step can retain
+    /// the mission's eligibility for a steady turn. The next planner
+    /// reads the current cell, height and bridge layer directly.
+    #[inline]
+    pub(crate) fn edit_movement<R>(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+        preserve_steady: bool,
+        f: impl FnOnce(&mut GameEntity, MovementHotMut<'_>) -> R,
+    ) -> Option<R> {
+        let idx = self.resolve_slot(Some(slot), stable_id)?.index();
+        self.note_hand_out_without_expiry(stable_id, idx);
+        if preserve_steady {
+            self.cols.rest.wake_preserving_steady(idx);
+        } else {
+            self.cols.rest.wake(idx);
+        }
+        let entity = self.cols.entities[idx].as_mut()?;
+        #[cfg(debug_assertions)]
+        let was_unread = entity.names_unread();
+        let out = f(entity, self.cols.hot.movement_hot_mut(idx));
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(
+            entity.names_unread(),
+            was_unread,
+            "edit_movement mutated pointer-expiry names on entity {stable_id}"
+        );
+        Some(out)
+    }
+
+    /// Run a pure movement/facing/timer mutation on the entity at `slot`
+    /// (falling back to `stable_id` lookup if the slot moved) without polluting
+    /// the `ExpiryListeners` touch log. Debug builds assert that `f` never
+    /// notes any unread pointer-expiry names.
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub(crate) fn with_non_expiry_mut_at_slot<R>(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+        f: impl FnOnce(&mut GameEntity) -> R,
+    ) -> Option<R> {
+        let idx = self.resolve_slot(Some(slot), stable_id)?.index();
+        self.note_hand_out_without_expiry(stable_id, idx);
+        self.cols.rest.wake(idx);
+        let entity = self.cols.entities[idx].as_mut()?;
+        #[cfg(debug_assertions)]
+        let was_unread = entity.names_unread();
+        let out = f(entity);
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(
+            entity.names_unread(),
+            was_unread,
+            "with_non_expiry_mut_at_slot mutated pointer-expiry names on entity {stable_id}"
+        );
+        Some(out)
     }
 }

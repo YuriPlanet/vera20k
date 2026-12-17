@@ -3,8 +3,9 @@
 //! Issue the dirty notifications in candidate order. The actual writes
 //! then touch disjoint chunks of the store, before post-movement reads.
 
-use super::{EntitySlot, EntityStore, FacingClass, GameEntity};
+use super::{EntitySlot, EntityStore, GameEntity};
 use crate::sim::components::{FootPathRuntime, FootSpeedState, Position};
+use crate::sim::movement::FacingClass;
 use crate::sim::movement::locomotor::LocomotorState;
 
 pub(crate) struct GroundPoseMut<'a> {
@@ -88,10 +89,10 @@ impl<'a> GroundSteps<'a> {
         debug_assert_ne!(step, EMPTY_EDIT);
         let index = slot.index();
         debug_assert!(entities.slot_matches(slot));
-        debug_assert_eq!(entities.cols.ids[index], id);
+        debug_assert_eq!(entities.cols.slots.ids()[index], id);
         debug_assert_eq!(self.edits[index], EMPTY_EDIT);
         entities.note_hand_out_without_expiry(id, index);
-        entities.wake_slot_preserving_steady(index);
+        entities.cols.rest.wake_preserving_steady(index);
         self.edits[index] = step;
         self.count += 1;
     }

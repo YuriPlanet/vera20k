@@ -25,7 +25,6 @@ use crate::sim::radar_jammer::remove_radar_jammer;
 use crate::sim::sensor_lifecycle::remove_building_sensor_before_limbo;
 use crate::sim::sensor_lifecycle::remove_unit_sensors_at_current;
 use crate::sim::world::house_base::recalculate_house_base_geometry;
-use crate::sim::world::lifecycle::logic_objects::unregister_logic_object;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::lifecycle::placement::clear_building_base_reservation_and_repair;
 use crate::sim::world::lifecycle::placement::unmark_entity_remove;
@@ -49,9 +48,6 @@ impl Simulation {
             return if crate::sim::world::lifecycle::logic_objects::conceal_anim(
                 &mut self.substrate,
                 &mut self.terrain_objects,
-                &mut self.projectiles,
-                &mut self.waves,
-                self.map.smudge_grid.as_ref(),
                 stable_id,
             ) {
                 ConcealOutcome::Concealed
@@ -60,14 +56,7 @@ impl Simulation {
             };
         }
         if self.substrate.particle_systems.contains_key(stable_id) {
-            return if crate::sim::world::lifecycle::logic_objects::conceal_particle_system(
-                &mut self.substrate,
-                &mut self.terrain_objects,
-                &mut self.projectiles,
-                &mut self.waves,
-                self.map.smudge_grid.as_ref(),
-                stable_id,
-            ) {
+            return if self.substrate.withdraw_non_actor(stable_id) {
                 ConcealOutcome::Concealed
             } else {
                 ConcealOutcome::AlreadyConcealed
@@ -356,14 +345,7 @@ impl Simulation {
             LifecycleTestEvent::ConcealVocBoundary,
         );
 
-        if unregister_logic_object(
-            &mut self.substrate,
-            &mut self.terrain_objects,
-            &mut self.projectiles,
-            &mut self.waves,
-            self.map.smudge_grid.as_ref(),
-            stable_id,
-        ) {
+        if self.substrate.logic.remove_first(stable_id) {
             #[cfg(any(test, feature = "test-support"))]
             trace_lifecycle_for_test(
                 &mut self.lifecycle_test_events,

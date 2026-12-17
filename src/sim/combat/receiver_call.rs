@@ -289,23 +289,23 @@ pub(super) fn prepare_infantry_receiver(
     {
         prepared.damage =
             if infantry_spared_mutation(target, target_status.on_bridge(), warhead, terrain) {
-            0
-        } else if let Some(damage) = infantry_deployed_raw_damage(
-            target,
-            warhead,
-            event.damage,
-            event.receiver_flags,
-            rules.ares(),
-        ) {
-            damage
-        } else {
-            infantry_prone_raw_damage(
+                0
+            } else if let Some(damage) = infantry_deployed_raw_damage(
                 target,
                 warhead,
                 event.damage,
-                event.receiver_flags.ignore_defenses,
-            )
-        };
+                event.receiver_flags,
+                rules.ares(),
+            ) {
+                damage
+            } else {
+                infantry_prone_raw_damage(
+                    target,
+                    warhead,
+                    event.damage,
+                    event.receiver_flags.ignore_defenses,
+                )
+            };
     }
     prepared
 }
@@ -457,17 +457,21 @@ pub(super) fn resolve_receive_damage_with_input(
     // shield stage may have replaced it with the surviving damage.
 
     let allied = |asker: InternedId, other: InternedId| alliances.is_allied(interner, asker, other);
-    // Techno701CA1 asks the live attacker's House about the target;
+    // Stock Techno701CA1 asks the live attacker's House about the target.
     // Psychedelic701CE5 asks the target's House about the literal sourceHouse
     // argument, while Phobos' 0x701D2E uses the live attacker's owner and
-    // falls back to sourceHouse when no attacker is present.
+    // falls back to sourceHouse when no attacker is present. Cached
+    // InvokerHouse eligibility reaches Phobos's per-target effects and the
+    // Phobos-shaped Ares `CanTargetHouse` gate below, not this stock gate.
     let attacker_is_allied =
         source.is_some_and(|attacker| allied(attacker.owner(), target.owner()));
     // Phobos' 0x701D2E hook uses the live attacker's owner and falls back to
     // sourceHouse when no attacker is present; a stock game keeps the original
     // sourceHouse operand.
     let psychedelic_source = if rules.phobos() {
-        source.map(|attacker| attacker.owner()).or(event.source_house)
+        source
+            .map(|attacker| attacker.owner())
+            .or(event.source_house)
     } else {
         event.source_house
     };
@@ -493,7 +497,13 @@ pub(super) fn resolve_receive_damage_with_input(
         (false, false, false, false)
     };
     // Installed Ares TechnoClass_ReceiveDamage_Abilities1004A950, at1004AA5F:
-    // a live attacker's owner wins over arg7 sourceHouse. CanTargetHouse10051B70
+    // an Ares-only game lets a live attacker's owner win over arg7 sourceHouse;
+    // with Phobos on, the resolved source house wins, matching
+    // MapClass_DamageArea's `pDecidedHouse` above. The bullet detonation path
+    // already resolves that house live-owner-first (falling back to the cached
+    // InvokerHouse only once the invoker is gone), while the animation Warhead
+    // path resolves InvokerHouse first as Phobos's AnimClass::AI damage hook
+    // does. CanTargetHouse10051B70
     // replaces the stock ally gate after Poison and before Psychedelic, including
     // ignoreDefenses calls. Reuse the EMP/AttachEffect policy's retained owner.
     // Phobos hooks Ares' `CanTargetHouse` call (`AresBase+0x4AAAA`) out for
@@ -504,7 +514,13 @@ pub(super) fn resolve_receive_damage_with_input(
     {
         warhead.and_then(|warhead| {
             let settings = warhead.ares_rules()?;
-            let owner = source.map(|entity| entity.owner()).or(event.source_house);
+            let owner = if rules.phobos() {
+                event
+                    .source_house
+                    .or_else(|| source.map(|entity| entity.owner()))
+            } else {
+                source.map(|entity| entity.owner()).or(event.source_house)
+            };
             Some(settings.can_affect_house(
                 owner.is_some(),
                 owner == Some(target.owner()),

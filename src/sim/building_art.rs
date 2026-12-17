@@ -86,6 +86,8 @@ pub(crate) use storage::update_building_storage_anims;
 pub(crate) use super_anim::open_super_weapon_anims;
 pub(crate) use super_anim::update_super_weapon_anims;
 
+pub(crate) const BUILDING_ANIM_SLOTS: usize = 21;
+
 /// A Building's animation art, owned by this module: its 21 AnimClass slots
 /// (Building+55C), their effect-replay marks (+5B0), the damaged-art flag
 /// (+6E6), its StorageClass art, the Stuff flag (+6EA) and the
@@ -100,9 +102,9 @@ pub struct BuildingArt {
     damage_state_active: bool,
     /// Building+55C's 21 retained AnimClass references. AnimStore owns the
     /// animation objects and their scheduler/timers; these are slot identities.
-    anim_slots: [Option<u64>; 21],
+    anim_slots: [Option<u64>; BUILDING_ANIM_SLOTS],
     /// Building+5B0: effect slots marked for replay by4547C0, cleared by4545D0.
-    anim_effect_replay: [bool; 21],
+    anim_effect_replay: [bool; BUILDING_ANIM_SLOTS],
     /// Retained raw StorageClass slots and last refinery animation tier.
     /// Only the tier (+6F0) is art. The amounts are TechnoClass+0x33C, whose
     /// native writers are economy code (the sale payout 44A232,
@@ -372,12 +374,12 @@ impl BuildingArt {
     }
 
     /// Building+55C's slots.
-    pub fn anim_slots(&self) -> &[Option<u64>; 21] {
+    pub fn anim_slots(&self) -> &[Option<u64>; BUILDING_ANIM_SLOTS] {
         &self.anim_slots
     }
 
     /// Building+5B0's replay marks.
-    pub(crate) fn anim_effect_replay(&self) -> &[bool; 21] {
+    pub(crate) fn anim_effect_replay(&self) -> &[bool; BUILDING_ANIM_SLOTS] {
         &self.anim_effect_replay
     }
 
@@ -459,11 +461,11 @@ impl BuildingArt {
         self.stuff_enabled = enabled;
     }
 
-    pub(crate) fn anim_slots_mut_for_test(&mut self) -> &mut [Option<u64>; 21] {
+    pub(crate) fn anim_slots_mut_for_test(&mut self) -> &mut [Option<u64>; BUILDING_ANIM_SLOTS] {
         &mut self.anim_slots
     }
 
-    pub(crate) fn anim_effect_replay_mut_for_test(&mut self) -> &mut [bool; 21] {
+    pub(crate) fn anim_effect_replay_mut_for_test(&mut self) -> &mut [bool; BUILDING_ANIM_SLOTS] {
         &mut self.anim_effect_replay
     }
 
@@ -499,8 +501,8 @@ impl Default for BuildingArt {
         Self {
             wall_tower_variant: -1,
             damage_state_active: false,
-            anim_slots: [None; 21],
-            anim_effect_replay: [false; 21],
+            anim_slots: [None; BUILDING_ANIM_SLOTS],
+            anim_effect_replay: [false; BUILDING_ANIM_SLOTS],
             storage: BuildingStorage::default(),
             stuff_enabled: true,
             actually_placed: false,
@@ -1672,9 +1674,7 @@ pub(crate) fn advance_wall_tower_upgrade_art(
         &mut *fog,
         &mut *sounds,
         &mut *projectiles,
-        &mut *waves,
         &mut *expiry_listeners,
-        smudge_grid_slot.as_ref(),
         &mut *alpha_shapes,
         id,
         9,
@@ -1847,9 +1847,7 @@ fn open_turret_anim(
             &mut *fog,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut *expiry_listeners,
-            smudge_grid_slot.as_ref(),
             &mut *alpha_shapes,
             id,
             9,
@@ -2160,7 +2158,6 @@ fn allocate_building_anim_slot(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -2170,6 +2167,7 @@ fn allocate_building_anim_slot(
         rules,
         descriptor,
         world,
+        None,
     );
     let new_id = match spawned {
         Ok(new_id) => new_id,
@@ -2188,9 +2186,7 @@ fn allocate_building_anim_slot(
                 &mut *fog,
                 &mut *sounds,
                 &mut *projectiles,
-                &mut *waves,
                 &mut *expiry_listeners,
-                smudge_grid_slot.as_ref(),
                 &mut *alpha_shapes,
                 id,
                 slot,
@@ -2221,9 +2217,7 @@ fn allocate_building_anim_slot(
         &mut *fog,
         &mut *sounds,
         &mut *projectiles,
-        &mut *waves,
         &mut *expiry_listeners,
-        smudge_grid_slot.as_ref(),
         &mut *alpha_shapes,
         id,
         slot,
@@ -2319,9 +2313,7 @@ impl Simulation {
             &mut self.fog,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.expiry_listeners,
-            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             id,
             slot,
@@ -2335,9 +2327,7 @@ pub(crate) fn clear_building_anim_slot(
     fog: &mut FogState,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     expiry_listeners: &mut ExpiryListeners,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     id: u64,
     slot: u8,
@@ -2353,9 +2343,7 @@ pub(crate) fn clear_building_anim_slot(
             fog,
             sounds,
             projectiles,
-            waves,
             expiry_listeners,
-            smudge_grid,
             alpha_shapes,
             old,
         );
@@ -2368,9 +2356,7 @@ pub(crate) fn clear_all_building_anim_slots(
     fog: &mut FogState,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     expiry_listeners: &mut ExpiryListeners,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     id: u64,
 ) {
@@ -2381,9 +2367,7 @@ pub(crate) fn clear_all_building_anim_slots(
             fog,
             sounds,
             projectiles,
-            waves,
             expiry_listeners,
-            smudge_grid,
             alpha_shapes,
             id,
             slot,
@@ -2669,42 +2653,6 @@ impl crate::sim::world::ObjectSubstrate {
             && entity.building_art.anim_slots[usize::from(slot)] == Some(id)
         {
             entity.building_art.anim_slots[usize::from(slot)] = None;
-        }
-    }
-    /// Rebuild an index, never infer slot selection from HP or animation names.
-    /// VERA-only: the Anims' load-time reverse slot indexes, from Building+55C
-    /// and the damage-fire slots (+5C8), their source of truth.
-    pub(crate) fn rebuild_building_anim_slot_indices(&mut self) {
-        for anim in self.anims.values_mut() {
-            anim.clear_slot_indexes();
-        }
-        let slots: Vec<_> = self
-            .entities
-            .values()
-            .flat_map(|entity| {
-                entity
-                    .building_art
-                    .anim_slots
-                    .iter()
-                    .enumerate()
-                    .filter_map(move |(slot, id)| id.map(|id| (id, entity.stable_id(), slot as u8)))
-            })
-            .collect();
-        for (id, owner, slot) in slots {
-            self.anims
-                .get_mut(id)
-                .expect("snapshot admission validated every unique Building slot Anim")
-                .index_building_slot(owner, slot);
-        }
-        for entity in self.entities.values() {
-            for (slot, id) in entity.damage_fires().anim_ids().iter().enumerate() {
-                if let Some(id) = id {
-                    self.anims
-                        .get_mut(*id)
-                        .expect("snapshot admission validated every unique damage-fire Anim")
-                        .index_damage_fire_slot(entity.stable_id(), slot as u8);
-                }
-            }
         }
     }
 }
@@ -3471,7 +3419,9 @@ mod slot_tests {
         // coordinate commit and verify its already retained slot moves in place.
         let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
         status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
-        status.lifecycle_mut_for_test().set_cell_marked_for_test(false);
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(false);
         let outcome = sim.try_reveal_entity_with_context(
             id,
             RevealRequest {
@@ -3561,7 +3511,7 @@ mod slot_tests {
             None
         );
         assert!(sim.substrate.pending_delete.contains_object(&anim));
-        assert!(!sim.anim(anim).unwrap().in_logic_vector());
+        assert!(sim.anim(anim).is_some() && !sim.in_logic_vector(anim));
         sim.process_pending_delete();
         assert!(sim.anim(anim).is_none());
         assert_eq!(
@@ -3589,14 +3539,17 @@ mod slot_tests {
         let before_logic = sim.logic_order().to_vec();
         sim.uninit_with_rules(id, &rules);
 
-        let (building, status) = sim.entities().get_with_status(id).expect("deferred Building");
+        let (building, status) = sim
+            .entities()
+            .get_with_status(id)
+            .expect("deferred Building");
         assert!(!status.is_object_alive());
         assert!(status.in_limbo());
         assert_eq!(building.building_art.anim_slots[3], Some(anim_id));
         let anim = sim.anim(anim_id).expect("slot survives Building UnInit");
         assert_eq!(anim.owner_entity(), None);
         assert_eq!(anim.building_slot(), Some((id, 3)));
-        assert!(anim.in_logic_vector());
+        assert!(sim.in_logic_vector(anim.stable_id()));
         assert!(!anim.runtime().inactive);
         assert_eq!(sim.logic_order(), before_logic);
         assert_eq!(
@@ -3852,7 +3805,7 @@ mod native_slot_tests {
             }
             art.get_mut("B").unwrap().building_anims = configs;
             rules.install_art_data(art);
-            let mut old = [None; 21];
+            let mut old = [None; BUILDING_ANIM_SLOTS];
             for slot in input["slots"]
                 .as_array()
                 .unwrap()
@@ -3882,7 +3835,6 @@ mod native_slot_tests {
                     &mut sim.lifecycle_test_events,
                     &mut sim.sound_events,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &mut sim.map.resolved_terrain,
                     &sim.map.shared_cell_dummy,
                     &mut sim.map.overlay_grid,

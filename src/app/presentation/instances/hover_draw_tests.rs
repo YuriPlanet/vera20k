@@ -267,7 +267,7 @@ fn hover_rocking_matrix_is_the_shared_ground_owner_at_slope_zero() {
     use crate::map::voxel_pose::{
         ground_locomotor_matrix, voxel_body_facing, voxel_tilt_applies, voxel_tilt_frame,
     };
-    use crate::render::vxl_raster::ship_pose_tests::{native_drive_corpus, native_ground_pose};
+    use crate::render::ship_pose_tests::{native_drive_corpus, native_ground_pose};
     let bits = |matrix: glam::Mat4| {
         (0..3)
             .flat_map(|row| (0..4).map(move |col| matrix.col(col)[row].to_bits()))

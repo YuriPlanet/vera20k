@@ -87,14 +87,12 @@ use crate::sim::powered_by::ares_is_powered;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vehicle_theft::ares_is_operated;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
@@ -593,7 +591,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
-        let selected = entity.seldom.selection.is_selected();
+        let selected = self.substrate.entities.is_selected(id);
         let focus =
             (entity.category() == EntityCategory::Structure).then(|| entity.archive_target());
         self.techno_deactivate(id, rules, effects);
@@ -867,13 +865,10 @@ pub(crate) fn techno_reactivate(
 pub(crate) fn techno_reactivate_tail(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
-    terrain_objects: &mut TerrainObjectStore,
     session: &ScenarioSession,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     map: &WorldMap,
     id: u64,
     was_offline: bool,
@@ -904,15 +899,11 @@ pub(crate) fn techno_reactivate_tail(
         construct_spotlight(
             &mut *substrate,
             interner,
-            terrain_objects,
             placement_depth,
             native_unique_ids_slot,
             lifecycle_test_events,
-            projectiles,
-            waves,
             map.resolved_terrain.as_ref(),
             &map.shared_cell_dummy,
-            map.smudge_grid.as_ref(),
             session.binary_frame(),
             id,
             rules,
@@ -1018,10 +1009,8 @@ pub(crate) fn deactivated_unit_sparks(
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     binary_frame: u32,
     id: u64,
@@ -1064,9 +1053,7 @@ pub(crate) fn deactivated_unit_sparks(
         native_unique_ids_slot,
         lifecycle_test_events,
         projectiles,
-        waves,
         terrain,
-        smudge_grid,
         alpha_shapes,
         system,
         glam::IVec3::new(
@@ -1127,13 +1114,10 @@ impl Simulation {
         techno_reactivate_tail(
             &mut self.substrate,
             &self.interner,
-            &mut self.terrain_objects,
             &self.session,
             &mut self.native_unique_ids,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &mut self.projectiles,
-            &mut self.waves,
             &self.map,
             id,
             was_offline,

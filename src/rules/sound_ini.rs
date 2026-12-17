@@ -599,6 +599,29 @@ impl SoundRegistry {
         })
     }
 
+    /// Phobos `ValueableIdx<VocClass>::Read` (`Utilities/TemplateDef.h`):
+    /// ReadString2048 then `VocClass::FindIndex @ 0x007514D0`. A registered
+    /// name sets the current ID; `none`/`<none>` clears it unless the catalog
+    /// registers that literal name; missing, empty and unknown names retain
+    /// the current signed ID (constructor -1).
+    pub(crate) fn read_phobos_reference(
+        &self,
+        section: &IniSection,
+        key: &str,
+        current: Option<String>,
+    ) -> Option<String> {
+        let _phobos = crate::rules::ares_switch::phobos_reads();
+        section.read_string_with(key, 2048, current, |current, name| {
+            if let Some(entry) = self.get(name) {
+                Some(entry.id.clone())
+            } else if crate::rules::ini_parser::is_native_none_type_name(name) {
+                None
+            } else {
+                current
+            }
+        })
+    }
+
     /// Ares NullableIdx<Voc>1000E9D0: ReadString2048, FindIndex7514D0
     /// through1000D520, then none only if lookup failed. A registered name
     /// spelled `none` is still a cue. Unset and explicit -1 stay distinct.
@@ -1458,6 +1481,58 @@ mod tests {
         let reg: SoundRegistry = SoundRegistry::from_ini(&ini);
         let entry: &SoundEntry = reg.get("HashTest").expect("should find entry");
         assert_eq!(entry.sounds, vec!["sound1", "sound2"]);
+    }
+
+    #[test]
+    fn phobos_valueable_idx_clears_blank_and_keeps_unknown() {
+        let reg = registry("[CUE]\nSounds=cue.wav\n");
+        let read = |value: &str, current: Option<&str>| {
+            let ini = IniFile::from_str(&format!("[Anim]\nDetachedReport={value}\n"));
+            reg.read_phobos_reference(
+                ini.section("Anim").unwrap(),
+                "DetachedReport",
+                current.map(str::to_owned),
+            )
+            .map(|id| id.to_ascii_uppercase())
+        };
+        assert_eq!(read("cue", Some("KEEP")).as_deref(), Some("CUE"));
+        assert_eq!(
+            read("none", Some("KEEP")),
+            None,
+            "IsBlank clears the current sound when the catalog has no literal none entry"
+        );
+        assert_eq!(
+            read("<none>", Some("KEEP")),
+            None,
+            "the angle-bracket blank token clears the current sound"
+        );
+        assert_eq!(
+            read("none", None),
+            None,
+            "a missing current sound and a clearing token still leave no cue"
+        );
+        assert_eq!(
+            read("unknown", Some("KEEP")).as_deref(),
+            Some("KEEP"),
+            "an unknown non-blank name keeps the previous resolved sound"
+        );
+        assert_eq!(read("unknown", None), None);
+    }
+
+    #[test]
+    fn phobos_valueable_idx_registered_none_name_wins_over_blank() {
+        let reg = registry("[CUE]\nSounds=cue.wav\n[NONE]\nSounds=none.wav\n");
+        let section = IniFile::from_str("[Anim]\nDetachedReport=none\n");
+        assert_eq!(
+            reg.read_phobos_reference(
+                section.section("Anim").unwrap(),
+                "DetachedReport",
+                Some("KEEP".to_owned()),
+            )
+            .map(|id| id.to_ascii_uppercase()),
+            Some("NONE".to_owned()),
+            "FindIndex runs first, so a registered literal none entry resolves instead of clearing"
+        );
     }
 
     #[test]

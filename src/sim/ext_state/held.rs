@@ -308,9 +308,10 @@ impl ActionHeld {
         kind: Option<super::routines::RoutineKind>,
         origin: super::ModuleSource,
     ) -> bool {
-        let matches = self.routines.get(&object).is_some_and(|held| {
-            held.origin == origin && kind.is_none_or(|k| held.kind == k)
-        });
+        let matches = self
+            .routines
+            .get(&object)
+            .is_some_and(|held| held.origin == origin && kind.is_none_or(|k| held.kind == k));
         if matches {
             self.routines.remove(&object);
         }
@@ -719,7 +720,6 @@ fn maintain_ext_module_anims(
                 lifecycle_test_events,
                 sounds,
                 projectiles,
-                waves,
                 resolved_terrain,
                 shared_cell_dummy,
                 overlay_grid,
@@ -730,6 +730,7 @@ fn maintain_ext_module_anims(
                 kept.object,
                 kept.anim_type,
                 true,
+                None,
             );
         }
         true
@@ -755,7 +756,6 @@ pub(crate) fn spawn_attached_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -766,6 +766,7 @@ pub(crate) fn spawn_attached_anim(
     object: u64,
     anim_type: i32,
     hold: bool,
+    houses: Option<&crate::sim::houses::Houses>,
 ) -> Option<AnimId> {
     let type_name = rules.anim_type_runtime_key_by_index(anim_type)?;
     let placed = substrate
@@ -805,7 +806,6 @@ pub(crate) fn spawn_attached_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -815,6 +815,7 @@ pub(crate) fn spawn_attached_anim(
         rules,
         descriptor,
         world,
+        houses,
     )
     .ok()?;
     if hold && let Some(live) = substrate.anims.get_mut(anim) {
@@ -1127,7 +1128,6 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.map.resolved_terrain,
             &self.map.shared_cell_dummy,
             &mut self.map.overlay_grid,
@@ -1138,6 +1138,7 @@ impl Simulation {
             id,
             index,
             held,
+            Some(&self.houses),
         )
     }
 

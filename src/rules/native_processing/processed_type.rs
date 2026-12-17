@@ -921,6 +921,14 @@ pub struct AnimTypeReferences {
     pub(super) bounce_sound: Option<String>,
     #[serde(default)]
     pub(super) expire_sound: Option<String>,
+    /// Phobos `AnimTypeExt::DetachedReport` (`ValueableIdx<VocClass>`):
+    /// ReadString2048 through `VocClass::FindIndex (0x007514D0)`; a
+    /// registered name sets the ID, `none`/`<none>` clears it unless that
+    /// literal name is registered, and missing, empty or unknown names
+    /// retain the prior signed ID (constructor -1).
+    /// Presentation-only, so it stays out of the simulation hash.
+    #[serde(default)]
+    pub(super) detached_report: Option<String>,
 }
 
 // A stock-way read never sets `weapon`, and no retail ART sets the Tiberian
@@ -966,6 +974,7 @@ impl AnimTypeReferences {
         config.stop_sound = upper(&self.stop_sound);
         config.bounce_sound = upper(&self.bounce_sound);
         config.expire_sound = upper(&self.expire_sound);
+        config.phobos_detached_report = upper(&self.detached_report);
     }
 }
 

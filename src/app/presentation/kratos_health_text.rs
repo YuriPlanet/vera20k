@@ -84,7 +84,7 @@ pub(crate) fn health_text_instances(
     if !own && !state.show_enemy {
         return None;
     }
-    let selected = entity.selection.is_selected();
+    let selected = entity.selected;
     // `HealthText::PrintHealthText` gates unselected objects on `ShowHover`
     // alone; stock bar admission already limits that to hovered objects, while
     // Phobos' permanent bars also pass through here.

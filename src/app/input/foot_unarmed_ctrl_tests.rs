@@ -31,16 +31,10 @@ fn scene(rules: &RuleSet, selected_target: bool) -> (Simulation, u64, u64) {
     let enemy = sim
         .spawn_object("MTNK", "Russians", 20, 10, 0, rules)
         .unwrap();
-    sim.entity_mut_for_test(miner)
-        .unwrap()
-        .seldom
-        .selection
-        .set_selected_for_test(true);
-    sim.entity_mut_for_test(enemy)
-        .unwrap()
-        .seldom
-        .selection
-        .set_selected_for_test(selected_target);
+    sim.entities_mut_for_test()
+        .set_selected_for_test(miner, true);
+    sim.entities_mut_for_test()
+        .set_selected_for_test(enemy, selected_target);
     (sim, miner, enemy)
 }
 

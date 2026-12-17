@@ -187,6 +187,9 @@ lang: zh-CN
 - [被心控单位的自动攻击延迟](phobos-mind-control-threat-delay.md)（`[General]` 与按弹头的 `MindControl.ThreatDelay`）
 - [Nonprovocative 弹头](phobos-nonprovocative-warheads.md)（`[Warhead] Nonprovocative`）
 - [对友军施加狂暴](phobos-allow-berzerk-on-allies.md)（`[CombatDamage] AllowBerzerkOnAllies`）
+- [火焰子动画与碎片水面撞击行为](phobos-anim-fire-and-water.md)（`Scorch=`/`Flamer=` 的 `SmallFire*`/`LargeFire*`、`FireAnimDisallowedLandTypes`、`ConstrainFireAnimsToCellSpots`、`AttachFireAnimsToParent`，以及 `ExplodeOnWater`、`Warhead.Detonate`、`WakeAnim`、`SplashAnims*` 与 `ExtraShadow`）
+- [动画武器、伤害与附着](phobos-animation-weapon-attach.md)（`Animation.Weapon=`、Phobos `Damage.*` 键、`AttachedAnimPosition=` 与 `Layer.UseObjectLayer=`）
+- [弹坑矿石销毁与动画独立声音](phobos-anim-crater-sound.md)（`[General] AnimCraterDestroyTiberium`、按动画覆盖的 `Crater.DestroyTiberium` 与 `DetachedReport`）
 
 <a id="reference-only"></a>
 ## 仅供参考

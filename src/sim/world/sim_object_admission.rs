@@ -18,51 +18,28 @@ use super::ObjectSubstrate;
 use super::Simulation;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
-#[cfg(any(debug_assertions, test, feature = "test-support"))]
-use crate::sim::anim_class::AnimStore;
 use crate::sim::ares_firestorm::ares_inviso_firestorm;
 use crate::sim::combat::ares_inviso_obstacle;
 use crate::sim::combat::ares_shrapnel_flak_placement;
-#[cfg(any(debug_assertions, test, feature = "test-support"))]
-use crate::sim::entity_store::EntityStore;
 #[cfg(debug_assertions)]
 use crate::sim::movement::foot_mark::foot_mark_cell;
 use crate::sim::native_identity::next_native_runtime_id;
-#[cfg(debug_assertions)]
-use crate::sim::occupancy::OccupancyGrid;
-#[cfg(any(debug_assertions, test, feature = "test-support"))]
-use crate::sim::particles::ParticleSystemStore;
 use crate::sim::particles::spawn::spawn_particle_system;
 #[cfg(debug_assertions)]
 use crate::sim::production::ProductionState;
 use crate::sim::rng::SimRng;
-use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-#[cfg(any(debug_assertions, test, feature = "test-support"))]
-use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
-#[cfg(debug_assertions)]
-use crate::sim::world::DeferredDeleteQueue;
 use crate::sim::world::FrameChannel;
-#[cfg(any(debug_assertions, test, feature = "test-support"))]
-use crate::sim::world::LogicVector;
 use crate::sim::world::alpha_shape::unlimbo_alpha_shape;
 use crate::sim::world::gated::LifecycleTestEvents;
-#[cfg(debug_assertions)]
-use crate::sim::world::lifecycle::classify_object;
-#[cfg(debug_assertions)]
-use crate::sim::world::lifecycle::logic_membership_flag;
-#[cfg(debug_assertions)]
-use crate::sim::world::lifecycle::object_store_holds;
 use crate::sim::world::lifecycle::register_projectile;
 use crate::sim::world::lifecycle::register_wave;
 use crate::sim::world::lifecycle::reveal_voxel_anim;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::trace_lifecycle_for_test;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
-#[cfg(any(debug_assertions, test, feature = "test-support"))]
-use crate::sim::world::spotlight::SpotlightStore;
 
 /// How many Logic slots ahead of the turn it runs the live object walk asks
 /// the processor for an object's record (`util::prefetch`; sim-scale, results
@@ -146,10 +123,7 @@ pub(crate) fn construct_projectile(
             target,
             payload,
             position: projectiles.get(id).expect("constructed Bullet").position(),
-            in_logic: projectiles
-                .get(id)
-                .expect("constructed Bullet")
-                .in_logic_vector(),
+            in_logic: substrate.logic.contains(id),
             in_display: substrate.display.layer_of(id).is_some(),
         },
     );
@@ -164,14 +138,11 @@ impl Simulation {
     ) -> u64 {
         admit_projectile(
             &mut self.substrate,
-            &mut self.terrain_objects,
             &mut self.lifecycle_outputs,
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
-            &mut self.waves,
             self.map.resolved_terrain.as_ref(),
             &self.map.shared_cell_dummy,
-            self.map.smudge_grid.as_ref(),
             self.session.binary_frame(),
             stable_id,
             spawn,
@@ -181,14 +152,11 @@ impl Simulation {
 
 pub fn admit_projectile(
     substrate: &mut crate::sim::world::ObjectSubstrate,
-    terrain_objects: &mut TerrainObjectStore,
     lifecycle_outputs: &mut FrameChannel<crate::sim::world::LifecycleOutput>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     terrain: Option<&ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
-    smudge_grid: Option<&SmudgeGrid>,
     binary_frame: u32,
     stable_id: u64,
     spawn: crate::sim::projectile::ProjectileSpawn,
@@ -201,11 +169,8 @@ pub fn admit_projectile(
     projectiles.spawn_at(stable_id, binary_frame, spawn, location);
     let registered = register_projectile(
         substrate,
-        terrain_objects,
         lifecycle_test_events,
         projectiles,
-        waves,
-        smudge_grid,
         stable_id,
         spawn.flat,
     );
@@ -298,14 +263,11 @@ impl Simulation {
             let placement = projectile.initial_target_position;
             admit_projectile(
                 &mut self.substrate,
-                &mut self.terrain_objects,
                 &mut self.lifecycle_outputs,
                 &mut self.lifecycle_test_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 self.map.resolved_terrain.as_ref(),
                 &self.map.shared_cell_dummy,
-                self.map.smudge_grid.as_ref(),
                 self.session.binary_frame(),
                 stable_id,
                 projectile,
@@ -363,7 +325,6 @@ impl Simulation {
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
                         &mut self.projectiles,
-                        &mut self.waves,
                         &mut self.map,
                         &mut self.dirty_cells,
                         &self.ares_firestorm,
@@ -399,11 +360,8 @@ impl Simulation {
     pub fn admit_wave(&mut self, stable_id: u64, wave: crate::sim::wave::Wave) -> u64 {
         admit_wave(
             &mut self.substrate,
-            &mut self.terrain_objects,
             &mut self.lifecycle_test_events,
-            &mut self.projectiles,
             &mut self.waves,
-            self.map.smudge_grid.as_ref(),
             stable_id,
             wave,
         )
@@ -412,175 +370,25 @@ impl Simulation {
 
 pub fn admit_wave(
     substrate: &mut crate::sim::world::ObjectSubstrate,
-    terrain_objects: &mut TerrainObjectStore,
     lifecycle_test_events: &mut LifecycleTestEvents,
-    projectiles: &mut ProjectileStore,
     waves: &mut WaveStore,
-    smudge_grid: Option<&SmudgeGrid>,
     stable_id: u64,
     wave: crate::sim::wave::Wave,
 ) -> u64 {
     waves.spawn(stable_id, wave);
-    let registered = register_wave(
-        substrate,
-        terrain_objects,
-        lifecycle_test_events,
-        projectiles,
-        waves,
-        smudge_grid,
-        stable_id,
-    );
+    let registered = register_wave(substrate, lifecycle_test_events, waves, stable_id);
     debug_assert!(registered);
     stable_id
-}
-
-impl Simulation {
-    // Native Reveal's append: +0x98 guard → tail-append → set flag. Idempotent.
-    // Reveal/Conceal and raw LogicVector transactions live in lifecycle.rs.
-}
-
-/// Debug-only invariant: the active order and each stored object's
-/// membership flag are two views of one set and must never disagree. The
-/// order must be duplicate-free, and its length must equal the number of
-/// objects whose `in_logic_vector` is set. O(n); compiled out of release.
-#[cfg(debug_assertions)]
-pub(crate) fn debug_assert_logic_membership_consistent(
-    logic: &LogicVector,
-    entities: &EntityStore,
-    anims: &AnimStore,
-    voxel_anims: &VoxelAnimStore,
-    spotlights: &SpotlightStore,
-    particle_systems: &ParticleSystemStore,
-    terrain_objects: &TerrainObjectStore,
-    projectiles: &ProjectileStore,
-    waves: &WaveStore,
-    smudge_grid: Option<&SmudgeGrid>,
-) {
-    let order = logic.as_slice();
-    let mut seen = std::collections::BTreeSet::new();
-    for &id in order {
-        let first_occurrence = seen.insert(id);
-        debug_assert!(first_occurrence, "logic order has duplicate id {id}");
-        debug_assert!(
-            classify_object(
-                logic,
-                entities,
-                anims,
-                voxel_anims,
-                spotlights,
-                particle_systems,
-                terrain_objects,
-                projectiles,
-                waves,
-                smudge_grid,
-                id
-            )
-            .is_some_and(|kind| logic_membership_flag(
-                entities,
-                anims,
-                voxel_anims,
-                spotlights,
-                particle_systems,
-                terrain_objects,
-                projectiles,
-                waves,
-                id,
-                kind
-            )),
-            "logic order id {id} is missing or not membership-flagged",
-        );
-        debug_assert!(
-            logic.kind_of(id).is_none_or(|kind| object_store_holds(
-                entities,
-                anims,
-                voxel_anims,
-                spotlights,
-                particle_systems,
-                terrain_objects,
-                projectiles,
-                waves,
-                smudge_grid,
-                kind,
-                id
-            )),
-            "logic order id {id} notes a kind whose store does not hold it",
-        );
-    }
-    let mut flagged = 0;
-    for kind in ObjectKind::ALL {
-        flagged += match kind {
-            ObjectKind::Entity => entities
-                .values()
-                .filter(|entity| entity.seldom.in_logic_vector.is_member())
-                .count(),
-            ObjectKind::Anim => anims
-                .iter()
-                .filter(|(_, anim)| anim.in_logic_vector())
-                .count(),
-            ObjectKind::VoxelAnim => voxel_anims
-                .iter()
-                .filter(|(_, debris)| debris.in_logic_vector())
-                .count(),
-            ObjectKind::Spotlight => spotlights
-                .iter()
-                .filter(|(_, light)| light.in_logic_vector())
-                .count(),
-            ObjectKind::ParticleSystem => particle_systems
-                .iter()
-                .filter(|(_, system)| system.in_logic_vector())
-                .count(),
-            ObjectKind::Terrain => terrain_objects
-                .objects()
-                .values()
-                .filter(|terrain| terrain.in_logic_vector())
-                .count(),
-            ObjectKind::Projectile => projectiles
-                .iter()
-                .filter(|(_, projectile)| projectile.in_logic_vector())
-                .count(),
-            ObjectKind::Wave => waves
-                .iter()
-                .filter(|(_, wave)| wave.in_logic_vector())
-                .count(),
-            ObjectKind::Smudge | ObjectKind::Particle => 0,
-        };
-    }
-    debug_assert_eq!(
-        order.len(),
-        flagged,
-        "logic order length ({}) != objects flagged in_logic_vector ({})",
-        order.len(),
-        flagged
-    );
-}
-
-/// Release test and test-support builds have no debug assertions, so the
-/// check is a no-op there, like the `debug_assert!`s it holds. The lifecycle
-/// fixtures are also compiled into the core dependency with test-support.
-#[cfg(all(any(test, feature = "test-support"), not(debug_assertions)))]
-pub(crate) fn debug_assert_logic_membership_consistent(
-    _logic: &LogicVector,
-    _entities: &EntityStore,
-    _anims: &AnimStore,
-    _voxel_anims: &VoxelAnimStore,
-    _spotlights: &SpotlightStore,
-    _particle_systems: &ParticleSystemStore,
-    _terrain_objects: &TerrainObjectStore,
-    _projectiles: &ProjectileStore,
-    _waves: &WaveStore,
-    _smudge_grid: Option<&SmudgeGrid>,
-) {
 }
 
 /// Debug-only checks for relationships that remain true while the native
 /// lifecycle axes themselves are deliberately independent.
 #[cfg(debug_assertions)]
 pub(crate) fn debug_assert_lifecycle_consistent(
-    occupancy: &OccupancyGrid,
-    entities: &EntityStore,
-    pending_delete: &DeferredDeleteQueue,
+    substrate: &ObjectSubstrate,
     terrain: Option<&ResolvedTerrainGrid>,
 ) {
+    let entities = &substrate.entities;
     for (entity, status) in entities.values_with_status() {
         if !status.is_object_alive() {
             debug_assert!(
@@ -594,7 +402,7 @@ pub(crate) fn debug_assert_lifecycle_consistent(
                 entity.stable_id()
             );
             debug_assert!(
-                !entity.seldom.in_logic_vector.is_member(),
+                !substrate.logic.contains(entity.stable_id()),
                 "dead entity {} must leave LogicVector before alive clear",
                 entity.stable_id()
             );
@@ -604,7 +412,9 @@ pub(crate) fn debug_assert_lifecycle_consistent(
                 entity.stable_id()
             );
             debug_assert!(
-                pending_delete.contains_object(&entity.stable_id()),
+                substrate
+                    .pending_delete
+                    .contains_object(&entity.stable_id()),
                 "dead entity {} must remain pending until finalization",
                 entity.stable_id()
             );
@@ -638,7 +448,9 @@ pub(crate) fn debug_assert_lifecycle_consistent(
         };
         for (rx, ry) in listed {
             debug_assert!(
-                occupancy.contains_entity(rx, ry, entity.stable_id()),
+                substrate
+                    .occupancy
+                    .contains_entity(rx, ry, entity.stable_id()),
                 "cell-marked entity {} missing occupancy at ({rx}, {ry})",
                 entity.stable_id()
             );
@@ -721,38 +533,12 @@ pub(crate) fn debug_assert_factory_invariants(production: &ProductionState, tick
 }
 
 impl Simulation {
-    /// Test-only: force the active order and sync membership flags to it.
+    /// Install a complete fixture order with the same indexes as a loaded game.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_logic_order_for_test(&mut self, order: Vec<u64>) {
-        set_logic_order_for_test(
-            &mut self.substrate,
-            &mut self.terrain_objects,
-            &mut self.projectiles,
-            &mut self.waves,
-            self.map.smudge_grid.as_ref(),
-            order,
-        )
+        self.substrate.logic.set_order_for_test(order);
+        self.bind_turn_kinds();
     }
-}
-
-/// Test-only: force the active order and sync membership flags to it.
-#[cfg(any(test, feature = "test-support"))]
-pub fn set_logic_order_for_test(
-    substrate: &mut crate::sim::world::ObjectSubstrate,
-    terrain_objects: &mut TerrainObjectStore,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
-    smudge_grid: Option<&SmudgeGrid>,
-    order: Vec<u64>,
-) {
-    substrate.logic.set_order_for_test(order);
-    crate::sim::world::sim_navigation_rebuild::rebuild_logic_membership(
-        substrate,
-        terrain_objects,
-        projectiles,
-        waves,
-        smudge_grid,
-    );
 }
 
 impl Simulation {
@@ -780,9 +566,7 @@ impl Simulation {
             &mut self.native_unique_ids,
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
-            &mut self.waves,
             &self.map.resolved_terrain,
-            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             type_id,
             voxel_type,
@@ -809,9 +593,7 @@ pub fn emit_debris_voxel(
     native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &Option<ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     type_id: crate::rules::voxel_anim_type::VoxelAnimTypeId,
     voxel_type: &crate::rules::voxel_anim_type::VoxelAnimType,
@@ -849,9 +631,7 @@ pub fn emit_debris_voxel(
             native_unique_ids_slot,
             lifecycle_test_events,
             projectiles,
-            waves,
             resolved_terrain,
-            smudge_grid,
             alpha_shapes,
             std::iter::once(spawn),
             rules,
@@ -871,9 +651,7 @@ pub(crate) fn admit_death_debris(
     native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &Option<ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     spawns: impl IntoIterator<Item = crate::sim::voxel_anim::VoxelDebrisSpawn>,
     rules: &RuleSet,
@@ -881,15 +659,7 @@ pub(crate) fn admit_death_debris(
     for spawn in spawns {
         let stable_id = spawn.object.stable_id();
         substrate.voxel_anims.insert(spawn.object);
-        if reveal_voxel_anim(
-            &mut *substrate,
-            &mut *terrain_objects,
-            &mut *lifecycle_test_events,
-            &mut *projectiles,
-            &mut *waves,
-            smudge_grid,
-            stable_id,
-        ) {
+        if reveal_voxel_anim(substrate, lifecycle_test_events, stable_id) {
             unlimbo_alpha_shape(
                 &substrate.entities,
                 &substrate.anims,
@@ -922,9 +692,7 @@ pub(crate) fn admit_death_debris(
                 native_unique_ids_slot,
                 lifecycle_test_events,
                 projectiles,
-                waves,
                 resolved_terrain.as_ref(),
-                smudge_grid,
                 alpha_shapes,
                 system_type,
                 origin,

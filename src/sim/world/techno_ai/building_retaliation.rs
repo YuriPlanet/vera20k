@@ -239,14 +239,15 @@ pub(crate) fn building_hit_response(
     // the foundation centre; `0x004F94AE`, `0x004F950E`, `0x004F956A`).
     let (rx, ry, _, _) =
         resolve_target_coords(&TargetKind::Entity(id), entities, terrain_objects, terrain)?;
-    let ping = (notify && !obj.insignificant && !obj.is_1x1_with_undeploy()).then(|| UnderAttackEvent {
-        rx,
-        ry,
-        owner: building.owner(),
-        victim_type: building.type_ref(),
-        own_alert: malicious,
-        line: crate::sim::combat::UnderAttackLine::House { allies: true },
-    });
+    let ping =
+        (notify && !obj.insignificant && !obj.is_1x1_with_undeploy()).then(|| UnderAttackEvent {
+            rx,
+            ry,
+            owner: building.owner(),
+            victim_type: building.type_ref(),
+            own_alert: malicious,
+            line: crate::sim::combat::UnderAttackLine::House { allies: true },
+        });
     // NotifyUnderAttack (`0x0044297B`) ends with its House Tag raise
     // before `0x00442980` asks the source for its House.
     if let Some(ping) = ping {

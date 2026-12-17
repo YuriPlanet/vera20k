@@ -211,9 +211,7 @@ pub(crate) fn install_world_presentation(
             software_cursor: assets.software_cursor,
         },
     );
-    // Both voxel caches resolve model images through the replaced RuleSet,
-    // and the declared models' GPU copies belong to it.
-    renderer.unit_frame.reset();
+    renderer.unit_frame.reset_world_art();
     // Android's Touch Controls box as the battle begins: the touch overlay,
     // or the original sidebar and command bar, for the whole battle, so the
     // layout never changes under the player. The overlay's battlefield fills
@@ -815,21 +813,9 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
     ) {
-        state
-            .match_state
-            .match_presentation
-            .voxel_images_mut()
-            .start_scenario(|type_id| {
-                rules
-                    .object(type_id)
-                    .is_some_and(|object| object.voxel_image_load().is_some())
-            });
+        state.renderer.unit_frame.start_scenario(rules);
     }
-    state
-        .match_state
-        .match_presentation
-        .sinking_waterlines_mut()
-        .clear();
+    state.match_state.match_presentation.clear_waterlines();
     // Fresh SidebarClass admission silently seeds its first projection.
     // ClearScene685573 -> Mouse5BDF50 -> Sidebar6A5030 -> Power63F730:
     // fresh matches clear the retained Power fields. The saved-load route

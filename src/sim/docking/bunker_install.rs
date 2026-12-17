@@ -1628,13 +1628,7 @@ mod tests {
             BunkerLink::Installed(2)
         );
         assert!(
-            sim.substrate
-                .entities
-                .get(1)
-                .unwrap()
-                .seldom
-                .in_logic_vector
-                .is_member(),
+            sim.in_logic_vector(1),
             "installed unit remains in LogicVector"
         );
         let installed_status = sim.substrate.entities.status(1).unwrap();

@@ -44,6 +44,7 @@ use crate::map::waypoints::{self, Waypoint};
 use crate::rules::error::RulesError;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ini_value::{crt_atoi, strtok};
+use crate::util::content_crypt;
 use crate::util::lzo::{self, LzoError};
 
 /// Size of one terrain cell record in the decompressed IsoMapPack5 data.
@@ -381,9 +382,10 @@ impl MapFile {
         );
     }
 
-    /// Parse a map from raw INI bytes.
+    /// Parse a map from raw INI bytes (decrypted first when they are an
+    /// encrypted file).
     pub fn from_bytes(data: &[u8]) -> Result<Self, MapError> {
-        Self::from_ini(IniFile::from_bytes(data)?)
+        Self::from_ini(IniFile::from_bytes(&decrypted(Cow::Borrowed(data))?)?)
     }
 
     /// VERA: this map read again with a mod's map additions
@@ -518,9 +520,22 @@ pub fn load_from_bytes(bytes: Vec<u8>) -> Result<MapFile, MapError> {
     MapFile::from_ini(ini_from_file_bytes(bytes.into())?)
 }
 
+/// A map file's bytes as written: decrypted when the file is encrypted
+/// ([`content_crypt`]). The map's identity is the file's own bytes, which
+/// every player holds alike, hashed before this.
+pub(crate) fn decrypted(bytes: Cow<'_, [u8]>) -> Result<Cow<'_, [u8]>, MapError> {
+    if !content_crypt::is_encrypted(&bytes) {
+        return Ok(bytes);
+    }
+    content_crypt::decode(bytes.into_owned(), None)
+        .map(Cow::Owned)
+        .map_err(MapError::Io)
+}
+
 /// Select and parse the map INI without decoding terrain or preview packs.
 /// Menu metadata and full loading share this raw/wrapped-file decision.
 pub(crate) fn ini_from_file_bytes(bytes: Cow<'_, [u8]>) -> Result<IniFile, MapError> {
+    let bytes = decrypted(bytes)?;
     if is_mix_header(&bytes) {
         let archive = MixArchive::from_bytes(bytes.into_owned())?;
         pick_map_ini(&archive, false)
@@ -536,6 +551,7 @@ pub(crate) fn ini_from_transfer_bytes(
     bytes: Vec<u8>,
     allow_mix: bool,
 ) -> Result<IniFile, MapError> {
+    let bytes = decrypted(bytes.into())?.into_owned();
     if is_mix_header(&bytes) {
         if !allow_mix {
             return Err(MapError::InvalidTransferContent(
@@ -894,6 +910,18 @@ mod smudge_parse_tests {
 #[cfg(all(test, tests_map))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_encrypted_map_file_reads_as_its_plaintext() {
+        use crate::util::content_crypt::testing::{install_xor, seal};
+        install_xor();
+        let plain = b"[Basic]\nName=Encrypted\n";
+        let parsed = ini_from_file_bytes(Cow::Owned(seal(plain, 16, 9))).unwrap();
+        let name = parsed.section("Basic").and_then(|basic| basic.get_for_test("Name"));
+        assert_eq!(name, Some("Encrypted"));
+        let sent = ini_from_transfer_bytes(seal(plain, 16, 9), false).unwrap();
+        assert_eq!(sent.section("Basic").and_then(|basic| basic.get_for_test("Name")), Some("Encrypted"));
+    }
 
     fn parse_iso_map_pack_records(
         bytes: &[u8],

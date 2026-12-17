@@ -1,7 +1,7 @@
 use super::airstrike_tint::*;
 use crate::sim::rng::SimRng;
-use crate::sim::timer::CdTimer;
 use crate::sim::superweapon::invulnerability::{InvulnKind, InvulnerabilityState};
+use crate::sim::timer::CdTimer;
 use serde_json::Value;
 
 fn oracle() -> &'static Value {
@@ -78,7 +78,10 @@ fn tint_histories_and_shared_scenario_draws_match_native() {
             row["name"]
         );
         assert_eq!(
-            [air.timer_for_test().start_frame(), air.timer_for_test().duration()],
+            [
+                air.timer_for_test().start_frame(),
+                air.timer_for_test().duration()
+            ],
             [int(&row["outer_final"][0]), int(&row["outer_final"][1])]
         );
     }

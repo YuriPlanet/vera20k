@@ -38,6 +38,7 @@ use crate::sim::world::delete_anim_alpha_shape;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::notify_anim_pointer_expired;
 use crate::sim::world::{SimSoundEvent, Simulation};
+use crate::util::native_x87::NativeF64Bits;
 
 pub(crate) fn destroy_anim(
     object_placement_scope_depth: u32,
@@ -136,9 +137,7 @@ impl Simulation {
             &mut self.fog,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.expiry_listeners,
-            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             id,
         );
@@ -169,9 +168,8 @@ pub(super) fn try_destroy_presentation_anim(
     if !anim.is_presentation()
         || anim.owner_terrain.is_some()
         || anim.attached_bullet.is_some()
-        || anim.building_slot.is_some()
-        || anim.damage_fire_slot.is_some()
-        || anim.in_logic_vector
+        || anim.building_link.is_some()
+        || substrate.logic.contains(id)
         || (rules.ares()
             && interner
                 .anim_type_config(anim.type_id, rules)
@@ -376,14 +374,7 @@ pub fn destroy_anim_with_context(
         id,
         rules,
     );
-    conceal_anim(
-        &mut *substrate,
-        &mut *terrain_objects,
-        &mut *projectiles,
-        &mut *waves,
-        smudge_grid_slot.as_ref(),
-        id,
-    );
+    conceal_anim(substrate, terrain_objects, id);
     // VERA-only: a local anim waits for the drain outside the shared,
     // hashed queue gamemd puts it in.
     if is_local_anim_id(id) {
@@ -402,9 +393,7 @@ pub(crate) fn scalar_delete_anim(
     fog: &mut FogState,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     expiry_listeners: &mut ExpiryListeners,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     id: AnimId,
 ) {
@@ -429,14 +418,7 @@ pub(crate) fn scalar_delete_anim(
     if sound_active {
         sounds.emit(SimSoundEvent::ObjectSoundReleased { owner: id });
     }
-    conceal_anim(
-        &mut *substrate,
-        &mut *terrain_objects,
-        &mut *projectiles,
-        &mut *waves,
-        smudge_grid,
-        id,
-    );
+    conceal_anim(substrate, terrain_objects, id);
     substrate.pending_delete.remove_object(id);
     // Scalar slot deletion451A2C ends its inherited FoggedOut199 flag;
     // the immutable FoggedObject record does not retain this Anim pointer.
@@ -463,6 +445,17 @@ pub(crate) fn set_anim_owner_object(
         return false;
     };
     let marked = anim.display.marked_on_map;
+    let anim_type_id = anim.type_id;
+    // Phobos `AnimTypeExt::AttachedAnimPosition`. The behavior is active only
+    // while Phobos runs; the ART keys themselves are read in every build.
+    let attached_position = if rules.phobos() {
+        interner.anim_type_config(anim_type_id, rules).map_or(
+            crate::rules::art_data::AttachedAnimPosition::Default,
+            |config| config.phobos_attached_anim_position,
+        )
+    } else {
+        crate::rules::art_data::AttachedAnimPosition::Default
+    };
     // A terrain owner (Ares terrain fire): the same detach, whose
     // last-anim callback is TerrainClass vt+0x17C, Finish_Fire_Death
     // (`0x00424BB0`). Its stored coordinate is already absolute.
@@ -476,8 +469,11 @@ pub(crate) fn set_anim_owner_object(
             terrain_finish_fire_death(terrain_objects, terrain);
         }
         substrate.anims.set_owner_terrain(id, None);
+        if let Some(anim) = substrate.anims.get_mut(id) {
+            anim.phobos_attached_position = crate::rules::art_data::AttachedAnimPosition::Default;
+        }
         if marked {
-            submit_anim_display(substrate, interner, id, rules);
+            submit_anim_display(substrate, interner, resolved_terrain, id, rules);
         }
     }
     let Some(anim) = substrate.anims.get(id) else {
@@ -495,8 +491,9 @@ pub(crate) fn set_anim_owner_object(
         let anim = substrate.anims.get_mut(id).expect("live Anim");
         anim.world_coord = absolute;
         anim.owner_dead_on_attach = false;
+        anim.phobos_attached_position = crate::rules::art_data::AttachedAnimPosition::Default;
         if marked {
-            submit_anim_display(substrate, interner, id, rules);
+            submit_anim_display(substrate, interner, resolved_terrain, id, rules);
         }
     }
     if let Some(owner_id) = new_owner {
@@ -511,10 +508,32 @@ pub(crate) fn set_anim_owner_object(
         if !substrate.entities.contains(owner_id) {
             // A terrain owner: attach without the coordinate conversion
             // (see `AnimObject::owner_terrain`) or the Object+84 flag,
-            // which no terrain reader asks.
+            // which no terrain reader asks. Phobos's hook zeroes Location
+            // for Center/Ground; a terrain is static, so storing the
+            // equivalent absolute coordinate keeps GetCoords identical.
             substrate.display.remove(id);
             substrate.anims.set_owner_terrain(id, Some(owner_id));
-            submit_anim_display(substrate, interner, id, rules);
+            if let Some(anim) = substrate.anims.get_mut(id) {
+                anim.phobos_attached_position = attached_position;
+                if attached_position != crate::rules::art_data::AttachedAnimPosition::Default {
+                    anim.world_coord = if attached_position
+                        == crate::rules::art_data::AttachedAnimPosition::Ground
+                    {
+                        AnimWorldCoord {
+                            x: owner_coord.x,
+                            y: owner_coord.y,
+                            z: super::object::phobos_attached_ground_z(
+                                resolved_terrain,
+                                owner_coord.x,
+                                owner_coord.y,
+                            ),
+                        }
+                    } else {
+                        owner_coord
+                    };
+                }
+            }
+            submit_anim_display(substrate, interner, resolved_terrain, id, rules);
             return true;
         }
         substrate.display.remove(id);
@@ -533,23 +552,34 @@ pub(crate) fn set_anim_owner_object(
         }
         let owner_dead_on_attach = presentation && !substrate.entities.is_object_alive(owner_id);
         let anim = substrate.anims.get_mut(id).expect("live Anim");
-        anim.world_coord = AnimWorldCoord {
-            x: anim.world_coord.x.wrapping_sub(owner_coord.x),
-            y: anim.world_coord.y.wrapping_sub(owner_coord.y),
-            z: anim.world_coord.z.wrapping_sub(owner_coord.z),
-        };
+        anim.world_coord =
+            if attached_position == crate::rules::art_data::AttachedAnimPosition::Default {
+                AnimWorldCoord {
+                    x: anim.world_coord.x.wrapping_sub(owner_coord.x),
+                    y: anim.world_coord.y.wrapping_sub(owner_coord.y),
+                    z: anim.world_coord.z.wrapping_sub(owner_coord.z),
+                }
+            } else {
+                // Phobos 0x424C3D hook: `SetLocation(CoordStruct::Empty)` skips
+                // the stock owner-coordinate subtraction.
+                AnimWorldCoord { x: 0, y: 0, z: 0 }
+            };
         anim.owner_dead_on_attach = owner_dead_on_attach;
+        anim.phobos_attached_position = attached_position;
         substrate.anims.set_owner_entity(id, Some(owner_id));
-        submit_anim_display(substrate, interner, id, rules);
+        submit_anim_display(substrate, interner, resolved_terrain, id, rules);
     }
     true
 }
 
 /// Anim GetLayer424CB0: attached -> Ground; missing type -> Air; otherwise
-/// the current type's layer.
+/// the current type's layer. Phobos's 0x424CB0 hook overrides the attached
+/// case when `Layer.UseObjectLayer=` is set: `yes` follows the parent's
+/// current layer, `no` uses the animation type's own `Layer=`.
 pub(crate) fn submit_anim_display(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
     id: AnimId,
     rules: &RuleSet,
 ) {
@@ -559,7 +589,22 @@ pub(crate) fn submit_anim_display(
         .get(id)
         .is_some_and(AnimObject::is_presentation)
     {
-        let layer = anim_display_layer(&substrate.anims, interner, id, rules);
+        let layer = anim_display_layer(
+            &substrate.anims,
+            &substrate.entities,
+            interner,
+            terrain,
+            id,
+            rules,
+        );
+        // Keep the earlier placement while the resolved layer is unchanged.
+        if substrate
+            .anims
+            .get(id)
+            .is_some_and(|anim| anim.presentation == Some(layer))
+        {
+            return;
+        }
         let order = substrate.display.unshared_order();
         if let Some(anim) = substrate.anims.get_mut(id) {
             anim.presentation = Some(layer);
@@ -567,11 +612,15 @@ pub(crate) fn submit_anim_display(
         }
         return;
     }
-    if let Some(layer) = anim_display_layer(&substrate.anims, interner, id, rules) {
-        Simulation::submit_object_display(&mut *substrate, id, layer);
-    } else {
-        substrate.display.remove(id);
-    }
+    let layer = anim_display_layer(
+        &substrate.anims,
+        &substrate.entities,
+        interner,
+        terrain,
+        id,
+        rules,
+    );
+    substrate.display.submit_if_layer_changed(id, layer);
 }
 
 impl Simulation {
@@ -581,32 +630,70 @@ impl Simulation {
         id: AnimId,
         rules: &RuleSet,
     ) -> Option<crate::sim::world::display_layers::DisplayLayer> {
-        anim_display_layer(&self.substrate.anims, &self.interner, id, rules)
+        anim_display_layer(
+            &self.substrate.anims,
+            &self.substrate.entities,
+            &self.interner,
+            self.map.resolved_terrain.as_ref(),
+            id,
+            rules,
+        )
     }
 }
 
 pub(crate) fn anim_display_layer(
     anims: &AnimStore,
+    entities: &crate::sim::entity_store::EntityStore,
     interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
     id: AnimId,
     rules: &RuleSet,
 ) -> Option<crate::sim::world::display_layers::DisplayLayer> {
     use crate::rules::art_data::AnimLayer;
     use crate::sim::world::display_layers::DisplayLayer;
     let anim = anims.get(id)?;
-    let attached = anim.owner_entity.is_some() || anim.owner_terrain.is_some();
-    if attached {
-        return Some(DisplayLayer::GROUND);
-    }
     let config = interner.anim_type_config(anim.type_id, rules);
-    match config.map(|config| config.layer) {
+    let type_layer = |config: Option<&crate::rules::art_data::AnimTypeRuntimeConfig>| match config
+        .map(|config| config.layer)
+    {
         None => Some(DisplayLayer::AIR),
         Some(AnimLayer::Ground) => Some(DisplayLayer::GROUND),
         Some(AnimLayer::Top) => Some(DisplayLayer::TOP),
         Some(AnimLayer::Other(index)) => {
             u8::try_from(index).ok().and_then(DisplayLayer::from_index)
         }
+    };
+    let attached = anim.owner_entity.is_some() || anim.owner_terrain.is_some();
+    if attached {
+        if rules.phobos()
+            && let Some(use_object_layer) =
+                config.and_then(|config| config.phobos_layer_use_object_layer)
+        {
+            if use_object_layer {
+                if let Some(owner_id) = anim.owner_entity {
+                    if let Some((owner, status)) = entities.get_with_status(owner_id) {
+                        return Some(crate::sim::world::entity_layer(
+                            owner,
+                            status,
+                            terrain,
+                            Some((rules, interner)),
+                        ));
+                    }
+                    // Dangling owners cannot exist in native; fall back to the
+                    // animation type's own layer instead of panicking.
+                    return type_layer(config);
+                }
+                // TerrainClass::InWhichLayer is always Ground.
+                if anim.owner_terrain.is_some() {
+                    return Some(DisplayLayer::GROUND);
+                }
+            } else {
+                return type_layer(config);
+            }
+        }
+        return Some(DisplayLayer::GROUND);
     }
+    type_layer(config)
 }
 
 impl Simulation {
@@ -990,6 +1077,57 @@ impl Simulation {
     }
 }
 
+impl Simulation {
+    /// Reconcile saved Phobos anim state with the rules the game loads under.
+    ///
+    /// Phobos does not save `AttachedAnimPosition` per animation; its
+    /// `AttachTo` and `_GetCenterCoords` hooks read the current type's
+    /// `AttachedAnimPosition` (`Ext/Anim/Hooks.cpp:377-414`), and
+    /// `AnimExt::Serialize` saves only the cached `FirepowerMult`
+    /// (`Ext/Anim/Body.cpp:438-461`, default 1.0). VERA caches both per anim,
+    /// so after load its attachment mode is rederived from the current type
+    /// (unattached anims and every anim with Phobos off take `default`) and
+    /// the multiplier is kept only while Phobos plays (otherwise 1.0).
+    /// A saved invoker whose Techno is no longer in the entity table is
+    /// cleared like `AnimExt::InvalidateTechnoPointers`, while its cached
+    /// `InvokerHouse` stays.
+    pub(crate) fn restore_phobos_anim_state_after_load(&mut self, rules: &RuleSet) {
+        let phobos = rules.phobos();
+        let ids: Vec<AnimId> = self.substrate.anims.iter().map(|(&id, _)| id).collect();
+        for id in ids {
+            let Some(anim) = self.substrate.anims.get(id) else {
+                continue;
+            };
+            let type_id = anim.type_id;
+            let attached = anim.owner_entity.is_some() || anim.owner_terrain.is_some();
+            let position = if phobos && attached {
+                self.interner.anim_type_config(type_id, rules).map_or(
+                    crate::rules::art_data::AttachedAnimPosition::Default,
+                    |config| config.phobos_attached_anim_position,
+                )
+            } else {
+                crate::rules::art_data::AttachedAnimPosition::Default
+            };
+            let multiply = if phobos {
+                anim.phobos_firepower_mult
+            } else {
+                NativeF64Bits::ONE
+            };
+            let clear_invoker = anim
+                .invoker
+                .is_some_and(|id| self.substrate.entities.get(id).is_none());
+            let invoker_house = anim.invoker_house;
+            if let Some(anim) = self.substrate.anims.get_mut(id) {
+                anim.phobos_attached_position = position;
+                anim.phobos_firepower_mult = multiply;
+            }
+            if clear_invoker {
+                self.substrate.anims.set_invoker(id, None, invoker_house);
+            }
+        }
+    }
+}
+
 impl crate::sim::world::ObjectSubstrate {
     /// Mutation of the retained Anim+198 byte belongs to its instance owner.
     pub(crate) fn set_anim_no_effects(&mut self, id: AnimId, no_effects: bool) {
@@ -1001,7 +1139,7 @@ impl crate::sim::world::ObjectSubstrate {
         let link = self
             .anims
             .get_mut(id)
-            .and_then(|anim| anim.damage_fire_slot.take());
+            .and_then(|anim| anim.take_damage_fire_slot());
         if let Some((owner, slot)) = link
             && let Some(entity) = self.entities.get_mut(owner)
             && entity.damage_fires().anim_ids[usize::from(slot)] == Some(id)
@@ -1124,15 +1262,10 @@ impl crate::sim::world::ObjectSubstrate {
         invoker: Option<u64>,
         house: Option<InternedId>,
     ) -> bool {
-        let Some(anim) = self.anims.get_mut(id) else {
-            return false;
-        };
-        anim.invoker = invoker;
-        anim.invoker_house = house;
-        true
+        self.anims.set_invoker(id, invoker, house)
     }
 
-    /// Phobos `AnimTypeExt::ProcessDestroyAnims`' death-unit facts
+    /// `Phobos AnimTypeExt::ProcessDestroyAnims`' death-unit facts
     /// (`Ext/AnimType/Body.cpp:55-70`): `FromDeathUnit` and the inherited
     /// facing/turret facts a `CreateUnit` anim consumes.
     pub(crate) fn set_anim_death_facts(

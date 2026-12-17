@@ -1099,6 +1099,7 @@ impl Simulation {
                 let grid = snapshot.as_deref().expect("checked above");
                 self.movement_pass_cache.blocker_plane(
                     &mut self.substrate.entities,
+                    Some(self.session.binary_frame()),
                     grid,
                     self.map.resolved_terrain.as_ref(),
                     &self.terrain_objects,

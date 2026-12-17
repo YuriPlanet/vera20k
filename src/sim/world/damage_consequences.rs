@@ -29,7 +29,6 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -283,9 +282,7 @@ impl DamageConsequences {
             &mut world.native_unique_ids,
             &mut world.lifecycle_test_events,
             &mut world.projectiles,
-            &mut world.waves,
             &world.map.resolved_terrain,
-            world.map.smudge_grid.as_ref(),
             &mut world.alpha_shapes,
             std::mem::take(&mut effects.voxel_debris),
             rules,
@@ -310,7 +307,6 @@ impl DamageConsequences {
                 &mut world.lifecycle_test_events,
                 &mut world.sound_events,
                 &mut world.projectiles,
-                &mut world.waves,
                 &mut world.houses,
                 &world.effect_anims,
                 &mut world.map.resolved_terrain,
@@ -419,7 +415,6 @@ pub(crate) fn admit_explosion_effect(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     effect_anims: &EffectAnims,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
@@ -446,7 +441,6 @@ pub(crate) fn admit_explosion_effect(
                 lifecycle_test_events,
                 sounds,
                 projectiles,
-                waves,
                 houses,
                 resolved_terrain,
                 shared_cell_dummy,
@@ -474,7 +468,6 @@ pub(crate) fn admit_explosion_effect(
                 lifecycle_test_events,
                 sounds,
                 projectiles,
-                waves,
                 &*houses,
                 effect_anims,
                 resolved_terrain,
@@ -493,11 +486,18 @@ pub(crate) fn admit_explosion_effect(
                 fx.world_z,
                 fx.z_adjust,
                 fx.owner_house,
-                // The impact packet keeps no hold on its anim.
-                false,
+                false, // The impact packet keeps no hold on its anim.
             );
             if let (Some(id), Some(creator)) = (anim, fx.kratos_creator) {
                 substrate.set_anim_kratos_creator(id, Some(creator));
+            }
+            // Phobos `SetInvoker(pOwner)` for AnimList/SplashList animations:
+            // the invoker House is the firing Techno's owner at that moment.
+            if rules.phobos()
+                && let (Some(id), Some(invoker)) = (anim, fx.invoker)
+                && let Some(house) = substrate.entities.get(invoker).map(|entity| entity.owner())
+            {
+                substrate.set_anim_invoker(id, Some(invoker), Some(house));
             }
             ExplosionAdmission { anim }
         }
@@ -521,7 +521,6 @@ pub(crate) struct ExplosionAdmissionContext<'a> {
     pub sounds: &'a mut FrameChannel<SimSoundEvent>,
     pub projectiles: &'a mut ProjectileStore,
     pub warhead_anim_runtime: &'a mut crate::sim::world::gated::WarheadAnimRuntime,
-    pub waves: &'a mut WaveStore,
     pub houses: &'a mut Houses,
     pub effect_anims: &'a EffectAnims,
     pub resolved_terrain: &'a mut Option<ResolvedTerrainGrid>,
@@ -553,7 +552,6 @@ impl ExplosionAdmissionContext<'_> {
             &mut *self.lifecycle_test_events,
             &mut *self.sounds,
             &mut *self.projectiles,
-            &mut *self.waves,
             &mut *self.houses,
             self.effect_anims,
             &mut *self.resolved_terrain,
@@ -620,7 +618,6 @@ pub(crate) fn admit_muzzle_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     effect_anims: &EffectAnims,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
@@ -630,6 +627,7 @@ pub(crate) fn admit_muzzle_anim(
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     event: &SimFireEvent,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let Some(type_name) = event.muzzle_anim else {
         return;
@@ -685,7 +683,6 @@ pub(crate) fn admit_muzzle_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -696,6 +693,7 @@ pub(crate) fn admit_muzzle_anim(
         descriptor,
         coord,
         constructor,
+        houses,
     ) {
         Ok(anim_id) => {
             if track_firing_anim {
@@ -811,7 +809,6 @@ mod muzzle_anim_tests {
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.effect_anims,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
@@ -821,6 +818,7 @@ mod muzzle_anim_tests {
             &mut sim.alpha_shapes,
             &rules,
             &event,
+            Some(&sim.houses),
         );
         let id = *sim.substrate.anims.iter().next().expect("muzzle anim").0;
         let relative = sim.anim(id).unwrap().world_coord();
@@ -872,7 +870,6 @@ mod muzzle_anim_tests {
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.effect_anims,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
@@ -882,6 +879,7 @@ mod muzzle_anim_tests {
             &mut sim.alpha_shapes,
             &rules,
             &event,
+            Some(&sim.houses),
         );
 
         assert_eq!(
@@ -950,7 +948,6 @@ mod muzzle_anim_tests {
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.effect_anims,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
@@ -960,6 +957,7 @@ mod muzzle_anim_tests {
             &mut sim.alpha_shapes,
             rules,
             event,
+            Some(&sim.houses),
         );
     }
 

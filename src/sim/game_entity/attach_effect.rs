@@ -896,7 +896,10 @@ mod tests {
         }
         let anim_digest = |world: &Simulation| {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            world.anim(anim).unwrap().hash(&mut hasher);
+            world
+                .anim(anim)
+                .unwrap()
+                .hash_state(world.in_logic_vector(anim), &mut hasher);
             hasher.finish()
         };
         assert_eq!(anim_digest(&restored), anim_digest(&sim));
@@ -1300,7 +1303,7 @@ mod receiver {
                     )
                 });
             if let Some((speed, stages)) = speed {
-                substrate.update_cloak(target, |cloak| {
+                substrate.entities.update_cloak(target, |cloak| {
                     cloak.start_uncloaking(session.binary_frame() as i32, speed, stages, true);
                 });
             }
@@ -1381,7 +1384,6 @@ mod receiver {
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -1391,6 +1393,7 @@ mod receiver {
             rules,
             descriptor,
             world,
+            None,
         ) {
             //10058737..10058745 publishes the replacement before calling
             //old Anim.UnInit. Its pointer-expiry callback must compare

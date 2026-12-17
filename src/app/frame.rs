@@ -4529,7 +4529,7 @@ impl App {
                 session.complete(
                     &state.platform,
                     &state.config,
-                    &state.renderer,
+                    &mut state.renderer,
                     &state.shell_art,
                     &frontend,
                     &state.dialogs,

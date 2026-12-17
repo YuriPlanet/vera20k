@@ -480,13 +480,8 @@ fn retail_all05_type_tech_level_recheck_cancels_paid_harrier_and_unlocks_black_e
         "command tail destroys the paid held Aircraft"
     );
     assert!(!runtime.simulation.logic_order().contains(&held));
-    production::validate_restored_factory_state(
-        &runtime.simulation.substrate.entities,
-        &runtime.simulation.substrate.slave_managers,
-        &runtime.simulation.substrate.spawn_managers,
-        &runtime.simulation.interner,
-        &runtime.simulation.production,
-        &runtime.resources.rules,
-    )
-    .unwrap();
+    runtime
+        .simulation
+        .validate_restored_factory_state(&runtime.resources.rules)
+        .unwrap();
 }

@@ -7,7 +7,6 @@ use super::*;
 use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::world::sim_object_admission::admit_death_debris;
-use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
 
 /// Only Drive (`0x004B07CA`), Ship (`0x0069FE92`) and Hover (`0x00514A65`)
 /// read `Rules->Wake` for a moving locomotor. A Jumpjet cruising over water is
@@ -474,9 +473,7 @@ fn voxel_anim_builds_its_attached_system_and_smoke_follows_the_anim() {
         &mut sim.native_unique_ids,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &sim.map.resolved_terrain,
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         crate::rules::voxel_anim_type::VoxelAnimTypeId(0),
         &kind,
@@ -532,9 +529,7 @@ fn voxel_anim_with_attached_smoke() -> (Simulation, RuleSet, u64, u64) {
         &mut sim.native_unique_ids,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &sim.map.resolved_terrain,
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         kind,
         rules.voxel_anim_type(kind),
@@ -606,9 +601,7 @@ fn deferred_voxel_delivery_keeps_constructor_identity_without_spending_again() {
         &mut sim.native_unique_ids,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &sim.map.resolved_terrain,
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         type_id,
         &kind,
@@ -640,9 +633,7 @@ fn deferred_voxel_delivery_keeps_constructor_identity_without_spending_again() {
         &mut sim.native_unique_ids,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &sim.map.resolved_terrain,
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         packets,
         &RuleSet::empty_for_test(),
@@ -658,16 +649,5 @@ fn deferred_voxel_delivery_keeps_constructor_identity_without_spending_again() {
     assert_eq!(sim.scenario_rng.logical_state(), rng);
     assert_eq!(sim.next_stable_object_id(), stable_cursor);
     assert_eq!(sim.live_object_order_snapshot(), [id]);
-    debug_assert_logic_membership_consistent(
-        &sim.substrate.logic,
-        &sim.substrate.entities,
-        &sim.substrate.anims,
-        &sim.substrate.voxel_anims,
-        &sim.substrate.spotlights,
-        &sim.substrate.particle_systems,
-        &sim.terrain_objects,
-        &sim.projectiles,
-        &sim.waves,
-        sim.map.smudge_grid.as_ref(),
-    );
+    sim.object_stores_for_test().debug_assert_membership();
 }

@@ -333,7 +333,7 @@ fn drop_with_army(
         &mut log,
     );
     orders
-        .groups
+        .groups()
         .iter()
         .flatten()
         .find_map(|env| match env.payload {

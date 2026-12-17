@@ -6,12 +6,8 @@
 //! the random map generator, on the rules, the asset readers and the shared
 //! utilities.
 //!
-//! The crate holds the `map` module, declared from this folder's `mod.rs`, and
-//! two small modules beside it in `src/`: the skirmish modes the map list
-//! filters by and the map generator's RNG receipt the simulation continues
-//! from. Their paths read `map::...`, `skirmish_modes::...` and
-//! `rng_continuation::...` here, in the engine and in the client, which
-//! re-export them.
+//! The map list uses the skirmish modes declared here. Random maps pass on
+//! the shared random stream through [`rng_continuation`].
 
 // Other crates' tests build this crate with `test-support` but without
 // cfg(test), so test-only code here lacks its in-crate test callers; the
@@ -46,10 +42,7 @@ pub mod map;
 #[path = "../skirmish_modes.rs"]
 pub mod skirmish_modes;
 
-// Opaque process-RNG cursor receipt shared by map generation and simulation.
-// Neither owner depends on the other's implementation through this DTO.
-#[path = "../rng_continuation.rs"]
-pub mod rng_continuation;
+pub use vera20k_util::rng_continuation;
 
 // The retail Battle fixtures that load a stock map (`rules::retail_ini_fixture`
 // re-exports them above `map`).

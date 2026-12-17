@@ -341,10 +341,8 @@ fn deploy_key_on_a_selected_loaded_bio_reactor_does_not_unload_absorber_cargo() 
         runtime
             .simulation
             .entities()
-            .get(reactor)
+            .hot_of(reactor)
             .unwrap()
-            .seldom
-            .selection
             .is_selected()
     );
     // Physical DeployObject=D reaches Selection730AF0. Its special Building

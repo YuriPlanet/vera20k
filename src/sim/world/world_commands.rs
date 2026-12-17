@@ -227,45 +227,6 @@ impl MegaMissionExecution {
     }
 }
 
-/// `ObjectClass+0x83`, IsSelected: the object is in the player's current
-/// selection. It lives with its owners: `ObjectClass::Select @ 0x005F4520`
-/// sets it ([`Simulation::techno_select`], `selection::try_select_object`),
-/// `ObjectClass::Deselect @ 0x005F44A0` clears it
-/// ([`Simulation::object_deselect`]), and `Command::Select` commits a
-/// snapshot through `apply_selection_snapshot`. VERA keeps the
-/// current-objects vector as the app's selection ledger (input order and
-/// pending commands), which it reconciles with this byte after the frame.
-/// Combat reads it for selected-unit effects.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct Selection {
-    selected: bool,
-}
-
-impl Selection {
-    /// The object is selected.
-    pub const fn is_selected(self) -> bool {
-        self.selected
-    }
-
-    /// `ObjectClass::Select`'s write. The MCV deploy and undeploy
-    /// reselections (`world_spawn`) still write it directly.
-    pub(in crate::sim) fn select(&mut self) {
-        self.selected = true;
-    }
-
-    /// `ObjectClass::Deselect`'s write.
-    pub(in crate::sim) fn deselect(&mut self) {
-        self.selected = false;
-    }
-
-    /// Install a fixture's byte.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_selected_for_test(&mut self, selected: bool) {
-        self.selected = selected;
-    }
-}
-
 impl Simulation {
     /// VERA `PerFactoryQueues=yes` plays for the houses people control: a
     /// computer house's order (a Wasm module's, a bot seat's) keeps stock
@@ -1460,14 +1421,14 @@ impl Simulation {
                 // Event17 4C718F resolves a Building, then6386E0 receives
                 // that pointer (NULL is a no-op). Only afterward4C71A7 tests
                 // +90. A failed cast must not detach an unrelated Foot plan.
-                let Some(alive) =
-                    self.substrate
-                        .entities
-                        .get_with_status(*entity_id)
-                        .and_then(|(entity, status)| {
-                            (entity.category() == EntityCategory::Structure)
-                                .then_some(status.is_object_alive())
-                        })
+                let Some(alive) = self
+                    .substrate
+                    .entities
+                    .get_with_status(*entity_id)
+                    .and_then(|(entity, status)| {
+                        (entity.category() == EntityCategory::Structure)
+                            .then_some(status.is_object_alive())
+                    })
                 else {
                     return Err(CommandRefusal::Other);
                 };
@@ -1958,7 +1919,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -1967,6 +1927,7 @@ impl Simulation {
                 &mut self.alpha_shapes,
                 rules,
                 (*rx, *ry),
+                Some(&self.houses),
             )),
             Command::Ally { house_index } => {
                 // EventClass::Execute 0x004C6DEE..0x004C6E23: no admission

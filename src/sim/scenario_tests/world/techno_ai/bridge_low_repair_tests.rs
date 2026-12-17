@@ -785,7 +785,7 @@ fn assert_retained_naval_ship(
     assert_eq!(actor_status.cell_marked(), native["marked"] == 1);
     assert_eq!(actor.sinking().is_active(), native["sinking"] == 1);
     assert_eq!(
-        actor.seldom.in_logic_vector.is_member(),
+        sim.in_logic_vector(actor.stable_id()),
         native["logic_registered"] == 1
     );
     assert_eq!(

@@ -193,10 +193,10 @@ fn emit(
             sim,
             &frame,
             record,
-            crate::app::presentation::instances::TacticalAdmission {
-                corner: camera,
-                size: [800.0, 600.0],
-            },
+            crate::app::presentation::instances::LocalTacticalView::from_corner_size(
+                camera,
+                [800.0, 600.0],
+            ),
         ),
         &mut super::super::overlays::AnimTypeArts::new(rules, atlas),
         &|_| 0,

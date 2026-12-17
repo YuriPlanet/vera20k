@@ -51,39 +51,21 @@ fn animated_tiberium_checks_live_cell_identity_after_delay_without_cutting_the_v
         .spawn_object_at_height("E1", "Americans", 12, 12, 0, 0, &rules)
         .unwrap();
     let type_name = sim.interner.intern("TIBLIVE");
-    let id = spawn_anim_at_world(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.map.overlay_grid,
-        &mut sim.map.smudge_grid,
-        &mut sim.dirty_cells,
-        &mut sim.alpha_shapes,
-        &rules,
-        AnimClassSpawnDescriptor {
-            delay: 1,
-            ..AnimClassSpawnDescriptor::new(type_name, 1, 17, SimFixed::ZERO, SimFixed::ZERO, 0)
-        },
-        // After -384, X is -1: Map565730 truncates it to cell0, not-1.
-        AnimWorldCoord {
-            x: 383,
-            y: 16 * 256 + 384,
-            z: 777,
-        },
-    )
-    .unwrap();
+    let id = sim
+        .spawn_anim_at_world(
+            &rules,
+            AnimClassSpawnDescriptor {
+                delay: 1,
+                ..AnimClassSpawnDescriptor::new(type_name, 1, 17, SimFixed::ZERO, SimFixed::ZERO, 0)
+            },
+            // Subtracting 384 puts X at -1, which truncates to cell zero.
+            AnimWorldCoord {
+                x: 383,
+                y: 16 * 256 + 384,
+                z: 777,
+            },
+        )
+        .unwrap();
     assert!(set_anim_owner_object(
         &mut sim.substrate,
         &sim.interner,
@@ -185,26 +167,7 @@ fn inactive_tiberium_anim_lands_before_retirement_without_an_ordinary_trailer() 
     let mut sim = super::meteor_tests::formed_sim(1, 0);
     let spawn = |sim: &mut Simulation, name| {
         let type_name = sim.interner.intern(name);
-        spawn_anim_at_world(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.map.resolved_terrain,
-            &sim.map.shared_cell_dummy,
-            &mut sim.map.overlay_grid,
-            &mut sim.map.smudge_grid,
-            &mut sim.dirty_cells,
-            &mut sim.alpha_shapes,
+        sim.spawn_anim_at_world(
             &rules,
             AnimClassSpawnDescriptor::new(type_name, 0, 0, SimFixed::ZERO, SimFixed::ZERO, 0),
             coord(before),
@@ -265,7 +228,7 @@ fn inactive_tiberium_anim_lands_before_retirement_without_an_ordinary_trailer() 
     assert!(sim.anims().any(|(_, anim)| {
         sim.interner.resolve(anim.type_id()) == "BOOM"
             && anim.world_coord() == landed
-            && anim.in_logic_vector()
+            && sim.in_logic_vector(anim.stable_id())
     }));
     assert!(
         sim.anims()
@@ -273,6 +236,6 @@ fn inactive_tiberium_anim_lands_before_retirement_without_an_ordinary_trailer() 
     );
     for id in [chunk, marker] {
         assert!(sim.substrate.pending_delete.contains_object(&id));
-        assert!(!sim.anim(id).unwrap().in_logic_vector());
+        assert!(sim.anim(id).is_some() && !sim.in_logic_vector(id));
     }
 }

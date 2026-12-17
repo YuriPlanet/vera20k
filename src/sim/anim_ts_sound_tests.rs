@@ -64,7 +64,6 @@ fn a_bouncing_chunk_plays_its_tiberian_sun_sounds() {
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.map.resolved_terrain,
         &sim.map.shared_cell_dummy,
         &mut sim.map.overlay_grid,
@@ -82,6 +81,7 @@ fn a_bouncing_chunk_plays_its_tiberian_sun_sounds() {
             y: 8 * 256 + 128,
             z: 20,
         },
+        None,
     )
     .unwrap();
     let mut sounds = Vec::new();
@@ -123,9 +123,7 @@ fn a_voxel_piece_plays_its_tiberian_sun_sounds() {
         &mut sim.native_unique_ids,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &sim.map.resolved_terrain,
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         rock,
         rules.voxel_anim_type(rock),

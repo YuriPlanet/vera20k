@@ -95,10 +95,7 @@ pub fn is_alt_held(input: &MatchInputState) -> bool {
     input.hotkey_modifiers().alt_key()
 }
 
-/// [`selected_stable_ids_in_order`] of the match's world and ledger. That walks
-/// every object, so a draw reads this once and hands it to its consumers, and
-/// while the ledger stands as the frame's reconciliation left it
-/// ([`CommittedSelection`]) the ledger is the answer and nothing is walked.
+/// Use the one input order while its revision and rules still apply.
 pub fn selected_in_order(
     input: &MatchInputState,
     sim_runtime: &SimHost,
@@ -114,10 +111,7 @@ pub fn selected_in_order(
         )
     };
     if let Some(sim) = sim
-        && !input.selection_order_pending()
-        && input
-            .selection_committed()
-            .is_some_and(|committed| committed.holds(sim, rules, input.selection_order()))
+        && input.selection_order_is_current(sim.revision(), rules.map(|rules| rules.serial()))
     {
         debug_assert!(
             !crate::sim::live_read_check_enabled() || input.selection_order() == read(),
@@ -126,42 +120,6 @@ pub fn selected_in_order(
         return input.selection_order().to_vec();
     }
     read()
-}
-
-/// The ledger a frame's reconciliation committed, with the world it read: the
-/// rules' serial and the world's revision. Selected bits and object lifetimes
-/// change only inside a frame, which moves the revision, so while both hold
-/// and the ledger is still this one, it lists exactly the selected objects.
-#[derive(Debug)]
-pub struct CommittedSelection {
-    rules: Option<u64>,
-    revision: u64,
-    order: Vec<u64>,
-}
-
-impl CommittedSelection {
-    fn of(
-        sim: &crate::sim::world::Simulation,
-        rules: Option<&crate::rules::ruleset::RuleSet>,
-        order: &[u64],
-    ) -> Self {
-        Self {
-            rules: rules.map(crate::rules::ruleset::RuleSet::serial),
-            revision: sim.revision(),
-            order: order.to_vec(),
-        }
-    }
-
-    pub(super) fn holds(
-        &self,
-        sim: &crate::sim::world::Simulation,
-        rules: Option<&crate::rules::ruleset::RuleSet>,
-        order: &[u64],
-    ) -> bool {
-        self.revision == sim.revision()
-            && self.rules == rules.map(crate::rules::ruleset::RuleSet::serial)
-            && self.order == order
-    }
 }
 
 /// Read the player-side selection vector in native order. While a selection
@@ -177,18 +135,14 @@ pub fn selected_stable_ids_in_order(
     let Some(sim) = sim else {
         return Vec::new();
     };
-    let mut ordered = Vec::new();
-    for &id in selection_order {
-        if let Some(entity) = sim.entities().get(id)
-            && (selection_order_pending || entity.seldom.selection.is_selected())
-        {
-            ordered.push(id);
-        }
-    }
     if selection_order_pending {
-        ordered
+        selection_order
+            .iter()
+            .copied()
+            .filter(|&id| sim.entities().contains(id))
+            .collect()
     } else {
-        admit_missing_selected_ids(ordered, sim, rules, &[])
+        committed_order(selection_order, sim, rules, &[])
     }
 }
 
@@ -221,20 +175,19 @@ fn admit_logic_selects(
     if logic_selects.is_empty() {
         return;
     }
+    let mut seen = HashSet::with_capacity(logic_selects.len());
+    let last: Vec<_> = logic_selects
+        .iter()
+        .rev()
+        .copied()
+        .filter(|&id| seen.insert(id))
+        .collect();
     if committed {
-        let reselected: HashSet<_> = logic_selects.iter().copied().collect();
-        ordered.retain(|id| !reselected.contains(id));
-        members.retain(|id| !reselected.contains(id));
+        ordered.retain(|id| !seen.contains(id));
+        members.retain(|id| !seen.contains(id));
     }
-    for (index, &id) in logic_selects.iter().enumerate() {
-        let last = !logic_selects[index + 1..].contains(&id);
-        if last
-            && sim
-                .entities()
-                .get(id)
-                .is_some_and(|entity| entity.seldom.selection.is_selected())
-            && members.insert(id)
-        {
+    for id in last.into_iter().rev() {
+        if sim.entities().is_selected(id) && members.insert(id) {
             insert_selected_id(ordered, id, sim, rules);
         }
     }
@@ -246,20 +199,20 @@ fn admit_logic_selects(
 /// writers) still enter in entity-store order, with the same native
 /// front/back insertion as input selection. A deque avoids shifting the whole
 /// list for each missing armed object.
-fn admit_missing_selected_ids(
-    ordered: Vec<u64>,
+fn committed_order(
+    prior: &[u64],
     sim: &crate::sim::world::Simulation,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     logic_selects: &[u64],
 ) -> Vec<u64> {
+    let mut ordered: VecDeque<_> = prior
+        .iter()
+        .copied()
+        .filter(|&id| sim.entities().is_selected(id))
+        .collect();
     let mut members: HashSet<_> = ordered.iter().copied().collect();
-    let mut ordered = VecDeque::from(ordered);
     admit_logic_selects(&mut ordered, &mut members, sim, rules, logic_selects, true);
-    // The pool finds the few selected objects among the many, in store order.
-    let selected = sim
-        .entities()
-        .par_filter_map(|id, entity| entity.seldom.selection.is_selected().then_some(id));
-    for id in selected {
+    for id in sim.entities().selected_ids() {
         if members.insert(id) {
             insert_selected_id(&mut ordered, id, sim, rules);
         }
@@ -271,16 +224,10 @@ pub(super) fn selection_membership_committed(
     sim: &crate::sim::world::Simulation,
     ordered: &[u64],
 ) -> bool {
-    let members: HashSet<_> = ordered.iter().copied().collect();
-    let mut committed_count = 0;
-    sim.entities()
-        .values()
-        .filter(|entity| entity.seldom.selection.is_selected())
-        .all(|entity| {
-            committed_count += 1;
-            members.contains(&entity.stable_id())
-        })
-        && committed_count == ordered.len()
+    let mut members: HashSet<_> = ordered.iter().copied().collect();
+    members.len() == ordered.len()
+        && sim.entities().selected_ids().all(|id| members.remove(&id))
+        && members.is_empty()
 }
 
 /// Synchronize the app ledger after the due selection commands and lifecycle
@@ -339,8 +286,11 @@ pub(super) fn reconcile_selection_order_for_sim(
         input.selection_order_pending(),
         logic_selects,
     );
-    *input.selection_committed_slot_mut() = (!pending).then(|| CommittedSelection::of(sim, rules, &order));
-    input.replace_selection_order(order, pending);
+    if pending {
+        input.replace_selection_order(order, true);
+    } else {
+        input.commit_selection_order(order, sim.revision(), rules.map(|rules| rules.serial()));
+    }
 }
 
 /// Shared reconciliation decision for the live input ledger and a saved
@@ -384,16 +334,7 @@ pub fn selection_order_for_world(
     // ObjectDestroy/Conceal. Trust committed bits once the queue is drained,
     // rather than waiting forever for those bits to equal the provisional
     // ledger. Deselect5F44A0/expiry733160 do not reset mode or map scope.
-    let reconciled: Vec<u64> = order
-        .iter()
-        .copied()
-        .filter(|id| {
-            sim.entities()
-                .get(*id)
-                .is_some_and(|entity| entity.seldom.selection.is_selected())
-        })
-        .collect();
-    let reconciled = admit_missing_selected_ids(reconciled, sim, rules, logic_selects);
+    let reconciled = committed_order(order, sim, rules, logic_selects);
     debug_assert!(selection_membership_committed(sim, &reconciled));
     (reconciled, false)
 }

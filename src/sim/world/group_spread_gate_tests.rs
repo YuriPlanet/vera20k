@@ -1,15 +1,15 @@
 //! The group spread's height reads against the original `0x0064CDA0` slices:
 //! tools/spatial_oracle/group_spread_gates.{py,json,meta.json}.
 
-use super::{spread_height, within_spread_band};
+use super::{FormationKey, formation_key, spread_height, within_spread_band};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
 use crate::sim::world::Simulation;
-use crate::sim::world::command_schedule::adjust_staged_megamission_destinations;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::command_schedule::take_frame_commands_for_test;
 use crate::sim::world::common_raw_test_terrain_cell;
+use crate::sim::world::group_orders::adjust_staged_megamission_destinations;
 use crate::sim::world::planning::encode_plan_commit_record;
 use crate::sim::world::planning::encode_planning_order_record;
 use crate::sim::world::planning::planning_draw_graph;
@@ -33,12 +33,24 @@ fn only_a_cell_destination_has_a_spread_key() {
         target_ry: 5,
     };
     assert_eq!(
-        Simulation::formation_key(&move_to_cell),
-        Some(((2, 0, 0, 5004), 4, 5))
+        formation_key(&move_to_cell),
+        Some(FormationKey {
+            action: 2,
+            target: 0,
+            target_kind: 0,
+            destination: 5004,
+            cell: (4, 5)
+        })
     );
     assert_eq!(
-        Simulation::formation_key(&attack_move(None, Some(TargetKind::Cell(4, 5)))),
-        Some(((29, 0, 0, 5004), 4, 5))
+        formation_key(&attack_move(None, Some(TargetKind::Cell(4, 5)))),
+        Some(FormationKey {
+            action: 29,
+            target: 0,
+            target_kind: 0,
+            destination: 5004,
+            cell: (4, 5)
+        })
     );
     for command in [
         Command::MoveToObject {
@@ -48,7 +60,7 @@ fn only_a_cell_destination_has_a_spread_key() {
         attack_move(None, Some(TargetKind::Entity(2))),
         attack_move(Some(TargetKind::Entity(2)), None),
     ] {
-        assert_eq!(Simulation::formation_key(&command), None, "{command:?}");
+        assert_eq!(formation_key(&command), None, "{command:?}");
     }
 }
 
@@ -149,25 +161,9 @@ fn a_run_on_coordinates_no_cell_token_expresses_keeps_its_records() {
         .collect();
     let before = run.clone();
     adjust_staged_megamission_destinations(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities, &sim.substrate.slave_managers,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.fog,
-        &sim.house_alliances,
-        &*sim.team_script_vm,
-        &sim.houses,
+        sim.entry_reads(&rules),
         sim.map.zone_grid.as_ref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
         &mut run,
-        &rules,
         None,
     );
     assert_eq!(run, before);
@@ -236,25 +232,9 @@ fn a_moving_member_takes_its_probe_ray_from_its_head() {
     assert!(loco.ensure_installed_track_state());
     assert!(loco.store_track_head(TrackFamily::Drive, Some(DriveCoord::cell(16, 16, 0))));
     adjust_staged_megamission_destinations(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities, &sim.substrate.slave_managers,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.fog,
-        &sim.house_alliances,
-        &*sim.team_script_vm,
-        &sim.houses,
+        sim.entry_reads(&rules),
         sim.map.zone_grid.as_ref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
         &mut commands,
-        &rules,
         None,
     );
     let destination = |command: &CommandEnvelope| match command.payload {
@@ -313,25 +293,9 @@ fn planning_flags_use_the_production_group_destination_distributor() {
         .collect();
     let mut ordinary = commands.clone();
     adjust_staged_megamission_destinations(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities, &sim.substrate.slave_managers,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.fog,
-        &sim.house_alliances,
-        &*sim.team_script_vm,
-        &sim.houses,
+        sim.entry_reads(&rules),
         sim.map.zone_grid.as_ref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
         &mut ordinary,
-        &rules,
         None,
     );
     assert!(
@@ -363,25 +327,9 @@ fn planning_flags_use_the_production_group_destination_distributor() {
     record.payload_mut()[12..16].copy_from_slice(&(destination + 65536 * 1000).to_le_bytes());
     let before = distinct.clone();
     adjust_staged_megamission_destinations(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities, &sim.substrate.slave_managers,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.fog,
-        &sim.house_alliances,
-        &*sim.team_script_vm,
-        &sim.houses,
+        sim.entry_reads(&rules),
         sim.map.zone_grid.as_ref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
         &mut distinct,
-        &rules,
         None,
     );
     assert_eq!(
@@ -406,25 +354,9 @@ fn planning_flags_use_the_production_group_destination_distributor() {
             })
             .collect();
         adjust_staged_megamission_destinations(
-            sim.playfield_bounds(),
-            sim.object_placement_scope_depth(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities, &sim.substrate.slave_managers,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.fog,
-            &sim.house_alliances,
-            &*sim.team_script_vm,
-            &sim.houses,
+            sim.entry_reads(&rules),
             sim.map.zone_grid.as_ref(),
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.ares_firestorm,
             &mut planned,
-            &rules,
             None,
         );
         for (actual, expected) in planned.iter().zip(&ordinary) {

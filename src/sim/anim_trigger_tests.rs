@@ -215,7 +215,11 @@ pub(in crate::sim) fn assert_state(sim: &Simulation, id: AnimId, expected: &Valu
         "anim_count": sim.anims().count(),
     });
     assert_eq!(&actual, expected, "{context}");
-    assert_eq!(anim.in_logic_vector, !retired, "{context} Logic membership");
+    assert_eq!(
+        sim.in_logic_vector(id),
+        !retired,
+        "{context} Logic membership"
+    );
     assert_eq!(
         sim.display_layers().layer_of(id).is_some(),
         !retired,
@@ -291,7 +295,6 @@ fn retail_trigger_anim_and_retained_no_effects_next_match_original_until_cleanup
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.houses,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
@@ -302,14 +305,21 @@ fn retail_trigger_anim_and_retained_no_effects_next_match_original_until_cleanup
             &rules,
             row["read"]["value"].as_i64().unwrap() as i32,
             row["read"]["waypoint"].as_i64().unwrap() as i32,
-            None,
+            None
         ));
         let id = *sim.anims().next().unwrap().0;
         let label = row["input"]["name"].as_str().unwrap();
         assert_state(&sim, id, &row["initial"], label);
         assert_sound_calls(&rules, &sim, &row["constructor_calls"], label);
         assert_eq!(
-            anim_display_layer(&sim.substrate.anims, &sim.interner, id, &rules),
+            anim_display_layer(
+                &sim.substrate.anims,
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.map.resolved_terrain.as_ref(),
+                id,
+                &rules,
+            ),
             Some(crate::sim::world::display_layers::DisplayLayer::TOP)
         );
         sim.sound_events.clear_for_test();
@@ -378,7 +388,6 @@ fn constructor_zero_z_adjust_uses_type_and_nonzero_overrides_match_original() {
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
             &mut sim.map.overlay_grid,
@@ -403,6 +412,7 @@ fn constructor_zero_z_adjust_uses_type_and_nonzero_overrides_match_original() {
                 y: 2688,
                 z: 0,
             },
+            None,
         )
         .unwrap();
         let anim = sim.anim(id).unwrap();
@@ -489,7 +499,6 @@ fn a_network_drop_zone_flare_reveals_for_every_human_whoever_is_local() {
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
             &mut sim.map.overlay_grid,
@@ -497,7 +506,8 @@ fn a_network_drop_zone_flare_reveals_for_every_human_whoever_is_local() {
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             &rules,
-            1
+            1,
+            Some(&sim.houses),
         ));
         // The step's end reveals the flare's DropZone.
         sim.apply_world_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());

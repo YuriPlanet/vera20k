@@ -46,6 +46,9 @@ pub(super) struct AnimDrawInput<'a> {
     /// The HasBounce ground shadow's drop below `point`, from
     /// [`anim_bounce_drop_px`]. `None` draws no ground shadow.
     pub bounce_drop_px: Option<i32>,
+    /// Phobos `AnimTypeExt::ExtraShadow` (`0x423365` hook): when off, hide
+    /// the HasBounce extra shadow (ordinary `Shadow=` is unaffected).
+    pub extra_shadow: bool,
 }
 
 /// DrawIt4233D2 pushes 2601 for the HasBounce ground shadow: Darken, Center,
@@ -142,8 +145,9 @@ pub(super) fn anim_draw_pieces(
         )
     };
     // HasBounce423358 precedes the building tint and every body arm.
-    if let Some(shadow) =
-        bounce_ground_shadow(&input, entry, body).filter(|shadow| visible(&shadow.instance))
+    if input.extra_shadow
+        && let Some(shadow) =
+            bounce_ground_shadow(&input, entry, body).filter(|shadow| visible(&shadow.instance))
     {
         pieces.extend([shadow]);
     }

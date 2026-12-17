@@ -481,8 +481,9 @@ pub fn selected_speed_type(sim_runtime: &SimHost) -> crate::rules::locomotor_typ
         .map(|rt| &rt.simulation)
         .and_then(|sim| {
             sim.entities()
-                .values()
-                .find(|e| e.seldom.selection.is_selected())
+                .selected_ids()
+                .next()
+                .and_then(|id| sim.entities().get(id))
                 .and_then(|e| e.locomotor.as_ref())
                 .map(|l| l.speed_type())
         })

@@ -22,6 +22,7 @@ use crate::assets::error::AssetError;
 use crate::assets::mix_archive::{MixArchive, SharedBytes};
 use crate::assets::mix_hash::mix_hash;
 use crate::assets::mod_definition::{ModDefinition, ResourceConfig};
+use crate::util::content_crypt;
 use crate::util::archive_names::ArchiveNames;
 use crate::util::ini_roots::{IniProfile, IniRootConfig};
 
@@ -78,9 +79,33 @@ fn mapped_loose(path: &std::path::Path, len: u64) -> bool {
 struct LooseAsset {
     path: PathBuf,
     source_name: String,
-    bytes: OnceLock<Option<Arc<[u8]>>>,
+    bytes: OnceLock<Option<LooseSnapshot>>,
     installation_copy: Option<Box<LooseAsset>>,
     case_collision: bool,
+}
+
+// A room may use these bytes after the file on disk has changed. Keep its
+// encryption status in the same snapshot used for the room's INIs.
+#[derive(Clone)]
+struct LooseSnapshot {
+    bytes: Arc<[u8]>,
+    encrypted: bool,
+}
+
+impl LooseSnapshot {
+    fn read_encrypted(file: content_crypt::EncryptedFile, maximum: usize) -> Result<Self, AssetError> {
+        check_asset_read_limit(file.len(), maximum)?;
+        Ok(Self {
+            bytes: file.read_all()?.into(),
+            encrypted: true,
+        })
+    }
+
+    fn decode(raw: Vec<u8>, limit: Option<u64>) -> Result<Self, AssetError> {
+        let encrypted = content_crypt::is_encrypted(&raw);
+        let bytes = content_crypt::decode(raw, limit)?.into();
+        Ok(Self { bytes, encrypted })
+    }
 }
 
 impl LooseAsset {
@@ -89,38 +114,63 @@ impl LooseAsset {
     /// and cannot safely coexist with truncation on other platforms. Snapshot
     /// only requested payloads; root indexing must not copy entire MIX archives.
     /// This is Rust storage policy, not native raw-file cache equivalence.
-    fn snapshot(&self) -> &Option<Arc<[u8]>> {
-        self.bytes.get_or_init(|| {
-            self.read_snapshot(None)
-                .expect("unbounded asset snapshots cannot exceed a read limit")
-        })
+    fn snapshot(&self) -> Option<&Arc<[u8]>> {
+        self.bytes
+            .get_or_init(|| {
+                self.read_snapshot(None)
+                    .expect("unbounded asset snapshots cannot exceed a read limit")
+            })
+            .as_ref()
+            .map(|snapshot| &snapshot.bytes)
     }
 
-    fn read(&self, maximum: Option<usize>) -> Result<Arc<[u8]>, AssetError> {
+    /// The file's bytes, decrypted whole when they are an encrypted file's
+    /// ([`content_crypt`]): loose files are a mod's small ones, and the
+    /// plaintext stays in memory only. A plain file is read as it always was.
+    fn read(&self, maximum: Option<usize>) -> Result<LooseSnapshot, AssetError> {
         let Some(maximum) = maximum else {
-            return Ok(crate::util::file_system::read(&self.path)?.into());
+            let bytes = crate::util::file_system::read(&self.path)?;
+            return LooseSnapshot::decode(bytes, None);
         };
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         {
-            crate::util::file_system::read_shared_admitted(&self.path, |len| {
+            if let Some(sealed) = content_crypt::EncryptedFile::open_path(&self.path)? {
+                return LooseSnapshot::read_encrypted(sealed, maximum);
+            }
+            let bytes = crate::util::file_system::read_shared_admitted(&self.path, |len| {
                 check_asset_read_limit(len, maximum)
-            })
+            })?;
+            if !content_crypt::is_encrypted(&bytes) {
+                return Ok(LooseSnapshot { bytes, encrypted: false });
+            }
+            LooseSnapshot::decode(bytes.to_vec(), Some(maximum as u64))
         }
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         {
             use std::io::Read;
             let file = std::fs::File::open(&self.path)?;
-            check_asset_read_limit(file.metadata()?.len(), maximum)?;
+            let length = file.metadata()?.len();
+            // An encrypted file's plaintext, a little shorter, may still fit.
+            if length > maximum as u64 {
+                #[cfg(all(any(unix, windows), not(target_os = "horizon")))]
+                let sealed = content_crypt::EncryptedFile::open_file(&file)?;
+                #[cfg(any(target_os = "wasi", target_os = "horizon"))]
+                let sealed = content_crypt::EncryptedFile::open_path(&self.path)?;
+                if let Some(sealed) = sealed {
+                    return LooseSnapshot::read_encrypted(sealed, maximum);
+                }
+            }
+            check_asset_read_limit(length, maximum)?;
             let mut bytes = Vec::new();
             // The file can grow after metadata inspection, so bound the read.
             file.take((maximum as u64).saturating_add(1))
                 .read_to_end(&mut bytes)?;
             check_asset_read_limit(bytes.len() as u64, maximum)?;
-            Ok(bytes.into())
+            LooseSnapshot::decode(bytes, Some(maximum as u64))
         }
     }
 
-    fn read_snapshot(&self, maximum: Option<usize>) -> Result<Option<Arc<[u8]>>, AssetError> {
+    fn read_snapshot(&self, maximum: Option<usize>) -> Result<Option<LooseSnapshot>, AssetError> {
         match self.read(maximum) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(AssetError::Io(err)) => {
@@ -132,7 +182,7 @@ impl LooseAsset {
     }
 
     fn bytes(&self) -> Option<&[u8]> {
-        self.snapshot().as_deref()
+        self.snapshot().map(|bytes| bytes.as_ref())
     }
 
     /// The file's bytes for a reader that keeps its own share: the snapshot
@@ -145,18 +195,20 @@ impl LooseAsset {
     /// against the app.
     fn shared(&self) -> Option<SharedBytes> {
         if let Some(snapshot) = self.bytes.get() {
-            return snapshot.clone().map(Into::into);
+            return snapshot.as_ref().map(|file| file.bytes.clone().into());
         }
         #[cfg(not(any(
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
             target_os = "wasi"
         )))]
+        // An encrypted file is read whole into the snapshot, decrypted.
         if std::fs::metadata(&self.path).is_ok_and(|meta| mapped_loose(&self.path, meta.len()))
             && let Ok(mapped) = SharedBytes::map_file(&self.path)
+            && !content_crypt::is_encrypted(&mapped)
         {
             return Some(mapped);
         }
-        self.snapshot().clone().map(Into::into)
+        self.snapshot().cloned().map(Into::into)
     }
 
     fn bytes_bounded(&self, maximum: usize) -> Result<Option<&[u8]>, AssetError> {
@@ -166,11 +218,7 @@ impl LooseAsset {
             // Concurrent readers still use whichever snapshot was set first.
             let _ = self.bytes.set(snapshot);
         }
-        let bytes = self
-            .bytes
-            .get()
-            .expect("snapshot was initialized")
-            .as_deref();
+        let bytes = self.bytes();
         if let Some(bytes) = bytes {
             check_asset_read_limit(bytes.len() as u64, maximum)?;
         }
@@ -852,6 +900,21 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         }
     }
 
+    /// Whether `name` resolves to a file the game decrypted (an encrypted
+    /// mod's, [`content_crypt`]): its plaintext must not leave this machine.
+    pub fn from_encrypted_file(&self, name: &str) -> bool {
+        if let Some(asset) = self.loose_asset(name) {
+            match asset.bytes.get() {
+                Some(Some(snapshot)) => return snapshot.encrypted,
+                // An unreadable loose file fell through to the archive.
+                Some(None) => {}
+                None => return content_crypt::file_is_encrypted(&asset.path),
+            }
+        }
+        self.lookup_asset_entry(name)
+            .is_some_and(|(named, _)| named.archive.is_decrypted())
+    }
+
     /// Read a loose file from the selected mod using the asset catalogue's
     /// case-insensitive lookup. Ambiguous spellings, unreadable files and
     /// oversized files are errors.
@@ -870,7 +933,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
                 name: name.to_owned(),
             });
         }
-        asset.read(Some(maximum)).map(Some)
+        asset.read(Some(maximum)).map(|snapshot| Some(snapshot.bytes))
     }
 
     /// The selected overlay for this provider, including asset tools that do
@@ -1324,7 +1387,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         selected: &SelectedAudioFile,
     ) -> Option<crate::assets::mix_archive::Reread> {
         if let Some(name) = selected.loose_name.as_deref() {
-            return self.loose_asset(name)?.snapshot().clone().map(Into::into);
+            return self.loose_asset(name)?.snapshot().cloned().map(Into::into);
         }
         self.archives
             .iter()
@@ -1534,7 +1597,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
     pub fn get_reread(&self, name: &str) -> Option<crate::assets::mix_archive::Reread> {
         if let Some(bytes) = self
             .loose_asset(name)
-            .and_then(|loose| loose.snapshot().clone())
+            .and_then(|loose| loose.snapshot().cloned())
         {
             return Some(bytes.into());
         }
@@ -1690,7 +1753,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
                 }));
             }
         }
-        let Some((named, entry_id)) = self.lookup_asset_entry(name) else {
+        let Some((named, entry_id)) = self.lookup_bounded_entry(name, maximum)? else {
             return Ok(None);
         };
         let Some(bytes) = named.archive.get_by_id(entry_id) else {
@@ -1731,7 +1794,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
                 })));
             }
         }
-        let Some((named, entry_id)) = self.lookup_asset_entry(name) else {
+        let Some((named, entry_id)) = self.lookup_bounded_entry(name, maximum)? else {
             return Ok(None);
         };
         let Some(bytes) = named.archive.get_shared_by_id(entry_id) else {
@@ -2326,6 +2389,22 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         let pinned = self.pinned_names.as_ref()?;
         let id = mix_hash(name);
         pinned.names.contains(&id).then_some((pinned, id))
+    }
+
+    // Encrypted entries allocate on first read. Check the index before that allocation.
+    fn lookup_bounded_entry(
+        &self,
+        name: &str,
+        maximum: Option<usize>,
+    ) -> Result<Option<(&NamedArchive, i32)>, AssetError> {
+        let found = self.lookup_asset_entry(name);
+        if let (Some((named, id)), Some(maximum)) = (found, maximum)
+            && named.archive.is_decrypted()
+            && let Some(entry) = named.archive.entry_by_id(id)
+        {
+            check_asset_read_limit(u64::from(entry.size), maximum)?;
+        }
+        Ok(found)
     }
 
     fn lookup_asset_entry(&self, name: &str) -> Option<(&NamedArchive, i32)> {
@@ -3101,6 +3180,68 @@ pub mod test_support {
 mod tests {
     use super::test_support::{TestDirectory, audio_test_install, make_new_format_mix_bytes};
     use super::*;
+
+    #[test]
+    fn an_encrypted_loose_file_reads_decrypted() {
+        use crate::util::content_crypt::testing::{install_xor, seal};
+        install_xor();
+        let dir = test_support::TestDirectory::new("encrypted-loose");
+        let big = vec![3u8; (MAPPED_LOOSE_BYTES as usize) + 10];
+        std::fs::write(dir.path().join("rulesmd.ini"), seal(b"[General]\nName=x\n", 8, 0x11)).unwrap();
+        std::fs::write(dir.path().join("big.png"), seal(&big, 1 << 16, 0x22)).unwrap();
+        let assets = AssetManager::from_loose_root_for_test(dir.path());
+        assert_eq!(assets.get("rulesmd.ini").as_deref(), Some(&b"[General]\nName=x\n"[..]));
+        assert_eq!(assets.get_shared("big.png").as_deref(), Some(&big[..]));
+        assert!(assets.from_encrypted_file("rulesmd.ini"));
+        std::fs::write(dir.path().join("rulesmd.ini"), b"[Replacement]\n").unwrap();
+        let cached = assets.local_ref_bounded("rulesmd.ini", 64).unwrap().unwrap();
+        assert_eq!(cached.bytes, b"[General]\nName=x\n");
+        assert!(assets.from_encrypted_file("rulesmd.ini"));
+    }
+
+    #[test]
+    fn encrypted_archive_fallback_keeps_its_status_when_a_loose_file_disappears() {
+        use crate::util::content_crypt::testing::{install_xor, seal};
+        install_xor();
+        let dir = TestDirectory::new("encrypted-fallback");
+        let loose = dir.path().join("child.ini");
+        std::fs::write(&loose, b"loose").unwrap();
+        let mut manager = empty_manager(dir.path());
+        let path = dir.path().join("other.mix");
+        let mix = make_new_format_mix_bytes("child.ini", b"archived");
+        std::fs::write(&path, seal(&mix, 16, 7)).unwrap();
+        manager.archives.push(NamedArchive {
+            name: "other.mix".into(),
+            archive: MixArchive::load(&path).unwrap(),
+        });
+        manager.rebuild_indexes();
+        std::fs::remove_file(loose).unwrap();
+        assert!(matches!(
+            manager.local_ref_bounded("child.ini", 4),
+            Err(AssetError::ReadLimitExceeded { maximum: 4, actual: 8 })
+        ));
+        let cached = manager.local_ref_bounded("child.ini", 8).unwrap().unwrap();
+        assert_eq!(cached.bytes, b"archived");
+        assert!(manager.from_encrypted_file("child.ini"));
+    }
+
+    #[test]
+    fn a_bounded_read_counts_an_encrypted_files_plaintext() {
+        use crate::util::content_crypt::testing::{install_xor, seal};
+        install_xor();
+        let dir = test_support::TestDirectory::new("encrypted-bounded");
+        let plain = vec![5u8; 100];
+        // 33 header bytes and 13 blocks of 8 bytes and a 2-byte tag: 163.
+        std::fs::write(dir.path().join("sealed.ini"), seal(&plain, 8, 0x13)).unwrap();
+        std::fs::write(dir.path().join("plain.ini"), [&plain[..], &[5; 30]].concat()).unwrap();
+        let assets = AssetManager::from_loose_root_for_test(dir.path());
+        let sealed = assets.local_ref_bounded("sealed.ini", 120).unwrap().unwrap();
+        assert_eq!(sealed.bytes, &plain[..]);
+        assert!(matches!(
+            assets.local_ref_bounded("plain.ini", 120),
+            Err(AssetError::ReadLimitExceeded { maximum: 120, actual: 130 })
+        ));
+    }
 
     fn empty_manager(ra2_dir: &Path) -> AssetManager {
         AssetManager::from_roots(ra2_dir, None).expect("open loose test root")

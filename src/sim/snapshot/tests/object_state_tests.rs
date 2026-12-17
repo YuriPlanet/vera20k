@@ -1268,7 +1268,6 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
     let mut sim = Simulation::new();
     let entity_id = sim.substrate.allocate_stable_id();
     let mut entity = GameEntity::test_default(entity_id, "MTNK", "Americans", 5, 7);
-    entity.seldom.in_logic_vector.set_for_test(true);
     entity.position.set_z_for_test(3);
     entity.position.set_exact_z_leptons_for_test(Some(-37));
     entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
@@ -1292,7 +1291,7 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
         .set_cell_marked_for_test(false);
     sim.substrate
         .logic
-        .try_push(entity_id, crate::sim::world::ObjectKind::Entity)
+        .try_push_for_test(entity_id, crate::sim::world::ObjectKind::Entity)
         .expect("active TubeMovement fixture enters LogicClass order");
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate
     // TubeMovement persistence on that same post-load cursor.

@@ -64,6 +64,8 @@
 //!   `Death_Explosion` last-entry override reads. No stock `Explodes=` vehicle
 //!   has finite `Ammo=`.
 
+mod debris;
+
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::Ability;
 use crate::rules::ruleset::RuleSet;
@@ -78,7 +80,6 @@ use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use super::{ExplosionEffect, SmudgeSpawnRequest};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
-use crate::sim::anim_class::EffectAnims;
 use crate::sim::anim_class::spawn_anim_at_world_with_constructor;
 use crate::sim::ares_tiberium::ares_tiberium_explosive_anim;
 use crate::sim::ares_tiberium::ares_unit_tiberium_explosive;
@@ -98,7 +99,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::sensor_lifecycle::ares_sensor_array_dispatch;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -225,166 +225,315 @@ pub enum AresMakeInfTail {
     MarkCellOccupancy,
 }
 
-/// One SHP debris constructor boundary, after its list pick:
-/// Techno702566 and Bullet469EAE. Spend the common identity before
-/// constructor RNG, then admit synchronously before another piece picks.
-/// Callback-disabled numeric fixtures retain the preconsumed packet seam.
-pub(crate) fn emit_debris_anim(
+/// Effects produced while a destroyed object or projectile is still live.
+/// A constructor may run callbacks before the next random pick.
+pub struct DeathAnimations<'a> {
     object_placement_scope_depth: u32,
-    substrate: &mut ObjectSubstrate,
-    interner: &mut StringInterner,
-    terrain_objects: &mut TerrainObjectStore,
-    ore_growth_config: &OreGrowthConfig,
-    ore_growth_state: &mut OreGrowthState,
-    session: &ScenarioSession,
-    rng: &mut SimRng,
-    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
-    lifecycle_test_events: &mut LifecycleTestEvents,
-    receiver_fixture: &ReceiverFixture,
-    sounds: &mut FrameChannel<SimSoundEvent>,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
-    houses: &mut Houses,
-    effect_anims: &EffectAnims,
-    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
-    shared_cell_dummy: &SharedCellDummy,
-    overlay_grid: &mut Option<OverlayGrid>,
-    smudge_grid_slot: &mut Option<SmudgeGrid>,
-    dirty_cells: &mut DirtyCells,
-    alpha_shapes: &mut AlphaShapes,
-    rules: &RuleSet,
-    name: Option<&str>,
-    coord: AnimWorldCoord,
-    follow_up: Option<DeathAnimFollowUp>,
-    anims: &mut Vec<ExplosionEffect>,
-    kratos_owner_house: Option<InternedId>,
-    kratos_creator: Option<u64>,
-) -> Result<(), crate::util::native_x87::NativeX87Error> {
-    let native_unique_id = next_native_runtime_id(&mut *native_unique_ids_slot);
-    // The lookup matches the name in ASCII uppercase, on the stack.
-    let config = name.and_then(|name| rules.art().anim_runtime_config(name));
-    let mut draws = if let Some(config) = config {
-        crate::sim::anim_class::anim_constructor_draws(config, coord, &mut *rng)?
-    } else {
-        crate::sim::anim_class::AnimConstructorDraws {
-            native_unique_id: None,
-            random_rate: None,
-            bounce: None,
-        }
-    };
-    draws.native_unique_id = Some(native_unique_id);
-    if let Some(name) = name {
-        emit_death_anim(
-            object_placement_scope_depth,
-            substrate,
-            interner,
-            terrain_objects,
-            ore_growth_config,
-            ore_growth_state,
-            session,
-            rng,
-            native_unique_ids_slot,
-            lifecycle_test_events,
-            receiver_fixture,
-            sounds,
-            projectiles,
-            waves,
-            houses,
-            effect_anims,
-            resolved_terrain,
-            shared_cell_dummy,
-            overlay_grid,
-            smudge_grid_slot,
-            dirty_cells,
-            alpha_shapes,
-            rules,
-            anims,
-            name,
-            DeathAnimSpawn {
-                draws: Some(draws),
-                follow_up,
-                kratos_owner_house,
-                kratos_creator,
-                ..DeathAnimSpawn::at(coord, 0)
-            },
-        );
-    }
-    Ok(())
+    substrate: &'a mut ObjectSubstrate,
+    interner: &'a mut StringInterner,
+    terrain_objects: &'a mut TerrainObjectStore,
+    ore_growth_config: &'a OreGrowthConfig,
+    ore_growth_state: &'a mut OreGrowthState,
+    session: &'a ScenarioSession,
+    rng: &'a mut SimRng,
+    native_unique_ids_slot: &'a mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &'a mut LifecycleTestEvents,
+    receiver_fixture: &'a ReceiverFixture,
+    sounds: &'a mut FrameChannel<SimSoundEvent>,
+    projectiles: &'a mut ProjectileStore,
+    houses: &'a mut Houses,
+    resolved_terrain: &'a mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &'a SharedCellDummy,
+    overlay_grid: &'a mut Option<OverlayGrid>,
+    smudge_grid_slot: &'a mut Option<SmudgeGrid>,
+    dirty_cells: &'a mut DirtyCells,
+    alpha_shapes: &'a mut AlphaShapes,
+    rules: &'a RuleSet,
 }
 
-/// Native constructor call, or an explicit callback-disabled fixture's
-/// packet. Production never carries these births to the consequence tail.
-pub(crate) fn emit_death_anim(
-    object_placement_scope_depth: u32,
-    substrate: &mut ObjectSubstrate,
-    interner: &mut StringInterner,
-    terrain_objects: &mut TerrainObjectStore,
-    ore_growth_config: &OreGrowthConfig,
-    ore_growth_state: &mut OreGrowthState,
-    session: &ScenarioSession,
-    rng: &mut SimRng,
-    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
-    lifecycle_test_events: &mut LifecycleTestEvents,
-    receiver_fixture: &ReceiverFixture,
-    sounds: &mut FrameChannel<SimSoundEvent>,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
-    houses: &mut Houses,
-    effect_anims: &EffectAnims,
-    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
-    shared_cell_dummy: &SharedCellDummy,
-    overlay_grid: &mut Option<OverlayGrid>,
-    smudge_grid_slot: &mut Option<SmudgeGrid>,
-    dirty_cells: &mut DirtyCells,
-    alpha_shapes: &mut AlphaShapes,
-    rules: &RuleSet,
-    anims: &mut Vec<ExplosionEffect>,
-    type_name: &str,
-    spawn: DeathAnimSpawn,
-) {
-    let shp_name = interner.intern(type_name);
-    let (rx, ry, sub_x, sub_y, z) = spawn.coord.to_cell_sub_z();
-    let effect = ExplosionEffect {
-        shp_name,
-        rx,
-        ry,
-        sub_x,
-        sub_y,
-        z,
-        world_z: spawn.coord.z,
-        z_adjust: crate::sim::anim_class::COMBAT_EXPLOSION_Z_ADJUST,
-        owner_house: None,
-        kratos_creator: spawn.kratos_creator,
-        death: Some(spawn),
-    };
-    if super::world_receiver::callbacks_enabled(receiver_fixture) {
-        crate::sim::world::damage_consequences::admit_explosion_effect(
-            object_placement_scope_depth,
-            substrate,
-            interner,
-            terrain_objects,
-            ore_growth_config,
-            ore_growth_state,
-            session,
-            rng,
-            native_unique_ids_slot,
-            lifecycle_test_events,
-            sounds,
-            projectiles,
-            waves,
-            houses,
-            effect_anims,
-            resolved_terrain,
-            shared_cell_dummy,
-            overlay_grid,
-            smudge_grid_slot,
-            dirty_cells,
-            alpha_shapes,
+impl Simulation {
+    pub fn death_animations<'a>(&'a mut self, rules: &'a RuleSet) -> DeathAnimations<'a> {
+        death_animations(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &self.receiver_fixture,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.houses,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
             rules,
-            effect,
+        )
+    }
+}
+
+fn death_animations<'a>(
+    object_placement_scope_depth: u32,
+    substrate: &'a mut ObjectSubstrate,
+    interner: &'a mut StringInterner,
+    terrain_objects: &'a mut TerrainObjectStore,
+    ore_growth_config: &'a OreGrowthConfig,
+    ore_growth_state: &'a mut OreGrowthState,
+    session: &'a ScenarioSession,
+    rng: &'a mut SimRng,
+    native_unique_ids_slot: &'a mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &'a mut LifecycleTestEvents,
+    receiver_fixture: &'a ReceiverFixture,
+    sounds: &'a mut FrameChannel<SimSoundEvent>,
+    projectiles: &'a mut ProjectileStore,
+    houses: &'a mut Houses,
+    resolved_terrain: &'a mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &'a SharedCellDummy,
+    overlay_grid: &'a mut Option<OverlayGrid>,
+    smudge_grid_slot: &'a mut Option<SmudgeGrid>,
+    dirty_cells: &'a mut DirtyCells,
+    alpha_shapes: &'a mut AlphaShapes,
+    rules: &'a RuleSet,
+) -> DeathAnimations<'a> {
+    DeathAnimations {
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        receiver_fixture,
+        sounds,
+        projectiles,
+        houses,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+    }
+}
+
+impl DeathAnimations<'_> {
+    /// Live effects run inline. A receiver fixture records the same packet
+    /// for later inspection or delivery.
+    pub(crate) fn emit(
+        &mut self,
+        anims: &mut Vec<ExplosionEffect>,
+        type_name: &str,
+        spawn: DeathAnimSpawn,
+    ) {
+        let shp_name = self.interner.intern(type_name);
+        if super::world_receiver::callbacks_enabled(self.receiver_fixture) {
+            admit_death_anim(
+                self.object_placement_scope_depth,
+                self.substrate,
+                self.interner,
+                self.terrain_objects,
+                self.ore_growth_config,
+                self.ore_growth_state,
+                self.session,
+                self.rng,
+                self.native_unique_ids_slot,
+                self.lifecycle_test_events,
+                self.sounds,
+                self.projectiles,
+                self.houses,
+                self.resolved_terrain,
+                self.shared_cell_dummy,
+                self.overlay_grid,
+                self.smudge_grid_slot,
+                self.dirty_cells,
+                self.alpha_shapes,
+                self.rules,
+                shp_name,
+                spawn,
+            );
+            return;
+        }
+        let (rx, ry, sub_x, sub_y, z) = spawn.coord.to_cell_sub_z();
+        anims.push(ExplosionEffect {
+            shp_name,
+            rx,
+            ry,
+            sub_x,
+            sub_y,
+            z,
+            world_z: spawn.coord.z,
+            z_adjust: crate::sim::anim_class::COMBAT_EXPLOSION_Z_ADJUST,
+            owner_house: None,
+            invoker: None,
+            kratos_creator: spawn.kratos_creator,
+            death: Some(spawn),
+        });
+    }
+
+    /// The caller picks the piece. Consume its identity and constructor
+    /// draws here before any subsequent pick, even if the name is missing.
+    pub(super) fn debris_anim(
+        &mut self,
+        anims: &mut Vec<ExplosionEffect>,
+        name: Option<&str>,
+        coord: AnimWorldCoord,
+        follow_up: Option<DeathAnimFollowUp>,
+        kratos_owner_house: Option<InternedId>,
+        kratos_creator: Option<u64>,
+    ) -> Result<(), crate::util::native_x87::NativeX87Error> {
+        let native_unique_id = next_native_runtime_id(self.native_unique_ids_slot);
+        let config = name.and_then(|name| self.rules.art().anim_runtime_config(name));
+        let mut draws = if let Some(config) = config {
+            crate::sim::anim_class::anim_constructor_draws(config, coord, self.rng)?
+        } else {
+            crate::sim::anim_class::AnimConstructorDraws {
+                native_unique_id: None,
+                random_rate: None,
+                bounce: None,
+            }
+        };
+        draws.native_unique_id = Some(native_unique_id);
+        if let Some(name) = name {
+            self.emit(
+                anims,
+                name,
+                DeathAnimSpawn {
+                    draws: Some(draws),
+                    follow_up,
+                    kratos_owner_house,
+                    kratos_creator,
+                    ..DeathAnimSpawn::at(coord, 0)
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// Play the wake first and the final splash five leptons above it.
+    pub(super) fn unit_dropped_bomb_water_splash(
+        &mut self,
+        id: u64,
+        anims: &mut Vec<ExplosionEffect>,
+    ) -> bool {
+        let Some(coord) = dropped_bomb_water_death_location(
+            &self.substrate.entities,
+            self.resolved_terrain.as_ref(),
+            self.shared_cell_dummy,
+            id,
+        ) else {
+            return false;
+        };
+        let rules = self.rules;
+        self.emit(
+            anims,
+            &rules.general.wake.name,
+            DeathAnimSpawn::at(coord, 0),
         );
-    } else {
-        anims.push(effect);
+        if let Some(splash) = rules.combat_damage.splash_list.last() {
+            self.emit(
+                anims,
+                splash,
+                DeathAnimSpawn::at(
+                    AnimWorldCoord {
+                        z: coord.z.wrapping_add(5),
+                        ..coord
+                    },
+                    0,
+                ),
+            );
+        }
+        true
+    }
+
+    /// Aircraft play a single Explosion animation at the aircraft location.
+    pub fn aircraft_death_explosion(&mut self, aircraft_id: u64, anims: &mut Vec<ExplosionEffect>) {
+        let Some(entity) = self.substrate.entities.get(aircraft_id) else {
+            return;
+        };
+        let Some(object) = self.interner.object_type(entity.type_ref(), self.rules) else {
+            return;
+        };
+        if object.explosion_anims.is_empty() {
+            return;
+        }
+        let location = position_world_coord(&entity.position);
+        let anim = pick_death_anim(self.rng, &object.explosion_anims);
+        self.emit(
+            anims,
+            anim,
+            DeathAnimSpawn::at(
+                AnimWorldCoord {
+                    x: location.x,
+                    y: location.y,
+                    z: location.z,
+                },
+                0,
+            ),
+        );
+    }
+
+    /// Resolve the terrain type before the object leaves the map. Phobos
+    /// plays the positional sound before picking the destruction animation.
+    pub(crate) fn terrain_destroyed(&mut self, id: u64) {
+        let rules = self.rules;
+        if !rules.phobos() {
+            return;
+        }
+        let Some(terrain) = self.terrain_objects.get(id) else {
+            return;
+        };
+        let name = self.interner.resolve(terrain.type_ref());
+        let Some(terrain_type) = rules.terrain_object_type_case_insensitive(name) else {
+            return;
+        };
+        let coord = terrain.world_coord();
+        let ext = &terrain_type.phobos_terrain_ext;
+        if let Some(sound_id) = ext.destroy_sound.as_deref()
+            && super::world_receiver::callbacks_enabled(self.receiver_fixture)
+            && super::world_receiver::sound_enabled_in(self.receiver_fixture)
+        {
+            self.sounds.emit(SimSoundEvent::VocAtCoord {
+                sound_id: rules.sound_name(sound_id),
+                coordinate: crate::sim::components::DriveCoord {
+                    x: coord.x,
+                    y: coord.y,
+                    z: coord.z,
+                },
+                flags: 0,
+            });
+        }
+        if ext.destroy_anim.is_empty() {
+            return;
+        }
+        let index = self
+            .rng
+            .next_range_i32_inclusive(0, ext.destroy_anim.len() as i32 - 1);
+        let Some(anim) = ext.destroy_anim.get(index as usize) else {
+            return;
+        };
+        self.emit(
+            &mut Vec::new(),
+            anim,
+            DeathAnimSpawn::at(
+                AnimWorldCoord {
+                    x: coord.x,
+                    y: coord.y,
+                    z: coord.z,
+                },
+                0,
+            ),
+        );
     }
 }
 
@@ -402,7 +551,6 @@ pub(crate) fn admit_death_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
@@ -436,7 +584,6 @@ pub(crate) fn admit_death_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -450,6 +597,7 @@ pub(crate) fn admit_death_anim(
             crate::sim::anim_class::AnimConstructorInput::Runtime,
             crate::sim::anim_class::AnimConstructorInput::Preconsumed,
         ),
+        Some(&*houses),
     ) {
         Ok(anim) => anim,
         Err(error) => {
@@ -638,6 +786,27 @@ fn assign_set_anim_owner_house_kind(
     owner
 }
 
+/// Phobos `AnimExt::SetAnimOwnerHouseKind(pAnim, pInvoker, nullptr, false,
+/// true)`, shared by `GameCreate<AnimClass>` producers whose owner comes from
+/// an explicit invoker house. `pDefaultOwner` and `pInvoker` are that house
+/// and `pVictim` is null (`src/Ext/Anim/Body.cpp:108-146`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_phobos_set_anim_owner_house_kind(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    rng: &mut SimRng,
+    houses: &Houses,
+    anim: crate::sim::anim_class::AnimId,
+    type_id: InternedId,
+    rules: &RuleSet,
+    invoker: Option<InternedId>,
+) -> Option<InternedId> {
+    assign_set_anim_owner_house_kind(
+        substrate, interner, rng, houses, anim, type_id, rules, invoker, invoker, invoker, None,
+        None,
+    )
+}
+
 /// Ares AnimTypeExt::SetMakeInfOwner (installed 1000A5F0), after the
 /// anim's constructor: HouseExt::GetHouseKind (10021310) of the type's
 /// `MakeInfantryOwner` with random allowed (one Scenario
@@ -721,111 +890,6 @@ pub(crate) fn dropped_bomb_water_death_location(
         y: location.y,
         z: location.z,
     })
-}
-
-/// Unit737EBA..737F6B, after the ship-sinking gate: Wake at Location,
-/// then the last SplashList entry five leptons higher. Neither selection
-/// draws RNG; each Anim421EA0 constructor runs before the next one.
-pub(crate) fn unit_dropped_bomb_water_splash(
-    object_placement_scope_depth: u32,
-    substrate: &mut ObjectSubstrate,
-    interner: &mut StringInterner,
-    terrain_objects: &mut TerrainObjectStore,
-    ore_growth_config: &OreGrowthConfig,
-    ore_growth_state: &mut OreGrowthState,
-    session: &ScenarioSession,
-    rng: &mut SimRng,
-    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
-    lifecycle_test_events: &mut LifecycleTestEvents,
-    receiver_fixture: &ReceiverFixture,
-    sounds: &mut FrameChannel<SimSoundEvent>,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
-    houses: &mut Houses,
-    effect_anims: &EffectAnims,
-    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
-    shared_cell_dummy: &SharedCellDummy,
-    overlay_grid: &mut Option<OverlayGrid>,
-    smudge_grid_slot: &mut Option<SmudgeGrid>,
-    dirty_cells: &mut DirtyCells,
-    alpha_shapes: &mut AlphaShapes,
-    rules: &RuleSet,
-    id: u64,
-    anims: &mut Vec<ExplosionEffect>,
-) -> bool {
-    let Some(coord) = dropped_bomb_water_death_location(
-        &substrate.entities,
-        resolved_terrain.as_ref(),
-        shared_cell_dummy,
-        id,
-    ) else {
-        return false;
-    };
-    emit_death_anim(
-        object_placement_scope_depth,
-        substrate,
-        interner,
-        terrain_objects,
-        ore_growth_config,
-        ore_growth_state,
-        session,
-        rng,
-        native_unique_ids_slot,
-        lifecycle_test_events,
-        receiver_fixture,
-        sounds,
-        projectiles,
-        waves,
-        houses,
-        effect_anims,
-        resolved_terrain,
-        shared_cell_dummy,
-        overlay_grid,
-        smudge_grid_slot,
-        dirty_cells,
-        alpha_shapes,
-        rules,
-        anims,
-        &rules.general.wake.name,
-        DeathAnimSpawn::at(coord, 0),
-    );
-    if let Some(splash) = rules.combat_damage.splash_list.last() {
-        emit_death_anim(
-            object_placement_scope_depth,
-            substrate,
-            interner,
-            terrain_objects,
-            ore_growth_config,
-            ore_growth_state,
-            session,
-            rng,
-            native_unique_ids_slot,
-            lifecycle_test_events,
-            receiver_fixture,
-            sounds,
-            projectiles,
-            waves,
-            houses,
-            effect_anims,
-            resolved_terrain,
-            shared_cell_dummy,
-            overlay_grid,
-            smudge_grid_slot,
-            dirty_cells,
-            alpha_shapes,
-            rules,
-            anims,
-            splash,
-            DeathAnimSpawn::at(
-                AnimWorldCoord {
-                    z: coord.z.wrapping_add(5),
-                    ..coord
-                },
-                0,
-            ),
-        );
-    }
-    true
 }
 
 /// The ship-sinking gate of the Unit NowDead block
@@ -943,34 +1007,8 @@ impl Simulation {
             } else {
                 picked
             };
-            emit_death_anim(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &self.receiver_fixture,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.houses,
-                &self.effect_anims,
-                &mut self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.alpha_shapes,
-                rules,
-                anims,
-                anim,
-                DeathAnimSpawn::at(coord, 0),
-            );
+            self.death_animations(rules)
+                .emit(anims, anim, DeathAnimSpawn::at(coord, 0));
             // `0x00738749..0x007387FC` sums the stored ore's value into a
             // local nothing reads and calls the ShakeScreen stub
             // (`0x0048DED0`, a bare `RET`): no effect. Ares 3.0 1004BD90 (hook
@@ -1017,7 +1055,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
@@ -1070,115 +1107,9 @@ impl Simulation {
             } else {
                 DeathAnimSpawn::at(coord, 0)
             };
-            emit_death_anim(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &self.receiver_fixture,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.houses,
-                &self.effect_anims,
-                &mut self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.alpha_shapes,
-                rules,
-                anims,
-                anim,
-                spawn,
-            );
+            self.death_animations(rules).emit(anims, anim, spawn);
         }
     }
-}
-
-/// The Aircraft death arm (`0x0041661F..0x0041668A`): after the
-/// allocation, one Scenario `Next()` (`0x00416649`) picks an `Explosion=`
-/// anim at the aircraft's coordinate (vt+0xA4 `0x0041BDD0` returns
-/// GetCoords), then its constructor runs inline. Aircraft play no `DestroyAnim=`.
-pub fn aircraft_death_explosion(
-    object_placement_scope_depth: u32,
-    substrate: &mut ObjectSubstrate,
-    interner: &mut StringInterner,
-    terrain_objects: &mut TerrainObjectStore,
-    ore_growth_config: &OreGrowthConfig,
-    ore_growth_state: &mut OreGrowthState,
-    session: &ScenarioSession,
-    rng: &mut SimRng,
-    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
-    lifecycle_test_events: &mut LifecycleTestEvents,
-    receiver_fixture: &ReceiverFixture,
-    sounds: &mut FrameChannel<SimSoundEvent>,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
-    houses: &mut Houses,
-    effect_anims: &EffectAnims,
-    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
-    shared_cell_dummy: &SharedCellDummy,
-    overlay_grid: &mut Option<OverlayGrid>,
-    smudge_grid_slot: &mut Option<SmudgeGrid>,
-    dirty_cells: &mut DirtyCells,
-    alpha_shapes: &mut AlphaShapes,
-    rules: &RuleSet,
-    aircraft_id: u64,
-    anims: &mut Vec<ExplosionEffect>,
-) {
-    let Some(entity) = substrate.entities.get(aircraft_id) else {
-        return;
-    };
-    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
-        return;
-    };
-    if object.explosion_anims.is_empty() {
-        return;
-    }
-    let location = position_world_coord(&entity.position);
-    let anim = pick_death_anim(&mut *rng, &object.explosion_anims);
-    emit_death_anim(
-        object_placement_scope_depth,
-        substrate,
-        interner,
-        terrain_objects,
-        ore_growth_config,
-        ore_growth_state,
-        session,
-        rng,
-        native_unique_ids_slot,
-        lifecycle_test_events,
-        receiver_fixture,
-        sounds,
-        projectiles,
-        waves,
-        houses,
-        effect_anims,
-        resolved_terrain,
-        shared_cell_dummy,
-        overlay_grid,
-        smudge_grid_slot,
-        dirty_cells,
-        alpha_shapes,
-        rules,
-        anims,
-        anim,
-        DeathAnimSpawn::at(
-            AnimWorldCoord {
-                x: location.x,
-                y: location.y,
-                z: location.z,
-            },
-            0,
-        ),
-    );
 }
 
 impl Simulation {
@@ -1326,30 +1257,7 @@ impl Simulation {
                 );
                 let delay = self.scenario_rng.next_range_u32_inclusive(0, 3) as u16;
                 let anim = pick_death_anim(&mut self.scenario_rng, &object.explosion_anims);
-                emit_death_anim(
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &mut self.terrain_objects,
-                    &self.ore_growth_config,
-                    &mut self.ore_growth_state,
-                    &self.session,
-                    &mut self.scenario_rng,
-                    &mut self.native_unique_ids,
-                    &mut self.lifecycle_test_events,
-                    &self.receiver_fixture,
-                    &mut self.sound_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    &mut self.houses,
-                    &self.effect_anims,
-                    &mut self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    &mut self.map.overlay_grid,
-                    &mut self.map.smudge_grid,
-                    &mut self.dirty_cells,
-                    &mut self.alpha_shapes,
-                    rules,
+                self.death_animations(rules).emit(
                     anims,
                     anim,
                     DeathAnimSpawn::at(
@@ -1419,30 +1327,7 @@ impl Simulation {
                 //and unchecked array[-1] at441B07/13. Safe Rust skips that
                 //undefined access; it cannot invent a NULL-type constructor.
                 if rules.anim_type_names.contains("FIRE3") {
-                    emit_death_anim(
-                        self.object_placement_scope_depth(),
-                        &mut self.substrate,
-                        &mut self.interner,
-                        &mut self.terrain_objects,
-                        &self.ore_growth_config,
-                        &mut self.ore_growth_state,
-                        &self.session,
-                        &mut self.scenario_rng,
-                        &mut self.native_unique_ids,
-                        &mut self.lifecycle_test_events,
-                        &self.receiver_fixture,
-                        &mut self.sound_events,
-                        &mut self.projectiles,
-                        &mut self.waves,
-                        &mut self.houses,
-                        &self.effect_anims,
-                        &mut self.map.resolved_terrain,
-                        &self.map.shared_cell_dummy,
-                        &mut self.map.overlay_grid,
-                        &mut self.map.smudge_grid,
-                        &mut self.dirty_cells,
-                        &mut self.alpha_shapes,
-                        rules,
+                    self.death_animations(rules).emit(
                         anims,
                         "FIRE3",
                         DeathAnimSpawn::at(coord, delay),
@@ -1476,7 +1361,6 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.lighting_sources,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.houses,
                 &mut self.map,
                 &mut self.dirty_cells,
@@ -1544,34 +1428,8 @@ impl Simulation {
                 None
             };
             let follow_up = remap.map(DeathAnimFollowUp::Remap);
-            emit_death_anim(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &self.receiver_fixture,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.houses,
-                &self.effect_anims,
-                &mut self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.alpha_shapes,
-                rules,
-                anims,
-                anim,
-                DeathAnimSpawn { follow_up, ..spawn },
-            );
+            self.death_animations(rules)
+                .emit(anims, anim, DeathAnimSpawn { follow_up, ..spawn });
         }
         // 14. `0x00441D69..0x00441EF6`: one `DestroyParticleSystems=` Smoke
         // system, owned by the building.
@@ -1583,9 +1441,7 @@ impl Simulation {
             &mut self.native_unique_ids,
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
-            &mut self.waves,
             &self.map.resolved_terrain,
-            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             building_id,
             rules,
@@ -1596,100 +1452,6 @@ impl Simulation {
             building.building.no_survivor.mark();
         }
     }
-}
-
-/// Phobos `TerrainTypeExt::PlayDestroyEffects` (`Ext/TerrainType/Body.cpp`),
-/// reached by `TerrainClass_TakeDamage_NowDead_Add @ 0x0071BB2C`. It plays
-/// `DestroySound=` positionally first, then constructs one `DestroyAnim=`
-/// entry chosen by `ScenarioClass::Random.RandomRanged(0, len - 1)`. Only
-/// the per-game Phobos switch consumes either field.
-pub(crate) fn play_terrain_destroy_effects(
-    object_placement_scope_depth: u32,
-    substrate: &mut ObjectSubstrate,
-    interner: &mut StringInterner,
-    terrain_objects: &mut TerrainObjectStore,
-    ore_growth_config: &OreGrowthConfig,
-    ore_growth_state: &mut OreGrowthState,
-    session: &ScenarioSession,
-    rng: &mut SimRng,
-    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
-    lifecycle_test_events: &mut LifecycleTestEvents,
-    receiver_fixture: &ReceiverFixture,
-    sounds: &mut FrameChannel<SimSoundEvent>,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
-    houses: &mut Houses,
-    effect_anims: &EffectAnims,
-    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
-    shared_cell_dummy: &SharedCellDummy,
-    overlay_grid: &mut Option<OverlayGrid>,
-    smudge_grid_slot: &mut Option<SmudgeGrid>,
-    dirty_cells: &mut DirtyCells,
-    alpha_shapes: &mut AlphaShapes,
-    rules: &RuleSet,
-    type_name: &str,
-    coord: AnimWorldCoord,
-) {
-    if !rules.phobos() {
-        return;
-    }
-    let Some(terrain_type) = rules.terrain_object_type_case_insensitive(type_name) else {
-        return;
-    };
-    let ext = &terrain_type.phobos_terrain_ext;
-    if let Some(sound_id) = ext.destroy_sound.as_deref()
-        && super::world_receiver::callbacks_enabled(receiver_fixture)
-        && super::world_receiver::sound_enabled_in(receiver_fixture)
-    {
-        sounds.emit(SimSoundEvent::VocAtCoord {
-            sound_id: rules.sound_name(sound_id),
-            coordinate: crate::sim::components::DriveCoord {
-                x: coord.x,
-                y: coord.y,
-                z: coord.z,
-            },
-            flags: 0,
-        });
-    }
-    if ext.destroy_anim.is_empty() {
-        return;
-    }
-    let Some(anim) = ext
-        .destroy_anim
-        .get(rng.next_range_i32_inclusive(0, ext.destroy_anim.len() as i32 - 1) as usize)
-    else {
-        return;
-    };
-    let anim = anim.clone();
-    let mut anims = Vec::new();
-    emit_death_anim(
-        object_placement_scope_depth,
-        substrate,
-        interner,
-        terrain_objects,
-        ore_growth_config,
-        ore_growth_state,
-        session,
-        rng,
-        native_unique_ids_slot,
-        lifecycle_test_events,
-        receiver_fixture,
-        sounds,
-        projectiles,
-        waves,
-        houses,
-        effect_anims,
-        resolved_terrain,
-        shared_cell_dummy,
-        overlay_grid,
-        smudge_grid_slot,
-        dirty_cells,
-        alpha_shapes,
-        rules,
-        &mut anims,
-        &anim,
-        DeathAnimSpawn::at(coord, 0),
-    );
 }
 
 /// One Scenario `Next() % count` pick from a non-empty anim list.

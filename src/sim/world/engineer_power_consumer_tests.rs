@@ -165,7 +165,7 @@ fn fixture(radar: bool) -> (Simulation, RuleSet, InternedId) {
         .unwrap()
         .tracking_facts_mut_for_test() = crate::sim::house_tracking::TrackingFacts::of(
         EntityCategory::Structure,
-        rules.object("FACTORY"),
+        rules.object("FACTORY").unwrap(),
         &rules,
     );
     crate::sim::house_tracking::HouseTracking::register_factory(

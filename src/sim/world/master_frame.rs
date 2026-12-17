@@ -52,8 +52,6 @@ use crate::sim::world::sim_navigation_rebuild::finish_terrain_navigation_changes
 use crate::sim::world::sim_object_admission::debug_assert_factory_invariants;
 #[cfg(debug_assertions)]
 use crate::sim::world::sim_object_admission::debug_assert_lifecycle_consistent;
-#[cfg(debug_assertions)]
-use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
 use crate::sim::world::sim_state_access::note_revision;
 use crate::sim::world::terrain_deformation::finish_terrain_dent;
 
@@ -639,7 +637,6 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.lighting_sources,
                 &mut self.projectiles,
-                &mut self.waves,
                 &self.houses,
                 &mut self.map,
                 &mut self.dirty_cells,
@@ -662,7 +659,6 @@ impl Simulation {
                         lifecycle_test_events: &mut self.lifecycle_test_events,
                         sound_events: &mut self.sound_events,
                         projectiles: &mut self.projectiles,
-                        waves: &mut self.waves,
                         map: &mut self.map,
                         dirty_cells: &mut self.dirty_cells,
                         alpha_shapes: &mut self.alpha_shapes,
@@ -787,7 +783,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &self.houses,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
@@ -997,7 +992,6 @@ impl Simulation {
                         &mut self.sound_events,
                         &mut self.lighting_sources,
                         &mut self.projectiles,
-                        &mut self.waves,
                         &self.houses,
                         &mut self.map,
                         &mut self.dirty_cells,
@@ -2209,25 +2203,16 @@ impl Simulation {
         );
         profile_phase!(OVERLAYS);
         #[cfg(debug_assertions)]
-        debug_assert_logic_membership_consistent(
-            &self.substrate.logic,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.voxel_anims,
-            &self.substrate.spotlights,
-            &self.substrate.particle_systems,
-            &self.terrain_objects,
-            &self.projectiles,
-            &self.waves,
-            self.map.smudge_grid.as_ref(),
-        );
+        self.substrate
+            .object_stores(
+                &self.terrain_objects,
+                &self.projectiles,
+                &self.waves,
+                self.map.smudge_grid.as_ref(),
+            )
+            .debug_assert_membership();
         #[cfg(debug_assertions)]
-        debug_assert_lifecycle_consistent(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.substrate.pending_delete,
-            self.map.resolved_terrain.as_ref(),
-        );
+        debug_assert_lifecycle_consistent(&self.substrate, self.map.resolved_terrain.as_ref());
         #[cfg(debug_assertions)]
         debug_assert_factory_invariants(&self.production, self.session.tick());
         profile_phase!(DEBUG_ASSERTS);
@@ -2240,14 +2225,11 @@ impl Simulation {
         if frame_committed {
             let game_options = *self.session.game_options();
             let binary_frame = self.session.binary_frame();
-            let (entities, interner) =
-                entities_mut_and_interner(&mut self.substrate.entities, &self.interner);
             animation::tick_non_dying_animations(
-                entities,
-                rules.animation_sequences(),
+                &mut self.substrate.entities,
                 rules,
                 &game_options,
-                interner,
+                &self.interner,
                 binary_frame,
             );
         }
@@ -2255,25 +2237,16 @@ impl Simulation {
         building_anim::finalize(&mut self.bale_events, &mut self.bunker_wall_events);
         profile_phase!(ANIMS);
         #[cfg(debug_assertions)]
-        debug_assert_logic_membership_consistent(
-            &self.substrate.logic,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.voxel_anims,
-            &self.substrate.spotlights,
-            &self.substrate.particle_systems,
-            &self.terrain_objects,
-            &self.projectiles,
-            &self.waves,
-            self.map.smudge_grid.as_ref(),
-        );
+        self.substrate
+            .object_stores(
+                &self.terrain_objects,
+                &self.projectiles,
+                &self.waves,
+                self.map.smudge_grid.as_ref(),
+            )
+            .debug_assert_membership();
         #[cfg(debug_assertions)]
-        debug_assert_lifecycle_consistent(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.substrate.pending_delete,
-            self.map.resolved_terrain.as_ref(),
-        );
+        debug_assert_lifecycle_consistent(&self.substrate, self.map.resolved_terrain.as_ref());
         profile_phase!(DEBUG_ASSERTS);
         // Native GameExit mode-0 victory/defeat branches skip both
         // ScoreDialog__FillEntries `0x5C9700` and `ScoreDialog__Run `0x5C9720`.

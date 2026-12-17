@@ -2826,6 +2826,7 @@ pub fn read_bounded_bytes(path: &Path, limit: usize) -> io::Result<Option<Vec<u8
         let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0).min(limit));
         file.take((limit as u64).saturating_add(1))
             .read_to_end(&mut bytes)?;
+        let bytes = crate::util::content_crypt::decode(bytes, Some(limit as u64))?;
         if bytes.len() > limit {
             return Ok(None);
         }
@@ -2834,6 +2835,7 @@ pub fn read_bounded_bytes(path: &Path, limit: usize) -> io::Result<Option<Vec<u8
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     {
         let bytes = crate::util::file_system::read(path)?;
+        let bytes = crate::util::content_crypt::decode(bytes, Some(limit as u64))?;
         if bytes.len() > limit {
             return Ok(None);
         }

@@ -954,7 +954,7 @@ fn think_with_cache(
                 &mut log,
             );
         }
-        return (orders.groups, log);
+        return (orders.into_groups(), log);
     }
     let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, owner);
     // Units that see through disguises guard its buildings against enemy
@@ -1031,7 +1031,7 @@ fn think_with_cache(
             );
         }
     }
-    let mut orders = orders.without_structure_avoidance();
+    let mut groups = orders.into_groups();
     // Where its harvesters mine, weighed for each trip (`HarvesterRoute=`).
     // Nothing commits it yet to open a way it cannot drive.
     if controls_forces && tuning.harvester_route {
@@ -1044,7 +1044,7 @@ fn think_with_cache(
             routes,
             raw_ore,
             &|_, _| false,
-            &mut orders.groups,
+            &mut groups,
             &mut log,
         );
     }
@@ -1873,7 +1873,7 @@ fn think_with_cache(
         }
         }
     }
-    (orders.groups, log)
+    (groups, log)
 }
 
 /// With no way over the water for its land units (`StrandedArmy=`): its land

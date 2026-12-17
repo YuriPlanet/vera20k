@@ -361,23 +361,23 @@ pub fn render_game<S>(
         .match_presentation
         .frame(state.match_state.sim_runtime)
         .is_some_and(|frame| {
-        let selected_structure = |entity: &crate::app::presentation::frame::ObjectRecord| {
-            entity.category() == crate::map::entities::EntityCategory::Structure
-                && entity.selection.is_selected()
-        };
-        let found = cursor_targets
-            .selected
-            .iter()
-            .any(|&id| frame.object(id).is_some_and(selected_structure));
-        // A pending selection lists input's order before the frame has
-        // selected it, so only a committed one must agree with the records.
-        debug_assert!(
-            state.match_state.input.selection_order_pending()
-                || found == frame.objects().any(selected_structure),
-            "a selected building is missing from the selection"
-        );
-        found
-    });
+            let selected_structure = |entity: &crate::app::presentation::frame::ObjectRecord| {
+                entity.category() == crate::map::entities::EntityCategory::Structure
+                    && entity.selected
+            };
+            let found = cursor_targets
+                .selected
+                .iter()
+                .any(|&id| frame.object(id).is_some_and(selected_structure));
+            // A pending selection lists input's order before the frame has
+            // selected it, so only a committed one must agree with the records.
+            debug_assert!(
+                state.match_state.input.selection_order_pending()
+                    || found == frame.objects().any(selected_structure),
+                "a selected building is missing from the selection"
+            );
+            found
+        });
     // FileSystem52BE61..52BFCE's PALETTE.PAL plain N53 Convert is shared
     // by Bolt, action lines, and the selected Building's 15/12 bracket colors.
     state
@@ -482,9 +482,9 @@ pub fn render_game<S>(
     // The skip table the bodies just built name, before any of this picture's
     // command buffers (`PassSubmission` submits inside the draw passes).
     state
-        .match_state
-        .match_presentation
-        .zshape_skips_mut()
+        .renderer
+        .unit_frame
+        .zshape_skips()
         .upload(&state.renderer.batch_renderer, state.renderer.gpu.queue());
     for layer in &mut world.object_layers {
         object_extras::defer_health_to_frame(layer, world_camera.camera_pos, z);
@@ -1845,7 +1845,7 @@ fn upload_to_gpu(
     pool.upload("beacon_label_fill", &beacon_label_fill);
     pool.upload("beacon_label_outline", &beacon_label_outline);
     pool.upload("beacon_label_text", &beacon_label_text);
-    pool.upload("drag", &ui.drag);
+    pool.upload("drag", ui.drag.as_slice().as_flattened());
     pool.upload("ground_marks", &ui.ground_marks);
     pool.upload_strokes("ground_strokes", &ui.ground_strokes);
     pool.upload("software_cursor", &software_cursor);

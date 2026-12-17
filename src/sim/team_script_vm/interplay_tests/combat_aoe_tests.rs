@@ -118,7 +118,6 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
             .mission_leaf
             .set_infantry_doing_verified(fixture.doing)
             .unwrap();
-        victim.animation = fixture.animation.map(crate::sim::animation::Animation::new);
         victim.set_sub_cell_for_test(Some(2));
         let mut victim_status = crate::sim::entity_store::HotStatus::default();
         victim_status.set_on_bridge_for_test(
@@ -128,7 +127,7 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
                 .and_then(|case| case["on_bridge"].as_bool())
                 .unwrap_or(false),
         );
-        victim.set_infantry_for_test(Some(crate::sim::infantry::InfantryRuntime::new()));
+        victim.install_infantry_for_test(Some(crate::sim::infantry::InfantryRuntime::new()));
         if nav {
             victim
                 .navigation
@@ -226,6 +225,10 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
         }
         let victim_id = victim.stable_id();
         entities.insert(victim);
+        entities.set_animation_for_test(
+            victim_id,
+            fixture.animation.map(crate::sim::animation::Animation::new),
+        );
         *entities.status_mut_for_test(victim_id).unwrap() = victim_status;
         entities
             .health_mut_for_test(victim_id)

@@ -34,8 +34,13 @@ fn stock_selected_mastermind_submits_real_capture_count_and_overload_pips() {
     scene.select_controller();
     let mut observed_counts = BTreeSet::new();
     scene.capture_four_observing(|scene| {
-        let controller = scene.simulation().entities().get(scene.mind()).unwrap();
-        if controller.seldom.selection.is_selected() {
+        if scene
+            .simulation()
+            .entities()
+            .hot_of(scene.mind())
+            .unwrap()
+            .is_selected()
+        {
             let count = scene.victims().len();
             let mut expected = vec![0; 3];
             expected[..count.min(3)].fill(1);
@@ -53,13 +58,13 @@ fn stock_selected_mastermind_submits_real_capture_count_and_overload_pips() {
         .get(scene.mind())
         .unwrap()
         .owner();
-    let (controller, controller_core) = scene
+    let (_, controller_core) = scene
         .simulation()
         .entities()
         .get_with_core(scene.mind())
         .unwrap();
     let controller_status = controller_core.status();
-    assert!(controller.seldom.selection.is_selected());
+    assert!(scene.simulation().entities().is_selected(scene.mind()));
     assert!(controller_status.is_object_alive() && !controller_status.in_limbo());
     assert_eq!(
         controller_core.health().current(),
@@ -107,10 +112,8 @@ fn stock_selected_mastermind_submits_real_capture_count_and_overload_pips() {
         !scene
             .simulation()
             .entities()
-            .get(scene.mind())
+            .hot_of(scene.mind())
             .unwrap()
-            .seldom
-            .selection
             .is_selected()
     );
     assert!(pip_frames(&scene, None).is_empty());

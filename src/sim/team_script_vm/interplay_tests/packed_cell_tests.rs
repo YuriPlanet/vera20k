@@ -145,15 +145,7 @@ pub(super) fn reload(scene: &mut HeadlessScenario) {
     loaded.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
     loaded.reconstruct_map_dummy_for_test();
     loaded.restore_after_snapshot_load().unwrap();
-    crate::sim::production::validate_restored_factory_state(
-        loaded.entities(),
-        loaded.slave_managers(),
-        loaded.spawn_managers(),
-        loaded.interner(),
-        loaded.production(),
-        rules,
-    )
-    .unwrap();
+    loaded.validate_restored_factory_state(rules).unwrap();
     loaded.rebuild_caches_after_load(
         sim.resolved_terrain().unwrap().clone(),
         sim.terrain_speed_config().clone(),

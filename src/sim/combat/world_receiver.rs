@@ -38,9 +38,8 @@ mod receiver_fixture_gates;
 
 #[path = "receiver_helpers.rs"]
 mod receiver_helpers;
-use receiver_helpers::{
-    detonation_source_house, kratos_bullet_anim_identity, start_uncloaking_for_damage,
-};
+pub(super) use receiver_helpers::kratos_bullet_anim_identity;
+use receiver_helpers::{detonation_source_house, start_uncloaking_for_damage};
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -59,9 +58,6 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::cheats::debug_damage_event;
 use crate::sim::cloak_disguise::disguise_as;
 use crate::sim::combat::ares_warhead_effects::ares_perma_mc_detonation_target;
-use crate::sim::combat::destruction_effects::aircraft_death_explosion;
-use crate::sim::combat::destruction_effects::emit_debris_anim;
-use crate::sim::combat::destruction_effects::unit_dropped_bomb_water_splash;
 use crate::sim::combat::destruction_effects::unit_sinks_on_death;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
@@ -1069,7 +1065,6 @@ pub(crate) fn commit_terrain(
                 &mut world.lifecycle_test_events,
                 &mut world.sound_events,
                 &mut world.projectiles,
-                &mut world.waves,
                 &mut world.map.resolved_terrain,
                 &world.map.shared_cell_dummy,
                 &mut world.map.overlay_grid,
@@ -1078,6 +1073,7 @@ pub(crate) fn commit_terrain(
                 &mut world.alpha_shapes,
                 event.stable_id,
                 rules,
+                Some(&world.houses),
             );
         }
         return (effects, caller_damage.read(&world.voxel_type_damage, rules));
@@ -1104,7 +1100,6 @@ pub(crate) fn commit_terrain(
             &mut world.lifecycle_test_events,
             &mut world.sound_events,
             &mut world.projectiles,
-            &mut world.waves,
             &mut world.map.resolved_terrain,
             &world.map.shared_cell_dummy,
             &mut world.map.overlay_grid,
@@ -1113,6 +1108,7 @@ pub(crate) fn commit_terrain(
             &mut world.alpha_shapes,
             lethal.stable_id,
             rules,
+            Some(&world.houses),
         );
     }
     // Take_Damage71BAE0: the lethal arm of a burning ordinary tree
@@ -1175,7 +1171,6 @@ pub(crate) fn commit_terrain(
                 &mut world.lifecycle_test_events,
                 &mut world.sound_events,
                 &mut world.projectiles,
-                &mut world.waves,
                 &mut world.houses,
                 &world.effect_anims,
                 &mut world.map.resolved_terrain,
@@ -1229,9 +1224,6 @@ pub(crate) fn commit_terrain(
             &mut world.terrain_objects,
             &mut world.substrate,
             &mut world.lifecycle_test_events,
-            &mut world.projectiles,
-            &mut world.waves,
-            world.map.smudge_grid.as_ref(),
             &mut world.sound_events,
             rules,
             lethal.stable_id,
@@ -1372,13 +1364,8 @@ fn commit_entity(
         // for every non-unit before the record is read.
         if let Some(viewer) = world.session.current_house()
             && target_category == Some(EntityCategory::Unit)
-            && world
-                .substrate
-                .entities
-                .get(target_id)
-                .is_some_and(|target| {
-                    target.owner() == viewer && target.seldom.selection.is_selected()
-                })
+            && world.substrate.entities.is_selected(target_id)
+            && world.substrate.entities.owner_of(target_id) == Some(viewer)
         {
             run.selected_units.push(target_id);
         }
@@ -1673,7 +1660,6 @@ fn commit_entity(
                             lifecycle_test_events: &mut world.lifecycle_test_events,
                             sounds: &mut world.sound_events,
                             projectiles: &mut world.projectiles,
-                            waves: &mut world.waves,
                             resolved_terrain: &mut world.map.resolved_terrain,
                             shared_cell_dummy: &world.map.shared_cell_dummy,
                             overlay_grid: &mut world.map.overlay_grid,
@@ -1819,7 +1805,6 @@ fn commit_entity(
                     &mut world.lifecycle_test_events,
                     &mut world.sound_events,
                     &mut world.projectiles,
-                    &mut world.waves,
                     &world.houses,
                     &mut world.map.resolved_terrain,
                     &mut world.map.shared_cell_dummy,
@@ -2168,6 +2153,7 @@ fn commit_entity(
         if uncloak_after_damage
             && world
                 .substrate
+                .entities
                 .cloak(target_id)
                 .is_some_and(|cloak| matches!(cloak.state(), 1 | 2))
         {
@@ -2567,7 +2553,6 @@ fn commit_entity(
                     &mut world.lifecycle_test_events,
                     &mut world.sound_events,
                     &mut world.projectiles,
-                    &mut world.waves,
                     world.map.path_grid.as_deref(),
                     &mut world.map.resolved_terrain,
                     &world.map.shared_cell_dummy,
@@ -2579,6 +2564,7 @@ fn commit_entity(
                     target_id,
                     event.warhead_ref,
                     foundation,
+                    Some(&world.houses),
                 );
             }
         }
@@ -3424,34 +3410,11 @@ fn continue_area_damage(
         world.stop_all_targeting_target(TargetKind::Cell(rx, ry), rules, run.effects());
         //48A34D: loop1/600h/z0/delay0 at the unchanged impact. The shared
         //nullable constructor preserves identity and constructor RNG order.
-        if let Err(error) = emit_debris_anim(
-            world.object_placement_scope_depth(),
-            &mut world.substrate,
-            &mut world.interner,
-            &mut world.terrain_objects,
-            &world.ore_growth_config,
-            &mut world.ore_growth_state,
-            &world.session,
-            &mut world.scenario_rng,
-            &mut world.native_unique_ids,
-            &mut world.lifecycle_test_events,
-            &world.receiver_fixture,
-            &mut world.sound_events,
-            &mut world.projectiles,
-            &mut world.waves,
-            &mut world.houses,
-            &world.effect_anims,
-            &mut world.map.resolved_terrain,
-            &world.map.shared_cell_dummy,
-            &mut world.map.overlay_grid,
-            &mut world.map.smudge_grid,
-            &mut world.dirty_cells,
-            &mut world.alpha_shapes,
-            rules,
+        if let Err(error) = world.death_animations(rules).debris_anim(
+            &mut death.explosion_effects,
             rules.general.barrel_explode.as_deref(),
             coord,
             None,
-            &mut death.explosion_effects,
             None,
             None,
         ) {
@@ -3493,9 +3456,7 @@ fn continue_area_damage(
                     &mut world.native_unique_ids,
                     &mut world.lifecycle_test_events,
                     &mut world.projectiles,
-                    &mut world.waves,
                     &world.map.resolved_terrain,
-                    world.map.smudge_grid.as_ref(),
                     &mut world.alpha_shapes,
                     type_id,
                     voxel_type,
@@ -3526,9 +3487,7 @@ fn continue_area_damage(
                 &mut world.native_unique_ids,
                 &mut world.lifecycle_test_events,
                 &mut world.projectiles,
-                &mut world.waves,
                 world.map.resolved_terrain.as_ref(),
-                world.map.smudge_grid.as_ref(),
                 &mut world.alpha_shapes,
                 type_id,
                 position,
@@ -3593,9 +3552,7 @@ fn continue_area_damage(
             &mut world.native_unique_ids,
             &mut world.lifecycle_test_events,
             &mut world.projectiles,
-            &mut world.waves,
             world.map.resolved_terrain.as_ref(),
-            world.map.smudge_grid.as_ref(),
             &mut world.alpha_shapes,
             type_id,
             position,
@@ -3958,8 +3915,8 @@ fn warhead_trigger_skips(
 /// `LAB_00469AA4`.
 ///
 /// The area damage's house (`0x00469A5C..0x00469A75`) is the live bullet
-/// owner's: a bullet whose firer has expired (`BulletClass::PointerExpired
-/// @ 0x004684E0` nulled `+0xB0`) damages with no house.
+/// owner's current house; with Phobos or Kratos enabled, a bullet whose firer
+/// has expired falls back to the retained source house instead of no house.
 #[allow(clippy::too_many_arguments)]
 fn emit_detonation_receivers<'r>(
     world: &mut Simulation,
@@ -4033,17 +3990,18 @@ fn emit_detonation_receivers<'r>(
         // 100536E0 raises the ripple first, whatever happens to the target.
         world.ares_apply_ripples([coordinate.x, coordinate.y, coordinate.z], warhead);
         // Parent100536E0 captures OwnerHouse before EMP/tag callbacks. Phobos
-        // substitutes `FirerHouse` only in its own `WarheadTypeExt::Detonate`.
-        let source_house = world
-            .substrate
-            .entities
-            .get(detonation.source_id)
-            .map(|source| source.owner())
-            .or_else(|| {
-                (detonation.projectile_id == 0 && rules.phobos())
-                    .then(|| detonation.payload.source_house())
-                    .flatten()
-            });
+        // `WarheadTypeExt::Detonate` uses the live owner's house first and
+        // substitutes `FirerHouse` only when the owner is gone; Kratos's
+        // 0x469A75 hook likewise falls back to its saved source house only
+        // when the live owner house is null. The shared resolver keeps
+        // `projectile_id == 0` out of the decision: synthetic animation weapon
+        // detonations carry the AnimId here.
+        let source_house = detonation_source_house(
+            &world.substrate.entities,
+            &world.projectiles,
+            detonation,
+            rules,
+        );
         let weapon = detonation
             .payload
             .installed_weapon()
@@ -4092,6 +4050,7 @@ fn emit_detonation_receivers<'r>(
             world.apply_ares_emp_detonation(
                 coordinate,
                 Some(detonation.source_id),
+                source_house,
                 warhead,
                 rules,
                 run.effects(),
@@ -4226,10 +4185,10 @@ fn emit_detonation_receivers<'r>(
                 return (None, false);
             }
 
-            // `0x00469A69..0x00469A75`: the bullet's live Owner's house;
-            // Phobos keeps `BulletExt::FirerHouse` once the owner is gone;
-            // Kratos' `0x469A75` hook does the same with its saved source
-            // house.
+            // `0x00469A69..0x00469A75`: the bullet's live Owner's current
+            // house; Phobos keeps `BulletExt::FirerHouse` only once the owner
+            // is gone, and Kratos's `0x469A75` hook falls back to its saved
+            // source house only when the live owner house is null.
             let source_house = detonation_source_house(
                 &world.substrate.entities,
                 &world.projectiles,
@@ -4368,7 +4327,7 @@ fn emit_detonation_receivers<'r>(
 /// the constructor's zero coordinate (`0x005F3993` copies `0x00AC1380`, which
 /// `0x005F38A0` zeroes), off any bridge. A detonation with no live bullet (a
 /// test fixture) stands at its own coordinate.
-fn bullet_location(
+pub(super) fn bullet_location(
     projectiles: &ProjectileStore,
     detonation: &ProjectileDetonation,
 ) -> (ProjectileCoord, bool) {
@@ -4380,391 +4339,6 @@ fn bullet_location(
             (ProjectileCoord::new(0, 0, 0), false)
         }
         None => (detonation.impact, false),
-    }
-}
-
-/// Bullet469D06..469EBA: one budget, then the typed VoxelAnim arm or the
-/// MetallicDebris SHP fallback. Both finish constructors synchronously before
-/// the outer cluster successor. Stock Smashing/TRexWH use the empty-list arm;
-/// an authored Smashing TIRE list uses the same typed selector as Techno deaths.
-fn emit_warhead_debris(
-    object_placement_scope_depth: u32,
-    substrate: &mut ObjectSubstrate,
-    interner: &mut crate::sim::intern::StringInterner,
-    terrain_objects: &mut TerrainObjectStore,
-    ore_growth_config: &OreGrowthConfig,
-    ore_growth_state: &mut OreGrowthState,
-    session: &ScenarioSession,
-    rng: &mut crate::sim::rng::SimRng,
-    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
-    lifecycle_test_events: &mut LifecycleTestEvents,
-    receiver_fixture: &ReceiverFixture,
-    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
-    houses: &mut Houses,
-    effect_anims: &EffectAnims,
-    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
-    shared_cell_dummy: &SharedCellDummy,
-    overlay_grid: &mut Option<OverlayGrid>,
-    smudge_grid_slot: &mut Option<SmudgeGrid>,
-    dirty_cells: &mut DirtyCells,
-    alpha_shapes: &mut AlphaShapes,
-    rules: &RuleSet,
-    detonation: &ProjectileDetonation,
-    warhead: &WarheadType,
-    source_house: Option<InternedId>,
-    out: &mut CombatEmit,
-) {
-    use crate::sim::voxel_anim::{
-        ShpDebrisSource, debris_budget, debris_budget_phobos, kratos_play_expand_debris,
-        throw_shp_debris, throw_typed_debris, throw_typed_debris_phobos, typed_debris_count,
-    };
-
-    let phobos = rules.phobos();
-    let budget = if phobos {
-        // Stock `0x469D12` tests the warhead's MaxDebris before Phobos' hook
-        // at `0x469D1A`, so a non-positive cap skips everything including the
-        // water check and the budget draw.
-        if warhead.max_debris <= 0 {
-            return;
-        }
-        if rules.debris_conventional_for(warhead) {
-            // Phobos `Hooks.DetonateLogics.cpp:227`: `pThis->GetCell()` is the
-            // live Bullet cell, tested before the budget draw.
-            let location = bullet_location(&*projectiles, detonation).0;
-            if super::detonation_anim::land_at(
-                resolved_terrain.as_ref(),
-                shared_cell_dummy,
-                location,
-            ) == i32::from(crate::rules::terrain_rules::LandType::Water.as_index())
-            {
-                return;
-            }
-        }
-        let budget = debris_budget_phobos(warhead.min_debris, warhead.max_debris, &mut *rng);
-        if budget <= 0 {
-            return;
-        }
-        budget
-    } else {
-        let budget = debris_budget(warhead.min_debris, warhead.max_debris, &mut *rng);
-        if budget <= 0 {
-            return;
-        }
-        budget
-    };
-    let phobos_owner = phobos
-        .then(|| detonation_source_house(&substrate.entities, &*projectiles, detonation, rules))
-        .flatten();
-    let phobos_typed =
-        phobos && typed_debris_count(warhead.debris_types.len(), warhead.debris_maximums.len()) > 0;
-    let mut custom_debris_anims: Option<Vec<String>> = None;
-    let mut shp_source = ShpDebrisSource::RulesMetallicDebris;
-    let mut shp_count = rules.general.metallic_debris.len();
-    let mut follow_up = None;
-    if phobos && !phobos_typed {
-        if let Some(raw) = warhead.debris_anims() {
-            // `NullableVector<AnimTypeClass*>` resolves each token with
-            // `AnimTypeClass::Find`: unknown names are dropped, so a list with
-            // no existing animation has `maxIndex < 0` and does nothing.
-            let resolved: Vec<String> = raw
-                .iter()
-                .filter(|name| rules.has_anim_type(name))
-                .cloned()
-                .collect();
-            if resolved.is_empty() {
-                return;
-            }
-            shp_source = ShpDebrisSource::WarheadDebrisAnims;
-            shp_count = resolved.len();
-            custom_debris_anims = Some(resolved);
-        } else if shp_count == 0 {
-            // The fallback `[General] MetallicDebris` arm also does nothing
-            // when it is empty.
-            return;
-        }
-        follow_up = Some(
-            super::destruction_effects::DeathAnimFollowUp::SetAnimOwnerHouseKind(phobos_owner),
-        );
-    }
-    let mut host = WarheadDebrisHost {
-        object_placement_scope_depth,
-        substrate: &mut *substrate,
-        interner: &mut *interner,
-        terrain_objects: &mut *terrain_objects,
-        ore_growth_config,
-        ore_growth_state: &mut *ore_growth_state,
-        session,
-        rng: &mut *rng,
-        native_unique_ids_slot: &mut *native_unique_ids_slot,
-        lifecycle_test_events: &mut *lifecycle_test_events,
-        receiver_fixture,
-        sounds: &mut *sounds,
-        projectiles: &mut *projectiles,
-        waves: &mut *waves,
-        houses: &mut *houses,
-        effect_anims,
-        resolved_terrain: &mut *resolved_terrain,
-        shared_cell_dummy,
-        overlay_grid: &mut *overlay_grid,
-        smudge_grid_slot: &mut *smudge_grid_slot,
-        dirty_cells: &mut *dirty_cells,
-        alpha_shapes: &mut *alpha_shapes,
-        rules,
-        detonation: *detonation,
-        anims: &mut out.effects.explosion_effects,
-        voxels: &mut out.effects.voxel_debris,
-        custom_debris_anims,
-        follow_up,
-        shp_z_lift: if phobos { 0 } else { 20 },
-    };
-    // Kratos' `0x469D5C` hook sits inside the stock debris block that Phobos'
-    // `0x469D1A` hook skips, so Phobos owns this path while it is enabled.
-    let kratos_voxel = rules.kratos_debris.voxel_debris_enabled(rules.kratos())
-        && !phobos
-        && !warhead.debris_types.is_empty();
-    let result = if kratos_voxel {
-        let types = rules.warhead_debris_types(warhead);
-        kratos_play_expand_debris(
-            budget,
-            &types,
-            &warhead.debris_maximums,
-            rules.general.metallic_debris.len(),
-            source_house,
-            &mut host,
-        )
-    } else if phobos {
-        if phobos_typed {
-            let types = rules.warhead_debris_types(warhead);
-            let count =
-                typed_debris_count(warhead.debris_types.len(), warhead.debris_maximums.len());
-            let limit = warhead.debris_types_limit().unwrap_or(count > 1);
-            throw_typed_debris_phobos(
-                budget,
-                &types,
-                &warhead.debris_maximums,
-                warhead.debris_minimums(),
-                limit,
-                phobos_owner,
-                &mut host,
-            )
-            .map(|_| ())
-        } else {
-            throw_shp_debris(budget, shp_source, shp_count, &mut host)
-        }
-    } else if warhead.debris_types.is_empty() {
-        throw_shp_debris(
-            budget,
-            ShpDebrisSource::RulesMetallicDebris,
-            rules.general.metallic_debris.len(),
-            &mut host,
-        )
-    } else {
-        let types = rules.warhead_debris_types(warhead);
-        // Stock warhead debris keeps the stock cycling selector.
-        throw_typed_debris(budget, &types, &warhead.debris_maximums, None, &mut host).map(|_| ())
-    };
-    if let Err(error) = result {
-        // Preserve earlier synchronous births on unsupported authored launch
-        // arithmetic, as the existing Techno debris entry does.
-        log::debug!("warhead debris stopped outside verified numeric domain: {error}");
-    }
-}
-
-struct WarheadDebrisHost<'w, 'r> {
-    object_placement_scope_depth: u32,
-    substrate: &'w mut ObjectSubstrate,
-    interner: &'w mut crate::sim::intern::StringInterner,
-    terrain_objects: &'w mut TerrainObjectStore,
-    ore_growth_config: &'w OreGrowthConfig,
-    ore_growth_state: &'w mut OreGrowthState,
-    session: &'w ScenarioSession,
-    rng: &'w mut crate::sim::rng::SimRng,
-    native_unique_ids_slot: &'w mut Option<NativeUniqueIdCursor>,
-    lifecycle_test_events: &'w mut LifecycleTestEvents,
-    receiver_fixture: &'w ReceiverFixture,
-    sounds: &'w mut FrameChannel<crate::sim::world::SimSoundEvent>,
-    projectiles: &'w mut ProjectileStore,
-    waves: &'w mut WaveStore,
-    houses: &'w mut Houses,
-    effect_anims: &'w EffectAnims,
-    resolved_terrain: &'w mut Option<ResolvedTerrainGrid>,
-    shared_cell_dummy: &'w SharedCellDummy,
-    overlay_grid: &'w mut Option<OverlayGrid>,
-    smudge_grid_slot: &'w mut Option<SmudgeGrid>,
-    dirty_cells: &'w mut DirtyCells,
-    alpha_shapes: &'w mut AlphaShapes,
-    rules: &'r RuleSet,
-    detonation: ProjectileDetonation,
-    anims: &'w mut Vec<ExplosionEffect>,
-    voxels: &'w mut Vec<crate::sim::voxel_anim::VoxelDebrisSpawn>,
-    custom_debris_anims: Option<Vec<String>>,
-    follow_up: Option<super::destruction_effects::DeathAnimFollowUp>,
-    /// Stock `0x469E65` lifts SHP debris by 20 leptons after `GetCoords`;
-    /// Phobos' hook passes raw `GetCoords()` to both debris arms.
-    shp_z_lift: i32,
-}
-
-impl crate::sim::voxel_anim::ShpDebrisHost for WarheadDebrisHost<'_, '_> {
-    fn rng(&mut self) -> &mut SimRng {
-        &mut *self.rng
-    }
-
-    fn construct_anim(
-        &mut self,
-        source: crate::sim::voxel_anim::ShpDebrisSource,
-        index: usize,
-    ) -> Result<(), crate::util::native_x87::NativeX87Error> {
-        let name = match source {
-            crate::sim::voxel_anim::ShpDebrisSource::RulesMetallicDebris => {
-                self.rules.general.metallic_debris.get(index)
-            }
-            crate::sim::voxel_anim::ShpDebrisSource::WarheadDebrisAnims => self
-                .custom_debris_anims
-                .as_ref()
-                .and_then(|names| names.get(index)),
-            crate::sim::voxel_anim::ShpDebrisSource::TypeDebrisAnims => None,
-        };
-        // Stock 469E50 reads live GetCoords per piece, independently of the
-        // impact argument and Inviso-scattered explosion placement, then adds
-        // 20 at 469E65. Phobos' replacement keeps raw GetCoords() for both
-        // arms (Hooks.DetonateLogics.cpp:239,287).
-        let location = bullet_location(&*self.projectiles, &self.detonation).0;
-        let coord = crate::sim::anim_class::AnimWorldCoord {
-            x: location.x,
-            y: location.y,
-            z: location.z.wrapping_add(self.shp_z_lift),
-        };
-        let (kratos_owner_house, kratos_creator) = if self.rules.kratos() {
-            kratos_bullet_anim_identity(
-                &self.substrate.entities,
-                &*self.projectiles,
-                &self.detonation,
-            )
-        } else {
-            (None, None)
-        };
-        emit_debris_anim(
-            self.object_placement_scope_depth,
-            &mut *self.substrate,
-            &mut *self.interner,
-            &mut *self.terrain_objects,
-            self.ore_growth_config,
-            &mut *self.ore_growth_state,
-            self.session,
-            &mut *self.rng,
-            &mut *self.native_unique_ids_slot,
-            &mut *self.lifecycle_test_events,
-            self.receiver_fixture,
-            &mut *self.sounds,
-            &mut *self.projectiles,
-            &mut *self.waves,
-            &mut *self.houses,
-            self.effect_anims,
-            &mut *self.resolved_terrain,
-            self.shared_cell_dummy,
-            &mut *self.overlay_grid,
-            &mut *self.smudge_grid_slot,
-            &mut *self.dirty_cells,
-            &mut *self.alpha_shapes,
-            self.rules,
-            name.map(String::as_str),
-            coord,
-            self.follow_up,
-            self.anims,
-            kratos_owner_house,
-            kratos_creator,
-        )
-    }
-
-    fn construct_kratos_metallic(
-        &mut self,
-        index: usize,
-        owner_house: Option<InternedId>,
-    ) -> Result<(), crate::util::native_x87::NativeX87Error> {
-        // Kratos `0x469D5C` takes `pBullet->GetCoords()` once and passes it to
-        // `PlayExpandDebirs`; its metallic GameCreate keeps the raw coordinate
-        // (no SHP 20-lepton lift) and assigns the firing house as owner.
-        let location = bullet_location(&*self.projectiles, &self.detonation).0;
-        let coord = crate::sim::anim_class::AnimWorldCoord {
-            x: location.x,
-            y: location.y,
-            z: location.z,
-        };
-        emit_debris_anim(
-            self.object_placement_scope_depth,
-            &mut *self.substrate,
-            &mut *self.interner,
-            &mut *self.terrain_objects,
-            self.ore_growth_config,
-            &mut *self.ore_growth_state,
-            self.session,
-            &mut *self.rng,
-            &mut *self.native_unique_ids_slot,
-            &mut *self.lifecycle_test_events,
-            self.receiver_fixture,
-            &mut *self.sounds,
-            &mut *self.projectiles,
-            &mut *self.waves,
-            &mut *self.houses,
-            self.effect_anims,
-            &mut *self.resolved_terrain,
-            self.shared_cell_dummy,
-            &mut *self.overlay_grid,
-            &mut *self.smudge_grid_slot,
-            &mut *self.dirty_cells,
-            &mut *self.alpha_shapes,
-            self.rules,
-            self.rules
-                .general
-                .metallic_debris
-                .get(index)
-                .map(String::as_str),
-            coord,
-            owner_house.map(super::destruction_effects::DeathAnimFollowUp::Owner),
-            self.anims,
-            owner_house,
-            None,
-        )
-    }
-}
-
-impl crate::sim::voxel_anim::VoxelDebrisHost for WarheadDebrisHost<'_, '_> {
-    fn voxel_origin(&self) -> glam::IVec3 {
-        // 469DC3..469DCF queries the live Bullet per constructor. Unlike
-        // SHP469E50 it adds no 20; VoxelAnim74950C owns its own 10-lepton lift.
-        let coord = bullet_location(&*self.projectiles, &self.detonation).0;
-        glam::IVec3::new(coord.x, coord.y, coord.z)
-    }
-
-    fn construct_voxel(
-        &mut self,
-        type_id: crate::rules::voxel_anim_type::VoxelAnimTypeId,
-        owner_house: Option<InternedId>,
-        origin: glam::IVec3,
-    ) -> Result<(), crate::util::native_x87::NativeX87Error> {
-        let admit_inline = callbacks_enabled(self.receiver_fixture);
-        emit_debris_voxel(
-            &mut *self.substrate,
-            &*self.interner,
-            &mut *self.terrain_objects,
-            &mut *self.rng,
-            &mut *self.native_unique_ids_slot,
-            &mut *self.lifecycle_test_events,
-            &mut *self.projectiles,
-            &mut *self.waves,
-            &*self.resolved_terrain,
-            self.smudge_grid_slot.as_ref(),
-            &mut *self.alpha_shapes,
-            type_id,
-            self.rules.voxel_anim_type(type_id),
-            owner_house,
-            origin,
-            admit_inline,
-            self.voxels,
-            self.rules,
-        )
     }
 }
 
@@ -4789,7 +4363,6 @@ fn emit_detonation_anim(
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &mut ProjectileStore,
     warhead_anim_runtime: &mut WarheadAnimRuntime,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     effect_anims: &EffectAnims,
     map: &mut WorldMap,
@@ -4906,7 +4479,6 @@ fn emit_detonation_anim(
                     &mut *lifecycle_test_events,
                     &mut *sounds,
                     &mut *projectiles,
-                    &mut *waves,
                     &mut *houses,
                     effect_anims,
                     &mut map.resolved_terrain,
@@ -4950,7 +4522,6 @@ fn emit_detonation_anim(
                 sounds: &mut *sounds,
                 projectiles: &mut *projectiles,
                 warhead_anim_runtime: &mut *warhead_anim_runtime,
-                waves: &mut *waves,
                 houses: &mut *houses,
                 effect_anims,
                 resolved_terrain: &mut map.resolved_terrain,
@@ -5200,7 +4771,6 @@ pub(crate) fn commit_projectile_detonations_inline(
                 &mut world.sound_events,
                 &mut world.projectiles,
                 &mut world.warhead_anim_runtime,
-                &mut world.waves,
                 &mut world.houses,
                 &world.effect_anims,
                 &mut world.map,
@@ -5249,34 +4819,11 @@ pub(crate) fn commit_projectile_detonations_inline(
                     &live_tail,
                     rules,
                 );
-                emit_warhead_debris(
-                    world.object_placement_scope_depth(),
-                    &mut world.substrate,
-                    &mut world.interner,
-                    &mut world.terrain_objects,
-                    &world.ore_growth_config,
-                    &mut world.ore_growth_state,
-                    &world.session,
-                    &mut world.scenario_rng,
-                    &mut world.native_unique_ids,
-                    &mut world.lifecycle_test_events,
-                    &world.receiver_fixture,
-                    &mut world.sound_events,
-                    &mut world.projectiles,
-                    &mut world.waves,
-                    &mut world.houses,
-                    &world.effect_anims,
-                    &mut world.map.resolved_terrain,
-                    &world.map.shared_cell_dummy,
-                    &mut world.map.overlay_grid,
-                    &mut world.map.smudge_grid,
-                    &mut world.dirty_cells,
-                    &mut world.alpha_shapes,
-                    rules,
+                world.death_animations(rules).warhead_debris(
                     &live_tail,
                     warhead,
                     source_house,
-                    emit,
+                    &mut emit.effects,
                 );
                 if rules.phobos() {
                     super::phobos_airburst::emit(world, rules, &live_tail);

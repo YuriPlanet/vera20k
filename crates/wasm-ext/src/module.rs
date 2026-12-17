@@ -8,6 +8,7 @@ use std::sync::Arc;
 use wasmparser::{FuncType, Payload, TypeRef, ValType, Validator, WasmFeatures};
 
 use crate::client::{CLIENT_IMPORT_MODULE, CLIENT_IMPORTS};
+use crate::decoder::{DECODER_IMPORT_MODULE, DECODER_IMPORTS};
 use crate::decide::{DecideRecord, ResultArea};
 use crate::host::Ctx;
 use crate::instrument::{self, DEPTH, METER, STOP, STOP_BUDGET, STOP_DEPTH};
@@ -25,6 +26,8 @@ pub(crate) enum World {
     Sim,
     /// `ui.wasm`, `vera:client@1.0` ([`crate::client_host`]).
     Client,
+    /// The launcher's content decoder, `vera:decoder@1.0` ([`crate::decoder_host`]).
+    Decoder,
 }
 
 impl World {
@@ -32,6 +35,7 @@ impl World {
         match self {
             Self::Sim => SIM_IMPORT_MODULE,
             Self::Client => CLIENT_IMPORT_MODULE,
+            Self::Decoder => DECODER_IMPORT_MODULE,
         }
     }
 
@@ -39,14 +43,17 @@ impl World {
         match self {
             Self::Sim => IMPORTS,
             Self::Client => CLIENT_IMPORTS,
+            Self::Decoder => DECODER_IMPORTS,
         }
     }
 
-    /// The SDK-generated initialization export that replaces `start`.
+    /// The SDK-generated initialization export that replaces `start`; a
+    /// decoder has none and needs none.
     const fn init_export(self) -> &'static str {
         match self {
             Self::Sim => "vera_init",
             Self::Client => "client_init",
+            Self::Decoder => "nothing",
         }
     }
 }
@@ -122,6 +129,9 @@ pub(crate) trait Runtime: Sized {
     /// argument lists the engine's exports take: none, `(i32, i32)`,
     /// `(i64, i32, i32)` and `(f32, f32)`.
     fn call(&mut self, name: &str, args: &[Arg]) -> Result<(), TrapKind>;
+    /// [`Self::call`] for an export returning one `i32` (a decoder's): the
+    /// argument lists `(i32)`, `(i32, i32)` and `(i32, i64, i32, i32, i32)`.
+    fn call_i32(&mut self, name: &str, args: &[Arg]) -> Result<i32, TrapKind>;
     /// The module's memory size in bytes, 0 without memory.
     fn memory_len(&self) -> usize;
     /// Copies module memory at `offset` into `buf`; false out of bounds.
@@ -543,6 +553,25 @@ pub(crate) fn invoke<R: Runtime>(
     args: &[Arg],
     budget: u64,
 ) -> Result<u64, Fault> {
+    run(rt, budget, |rt| rt.call(name, args)).map(|(used, ())| used)
+}
+
+/// [`invoke`] for an export returning one `i32`: the operations used and
+/// the value.
+pub(crate) fn invoke_i32<R: Runtime>(
+    rt: &mut R,
+    name: &str,
+    args: &[Arg],
+    budget: u64,
+) -> Result<(u64, i32), Fault> {
+    run(rt, budget, |rt| rt.call_i32(name, args))
+}
+
+fn run<R: Runtime, T>(
+    rt: &mut R,
+    budget: u64,
+    call: impl FnOnce(&mut R) -> Result<T, TrapKind>,
+) -> Result<(u64, T), Fault> {
     rt.with_ctx(|ctx| {
         ctx.fault = None;
         ctx.budget = budget;
@@ -551,14 +580,14 @@ pub(crate) fn invoke<R: Runtime>(
         .into_iter()
         .try_for_each(|(name, bits)| rt.set_global(name, bits));
     let result = match started {
-        Ok(()) => rt.call(name, args),
+        Ok(()) => call(rt),
         Err(_) => Err(TrapKind::Other),
     };
     let fault = rt.with_ctx(|ctx| ctx.fault.take());
     let used = budget.saturating_sub(rt.global(METER));
     let stop = rt.global(STOP) as u32 as i32;
     match result {
-        Ok(()) => Ok(used),
+        Ok(value) => Ok((used, value)),
         Err(trap) => Err(fault.unwrap_or_else(|| match stop {
             STOP_BUDGET => Fault::Budget,
             STOP_DEPTH => Fault::Trap(TrapKind::StackOverflow.text().into()),
@@ -574,18 +603,27 @@ pub(crate) fn export_fits(
     name: &str,
     params: &[ValType],
 ) -> Result<bool, LoadError> {
+    export_shaped(exports, name, params, &[])
+}
+
+/// Whether the module exports function `name`; one that does must take
+/// `params` and return `results`.
+pub(crate) fn export_shaped(
+    exports: &[(String, FuncType)],
+    name: &str,
+    params: &[ValType],
+    results: &[ValType],
+) -> Result<bool, LoadError> {
     let Some((_, ty)) = exports.iter().find(|(export, _)| export == name) else {
         return Ok(false);
     };
-    match ty.params() == params && ty.results().is_empty() {
+    let list = |types: &[ValType]| types.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+    match ty.params() == params && ty.results() == results {
         true => Ok(true),
         false => Err(LoadError::Invalid(format!(
-            "export {name} must have signature ({}) -> ()",
-            params
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
+            "export {name} must have signature ({}) -> ({})",
+            list(params),
+            list(results)
         ))),
     }
 }

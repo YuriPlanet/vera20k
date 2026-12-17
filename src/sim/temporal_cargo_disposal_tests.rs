@@ -169,7 +169,7 @@ impl Scene {
         });
         assert!(self.0.simulation.entities().in_limbo(child));
         let child = self.actor(child);
-        assert!(!child.seldom.in_logic_vector.is_member());
+        assert!(!self.0.simulation.in_logic_vector(child.stable_id()));
     }
 
     fn cargo(&self, reactor: u64) -> &[u64] {

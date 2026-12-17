@@ -157,8 +157,7 @@ impl PreparedSavedLocalView {
         // The foundation latch (+0x1174/+0x1181) is in the same Display body.
         input.foundation_latch = FoundationLatch::from_saved(modes.foundation);
         let (order, pending, follow) = self.saved.into_local_input();
-        input.selection_order = order;
-        input.selection_order_pending = pending;
+        input.replace_selection_order(order, pending);
         input.follow_target = follow;
         // ClearScene685640 and PostLoad6851D2 call734210, which resets the
         // last team slot to -1 and rewinds both click clocks. None has the
@@ -173,57 +172,17 @@ impl PreparedSavedLocalView {
     }
 }
 
-/// Closed client owner for the battlefield band-box drag state, keeping
-/// `crate::sim::selection::SelectionState` behind private fields on
-/// `MatchInputState`.
-#[derive(Debug, Default)]
-pub struct BandBoxState {
-    inner: crate::sim::selection::SelectionState,
-}
+#[path = "band_box.rs"]
+mod band_box;
+pub use band_box::{BandBoxState, SelectAction};
 
-impl BandBoxState {
-    pub fn new() -> Self {
-        Self {
-            inner: crate::sim::selection::SelectionState::new(),
-        }
-    }
-
-    pub fn begin_drag(&mut self, x: f32, y: f32) {
-        self.inner.begin_drag(x, y);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn update_drag(&mut self, x: f32, y: f32) {
-        self.inner.update_drag(x, y);
-    }
-
-    pub fn update_drag_clamped(&mut self, live_x: f32, live_y: f32, clamped: (f32, f32)) {
-        self.inner.update_drag(live_x, live_y);
-        if self.inner.is_band_box_active() {
-            self.inner.drag_current = Some(clamped);
-        }
-    }
-
-    pub fn end_drag(&mut self, x: f32, y: f32) -> crate::sim::selection::SelectAction {
-        self.inner.end_drag(x, y)
-    }
-
-    pub fn cancel_drag(&mut self) {
-        self.inner.cancel_drag();
-    }
-
-    pub fn is_band_box_active(&self) -> bool {
-        self.inner.is_band_box_active()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn is_dragging(&self) -> bool {
-        self.inner.is_dragging()
-    }
-
-    pub fn drag_rect(&self) -> Option<(f32, f32, f32, f32)> {
-        self.inner.drag_rect()
-    }
+/// Only a reconciliation can certify an order for a specific world.
+/// A pending click takes priority over membership from the last tick.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SelectionStatus {
+    Unchecked,
+    Pending,
+    Current { revision: u64, rules: Option<u64> },
 }
 
 pub struct MatchInputState {
@@ -335,11 +294,7 @@ pub struct MatchInputState {
     /// Player-side `g_CurrentObjects` order. Selection commands update this
     /// immediately; the post-sim reconciliation removes lifecycle departures.
     selection_order: Vec<u64>,
-    /// A queued selection command has not yet reached the simulation tick.
-    selection_order_pending: bool,
-    /// The ledger as the last frame's reconciliation committed it; the
-    /// per-draw read trusts it while it holds.
-    selection_committed: Option<crate::app::input::dispatch::CommittedSelection>,
+    selection_status: SelectionStatus,
     /// Existing selection paths speak by default; held TypeSelect batches
     /// temporarily suppress and restore this latch.
     selection_voice_enabled: bool,
@@ -651,18 +606,6 @@ impl MatchInputState {
         &mut BandBoxState,
     ) {
         (&mut self.planning, &mut self.selection_state)
-    }
-
-    pub fn selection_committed(
-        &self,
-    ) -> Option<&crate::app::input::dispatch::CommittedSelection> {
-        self.selection_committed.as_ref()
-    }
-
-    pub fn selection_committed_slot_mut(
-        &mut self,
-    ) -> &mut Option<crate::app::input::dispatch::CommittedSelection> {
-        &mut self.selection_committed
     }
 
     pub fn build_repeat(&self) -> &crate::app::input::build_repeat::BuildRepeat {
@@ -1342,21 +1285,40 @@ impl MatchInputState {
     }
 
     pub fn selection_order_pending(&self) -> bool {
-        self.selection_order_pending
+        self.selection_status == SelectionStatus::Pending
+    }
+
+    pub(super) fn selection_order_is_current(&self, revision: u64, rules: Option<u64>) -> bool {
+        self.selection_status == SelectionStatus::Current { revision, rules }
+    }
+
+    pub(super) fn commit_selection_order(
+        &mut self,
+        order: Vec<u64>,
+        revision: u64,
+        rules: Option<u64>,
+    ) {
+        self.selection_order = order;
+        self.selection_status = SelectionStatus::Current { revision, rules };
     }
 
     pub fn replace_selection_order(&mut self, order: Vec<u64>, pending: bool) {
         self.selection_order = order;
-        self.selection_order_pending = pending;
+        self.selection_status = if pending {
+            SelectionStatus::Pending
+        } else {
+            SelectionStatus::Unchecked
+        };
     }
 
     pub fn clear_selection_order(&mut self) {
         self.selection_order.clear();
-        self.selection_order_pending = false;
+        self.selection_status = SelectionStatus::Unchecked;
     }
 
     #[cfg(test)]
     pub fn take_selection_order_for_test(&mut self) -> Vec<u64> {
+        self.selection_status = SelectionStatus::Unchecked;
         std::mem::take(&mut self.selection_order)
     }
 
@@ -1376,8 +1338,7 @@ impl MatchInputState {
             cursor_from_touch: false,
             selection_state: BandBoxState::new(),
             selection_order: Vec::new(),
-            selection_order_pending: false,
-            selection_committed: None,
+            selection_status: SelectionStatus::Unchecked,
             selection_voice_enabled: true,
             queued_order_mode: crate::app::types::OrderMode::Move,
             last_control_group_press: None,
@@ -1860,7 +1821,7 @@ impl MatchInputState {
             simulation,
             Some(rules),
             &self.selection_order,
-            self.selection_order_pending,
+            self.selection_order_pending(),
             &[],
         );
         let alive = |id: &u64| simulation.entities().get(*id).is_some();

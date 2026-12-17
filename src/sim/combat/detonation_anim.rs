@@ -595,7 +595,13 @@ pub(crate) fn bullet_effects(
         } else {
             placement
         };
-        let admission = context.admit(placed_effect_with_z_adjust(type_id, coordinate, z_adjust));
+        let invoker = (rules.phobos() && source_id != crate::sim::combat::RAD_NO_ATTACKER)
+            .then_some(source_id);
+        let mut admitted_effect = placed_effect_with_z_adjust(type_id, coordinate, z_adjust);
+        // Phobos `BulletClass_Logics_DamageAnimSelected` (`0x469C46`):
+        // `SetInvoker(pOwner)` with the bullet's firing Techno.
+        admitted_effect.invoker = invoker;
+        let admission = context.admit(admitted_effect);
         let owner_house = anim_owner_house(
             &*context.interner,
             &mut *context.rng,
@@ -608,6 +614,7 @@ pub(crate) fn bullet_effects(
         context.apply_anim_owner_house(type_id, admission.anim, owner_house);
         let mut effect = placed_effect_with_z_adjust(type_id, coordinate, z_adjust);
         effect.owner_house = owner_house;
+        effect.invoker = invoker;
         effects.push(effect);
     }
     effects
@@ -637,6 +644,7 @@ pub(crate) fn placed_effect_with_z_adjust(
         world_z,
         z_adjust,
         owner_house: None,
+        invoker: None,
         kratos_creator: None,
         death: None,
     }
@@ -1215,7 +1223,6 @@ mod phobos_enhancement_tests {
             sounds: &mut world.sound_events,
             projectiles: &mut world.projectiles,
             warhead_anim_runtime: &mut world.warhead_anim_runtime,
-            waves: &mut world.waves,
             houses: &mut world.houses,
             effect_anims: &world.effect_anims,
             resolved_terrain: &mut world.map.resolved_terrain,

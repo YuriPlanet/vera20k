@@ -88,15 +88,6 @@ pub struct MatchPresentationState {
     /// A `RefCell`: the unit visitor writes it while the Display-order
     /// visitors share the match (`build_world_instances`).
     sinking_waterlines: std::cell::RefCell<crate::render::sinking::SinkingWaterlines>,
-    /// The original voxel image caches and UseBuffer flag every voxel draw
-    /// replays: which style and barrel pitch each type's stored images hold.
-    /// A `RefCell`: the unit, debris, building and bullet visitors, all alive
-    /// at once over the shared match, render through it in Display order.
-    voxel_images: std::cell::RefCell<crate::render::voxel_image_cache::VoxelImageCache>,
-    /// The skip table of the building bodies the view's left edge cuts in
-    /// this picture, and the frames it decoded for them. A `RefCell`: the
-    /// building and fogged-object visitors fill it over the shared match.
-    zshape_skips: std::cell::RefCell<crate::render::zshape_skips::ZShapeSkips>,
     /// PALETTE.PAL as `ensure_surface_palette` parsed it; a world install empties it.
     surface_palette: Option<crate::assets::pal_file::Palette>,
     /// Ares DisplayCredits labels, admitted at the tick boundary and stepped on render.
@@ -141,8 +132,6 @@ impl MatchPresentationState {
             beacons: Default::default(),
             dialog_ui: Default::default(),
             sinking_waterlines: Default::default(),
-            voxel_images: Default::default(),
-            zshape_skips: Default::default(),
             surface_palette: Default::default(),
             flying_credits: Default::default(),
             detail: Default::default(),
@@ -260,46 +249,33 @@ impl MatchPresentationState {
         self.dialog_ui = Default::default();
     }
 
-    pub fn sinking_waterlines(
-        &self,
-    ) -> std::cell::Ref<'_, crate::render::sinking::SinkingWaterlines> {
-        self.sinking_waterlines.borrow()
+    pub fn saved_waterlines(&self) -> Vec<(u64, i16)> {
+        self.sinking_waterlines.borrow().saved()
     }
 
-    pub fn sinking_waterlines_mut(
-        &self,
-    ) -> std::cell::RefMut<'_, crate::render::sinking::SinkingWaterlines> {
-        self.sinking_waterlines.borrow_mut()
+    pub fn restore_waterlines(&mut self, rows: Vec<(u64, i16)>) {
+        self.sinking_waterlines.get_mut().restore(rows);
     }
 
-    pub(crate) fn voxel_images(
-        &self,
-    ) -> std::cell::Ref<'_, crate::render::voxel_image_cache::VoxelImageCache> {
-        self.voxel_images.borrow()
+    pub fn clear_waterlines(&mut self) {
+        self.sinking_waterlines.get_mut().clear();
     }
 
-    pub fn voxel_images_mut(
-        &self,
-    ) -> std::cell::RefMut<'_, crate::render::voxel_image_cache::VoxelImageCache> {
-        self.voxel_images.borrow_mut()
+    pub(crate) fn retain_frame_waterlines(&self, frame: &super::frame::PresentationFrame) {
+        self.sinking_waterlines
+            .borrow_mut()
+            .retain(|id| frame.contains(id));
     }
 
-    pub(crate) fn voxel_images_cell(
+    pub(crate) fn unit_waterline(
         &self,
-    ) -> &std::cell::RefCell<crate::render::voxel_image_cache::VoxelImageCache> {
-        &self.voxel_images
-    }
-
-    pub(crate) fn zshape_skips_mut(
-        &self,
-    ) -> std::cell::RefMut<'_, crate::render::zshape_skips::ZShapeSkips> {
-        self.zshape_skips.borrow_mut()
-    }
-
-    pub(crate) fn zshape_skips_cell(
-        &self,
-    ) -> &std::cell::RefCell<crate::render::zshape_skips::ZShapeSkips> {
-        &self.zshape_skips
+        id: u64,
+        sinking: bool,
+        raster_bottom: Option<i32>,
+    ) -> Option<i16> {
+        self.sinking_waterlines
+            .borrow_mut()
+            .unit_draw(id, sinking, raster_bottom)
     }
 
     pub(crate) fn flying_credits(&self) -> &super::flying_credits::FlyingCredits {
@@ -435,7 +411,6 @@ impl MatchPresentationState {
         }
         self.super_timers.reset_for_load();
         self.surface_palette = None;
-        self.zshape_skips.get_mut().forget_frames();
         self.placement_preview_art.reset();
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {
@@ -444,24 +419,21 @@ impl MatchPresentationState {
     }
 
     /// Install incoming world GPU atlases atomically, resetting growth/check
-    /// and cached surface palette/z-shape skips.
+    /// and the cached surface palette.
     pub fn install_world_atlases(&mut self, install: WorldAtlasInstall) {
         self.atlases.install_world_atlases(install);
         self.surface_palette = None;
-        self.zshape_skips.get_mut().forget_frames();
     }
 
     /// Free outgoing map/entity GPU atlases before loading a new match.
     pub fn drop_outgoing_map_atlases(&mut self) {
         self.atlases.drop_world_map_atlases();
-        self.zshape_skips.get_mut().forget_frames();
     }
 
     /// Drop every GPU resource held outside `RendererState` on device loss.
     pub fn drop_device_art(&mut self) {
         self.atlases.drop_device_art();
         self.radar.drop_device_art();
-        self.zshape_skips.get_mut().forget_frames();
         self.placement_preview_art.reset();
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {

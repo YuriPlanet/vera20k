@@ -3584,7 +3584,7 @@ fn scan_occupied_cell_for_target(
                 "single_non_ally target_edges fast path disagreed with live owner walk at ({rx}, {ry})"
             );
         }
-        if cfg!(debug_assertions) && crate::sim::touch_log::live_read_check_enabled() {
+        if cfg!(debug_assertions) && crate::sim::live_read_check_enabled() {
             let full = walk_cell_list(ctx, state, rx, ry, layer);
             assert!(
                 offered.map(|(_, id)| id) == full,
@@ -3611,7 +3611,7 @@ fn scan_occupied_cell_for_target(
     if zone_is_pure && offered.is_some() && zone_rejects() {
         return None;
     }
-    if cfg!(debug_assertions) && crate::sim::touch_log::live_read_check_enabled() {
+    if cfg!(debug_assertions) && crate::sim::live_read_check_enabled() {
         let full = walk_cell_list(ctx, state, rx, ry, layer);
         assert!(
             offered.map(|(_, id)| id) == full,
@@ -4774,7 +4774,7 @@ fn evaluate_candidate(
         ctx.standing.enemy(),
     );
     debug_assert!(
-        !crate::sim::touch_log::live_read_check_enabled()
+        !crate::sim::live_read_check_enabled()
             || score
                 == calculate_threat_score(
                     ctx.entities,

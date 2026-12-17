@@ -39,13 +39,22 @@ pub fn start_again(restart: Restart) {
         return;
     }
     let started = std::env::current_exe().and_then(|executable| {
-        command(
-            restart,
-            std::env::args_os().skip(1).collect(),
-            crate::app::app_bundle::package_path(),
-            executable,
-        )
-        .spawn()
+        let package = crate::app::app_bundle::package_path();
+        // `open` hands an app bundle no standard input: that copy starts
+        // without the launcher's content decoder.
+        let piped = !package
+            .as_ref()
+            .is_some_and(|bundle| bundle.extension().is_some_and(|kind| kind == "app"));
+        let mut command = command(restart, std::env::args_os().skip(1).collect(), package, executable);
+        let passing = piped && crate::util::content_crypt::pass_to_child(&mut command);
+        let mut child = command.spawn()?;
+        if passing {
+            // Exiting immediately would terminate the writer in the middle of the handoff.
+            crate::util::content_crypt::finish_pass_to_child(&mut child)?
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .map_err(std::io::Error::other)??;
+        }
+        Ok(child)
     });
     match started {
         Ok(_) => log::info!("Starting VERA20k again"),
@@ -63,7 +72,12 @@ fn command(
     package: Option<PathBuf>,
     executable: PathBuf,
 ) -> Command {
-    // A packaged app may have changed working directory since launch.
+    // A packaged app may have changed working directory since launch. The
+    // content decoder's switch is the caller's to give again.
+    let args: Vec<OsString> = args
+        .into_iter()
+        .filter(|arg| arg != crate::util::content_crypt::STDIN_FLAG)
+        .collect();
     let args = restart_args(args, crate::util::config::requested_settings_dir());
     let args = match restart {
         Restart::Mod => {

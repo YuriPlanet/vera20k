@@ -86,7 +86,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -550,7 +549,6 @@ fn spawn_child(
         &world.receiver_fixture,
         &mut world.sound_events,
         &mut world.projectiles,
-        &mut world.waves,
         &world.effect_anims,
         &mut world.map.resolved_terrain,
         &world.map.shared_cell_dummy,
@@ -1076,14 +1074,16 @@ fn splits_projectile_check(
     target: u64,
     use_weapon_targeting: bool,
 ) -> bool {
-    let in_air = entities.get_with_status(target).is_some_and(|(entity, status)| {
-        crate::sim::movement::air_movement::is_high_flying(
-            entity,
-            status,
-            terrain,
-            Some((rules, interner)),
-        )
-    });
+    let in_air = entities
+        .get_with_status(target)
+        .is_some_and(|(entity, status)| {
+            crate::sim::movement::air_movement::is_high_flying(
+                entity,
+                status,
+                terrain,
+                Some((rules, interner)),
+            )
+        });
     if !use_weapon_targeting {
         return parent_aa || !in_air;
     }
@@ -1327,7 +1327,6 @@ fn admit_firing_effects(
     receiver_fixture: &ReceiverFixture,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     effect_anims: &EffectAnims,
     resolved_terrain: &mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
@@ -1356,7 +1355,6 @@ fn admit_firing_effects(
             &mut *lifecycle_test_events,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut *resolved_terrain,
             shared_cell_dummy,
             &mut *overlay_grid,
@@ -1368,6 +1366,7 @@ fn admit_firing_effects(
             origin,
             velocity,
             context.owner_house,
+            None,
         );
         firing_report(
             &substrate.entities,
@@ -1419,11 +1418,9 @@ fn admit_firing_effects(
             lifecycle_outputs,
             lifecycle_test_events,
             projectiles,
-            waves,
             effect_anims,
             resolved_terrain.as_ref(),
             shared_cell_dummy,
-            smudge_grid_slot.as_ref(),
             alpha_shapes,
             session.binary_frame(),
             rules,
@@ -1475,9 +1472,7 @@ fn admit_firing_effects(
             &mut *native_unique_ids_slot,
             &mut *lifecycle_test_events,
             &mut *projectiles,
-            &mut *waves,
             resolved_terrain.as_ref(),
-            smudge_grid_slot.as_ref(),
             &mut *alpha_shapes,
             type_id,
             glam::IVec3::new(origin.x, origin.y, origin.z),
@@ -1505,7 +1500,6 @@ fn firing_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1517,6 +1511,7 @@ fn firing_anim(
     origin: ProjectileCoord,
     velocity: ProjectileVelocity,
     owner_house: InternedId,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let count = weapon.anim.len();
     if count == 0 {
@@ -1567,7 +1562,6 @@ fn firing_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -1577,6 +1571,7 @@ fn firing_anim(
         rules,
         descriptor,
         coord,
+        houses,
     ) {
         let _ = substrate.set_anim_owner_house(anim, owner_house);
     }

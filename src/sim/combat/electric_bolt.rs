@@ -19,9 +19,7 @@ use crate::sim::particles::spawn::spawn_effect_particle_system;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
-use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -90,7 +88,7 @@ fn bolt_source(
     index: i32,
     burst_index: i32,
 ) -> ProjectileCoord {
-    let source_hot = entities.hot_of(source.stable_id());
+    let source_hot = entities.core_of(source.stable_id());
     super::fire_coord::fire_coordinate(
         entities,
         interner,
@@ -100,7 +98,7 @@ fn bolt_source(
         rules,
         &super::fire_coord::FireSource::of_entity(
             source,
-            source_hot.map_or_default(crate::sim::entity_store::HotRow::body_facing),
+            source_hot.map_or_default(crate::sim::entity_store::HotCore::body_facing),
             source_hot.and_then(|hot| hot.attack_target().target()),
         ),
         object,
@@ -160,12 +158,10 @@ pub(crate) fn fired(
     lifecycle_outputs: &mut FrameChannel<crate::sim::world::lifecycle::LifecycleOutput>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     effect_anims: &EffectAnims,
     terrain: Option<&ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlays: Option<&OverlayGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     binary_frame: u32,
     rules: &crate::rules::ruleset::RuleSet,
@@ -262,11 +258,9 @@ pub(crate) fn fired(
         lifecycle_outputs,
         lifecycle_test_events,
         projectiles,
-        waves,
         effect_anims,
         terrain,
         shared_cell_dummy,
-        smudge_grid,
         alpha_shapes,
         binary_frame,
         rules,
@@ -290,11 +284,9 @@ pub(crate) fn create(
     lifecycle_outputs: &mut FrameChannel<crate::sim::world::lifecycle::LifecycleOutput>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     effect_anims: &EffectAnims,
     terrain: Option<&ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     binary_frame: u32,
     rules: &crate::rules::ruleset::RuleSet,
@@ -358,11 +350,9 @@ pub(crate) fn create(
         lifecycle_outputs,
         lifecycle_test_events,
         projectiles,
-        waves,
         effect_anims,
         terrain,
         shared_cell_dummy,
-        smudge_grid,
         alpha_shapes,
         binary_frame,
         rules,
@@ -387,11 +377,9 @@ pub(crate) fn create_effect(
     lifecycle_outputs: &mut FrameChannel<crate::sim::world::lifecycle::LifecycleOutput>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     effect_anims: &EffectAnims,
     terrain: Option<&ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     binary_frame: u32,
     rules: &crate::rules::ruleset::RuleSet,
@@ -432,11 +420,9 @@ pub(crate) fn create_effect(
         lifecycle_outputs,
         lifecycle_test_events,
         projectiles,
-        waves,
         effect_anims,
         terrain,
         shared_cell_dummy,
-        smudge_grid,
         alpha_shapes,
         binary_frame,
         rules,
@@ -459,11 +445,9 @@ fn emit(
     lifecycle_outputs: &mut FrameChannel<crate::sim::world::lifecycle::LifecycleOutput>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     effect_anims: &EffectAnims,
     terrain: Option<&ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     binary_frame: u32,
     rules: &crate::rules::ruleset::RuleSet,
@@ -537,11 +521,9 @@ fn emit(
             native_unique_ids_slot,
             lifecycle_test_events,
             projectiles,
-            waves,
             effect_anims,
             terrain,
             shared_cell_dummy,
-            smudge_grid,
             alpha_shapes,
             system_type,
             glam::IVec3::new(to.x, to.y, to.z),

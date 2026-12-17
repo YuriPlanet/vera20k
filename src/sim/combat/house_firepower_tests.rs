@@ -504,7 +504,11 @@ fn world_fire_stamps_phobos_firepower_multiplier_only_when_phobos_is_enabled() {
             let slot = sim.substrate.entities.slot_of(shooter).unwrap();
             let firer = sim.substrate.entities.get(shooter).unwrap();
             let mission = sim.substrate.entities.mission(shooter).unwrap();
-            let target_status = sim.substrate.entities.status(target).expect("target status");
+            let target_status = sim
+                .substrate
+                .entities
+                .status(target)
+                .expect("target status");
             let prep = super::try_prepare_shot(
                 &sim.substrate.entities,
                 &sim.substrate.voxel_anims,

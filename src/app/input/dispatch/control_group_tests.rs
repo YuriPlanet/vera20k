@@ -329,11 +329,8 @@ fn team_assign_and_command_bar_clear_match_original_assignment_controls() {
                 .set_player_control_for_test(actor["player_control"].as_bool().unwrap());
             group_entity(&mut sim, id, owner);
             let is_selected = actor["selected"].as_bool().unwrap();
-            sim.entity_mut_for_test(id)
-                .unwrap()
-                .seldom
-                .selection
-                .set_selected_for_test(is_selected);
+            sim.entities_mut_for_test()
+                .set_selected_for_test(id, is_selected);
             if is_selected {
                 selected.push(id);
             }
@@ -386,7 +383,7 @@ fn registered_group_assignment_projects_a_selected_building_status_badge() {
     sim.session_mut_for_test()
         .set_current_house_for_test(Some(owner));
     let building_type = sim.intern("YAPOWR");
-    let (mut building, hot) = GameEntity::new_at_frame_zero_for_test(
+    let (building, mut hot) = GameEntity::new_at_frame_zero_for_test(
         27,
         12,
         10,
@@ -400,7 +397,7 @@ fn registered_group_assignment_projects_a_selected_building_status_badge() {
         5,
         false,
     );
-    building.seldom.selection.set_selected_for_test(true);
+    hot.set_selected_for_test(true);
     sim.entities_mut_for_test().insert_pair((building, hot));
     assert!(matches!(
         sim.reveal(27),
@@ -447,7 +444,7 @@ fn registered_aircraft_group_badge_uses_shared_screen_height_and_visibility() {
 
     let mut sim = Simulation::new();
     let owner = sim.intern("Americans");
-    let (mut aircraft, hot) = GameEntity::new_at_frame_zero_for_test(
+    let (mut aircraft, mut hot) = GameEntity::new_at_frame_zero_for_test(
         27,
         12,
         10,
@@ -462,7 +459,7 @@ fn registered_aircraft_group_badge_uses_shared_screen_height_and_visibility() {
         true,
     );
     aircraft.position.set_exact_z_leptons_for_test(Some(0));
-    aircraft.seldom.selection.set_selected_for_test(true);
+    hot.set_selected_for_test(true);
     sim.entities_mut_for_test().insert_pair((aircraft, hot));
     assert!(matches!(
         sim.reveal(27),
@@ -523,8 +520,8 @@ fn registered_aircraft_group_badge_uses_shared_screen_height_and_visibility() {
     let ground_text_position = selected_ground.text[0].position;
 
     {
+        sim.entities_mut_for_test().set_selected_for_test(27, false);
         let aircraft = sim.entity_mut_for_test(27).expect("retained ORCA");
-        aircraft.seldom.selection.set_selected_for_test(false);
         aircraft.position.set_exact_z_leptons_for_test(Some(1500));
     }
     let airborne_anchor = crate::render::locomotor_visual::screen_position(
@@ -562,18 +559,10 @@ fn registered_aircraft_group_badge_uses_shared_screen_height_and_visibility() {
     );
     assert_eq!(render(&sim, &groups, Some(27))[&27].text.len(), 1);
 
-    sim.entity_mut_for_test(27)
-        .expect("retained ORCA")
-        .seldom
-        .selection
-        .set_selected_for_test(false);
+    sim.entities_mut_for_test().set_selected_for_test(27, false);
     assert!(render(&sim, &groups, None).is_empty());
     groups[registered_slot("TeamCreate_10")].clear();
-    sim.entity_mut_for_test(27)
-        .expect("retained ORCA")
-        .seldom
-        .selection
-        .set_selected_for_test(true);
+    sim.entities_mut_for_test().set_selected_for_test(27, true);
     assert!(render(&sim, &groups, None).is_empty());
 }
 
@@ -604,7 +593,7 @@ fn building_group_badges_follow_registered_slots_visibility_and_removal() {
     // Body/status admission is the fixture subject. Supply no sustained
     // sight source: mark_visible below intentionally tests transient
     // visibility that a hostile Gap can conceal while Display is retained.
-    let (mut building, hot) = GameEntity::new_at_frame_zero_for_test(
+    let (mut building, mut hot) = GameEntity::new_at_frame_zero_for_test(
         27,
         12,
         10,
@@ -622,7 +611,7 @@ fn building_group_badges_follow_registered_slots_visibility_and_removal() {
         .seldom
         .type_facts
         .set_foundation_for_test("2x2".to_owned().into());
-    building.seldom.selection.set_selected_for_test(true);
+    hot.set_selected_for_test(true);
     sim.entities_mut_for_test().insert_pair((building, hot));
     assert!(matches!(
         sim.reveal(27),
@@ -668,11 +657,7 @@ fn building_group_badges_follow_registered_slots_visibility_and_removal() {
         vec![(27, '1')]
     );
 
-    sim.entity_mut_for_test(27)
-        .expect("retained building")
-        .seldom
-        .selection
-        .set_selected_for_test(false);
+    sim.entities_mut_for_test().set_selected_for_test(27, false);
     assert!(labels(&sim, &groups, current_house, None, false).is_empty());
     assert_eq!(
         labels(&sim, &groups, current_house, Some(27), false),
@@ -693,11 +678,7 @@ fn building_group_badges_follow_registered_slots_visibility_and_removal() {
         vec![(27, '1')]
     );
 
-    sim.entity_mut_for_test(27)
-        .expect("retained building")
-        .seldom
-        .selection
-        .set_selected_for_test(true);
+    sim.entities_mut_for_test().set_selected_for_test(27, true);
     groups[1].clear();
     groups[registered_slot("TeamCreate_10")] = vec![27];
     assert_eq!(
@@ -841,7 +822,7 @@ fn native_tail_corpus_matches_control_group_production_text_builder() {
             EntityCategory::Structure => "YAPOWR",
             _ => "MTNK",
         });
-        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             10,
             10,
@@ -861,7 +842,7 @@ fn native_tail_corpus_matches_control_group_production_text_builder() {
                 .type_facts
                 .set_foundation_for_test(foundation.to_owned().into());
         }
-        entity.seldom.selection.set_selected_for_test(true);
+        hot.set_selected_for_test(true);
         sim.entities_mut_for_test().insert_pair((entity, hot));
         assert!(matches!(
             sim.reveal(1),

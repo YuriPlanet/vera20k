@@ -427,17 +427,17 @@ impl Simulation {
         use crate::rules::locomotor_type::LocomotorKind;
         // A quiet unit is not falling (`world::quiet_units`).
         let quiet = self.quiet(stable_id);
-        let admitted = self
-            .substrate
-            .entities
-            .get_with_status(stable_id)
-            .and_then(|(entity, status)| {
-                let sinking = entity.sinking().is_active();
-                entity.locomotor.as_ref().and_then(|locomotor| {
-                    (!sinking && (quiet || !entity.is_falling_down()) && !status.in_limbo())
-                        .then(|| locomotor.active_kind())
-                })
-            });
+        let admitted =
+            self.substrate
+                .entities
+                .get_with_status(stable_id)
+                .and_then(|(entity, status)| {
+                    let sinking = entity.sinking().is_active();
+                    entity.locomotor.as_ref().and_then(|locomotor| {
+                        (!sinking && (quiet || !entity.is_falling_down()) && !status.in_limbo())
+                            .then(|| locomotor.active_kind())
+                    })
+                });
         let Some(kind) = admitted else {
             return Ok(LocomotorProcess::default());
         };
@@ -743,7 +743,6 @@ impl Simulation {
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.map.resolved_terrain,
                 &sim.map.shared_cell_dummy,
                 &mut sim.map.overlay_grid,
@@ -754,6 +753,7 @@ impl Simulation {
                 false,
                 false,
                 rules,
+                Some(&sim.houses),
             );
             // 0x007195BF..0x007195CF: a parasite is ejected (ExitUnit, no
             // suppression).
@@ -863,7 +863,6 @@ impl Simulation {
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.map.resolved_terrain,
                 &sim.map.shared_cell_dummy,
                 &mut sim.map.overlay_grid,
@@ -874,6 +873,7 @@ impl Simulation {
                 true,
                 false,
                 rules,
+                Some(&sim.houses),
             );
         }
         Ok(process)
@@ -1301,11 +1301,7 @@ impl Simulation {
             let Some(invocation) = pending_movement
                 .take_native_track()
                 // Ordinary Process reloads Object+90 after the fresh receiver.
-                .filter(|invocation| {
-                    sim.substrate
-                        .entities
-                        .is_object_alive(invocation.entity_id)
-                })
+                .filter(|invocation| sim.substrate.entities.is_object_alive(invocation.entity_id))
             else {
                 break;
             };
@@ -2089,7 +2085,9 @@ impl Simulation {
                         // VERA-only (sim-scale, results unchanged): ask for the
                         // record of the turn a few on.
                         if let Some(ahead) = deferred_post.get(turn + WARM_AHEAD) {
-                            self.substrate.entities.warm_at_slot(candidates[ahead.index].slot);
+                            self.substrate
+                                .entities
+                                .warm_at_slot(candidates[ahead.index].slot);
                         }
                         let candidate = candidates[idx];
                         let stable_id = candidate.id;
@@ -2206,8 +2204,7 @@ impl Simulation {
                                 dummy: &dummy,
                             };
                             crate::sim::combat::parallel_bullets::compute_bullet_batch(
-                                &view,
-                                bullet_ids,
+                                &view, bullet_ids,
                             )
                         };
                         crate::sim::combat::parallel_bullets::apply_pure_bullet_batch(
@@ -2371,11 +2368,7 @@ impl Simulation {
                         if let Some(runtime) = plain_runtime {
                             #[cfg(any(test, feature = "test-support"))]
                             let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
-                            enter_turn_stream(
-                                &mut self.scenario_rng,
-                                self.turn_streams,
-                                stable_id,
-                            );
+                            enter_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                             {
                                 let _area = crate::sim::frame_profile::area(
                                     crate::sim::frame_profile::phase::EFFECTS,
@@ -2419,11 +2412,7 @@ impl Simulation {
                             ) {
                                 self.apply_world_follow_ups(rules, &mut object_ctx.effects);
                             }
-                            leave_turn_stream(
-                                &mut self.scenario_rng,
-                                self.turn_streams,
-                                stable_id,
-                            );
+                            leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                             continue;
                         }
                         if let Err(error) = visit_full_turn(
@@ -2544,7 +2533,6 @@ impl Simulation {
         end_turn_streams(&mut self.scenario_rng, self.turn_streams);
         walked?;
         mark_resting_after_pass(
-            &self.substrate.logic,
             &self.substrate.hidden_occupation,
             &mut self.substrate.entities,
             &self.substrate.spawn_managers,
@@ -3253,7 +3241,6 @@ impl Simulation {
                     &mut sim.lifecycle_test_events,
                     &mut sim.sound_events,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &mut sim.map.resolved_terrain,
                     &sim.map.shared_cell_dummy,
                     &mut sim.map.overlay_grid,
@@ -3262,6 +3249,7 @@ impl Simulation {
                     &mut sim.alpha_shapes,
                     stable_id,
                     rules,
+                    Some(&sim.houses),
                 )
                 .map_err(|cause| super::FrameAdvanceError {
                     tick: sim.session.tick(),
@@ -3530,7 +3518,6 @@ impl Simulation {
                     &mut sim.lifecycle_test_events,
                     &mut sim.sound_events,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &mut sim.houses,
                     &mut sim.map.resolved_terrain,
                     &sim.map.shared_cell_dummy,

@@ -829,10 +829,8 @@ def _building(value: Any, label: str) -> int:
 def _animation_runtime(value: Any, label: str) -> None:
     runtime = require_object(value, label)
     booleans = ('first_ai_guard', 'constructor_reverse', 'inactive', 'paused')
-    # Older sealed runtimes predate this additive projection. Preserve their
-    # omission rather than inventing a false Temporal-pause observation.
-    if 'temporal_paused' in runtime:
-        booleans += ('temporal_paused',)
+    # A missing flag in an older capture must remain distinct from False.
+    booleans += tuple(key for key in ('temporal_paused', 'is_veins') if key in runtime)
     require_exact_keys(runtime, ('current_frame', 'frame_step', 'delay_remaining', 'rate_reload',
                                  'frame_timer', 'loop_remaining', *booleans), label)
     for key in ('current_frame', 'frame_step'):
@@ -917,6 +915,27 @@ def _docking_state(actor: Mapping[str, Any], label: str) -> None:
             raise ValidationError(f'{label}.miner.{key} must be a boolean')
 
 
+def _jumpjet_params(value: Any, label: str) -> None:
+    params = require_object(value, label)
+    signed = ('turn_rate', 'speed', 'height', 'deviation')
+    unsigned = ('climb_bits', 'crash_bits', 'accel_bits', 'wobbles_bits')
+    flags = ('no_wobbles',)
+    # The three Phobos switches arrived together. CrashROT appeared later.
+    switches = ('climb_ignore_building', 'rotate_on_crash', 'allow_layer_deviation')
+    if 'crash_rot' in params or any(key in params for key in switches):
+        flags += switches
+    if 'crash_rot' in params:
+        signed += ('crash_rot',)
+    require_exact_keys(params, signed + unsigned + flags, label)
+    for key in signed:
+        _bounded_int(params[key], f'{label}.{key}', -(1 << 31), (1 << 31) - 1)
+    for key in unsigned:
+        _bounded_int(params[key], f'{label}.{key}', 0, (1 << 32) - 1)
+    for key in flags:
+        if type(params[key]) is not bool:
+            raise ValidationError(f'{label}.{key} must be a boolean')
+
+
 def _jumpjet(value: Any, label: str) -> None:
     if value is None:
         return
@@ -928,16 +947,7 @@ def _jumpjet(value: Any, label: str) -> None:
     for key in ('moving', 'landing_latched'):
         if type(runtime[key]) is not bool:
             raise ValidationError(f'{label}.{key} must be a boolean')
-    params = require_object(runtime['params'], f'{label}.params')
-    require_exact_keys(params, ('turn_rate', 'speed', 'climb_bits', 'crash_bits', 'height',
-                                'accel_bits', 'wobbles_bits', 'deviation', 'no_wobbles'),
-                       f'{label}.params')
-    for key in ('turn_rate', 'speed', 'height', 'deviation'):
-        _bounded_int(params[key], f'{label}.params.{key}', -(1 << 31), (1 << 31) - 1)
-    for key in ('climb_bits', 'crash_bits', 'accel_bits', 'wobbles_bits'):
-        _bounded_int(params[key], f'{label}.params.{key}', 0, (1 << 32) - 1)
-    if type(params['no_wobbles']) is not bool:
-        raise ValidationError(f'{label}.params.no_wobbles must be a boolean')
+    _jumpjet_params(runtime['params'], f'{label}.params')
     flight = require_object(runtime['flight'], f'{label}.flight')
     require_exact_keys(flight, ('facing', 'current_speed_bits', 'target_speed_bits',
                                 'target_height', 'bob_phase_bits'), f'{label}.flight')

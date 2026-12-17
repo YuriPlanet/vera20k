@@ -2278,7 +2278,7 @@ impl FogState {
 
     /// Shroud `owner`'s whole buffer again for fog-only fixtures, re-admitting
     /// only its own admitted sight: no live callbacks, gap pass or map-clear
-    /// byte. The game resets a map through `Simulation::reset_shroud_for_owner`
+    /// byte. The game resets a map through the house map owner
     /// (`MapClass::Reset_Shroud @ 0x00577AB0`).
     #[cfg(any(test, feature = "test-support"))]
     pub fn reset_explored_for_owner(&mut self, owner: InternedId) {
@@ -2308,7 +2308,7 @@ impl FogState {
 
     /// Explore `owner`'s whole buffer for fog-only fixtures, without granting
     /// current sight. The game reveals a map through
-    /// `Simulation::reveal_map_for_owner` (`MapClass::Reveal @ 0x00577D90`) or
+    /// the house map owner (`MapClass::Reveal @ 0x00577D90`) or
     /// `Simulation::reveal_entire_map` (`MapClass::RevealEntireMap @
     /// 0x00577F30`).
     #[cfg(any(test, feature = "test-support"))]

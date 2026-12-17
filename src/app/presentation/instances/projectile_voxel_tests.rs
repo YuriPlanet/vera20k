@@ -163,7 +163,7 @@ pub(crate) fn launched_stock_submarine_torpedo(
                 .resolve(bullet.payload().projectile_type().unwrap()),
             "Torpedo"
         );
-        assert!(bullet.in_logic_vector());
+        assert!(sim.in_logic_vector(id));
         let order = NativeDisplayOrder::from_world(&sim, None);
         let parent = order
             .object_draw(id, crate::render::tactical_draw_plan::SpriteEncoding::Voxel)
@@ -189,7 +189,7 @@ fn stock_submarine_attack_has_a_visible_flat_voxel_torpedo(elite: bool) {
         .unwrap();
     let mut cache = crate::render::unit_pose_cache::VxlPoseFrameCache::default();
     let before_draw = sim.state_hash();
-    let matrix = crate::render::vxl_raster::projectile_voxel_matrix(bullet.velocity())
+    let matrix = crate::render::vxl_raster::projectile_voxel_matrix(bullet.velocity().native())
         .expect("actual launched velocity provides the native voxel pose");
     cache.begin_frame();
     assert_eq!(cache.fill_test_page().page, 0);

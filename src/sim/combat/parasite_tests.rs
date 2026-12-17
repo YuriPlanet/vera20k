@@ -873,11 +873,7 @@ fn the_reselect_memo_stays_out_of_the_peer_hash() {
             .sim
             .substrate
             .entities
-            .get_mut(dog)
-            .unwrap()
-            .seldom
-            .selection
-            .set_selected_for_test(selected);
+            .set_selected_for_test(dog, selected);
         arena.attack(dog, gi);
         arena.until(&rules, 100, |sim| sim.substrate.entities.in_limbo(dog));
         let memo = arena

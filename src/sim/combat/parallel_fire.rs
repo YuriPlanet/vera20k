@@ -999,14 +999,30 @@ fn compute_pure_unit(
     // (`0x007366FD`) follow the fire visit. Of what the planned visit
     // writes, only the hull's facing reaches either: readiness asks whether
     // the hull turns (checked with the facing write below).
-    if entity.reload_unit_ammo_writes(obj, now)
-        || queued_mission_commences_after_move(view, mission, stable_id)
-    {
+    // Only a Drive/Ship vehicle whose `LOCOMOTOR_RESTS` proof is set answers
+    // `is_moving` false: `ground_process_rests` rules out the locomotor,
+    // destination and head that the query reads. A `QUIET`-only mark (or
+    // Walk/Mech) may still report moving or a missing locomotor.
+    let locomotor_rests = quiet
+        && world.entities.is_locomotor_resting_at(slot)
+        && entity.locomotor.as_ref().is_some_and(|locomotor| {
+            matches!(
+                locomotor.active_kind(),
+                LocomotorKind::Drive | LocomotorKind::Ship
+            )
+        });
+    let reload_writes = if locomotor_rests {
+        entity.reload_unit_ammo_writes_when_locomotor_rests(obj, now)
+    } else {
+        entity.reload_unit_ammo_writes(obj, now)
+    };
+    if reload_writes || queued_mission_commences_after_move(view, mission, stable_id) {
         return PostTurnPlan::Deferred;
     }
     // `unit_ai_seek_repair` (`unit_repair_seek.rs:212-238`) runs on `frame & 0xF == 0`
-    // for damaged AI units on Guard/AreaGuard.
-    if binary_frame & 0xF == 0 {
+    // for damaged AI units on Guard/AreaGuard. A quiet unit's health is still
+    // full (`quiet_candidate`), so the damaged gate cannot fire.
+    if !quiet && binary_frame & 0xF == 0 {
         let current = mission.current();
         let area_guard = current == MissionId::from_known(MissionType::AreaGuard);
         let guard_or_area = area_guard || current == MissionId::from_known(MissionType::Guard);
@@ -3714,6 +3730,66 @@ mod tests {
         };
         assert!(matches!(plans[0], PostTurnPlan::PureInfantry { .. }));
         assert_eq!(plans[1], PostTurnPlan::Deferred);
+    }
+
+    #[test]
+    fn quiet_without_locomotor_rests_defers_reload_timer_reanchor() {
+        use crate::sim::components::DriveCoord;
+        use crate::sim::movement::DriveLocomotionRuntime;
+        use crate::sim::movement::locomotor::LocomotorState;
+        use crate::sim::movement::track_process::TrackFamily;
+
+        let rules = combat_rules_with("[MTNK]\nAmmo=5\nReload=10\nMobileFire=no\n");
+        let mut sim = rival_arena(&rules, 0x52);
+        let id = sim
+            .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+            .expect("spawn tank");
+        let now = sim.session.binary_frame() as i32;
+        let obj = rules.object("MTNK").expect("MTNK");
+        {
+            let entity = sim.substrate.entities.get_mut(id).expect("tank");
+            entity.install_ammo_for_test(Some(crate::sim::ammo::TechnoAmmo::new(2)));
+            entity.start_reloading_ammo(obj, now);
+            let mut loco = LocomotorState::for_test_kind(LocomotorKind::Drive);
+            loco.install_drive_state_for_test(Some(DriveLocomotionRuntime::default()));
+            assert!(loco.store_track_destination(
+                TrackFamily::Drive,
+                Some(DriveCoord::cell(12, 10, 0))
+            ));
+            entity.locomotor = Some(loco);
+        }
+        sim.substrate.entities.set_quiet_for_test(id, false);
+        let slot = sim.substrate.entities.get_in_hot_slot(id).expect("slot").0;
+        assert!(sim.substrate.entities.is_quiet_at(slot));
+        assert!(!sim.substrate.entities.is_locomotor_resting_at(slot));
+        let entity = sim.substrate.entities.get(id).expect("tank");
+        assert_eq!(
+            crate::sim::movement::motion_query::is_moving(entity),
+            Some(true)
+        );
+        assert!(entity.reload_unit_ammo_writes(obj, now));
+
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let custom_sounds = BTreeMap::new();
+        let planning = PlanningState::default();
+        let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, false);
+        let candidates = [MoveCandidate::new(id, slot, true)];
+        let plans = compute_post_turn_batch(&view, &candidates, &[true]);
+        assert_eq!(
+            plans[0],
+            PostTurnPlan::Deferred,
+            "a QUIET-only unit that is still moving must defer for serial reload clock re-anchoring"
+        );
+
+        // Once the locomotor-rests proof holds, the same unit stays pure.
+        sim.substrate.entities.set_quiet_for_test(id, true);
+        assert!(sim.substrate.entities.is_locomotor_resting_at(slot));
+        let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, false);
+        let plans = compute_post_turn_batch(&view, &candidates, &[true]);
+        assert!(matches!(plans[0], PostTurnPlan::PureUnit { .. }));
     }
 
     #[test]
