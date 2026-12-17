@@ -26,8 +26,10 @@ SpawnLandingDir=10
 - `DisableAircraftAutoPitch=` defaults to `no`: it turns off automatic pitch
   while an aircraft climbs and descends, without changing the stock
   `PitchAngle` dive/nose-up drawing. The component runs only on a **Voxel**
-  aircraft with the **Fly** locomotor; it is enabled by default whenever Kratos
-  plays, so ordinary vertical manoeuvres adjust pitch too.
+  aircraft whose type declares the **Fly** locomotor (Kratos `IsFly`), and the
+  active locomotor must also be Fly so a retained runtime during a swap cannot
+  trigger it. It is enabled by default whenever Kratos plays, so ordinary
+  vertical manoeuvres adjust pitch too.
 - `SpawnTakingOffDir=` and `SpawnLandingDir=` are 16-point-circle offsets,
   default `0`. Kratos does not range-check them; VERA clamps them to `[0, 15]`
   so malformed INI values stay safe.

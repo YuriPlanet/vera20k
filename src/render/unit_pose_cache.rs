@@ -178,7 +178,7 @@ enum PagePixels {
 
 /// Bit keys preserve every retained input, including signed zero and the
 /// locomotor arm. Palette/house state is applied after rasterization.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 enum PoseTiltKey {
     Fly {
         angles: [u32; 2],
@@ -1634,6 +1634,38 @@ mod tests {
             pose_texels(&cache, pitched_normal),
             pose_texels(&cache, pitched_crash),
             "normal yaw→pitch→roll and crash yaw→roll→pitch keep their native matrix order"
+        );
+    }
+
+    #[test]
+    fn pose_tilt_key_distinguishes_aircraft_pitch() {
+        let level_fly = PoseTiltKey::from(PoseTilt::Fly {
+            angles: [0.1, 0.2],
+            aircraft_pitch: 0.0,
+        });
+        let pitched_fly = PoseTiltKey::from(PoseTilt::Fly {
+            angles: [0.1, 0.2],
+            aircraft_pitch: 0.3,
+        });
+        assert_ne!(level_fly, pitched_fly);
+
+        let level_normal = PoseTiltKey::from(PoseTilt::FlyNormal {
+            pitch: 0.1,
+            roll: 0.2,
+            aircraft_pitch: 0.0,
+        });
+        let pitched_normal = PoseTiltKey::from(PoseTilt::FlyNormal {
+            pitch: 0.1,
+            roll: 0.2,
+            aircraft_pitch: 0.3,
+        });
+        assert_ne!(level_normal, pitched_normal);
+        assert_eq!(
+            pitched_fly,
+            PoseTiltKey::from(PoseTilt::Fly {
+                angles: [0.1, 0.2],
+                aircraft_pitch: 0.3,
+            })
         );
     }
 

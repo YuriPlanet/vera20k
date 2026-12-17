@@ -86,9 +86,12 @@ const LEVEL_HEIGHT: i32 = 104;
 /// Kratos `FLH.h` `BINARY_ANGLE_MAGIC`.
 const BINARY_ANGLE_MAGIC: f64 = -(360.0 / (65535.0 - 1.0)) * (std::f64::consts::PI / 180.0);
 
-pub(crate) fn eligible(entity: &GameEntity) -> bool {
+pub(crate) fn eligible(entity: &GameEntity, rules: &RuleSet, interner: &StringInterner) -> bool {
     entity.category() == EntityCategory::Aircraft
         && entity.is_voxel()
+        && interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object_type| object_type.locomotor == LocomotorKind::Fly)
         && entity.locomotor.as_ref().is_some_and(|loco| {
             loco.active_kind() == LocomotorKind::Fly && loco.fly_runtime().is_some()
         })
@@ -151,6 +154,8 @@ pub(crate) fn relative_dir(
     master_body_facing: u16,
     index: i32,
     frame: u32,
+    rules: &RuleSet,
+    interner: &StringInterner,
 ) -> u16 {
     let target_raw = dir_normalized_16(index);
     if master.category() == EntityCategory::Structure {
@@ -161,11 +166,16 @@ pub(crate) fn relative_dir(
         if let Some(barrel) = master.barrel_facing.as_ref() {
             source_raw = barrel.current(frame);
         }
-    } else if let Some(loco) = master.locomotor.as_ref() {
-        if loco.active_kind() == LocomotorKind::Jumpjet {
-            if let Some(jj) = loco.jumpjet_runtime() {
-                source_raw = jj.flight().facing().current(frame);
-            }
+    } else if interner
+        .object_type(master.type_ref(), rules)
+        .is_some_and(|object_type| object_type.locomotor == LocomotorKind::Jumpjet)
+    {
+        if let Some(jj) = master
+            .locomotor
+            .as_ref()
+            .and_then(|loco| loco.jumpjet_runtime())
+        {
+            source_raw = jj.flight().facing().current(frame);
         }
     }
     let target_rad = dir_raw_radian(target_raw);
@@ -332,7 +342,10 @@ pub(crate) fn on_update(
         clear_attitude(entities, id);
         return;
     }
-    if !entities.get(id).is_some_and(eligible) {
+    if !entities
+        .get(id)
+        .is_some_and(|entity| eligible(entity, rules, interner))
+    {
         clear_attitude(entities, id);
         return;
     }
@@ -481,7 +494,7 @@ pub(crate) fn on_update_end(
         return;
     }
     let Some(owner_id) = entities.get(id).and_then(|entity| {
-        (eligible(entity))
+        (eligible(entity, rules, interner))
             .then(|| entity.seldom.spawn_owner_id.owner())
             .flatten()
     }) else {
@@ -522,13 +535,27 @@ pub(crate) fn on_update_end(
         .unwrap_or(0);
     let owner_body = entities.body_facing_current(owner_id, frame).unwrap_or(0);
     let relative = if landing {
-        relative_dir(owner, owner_body, attitude.spawn_land_dir, frame)
+        relative_dir(
+            owner,
+            owner_body,
+            attitude.spawn_land_dir,
+            frame,
+            rules,
+            interner,
+        )
     } else if has_move_order
         && !in_air
         && radial <= 1
         && matches!(mission, Some(MissionType::Guard | MissionType::AreaGuard))
     {
-        relative_dir(owner, owner_body, attitude.spawn_takeoff_dir, frame)
+        relative_dir(
+            owner,
+            owner_body,
+            attitude.spawn_takeoff_dir,
+            frame,
+            rules,
+            interner,
+        )
     } else {
         return;
     };

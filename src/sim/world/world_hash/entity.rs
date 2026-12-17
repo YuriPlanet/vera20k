@@ -13,7 +13,10 @@ use crate::util::state_hasher::FrameHasher;
 /// raw latch/state dword, and signed timer dword is folded explicitly in the
 /// snapshot schema order. Current compatibility projections remain ordinary
 /// named writers until the production authority crosswalk is complete.
-fn hash_mission_com(mission: &crate::sim::mission::MissionCom, hasher: &mut impl Hasher) {
+fn hash_mission_com(
+    mission: &crate::sim::mission::MissionCom,
+    hasher: &mut impl Hasher,
+) {
     mission.current().raw().hash(hasher);
     mission.suspended().raw().hash(hasher);
     mission.queued().raw().hash(hasher);

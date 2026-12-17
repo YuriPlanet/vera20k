@@ -2024,6 +2024,35 @@ mod aircraft_attitude_tests {
     use crate::map::voxel_pose::fly_aircraft_attitude_matrix;
 
     #[test]
+    fn kratos_aircraft_pitch_rotates_identity_about_y_with_kratos_sign() {
+        let zero = fly_aircraft_attitude_matrix(Mat4::IDENTITY, 0.0);
+        assert_eq!(zero, Mat4::IDENTITY);
+
+        let mut translated = Mat4::IDENTITY;
+        translated.col_mut(3)[0] = 7.0;
+        translated.col_mut(3)[1] = 8.0;
+        translated.col_mut(3)[2] = 9.0;
+        let rotated = fly_aircraft_attitude_matrix(translated, 0.25);
+        let sin = 0.24740396_f32;
+        let cos = 0.9689124_f32;
+        let c0 = rotated.col(0);
+        assert!((c0.x - cos).abs() < 1e-4, "+X -> (cos, 0, -sin): {c0:?}");
+        assert!(c0.y.abs() < 1e-4, "+X -> (cos, 0, -sin): {c0:?}");
+        assert!((c0.z + sin).abs() < 1e-4, "+X -> (cos, 0, -sin): {c0:?}");
+        let c1 = rotated.col(1);
+        assert_eq!(c1, glam::Vec4::new(0.0, 1.0, 0.0, 0.0));
+        let c2 = rotated.col(2);
+        assert!((c2.x - sin).abs() < 1e-4, "+Z -> (sin, 0, cos): {c2:?}");
+        assert!(c2.y.abs() < 1e-4, "+Z -> (sin, 0, cos): {c2:?}");
+        assert!((c2.z - cos).abs() < 1e-4, "+Z -> (sin, 0, cos): {c2:?}");
+        assert_eq!(
+            rotated.col(3),
+            glam::Vec4::new(7.0, 8.0, 9.0, 1.0),
+            "rotation leaves the translation column unchanged"
+        );
+    }
+
+    #[test]
     fn kratos_aircraft_pitch_appends_rotate_y_after_normal_fly_matrix() {
         let base = normal_fly_locomotor_matrix(10, 0.2, 0.1, 0.0);
         let pitched = normal_fly_locomotor_matrix(10, 0.2, 0.1, 0.3);

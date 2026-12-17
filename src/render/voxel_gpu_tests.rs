@@ -192,6 +192,15 @@ fn retail_paints_match_the_cpu_raster_in_every_orientation() {
                     angles: [3.1, 1.0],
                     aircraft_pitch: 0.0,
                 },
+                BodyTilt::Fly {
+                    angles: [0.4, -0.3],
+                    aircraft_pitch: 0.35,
+                },
+                BodyTilt::FlyNormal {
+                    pitch: 0.25,
+                    roll: 0.2,
+                    aircraft_pitch: -0.4,
+                },
                 BodyTilt::Rocket(1.2),
             ] {
                 let params = VxlRenderParams {

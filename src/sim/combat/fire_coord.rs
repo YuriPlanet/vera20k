@@ -2953,8 +2953,11 @@ mod control_link_port_tests {
                 )
                 .unwrap();
             let actor_target = sim.substrate.entities.attack_target_of(id);
-            let (actor, actor_facing) =
-                sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
+            let (actor, actor_facing) = sim
+                .substrate
+                .entities
+                .get_mut_with_body_facing(id)
+                .unwrap();
             actor.position.put_world_xy([2688, 2688]);
             actor.position.set_exact_z_leptons_for_test(Some(416));
             let pose = crate::sim::movement::ground_pose::position_world_coord(&actor.position);

@@ -22,6 +22,7 @@ use crate::sim::animation::Animation;
 use crate::sim::cloak_disguise::{CloakRuntime, DisguiseRuntime, StealthAbility};
 use crate::sim::combat::base_defense_response::BaseDefenseResponseState;
 use crate::sim::combat::gattling::GattlingState;
+use vera20k_sim_world::sim::combat::parasite_state::{FootParasite, ParasiteState};
 use crate::sim::combat::{BerserkState, Health};
 use crate::sim::components::{NavigationState, Position};
 use crate::sim::entity_store::HotStatus;
@@ -38,12 +39,13 @@ use crate::sim::superweapon::invulnerability::InvulnerabilityState;
 use crate::sim::temporal::TemporalState;
 use crate::sim::world::SinkingState;
 use crate::util::sparse::{Sparse, SparseDefault};
-use vera20k_sim_world::sim::combat::parasite_state::{FootParasite, ParasiteState};
 
 mod attach_effect;
 mod distributed_fire;
 mod emp;
 mod foot_air;
+mod pip_fill;
+mod type_conversion;
 /// The bomb an old `0xE033_4F41` save wrote in each entity's cache reaches
 /// the converter through this map, not through a field on [`GameEntity`].
 /// Decoding sets the entity id from the preceding `stable_id`, so the
@@ -52,8 +54,6 @@ mod legacy_bomb_wire;
 mod legacy_miner_wire;
 mod legacy_slave_wire;
 mod legacy_spawn_wire;
-mod pip_fill;
-mod type_conversion;
 
 /// The manager records that still have an entity read/save cache (capture
 /// and cloak) belong to world-owned stores now. A current save omits them and
@@ -100,11 +100,11 @@ mod legacy_manager_cache {
     }
 }
 
-mod save_order;
 mod wire;
+mod save_order;
+pub use save_order::read_early_columns;
 pub(crate) use distributed_fire::DistributedFireCandidate;
 pub use pip_fill::rounded_pip_quantity;
-pub use save_order::read_early_columns;
 pub(in crate::sim) use type_conversion::LiveTypeStore;
 pub use wire::{GameEntityWire, GameEntityWireRef};
 
@@ -408,10 +408,12 @@ pub struct GameEntity {
     #[serde(skip)]
     names_unread: NamesUnread,
     /// Kratos aircraft attitude. The state lives in [`Attachments`]; this
-    /// zero-sized field keeps the direct `GameEntity` schema aligned with the
-    /// snapshot wire's historical top-level field name.
+    /// zero-sized field exists only so the direct `GameEntity` schema that
+    /// `save_codec::deserialize_previous` walks for historical migration tests
+    /// consumes the snapshot wire's one-byte absent `Option` tag instead of
+    /// leaving `kratos_aircraft_attitude` out of the field table.
     #[serde(rename = "kratos_aircraft_attitude", skip_serializing, default)]
-    _kratos_aircraft_attitude: (),
+    _kratos_aircraft_attitude: Option<()>,
 }
 
 /// The parasite record of an object nothing has linked: no class, no eater,
@@ -567,9 +569,7 @@ impl GameEntity {
 
     #[inline]
     pub fn parasite_if_stored_mut(&mut self) -> Option<&mut FootParasite> {
-        self.attachments
-            .as_deref_mut()
-            .map(|fields| &mut fields.parasite)
+        self.attachments.as_deref_mut().map(|fields| &mut fields.parasite)
     }
 
     /// The class this object owns as a parasite, if any. An object without
@@ -620,9 +620,7 @@ impl GameEntity {
 
     #[inline]
     pub fn berserk_if_stored_mut(&mut self) -> Option<&mut BerserkState> {
-        self.attachments
-            .as_deref_mut()
-            .map(|fields| &mut fields.berserk)
+        self.attachments.as_deref_mut().map(|fields| &mut fields.berserk)
     }
 
     /// The approach pitch.
@@ -647,11 +645,10 @@ impl GameEntity {
     }
 
     /// Kratos `AircraftAttitude` pitch in radians for presentation/GetFLH.
+    /// The simulation clears the stored state whenever the type, locomotor or
+    /// Kratos switch stops qualifying, so readers only gate the Kratos switch.
     #[inline]
     pub fn kratos_aircraft_pitch(&self) -> f32 {
-        if !crate::sim::aircraft::kratos_attitude::eligible(self) {
-            return 0.0;
-        }
         self.kratos_aircraft_attitude()
             .map_or(0.0, |state| state.pitch)
     }
@@ -696,9 +693,7 @@ impl GameEntity {
 
     #[inline]
     pub fn sinking_if_stored_mut(&mut self) -> Option<&mut SinkingState> {
-        self.attachments
-            .as_deref_mut()
-            .map(|fields| &mut fields.sinking)
+        self.attachments.as_deref_mut().map(|fields| &mut fields.sinking)
     }
 
     /// The object-level fall state.
@@ -791,10 +786,7 @@ impl GameEntity {
     /// The retained tunnel state, while the object is in a tunnel.
     #[inline]
     pub fn low_bridge_tube_state(&self) -> Option<&LowBridgeTubeMovementState> {
-        self.attachments
-            .as_deref()?
-            .low_bridge_tube_state
-            .as_deref()
+        self.attachments.as_deref()?.low_bridge_tube_state.as_deref()
     }
 
     #[inline]
@@ -2227,8 +2219,7 @@ impl GameEntity {
                 query,
             );
         }
-        let (state, progress) = self
-            .cloak()
+        let (state, progress) = self.cloak()
             .map_or((0, 0), |c| (c.state(), c.depth() as i32));
         crate::sim::cloak_disguise::visual_character(
             state,
@@ -2785,8 +2776,7 @@ impl GameEntity {
     #[cfg(any(test, feature = "test-support"))]
     pub fn cloak_or_insert_for_test(&mut self, current_frame: i32) -> &mut CloakRuntime {
         let _ = self.note_names();
-        self.attachments_mut()
-            .cloak
+        self.attachments_mut().cloak
             .get_or_insert_with(|| Box::new(CloakRuntime::new(current_frame)))
     }
 
@@ -3133,7 +3123,7 @@ impl GameEntity {
             mission_leaf: MissionLeafState::constructed(category, construction_frame as i32),
             drain: Sparse::default(),
             names_unread: NamesUnread::default(),
-            _kratos_aircraft_attitude: (),
+            _kratos_aircraft_attitude: None,
             // A new object holds every rare state at its default. Its
             // paralysis clock is zeroed rather than anchored at this frame:
             // a zero-length clock has no time left, whatever its anchor.
@@ -3457,9 +3447,7 @@ impl GameEntity {
         [
             self.parachute_animation(),
             self.emp_sparkle(),
-            self.parasite()
-                .class()
-                .and_then(|class| class.grapple_anim()),
+            self.parasite().class().and_then(|class| class.grapple_anim()),
         ]
         .into_iter()
         .flatten()
@@ -3729,7 +3717,10 @@ impl GameEntity {
     }
 
     pub(crate) fn start_ares_disable_weapons(&mut self, frame: i32, duration: i32) {
-        self.seldom.ares.ares_disable_weapons.start(frame, duration);
+        self.seldom
+            .ares
+            .ares_disable_weapons
+            .start(frame, duration);
     }
 
     #[inline]
@@ -4307,7 +4298,10 @@ impl GameEntity {
         self.seldom.weapon_burst
     }
 
-    pub fn set_weapon_burst_for_test(&mut self, burst: crate::sim::combat::burst::WeaponBurst) {
+    pub fn set_weapon_burst_for_test(
+        &mut self,
+        burst: crate::sim::combat::burst::WeaponBurst,
+    ) {
         self.seldom.weapon_burst = burst;
     }
 
@@ -4356,8 +4350,7 @@ impl GameEntity {
         slowdown: i32,
         angle: crate::util::fixed_math::SimFixed,
     ) {
-        self.flight_attitude_mut()
-            .approach(distance, slowdown, angle);
+        self.flight_attitude_mut().approach(distance, slowdown, angle);
     }
 
     pub fn install_infantry_for_test(

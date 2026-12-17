@@ -1,8 +1,6 @@
 //! Focused Kratos aircraft attitude / spawn facing behavior tests.
 
-use super::kratos_attitude::{
-    dir_normalized_16, dir_raw_radian, on_update, on_update_end, radians_to_dir16,
-};
+use super::kratos_attitude::{on_update, on_update_end};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -48,12 +46,6 @@ fn spawn_plane(
     plane
 }
 
-fn expected_relative(owner_raw: u16, index: i32) -> u16 {
-    let target = dir_normalized_16(index);
-    let angle = (dir_raw_radian(owner_raw) - dir_raw_radian(target)) as f32;
-    radians_to_dir16(angle)
-}
-
 #[test]
 fn spawn_child_takeoff_snaps_and_landing_rotates_relative_to_owner_facing() {
     let extra = "[General]\nKratos=yes\n[AudioVisual]\nDisableAircraftAutoPitch=yes\n\
@@ -94,7 +86,8 @@ fn spawn_child_takeoff_snaps_and_landing_rotates_relative_to_owner_facing() {
         0,
         plane,
     );
-    let landing = expected_relative(0x4000, 10);
+    // Kratos DirNormalized(10) / GetRadian / Radians2Dir from owner 0x4000.
+    let landing = 0xa38f_u16;
     let entity = sim.substrate.entities.get(plane).unwrap();
     assert_eq!(
         sim.substrate
@@ -146,13 +139,255 @@ fn spawn_child_takeoff_snaps_and_landing_rotates_relative_to_owner_facing() {
         0,
         plane,
     );
-    let takeoff = expected_relative(0x4000, 4);
+    // Kratos DirNormalized(4) relative to owner 0x4000.
+    let takeoff = 0x016c_u16;
     let entity = sim.substrate.entities.get(plane).unwrap();
     assert_eq!(
         sim.substrate.entities.body_facing_current(plane, 0),
         Some(takeoff)
     );
     assert_eq!(entity.barrel_facing.unwrap().current(0), takeoff);
+}
+
+fn run_update_end(sim: &mut Simulation, rules: &RuleSet, plane: u64) {
+    on_update_end(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.map.resolved_terrain.as_ref(),
+        rules,
+        0,
+        plane,
+    );
+}
+
+fn facing_pair(sim: &Simulation, plane: u64) -> (u16, u16) {
+    (
+        sim.substrate
+            .entities
+            .body_facing_current(plane, 0)
+            .unwrap_or(0),
+        sim.substrate
+            .entities
+            .get(plane)
+            .unwrap()
+            .barrel_facing
+            .as_ref()
+            .map(|facing| facing.current(0))
+            .unwrap_or(0),
+    )
+}
+
+fn land_plane_under_owner(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    registry: &OverlayTypeRegistry,
+    owner: u64,
+) -> u64 {
+    let plane = spawn_plane(sim, rules, registry, 12, 12);
+    {
+        let entity = sim.substrate.entities.get_mut(plane).unwrap();
+        entity.seldom.spawn_owner_id.set_for_test(Some(owner));
+        entity.locomotor.as_mut().unwrap().begin_fly_landing();
+    }
+    run_update_end(sim, rules, plane);
+    plane
+}
+
+#[test]
+fn landing_facing_uses_owner_category_facing_and_structure_absolute_dir() {
+    let extra = "[General]\nKratos=yes\n[AudioVisual]\nSpawnLandingDir=10\n\
+                 [HORNET]\nSpawnLandingDir=10\n";
+    let (mut sim, rules, registry) = fixture(extra);
+
+    // Structure: absolute DirNormalized(10), ignoring the owner's body facing.
+    let building = sim
+        .spawn_object_with_overlay_registry("CABHUT", "Americans", 10, 12, 0, &rules, &registry)
+        .expect("CABHUT spawns");
+    let plane = land_plane_under_owner(&mut sim, &rules, &registry, building);
+    assert_eq!(facing_pair(&sim, plane), (0x9c70, 0x9c70));
+
+    // Aircraft: reads SecondaryFacing (0x2000), not body facing.
+    let aircraft_owner = spawn_plane(&mut sim, &rules, &registry, 10, 12);
+    sim.substrate
+        .entities
+        .get_mut(aircraft_owner)
+        .unwrap()
+        .barrel_facing
+        .as_mut()
+        .unwrap()
+        .snap(0x2000, 0);
+    let plane = land_plane_under_owner(&mut sim, &rules, &registry, aircraft_owner);
+    assert_eq!(facing_pair(&sim, plane), (0x838f, 0x838f));
+
+    // Jumpjet: reads the declared Jumpjet locomotor's flight facing (0x8000).
+    let jumpjet_owner = sim
+        .spawn_object_with_overlay_registry("JUMPJET", "Americans", 20, 20, 0, &rules, &registry)
+        .expect("JUMPJET spawns");
+    sim.substrate
+        .entities
+        .body_facing_mut_for_test(jumpjet_owner)
+        .unwrap()
+        .snap(0x4000, 0);
+    {
+        let runtime = sim
+            .substrate
+            .entities
+            .get_mut(jumpjet_owner)
+            .unwrap()
+            .locomotor
+            .as_mut()
+            .unwrap()
+            .jumpjet_runtime_mut()
+            .expect("JUMPJET runtime");
+        let mut flight = runtime.flight();
+        flight.facing_mut().snap(0x8000, 0);
+        *runtime = runtime.clone().with_flight_for_test(flight);
+    }
+    let plane = land_plane_under_owner(&mut sim, &rules, &registry, jumpjet_owner);
+    assert_eq!(facing_pair(&sim, plane), (0xe391, 0xe391));
+
+    // A non-Jumpjet declared type ignores a retained Jumpjet runtime facing
+    // (Kratos checks GetTechnoType()->Locomotor) and falls back to body facing.
+    sim.substrate
+        .entities
+        .get_mut(jumpjet_owner)
+        .unwrap()
+        .set_type_ref_for_test(sim.interner.intern("ENGINEER"));
+    let plane = land_plane_under_owner(&mut sim, &rules, &registry, jumpjet_owner);
+    assert_eq!(facing_pair(&sim, plane), (0xa38f, 0xa38f));
+}
+
+fn ready_takeoff_plane(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    registry: &OverlayTypeRegistry,
+    owner_type: &str,
+) -> (u64, u64) {
+    let owner = sim
+        .spawn_object_with_overlay_registry(owner_type, "Americans", 10, 12, 0, rules, registry)
+        .expect("owner spawns");
+    sim.substrate
+        .entities
+        .body_facing_mut_for_test(owner)
+        .unwrap()
+        .snap(0x4000, 0);
+    let plane = spawn_plane(sim, rules, registry, 12, 12);
+    {
+        let entity = sim.substrate.entities.get_mut(plane).unwrap();
+        entity.seldom.spawn_owner_id.set_for_test(Some(owner));
+        let loco = entity.locomotor.as_mut().unwrap();
+        loco.begin_fly_takeoff(0);
+        loco.fly_runtime_mut().unwrap().set_destination_for_test(
+            DriveCoord {
+                x: 14 * 256,
+                y: 12 * 256,
+                z: 0,
+            },
+            true,
+        );
+    }
+    sim.substrate
+        .entities
+        .mission_mut_for_test(plane)
+        .unwrap()
+        .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+    (owner, plane)
+}
+
+#[test]
+fn takeoff_facing_stays_unchanged_when_kratos_guard_conditions_fail() {
+    let base = "[General]\nKratos=yes\n[AudioVisual]\nSpawnTakingOffDir=4\n";
+
+    // Parent RadialFireSegments > 1.
+    let (mut sim, rules, registry) = fixture(
+        "[General]\nKratos=yes\n[AudioVisual]\nSpawnTakingOffDir=4\n\
+         [ENGINEER]\nRadialFireSegments=2\n",
+    );
+    let (_owner, plane) = ready_takeoff_plane(&mut sim, &rules, &registry, "ENGINEER");
+    let before = facing_pair(&sim, plane);
+    run_update_end(&mut sim, &rules, plane);
+    assert_eq!(facing_pair(&sim, plane), before, "RadialFireSegments > 1");
+
+    // Mission outside Guard / AreaGuard.
+    let (mut sim, rules, registry) = fixture(base);
+    let (_owner, plane) = ready_takeoff_plane(&mut sim, &rules, &registry, "ENGINEER");
+    sim.substrate
+        .entities
+        .mission_mut_for_test(plane)
+        .unwrap()
+        .set_current_for_test(MissionId::from_known(MissionType::Sleep), 0);
+    let before = facing_pair(&sim, plane);
+    run_update_end(&mut sim, &rules, plane);
+    assert_eq!(facing_pair(&sim, plane), before, "Sleep mission");
+
+    // Aircraft high above the ground.
+    let (mut sim, rules, registry) = fixture(base);
+    let (_owner, plane) = ready_takeoff_plane(&mut sim, &rules, &registry, "ENGINEER");
+    sim.substrate
+        .entities
+        .get_mut(plane)
+        .unwrap()
+        .position
+        .set_exact_z_leptons_for_test(Some(
+            crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32 + 1,
+        ));
+    let before = facing_pair(&sim, plane);
+    run_update_end(&mut sim, &rules, plane);
+    assert_eq!(facing_pair(&sim, plane), before, "in the air");
+
+    // Ground takeoff requires a retained move order.
+    let (mut sim, rules, registry) = fixture(base);
+    let (_owner, plane) = ready_takeoff_plane(&mut sim, &rules, &registry, "ENGINEER");
+    sim.substrate
+        .entities
+        .get_mut(plane)
+        .unwrap()
+        .locomotor
+        .as_mut()
+        .unwrap()
+        .fly_runtime_mut()
+        .unwrap()
+        .set_destination_for_test(DriveCoord { x: 0, y: 0, z: 0 }, false);
+    let before = facing_pair(&sim, plane);
+    run_update_end(&mut sim, &rules, plane);
+    assert_eq!(facing_pair(&sim, plane), before, "no move order");
+
+    // Missing or dead owner.
+    let (mut sim, rules, registry) = fixture(base);
+    let (_owner, plane) = ready_takeoff_plane(&mut sim, &rules, &registry, "ENGINEER");
+    sim.substrate
+        .entities
+        .get_mut(plane)
+        .unwrap()
+        .seldom
+        .spawn_owner_id
+        .set_for_test(None);
+    let before = facing_pair(&sim, plane);
+    run_update_end(&mut sim, &rules, plane);
+    assert_eq!(facing_pair(&sim, plane), before, "missing owner");
+
+    let (mut sim, rules, registry) = fixture(base);
+    let (owner, plane) = ready_takeoff_plane(&mut sim, &rules, &registry, "ENGINEER");
+    sim.substrate
+        .entities
+        .health_mut_for_test(owner)
+        .unwrap()
+        .set_for_test(0);
+    let before = facing_pair(&sim, plane);
+    run_update_end(&mut sim, &rules, plane);
+    assert_eq!(facing_pair(&sim, plane), before, "dead owner");
+
+    // Dead aircraft itself.
+    let (mut sim, rules, registry) = fixture(base);
+    let (_owner, plane) = ready_takeoff_plane(&mut sim, &rules, &registry, "ENGINEER");
+    sim.substrate
+        .entities
+        .health_mut_for_test(plane)
+        .unwrap()
+        .set_for_test(0);
+    let before = facing_pair(&sim, plane);
+    run_update_end(&mut sim, &rules, plane);
+    assert_eq!(facing_pair(&sim, plane), before, "dead aircraft");
 }
 
 #[test]
@@ -427,6 +662,54 @@ fn crashing_sinking_and_limbo_aircraft_freeze_the_attitude_update() {
             "state {state} must skip the update like IsDeadOrInvisible"
         );
     }
+}
+
+#[test]
+fn eligibility_requires_the_declared_fly_locomotor_not_only_a_retained_runtime() {
+    let extra = "[General]\nKratos=yes\n[AudioVisual]\nDisableAircraftAutoPitch=no\n\
+                 [AircraftTypes]\n0=HORNET\n1=CHOPPER\n\
+                 [CHOPPER]\nStrength=75\nSpeed=12\nSpeedType=Winged\n\
+                 Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n";
+    let (mut sim, rules, registry) = fixture(extra);
+    let plane = spawn_plane(&mut sim, &rules, &registry, 12, 12);
+    {
+        let entity = sim.substrate.entities.get_mut(plane).unwrap();
+        entity.set_type_ref_for_test(sim.interner.intern("CHOPPER"));
+        entity.position.set_exact_z_leptons_for_test(Some(500));
+        let loco = entity.locomotor.as_mut().unwrap();
+        loco.set_fly_target_height(800);
+        loco.fly_runtime_mut().unwrap().set_destination_for_test(
+            DriveCoord {
+                x: 14 * 256,
+                y: 12 * 256,
+                z: 0,
+            },
+            true,
+        );
+    }
+    assert!(
+        !sim.substrate
+            .entities
+            .get(plane)
+            .is_some_and(|entity| super::kratos_attitude::eligible(entity, &rules, &sim.interner)),
+        "CHOPPER declares Drive even though the reused locomotor has a Fly runtime"
+    );
+    on_update(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.map.resolved_terrain.as_ref(),
+        &rules,
+        0,
+        plane,
+    );
+    assert!(
+        sim.substrate
+            .entities
+            .get(plane)
+            .unwrap()
+            .kratos_aircraft_attitude()
+            .is_none()
+    );
 }
 
 #[test]

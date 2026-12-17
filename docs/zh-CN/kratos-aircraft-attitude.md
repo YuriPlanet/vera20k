@@ -24,8 +24,9 @@ SpawnLandingDir=10
   `AircraftAttitude` 组件）；写在步兵、车辆或建筑 section 里的同名键无效。
 - `DisableAircraftAutoPitch=` 默认 `no`：关闭飞行器在上升和下降时自动调整
   俯仰，不影响原有 `PitchAngle` 俯冲低头与抬头。组件只在 **Voxel** 且使用
-  **Fly** 运动器的飞行器上生效；Kratos 开启时默认启用，因此默认的垂直机动也会
-  自动抬头/低头。
+  **Fly** 运动器的飞行器上生效；判定先看类型声明的 `Locomotor=` 是否为 Fly
+  （对齐 Kratos `IsFly`），运行时还要求当前运动器为 Fly，避免停用或切换中的
+  残留状态触发。Kratos 开启时默认启用，因此默认的垂直机动也会自动抬头/低头。
 - `SpawnTakingOffDir=`、`SpawnLandingDir=` 为 16 分圆偏移，默认 `0`。
   Kratos 源码没有范围检查；VERA 将越界值钳制到 `[0, 15]`，避免非法数据进入
   朝向计算。

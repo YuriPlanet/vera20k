@@ -6685,6 +6685,15 @@ mod tests {
             missing.iter().any(|&(_, fill)| fill == &[0][..]),
             "the FireOnce latch conversion emits a zero fill"
         );
+        let fill = missing
+            .iter()
+            .find_map(|&(offset, fill)| (offset == old.len()).then_some(fill))
+            .expect("the direct GameEntity reader reaches absent kratos_aircraft_attitude last");
+        assert_eq!(
+            fill,
+            &[0],
+            "the ghost field consumes the snapshot wire's one-byte absent Option tag"
+        );
     }
 
     #[test]
