@@ -1,0 +1,109 @@
+---
+layout: default
+title: "动画武器、伤害与附着"
+lang: zh-CN
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
+# 动画武器、伤害与附着
+
+这些 Phobos 功能在每个构建中都会运行，并在 Phobos 参与对局时读取相关键
+（`[General] Phobos=yes`、选项设置，或游戏数据中的 Phobos 专属键）。
+`Animation.Weapon=` 与 `Damage.Delay=` 在 Ares 或 Kratos 参与时也会读取；
+当 Phobos 开启时，以下 Phobos 语义优先。原版对局保持原有的动画伤害规则和
+地面图层。
+
+在 `artmd.ini` 中：
+
+```ini
+[Animation]                        ; AnimationType
+Weapon=                            ; WeaponType；不设置或 none 时使用 Warhead=
+Damage.Delay=0                     ; 整数，动画帧
+Damage.DealtByInvoker=             ; 布尔；缺省时回退到 [CombatDamage]
+Damage.ApplyOncePerLoop=no         ; 布尔
+Damage.ApplyFirepowerMult=         ; 布尔；缺省时回退到 [CombatDamage]
+AttachedAnimPosition=default       ; default | center | ground
+Layer.UseObjectLayer=              ; 布尔；不设置时使用 Ground 图层
+```
+
+在 `rulesmd.ini` 中：
+
+```ini
+[CombatDamage]
+AnimDamage.DealtByInvoker=no       ; 布尔
+AnimDamage.ApplyFirepowerMult=no   ; 布尔
+```
+
+## 动画武器
+
+动画造成伤害时，如果 `Weapon=` 指定了存在的武器，则在动画位置引爆该武器的
+抛射体来施加伤害，而不是只用动画自身的 `Warhead=`。伤害值取自动画的
+`Damage=`，不使用武器自身的 `Damage=`；武器的抛射体、弹头、亮光标记和溅射
+行为会生效。未知武器名不会造成伤害，也不会回退到 `Warhead=`；不设置或
+`Weapon=none` 时仍和以前一样使用动画弹头。
+
+## 动画伤害
+
+`Damage.Delay=` 以**动画帧**为单位，而不是游戏帧。`Rate=300` 的动画在游戏帧
+边界推进到下一动画帧，因此延迟随动画播放推进。只有动画伤害至少为 `1.0` 时
+延迟才生效；设为 `0` 会禁用延迟。延迟为 `N` 时，首次伤害落在动画帧 `N - 1`
+（至少为第 1 帧），后续伤害每隔 `N` 个动画帧触发。伤害小于 `1.0` 时保持原有
+的小数累加行为。
+
+`Damage.ApplyOncePerLoop=yes` 时每个动画循环只造成一次伤害，而不是每帧或按
+`Damage.Delay` 间隔造成伤害。每次循环在首个伤害帧按四舍五入后的伤害值命中。
+
+`Damage.DealtByInvoker=` 和 `Damage.ApplyFirepowerMult=` 是可空值：显式值覆盖
+该动画的 `[CombatDamage] AnimDamage.DealtByInvoker=` 与
+`AnimDamage.ApplyFirepowerMult=`；缺省或 `<default>` 继承全局值。两个全局键
+默认均为 `no`。
+
+当伤害记为调用者所造成时：弹头 `AnimList`/`SplashList` 生成的动画调用者为
+开火单位，`DestroyAnim` 调用者为被摧毁单位，暴击动画沿用攻击单位。伤害仍
+作用于原来的目标与所属方；调用者主要用于决定伤害的来源方、效果和火力加成。
+如果调用者已死亡或不存在，仍使用其原所属方结算伤害并施加 Phobos 弹头效果。
+调用者会依次回退到存活的所属对象，再到建筑所属对象的父建筑。没有调用者时，
+伤害使用动画所属方的阵营；动画没有所属方时，使用被附着对象（或其建筑）的
+所属方。
+
+`ApplyFirepowerMult` 会用调用者当前的火力加成系数乘算动画伤害。仅在伤害记为
+调用者所造成且存在火力加成时生效。该系数在首个伤害帧缓存，同一动画后续的
+伤害沿用该值。
+
+## 附着动画位置
+
+`AttachedAnimPosition=` 决定附着动画的位置：
+
+- `default` —— 父对象的逻辑位置；对建筑而言是其最左上角 `#0` 号格。
+- `center` —— 父对象的视觉中心。
+- `ground` —— 父对象的视觉中心，但高度固定为父对象所在格的地面高度。动画
+  仍视为附着于该对象，并跟随其水平移动。
+
+解除附着时位置模式重置为 `default`。未开启 Phobos 时始终保持 `default`。
+
+## 附着动画图层
+
+`Layer.UseObjectLayer=` 选择附着动画的绘制图层：
+
+- 不设置 —— 使用 Ground 图层，与原版附着动画一致。
+- `yes` —— 使用被附着对象的图层（按对象类型与状态，例如飞行单位使用空中
+  图层）；附着于地形的动画仍使用 Ground 图层。
+- `no` —— 使用动画类型自身的 `Layer=`。
+
+未附着的动画继续使用动画类型的 `Layer=`。当持有者的显示被重新提交时会刷新
+图层，因此附着动画会跟随持有者图层的变化。
+
+## 存档
+
+附着动画会保存位置模式和缓存火力系数。旧版本写出的存档加载时使用默认位置
+模式和 `1.0` 系数；冻结的玩家存档 `phobos-anim-weapon-attach.sav` 固定了此
+布局以验证存档兼容性。
+
+## 限制
+
+未知 `Weapon=` 名称不会执行任何效果，也不会像 Phobos 那样创建默认武器。
+附着动画图层刷新覆盖普通以及 Jumpjet/Fly 持有者显示路径；降落伞落地路径
+保持原有的提交方式。

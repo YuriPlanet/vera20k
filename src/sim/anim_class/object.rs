@@ -10,6 +10,10 @@ use crate::sim::timer::CdTimer;
 use crate::util::native_x87::NativeF64Bits;
 use serde::{Deserialize, Serialize};
 
+fn phobos_default_firepower_mult() -> NativeF64Bits {
+    NativeF64Bits::ONE
+}
+
 pub use vera20k_sim_world::sim::anim_class::runtime_state::{
     AnimDisplayState, AnimDrawRuntime, AnimRemap, AnimRuntime,
 };
@@ -87,6 +91,15 @@ pub struct AnimObject {
     /// Phobos `AnimExt::InvokerHouse` (`Ext/Anim/Body.h:29`).
     #[serde(default)]
     pub(super) invoker_house: Option<InternedId>,
+    /// Phobos `AnimExt::FirepowerMult` (`Ext/Anim/Body.h:41`, default 1.0):
+    /// cached invoker firepower multiplier for Phobos animation damage.
+    #[serde(default = "phobos_default_firepower_mult")]
+    pub(super) phobos_firepower_mult: NativeF64Bits,
+    /// Phobos `AttachedAnimPosition` in effect for this attached instance.
+    /// Derived from the current type at attach/type change; `Ground` makes
+    /// `GetCoords` pin Z to the cell floor height.
+    #[serde(default)]
+    pub(super) phobos_attached_position: crate::rules::art_data::AttachedAnimPosition,
     /// Phobos `AnimExt::FromDeathUnit` (`Ext/Anim/Body.h:26`): the anim came
     /// from `AnimTypeExt::ProcessDestroyAnims` (`Ext/AnimType/Body.cpp:55`).
     #[serde(default)]
@@ -353,6 +366,7 @@ impl AnimObject {
         rate_reload: u16,
         frame_timer: CdTimer,
         reverse: bool,
+        attached_position: crate::rules::art_data::AttachedAnimPosition,
     ) {
         let old_end = self.effective_end.max(1);
         let percent = f64::from(self.runtime.current_frame) / f64::from(old_end);
@@ -364,6 +378,7 @@ impl AnimObject {
         self.runtime.constructor_reverse = reverse;
         self.runtime.rate_reload = rate_reload;
         self.runtime.frame_timer = frame_timer;
+        self.phobos_attached_position = attached_position;
         self.damage_accumulator = NativeF64Bits::POSITIVE_ZERO;
     }
 
@@ -538,6 +553,8 @@ impl AnimObject {
             building_anim: false,
             invoker: None,
             invoker_house: None,
+            phobos_firepower_mult: NativeF64Bits::ONE,
+            phobos_attached_position: crate::rules::art_data::AttachedAnimPosition::Default,
             from_death_unit: false,
             death_unit_facing: None,
             death_unit_has_turret: false,
@@ -679,6 +696,10 @@ impl AnimObject {
             self.invoker.hash(hasher);
             self.invoker_house.hash(hasher);
         }
+        if self.phobos_firepower_mult != NativeF64Bits::ONE {
+            b"phobos-anim-firepower-mult-v1".hash(hasher);
+            self.phobos_firepower_mult.hash(hasher);
+        }
         if self.from_death_unit
             || self.death_unit_facing.is_some()
             || self.death_unit_has_turret
@@ -751,21 +772,50 @@ pub(crate) fn anim_owner_sort_term(owner: &crate::sim::game_entity::GameEntity) 
     x.wrapping_add(y)
 }
 
+/// `MapClass::GetCellFloorHeight @ 0x00578080` for Phobos's
+/// `AttachedAnimPosition=ground` override in the virtual `GetCoords` hook.
+/// `query_ground_height` rejects only unsupported slope data; fall back to Z=0
+/// rather than panicking on malformed external terrain. With no terrain (a
+/// headless fixture) there is no map cell, so the flat base height 0 applies.
+pub(super) fn phobos_attached_ground_z(
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    x: i32,
+    y: i32,
+) -> i32 {
+    let Some(terrain) = terrain else {
+        return 0;
+    };
+    crate::sim::movement::ground_pose::query_ground_height(
+        &crate::map::resolved_terrain::NativeCellQuery::canonical(terrain),
+        crate::sim::components::DriveCoord { x, y, z: 0 },
+    )
+    .unwrap_or(0)
+}
+
 pub(crate) fn anim_world_coords(
     anim: &AnimObject,
     entities: &crate::sim::entity_store::EntityStore,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> AnimWorldCoord {
-    let Some((owner, owner_status)) = anim
+    let mut coord = if let Some((owner, owner_status)) = anim
         .owner_entity
         .and_then(|id| entities.get_with_status(id))
-    else {
-        return anim.world_coord;
+    {
+        let owner = anim_owner_world_coords(owner, owner_status.on_bridge(), terrain);
+        AnimWorldCoord {
+            x: anim.world_coord.x.wrapping_add(owner.x),
+            y: anim.world_coord.y.wrapping_add(owner.y),
+            z: anim.world_coord.z.wrapping_add(owner.z),
+        }
+    } else {
+        anim.world_coord
     };
-    let owner = anim_owner_world_coords(owner, owner_status.on_bridge(), terrain);
-    AnimWorldCoord {
-        x: anim.world_coord.x.wrapping_add(owner.x),
-        y: anim.world_coord.y.wrapping_add(owner.y),
-        z: anim.world_coord.z.wrapping_add(owner.z),
+    // Phobos `_GetCenterCoords`: attached Ground animations pin Z to the
+    // floor of their final XY on every GetCoords query.
+    if anim.phobos_attached_position == crate::rules::art_data::AttachedAnimPosition::Ground
+        && (anim.owner_entity.is_some() || anim.owner_terrain.is_some())
+    {
+        coord.z = phobos_attached_ground_z(terrain, coord.x, coord.y);
     }
+    coord
 }

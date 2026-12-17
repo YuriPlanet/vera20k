@@ -194,6 +194,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Nonprovocative warheads](phobos-nonprovocative-warheads.md) (`[Warhead] Nonprovocative`)
 - [Berserk on allies](phobos-allow-berzerk-on-allies.md) (`[CombatDamage] AllowBerzerkOnAllies`)
 - [Fire child animations and debris water impact](phobos-anim-fire-and-water.md) (`Scorch=`/`Flamer=` `SmallFire*`/`LargeFire*` keys, `FireAnimDisallowedLandTypes`, `ConstrainFireAnimsToCellSpots`, `AttachFireAnimsToParent`, plus `ExplodeOnWater`, `Warhead.Detonate`, `WakeAnim`, `SplashAnims*` and `ExtraShadow`)
+- [Animation weapons, damage and attachment](phobos-animation-weapon-attach.md) (`Animation.Weapon=`, Phobos `Damage.*` keys, `AttachedAnimPosition=` and `Layer.UseObjectLayer=`)
 
 ## Reference only
 

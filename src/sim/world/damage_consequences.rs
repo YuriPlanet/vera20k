@@ -491,6 +491,14 @@ pub(crate) fn admit_explosion_effect(
             if let (Some(id), Some(creator)) = (anim, fx.kratos_creator) {
                 substrate.set_anim_kratos_creator(id, Some(creator));
             }
+            // Phobos `SetInvoker(pOwner)` for AnimList/SplashList animations:
+            // the invoker House is the firing Techno's owner at that moment.
+            if rules.phobos()
+                && let (Some(id), Some(invoker)) = (anim, fx.invoker)
+                && let Some(house) = substrate.entities.get(invoker).map(|entity| entity.owner())
+            {
+                substrate.set_anim_invoker(id, Some(invoker), Some(house));
+            }
             ExplosionAdmission { anim }
         }
     }

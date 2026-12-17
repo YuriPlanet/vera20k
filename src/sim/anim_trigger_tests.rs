@@ -312,7 +312,14 @@ fn retail_trigger_anim_and_retained_no_effects_next_match_original_until_cleanup
         assert_state(&sim, id, &row["initial"], label);
         assert_sound_calls(&rules, &sim, &row["constructor_calls"], label);
         assert_eq!(
-            anim_display_layer(&sim.substrate.anims, &sim.interner, id, &rules),
+            anim_display_layer(
+                &sim.substrate.anims,
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.map.resolved_terrain.as_ref(),
+                id,
+                &rules,
+            ),
             Some(crate::sim::world::display_layers::DisplayLayer::TOP)
         );
         sim.sound_events.clear_for_test();

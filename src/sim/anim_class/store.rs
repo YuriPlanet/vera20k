@@ -286,6 +286,27 @@ impl AnimStore {
         another
     }
 
+    /// Every animation attached to `owner`, shared anims in Anim array order
+    /// and then attached presentation anims. Phobos
+    /// `TechnoExt::UpdateAttachedAnimLayers` scans the Anim array this way
+    /// after a parent resubmits its display, so `Layer.UseObjectLayer=`
+    /// follows a parent that changes layer.
+    pub(crate) fn attached_anim_ids(&self, owner: u64) -> SmallVec<[AnimId; 4]> {
+        let mut ids = SmallVec::new();
+        if self.owner_counts.get(&owner).is_some() {
+            ids.extend(
+                self.anims
+                    .iter()
+                    .filter(|(_, anim)| anim.owner_entity == Some(owner))
+                    .map(|(&id, _)| id),
+            );
+        }
+        if let Some(presented) = self.presented_owners.get(&owner) {
+            ids.extend(presented.iter().copied());
+        }
+        ids
+    }
+
     /// Store the independently owned attached-Bullet pointer (+0x17C).
     pub(super) fn set_attached_bullet(&mut self, id: AnimId, bullet: Option<u64>) -> bool {
         let Some(anim) = self.get_mut(id) else {
@@ -359,14 +380,15 @@ impl AnimStore {
                 let resolved = match cached {
                     Some((cached_type, entry)) if cached_type == anim.type_id => entry,
                     _ => {
-                        let entry = interner
-                            .anim_type_config_handle(anim.type_id, rules)
-                            .map(|handle| {
-                                (
-                                    rules.art().anim_config(handle),
-                                    interner.is_drop_zone_anim(handle, rules),
-                                )
-                            });
+                        let entry =
+                            interner
+                                .anim_type_config_handle(anim.type_id, rules)
+                                .map(|handle| {
+                                    (
+                                        rules.art().anim_config(handle),
+                                        interner.is_drop_zone_anim(handle, rules),
+                                    )
+                                });
                         cached = Some((anim.type_id, entry));
                         entry
                     }
@@ -647,11 +669,7 @@ fn uncount_owner(counts: &mut LookupMap<u64, u32>, owner: Option<u64>) {
     }
 }
 
-fn add_presented_owner(
-    index: &mut LookupMap<u64, SmallVec<[AnimId; 2]>>,
-    owner: u64,
-    id: AnimId,
-) {
+fn add_presented_owner(index: &mut LookupMap<u64, SmallVec<[AnimId; 2]>>, owner: u64, id: AnimId) {
     let ids = index.entry(owner).or_default();
     if !ids.contains(&id) {
         ids.push(id);

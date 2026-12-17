@@ -375,6 +375,7 @@ impl DeathAnimations<'_> {
             world_z: spawn.coord.z,
             z_adjust: crate::sim::anim_class::COMBAT_EXPLOSION_Z_ADJUST,
             owner_house: None,
+            invoker: None,
             kratos_creator: spawn.kratos_creator,
             death: Some(spawn),
         });

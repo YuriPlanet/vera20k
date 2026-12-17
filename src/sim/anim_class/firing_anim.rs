@@ -112,6 +112,16 @@ pub(super) fn update_as_firing_anim(
     } else {
         None
     };
+    let new_attached_position = new_type.map(|type_id| {
+        if rules.phobos() {
+            interner.anim_type_config(type_id, rules).map_or(
+                crate::rules::art_data::AttachedAnimPosition::Default,
+                |config| config.phobos_attached_anim_position,
+            )
+        } else {
+            crate::rules::art_data::AttachedAnimPosition::Default
+        }
+    });
     let next_location = if facing_changed || coords != tracking.last_coords {
         // Phobos stores LastFacing and swaps Type before calling GetFLH;
         // with no owner type in the rules there is no GetFLH to ask, so
@@ -156,6 +166,9 @@ pub(super) fn update_as_firing_anim(
         }
         if let Some(new_type) = new_type {
             anim.type_id = new_type;
+            if let Some(position) = new_attached_position {
+                anim.phobos_attached_position = position;
+            }
         }
         if let Some(location) = next_location {
             tracking.last_coords = coords;

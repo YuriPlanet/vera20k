@@ -1021,3 +1021,245 @@ fn combat_anim_shadow_endpoint_retires_in_runtime_and_survives_restore() {
     }
     assert_eq!(run(false), run(true));
 }
+
+// ---- Phobos AttachedAnimPosition and Layer.UseObjectLayer ----
+
+fn phobos_attach_scene(
+    anim_props: &str,
+    phobos: bool,
+) -> (Simulation, RuleSet, u64, crate::sim::intern::InternedId) {
+    let mut rules = runtime_rules(&format!("[A]\nLayer=Top\n{anim_props}"), &[("A", 8)]);
+    rules.set_phobos_for_test(phobos);
+    let mut sim = Simulation::with_seed(0);
+    let house = sim.interner.intern("HOUSE");
+    let unit = sim.interner.intern("UNIT");
+    let id = sim.substrate.allocate_stable_id();
+    sim.substrate
+        .entities
+        .insert_pair(GameEntity::new_at_frame_zero_for_test(
+            id,
+            12,
+            12,
+            0,
+            0,
+            house,
+            Health::new(100),
+            unit,
+            EntityCategory::Unit,
+            0,
+            5,
+            false,
+        ));
+    resubmit_entity_display_for_test(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.map.resolved_terrain,
+        id,
+    );
+    let type_id = sim.interner.intern("A");
+    (sim, rules, id, type_id)
+}
+
+fn phobos_spawn_attached_anim(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: u64,
+    type_id: crate::sim::intern::InternedId,
+    coord: AnimWorldCoord,
+) -> AnimId {
+    spawn_anim_at_world(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        rules,
+        AnimClassSpawnDescriptor {
+            owner: Some(owner),
+            ..runtime_descriptor(type_id, 0)
+        },
+        coord,
+    )
+    .unwrap()
+}
+
+#[test]
+fn phobos_attached_anim_position_default_center_ground_and_detach() {
+    use crate::rules::art_data::AttachedAnimPosition;
+    let coord = AnimWorldCoord {
+        x: 2816,
+        y: 2944,
+        z: 500,
+    };
+    let (mut sim, rules, owner, type_id) =
+        phobos_attach_scene("AttachedAnimPosition=default\n", true);
+    let terrain = crate::map::resolved_terrain::test_retail_clear_grid(64, 64);
+    sim.install_resolved_terrain_for_new_map(terrain);
+    let anim = phobos_spawn_attached_anim(&mut sim, &rules, owner, type_id, coord);
+    let owner_coord = {
+        let (entity, status) = sim.substrate.entities.get_with_status(owner).unwrap();
+        crate::sim::movement::ground_pose::object_get_coords(
+            entity,
+            status.on_bridge(),
+            sim.map.resolved_terrain.as_ref(),
+        )
+    };
+    assert_eq!(
+        sim.anim(anim).unwrap().phobos_attached_position,
+        AttachedAnimPosition::Default
+    );
+    assert_eq!(
+        anim_world_coords(
+            sim.anim(anim).unwrap(),
+            &sim.substrate.entities,
+            sim.map.resolved_terrain.as_ref()
+        ),
+        coord,
+        "Default keeps the stock owner-relative location"
+    );
+    assert_eq!(
+        sim.anim(anim).unwrap().world_coord.x,
+        coord.x - owner_coord.x
+    );
+
+    for (position, expected) in [
+        (AttachedAnimPosition::Center, AttachedAnimPosition::Center),
+        (AttachedAnimPosition::Ground, AttachedAnimPosition::Ground),
+    ] {
+        let text = if expected == AttachedAnimPosition::Center {
+            "center"
+        } else {
+            "ground"
+        };
+        let (mut sim, rules, owner, type_id) =
+            phobos_attach_scene(&format!("AttachedAnimPosition={text}\n"), true);
+        let terrain = crate::map::resolved_terrain::test_retail_clear_grid(64, 64);
+        sim.install_resolved_terrain_for_new_map(terrain);
+        // Give the unit's cell a raised floor so ground pinning is observable.
+        sim.map
+            .resolved_terrain
+            .as_mut()
+            .unwrap()
+            .cell_mut_for_test(12, 12)
+            .unwrap()
+            .level = 4;
+        let anim = phobos_spawn_attached_anim(&mut sim, &rules, owner, type_id, coord);
+        let (owner_entity, status) = sim.substrate.entities.get_with_status(owner).unwrap();
+        let owner_coord = crate::sim::movement::ground_pose::object_get_coords(
+            owner_entity,
+            status.on_bridge(),
+            sim.map.resolved_terrain.as_ref(),
+        );
+        let expected_ground = crate::sim::anim_class::object::phobos_attached_ground_z(
+            sim.map.resolved_terrain.as_ref(),
+            owner_coord.x,
+            owner_coord.y,
+        );
+        let world = anim_world_coords(
+            sim.anim(anim).unwrap(),
+            &sim.substrate.entities,
+            sim.map.resolved_terrain.as_ref(),
+        );
+        assert_eq!(sim.anim(anim).unwrap().phobos_attached_position, position);
+        assert_eq!(
+            sim.anim(anim).unwrap().world_coord,
+            AnimWorldCoord { x: 0, y: 0, z: 0 }
+        );
+        assert_eq!(world.x, owner_coord.x);
+        assert_eq!(world.y, owner_coord.y);
+        if expected == AttachedAnimPosition::Ground {
+            assert_eq!(world.z, expected_ground);
+        } else {
+            assert_eq!(world.z, owner_coord.z);
+        }
+        // Detaching converts the attached coordinate to the absolute visual
+        // center and resets the cached position.
+        assert!(set_anim_owner_object(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            sim.map.resolved_terrain.as_ref(),
+            anim,
+            None,
+            &rules,
+        ));
+        assert_eq!(
+            sim.anim(anim).unwrap().phobos_attached_position,
+            AttachedAnimPosition::Default
+        );
+        let detached = anim_world_coords(
+            sim.anim(anim).unwrap(),
+            &sim.substrate.entities,
+            sim.map.resolved_terrain.as_ref(),
+        );
+        assert_eq!((detached.x, detached.y), (owner_coord.x, owner_coord.y));
+        if expected == AttachedAnimPosition::Ground {
+            assert_eq!(world.z, detached.z);
+        }
+    }
+
+    // Phobos off ignores AttachedAnimPosition=center.
+    let (mut sim, rules, owner, type_id) =
+        phobos_attach_scene("AttachedAnimPosition=center\n", false);
+    let anim = phobos_spawn_attached_anim(&mut sim, &rules, owner, type_id, coord);
+    assert_eq!(
+        sim.anim(anim).unwrap().phobos_attached_position,
+        AttachedAnimPosition::Default
+    );
+    assert_eq!(
+        sim.anim(anim).unwrap().world_coord.x,
+        coord.x
+            - crate::sim::movement::ground_pose::object_get_coords(
+                sim.substrate.entities.get(owner).unwrap(),
+                false,
+                sim.map.resolved_terrain.as_ref(),
+            )
+            .x
+    );
+}
+
+#[test]
+fn phobos_layer_use_object_layer_selects_owner_type_or_ground_layer() {
+    use crate::sim::world::display_layers::DisplayLayer;
+    let coord = AnimWorldCoord {
+        x: 2816,
+        y: 2944,
+        z: 0,
+    };
+    for (prop, expected) in [
+        ("Layer.UseObjectLayer=yes\n", DisplayLayer::AIR),
+        ("Layer.UseObjectLayer=no\n", DisplayLayer::TOP),
+        ("", DisplayLayer::GROUND),
+    ] {
+        let (mut sim, rules, owner, type_id) = phobos_attach_scene(prop, true);
+        sim.substrate.entities.get_mut(owner).unwrap().locomotor = Some(
+            crate::sim::movement::locomotor::LocomotorState::for_test_kind(
+                crate::rules::locomotor_type::LocomotorKind::Rocket,
+            ),
+        );
+        let anim = phobos_spawn_attached_anim(&mut sim, &rules, owner, type_id, coord);
+        let layer = anim_display_layer(
+            &sim.substrate.anims,
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.map.resolved_terrain.as_ref(),
+            anim,
+            &rules,
+        );
+        assert_eq!(layer, Some(expected), "{prop:?}");
+    }
+}

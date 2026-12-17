@@ -444,6 +444,17 @@ pub(crate) fn set_anim_owner_object(
         return false;
     };
     let marked = anim.display.marked_on_map;
+    let anim_type_id = anim.type_id;
+    // Phobos `AnimTypeExt::AttachedAnimPosition`. The behavior is active only
+    // while Phobos runs; the ART keys themselves are read in every build.
+    let attached_position = if rules.phobos() {
+        interner.anim_type_config(anim_type_id, rules).map_or(
+            crate::rules::art_data::AttachedAnimPosition::Default,
+            |config| config.phobos_attached_anim_position,
+        )
+    } else {
+        crate::rules::art_data::AttachedAnimPosition::Default
+    };
     // A terrain owner (Ares terrain fire): the same detach, whose
     // last-anim callback is TerrainClass vt+0x17C, Finish_Fire_Death
     // (`0x00424BB0`). Its stored coordinate is already absolute.
@@ -457,8 +468,11 @@ pub(crate) fn set_anim_owner_object(
             terrain_finish_fire_death(terrain_objects, terrain);
         }
         substrate.anims.set_owner_terrain(id, None);
+        if let Some(anim) = substrate.anims.get_mut(id) {
+            anim.phobos_attached_position = crate::rules::art_data::AttachedAnimPosition::Default;
+        }
         if marked {
-            submit_anim_display(substrate, interner, id, rules);
+            submit_anim_display(substrate, interner, resolved_terrain, id, rules);
         }
     }
     let Some(anim) = substrate.anims.get(id) else {
@@ -476,8 +490,9 @@ pub(crate) fn set_anim_owner_object(
         let anim = substrate.anims.get_mut(id).expect("live Anim");
         anim.world_coord = absolute;
         anim.owner_dead_on_attach = false;
+        anim.phobos_attached_position = crate::rules::art_data::AttachedAnimPosition::Default;
         if marked {
-            submit_anim_display(substrate, interner, id, rules);
+            submit_anim_display(substrate, interner, resolved_terrain, id, rules);
         }
     }
     if let Some(owner_id) = new_owner {
@@ -492,10 +507,32 @@ pub(crate) fn set_anim_owner_object(
         if !substrate.entities.contains(owner_id) {
             // A terrain owner: attach without the coordinate conversion
             // (see `AnimObject::owner_terrain`) or the Object+84 flag,
-            // which no terrain reader asks.
+            // which no terrain reader asks. Phobos's hook zeroes Location
+            // for Center/Ground; a terrain is static, so storing the
+            // equivalent absolute coordinate keeps GetCoords identical.
             substrate.display.remove(id);
             substrate.anims.set_owner_terrain(id, Some(owner_id));
-            submit_anim_display(substrate, interner, id, rules);
+            if let Some(anim) = substrate.anims.get_mut(id) {
+                anim.phobos_attached_position = attached_position;
+                if attached_position != crate::rules::art_data::AttachedAnimPosition::Default {
+                    anim.world_coord = if attached_position
+                        == crate::rules::art_data::AttachedAnimPosition::Ground
+                    {
+                        AnimWorldCoord {
+                            x: owner_coord.x,
+                            y: owner_coord.y,
+                            z: super::object::phobos_attached_ground_z(
+                                resolved_terrain,
+                                owner_coord.x,
+                                owner_coord.y,
+                            ),
+                        }
+                    } else {
+                        owner_coord
+                    };
+                }
+            }
+            submit_anim_display(substrate, interner, resolved_terrain, id, rules);
             return true;
         }
         substrate.display.remove(id);
@@ -514,23 +551,34 @@ pub(crate) fn set_anim_owner_object(
         }
         let owner_dead_on_attach = presentation && !substrate.entities.is_object_alive(owner_id);
         let anim = substrate.anims.get_mut(id).expect("live Anim");
-        anim.world_coord = AnimWorldCoord {
-            x: anim.world_coord.x.wrapping_sub(owner_coord.x),
-            y: anim.world_coord.y.wrapping_sub(owner_coord.y),
-            z: anim.world_coord.z.wrapping_sub(owner_coord.z),
-        };
+        anim.world_coord =
+            if attached_position == crate::rules::art_data::AttachedAnimPosition::Default {
+                AnimWorldCoord {
+                    x: anim.world_coord.x.wrapping_sub(owner_coord.x),
+                    y: anim.world_coord.y.wrapping_sub(owner_coord.y),
+                    z: anim.world_coord.z.wrapping_sub(owner_coord.z),
+                }
+            } else {
+                // Phobos 0x424C3D hook: `SetLocation(CoordStruct::Empty)` skips
+                // the stock owner-coordinate subtraction.
+                AnimWorldCoord { x: 0, y: 0, z: 0 }
+            };
         anim.owner_dead_on_attach = owner_dead_on_attach;
+        anim.phobos_attached_position = attached_position;
         substrate.anims.set_owner_entity(id, Some(owner_id));
-        submit_anim_display(substrate, interner, id, rules);
+        submit_anim_display(substrate, interner, resolved_terrain, id, rules);
     }
     true
 }
 
 /// Anim GetLayer424CB0: attached -> Ground; missing type -> Air; otherwise
-/// the current type's layer.
+/// the current type's layer. Phobos's 0x424CB0 hook overrides the attached
+/// case when `Layer.UseObjectLayer=` is set: `yes` follows the parent's
+/// current layer, `no` uses the animation type's own `Layer=`.
 pub(crate) fn submit_anim_display(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
     id: AnimId,
     rules: &RuleSet,
 ) {
@@ -540,7 +588,14 @@ pub(crate) fn submit_anim_display(
         .get(id)
         .is_some_and(AnimObject::is_presentation)
     {
-        let layer = anim_display_layer(&substrate.anims, interner, id, rules);
+        let layer = anim_display_layer(
+            &substrate.anims,
+            &substrate.entities,
+            interner,
+            terrain,
+            id,
+            rules,
+        );
         let order = substrate.display.unshared_order();
         if let Some(anim) = substrate.anims.get_mut(id) {
             anim.presentation = Some(layer);
@@ -548,7 +603,14 @@ pub(crate) fn submit_anim_display(
         }
         return;
     }
-    if let Some(layer) = anim_display_layer(&substrate.anims, interner, id, rules) {
+    if let Some(layer) = anim_display_layer(
+        &substrate.anims,
+        &substrate.entities,
+        interner,
+        terrain,
+        id,
+        rules,
+    ) {
         Simulation::submit_object_display(&mut *substrate, id, layer);
     } else {
         substrate.display.remove(id);
@@ -562,32 +624,70 @@ impl Simulation {
         id: AnimId,
         rules: &RuleSet,
     ) -> Option<crate::sim::world::display_layers::DisplayLayer> {
-        anim_display_layer(&self.substrate.anims, &self.interner, id, rules)
+        anim_display_layer(
+            &self.substrate.anims,
+            &self.substrate.entities,
+            &self.interner,
+            self.map.resolved_terrain.as_ref(),
+            id,
+            rules,
+        )
     }
 }
 
 pub(crate) fn anim_display_layer(
     anims: &AnimStore,
+    entities: &crate::sim::entity_store::EntityStore,
     interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
     id: AnimId,
     rules: &RuleSet,
 ) -> Option<crate::sim::world::display_layers::DisplayLayer> {
     use crate::rules::art_data::AnimLayer;
     use crate::sim::world::display_layers::DisplayLayer;
     let anim = anims.get(id)?;
-    let attached = anim.owner_entity.is_some() || anim.owner_terrain.is_some();
-    if attached {
-        return Some(DisplayLayer::GROUND);
-    }
     let config = interner.anim_type_config(anim.type_id, rules);
-    match config.map(|config| config.layer) {
+    let type_layer = |config: Option<&crate::rules::art_data::AnimTypeRuntimeConfig>| match config
+        .map(|config| config.layer)
+    {
         None => Some(DisplayLayer::AIR),
         Some(AnimLayer::Ground) => Some(DisplayLayer::GROUND),
         Some(AnimLayer::Top) => Some(DisplayLayer::TOP),
         Some(AnimLayer::Other(index)) => {
             u8::try_from(index).ok().and_then(DisplayLayer::from_index)
         }
+    };
+    let attached = anim.owner_entity.is_some() || anim.owner_terrain.is_some();
+    if attached {
+        if rules.phobos()
+            && let Some(use_object_layer) =
+                config.and_then(|config| config.phobos_layer_use_object_layer)
+        {
+            if use_object_layer {
+                if let Some(owner_id) = anim.owner_entity {
+                    if let Some((owner, status)) = entities.get_with_status(owner_id) {
+                        return Some(crate::sim::world::entity_layer(
+                            owner,
+                            status,
+                            terrain,
+                            Some((rules, interner)),
+                        ));
+                    }
+                    // Dangling owners cannot exist in native; fall back to the
+                    // animation type's own layer instead of panicking.
+                    return type_layer(config);
+                }
+                // TerrainClass::InWhichLayer is always Ground.
+                if anim.owner_terrain.is_some() {
+                    return Some(DisplayLayer::GROUND);
+                }
+            } else {
+                return type_layer(config);
+            }
+        }
+        return Some(DisplayLayer::GROUND);
     }
+    type_layer(config)
 }
 
 impl Simulation {

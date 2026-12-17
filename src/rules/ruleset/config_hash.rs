@@ -679,6 +679,21 @@ impl RuleSet {
             )
             .hash(&mut hasher);
         }
+        if self.phobos()
+            && (self.combat_damage.anim_damage_dealt_by_invoker
+                || self.combat_damage.anim_damage_apply_firepower_mult)
+        {
+            // Phobos anim damage attribution/firepower globals change how every
+            // animation's damage is resolved. Tagged only when enabled so a
+            // Phobos game not using them keeps its earlier digest.
+            b"phobos-anim-damage-globals-v1".hash(&mut hasher);
+            self.combat_damage
+                .anim_damage_dealt_by_invoker
+                .hash(&mut hasher);
+            self.combat_damage
+                .anim_damage_apply_firepower_mult
+                .hash(&mut hasher);
+        }
         if self.phobos {
             // `InfantryAutoDeploy` changes whether a computer infantryman
             // leaves the Foot body for the deploy arm. Keep stock data out of
@@ -4134,7 +4149,8 @@ impl RuleSet {
         types.extend(self.art_registry.scheduler_anim_types().iter().cloned());
         let mut phobos_anim_owners = Vec::new();
         let mut phobos_death_fact_flags = Vec::new();
-        let mut phobos_anim_fire = Vec::new();
+let mut phobos_anim_fire = Vec::new();
+        let mut phobos_anim_elements = Vec::new();
         let mut kratos_anim_damage_types = Vec::new();
         for name in types {
             name.hash(hasher);
@@ -4184,7 +4200,7 @@ impl RuleSet {
                         config.phobos_create_unit_inherit_turret_facings,
                     ));
                 }
-                if config.phobos_fire_behavior_custom() {
+if config.phobos_fire_behavior_custom() {
                     phobos_anim_fire.push((
                         name.clone(),
                         (
@@ -4209,6 +4225,26 @@ impl RuleSet {
                         ),
                     ));
                 }
+                let attached_position = config.phobos_attached_anim_position;
+                if config.phobos_layer_use_object_layer.is_some()
+                    || attached_position != crate::rules::art_data::AttachedAnimPosition::Default
+                    || config.phobos_weapon.is_some()
+                    || config.phobos_damage_delay != 0
+                    || config.phobos_damage_dealt_by_invoker.is_some()
+                    || config.phobos_damage_apply_once_per_loop
+                    || config.phobos_damage_apply_firepower_mult.is_some()
+                {
+                    phobos_anim_elements.push((
+                        name,
+                        config.phobos_layer_use_object_layer,
+                        attached_position,
+                        config.phobos_weapon.clone(),
+                        config.phobos_damage_delay,
+                        config.phobos_damage_dealt_by_invoker,
+                        config.phobos_damage_apply_once_per_loop,
+                        config.phobos_damage_apply_firepower_mult,
+                    ));
+                }
             }
         }
         if !phobos_anim_owners.is_empty() {
@@ -4219,9 +4255,13 @@ impl RuleSet {
             b"phobos-anim-death-facts-v1".hash(hasher);
             phobos_death_fact_flags.hash(hasher);
         }
-        if !phobos_anim_fire.is_empty() {
+if !phobos_anim_fire.is_empty() {
             b"phobos-anim-fire-v1".hash(hasher);
             phobos_anim_fire.hash(hasher);
+        }
+        if !phobos_anim_elements.is_empty() {
+            b"phobos-anim-elements-v1".hash(hasher);
+            phobos_anim_elements.hash(hasher);
         }
         if self.kratos() && include_kratos_anim_damage {
             b"kratos-anim-damage-types-v1".hash(hasher);
@@ -4944,5 +4984,42 @@ mod tests {
             no.simulation_config_hash(),
             "ExtraShadow changes only presentation and stays out of the simulation digest"
         );
+    }
+
+    #[test]
+    fn phobos_anim_damage_and_attach_fields_enter_the_config_hash() {
+        let hash = |art: &str, global: &str| {
+            let rules = IniFile::from_str(&format!(
+                "[General]\nPhobos=yes\n{global}[Animations]\n0=KRAT\n"
+            ));
+            let art = IniFile::from_str(&format!("[KRAT]\nRate=450\n{art}"));
+            let mut processed = RuleSet::from_ini_with_fixed_art_for_test(&rules, &art).unwrap();
+            processed.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+            processed.simulation_config_hash()
+        };
+        let base = hash("", "");
+        assert_eq!(base, hash("AttachedAnimPosition=default\n", ""));
+        assert_eq!(
+            base,
+            hash(
+                "Damage.DealtByInvoker=<default>\nDamage.ApplyFirepowerMult=<default>\n",
+                ""
+            )
+        );
+        assert_ne!(base, hash("", "AnimDamage.DealtByInvoker=yes\n"));
+        assert_ne!(base, hash("", "AnimDamage.ApplyFirepowerMult=yes\n"));
+        for art in [
+            "AttachedAnimPosition=center\n",
+            "AttachedAnimPosition=ground\n",
+            "Layer.UseObjectLayer=yes\n",
+            "Layer.UseObjectLayer=no\n",
+            "Damage.Delay=3\n",
+            "Damage.DealtByInvoker=yes\n",
+            "Damage.ApplyOncePerLoop=yes\n",
+            "Damage.ApplyFirepowerMult=yes\n",
+            "Weapon=WZAP\n",
+        ] {
+            assert_ne!(base, hash(art, ""), "{art}");
+        }
     }
 }

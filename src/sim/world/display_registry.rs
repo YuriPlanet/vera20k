@@ -64,11 +64,8 @@ pub(crate) fn entity_layer(
         }
     }
     let raw = position_world_coord(&entity.position);
-    let height = crate::sim::movement::air_movement::current_fly_height(
-        entity,
-        status.on_bridge(),
-        terrain,
-    );
+    let height =
+        crate::sim::movement::air_movement::current_fly_height(entity, status.on_bridge(), terrain);
     let mut adjusted_height = height;
     if kind == Some(LocomotorKind::Jumpjet) && !status.on_bridge() {
         // This map lookup precedes the high-flying gate even when +74 is false.
@@ -314,6 +311,22 @@ impl Simulation {
             Some((rules, interner)),
         );
         Self::submit_object_display(substrate, id, layer);
+        if rules.phobos() {
+            // Phobos TechnoExt::UpdateAttachedAnimLayers (hooked after the
+            // native DisplayClass::Submit at the Jumpjet and Fly locomotion
+            // call sites): resubmit attached anims so
+            // Layer.UseObjectLayer= follows a parent that changed layer.
+            let attached = substrate.anims.attached_anim_ids(id);
+            for anim_id in attached {
+                crate::sim::anim_class::submit_anim_display(
+                    substrate,
+                    interner,
+                    terrain.or(resolved_terrain.as_ref()),
+                    anim_id,
+                    rules,
+                );
+            }
+        }
     }
 }
 
@@ -326,9 +339,9 @@ pub fn entity_display_layer(
     id: u64,
     rules: &RuleSet,
 ) -> Option<DisplayLayer> {
-    entities.get_with_status(id).map(|(entity, status)| {
-        entity_layer(entity, status, terrain, Some((rules, interner)))
-    })
+    entities
+        .get_with_status(id)
+        .map(|(entity, status)| entity_layer(entity, status, terrain, Some((rules, interner))))
 }
 
 impl Simulation {
@@ -552,7 +565,11 @@ mod tests {
                     EntityCategory::Unit
                 },
             );
-            let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
+            let (entity, status) = sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(1)
+                .unwrap();
             entity.position.set_rx_for_test(10);
             entity.position.set_ry_for_test(10);
             entity.position.set_sub_x_for_test(SimFixed::from_num(128));
@@ -606,7 +623,12 @@ mod tests {
             );
             let rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
             assert_eq!(
-                entity_layer(entity, *status, Some(&terrain), Some((&rules, &sim.interner))),
+                entity_layer(
+                    entity,
+                    *status,
+                    Some(&terrain),
+                    Some((&rules, &sim.interner))
+                ),
                 DisplayLayer::from_index(row["layer"].as_u64().unwrap() as u8).unwrap(),
                 "{name}"
             );

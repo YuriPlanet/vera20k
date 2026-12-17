@@ -109,7 +109,8 @@ and executes the saved command before it accepts the fixture.
 | `kratos-anim-damage.sav` | `phobos-warhead-anim` (converted) | `skirmish` |
 | `phobos-parasite-grapple.sav` | `kratos-anim-damage` (converted) | `skirmish` |
 | `phobos-jumpjet-overrides.sav` | `phobos-parasite-grapple` (converted) | `skirmish` |
-| `phobos-mind-control-threat-delay.sav` | current writer (converted from `phobos-jumpjet-overrides`) | `skirmish` |
+| `phobos-mind-control-threat-delay.sav` | `phobos-jumpjet-overrides` (converted) | `skirmish` |
+| `phobos-anim-weapon-attach.sav` | current writer (converted from `phobos-mind-control-threat-delay`) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -447,8 +448,14 @@ The `phobos-mind-control-threat-delay` fixture is the `phobos-jumpjet-overrides`
 world converted through the Phobos mind-control threat-delay writer's migration,
 layout `0x9D4F5675`. It adds `MindControlLink::controlled_threat_frame`, the
 absolute frame through which the victim's original side ignores it as an
-automatic target. Every earlier world converts with zero, no pending delay. It
-is the current writer's frozen player save.
+automatic target. Every earlier world converts with zero, no pending delay.
+
+The `phobos-anim-weapon-attach` fixture is the `phobos-mind-control-threat-delay`
+world converted through the Phobos animation weapon and attachment writer's
+migration, layout `0xAD359A08`. It adds `AnimObject`'s cached Phobos firepower
+multiplier and attached-animation position mode. Every earlier world converts
+with a multiplier of `1.0` and the `default` position mode. It is the current
+writer's frozen player save.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
