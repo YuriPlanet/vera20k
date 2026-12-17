@@ -446,7 +446,7 @@ fn normal_table(normals_mode: u8) -> &'static [[f32; 3]] {
     }
 }
 
-#[cfg(all(test, tests_render_s_z))]
+#[cfg(all(test, tests_render_voxel))]
 mod tests {
     use super::*;
 

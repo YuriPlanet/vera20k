@@ -4525,6 +4525,7 @@ dependencies = [
  "vera20k-headless",
  "vera20k-i18n",
  "vera20k-map",
+ "vera20k-render-voxel",
  "vera20k-rules",
  "vera20k-sim",
  "vera20k-ui",
@@ -4535,6 +4536,17 @@ dependencies = [
  "wgpu",
  "windows",
  "winit",
+]
+
+[[package]]
+name = "vera20k-render-voxel"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "serde_json",
+ "vera20k-assets",
+ "vera20k-map",
+ "vera20k-util",
 ]
 
 [[package]]

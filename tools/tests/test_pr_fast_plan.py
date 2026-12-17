@@ -572,6 +572,9 @@ class TestPrFastPlan(unittest.TestCase):
 
     def test_real_repo_split_engine_crates_route_edits_to_their_own_crate(self):
         cases = (
+            ('src/render/vxl_raster.rs', {'vera20k-render-voxel': ('render-voxel',)}),
+            ('src/render/vxl_shadow_tests.rs', {'vera20k-render-voxel': ('render-voxel',)}),
+            ('src/render/vxl_native.rs', {'vera20k-render-voxel': ('render-voxel',)}),
             ('src/sim/rng.rs', {'vera20k-sim-execution': ('sim-execution',)}),
             ('src/sim/parallel.rs', {'vera20k-sim-execution': ('sim-execution',)}),
             ('src/sim/parallel/tests.rs', {'vera20k-sim-execution': ('sim-execution',)}),

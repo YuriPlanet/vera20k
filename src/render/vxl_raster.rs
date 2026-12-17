@@ -629,7 +629,7 @@ pub fn building_gun_draw_matrices(
     ]
 }
 
-#[cfg(all(test, tests_render_s_z))]
+#[cfg(all(test, tests_render_voxel))]
 #[path = "vxl_building_tests.rs"]
 mod building_tests;
 
@@ -1141,24 +1141,7 @@ pub const SHADOW_STENCIL_INDEX: u8 = 1;
 /// renderer's model-space lighting vector (see `vxl_normals`).
 const SHADOW_LIGHT_OFFSET_PX: f32 = 3.0;
 
-/// Ground shadow stencil. The ordinary flat single-section route follows
-/// original 753F90/754510/756860 corner, 8.8 column and crop ownership.
-/// Its first composed-body mask is applied by UnitAtlas before presentation.
-/// Other geometry retains the approximate occupied-column fallback below.
-/// Final destination darkening is separate: the current voxel fragment uses
-/// a linear-alpha approximation to native packed RGB565 half, not exact half.
-#[cfg(test)]
-pub fn render_vxl_shadow(
-    vxl: &VxlFile,
-    hva: Option<&HvaFile>,
-    params: &VxlRenderParams,
-) -> VxlSprite {
-    if let Some(sprite) = shadow::render(vxl, hva, params, 0, false) {
-        return sprite;
-    }
-    render_legacy_vxl_shadow(vxl, hva, params)
-}
-
+/// Occupied-column shadow for models without encoded spans.
 pub fn render_legacy_vxl_shadow(
     vxl: &VxlFile,
     hva: Option<&HvaFile>,
@@ -1603,7 +1586,7 @@ pub fn hva_to_mat4(raw: &[f32; 12], limb_scale: f32) -> Mat4 {
     )
 }
 
-#[cfg(all(test, tests_render_s_z))]
+#[cfg(all(test, tests_render_voxel))]
 mod tests {
     use super::*;
     use crate::assets::vxl_file::{VxlLimb, VxlVoxel};

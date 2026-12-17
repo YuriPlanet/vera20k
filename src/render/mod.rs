@@ -139,8 +139,7 @@ pub mod voxel_gpu;
 pub mod voxel_image_cache;
 #[cfg(all(test, tests_render_s_z))]
 mod voxel_parity_tests;
-pub mod vxl_normals;
-pub mod vxl_raster;
+pub use vera20k_render_voxel::render::{vxl_normals, vxl_raster};
 pub mod wave_geometry;
 pub mod webgl;
 pub mod xbr;

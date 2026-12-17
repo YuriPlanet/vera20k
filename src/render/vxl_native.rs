@@ -1047,7 +1047,7 @@ impl PreparedDraw {
     }
 }
 
-#[cfg(all(test, tests_render_s_z))]
+#[cfg(all(test, tests_render_voxel))]
 mod tests {
     use super::*;
     use serde_json::Value;
