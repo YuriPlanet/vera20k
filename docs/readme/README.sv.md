@@ -42,7 +42,10 @@ Spelar du på en HarmonyOS-dator? Testa den inofficiella [HRA20K-porten](https:/
 
 ## Status
 
-Skirmish och matcher över LAN och internet fungerar, och VERA20K har redan funktioner som originalet aldrig hade, till exempel formationsorder, terrängdeformation och ett RA2-läge. Moddar och kartor kan också lägga till egen kod med [Wasm-moduler](../en/wasm-modules/guide.md). Kampanjerna är inte klara än. Härnäst vill vi göra klart dem, få stora slag att gå smidigt på äldre datorer och lägga till nya spellägen och funktioner. Vi vill också fixa buggar, förbättra generatorn för slumpkartor och göra gränssnittet bättre, framför allt för multiplayer.
+- **Skirmish och multiplayer:** Skirmish offline (upp till 120 spelare), LAN- och onlinematcher (upp till 30 spelare), med snabbmatch, rankat spel, åskådarläge, repriser och delade arméer.
+- **Kampanjer:** Spelbara både solo och i co-op, även om enskilda uppdrag fortfarande behöver testas och fixas.
+- **Plattformar:** Windows, macOS, Linux och Android, plus en valfri skrivbordslauncher och en [webbläsarförhandsvisning](../en/wasm.md).
+- **Utöver originalet:** VERA AI, förbättrat vägval, formationsorder, [brytbara isflak](../en/ts-ice.md), utökade slumpkartor, ett experimentellt Red Alert 2-läge och [Wasm-moduler](../en/wasm-modules/guide.md).
 
 ## Bidra
 

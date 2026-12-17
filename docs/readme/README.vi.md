@@ -42,7 +42,10 @@ Chơi trên máy tính HarmonyOS? Hãy thử [bản HRA20K không chính thức]
 
 ## Tình trạng
 
-Chế độ Skirmish và các trận qua LAN hoặc Internet đã chơi được. VERA20K còn có những tính năng mà bản gốc chưa từng có, như lệnh đội hình, biến dạng địa hình và chế độ RA2. Mod và bản đồ cũng có thể thêm mã riêng bằng [mô-đun Wasm](../en/wasm-modules/guide.md). Các chiến dịch vẫn chưa xong. Tiếp theo, chúng tôi muốn làm xong chúng, giúp các trận lớn chạy tốt trên máy tính cũ và thêm chế độ chơi và tính năng mới. Chúng tôi cũng muốn sửa lỗi, cải thiện trình tạo bản đồ ngẫu nhiên và làm giao diện tốt hơn, nhất là cho phần chơi nhiều người.
+- **Skirmish và chơi nhiều người:** Chế độ Skirmish ngoại tuyến (tối đa 120 người chơi), các trận qua LAN và trực tuyến (tối đa 30 người chơi), có Ghép nhanh, đấu xếp hạng, chế độ khán giả, phát lại trận đấu và chia sẻ quân đội.
+- **Chiến dịch:** Có thể chơi đơn và phối hợp (co-op), dù từng nhiệm vụ vẫn cần thêm kiểm thử và sửa lỗi.
+- **Nền tảng:** Windows, macOS, Linux và Android, cùng trình khởi chạy máy tính tùy chọn và [bản xem trước trên trình duyệt](../en/wasm.md).
+- **Vượt xa bản gốc:** VERA AI, tìm đường cải tiến, lệnh đội hình, [mặt băng có thể vỡ](../en/ts-ice.md), bản đồ ngẫu nhiên mở rộng, chế độ Red Alert 2 thử nghiệm và [mô-đun Wasm](../en/wasm-modules/guide.md).
 
 ## Đóng góp
 

@@ -43,7 +43,10 @@ HarmonyOS PC kullanıyorsanız IChuJianI'nin resmî olmayan [HRA20K sürümünü
 
 ## Durum
 
-Çatışma modu ile yerel ağ ve internet maçları çalışıyor. VERA20K'de diziliş emirleri, arazi deformasyonu ve RA2 modu gibi orijinal oyunda hiç olmayan özellikler de var. Modlar ve haritalar [Wasm modülleriyle](../en/wasm-modules/guide.md) kendi kodlarını da ekleyebilir. Kampanyalar henüz bitmedi. Sırada onları bitirmek, büyük savaşları eski bilgisayarlarda da akıcı hale getirmek ve yeni oyun modları ve özellikler eklemek var. Ayrıca hataları düzeltmek, rastgele harita oluşturucuyu geliştirmek ve özellikle çok oyunculu oyun için arayüzü iyileştirmek istiyoruz.
+- **Çatışma ve çok oyunculu:** Çevrimdışı çatışma (120 oyuncuya kadar), yerel ağ ve çevrimiçi maçlar (30 oyuncuya kadar); Hızlı Maç, dereceli oyun, izleyici modu, tekrarlar ve paylaşımlı ordular dahil.
+- **Kampanyalar:** Tek başına ve eşli (co-op) oynanabilir, ancak bazı görevler hâlâ test ve düzeltme gerektiriyor.
+- **Platformlar:** Windows, macOS, Linux ve Android; ayrıca isteğe bağlı masaüstü başlatıcısı ve bir [tarayıcı önizlemesi](../en/wasm.md).
+- **Orijinalin ötesinde:** VERA AI, geliştirilmiş yol bulma, diziliş emirleri, [kırılabilir buz tabakaları](../en/ts-ice.md), genişletilmiş rastgele haritalar, deneysel bir Red Alert 2 modu ve [Wasm modülleri](../en/wasm-modules/guide.md).
 
 ## Katkıda bulunma
 
