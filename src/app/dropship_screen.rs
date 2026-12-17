@@ -9,9 +9,10 @@
 //! synchronized record. The cross-dissolves are not drawn.
 
 use crate::render::batch::{BatchTexture, SpriteInstance};
+use crate::render::bit_font::TextWeight;
 use crate::render::chrome_atlas::{
-    ChromeAtlasEntry, ChromePiece, load_palette, load_shp, pack_chrome_atlas, pcx_piece,
-    picture_piece, shp_file_piece, shp_piece, solid_piece,
+    ChromeAtlasEntry, ChromePiece, embedded_picture_piece, load_palette, load_shp,
+    pack_chrome_atlas, pcx_piece, picture_piece, shp_file_piece, shp_piece, solid_piece,
 };
 use crate::render::shell_paint::{push_entry_native, quad};
 use crate::sim::command::Command;
@@ -249,6 +250,147 @@ impl DropshipScreenLayout {
     }
 }
 
+/// The virtual 1024x768 layout of `DropshipStyle=Remastered`, fitted whole
+/// into the window and centered. Coordinates are native pixels so the same
+/// rectangles serve drawing and hit testing; the bit font and cameo quads
+/// follow `scale`.
+/// The virtual 1024x768 layout of `DropshipStyle=Remastered`, fitted whole
+/// into the window and centered. Coordinates are native pixels so the same
+/// rectangles serve drawing and hit testing; the bit font and cameo quads
+/// follow `scale`.
+#[derive(Debug, Clone)]
+struct RemasteredLayout {
+    scale: f32,
+    header: [i32; 4],
+    bottom: [i32; 4],
+    groups: Vec<[i32; 4]>,
+    slots: Vec<[i32; 4]>,
+    slot_images: Vec<[i32; 4]>,
+    catalog: [i32; 4],
+    catalog_header: [i32; 4],
+    catalog_cards: Vec<[i32; 4]>,
+    catalog_images: Vec<[i32; 4]>,
+    up: [i32; 4],
+    down: [i32; 4],
+    rail: [i32; 4],
+    credits: [i32; 4],
+    status: [i32; 4],
+    continue_button: [i32; 4],
+    continue_hit: [i32; 4],
+    hint: [i32; 4],
+}
+
+impl RemasteredLayout {
+    fn new(size: [i32; 2], dropships: usize) -> Self {
+        let scale = (size[0] as f32 / 1024.0)
+            .min(size[1] as f32 / 768.0)
+            .max(0.25);
+        let ox = (size[0] as f32 - 1024.0 * scale) / 2.0;
+        let oy = (size[1] as f32 - 768.0 * scale) / 2.0;
+        let r = |x: f32, y: f32, w: f32, h: f32| -> [i32; 4] {
+            let x0 = (ox + x * scale).round() as i32;
+            let y0 = (oy + y * scale).round() as i32;
+            let x1 = (ox + (x + w) * scale).round() as i32;
+            let y1 = (oy + (y + h) * scale).round() as i32;
+            [x0, y0, (x1 - x0).max(1), (y1 - y0).max(1)]
+        };
+        let n = dropships.min(3);
+        let (group_h, group_gap, start_y, card_h, cameo_w, cameo_h, row_gap): (
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+        ) = match n {
+            0 | 1 => (236.0, 0.0, 110.0, 98.0, 96.0, 72.0, 18.0),
+            2 => (236.0, 16.0, 104.0, 98.0, 96.0, 72.0, 18.0),
+            _ => (174.0, 6.0, 94.0, 72.0, 64.0, 48.0, 8.0),
+        };
+        let mut groups = Vec::with_capacity(n);
+        let mut slots = Vec::with_capacity(n * 5);
+        let mut slot_images = Vec::with_capacity(n * 5);
+        let x = 22.0;
+        let y0 = start_y;
+        let grid_h = 2.0 * card_h + row_gap;
+        let card_top = ((group_h - grid_h) / 2.0).max(0.0);
+        for ship in 0..n {
+            let group = r(x, y0 + ship as f32 * (group_h + group_gap), 432.0, group_h);
+            groups.push(group);
+            let gy = y0 + ship as f32 * (group_h + group_gap) + card_top;
+            for slot in 0..5 {
+                let (col, row) = if slot < 2 {
+                    (slot, 0.0)
+                } else {
+                    (slot - 2, 1.0)
+                };
+                let gx = x + 17.0 + col as f32 * 136.0;
+                let cy = gy + row * (card_h + row_gap);
+                let card = r(gx, cy, 126.0, card_h);
+                let image_y = cy + if n <= 2 { 4.0 } else { 3.0 };
+                let image = r(gx + (126.0 - cameo_w) / 2.0, image_y, cameo_w, cameo_h);
+                slots.push(card);
+                slot_images.push(image);
+            }
+        }
+        let mut catalog_cards = Vec::with_capacity(8);
+        let mut catalog_images = Vec::with_capacity(8);
+        for i in 0..8 {
+            let col = (i % 2) as f32;
+            let row = (i / 2) as f32;
+            let cx = 762.0 + col * 116.0;
+            let cy = 88.0 + row * 128.0;
+            catalog_cards.push(r(cx, cy, 108.0, 118.0));
+            catalog_images.push(r(cx + 6.0, cy + 6.0, 96.0, 72.0));
+        }
+        Self {
+            scale,
+            header: r(22.0, 16.0, 688.0, 64.0),
+            bottom: r(18.0, 654.0, 988.0, 98.0),
+            groups,
+            slots,
+            slot_images,
+            catalog: r(716.0, 16.0, 286.0, 634.0),
+            catalog_header: r(730.0, 24.0, 258.0, 28.0),
+            catalog_cards,
+            catalog_images,
+            up: r(728.0, 60.0, 26.0, 28.0),
+            down: r(728.0, 606.0, 26.0, 28.0),
+            rail: r(739.0, 96.0, 4.0, 500.0),
+            credits: r(590.0, 666.0, 204.0, 52.0),
+            status: r(36.0, 670.0, 540.0, 62.0),
+            continue_button: r(812.0, 664.0, 182.0, 44.0),
+            continue_hit: r(804.0, 658.0, 198.0, 72.0),
+            hint: r(790.0, 714.0, 226.0, 20.0),
+        }
+    }
+
+    fn hit(&self, point: [i32; 2], dropships: usize) -> Option<Hit> {
+        for (i, card) in self.catalog_cards.iter().enumerate() {
+            if contains(*card, point) {
+                return Some(Hit::Cameo(i));
+            }
+        }
+        if contains(self.up, point) {
+            return Some(Hit::Up);
+        }
+        if contains(self.down, point) {
+            return Some(Hit::Down);
+        }
+        for k in 0..dropships.min(3) * SLOTS_PER_DROPSHIP {
+            if self.slots.get(k).is_some_and(|card| contains(*card, point)) {
+                return Some(Hit::Slot(k));
+            }
+        }
+        contains(self.continue_hit, point).then_some(Hit::Continue)
+    }
+
+    fn over_list(&self, point: [i32; 2]) -> bool {
+        contains(self.catalog, point)
+    }
+}
+
 fn contains(r: [i32; 4], p: [i32; 2]) -> bool {
     p[0] >= r[0]
         && p[1] >= r[1]
@@ -393,6 +535,13 @@ struct Art {
     green: Vec<Vec<ChromeAtlasEntry>>,
 }
 
+/// The original hangar aircraft illustration compiled into the program and
+/// uploaded once per screen for `DropshipStyle=Remastered`.
+struct RemasteredBackdrop {
+    texture: BatchTexture,
+    image: ChromeAtlasEntry,
+}
+
 /// Where a dragged unit came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DragSource {
@@ -457,6 +606,10 @@ pub(crate) struct DropshipScreen {
     committed_at_ms: u64,
     /// `DropshipStyle=Sidebar`: the side's right-edge column.
     pub(crate) column: Option<SidebarColumn>,
+    /// `DropshipStyle=Remastered`: the full-window dark-glass screen.
+    remastered: bool,
+    /// Original hangar aircraft backdrop for Remastered.
+    remastered_art: Option<RemasteredBackdrop>,
     /// Whole-pixel hangar scale for the cached sidebar window size.
     hangar_scale: i32,
 }
@@ -478,6 +631,27 @@ impl DropshipScreen {
             .dropship_loadouts()
             .settings(house)
             .starting_dropships();
+        let remastered = runtime.resources.rules.general.dropship_remastered;
+        let remastered_art = if remastered {
+            embedded_picture_piece(
+                include_bytes!("dropship_remastered_hangar.png"),
+                "remastered hangar",
+            )
+            .and_then(|piece| {
+                let (texture, entries) = pack_chrome_atlas(
+                    &renderer.gpu,
+                    &renderer.batch_renderer,
+                    "Dropship remastered hangar",
+                    &[piece],
+                )?;
+                Some(RemasteredBackdrop {
+                    texture,
+                    image: *entries.first()?,
+                })
+            })
+        } else {
+            None
+        };
         // VERA's look keys for the House's country (PR 2270's art keys).
         let look = sim
             .houses()
@@ -606,6 +780,8 @@ impl DropshipScreen {
             committed: false,
             committed_at_ms: 0,
             column: None,
+            remastered,
+            remastered_art,
             hangar_scale: 1,
             opened_layout: DropshipScreenLayout::default(),
             edit: None,
@@ -615,7 +791,9 @@ impl DropshipScreen {
         };
         screen.opened_layout = screen.layout.clone();
         // `DropshipStyle=Sidebar`, when the side's sidebar art is loaded.
-        if runtime.resources.rules.general.dropship_sidebar
+        // Remastered draws its own layout and never takes the sidebar column.
+        if !remastered
+            && runtime.resources.rules.general.dropship_sidebar
             && let Some((atlas, spec)) = sidebar
             && let Some(art) = SidebarPageArt::of(atlas)
         {
@@ -648,6 +826,9 @@ impl DropshipScreen {
 
     /// Keep the sidebar's render and hit coordinates aligned on resize.
     fn layout_for(&mut self, size: [i32; 2]) {
+        if self.remastered {
+            return;
+        }
         let Some(column) = &self.column else { return };
         if column.screen_size == Some(size) {
             return;
@@ -670,8 +851,30 @@ impl DropshipScreen {
         self.candidates.get(self.top + cameo)
     }
 
-    /// The sell zone: the whole sidebar column or the classic list and arrows.
-    fn over_list(&self, point: [i32; 2], origin: [i32; 2]) -> bool {
+    /// The hit region under `point`: Remastered uses its own fitted layout,
+    /// Classic/Sidebar use the native layout.
+    fn hit_at(&self, point: [i32; 2], size: [i32; 2]) -> Option<Hit> {
+        if self.remastered {
+            RemasteredLayout::new(size, usize::from(self.draft.dropships()))
+                .hit(point, usize::from(self.draft.dropships()))
+        } else {
+            self.layout.hit(
+                point,
+                self.origin(size),
+                self.hangar_scale,
+                self.column.is_some(),
+                usize::from(self.draft.dropships()),
+            )
+        }
+    }
+
+    /// The sell zone: the whole sidebar column, Remastered's catalog tray, or
+    /// the classic list and arrows.
+    fn over_list(&self, point: [i32; 2], origin: [i32; 2], size: [i32; 2]) -> bool {
+        if self.remastered {
+            return RemasteredLayout::new(size, usize::from(self.draft.dropships()))
+                .over_list(point);
+        }
         if let Some(column) = &self.column
             && let Some(size) = column.screen_size
         {
@@ -800,6 +1003,14 @@ impl DropshipScreen {
 
     /// The shared Edit Layout binding enters or cancels this screen's mode.
     pub(crate) fn toggle_layout_edit(&mut self) {
+        if self.remastered {
+            if !self.committed {
+                self.show_edit_status(
+                    "Layout editing is available in Classic and Sidebar styles".into(),
+                );
+            }
+            return;
+        }
         // A live unit drag has already lifted a unit from the draft. Let its
         // release settle before switching the pointer to layout editing.
         if self.edit.is_none() && self.drag.as_ref().is_some_and(|drag| drag.active) {
@@ -949,13 +1160,7 @@ impl DropshipScreen {
             self.edit_pointer(point, origin, down);
             return false;
         }
-        let hit = self.layout.hit(
-            point,
-            origin,
-            self.hangar_scale,
-            self.column.is_some(),
-            usize::from(self.draft.dropships()),
-        );
+        let hit = self.hit_at(point, size);
         if self.committed {
             // Locked: hovering still shows the tooltip.
             self.hovered_cameo = None;
@@ -1016,7 +1221,7 @@ impl DropshipScreen {
             Some(false) => {
                 let pressed = self.pressed.take();
                 if let Some(drag) = self.drag.take() {
-                    self.release(drag, hit, point, origin, keys, rules);
+                    self.release(drag, hit, point, size, origin, keys, rules);
                     return false;
                 }
                 match pressed.filter(|pressed| Some(*pressed) == hit) {
@@ -1043,6 +1248,7 @@ impl DropshipScreen {
         drag: Drag,
         hit: Option<Hit>,
         point: [i32; 2],
+        size: [i32; 2],
         origin: [i32; 2],
         keys: &crate::sim::dropship_loadout::DropshipLoadouts,
         rules: &crate::rules::ruleset::RuleSet,
@@ -1071,7 +1277,7 @@ impl DropshipScreen {
                 self.draft
                     .drop_from_slot(keys, rules, from, slot, &drag.ty, drag.origin)
             }
-            (_, DragSource::Slot(_)) if self.over_list(point, origin) => {
+            (_, DragSource::Slot(_)) if self.over_list(point, origin, size) => {
                 // Dropped back on the list: sold (refunded when lifted).
                 self.sound = Some(UiSound::Sell);
                 return;
@@ -1102,13 +1308,7 @@ impl DropshipScreen {
             return;
         }
         self.layout_for(size);
-        let hit = self.layout.hit(
-            point,
-            self.origin(size),
-            self.hangar_scale,
-            self.column.is_some(),
-            usize::from(self.draft.dropships()),
-        );
+        let hit = self.hit_at(point, size);
         let sold = match hit {
             Some(Hit::Slot(k)) => self.draft.remove(keys, rules, k),
             Some(Hit::Cameo(i)) => match self.candidate(i).cloned() {
@@ -1546,18 +1746,19 @@ pub(crate) fn render(
         renderer.render_width(state.frontend.chrome.screen()) as i32,
         renderer.render_height(state.frontend.chrome.screen()) as i32,
     ];
-    if let Some(screen) = state
-        .match_state
-        .dropship_screen
-        .as_mut()
-    {
-        screen.layout_for(size);
-    }
-    let Some(screen) = state
+    if state
         .match_state
         .dropship_screen
         .as_ref()
-    else {
+        .is_some_and(|screen| screen.remastered)
+    {
+        render_remastered(state, encoder, destination, size, cursor_frame);
+        return;
+    }
+    if let Some(screen) = state.match_state.dropship_screen.as_mut() {
+        screen.layout_for(size);
+    }
+    let Some(screen) = state.match_state.dropship_screen.as_ref() else {
         return;
     };
     let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
@@ -1585,7 +1786,10 @@ pub(crate) fn render(
     // `DropshipStyle=Sidebar`: one strip beside the cropped hangar.
     let column = screen.column.as_ref();
     let sidebar_art = column.and_then(|_| {
-        crate::app::presentation::sidebar_render::current_sidebar_chrome(state.match_state.presentation_view(), rules)
+        crate::app::presentation::sidebar_render::current_sidebar_chrome(
+            state.match_state.presentation_view(),
+            rules,
+        )
     });
     let mut chrome = Vec::new();
     if let (Some(column), Some(atlas)) = (column, sidebar_art) {
@@ -1911,7 +2115,7 @@ pub(crate) fn render(
     if let Some(drag) = drag {
         let rect = [screen.cursor[0] - 30, screen.cursor[1] - 24, 60, 48];
         let color = if matches!(drag.source, DragSource::Slot(_))
-            && screen.over_list(screen.cursor, origin)
+            && screen.over_list(screen.cursor, origin, size)
         {
             RED
         } else {
@@ -2056,6 +2260,1456 @@ pub(crate) fn render(
     });
     // ShowCursor at the Ares 0x4B769B hook: offer the shell image to the
     // window system, or paint mouse.sha in the frame when it cannot take it.
+    if let Some(index) = cursor_frame
+        && let Some(cursor) = state.match_state.match_presentation.shell_cursor()
+        && let Some(sequence) = cursor.get(crate::app::types::CursorId::Default)
+    {
+        if let (Some(frame), Some(first)) = (sequence.frames.get(index), sequence.frames.first()) {
+            let instance = SpriteInstance {
+                position: [
+                    state.match_state.input.cursor_x() - sequence.hotspot[0],
+                    state.match_state.input.cursor_y() - sequence.hotspot[1],
+                ],
+                size: [frame.width, frame.height],
+                uv_origin: [0.0; 2],
+                uv_size: [1.0; 2],
+                depth: 0.0,
+                tint: [1.0; 3],
+                alpha: 1.0,
+                ..Default::default()
+            };
+            draws.push(TexturedDraw {
+                texture: &first.texture,
+                instances: vec![instance],
+            });
+        }
+    }
+    let view = destination.create_view(&wgpu::TextureViewDescriptor::default());
+    encode_sprite_pass(
+        &renderer.gpu,
+        &renderer.batch_renderer,
+        encoder,
+        (&view, renderer.depth_target.view()),
+        "Dropship loadout",
+        &draws,
+    );
+    if advance(&mut state.match_state, now) {
+        let source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
+        );
+        crate::app::App::enter_in_game_menu_state(
+            &mut state.platform,
+            &state.config,
+            &state.renderer,
+            &mut state.shell_art,
+            &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &mut state.match_state,
+            source,
+            &state.shell_rules,
+            &state.process_assets,
+            &state.strings,
+            &mut state.audio,
+            &state.persistence,
+            &mut state.settings,
+            crate::ui::pause_menu::InGameMenuState::Closed,
+        );
+    }
+}
+
+const NEO_DEEP: [f32; 3] = [0.012, 0.026, 0.055];
+const NEO_STEEL_HI: [f32; 3] = [0.78, 0.86, 0.94];
+const NEO_STEEL: [f32; 3] = [0.38, 0.48, 0.59];
+const NEO_GOLD: [f32; 3] = [0.93, 0.68, 0.26];
+const NEO_GOLD_HI: [f32; 3] = [1.0, 0.88, 0.48];
+const NEO_CYAN: [f32; 3] = [0.34, 0.80, 1.0];
+const NEO_TEXT: [f32; 3] = [0.94, 0.97, 1.0];
+const NEO_MUTED: [f32; 3] = [0.42, 0.54, 0.68];
+
+fn neo_gradient(
+    out: &mut Vec<SpriteInstance>,
+    r: [i32; 4],
+    top: [f32; 4],
+    bottom: [f32; 4],
+    bands: i32,
+) {
+    if r[2] <= 0 || r[3] <= 0 || bands <= 0 {
+        return;
+    }
+    for band in 0..bands {
+        let y0 = r[1] + r[3] * band / bands;
+        let y1 = r[1] + r[3] * (band + 1) / bands;
+        if y1 <= y0 {
+            continue;
+        }
+        let t = if bands > 1 {
+            band as f32 / (bands - 1) as f32
+        } else {
+            0.0
+        };
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        filled(
+            out,
+            [r[0], y0, r[2], y1 - y0],
+            [
+                mix(top[0], bottom[0]),
+                mix(top[1], bottom[1]),
+                mix(top[2], bottom[2]),
+            ],
+            mix(top[3], bottom[3]),
+        );
+    }
+}
+
+fn neo_hgradient(
+    out: &mut Vec<SpriteInstance>,
+    r: [i32; 4],
+    left: [f32; 4],
+    right: [f32; 4],
+    bands: i32,
+) {
+    if r[2] <= 0 || r[3] <= 0 || bands <= 0 {
+        return;
+    }
+    for band in 0..bands {
+        let x0 = r[0] + r[2] * band / bands;
+        let x1 = r[0] + r[2] * (band + 1) / bands;
+        if x1 <= x0 {
+            continue;
+        }
+        let t = if bands > 1 {
+            band as f32 / (bands - 1) as f32
+        } else {
+            0.5
+        };
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        filled(
+            out,
+            [x0, r[1], x1 - x0, r[3]],
+            [
+                mix(left[0], right[0]),
+                mix(left[1], right[1]),
+                mix(left[2], right[2]),
+            ],
+            mix(left[3], right[3]),
+        );
+    }
+}
+
+fn neo_border(
+    out: &mut Vec<SpriteInstance>,
+    r: [i32; 4],
+    thickness: i32,
+    tint: [f32; 3],
+    alpha: f32,
+) {
+    let t = thickness.max(1).min(r[2].max(1)).min(r[3].max(1));
+    filled(out, [r[0], r[1], r[2], t], tint, alpha);
+    filled(out, [r[0], r[1] + r[3] - t, r[2], t], tint, alpha);
+    filled(out, [r[0], r[1], t, r[3]], tint, alpha);
+    filled(out, [r[0] + r[2] - t, r[1], t, r[3]], tint, alpha);
+}
+
+fn neo_gold_corners(out: &mut Vec<SpriteInstance>, r: [i32; 4], u: f32) {
+    let arm = ((18.0 * u).round() as i32)
+        .max(8)
+        .min(r[2] / 3)
+        .min(r[3] / 3);
+    let thick = ((3.0 * u).round() as i32).max(2).min(arm);
+    let pad = ((3.0 * u).round() as i32).max(2);
+    let bright = ((u).round() as i32).max(1);
+    let mut corner = |x: i32, y: i32, sx: i32, sy: i32| {
+        let hx = if sx > 0 { x } else { x - arm };
+        let vy = if sy > 0 { y } else { y - arm };
+        filled(out, [hx, y, arm, thick], NEO_GOLD, 0.98);
+        filled(out, [x, vy, thick, arm], NEO_GOLD, 0.98);
+        filled(
+            out,
+            [
+                if sx > 0 { hx } else { hx + arm - bright },
+                if sy > 0 { y } else { y + thick - bright },
+                arm.min(thick.max(arm / 3)),
+                bright,
+            ],
+            NEO_GOLD_HI,
+            0.9,
+        );
+        filled(
+            out,
+            [
+                if sx > 0 { x } else { x - thick + bright },
+                if sy > 0 { vy } else { vy + arm - bright },
+                bright,
+                arm.min(thick.max(arm / 3)),
+            ],
+            NEO_GOLD_HI,
+            0.9,
+        );
+    };
+    corner(r[0] + pad, r[1] + pad, 1, 1);
+    corner(r[0] + r[2] - pad, r[1] + pad, -1, 1);
+    corner(r[0] + pad, r[1] + r[3] - pad, 1, -1);
+    corner(r[0] + r[2] - pad, r[1] + r[3] - pad, -1, -1);
+}
+
+fn neo_panel(out: &mut Vec<SpriteInstance>, r: [i32; 4], u: f32, alpha: f32) {
+    let p = ((u).round() as i32).max(1);
+    let t = ((2.5 * u).round() as i32).max(2);
+    let sd = ((3.0 * u).round() as i32).max(2);
+    filled(out, [r[0] + sd, r[1] + sd + 1, r[2], r[3]], [0.0; 3], 0.48);
+    neo_gradient(
+        out,
+        r,
+        [0.58, 0.69, 0.81, 0.99 * alpha],
+        [0.14, 0.21, 0.31, 0.99 * alpha],
+        12,
+    );
+    filled(
+        out,
+        [r[0] + p, r[1] + p, r[2] - 2 * p, p],
+        NEO_STEEL_HI,
+        0.82,
+    );
+    filled(
+        out,
+        [r[0] + p, r[1] + r[3] - 2 * p, r[2] - 2 * p, p],
+        [0.025, 0.05, 0.09],
+        0.9,
+    );
+    let inner = [r[0] + t, r[1] + t, r[2] - 2 * t, r[3] - 2 * t];
+    neo_gradient(
+        out,
+        inner,
+        [0.085, 0.165, 0.29, 0.95 * alpha],
+        [0.022, 0.052, 0.105, 0.95 * alpha],
+        18,
+    );
+    outline(out, inner, [0.20, 0.38, 0.62]);
+    neo_gold_corners(out, r, u);
+}
+
+fn neo_card(out: &mut Vec<SpriteInstance>, r: [i32; 4], u: f32) {
+    let p = ((u).round() as i32).max(1);
+    let sd = ((2.0 * u).round() as i32).max(1);
+    filled(out, [r[0] + sd, r[1] + sd, r[2], r[3]], [0.0; 3], 0.45);
+    neo_gradient(
+        out,
+        r,
+        [0.54, 0.66, 0.79, 0.99],
+        [0.16, 0.24, 0.34, 0.99],
+        6,
+    );
+    let inner = [r[0] + p, r[1] + p, r[2] - 2 * p, r[3] - 2 * p];
+    neo_gradient(
+        out,
+        inner,
+        [0.085, 0.155, 0.26, 0.98],
+        [0.022, 0.047, 0.088, 0.98],
+        10,
+    );
+    filled(
+        out,
+        [inner[0], inner[1], inner[2], p.max(1)],
+        [0.82, 0.92, 1.0],
+        0.20,
+    );
+    filled(
+        out,
+        [inner[0], inner[1], p.max(1), inner[3]],
+        [0.75, 0.88, 1.0],
+        0.12,
+    );
+}
+
+fn neo_highlight_frame(
+    out: &mut Vec<SpriteInstance>,
+    r: [i32; 4],
+    color: [f32; 3],
+    alpha: f32,
+    u: f32,
+) {
+    let thick = ((2.0 * u).round() as i32).max(2);
+    let glow = ((4.0 * u).round() as i32).max(2);
+    filled(
+        out,
+        [r[0] - glow, r[1] - glow, r[2] + glow * 2, r[3] + glow * 2],
+        color,
+        0.20 * alpha,
+    );
+    let outer = [
+        r[0] - thick,
+        r[1] - thick,
+        r[2] + thick * 2,
+        r[3] + thick * 2,
+    ];
+    neo_border(out, outer, thick, color, alpha);
+    filled(
+        out,
+        [
+            r[0] - thick,
+            r[1] - thick,
+            r[2] + thick * 2,
+            1.max((u / 2.0) as i32),
+        ],
+        [1.0, 1.0, 1.0],
+        0.30 * alpha,
+    );
+}
+
+fn neo_empty_marker(out: &mut Vec<SpriteInstance>, r: [i32; 4], u: f32) {
+    let cx = r[0] + r[2] / 2;
+    let cy = r[1] + r[3] / 2;
+    let arm = ((11.0 * u).round() as i32).max(5);
+    let thick = ((u).round() as i32).max(1);
+    filled(
+        out,
+        [cx - arm, cy - thick / 2, arm * 2, thick],
+        [0.30, 0.48, 0.68],
+        0.55,
+    );
+    filled(
+        out,
+        [cx - thick / 2, cy - arm, thick, arm * 2],
+        [0.30, 0.48, 0.68],
+        0.55,
+    );
+    let ring = ((3.0 * u).round() as i32).max(2);
+    neo_border(
+        out,
+        [
+            cx - arm - ring,
+            cy - arm - ring,
+            (arm + ring) * 2,
+            (arm + ring) * 2,
+        ],
+        1,
+        [0.22, 0.38, 0.56],
+        0.35,
+    );
+}
+
+fn neo_chevron(
+    out: &mut Vec<SpriteInstance>,
+    r: [i32; 4],
+    up: bool,
+    u: f32,
+    color: [f32; 3],
+    alpha: f32,
+) {
+    let cx = r[0] + r[2] / 2;
+    let cy = r[1] + r[3] / 2;
+    let rows = 6;
+    let step = ((u).round() as i32).max(1);
+    let thickness = (step * 2).max(2);
+    let height = step * rows;
+    let start_y = cy - height / 2;
+    for i in 0..rows {
+        let widen = (i + 1) * ((r[2] as f32 * 0.075).round() as i32).max(1);
+        let y = if up {
+            start_y + i * step
+        } else {
+            start_y + (rows - 1 - i) * step
+        };
+        let half = widen.max(1);
+        filled(out, [cx - half, y, half * 2, thickness], color, alpha);
+    }
+}
+
+fn neo_text_weighted(
+    out: &mut Vec<SpriteInstance>,
+    renderer: &crate::app::renderer_state::RendererState,
+    value: &str,
+    x: i32,
+    y: i32,
+    scale: f32,
+    tint: [f32; 3],
+    weight: TextWeight,
+) {
+    out.extend(renderer.bit_font.build_text_weighted(
+        value,
+        [x as f32, y as f32],
+        scale,
+        0.0,
+        tint,
+        [0.0; 2],
+        weight,
+    ));
+}
+
+fn neo_fit_scale(
+    renderer: &crate::app::renderer_state::RendererState,
+    value: &str,
+    base: f32,
+    max_width: i32,
+    weight: TextWeight,
+) -> f32 {
+    let natural = renderer.bit_font.text_width_weighted(value, weight) as f32;
+    if natural <= 0.0 {
+        base
+    } else {
+        base.min(max_width as f32 / natural).max(0.1)
+    }
+}
+
+fn neo_text_centered(
+    out: &mut Vec<SpriteInstance>,
+    renderer: &crate::app::renderer_state::RendererState,
+    value: &str,
+    center_x: i32,
+    y: i32,
+    scale: f32,
+    tint: [f32; 3],
+    weight: TextWeight,
+) {
+    let width = renderer.bit_font.text_width_weighted(value, weight) as f32 * scale;
+    let x = (center_x as f32 - width / 2.0).round() as i32;
+    neo_text_weighted(out, renderer, value, x, y, scale, tint, weight);
+}
+
+fn loadout_unit_name(
+    strings: &crate::app::strings::Strings,
+    rules: &crate::rules::ruleset::RuleSet,
+    ty: &LoadoutType,
+) -> String {
+    ty.object(rules)
+        .map(|object| {
+            object
+                .ui_name
+                .as_deref()
+                .and_then(|key| strings.table().and_then(|table| table.get(key)))
+                .map(str::to_owned)
+                .or_else(|| object.name.clone())
+                .unwrap_or_else(|| object.id.clone())
+        })
+        .unwrap_or_else(|| ty.id.clone())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn neo_picture(
+    out: &mut Vec<SpriteInstance>,
+    fills: &mut Vec<SpriteInstance>,
+    texts: &mut Vec<SpriteInstance>,
+    renderer: &crate::app::renderer_state::RendererState,
+    atlas: Option<&crate::render::sidebar_cameo_atlas::SidebarCameoAtlas>,
+    rect: [i32; 4],
+    ty: &LoadoutType,
+    shade: f32,
+    u: f32,
+) {
+    if let Some(entry) = atlas.and_then(|atlas| atlas.cameo(&ty.id, false)) {
+        out.push(quad(
+            [rect[0] as f32, rect[1] as f32],
+            [rect[2] as f32, rect[3] as f32],
+            (entry.uv_origin, entry.uv_size),
+            [shade; 3],
+            1.0,
+            0.0,
+        ));
+    } else {
+        filled(fills, rect, [0.10, 0.16, 0.24], 1.0);
+        let label = ty.id.to_uppercase();
+        let max_w = (rect[2] - (8.0 * u) as i32).max(8);
+        let scale = neo_fit_scale(renderer, &label, 1.0 * u, max_w, TextWeight::Bold);
+        let height = renderer.bit_font.cell_height() * scale;
+        neo_text_centered(
+            texts,
+            renderer,
+            &label,
+            rect[0] + rect[2] / 2,
+            (rect[1] as f32 + (rect[3] as f32 - height) / 2.0).round() as i32,
+            scale,
+            NEO_CYAN,
+            TextWeight::Bold,
+        );
+    }
+}
+
+/// The sub-rectangle of an image that fills `target` without stretching it,
+/// center-cropped (the 4:3 artwork fills 4:3 and trims the edges on 16:9).
+fn cover_uv(image: ChromeAtlasEntry, target: [i32; 2]) -> ([f32; 2], [f32; 2]) {
+    let (image_w, image_h) = image.native_size();
+    let image_w = image_w.max(1) as f32;
+    let image_h = image_h.max(1) as f32;
+    let image_aspect = image_w / image_h;
+    let target_aspect = target[0].max(1) as f32 / target[1].max(1) as f32;
+    let (u, v, uw, vh) = if target_aspect > image_aspect {
+        let visible_h = image_w / target_aspect;
+        (
+            0.0,
+            (image_h - visible_h) / (2.0 * image_h),
+            1.0,
+            visible_h / image_h,
+        )
+    } else {
+        let visible_w = image_h * target_aspect;
+        (
+            (image_w - visible_w) / (2.0 * image_w),
+            0.0,
+            visible_w / image_w,
+            1.0,
+        )
+    };
+    let [ox, oy] = image.uv_origin;
+    let [sw, sh] = image.uv_size;
+    ([ox + u * sw, oy + v * sh], [uw * sw, vh * sh])
+}
+
+/// `[General] DropshipStyle=Remastered`: the full-window dark-glass hangar,
+/// framed fleet bays, large unit catalog and command bar. The same draft,
+/// hit testing, drag/drop, tooltip, countdown and online status as the native
+/// screen; only the presentation and its fitted layout are different.
+fn render_remastered(
+    state: &mut crate::app::AppState,
+    encoder: &mut wgpu::CommandEncoder,
+    destination: &wgpu::Texture,
+    size: [i32; 2],
+    cursor_frame: Option<usize>,
+) {
+    use crate::app::frontend::shell_pass::{TexturedDraw, encode_sprite_pass};
+    use crate::sim::dropship_loadout::SlotOrigin;
+    let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+    let renderer = &state.renderer;
+    let Some(screen) = state.match_state.dropship_screen.as_ref() else {
+        return;
+    };
+    let n = usize::from(screen.draft.dropships());
+    let lay = RemasteredLayout::new(size, n);
+    let u = lay.scale;
+    let runtime = state.match_state.sim_runtime.runtime();
+    let rules = runtime.map(|runtime| &runtime.resources.rules);
+    let keys = runtime.map(|runtime| runtime.simulation.session().dropship_loadouts());
+    let cameo_atlas = state
+        .match_state
+        .match_presentation
+        .atlases()
+        .sidebar_cameo_atlas();
+    let strings = &state.strings;
+    let mut backdrop = Vec::new();
+    let mut solids = Vec::new();
+    let mut cameos = Vec::new();
+    let mut texts = Vec::new();
+    let mut overlay = Vec::new();
+    let mut drag_cameo = Vec::new();
+    let mut tip_box = Vec::new();
+    let mut tip_texts = Vec::new();
+
+    // Full-window hangar backdrop. Remastered uses its own original
+    // high-resolution aircraft illustration, fitted without stretching;
+    // the native screen art remains the fallback when it cannot load.
+    let mut uses_remastered_backdrop = false;
+    if let Some(art) = &screen.remastered_art {
+        let (uv_origin, uv_size) = cover_uv(art.image, size);
+        backdrop.push(quad(
+            [0.0, 0.0],
+            [size[0] as f32, size[1] as f32],
+            (uv_origin, uv_size),
+            [1.0; 3],
+            1.0,
+            0.0,
+        ));
+        uses_remastered_backdrop = true;
+    } else if let Some(art) = &screen.art {
+        let bg = art.background;
+        backdrop.push(quad(
+            [0.0, 0.0],
+            [size[0] as f32, size[1] as f32],
+            (bg.uv_origin, bg.uv_size),
+            [0.34, 0.42, 0.55],
+            1.0,
+            0.0,
+        ));
+    } else {
+        filled(&mut solids, [0, 0, size[0], size[1]], NEO_DEEP, 1.0);
+    }
+    filled(
+        &mut solids,
+        [0, 0, size[0], size[1]],
+        NEO_DEEP,
+        if uses_remastered_backdrop { 0.10 } else { 0.24 },
+    );
+    let top_h = ((150.0 * u).round() as i32).max(1);
+    neo_gradient(
+        &mut solids,
+        [0, 0, size[0], top_h],
+        [0.006, 0.014, 0.034, 0.66],
+        [0.006, 0.014, 0.034, 0.0],
+        24,
+    );
+    let bottom_h = ((190.0 * u).round() as i32).max(1);
+    neo_gradient(
+        &mut solids,
+        [0, size[1] - bottom_h, size[0], bottom_h],
+        [0.006, 0.014, 0.034, 0.0],
+        [0.006, 0.014, 0.034, 0.82],
+        24,
+    );
+    let side_w = ((190.0 * u).round() as i32).max(1);
+    neo_hgradient(
+        &mut solids,
+        [0, 0, side_w, size[1]],
+        [0.005, 0.012, 0.03, 0.46],
+        [0.005, 0.012, 0.03, 0.0],
+        20,
+    );
+    neo_hgradient(
+        &mut solids,
+        [size[0] - side_w, 0, side_w, size[1]],
+        [0.005, 0.012, 0.03, 0.0],
+        [0.005, 0.012, 0.03, 0.46],
+        20,
+    );
+
+    // Header: beveled navy plate, gold underline, wing crest and fleet pips.
+    let head = lay.header;
+    let hp = ((u).round() as i32).max(1);
+    let hi = ((2.0 * u).round() as i32).max(2);
+    filled(
+        &mut solids,
+        [
+            head[0] + (3.0 * u) as i32,
+            head[1] + (4.0 * u) as i32,
+            head[2],
+            head[3],
+        ],
+        [0.0; 3],
+        0.48,
+    );
+    neo_gradient(
+        &mut solids,
+        head,
+        [0.62, 0.73, 0.85, 1.0],
+        [0.14, 0.22, 0.32, 1.0],
+        12,
+    );
+    let head_inner = [
+        head[0] + hi,
+        head[1] + hi,
+        head[2] - 2 * hi,
+        head[3] - 2 * hi,
+    ];
+    neo_gradient(
+        &mut solids,
+        head_inner,
+        [0.11, 0.29, 0.58, 0.98],
+        [0.020, 0.062, 0.145, 0.98],
+        18,
+    );
+    filled(
+        &mut solids,
+        [head_inner[0], head_inner[1], head_inner[2], hp.max(1)],
+        [0.38, 0.80, 1.0],
+        0.75,
+    );
+    filled(
+        &mut solids,
+        [
+            head[0],
+            head[1] + head[3] - (2.0 * u) as i32,
+            head[2],
+            ((2.0 * u).round() as i32).max(1),
+        ],
+        NEO_GOLD,
+        0.95,
+    );
+    // Wing crest tile.
+    let tile_s = ((44.0 * u).round() as i32).max(24);
+    let tile = [
+        head[0] + (14.0 * u).round() as i32,
+        head[1] + (10.0 * u).round() as i32,
+        tile_s,
+        tile_s,
+    ];
+    filled(
+        &mut solids,
+        [
+            tile[0] - hp,
+            tile[1] - hp,
+            tile[2] + hp * 2,
+            tile[3] + hp * 2,
+        ],
+        NEO_GOLD,
+        0.9,
+    );
+    neo_gradient(
+        &mut solids,
+        tile,
+        [0.10, 0.26, 0.52, 1.0],
+        [0.025, 0.07, 0.16, 1.0],
+        8,
+    );
+    outline(&mut solids, tile, [0.6, 0.82, 1.0]);
+    let cx = tile[0] + tile[2] / 2;
+    let cy = tile[1] + tile[3] / 2;
+    let core_w = ((6.0 * u).round() as i32).max(3);
+    let core_h = ((25.0 * u).round() as i32).max(10);
+    filled(
+        &mut solids,
+        [cx - core_w / 2, cy - core_h / 2, core_w, core_h],
+        NEO_STEEL_HI,
+        0.98,
+    );
+    for row in 0..4 {
+        let len = ((20.0 - 3.0 * row as f32) * u).round() as i32;
+        let y = cy + ((-12.0 + 6.0 * row as f32) * u).round() as i32;
+        let thickness = ((4.0 * u).round() as i32).max(2);
+        let alpha = 0.96 - row as f32 * 0.10;
+        filled(
+            &mut solids,
+            [cx - core_w / 2 - 2 - len, y, len, thickness],
+            NEO_STEEL_HI,
+            alpha,
+        );
+        filled(
+            &mut solids,
+            [cx + core_w / 2 + 2, y, len, thickness],
+            NEO_STEEL_HI,
+            alpha,
+        );
+    }
+    filled(
+        &mut solids,
+        [
+            cx - (3.0 * u) as i32,
+            cy - (3.0 * u) as i32,
+            (6.0 * u) as i32,
+            (6.0 * u) as i32,
+        ],
+        NEO_GOLD_HI,
+        0.95,
+    );
+    // Gold leaf under the title and fleet strength pips at the right.
+    let title = "DROPSHIP LOADOUT";
+    let title_x = head[0] + (74.0 * u).round() as i32;
+    let title_y = head[1] + (14.0 * u).round() as i32;
+    let title_scale = 2.0 * u;
+    let title_sh = ((2.0 * u).round() as i32).max(1);
+    neo_text_weighted(
+        &mut texts,
+        renderer,
+        title,
+        title_x + title_sh,
+        title_y + title_sh,
+        title_scale,
+        [0.0, 0.02, 0.05],
+        TextWeight::Bold,
+    );
+    neo_text_weighted(
+        &mut texts,
+        renderer,
+        title,
+        title_x,
+        title_y,
+        title_scale,
+        NEO_TEXT,
+        TextWeight::Bold,
+    );
+    let title_rule_y =
+        title_y + (renderer.bit_font.cell_height() * title_scale).round() as i32 + (3.0 * u) as i32;
+    if title_rule_y < head[1] + head[3] - (6.0 * u) as i32 {
+        neo_hgradient(
+            &mut solids,
+            [
+                title_x,
+                title_rule_y,
+                ((270.0 * u).round() as i32).min(head[2] / 2),
+                ((u).round() as i32).max(1),
+            ],
+            [0.22, 0.62, 1.0, 0.9],
+            [0.10, 0.30, 0.62, 0.0],
+            12,
+        );
+    }
+    let pip_w = ((20.0 * u).round() as i32).max(10);
+    let pip_h = ((5.0 * u).round() as i32).max(3);
+    let pip_gap = ((7.0 * u).round() as i32).max(4);
+    let pips_total = pip_w * 3 + pip_gap * 2;
+    let pip_x = head[0] + head[2] - pips_total - (20.0 * u).round() as i32;
+    let pip_y = head[1] + head[3] / 2 - pip_h / 2;
+    for i in 0..3usize {
+        let r = [pip_x + i as i32 * (pip_w + pip_gap), pip_y, pip_w, pip_h];
+        if i < n {
+            filled(&mut solids, r, NEO_GOLD, 0.98);
+            filled(
+                &mut solids,
+                [r[0] + 1, r[1] + 1, (r[2] - 2).max(1), 1.max(pip_h / 3)],
+                NEO_GOLD_HI,
+                0.9,
+            );
+        } else {
+            filled(&mut solids, r, [0.08, 0.13, 0.20], 0.9);
+            neo_border(&mut solids, r, 1, [0.32, 0.44, 0.58], 0.8);
+        }
+    }
+
+    // Dropship bays, slot cards and unit labels.
+    for group in &lay.groups {
+        neo_panel(&mut solids, *group, u, 0.97);
+    }
+    let hovered_list = screen
+        .hovered_cameo
+        .filter(|_| screen.drag.is_none())
+        .and_then(|i| screen.candidate(i));
+    for k in 0..n * SLOTS_PER_DROPSHIP {
+        let (Some(card), Some(image)) = (lay.slots.get(k), lay.slot_images.get(k)) else {
+            continue;
+        };
+        let ty = screen.draft.slots().get(k).cloned().flatten();
+        neo_card(&mut solids, *card, u);
+        let highlight = if let (Some(keys), Some(rules)) = (keys, rules) {
+            slot_highlight(
+                &screen.draft,
+                keys,
+                rules,
+                k,
+                screen.hovered_slot == Some(k),
+                screen.drag.as_ref(),
+                hovered_list,
+            )
+        } else {
+            None
+        };
+        if let Some(color) = highlight {
+            let alpha = if ty.is_some() { 1.0 } else { 0.46 };
+            neo_highlight_frame(&mut solids, *card, color, alpha, u);
+        }
+        if let Some(ty) = ty {
+            let fixed = screen.draft.origin(k) == SlotOrigin::Fixed;
+            neo_picture(
+                &mut cameos,
+                &mut solids,
+                &mut texts,
+                renderer,
+                cameo_atlas,
+                *image,
+                &ty,
+                if fixed { 0.48 } else { 1.0 },
+                u,
+            );
+            let label = loadout_unit_name(strings, rules.expect("dropship rules loaded"), &ty)
+                .to_uppercase();
+            let max_w = card[2] - ((8.0 * u).round() as i32).max(8);
+            let base = if n <= 2 { 1.0 * u } else { 0.92 * u };
+            let scale = neo_fit_scale(renderer, &label, base, max_w, TextWeight::Bold);
+            let label_y = image[1] + image[3] + ((1.0 * u).round() as i32).max(1);
+            neo_text_centered(
+                &mut texts,
+                renderer,
+                &label,
+                card[0] + card[2] / 2,
+                label_y,
+                scale,
+                if fixed { NEO_MUTED } else { NEO_TEXT },
+                TextWeight::Bold,
+            );
+        } else {
+            neo_empty_marker(&mut solids, *image, u);
+        }
+    }
+
+    // Unit catalog tray.
+    let cat = lay.catalog;
+    let cp = ((u).round() as i32).max(1);
+    neo_panel(&mut solids, cat, u, 0.97);
+    // Tech header strip (no locale-dependent caption).
+    neo_gradient(
+        &mut solids,
+        lay.catalog_header,
+        [0.13, 0.32, 0.60, 0.90],
+        [0.035, 0.10, 0.20, 0.90],
+        8,
+    );
+    outline(&mut solids, lay.catalog_header, [0.26, 0.48, 0.74]);
+    let ch_h = lay.catalog_header[3];
+    let ch_cx = lay.catalog_header[0] + lay.catalog_header[2] / 2;
+    let ch_cy = lay.catalog_header[1] + ch_h / 2;
+    filled(
+        &mut solids,
+        [
+            ch_cx - (30.0 * u) as i32,
+            ch_cy,
+            (60.0 * u) as i32,
+            ((u).round() as i32).max(1),
+        ],
+        NEO_CYAN,
+        0.85,
+    );
+    for side in [-1, 1] {
+        for i in 0..3 {
+            let w = ((4.0 + i as f32 * 4.0) * u) as i32;
+            filled(
+                &mut solids,
+                [
+                    if side < 0 { ch_cx - 38 - w } else { ch_cx + 38 },
+                    ch_cy - 5 + i * 4,
+                    w,
+                    ((2.0 * u).round() as i32).max(1),
+                ],
+                NEO_STEEL_HI,
+                0.85,
+            );
+        }
+    }
+    filled(
+        &mut solids,
+        [
+            ch_cx - (3.0 * u) as i32,
+            ch_cy - (3.0 * u) as i32,
+            (6.0 * u) as i32,
+            (6.0 * u) as i32,
+        ],
+        NEO_GOLD_HI,
+        0.95,
+    );
+
+    let can_up = screen.top > 0;
+    let can_down = screen.top + screen.visible_count() < screen.candidates.len();
+    let button_state = |hit: Hit, enabled: bool| -> (bool, bool) {
+        let hovered = !screen.committed && contains(lay.up, screen.cursor) && hit == Hit::Up
+            || !screen.committed && contains(lay.down, screen.cursor) && hit == Hit::Down;
+        (enabled && hovered, enabled && screen.pressed == Some(hit))
+    };
+    for (r, hit, up, enabled) in [
+        (lay.up, Hit::Up, true, can_up),
+        (lay.down, Hit::Down, false, can_down),
+    ] {
+        let (hovered, pressed) = button_state(hit, enabled);
+        neo_gradient(
+            &mut solids,
+            r,
+            if pressed {
+                [0.06, 0.14, 0.28, 1.0]
+            } else if hovered {
+                [0.18, 0.39, 0.68, 1.0]
+            } else {
+                [0.12, 0.22, 0.37, 1.0]
+            },
+            if pressed {
+                [0.025, 0.07, 0.14, 1.0]
+            } else {
+                [0.035, 0.09, 0.17, 1.0]
+            },
+            6,
+        );
+        neo_border(
+            &mut solids,
+            r,
+            cp,
+            if hovered { NEO_CYAN } else { NEO_STEEL },
+            0.9,
+        );
+        neo_chevron(
+            &mut solids,
+            r,
+            up,
+            u,
+            if enabled {
+                if hovered { NEO_CYAN } else { NEO_STEEL_HI }
+            } else {
+                [0.28, 0.36, 0.46]
+            },
+            if enabled { 0.95 } else { 0.55 },
+        );
+    }
+    // Rail and proportional thumb.
+    filled(&mut solids, lay.rail, [0.025, 0.055, 0.10], 0.95);
+    neo_border(&mut solids, lay.rail, 1, [0.20, 0.35, 0.52], 0.85);
+    let total = screen.candidates.len().max(1);
+    if total > screen.visible_count() {
+        let max_top = total - screen.visible_count();
+        let frac = screen.top.min(max_top) as f32 / max_top as f32;
+        let thumb_h = ((lay.rail[3] as f32 * screen.visible_count() as f32 / total as f32)
+            .max(44.0 * u))
+        .round() as i32;
+        let thumb_h = thumb_h.min(lay.rail[3]);
+        let travel = (lay.rail[3] - thumb_h).max(0);
+        let ty = lay.rail[1] + (travel as f32 * frac).round() as i32;
+        let thumb = [
+            lay.rail[0] - (2.0 * u) as i32,
+            ty,
+            lay.rail[2] + (4.0 * u) as i32,
+            thumb_h,
+        ];
+        neo_gradient(
+            &mut solids,
+            thumb,
+            [0.38, 0.70, 0.98, 0.98],
+            [0.12, 0.36, 0.68, 0.98],
+            6,
+        );
+        outline(&mut solids, thumb, [0.68, 0.90, 1.0]);
+    } else {
+        let thumb = [
+            lay.rail[0] - (2.0 * u) as i32,
+            lay.rail[1],
+            lay.rail[2] + (4.0 * u) as i32,
+            lay.rail[3],
+        ];
+        filled(&mut solids, thumb, [0.22, 0.48, 0.78], 0.9);
+    }
+
+    for i in 0..8 {
+        let (Some(card), Some(image)) = (lay.catalog_cards.get(i), lay.catalog_images.get(i))
+        else {
+            continue;
+        };
+        neo_card(&mut solids, *card, u);
+        let Some(ty) = screen.candidate(i) else {
+            neo_empty_marker(&mut solids, *image, u);
+            continue;
+        };
+        if let (Some(keys), Some(rules)) = (keys, rules)
+            && let Some(color) = cameo_highlight(
+                &screen.draft,
+                keys,
+                rules,
+                ty,
+                hovered_list == Some(ty) && screen.hovered_cameo == Some(i),
+                screen.selected.as_ref() == Some(ty),
+            )
+        {
+            neo_highlight_frame(&mut solids, *card, color, 1.0, u);
+        }
+        let dim = keys.is_some_and(|keys| !screen.draft.below_maximum(keys, ty));
+        neo_picture(
+            &mut cameos,
+            &mut solids,
+            &mut texts,
+            renderer,
+            cameo_atlas,
+            *image,
+            ty,
+            if dim { 0.48 } else { 1.0 },
+            u,
+        );
+        let label =
+            loadout_unit_name(strings, rules.expect("dropship rules loaded"), ty).to_uppercase();
+        let max_w = card[2] - ((10.0 * u).round() as i32).max(10);
+        let base = 0.95 * u;
+        let scale = neo_fit_scale(renderer, &label, base, max_w, TextWeight::Bold);
+        let label_y = image[1] + image[3] + ((3.0 * u).round() as i32).max(1);
+        neo_text_centered(
+            &mut texts,
+            renderer,
+            &label,
+            card[0] + card[2] / 2,
+            label_y,
+            scale,
+            if dim { NEO_MUTED } else { NEO_TEXT },
+            TextWeight::Bold,
+        );
+        filled(
+            &mut solids,
+            [
+                card[0] + card[2] / 2 - (12.0 * u) as i32,
+                card[1] + card[3] - (7.0 * u) as i32,
+                (24.0 * u) as i32,
+                ((u).round() as i32).max(1),
+            ],
+            NEO_GOLD,
+            0.75,
+        );
+    }
+
+    // Command bar: credits, Continue button and status.
+    let bar = lay.bottom;
+    neo_panel(&mut solids, bar, u, 0.98);
+    let separator_x = lay.credits[0] - (14.0 * u).round() as i32;
+    filled(
+        &mut solids,
+        [
+            separator_x,
+            bar[1] + (16.0 * u) as i32,
+            ((u).round() as i32).max(1),
+            bar[3] - (32.0 * u) as i32,
+        ],
+        NEO_STEEL,
+        0.45,
+    );
+    let credits = dropship_text(strings, "TXT_DROPSHIP_CREDITS", "Credits: %d")
+        .replace("%d", &screen.draft.money().to_string());
+    let credit_scale = neo_fit_scale(
+        renderer,
+        &credits,
+        1.6 * u,
+        lay.credits[2],
+        TextWeight::Bold,
+    );
+    let credit_w = renderer
+        .bit_font
+        .text_width_weighted(&credits, TextWeight::Bold) as f32
+        * credit_scale;
+    let credit_x = (lay.credits[0] as f32 + lay.credits[2] as f32 - credit_w).round() as i32;
+    let credit_h = renderer.bit_font.cell_height() * credit_scale;
+    let credit_y =
+        (lay.credits[1] as f32 + (lay.credits[3] as f32 - credit_h) / 2.0).round() as i32;
+    let credit_sh = ((u).round() as i32).max(1);
+    neo_text_weighted(
+        &mut texts,
+        renderer,
+        &credits,
+        credit_x + credit_sh,
+        credit_y + credit_sh,
+        credit_scale,
+        [0.0, 0.015, 0.03],
+        TextWeight::Bold,
+    );
+    neo_text_weighted(
+        &mut texts,
+        renderer,
+        &credits,
+        credit_x,
+        credit_y,
+        credit_scale,
+        NEO_GOLD_HI,
+        TextWeight::Bold,
+    );
+
+    let cr = lay.continue_button;
+    let hovered_continue = !screen.committed && contains(lay.continue_hit, screen.cursor);
+    let pressed_continue = screen.pressed == Some(Hit::Continue);
+    let disabled_continue = screen.committed;
+    filled(
+        &mut solids,
+        [
+            cr[0] + (3.0 * u) as i32,
+            cr[1] + (4.0 * u) as i32,
+            cr[2],
+            cr[3],
+        ],
+        [0.0; 3],
+        0.55,
+    );
+    neo_gradient(
+        &mut solids,
+        cr,
+        if hovered_continue && !disabled_continue {
+            [1.0, 0.90, 0.52, 1.0]
+        } else {
+            [0.88, 0.66, 0.27, 1.0]
+        },
+        [0.40, 0.25, 0.06, 1.0],
+        8,
+    );
+    let cb = ((3.0 * u).round() as i32).max(2);
+    let cr_inner = [cr[0] + cb, cr[1] + cb, cr[2] - 2 * cb, cr[3] - 2 * cb];
+    let (blue_top, blue_bottom) = if disabled_continue {
+        ([0.18, 0.25, 0.34, 0.98], [0.055, 0.085, 0.135, 0.98])
+    } else if pressed_continue {
+        ([0.035, 0.12, 0.30, 0.98], [0.11, 0.30, 0.62, 0.98])
+    } else if hovered_continue {
+        ([0.18, 0.48, 0.94, 0.98], [0.055, 0.21, 0.54, 0.98])
+    } else {
+        ([0.11, 0.35, 0.76, 0.98], [0.035, 0.145, 0.40, 0.98])
+    };
+    neo_gradient(&mut solids, cr_inner, blue_top, blue_bottom, 10);
+    filled(
+        &mut solids,
+        [
+            cr_inner[0] + cb,
+            cr_inner[1] + cb,
+            cr_inner[2] - 2 * cb,
+            cb.max(1),
+        ],
+        [0.62, 0.90, 1.0],
+        if disabled_continue { 0.20 } else { 0.65 },
+    );
+    neo_border(&mut solids, cr, 1, [0.98, 0.86, 0.48], 0.85);
+    let continue_label = dropship_text(strings, "TXT_DROPSHIP_CONTINUE", "Continue");
+    let continue_scale = neo_fit_scale(
+        renderer,
+        &continue_label,
+        1.65 * u,
+        cr_inner[2] - (16.0 * u) as i32,
+        TextWeight::Bold,
+    );
+    let continue_h = renderer.bit_font.cell_height() * continue_scale;
+    let continue_y = (cr_inner[1] as f32 + (cr_inner[3] as f32 - continue_h) / 2.0).round() as i32;
+    let cont_sh = ((2.0 * u).round() as i32).max(1);
+    neo_text_centered(
+        &mut texts,
+        renderer,
+        &continue_label,
+        cr_inner[0] + cr_inner[2] / 2 + cont_sh,
+        continue_y + cont_sh,
+        continue_scale,
+        [0.0, 0.015, 0.04],
+        TextWeight::Bold,
+    );
+    neo_text_centered(
+        &mut texts,
+        renderer,
+        &continue_label,
+        cr_inner[0] + cr_inner[2] / 2,
+        continue_y,
+        continue_scale,
+        if disabled_continue {
+            NEO_MUTED
+        } else {
+            NEO_TEXT
+        },
+        TextWeight::Bold,
+    );
+
+    let hint = dropship_text(
+        strings,
+        "TXT_DROPSHIP_START_MISSION",
+        "Press SPACE to continue",
+    );
+    let hint_scale = neo_fit_scale(renderer, &hint, 1.0 * u, lay.hint[2], TextWeight::Regular);
+    let hint_y = lay.hint[1]
+        + (lay.hint[3] - (renderer.bit_font.cell_height() * hint_scale).round() as i32) / 2;
+    neo_text_centered(
+        &mut texts,
+        renderer,
+        &hint,
+        lay.hint[0] + lay.hint[2] / 2,
+        hint_y,
+        hint_scale,
+        if hovered_continue && !disabled_continue {
+            NEO_GOLD_HI
+        } else {
+            NEO_GOLD
+        },
+        TextWeight::Regular,
+    );
+
+    let wait_now = wait(&state.match_state, now);
+    let edit_status = screen
+        .edit_status
+        .as_ref()
+        .filter(|_| now < screen.edit_status_until_ms)
+        .cloned();
+    let status_parts: Option<(String, [f32; 3], bool)> = edit_status
+        .map(|text| (text, NEO_GOLD_HI, false))
+        .or_else(|| match &wait_now {
+            Some(Wait::Choosing(Some(seconds))) => {
+                Some((format!("Choose your units: {seconds}"), NEO_CYAN, false))
+            }
+            Some(Wait::Others { pending, seconds }) => Some((
+                match seconds {
+                    Some(seconds) => format!("Ready, waiting for {pending} players: {seconds}"),
+                    None => format!("Ready, waiting for {pending} players"),
+                },
+                NEO_CYAN,
+                false,
+            )),
+            Some(Wait::Starting(seconds)) => {
+                Some((format!("Starting in {seconds}"), NEO_GOLD_HI, true))
+            }
+            _ => None,
+        });
+    if let Some((status, color, starting)) = status_parts {
+        let sr = lay.status;
+        filled(&mut solids, sr, [0.012, 0.026, 0.052], 0.55);
+        outline(&mut solids, sr, [0.18, 0.30, 0.44]);
+        filled(
+            &mut solids,
+            [sr[0], sr[1], ((3.0 * u).round() as i32).max(2), sr[3]],
+            color,
+            0.95,
+        );
+        let base = if starting { 1.45 * u } else { 1.2 * u };
+        let max_w = sr[2] - (20.0 * u) as i32;
+        let scale = neo_fit_scale(renderer, &status, base, max_w, TextWeight::Bold);
+        let th = renderer.bit_font.cell_height() * scale;
+        let ty = (sr[1] as f32 + (sr[3] as f32 - th) / 2.0).round() as i32;
+        let tx = sr[0] + (12.0 * u).round() as i32;
+        neo_text_weighted(
+            &mut texts,
+            renderer,
+            &status,
+            tx + 1,
+            ty + 1,
+            scale,
+            [0.0, 0.01, 0.025],
+            TextWeight::Bold,
+        );
+        neo_text_weighted(
+            &mut texts,
+            renderer,
+            &status,
+            tx,
+            ty,
+            scale,
+            color,
+            TextWeight::Bold,
+        );
+    } else {
+        // A quiet decorative rule when there is no wait to show.
+        let sr = lay.status;
+        let mid = sr[1] + sr[3] / 2;
+        neo_hgradient(
+            &mut solids,
+            [
+                sr[0],
+                mid,
+                sr[2] - (220.0 * u) as i32,
+                1.max((u / 2.0).round() as i32),
+            ],
+            [0.22, 0.52, 0.82, 0.50],
+            [0.12, 0.28, 0.46, 0.0],
+            14,
+        );
+        filled(
+            &mut solids,
+            [
+                sr[0],
+                mid - (3.0 * u) as i32,
+                (6.0 * u) as i32,
+                (6.0 * u) as i32,
+            ],
+            NEO_GOLD,
+            0.85,
+        );
+    }
+
+    if state.match_state.session_mode().is_network()
+        && let Some(runtime) = runtime
+    {
+        let sim = &runtime.simulation;
+        let loadouts = sim.session().dropship_loadouts();
+        let players = sim.dropship_players();
+        let line_scale = 0.88 * u;
+        let line_h = renderer.bit_font.cell_height() * line_scale + (3.0 * u);
+        let list_x = lay.bottom[0] + (18.0 * u).round() as i32;
+        let first = lay.bottom[1] as f32 - line_h * players.len() as f32 - (5.0 * u);
+        let max_w = players
+            .iter()
+            .map(|house| format!("[Ready] {}", sim.interner().resolve(*house)))
+            .map(|line| {
+                renderer
+                    .bit_font
+                    .text_width_weighted(&line, TextWeight::Bold) as f32
+                    * line_scale
+            })
+            .fold(0.0_f32, f32::max) as i32;
+        if !players.is_empty() {
+            filled(
+                &mut solids,
+                [
+                    list_x - (4.0 * u) as i32,
+                    (first - (3.0 * u)).round() as i32,
+                    max_w + (12.0 * u) as i32,
+                    (line_h * players.len() as f32 + (6.0 * u)).round() as i32,
+                ],
+                [0.0, 0.0, 0.0],
+                0.55,
+            );
+        }
+        for (row, house) in players.iter().enumerate() {
+            let ready = loadouts.has_committed(*house);
+            let line = format!(
+                "{} {}",
+                if ready { "[Ready]" } else { "[ ... ]" },
+                sim.interner().resolve(*house)
+            );
+            let y = (first + line_h * row as f32).round() as i32;
+            neo_text_weighted(
+                &mut texts,
+                renderer,
+                &line,
+                list_x,
+                y,
+                line_scale,
+                if ready { [0.40, 0.95, 0.58] } else { NEO_TEXT },
+                TextWeight::Bold,
+            );
+        }
+    }
+
+    // Dragged unit follows the cursor on a coloured frame.
+    if let Some(drag) = screen.drag.as_ref().filter(|drag| drag.active) {
+        let w = ((60.0 * u).round() as i32).max(40);
+        let h = ((48.0 * u).round() as i32).max(32);
+        let rect = [screen.cursor[0] - w / 2, screen.cursor[1] - h / 2, w, h];
+        let color = if matches!(drag.source, DragSource::Slot(_)) && lay.over_list(screen.cursor) {
+            RED
+        } else {
+            BLUE
+        };
+        neo_highlight_frame(&mut overlay, rect, color, 1.0, u);
+        neo_picture(
+            &mut drag_cameo,
+            &mut overlay,
+            &mut texts,
+            renderer,
+            cameo_atlas,
+            rect,
+            &drag.ty,
+            0.5,
+            u,
+        );
+    }
+    let hovered = hovered_list.cloned().or_else(|| {
+        screen
+            .hovered_slot
+            .and_then(|k| screen.draft.slots().get(k).cloned().flatten())
+    });
+    if screen.drag.as_ref().is_none_or(|drag| !drag.active)
+        && let (Some(ty), Some(keys), Some(rules)) = (hovered, keys, rules)
+    {
+        tooltip(
+            &mut tip_box,
+            &mut tip_texts,
+            renderer,
+            strings,
+            screen,
+            keys,
+            rules,
+            &ty,
+            screen.hovered_slot.is_some(),
+            [0, 0, size[0], size[1]],
+        );
+    }
+
+    let mut draws = Vec::new();
+    if uses_remastered_backdrop {
+        if let Some(art) = &screen.remastered_art {
+            draws.push(TexturedDraw {
+                texture: &art.texture,
+                instances: backdrop,
+            });
+        }
+    } else if let Some(art) = &screen.art {
+        draws.push(TexturedDraw {
+            texture: &art.texture,
+            instances: backdrop,
+        });
+    }
+    draws.push(TexturedDraw {
+        texture: renderer.status_screen_fill(),
+        instances: solids,
+    });
+    if let Some(atlas) = cameo_atlas {
+        draws.push(TexturedDraw {
+            texture: &atlas.texture,
+            instances: cameos,
+        });
+    }
+    draws.push(TexturedDraw {
+        texture: renderer.bit_font.atlas(),
+        instances: texts,
+    });
+    draws.push(TexturedDraw {
+        texture: renderer.status_screen_fill(),
+        instances: overlay,
+    });
+    if let Some(atlas) = cameo_atlas {
+        draws.push(TexturedDraw {
+            texture: &atlas.texture,
+            instances: drag_cameo,
+        });
+    }
+    draws.push(TexturedDraw {
+        texture: renderer.status_screen_fill(),
+        instances: tip_box,
+    });
+    draws.push(TexturedDraw {
+        texture: renderer.bit_font.atlas(),
+        instances: tip_texts,
+    });
     if let Some(index) = cursor_frame
         && let Some(cursor) = state.match_state.match_presentation.shell_cursor()
         && let Some(sequence) = cursor.get(crate::app::types::CursorId::Default)
@@ -2453,6 +4107,8 @@ mod tests {
             committed: false,
             committed_at_ms: 0,
             column: None,
+            remastered: false,
+            remastered_art: None,
             hangar_scale: 1,
         };
         (screen, keys, rules)
@@ -2488,7 +4144,7 @@ mod tests {
     #[test]
     fn a_click_buys_a_drag_places_and_a_slot_click_only_selects() {
         let (mut s, keys, rules) = screen(2000);
-        let mut at = |s: &mut DropshipScreen, p, down| s.pointer(p, SIZE, down, &keys, &rules);
+        let at = |s: &mut DropshipScreen, p, down| s.pointer(p, SIZE, down, &keys, &rules);
         // A click on a picture buys into the first free slot.
         at(&mut s, E1, Some(true));
         at(&mut s, E1, Some(false));
@@ -2763,5 +4419,139 @@ mod tests {
         s.pointer(click, SIZE, Some(false), &keys, &rules);
         assert!(s.editing_layout());
         assert_eq!(s.layout_ini_text(), "[General]\n");
+    }
+
+    fn centre(r: [i32; 4]) -> [i32; 2] {
+        [r[0] + r[2] / 2, r[1] + r[3] / 2]
+    }
+
+    #[test]
+    fn remastered_layout_fits_and_maps_every_interaction() {
+        let size = [1024, 768];
+        let l = RemasteredLayout::new(size, 2);
+        assert_eq!(l.scale, 1.0);
+        assert_eq!(l.header, [22, 16, 688, 64]);
+        assert_eq!(l.groups.len(), 2);
+        assert_eq!(l.slots.len(), 10);
+        assert_eq!(l.groups[0], [22, 104, 432, 236]);
+        assert_eq!(l.groups[1], [22, 356, 432, 236]);
+        assert_eq!(l.slots[0], [39, 115, 126, 98]);
+        assert_eq!(l.slots[4], [311, 231, 126, 98]);
+        assert_eq!(l.slots[9], [311, 483, 126, 98]);
+        assert_eq!(l.catalog_cards.len(), 8);
+        assert_eq!(l.catalog_cards[0], [762, 88, 108, 118]);
+        assert_eq!(l.catalog_cards[7], [878, 472, 108, 118]);
+        assert_eq!(l.hit(centre(l.catalog_cards[0]), 2), Some(Hit::Cameo(0)));
+        assert_eq!(l.hit(centre(l.catalog_cards[7]), 2), Some(Hit::Cameo(7)));
+        assert_eq!(l.hit(centre(l.slots[0]), 2), Some(Hit::Slot(0)));
+        assert_eq!(l.hit(centre(l.slots[9]), 2), Some(Hit::Slot(9)));
+        assert_eq!(l.hit(centre(l.up), 2), Some(Hit::Up));
+        assert_eq!(l.hit(centre(l.down), 2), Some(Hit::Down));
+        assert_eq!(l.hit(centre(l.continue_button), 2), Some(Hit::Continue));
+        assert_eq!(l.hit(centre(l.hint), 2), Some(Hit::Continue));
+        assert_eq!(l.hit([500, 200], 2), None);
+        assert!(l.over_list(centre(l.catalog_cards[3])));
+        assert!(!l.over_list(centre(l.slots[0])));
+        // A layout with the maximum of three dropships still ends above the
+        // command bar and keeps every slot and the tray inside the window.
+        let three = RemasteredLayout::new(size, 3);
+        assert_eq!(three.groups.len(), 3);
+        assert_eq!(three.slots.len(), 15);
+        let last = three.groups[2];
+        assert!(last[1] + last[3] < three.bottom[1]);
+        assert_eq!(three.hit(centre(three.slots[14]), 3), Some(Hit::Slot(14)));
+        // Other window sizes fit and stay centered.
+        let wide = RemasteredLayout::new([1920, 1080], 2);
+        assert!(wide.scale > 1.0);
+        assert!(wide.header[0] > 100);
+        assert_eq!(
+            wide.hit(centre(wide.catalog_cards[0]), 2),
+            Some(Hit::Cameo(0))
+        );
+    }
+
+    #[test]
+    fn remastered_pointer_buys_sells_drags_and_continues() {
+        let (mut s, keys, rules) = screen(2000);
+        s.remastered = true;
+        let size = [1024, 768];
+        let l = RemasteredLayout::new(size, 2);
+        let at = |s: &mut DropshipScreen, p, down| s.pointer(p, size, down, &keys, &rules);
+        // Click a catalog picture: it buys into the first free slot.
+        let e1 = centre(l.catalog_cards[0]);
+        at(&mut s, e1, Some(true));
+        at(&mut s, e1, Some(false));
+        assert_eq!(ids(&s)[0], Some("E1"));
+        assert_eq!(s.draft.money(), 1800);
+        // Drag MTNK onto the last slot of dropship 2.
+        let mtnk = centre(l.catalog_cards[1]);
+        let slot7 = centre(l.slots[7]);
+        at(&mut s, mtnk, Some(true));
+        at(&mut s, [mtnk[0] - 20, mtnk[1]], None);
+        at(&mut s, slot7, None);
+        at(&mut s, slot7, Some(false));
+        assert_eq!(ids(&s)[7], Some("MTNK"));
+        assert_eq!(s.draft.money(), 1100);
+        // Right-click a taken slot sells it back.
+        s.right_click(slot7, size, &keys, &rules);
+        assert_eq!(ids(&s)[7], None);
+        assert_eq!(s.draft.money(), 1800);
+        // Drag a bought unit out of its slot and drop it over the catalog:
+        // the catalog is the sell zone in Remastered.
+        let slot0 = centre(l.slots[0]);
+        at(&mut s, slot0, Some(true));
+        at(&mut s, [slot0[0], slot0[1] - 20], None);
+        at(&mut s, e1, None);
+        at(&mut s, e1, Some(false));
+        assert_eq!(ids(&s)[0], None);
+        assert_eq!(s.draft.money(), 2000);
+        // A fresh click then Continue accepts the picks; the hint is part of
+        // the same hit target.
+        at(&mut s, e1, Some(true));
+        at(&mut s, e1, Some(false));
+        assert!(!at(&mut s, centre(l.continue_button), Some(true)));
+        assert!(at(&mut s, centre(l.hint), Some(false)));
+    }
+
+    #[test]
+    fn remastered_keeps_classic_layout_editing_out_of_its_way() {
+        let (mut s, _, _) = screen(2000);
+        s.remastered = true;
+        s.toggle_layout_edit();
+        assert!(!s.editing_layout());
+        assert!(
+            s.edit_status
+                .as_deref()
+                .is_some_and(|text| text.contains("Classic and Sidebar"))
+        );
+    }
+
+    #[test]
+    fn remastered_hangar_art_has_native_size_and_covers_the_window() {
+        let piece = embedded_picture_piece(
+            include_bytes!("dropship_remastered_hangar.png"),
+            "remastered hangar",
+        )
+        .expect("embedded Remastered hangar picture decodes");
+        assert_eq!((piece.width, piece.height), (1448, 1086));
+        let entry = ChromeAtlasEntry {
+            uv_origin: [0.0, 0.0],
+            uv_size: [1.0, 1.0],
+            pixel_size: [piece.width as f32, piece.height as f32],
+        };
+        // The 4:3 artwork fills a 4:3 window whole, and every other window
+        // shape is center-cropped rather than stretched.
+        let (origin, size) = cover_uv(entry, [1024, 768]);
+        assert_eq!(origin, [0.0, 0.0]);
+        assert!((size[0] - 1.0).abs() < 1e-6);
+        assert!((size[1] - 1.0).abs() < 1e-6);
+        let (origin, size) = cover_uv(entry, [1920, 1080]);
+        assert_eq!(origin[0], 0.0);
+        assert!(origin[1] > 0.0 && origin[1] + size[1] < 1.0);
+        assert!((size[0] - 1.0).abs() < 1e-6);
+        let (origin, size) = cover_uv(entry, [800, 800]);
+        assert_eq!(origin[1], 0.0);
+        assert!(origin[0] > 0.0 && origin[0] + size[0] < 1.0);
+        assert!((size[1] - 1.0).abs() < 1e-6);
     }
 }

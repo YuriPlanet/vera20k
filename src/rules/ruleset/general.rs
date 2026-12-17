@@ -655,6 +655,10 @@ pub struct GeneralRules {
     /// the TS hangar art. Rules, mode INI and map set it
     /// ([docs/en/dropship-loadout.md]).
     pub dropship_sidebar: bool,
+    /// VERA: `[General] DropshipStyle=Remastered`: the full-window dark-glass
+    /// hangar layout, with one framed bay per dropship and a unit catalog.
+    /// Mutually exclusive with `dropship_sidebar`.
+    pub dropship_remastered: bool,
     /// `[General] HoverHeight=`, Rules+0x5CC: the Hover altitude controller's
     /// cruise height in leptons (0x00513D20). Constructor 120 (0x00665E2B).
     pub hover_height: i32,
@@ -2642,6 +2646,7 @@ impl Default for GeneralRules {
             dropship_wait_all: false,
             dropship_countdown: DROPSHIP_COUNTDOWN_DEFAULT,
             dropship_sidebar: false,
+            dropship_remastered: false,
             dropship_start_countdown: DROPSHIP_START_COUNTDOWN_DEFAULT,
             // Rules constructor 0x00665E2B..0x00665E81.
             hover_height: 120,
@@ -3468,10 +3473,11 @@ impl GeneralRules {
             s.read_string("DropshipWait", "Countdown", 32)
                 .eq_ignore_ascii_case("All")
         });
-        let dropship_sidebar = general_section.is_some_and(|s| {
-            s.read_string("DropshipStyle", "Classic", 32)
-                .eq_ignore_ascii_case("Sidebar")
-        });
+        let dropship_style = general_section
+            .map(|s| s.read_string("DropshipStyle", "Classic", 32))
+            .unwrap_or_else(|| "Classic".into());
+        let dropship_sidebar = dropship_style.eq_ignore_ascii_case("Sidebar");
+        let dropship_remastered = dropship_style.eq_ignore_ascii_case("Remastered");
         let dropship_countdown = general_section.map_or(DROPSHIP_COUNTDOWN_DEFAULT, |s| {
             s.read_int("DropshipCountdown", DROPSHIP_COUNTDOWN_DEFAULT)
                 .clamp(5, 300)
@@ -3765,6 +3771,7 @@ impl GeneralRules {
                 dropship_countdown,
                 dropship_start_countdown,
                 dropship_sidebar,
+                dropship_remastered,
                 condition_yellow: condition_yellow_native,
                 condition_yellow_terrain: condition_yellow_terrain_native,
                 tibtree_is_passable: tibtree_is_passable_native,
@@ -4189,6 +4196,7 @@ impl GeneralRules {
             dropship_countdown,
             dropship_start_countdown,
             dropship_sidebar,
+            dropship_remastered,
             npatch_enabled,
             ares_enabled,
             kratos_enabled,

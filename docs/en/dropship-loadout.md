@@ -197,6 +197,32 @@ DropshipLoadout.Money=6000
 GI and Conscript are limited to three, the Guardian GI to two, the rest are
 unlimited. Each player sees only the units their country owns.
 
+## Remastered style
+
+`[General] DropshipStyle=Remastered` (VERA20K) draws the loadout screen as a
+full-window dark-glass hangar in navy, steel and gold. Its backdrop is an
+original VERA20K hangar aircraft illustration compiled into the program; the
+unit pictures are the same real game cameos as in the other styles.
+
+- Each dropship has its own ornate bay on the left with five large slots,
+  laid out two above three as on the classic screen. The right tray is a
+  two-column unit catalog with a proportional scrollbar and Up/Down buttons.
+  The bottom command bar shows the Credits readout, a gold-trimmed Continue
+  button, the "Press SPACE to continue" hint and the current status.
+- Everything works as in the other styles: click or drag to buy, drag between
+  slots or ships, right-click to sell, **Esc** to sell everything, wheel and
+  arrow keys or the tray buttons to scroll, tooltips on hover, the start
+  countdown offline, and ready marks with the wait timer online. Green, blue,
+  red, yellow and violet keep the same meanings.
+- The 1024x768 layout is fitted and centred to the window, so it fills
+  1024x768 and scales up on larger screens. The backdrop is centre-cropped to
+  fill the window without stretching. `DropshipBackground=` and
+  `DropshipBackgroundPCX=` apply to Classic only; the classic title, arrow,
+  pilot-light and row-light SHPs are not used here.
+- Layout editing (**Edit Layout**) is not applied to Remastered. Pressing its
+  key leaves the screen in normal play and shows a short status note; switch
+  to `DropshipStyle=Classic` or `Sidebar` to edit layout positions.
+
 ## Sidebar style
 
 `[General] DropshipStyle=Sidebar` (VERA20K; default `Classic`) keeps the
@@ -235,7 +261,8 @@ from when editing began.
 
 In Classic style, slots, list cells, arrows, title, pilot light, row lights
 and the "Press SPACE" line can move. In Sidebar style, the sidebar list cells
-and arrows stay in the sidebar column; the hangar parts can move. Saved `x,y`
+and arrows stay in the sidebar column; the hangar parts can move. Remastered
+uses its own fitted layout and does not enter layout editing. Saved `x,y`
 coordinates are hangar pixels at 1× scale, even when the sidebar hangar is
 shown larger. The hint line uses `DropshipContinueLocation`.
 
@@ -329,7 +356,7 @@ Phobos numbers them from 0.
 
 | VERA key | Default | Meaning |
 | --- | --- | --- |
-| `DropshipStyle` | Classic | `Classic` (the TS hangar art) or `Sidebar` (the side's sidebar art; see [Sidebar style](#sidebar-style)). |
+| `DropshipStyle` | Classic | `Classic` (the TS hangar art), `Sidebar` (the side's sidebar art; see [Sidebar style](#sidebar-style)), or `Remastered` (the full-window dark-glass layout; see [Remastered style](#remastered-style)). |
 | `DropshipWait` | Countdown | Online: `Countdown` ends the wait when everyone is ready or the timer runs out; `All` waits until everyone presses Continue (a player who leaves counts as ready). |
 | `DropshipCountdown` | 60 | Real seconds, 5 to 300, at the match's synchronized frame rate online or game speed offline. A slow network can make the wait longer, never shorter. |
 | `DropshipStartCountdown` | 5 | Real seconds for the 5-4-3-2-1 before battle, 0 to 10, at the match's synchronized frame rate online or game speed offline; 0 skips it. A slow network can make it longer, never shorter. Offline too. |
@@ -356,7 +383,8 @@ Phobos numbers them from 0.
 For the Classic loadout screen, `DropshipBackground=` may name an SHP with
 `DROPSHIP.PAL` or a full-colour PNG/WebP; `%d` expands to the dropship count.
 An unreadable picture falls back to `DROP000n.SHP`. The Sidebar style uses the
-game's sidebar rather than this loadout background.
+game's sidebar and Remastered uses its built-in hangar illustration, rather
+than a background key.
 
 ### Not planned for now
 

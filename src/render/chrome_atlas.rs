@@ -229,6 +229,23 @@ pub fn picture_piece(assets: &AssetManager, file: &str, label: &str) -> Option<C
     })
 }
 
+/// An embedded PNG, APNG or WebP picture, in full colour with its alpha.
+/// Used for artwork compiled into the program (for example a style backdrop).
+pub fn embedded_picture_piece(bytes: &[u8], label: &str) -> Option<ChromePiece> {
+    let mut stream = FrameStream::new(bytes).ok()?;
+    let [width, height] = stream.size();
+    let rgba = match stream.next_frame() {
+        Some(Ok(rgba)) => rgba.to_vec(),
+        _ => return None,
+    };
+    Some(ChromePiece {
+        label: label.to_ascii_lowercase(),
+        width,
+        height,
+        rgba,
+    })
+}
+
 /// A `width` x `height` piece of one colour.
 pub fn solid_piece(label: &str, width: u32, height: u32, color: [u8; 4]) -> ChromePiece {
     ChromePiece {

@@ -315,26 +315,44 @@ fn the_style_key_layers_from_rules_to_mode_to_map() {
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
     let sidebar = |layers: &RulesLayerStack| {
         let rules = RuleSet::from_rules_layers(layers).unwrap();
-        (rules.general.dropship_sidebar, rules.phobos())
+        (
+            rules.general.dropship_sidebar,
+            rules.general.dropship_remastered,
+            rules.phobos(),
+        )
     };
     let mut layers = RulesLayerStack::new(IniFile::from_str(RULES));
-    assert_eq!(sidebar(&layers), (false, false));
+    assert_eq!(sidebar(&layers), (false, false, false));
     let mut modded = RulesLayerStack::new(IniFile::from_str(&format!(
         "{RULES}[General]\nDropshipStyle=sidebar\n"
     )));
-    assert_eq!(sidebar(&modded), (true, false));
+    assert_eq!(sidebar(&modded), (true, false, false));
     layers.push(
         RulesLayerKind::GameMode,
         IniFile::from_str("[General]\nDropshipStyle=Sidebar\n"),
     );
-    assert_eq!(sidebar(&layers), (true, false));
+    assert_eq!(sidebar(&layers), (true, false, false));
     layers.push(
         RulesLayerKind::Scenario,
         IniFile::from_str("[General]\nDropshipStyle=Classic\n"),
     );
-    assert_eq!(sidebar(&layers), (false, false));
+    assert_eq!(sidebar(&layers), (false, false, false));
     modded.push(RulesLayerKind::Scenario, IniFile::from_str("[General]\n"));
-    assert_eq!(sidebar(&modded), (true, false));
+    assert_eq!(sidebar(&modded), (true, false, false));
+    let mut remastered = RulesLayerStack::new(IniFile::from_str(&format!(
+        "{RULES}[General]\nDropshipStyle=remastered\n"
+    )));
+    assert_eq!(sidebar(&remastered), (false, true, false));
+    remastered.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[General]\nDropshipStyle=Sidebar\n"),
+    );
+    assert_eq!(sidebar(&remastered), (true, false, false));
+    remastered.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str("[General]\nDropshipStyle=Remastered\n"),
+    );
+    assert_eq!(sidebar(&remastered), (false, true, false));
 }
 
 /// Two human players in a phase, the rules' wait keys from `general`.
