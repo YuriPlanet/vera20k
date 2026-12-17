@@ -5525,7 +5525,7 @@ fn structure_avoidance_sees_through_shroud_and_fog_and_deduplicates_orders() {
         army::StructureAvoidance::new(&sim, &rules, &view, &profiles),
     );
     orders1.attack_move(&mut state, &[tank_own], (14, 18));
-    let snapped = match &orders1.groups[0][0].payload {
+    let snapped = match &orders1.groups()[0][0].payload {
         Command::AttackMove {
             destination: Some(TargetKind::Cell(rx, ry)),
             ..
@@ -5551,9 +5551,9 @@ fn structure_avoidance_sees_through_shroud_and_fog_and_deduplicates_orders() {
     );
     orders2.attack_move(&mut state, &[&arrived], (14, 18));
     assert!(
-        orders2.groups.is_empty(),
+        orders2.groups().is_empty(),
         "standing idle at snapped cell must not re-issue duplicate orders: {:?}",
-        orders2.groups
+        orders2.groups()
     );
 }
 
@@ -5672,8 +5672,9 @@ fn snapped_attack_move_and_passive_breakout_spare_neutral_bunker() {
         army::StructureAvoidance::new(&sim, &rules, &view, &profiles),
     );
     orders.attack_move(&mut state, &[tank_own], (18, 18));
-    assert_eq!(orders.groups.len(), 1);
-    assert!(sim.apply_command("Russians", &orders.groups[0][0].payload, Some(&rules)));
+    let groups = orders.into_groups();
+    assert_eq!(groups.len(), 1);
+    assert!(sim.apply_command("Russians", &groups[0][0].payload, Some(&rules)));
     let initial_hp = sim.entities().health(bunker).unwrap().current();
     for _ in 0..240 {
         let frame = sim
@@ -5713,7 +5714,7 @@ fn snapped_attack_move_and_passive_breakout_spare_neutral_bunker() {
     );
     orders_break.attack_move(&mut state, &[stuck_own], (18, 18));
     assert_eq!(
-        orders_break.groups.len(),
+        orders_break.groups().len(),
         1,
         "tank latched onto passive bunker must be redirected off it"
     );
@@ -5722,7 +5723,7 @@ fn snapped_attack_move_and_passive_breakout_spare_neutral_bunker() {
         army::StructureAvoidance::new(&sim, &rules, &view_stuck, &profiles),
     );
     orders_cooldown.attack_move(&mut state, &[stuck_own], (18, 18));
-    assert!(orders_cooldown.groups.is_empty());
+    assert!(orders_cooldown.groups().is_empty());
 }
 
 #[test]
