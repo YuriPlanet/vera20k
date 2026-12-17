@@ -203,6 +203,11 @@ pub enum Sealed {
     /// On disk, read a range at a time.
     #[cfg(all(any(unix, windows), not(target_os = "horizon")))]
     File(std::fs::File),
+    /// Targets without positional reads share one cursor under a lock.
+    #[cfg(any(target_os = "wasi", target_os = "horizon"))]
+    Seekable(Mutex<std::fs::File>),
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    Page(crate::util::file_system::ExternalFile),
 }
 
 impl Sealed {
@@ -216,6 +221,15 @@ impl Sealed {
                 into.copy_from_slice(src);
                 Ok(())
             }
+            #[cfg(any(target_os = "wasi", target_os = "horizon"))]
+            Sealed::Seekable(file) => {
+                use std::io::{Seek, SeekFrom};
+                let mut file = file.lock().map_err(|_| invalid("file cursor unavailable"))?;
+                file.seek(SeekFrom::Start(offset))?;
+                file.read_exact(into)
+            }
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            Sealed::Page(file) => file.read_at(offset, into),
             #[cfg(all(unix, not(target_os = "horizon")))]
             Sealed::File(file) => std::os::unix::fs::FileExt::read_exact_at(file, into, offset),
             #[cfg(windows)]
@@ -238,6 +252,13 @@ impl Sealed {
             Sealed::Bytes(bytes) => Ok(bytes.len() as u64),
             #[cfg(all(any(unix, windows), not(target_os = "horizon")))]
             Sealed::File(file) => Ok(file.metadata()?.len()),
+            #[cfg(any(target_os = "wasi", target_os = "horizon"))]
+            Sealed::Seekable(file) => {
+                let file = file.lock().map_err(|_| invalid("file cursor unavailable"))?;
+                Ok(file.metadata()?.len())
+            }
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            Sealed::Page(file) => Ok(file.len()),
         }
     }
 }
@@ -286,9 +307,18 @@ impl EncryptedFile {
         {
             Self::open_if_sealed(Sealed::File(std::fs::File::open(path)?))
         }
-        #[cfg(not(all(any(unix, windows), not(target_os = "horizon"))))]
+        #[cfg(any(target_os = "wasi", target_os = "horizon"))]
         {
-            Self::open_if_sealed(Sealed::Bytes(crate::util::file_system::read(path)?.into()))
+            Self::open_if_sealed(Sealed::Seekable(Mutex::new(std::fs::File::open(path)?)))
+        }
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        {
+            use crate::util::file_system;
+            if let Some(file) = file_system::external_file(path) {
+                Self::open_if_sealed(Sealed::Page(file))
+            } else {
+                Self::open_if_sealed(Sealed::Bytes(file_system::read_shared(path)?))
+            }
         }
     }
 

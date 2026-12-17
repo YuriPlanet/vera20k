@@ -93,6 +93,14 @@ struct LooseSnapshot {
 }
 
 impl LooseSnapshot {
+    fn read_encrypted(file: content_crypt::EncryptedFile, maximum: usize) -> Result<Self, AssetError> {
+        check_asset_read_limit(file.len(), maximum)?;
+        Ok(Self {
+            bytes: file.read_all()?.into(),
+            encrypted: true,
+        })
+    }
+
     fn decode(raw: Vec<u8>, limit: Option<u64>) -> Result<Self, AssetError> {
         let encrypted = content_crypt::is_encrypted(&raw);
         let bytes = content_crypt::decode(raw, limit)?.into();
@@ -126,6 +134,9 @@ impl LooseAsset {
         };
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         {
+            if let Some(sealed) = content_crypt::EncryptedFile::open_path(&self.path)? {
+                return LooseSnapshot::read_encrypted(sealed, maximum);
+            }
             let bytes = crate::util::file_system::read_shared_admitted(&self.path, |len| {
                 check_asset_read_limit(len, maximum)
             })?;
@@ -140,15 +151,14 @@ impl LooseAsset {
             let file = std::fs::File::open(&self.path)?;
             let length = file.metadata()?.len();
             // An encrypted file's plaintext, a little shorter, may still fit.
-            #[cfg(all(any(unix, windows), not(target_os = "horizon")))]
-            if length > maximum as u64
-                && let Some(sealed) = content_crypt::EncryptedFile::open_file(&file)?
-            {
-                check_asset_read_limit(sealed.len(), maximum)?;
-                return Ok(LooseSnapshot {
-                    bytes: sealed.read_all()?.into(),
-                    encrypted: true,
-                });
+            if length > maximum as u64 {
+                #[cfg(all(any(unix, windows), not(target_os = "horizon")))]
+                let sealed = content_crypt::EncryptedFile::open_file(&file)?;
+                #[cfg(any(target_os = "wasi", target_os = "horizon"))]
+                let sealed = content_crypt::EncryptedFile::open_path(&self.path)?;
+                if let Some(sealed) = sealed {
+                    return LooseSnapshot::read_encrypted(sealed, maximum);
+                }
             }
             check_asset_read_limit(length, maximum)?;
             let mut bytes = Vec::new();

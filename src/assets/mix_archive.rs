@@ -381,6 +381,9 @@ impl MixArchive {
     fn open_file(path: &Path) -> Result<Self, AssetError> {
         // A file the page keeps (the retail archives) is read as asked for.
         if let Some(file) = crate::util::file_system::external_file(path) {
+            if let Some(sealed) = EncryptedFile::open_path(path)? {
+                return Self::decrypted(sealed);
+            }
             let len = usize::try_from(file.len()).map_err(|_| AssetError::InvalidMixHeader {
                 reason: format!("File too large: {} bytes", file.len()),
             })?;
@@ -398,14 +401,12 @@ impl MixArchive {
         })
     }
 
-    // Without positional file reads, keep the sealed archive in memory.
     #[cfg(any(target_os = "wasi", target_os = "horizon"))]
     fn open_file(path: &Path) -> Result<Self, AssetError> {
-        let bytes = std::fs::read(path)?;
-        if content_crypt::is_encrypted(&bytes) {
-            return Self::decrypted(EncryptedFile::open(Sealed::Bytes(bytes.into()))?);
+        if let Some(sealed) = EncryptedFile::open_path(path)? {
+            return Self::decrypted(sealed);
         }
-        Self::from_data(MixData::from_owned(bytes))
+        Self::from_data(MixData::from_owned(std::fs::read(path)?))
     }
 
     #[cfg(not(any(
