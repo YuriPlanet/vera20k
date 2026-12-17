@@ -775,6 +775,9 @@ pub struct ObjectType {
     /// Kratos `HealthText.*`: resolved `[AudioVisual]` defaults plus this
     /// section's overrides, read by `kratos_health_text`.
     kratos_health_text: crate::rules::kratos_health_text::HealthTextData,
+    /// Kratos `BuildingRange.*`: resolved `[AudioVisual]` defaults plus this
+    /// building section's overrides; non-buildings keep the defaults.
+    kratos_building_range: crate::rules::kratos_building_range::KratosBuildingRangeData,
     /// Phobos `HealthBar.HidePips=`: hide a building's health pips, keeping
     /// the bracket, shield bar and pip scale.
     health_bar_hide_pips: bool,

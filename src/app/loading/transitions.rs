@@ -456,6 +456,13 @@ pub(crate) fn build_selection_overlay(
             assets,
             rules,
         );
+        selection_overlay.load_building_range_shapes(
+            renderer.gpu.device(),
+            renderer.gpu.queue(),
+            &renderer.batch_renderer,
+            assets,
+            rules,
+        );
     }
     // Ares `IvanBomb.Image` SHPs, retained once per match like the
     // WeaponTypeExt's SHPStruct pointers, when the Rules were read the Ares
