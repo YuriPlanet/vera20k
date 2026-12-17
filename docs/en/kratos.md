@@ -485,7 +485,10 @@ pause, and explodes or disappears on host death per `ExplodesWithMaster`; `Stand
 copies the host's tilt rotated by the facing difference and clears the stand's own angular
 rates, `Stand.StickOnFloor` snaps a non-jumpjet stand to its own cell floor while its host
 is grounded, `Stand.RemoveAtSinking` removes the stand when the host sinks, and a sinking or
-crashing host clears the stand's target and puts it into Sleep; `Stand.Offset` shares
+crashing host clears the stand's target and puts it into Sleep; non-building stands run
+`UpdatePlacement(Remove)` on spawn and every sync to leave cell occupancy lists (no cell
+occupation, blocking, or cell-based targeting/splash), while `Stand.SamePassengers` remains a
+no-op matching upstream's commented-out block; `Stand.Offset` shares
 the `IsOnWorld`/`IsOnTurret` rotation rules).
 
 Residual: the remaining effect/status modules are parsed into `KratosAeType` but their
@@ -494,8 +497,8 @@ runtime consumers are not wired (`ECM`, `Info`, `Pump`,
 attachment and `EffectData` dynamic activation gates such as `AffectWho` and
 `Powered`/`DeactiveWhenCivilian` on modules still waiting to be wired); `Stand` still lacks
 `ZOffset`/`SameMoving`/`IsTrain`/`Cabin*`/
-`SamePassengers`/`ExplodesWithRocket`, and
-upstream's per-frame `UpdatePlacement(Remove)` stand non-occupancy behavior; `AttachFire.SimulateBurst` is wired, but Kratos `TrajectoryData.ReverseVelocity` (which sets the initial `FlipY` sign) is not parsed yet, so the initial mirror is always `+1`; `GiftBox` `InheritPassenger` (upstream v0.2.4 only parses/serializes it and uses it as a Host default, with no runtime consumer); `DamageReaction`/`DamageControl` DamageText UI is not wired (their `Anim`/`AnimFLH`/`AnimDelay` response animations now play). Reflected damage uses the
+`ExplodesWithRocket`, and building stands' multi-cell foundation
+`UpdatePlacement(Remove)` behavior; `AttachFire.SimulateBurst` is wired, but Kratos `TrajectoryData.ReverseVelocity` (which sets the initial `FlipY` sign) is not parsed yet, so the initial mirror is always `+1`; `GiftBox` `InheritPassenger` (upstream v0.2.4 only parses/serializes it and uses it as a Host default, with no runtime consumer); `DamageReaction`/`DamageControl` DamageText UI is not wired (their `Anim`/`AnimFLH`/`AnimDelay` response animations now play). Reflected damage uses the
 direct-damage follow-up path with the C4 warhead and `ignore_defenses` rather than gamemd's
 no-warhead `TakeDamage(amount, crewed)` call. Most of their keys are already parsed into the
 data model but not consumed yet.

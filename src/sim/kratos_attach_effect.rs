@@ -7374,6 +7374,39 @@ impl Simulation {
         }
     }
 
+    /// Kratos `StandEffect::UpdateStateTechno`/`CreateAndPutStand`
+    /// (`StandEffect.cpp:33,225`): `UpdatePlacement(PlacementType::Remove)`
+    /// keeps a Foot Stand out of the map's cell lists, so it does not occupy
+    /// cells, block movement or enter cell-based targeting.
+    fn kratos_stand_drop_placement(&mut self, stand_id: u64, rules: &RuleSet) {
+        let Some(category) = self
+            .substrate
+            .entities
+            .get(stand_id)
+            .map(|entity| entity.category())
+        else {
+            return;
+        };
+        if category == crate::map::entities::EntityCategory::Structure {
+            return;
+        }
+        let bounds = self.playfield_bounds();
+        let _ = crate::sim::movement::foot_mark::foot_mark_remove(
+            bounds,
+            &mut self.substrate,
+            &self.interner,
+            &mut self.lifecycle_test_events,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
+            stand_id,
+            rules,
+            Some(rules.overlay_registry()),
+        );
+    }
+
     fn kratos_remove_stand_entity(&mut self, stand_id: u64, explode: bool, rules: &RuleSet) {
         if !kratos_entity_alive(&self.substrate.entities, stand_id) {
             return;
@@ -7531,6 +7564,7 @@ impl Simulation {
                     }
                     return;
                 }
+                self.kratos_stand_drop_placement(stand_id, rules);
                 let host_going_down = host_sinking
                     || self
                         .substrate
@@ -7993,6 +8027,7 @@ impl Simulation {
         if let Some(entity) = self.substrate.entities.get_mut(stand_id) {
             entity.position.put_location(coord);
         }
+        self.kratos_stand_drop_placement(stand_id, rules);
         if let Some((entity, body)) = self.substrate.entities.get_mut_with_body_facing(stand_id) {
             body.snap(mark_facing, frame);
             if let Some(barrel) = entity.barrel_facing.as_mut() {

@@ -5141,6 +5141,56 @@ fn stand_remove_at_sinking_removes_the_stand() {
 }
 
 #[test]
+fn stand_update_placement_remove_keeps_it_out_of_cell_occupancy() {
+    let rules = stand_experience_rules("Stand.Offset=0,0,0\n", "");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_4B);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let master = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("master");
+    let stand = spawn_test_stand(&mut sim, &rules, master);
+    let start = {
+        let entity = sim.entities().get(stand).unwrap();
+        (entity.position.rx(), entity.position.ry())
+    };
+    assert!(
+        sim.substrate.occupancy.contains_entity(20, 20, master),
+        "the master remains in its cell list"
+    );
+    assert!(
+        !sim.substrate
+            .occupancy
+            .contains_entity(start.0, start.1, stand),
+        "spawning the Stand removes it from the cell occupancy list"
+    );
+    let master_coord = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(master).unwrap().position,
+    );
+    if let Some(entity) = sim.entities_mut_for_test().get_mut(master) {
+        entity
+            .position
+            .put_location(crate::sim::sim_geo::DriveCoord {
+                x: master_coord.x + 4 * 256,
+                y: master_coord.y + 2 * 256,
+                z: master_coord.z,
+            });
+    }
+    sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+    let moved = {
+        let entity = sim.entities().get(stand).unwrap();
+        (entity.position.rx(), entity.position.ry())
+    };
+    assert_ne!(moved, start, "the Stand followed the moved master");
+    assert!(
+        !sim.substrate
+            .occupancy
+            .contains_entity(moved.0, moved.1, stand),
+        "following a master does not put the Stand back into a cell list"
+    );
+}
+
+#[test]
 fn stand_master_going_down_clears_targets_and_sleeps_the_stand() {
     use crate::rules::mission_data::MissionType;
     use crate::sim::combat::TargetKind;
