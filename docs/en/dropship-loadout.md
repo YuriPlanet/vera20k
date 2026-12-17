@@ -197,6 +197,28 @@ DropshipLoadout.Money=6000
 GI and Conscript are limited to three, the Guardian GI to two, the rest are
 unlimited. Each player sees only the units their country owns.
 
+## Legacy style
+
+`[General] DropshipType=Legacy` (`Classic` is still accepted) draws the
+original Tiberian Sun 640x400 hangar screen with its native unit list, eight
+list cells, dropship slots, arrows, title, pilot and row lights. It is also
+the fallback screen for `Sidebar` when the side's sidebar art cannot load.
+
+- The native 640x400 hangar is scaled uniformly and centred, filling the
+  limiting side of the window instead of sitting at 1x in the middle. At
+  1024x768 it fills the width at 1024x640 (1.6x) with 64-pixel bars top and
+  bottom; at 1280x720 it fills the height at 1152x720 (1.8x) with side bars;
+  at 1920x1080 it fills the height at 1728x1080 (2.7x). The art is 16:10, so
+  a 4:3 or 16:9 window keeps narrow black bars instead of stretching or
+  cropping the screen.
+- Clicks, drags, right-clicks, scrolling, tooltips and the "Press SPACE"
+  line all follow the fitted layout. `DropshipStyle=` is ignored; opening
+  music is still chosen by `DropshipTheme=` or the edition's `LOADING`
+  track.
+- Layout editing positions stay in native hangar pixels and saved drags are
+  converted back to them, so `DropshipLayout.ini` is the same at any scale.
+  `DropshipHangarScale=` applies to `Sidebar` only.
+
 ## Modern style
 
 `[General] DropshipType=Modern` (VERA20K, the default when the key is absent)
@@ -211,7 +233,7 @@ music.
 | `DropshipType=` | Screen |
 | --- | --- |
 | `Modern` (default) | Full-window dark-glass layout described here. |
-| `Legacy` | Original TS hangar screen (`Classic` is still accepted). |
+| `Legacy` | Original TS hangar screen, fitted to the window (`Classic` is still accepted). |
 | `Sidebar` | The player's side sidebar art beside the hangar. |
 
 `DropshipType` is case-insensitive; an unknown value uses `Modern`. The old
@@ -348,8 +370,9 @@ In Legacy style, slots, list cells, arrows, title, pilot light, row lights
 and the "Press SPACE" line can move. In Sidebar style, the sidebar list cells
 and arrows stay in the sidebar column; the hangar parts can move. Modern
 uses its own fitted layout and does not enter layout editing. Saved `x,y`
-coordinates are hangar pixels at 1× scale, even when the sidebar hangar is
-shown larger. The hint line uses `DropshipContinueLocation`.
+coordinates are native hangar pixels at 1x scale, even when the Legacy or
+sidebar hangar is shown scaled. The hint line uses
+`DropshipContinueLocation`.
 
 ## Multiplayer
 
@@ -488,7 +511,7 @@ Phobos numbers them from 0.
 
 | VERA key | Default | Meaning |
 | --- | --- | --- |
-| `DropshipType` | Modern | `Modern` (the full-window dark-glass layout; see [Modern style](#modern-style)), `Legacy` (the TS hangar art; `Classic` is still accepted), or `Sidebar` (the side's sidebar art; see [Sidebar style](#sidebar-style)). Case-insensitive; an unknown value uses `Modern`. `Remastered` is still accepted for `Modern`. When `DropshipType` is absent, an old `DropshipStyle=Legacy`, `Classic`, `Sidebar`, `Modern` or `Remastered` is read as the screen type. |
+| `DropshipType` | Modern | `Modern` (the full-window dark-glass layout; see [Modern style](#modern-style)), `Legacy` (the TS hangar art fitted to the window; `Classic` is still accepted), or `Sidebar` (the side's sidebar art; see [Sidebar style](#sidebar-style)). Case-insensitive; an unknown value uses `Modern`. `Remastered` is still accepted for `Modern`. When `DropshipType` is absent, an old `DropshipStyle=Legacy`, `Classic`, `Sidebar`, `Modern` or `Remastered` is read as the screen type. |
 | `DropshipStyle` | Auto | Modern look and backdrop: `Auto`, `Flightline`, `CoastalAirbase`, `SignalCorps`, `RedAlert`, `WinterDepot`, `Dominion`, `PsiGrid`, `CliffsideDock`, `TransportHarbor` or `Hangar` (see [Modern styles and backdrops](#modern-styles-and-backdrops)). `Auto` picks by the player's side; unknown values use `Hangar`. `Legacy` and `Sidebar` ignore it. `DropshipRemasteredTheme` is the older look key, still accepted when `DropshipStyle` is absent. |
 | `DropshipTheme` | Auto | Opening music theme only; it never chooses a look. Absent, empty or `Auto` plays the active edition's `LOADING` music. Any other value names a music track from the active edition's theme file (RA2 Mode `THEME.INI`, Yuri's Revenge `THEMEMD.INI`), for example `Grinder`. |
 | `DropshipWait` | Countdown | Online: `Countdown` ends the wait when everyone is ready or the timer runs out; `All` waits until everyone presses Continue (a player who leaves counts as ready). |

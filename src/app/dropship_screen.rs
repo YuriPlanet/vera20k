@@ -194,7 +194,7 @@ impl DropshipScreenLayout {
         sidebar: bool,
         dropships: usize,
     ) -> Option<Hit> {
-        // Sidebar cells and controls are already in screen pixels. Classic
+        // Sidebar cells and controls are already in screen pixels. Legacy
         // keeps its original hangar-relative hit coordinates.
         let column_point = if sidebar {
             point
@@ -891,6 +891,17 @@ impl DropshipScreen {
             })
     }
 
+    /// The scale `DropshipType=Legacy` uses: the largest uniform factor
+    /// that fits the native hangar into the window, so the 640x400 screen
+    /// fills the limiting side and stays centred. `Sidebar` keeps its own
+    /// whole-pixel hangar factor beside the sidebar column.
+    fn legacy_fit(&self, size: [i32; 2]) -> f32 {
+        let bg = self.size();
+        (size[0] as f32 / bg[0].max(1) as f32)
+            .min(size[1] as f32 / bg[1].max(1) as f32)
+            .max(0.25)
+    }
+
     fn origin(&self, size: [i32; 2]) -> [i32; 2] {
         let bg = self.size();
         let available_width = size[0] - self.column.as_ref().map_or(0, |column| column.width);
@@ -901,7 +912,30 @@ impl DropshipScreen {
                 (size[1] - bg[1] * self.hangar_scale) / 2,
             ];
         }
-        [(available_width - bg[0]) / 2, (size[1] - bg[1]) / 2]
+        let fit = self.legacy_fit(size);
+        [
+            ((size[0] as f32 - bg[0] as f32 * fit) / 2.0).round() as i32,
+            ((size[1] as f32 - bg[1] as f32 * fit) / 2.0).round() as i32,
+        ]
+    }
+
+    /// Maps a screen point back into the native hangar pixels of a fitted
+    /// `DropshipType=Legacy` canvas.
+    fn legacy_native(&self, point: [i32; 2], origin: [i32; 2], size: [i32; 2]) -> [i32; 2] {
+        let fit = self.legacy_fit(size);
+        [
+            ((point[0] - origin[0]) as f32 / fit).floor() as i32,
+            ((point[1] - origin[1]) as f32 / fit).floor() as i32,
+        ]
+    }
+
+    /// Screen-pixel scale for layout-edit rectangles and drag deltas.
+    fn edit_scale(&self, size: [i32; 2]) -> f32 {
+        if self.column.is_some() {
+            self.hangar_scale as f32
+        } else {
+            self.legacy_fit(size)
+        }
     }
 
     /// Keep the sidebar's render and hit coordinates aligned on resize.
@@ -931,20 +965,20 @@ impl DropshipScreen {
         self.candidates.get(self.top + cameo)
     }
 
-    /// The hit region under `point`: Remastered uses its own fitted layout,
-    /// Classic/Sidebar use the native layout.
+    /// The hit region under `point`: Modern uses its own fitted layout,
+    /// Legacy/Sidebar use the native hangar rectangles.
     fn hit_at(&self, point: [i32; 2], size: [i32; 2]) -> Option<Hit> {
+        let dropships = usize::from(self.draft.dropships());
         if self.remastered {
-            RemasteredLayout::new(size, usize::from(self.draft.dropships()))
-                .hit(point, usize::from(self.draft.dropships()))
+            RemasteredLayout::new(size, dropships).hit(point, dropships)
+        } else if self.column.is_some() {
+            self.layout
+                .hit(point, self.origin(size), self.hangar_scale, true, dropships)
         } else {
-            self.layout.hit(
-                point,
-                self.origin(size),
-                self.hangar_scale,
-                self.column.is_some(),
-                usize::from(self.draft.dropships()),
-            )
+            // Legacy: map the fitted screen point back to native hangar
+            // pixels, where the layout's rectangles live.
+            let native = self.legacy_native(point, self.origin(size), size);
+            self.layout.hit(native, [0, 0], 1, false, dropships)
         }
     }
 
@@ -962,7 +996,7 @@ impl DropshipScreen {
             return point[0] >= x && point[0] < size[0] && point[1] >= 0 && point[1] < size[1];
         }
         let l = &self.layout;
-        let p = [point[0] - origin[0], point[1] - origin[1]];
+        let p = self.legacy_native(point, origin, size);
         let first = l.cameo_rect(0);
         let last = l.cameo_rect(self.visible_count() - 1);
         let bottom = (last[1] + last[3]).max(l.scroll_up[1] + l.scroll_size[1]);
@@ -1029,9 +1063,9 @@ impl DropshipScreen {
         }
     }
 
-    fn part_rect(&self, part: EditPart, origin: [i32; 2]) -> Option<[i32; 4]> {
+    fn part_rect(&self, part: EditPart, origin: [i32; 2], size: [i32; 2]) -> Option<[i32; 4]> {
         let [x, y] = self.part_position(&self.layout, part)?;
-        let size = match part {
+        let native = match part {
             EditPart::Slot(_) => self.layout.slot_size,
             EditPart::List(_) => self.layout.cameo_size,
             EditPart::Title => [180, 24],
@@ -1042,24 +1076,25 @@ impl DropshipScreen {
                 self.layout.continue_button[3],
             ],
         };
-        let scale = self.hangar_scale;
+        let scale = self.edit_scale(size);
         Some([
-            origin[0].saturating_add(x.saturating_mul(scale)),
-            origin[1].saturating_add(y.saturating_mul(scale)),
-            size[0].saturating_mul(scale),
-            size[1].saturating_mul(scale),
+            origin[0].saturating_add((x as f32 * scale).round() as i32),
+            origin[1].saturating_add((y as f32 * scale).round() as i32),
+            ((native[0] as f32 * scale).round() as i32).max(1),
+            ((native[1] as f32 * scale).round() as i32).max(1),
         ])
     }
 
-    fn edit_button_rect(&self, button: EditButton, origin: [i32; 2]) -> [i32; 4] {
+    fn edit_button_rect(&self, button: EditButton, origin: [i32; 2], size: [i32; 2]) -> [i32; 4] {
         let bg = self.size();
+        let scale = self.edit_scale(size);
         let width = if self.column.is_some() {
             (self.layout.cameo_origin[0] - 12).clamp(0, bg[0])
         } else {
             bg[0]
         };
-        let right = origin[0] + width * self.hangar_scale;
-        let bottom = origin[1] + bg[1] * self.hangar_scale;
+        let right = origin[0] + (width as f32 * scale).round() as i32;
+        let bottom = origin[1] + (bg[1] as f32 * scale).round() as i32;
         [
             right - if button == EditButton::Save { 116 } else { 62 },
             bottom - 40,
@@ -1086,7 +1121,7 @@ impl DropshipScreen {
         if self.remastered {
             if !self.committed {
                 self.show_edit_status(
-                    "Layout editing is available in Classic and Sidebar styles".into(),
+                    "Layout editing is available in Legacy and Sidebar styles".into(),
                 );
             }
             return;
@@ -1122,13 +1157,19 @@ impl DropshipScreen {
             crate::app::match_runtime::frame_pacer::wall_clock_ms().saturating_add(5_000);
     }
 
-    fn edit_pointer(&mut self, point: [i32; 2], origin: [i32; 2], down: Option<bool>) {
+    fn edit_pointer(
+        &mut self,
+        point: [i32; 2],
+        origin: [i32; 2],
+        size: [i32; 2],
+        down: Option<bool>,
+    ) {
         let buttons = [EditButton::Save, EditButton::Reset];
         let hovered_button = buttons
             .into_iter()
-            .find(|&button| contains(self.edit_button_rect(button, origin), point));
+            .find(|&button| contains(self.edit_button_rect(button, origin, size), point));
         let hovered_part = self.edit_parts().into_iter().rev().find(|&part| {
-            self.part_rect(part, origin)
+            self.part_rect(part, origin, size)
                 .is_some_and(|rect| contains(rect, point))
         });
         match down {
@@ -1147,7 +1188,7 @@ impl DropshipScreen {
             }
             None => {
                 if let Some(grab) = self.edit.as_ref().and_then(|edit| edit.grab) {
-                    let scale = self.hangar_scale.max(1) as f64;
+                    let scale = self.edit_scale(size) as f64;
                     let at = std::array::from_fn(|axis| {
                         grab.position[axis].saturating_add(
                             ((point[axis].saturating_sub(grab.cursor[axis])) as f64 / scale).round()
@@ -1237,7 +1278,7 @@ impl DropshipScreen {
         let origin = self.origin(size);
         self.cursor = point;
         if self.edit.is_some() {
-            self.edit_pointer(point, origin, down);
+            self.edit_pointer(point, origin, size, down);
             return false;
         }
         let hit = self.hit_at(point, size);
@@ -1794,12 +1835,13 @@ fn shifted(r: [i32; 4], origin: [i32; 2]) -> [i32; 4] {
 }
 
 /// Grow already positioned hangar quads around its screen origin. Atlas UVs
-/// remain unchanged, so each source pixel grows to a whole square.
-fn scale_hangar(instances: &mut [SpriteInstance], origin: [i32; 2], scale: i32) {
-    if scale == 1 {
+/// remain unchanged, so each source pixel grows to a whole square. Modern
+/// style has its own fitted layout; Legacy and Sidebar share this, Legacy
+/// with the fractional window fit and Sidebar with whole-pixel steps.
+fn scale_hangar(instances: &mut [SpriteInstance], origin: [i32; 2], factor: f32) {
+    if (factor - 1.0).abs() <= f32::EPSILON {
         return;
     }
-    let factor = scale as f32;
     for instance in instances {
         for axis in 0..2 {
             instance.position[axis] =
@@ -1843,7 +1885,15 @@ pub(crate) fn render(
     };
     let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let origin = screen.origin(size);
-    let scale = screen.hangar_scale;
+    // `DropshipType=Legacy` fits the original 640x400 hangar into the
+    // window; `Sidebar` keeps its whole-pixel hangar scale beside the
+    // sidebar column.
+    let fit = screen.legacy_fit(size);
+    let scale = if screen.column.is_some() {
+        screen.hangar_scale as f32
+    } else {
+        fit
+    };
     let bg = screen.size();
     let layout = &screen.layout;
     let runtime = state.match_state.sim_runtime.runtime();
@@ -2029,6 +2079,13 @@ pub(crate) fn render(
             if dim { 63.0 / 127.0 } else { 1.0 },
         );
     }
+    if column.is_none() {
+        // Legacy fits the whole native hangar, so its list cells,
+        // highlights, pictures and fallback labels scale with the backdrop.
+        scale_hangar(&mut frames, origin, fit);
+        scale_hangar(&mut cameos, origin, fit);
+        scale_hangar(&mut texts, origin, fit);
+    }
     let slot_frames_start = frames.len();
     let slot_cameos_start = cameos.len();
     let slot_texts_start = texts.len();
@@ -2076,6 +2133,7 @@ pub(crate) fn render(
     scale_hangar(&mut cameos[slot_cameos_start..], origin, scale);
     scale_hangar(&mut texts[slot_texts_start..], origin, scale);
     // The sidebar plate holds the money; the hangar keeps its original hint.
+    let hangar_texts_start;
     if let Some(column) = column {
         let centred = |texts: &mut Vec<SpriteInstance>, words: &str, r: [i32; 4]| {
             let w = renderer.bit_font.text_width(words) as i32;
@@ -2095,7 +2153,12 @@ pub(crate) fn render(
             &screen.draft.money().to_string(),
             shifted(column.plate, [column_x, 0]),
         );
+        // Sidebar money text is native screen pixels; the hangar hint and
+        // status below scale with the sidebar hangar.
+        hangar_texts_start = texts.len();
     } else {
+        // Legacy credits scale with the fitted hangar below the plate.
+        hangar_texts_start = texts.len();
         let credits = dropship_text(&state.strings, "TXT_DROPSHIP_CREDITS", "Credits: %d");
         let credits = credits.replace("%d", &screen.draft.money().to_string());
         text(
@@ -2107,7 +2170,6 @@ pub(crate) fn render(
             YELLOW,
         );
     }
-    let hangar_texts_start = texts.len();
     let hint = dropship_text(
         &state.strings,
         "TXT_DROPSHIP_START_MISSION",
@@ -2129,7 +2191,7 @@ pub(crate) fn render(
             && layout.hit(
                 screen.cursor,
                 origin,
-                scale,
+                screen.hangar_scale,
                 true,
                 usize::from(screen.draft.dropships()),
             ) == Some(Hit::Continue)
@@ -2240,13 +2302,18 @@ pub(crate) fn render(
             if column.is_some() {
                 [0, 0, size[0], size[1]]
             } else {
-                [origin[0], origin[1], bg[0], bg[1]]
+                [
+                    origin[0],
+                    origin[1],
+                    (bg[0] as f32 * fit).round() as i32,
+                    (bg[1] as f32 * fit).round() as i32,
+                ]
             },
         );
     }
     if screen.edit.is_some() {
         for part in screen.edit_parts() {
-            if let Some(rect) = screen.part_rect(part, origin) {
+            if let Some(rect) = screen.part_rect(part, origin, size) {
                 outline(&mut edit_fills, rect, YELLOW);
                 let name = part.name();
                 let label_width = renderer.bit_font.text_width(&name) as i32 + 4;
@@ -2268,7 +2335,7 @@ pub(crate) fn render(
             }
         }
         for (button, label) in [(EditButton::Save, "Save"), (EditButton::Reset, "Reset")] {
-            let rect = screen.edit_button_rect(button, origin);
+            let rect = screen.edit_button_rect(button, origin, size);
             filled(&mut edit_fills, rect, [0.08, 0.12, 0.15], 1.0);
             outline(&mut edit_fills, rect, YELLOW);
             text(
@@ -5303,6 +5370,101 @@ mod tests {
     }
 
     #[test]
+    fn legacy_hangar_fits_the_window_for_hits_drags_and_layout_edits() {
+        let (mut s, keys, rules) = screen(2000);
+        // Native 640x400 hangar fitted to 1024x768: 1.6x, filling the
+        // width and centred vertically with letterbox bars.
+        let size = [1024, 768];
+        assert!((s.legacy_fit(size) - 1.6).abs() < 1e-6);
+        assert_eq!(s.origin(size), [0, 64]);
+        assert_eq!(s.hit_at([500, 10], size), None);
+        assert_eq!(s.hit_at([500, 740], size), None);
+        let fitted = |p: [i32; 2]| -> [i32; 2] {
+            [
+                (p[0] as f32 * 1.6).round() as i32,
+                64 + (p[1] as f32 * 1.6).round() as i32,
+            ]
+        };
+        let at =
+            |s: &mut DropshipScreen, p: [i32; 2], down| s.pointer(p, size, down, &keys, &rules);
+        // Scaled list picture and ship slot: click buys, slot click selects.
+        let e1 = fitted([523, 49]);
+        assert_eq!(s.hit_at(e1, size), Some(Hit::Cameo(0)));
+        at(&mut s, e1, Some(true));
+        at(&mut s, e1, Some(false));
+        assert_eq!(ids(&s)[0], Some("E1"));
+        assert_eq!(s.draft.money(), 1800);
+        let slot0 = fitted([85, 93]);
+        assert_eq!(s.hit_at(slot0, size), Some(Hit::Slot(0)));
+        at(&mut s, slot0, Some(true));
+        at(&mut s, slot0, Some(false));
+        assert_eq!(s.selected.as_ref().map(|ty| ty.id.as_str()), Some("E1"));
+        // Dragging a list picture onto dropship 2's third slot lands there.
+        let mtnk = fitted([591, 49]);
+        let slot7 = fitted([92, 289]);
+        at(&mut s, mtnk, Some(true));
+        at(&mut s, [mtnk[0] - 20, mtnk[1]], None);
+        at(&mut s, slot7, None);
+        at(&mut s, slot7, Some(false));
+        assert_eq!(ids(&s)[7], Some("MTNK"));
+        assert_eq!(s.draft.money(), 1100);
+        // Right-click sells at the scaled slot, and the scaled hint continues.
+        s.right_click(slot7, size, &keys, &rules);
+        assert_eq!(ids(&s)[7], None);
+        assert_eq!(s.draft.money(), 1800);
+        let hint = fitted([147, 388]);
+        at(&mut s, hint, Some(true));
+        assert!(at(&mut s, hint, Some(false)));
+
+        // Wider 16:9 and smaller 4:3 windows centre the fitted hangar the
+        // same way (scale by the limiting axis).
+        let wide = [1280, 720];
+        assert!((s.legacy_fit(wide) - 1.8).abs() < 1e-6);
+        assert_eq!(s.origin(wide), [64, 0]);
+        assert_eq!(
+            s.hit_at(
+                [
+                    64 + (523.0_f32 * 1.8).round() as i32,
+                    (49.0_f32 * 1.8).round() as i32
+                ],
+                wide
+            ),
+            Some(Hit::Cameo(0))
+        );
+        let small = [800, 600];
+        assert!((s.legacy_fit(small) - 1.25).abs() < 1e-6);
+        assert_eq!(s.origin(small), [0, 50]);
+        assert_eq!(
+            s.hit_at(
+                [
+                    (523.0_f32 * 1.25).round() as i32,
+                    50 + (49.0_f32 * 1.25).round() as i32
+                ],
+                small
+            ),
+            Some(Hit::Cameo(0))
+        );
+
+        // Layout editing maps scaled screen drags back to native pixels.
+        let (mut e, keys, rules) = screen(2000);
+        e.toggle_layout_edit();
+        assert_eq!(
+            e.part_rect(EditPart::Slot(0), [0, 64], size),
+            Some([85, 174, 102, 77])
+        );
+        assert_eq!(
+            e.edit_button_rect(EditButton::Save, [0, 64], size),
+            [908, 664, 50, 22]
+        );
+        let start = [88, 177];
+        e.pointer(start, size, Some(true), &keys, &rules);
+        let end = [start[0] + 16, start[1] + 8];
+        e.pointer(end, size, None, &keys, &rules);
+        e.pointer(end, size, Some(false), &keys, &rules);
+        assert_eq!(e.layout.slot_locations[0], Some([63, 74]));
+    }
+
+    #[test]
     fn layout_drag_uses_hangar_pixels_and_escape_restores_positions() {
         let (mut s, keys, rules) = screen(2000);
         s.column = Some(SidebarColumn::new(
@@ -5367,7 +5529,7 @@ mod tests {
             std::process::id(),
             std::thread::current().id()
         ));
-        let save = s.edit_button_rect(EditButton::Save, [0, 0]);
+        let save = s.edit_button_rect(EditButton::Save, [0, 0], SIZE);
         let click = [save[0] + 4, save[1] + 4];
         s.pointer(click, SIZE, Some(true), &keys, &rules);
         s.pointer(click, SIZE, Some(false), &keys, &rules);
@@ -5402,7 +5564,7 @@ mod tests {
             &rules,
         );
         assert_eq!(s.layout.slot_locations[0], Some([63, 69]));
-        let reset = s.edit_button_rect(EditButton::Reset, [0, 0]);
+        let reset = s.edit_button_rect(EditButton::Reset, [0, 0], SIZE);
         let click = [reset[0] + 4, reset[1] + 4];
         s.pointer(click, SIZE, Some(true), &keys, &rules);
         s.pointer(click, SIZE, Some(false), &keys, &rules);
@@ -5513,7 +5675,7 @@ mod tests {
         assert!(
             s.edit_status
                 .as_deref()
-                .is_some_and(|text| text.contains("Classic and Sidebar"))
+                .is_some_and(|text| text.contains("Legacy and Sidebar"))
         );
     }
 
