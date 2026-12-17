@@ -23,14 +23,35 @@ pub(super) fn controlled_garrison(
         && control.can_order(entity.owner())
 }
 
-/// Preserve owner-based orders for transports and absorber cargo. Only an
-/// actual garrison can additionally be emptied through campaign control.
+/// A loaded mobile transport or aircraft the player commands through a
+/// second campaign `PlayerControl` house. `0x007000D3` asks
+/// `HouseClass::IsHumanPlayer` (`0x0050B6F0`), which is `IsHuman ||
+/// PlayerControl` in Campaign, so that house's loaded transport keeps the
+/// self action and its unload cursor. Unit (`0x00740015..0x0074003F`) and
+/// Aircraft (`0x00417DCD..0x00417DDA`) keep that self answer only with a
+/// non-empty hold.
+pub(super) fn controlled_transport(control: &ControlProjection<'_>, entity: &GameEntity) -> bool {
+    matches!(
+        entity.category(),
+        EntityCategory::Unit | EntityCategory::Aircraft
+    ) && entity
+        .passenger_role()
+        .cargo()
+        .is_some_and(|cargo| !cargo.is_empty())
+        && control.can_order(entity.owner())
+}
+
+/// Absorber cargo keeps the literal owner comparison. Occupied garrisons
+/// and loaded mobile transports can additionally be emptied through
+/// campaign control, matching the `IsHumanPlayer` producer predicate.
 pub(super) fn can_order_self(
     control: &ControlProjection<'_>,
     entity: &GameEntity,
     player: InternedId,
 ) -> bool {
-    control.can_order_from(entity.owner(), player) || controlled_garrison(control, entity)
+    control.can_order_from(entity.owner(), player)
+        || controlled_garrison(control, entity)
+        || controlled_transport(control, entity)
 }
 
 /// Resolve self-click/cursor unload and the aircraft deploy key.
