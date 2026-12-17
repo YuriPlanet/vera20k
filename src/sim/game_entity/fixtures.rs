@@ -132,7 +132,7 @@ impl GameEntity {
     }
 
     pub(crate) fn door_timer_fields(&self) -> (i32, i32, i32) {
-        self.seldom.door.timer_fields()
+        self.door.timer_fields()
     }
 
     pub fn advance_door_for_test(&mut self, frame: u32) {

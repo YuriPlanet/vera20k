@@ -70,6 +70,8 @@ impl GameEntity {
                 .then(crate::sim::infantry::InfantryRuntime::new),
             mission_leaf: MissionLeafState::constructed(category, construction_frame as i32),
             drain: Sparse::default(),
+            module_modifiers: None,
+            door: crate::sim::door::DoorClass::at_frame(construction_frame),
             names_unread: NamesUnread::default(),
             // A new object holds every rare state at its default. Its
             // paralysis clock is zeroed rather than anchored at this frame:
@@ -82,13 +84,11 @@ impl GameEntity {
                 wh_anim_remaining_creation_interval: Default::default(),
                 #[cfg(feature = "debug-tools")]
                 debug_log: None,
-                door: crate::sim::door::DoorClass::at_frame(construction_frame),
                 native_unique_id,
                 useless: false,
                 production_start_price: 0,
                 ares: Sparse::default(),
                 phobos_attach_effects: Sparse::default(),
-                module_modifiers: None,
                 techno_ctor_random_word,
                 object_group: -1,
                 local_control_group: None,

@@ -335,6 +335,9 @@ pub struct GameEntity {
     /// The Floating Disc drain link pair ([`credit_income`](crate::sim::credit_income)).
     #[serde(default)]
     pub drain: Sparse<crate::sim::credit_income::Drain>,
+    /// Rebuilt from the module store, absent on unmodified actors.
+    #[serde(skip)]
+    module_modifiers: Option<Box<crate::sim::ext_modules::modifiers::ModifierTerms>>,
     /// Category-specific bytes read by Mission readiness and Aircraft policy.
     /// Placed in the 8-byte group because the boxed Building variant has
     /// pointer alignment.
@@ -345,6 +348,10 @@ pub struct GameEntity {
     /// from, and the rank last announced. `combat::veterancy` owns it.
     #[serde(default)]
     pub veterancy: crate::sim::combat::veterancy::Veterancy,
+    /// Checked each turn for active doors. The snapshot already has
+    /// its own door field in the actor record.
+    #[serde(skip)]
+    door: crate::sim::door::DoorClass,
     /// The turret heading (the secondary facing), a [`FacingClass`] that
     /// moves only through its own methods. VERA keeps one for a `Turret=yes`
     /// unit and every aircraft: construction installs it
@@ -662,10 +669,6 @@ pub struct Seldom {
     #[cfg(feature = "debug-tools")]
     #[serde(skip)]
     pub(crate) debug_log: Option<crate::sim::debug_event_log::DebugEventLog>,
-    /// Shared Techno+350 door, serialized in its historical `"GameEntity"`
-    /// wire slot via [`wire::GameEntityWireRef`]/[`wire::GameEntityWire`].
-    #[serde(skip)]
-    door: crate::sim::door::DoorClass,
     /// AbstractClass+10, assigned by the concrete constructor after the base
     /// Techno Scenario word (Unit735454 / Building43BA15). May wrap or duplicate;
     /// stable handles remain the reference and storage authority.
@@ -686,10 +689,6 @@ pub struct Seldom {
     /// an object carries an effect. Saves serialize only the instance list.
     #[serde(default)]
     phobos_attach_effects: Sparse<PhobosAttachEffectState>,
-    /// Derived stats and counts rebuilt by the Wasm modifier store; `None`
-    /// without modifiers. Not saved or hashed.
-    #[serde(skip)]
-    module_modifiers: Option<Box<crate::sim::ext_modules::modifiers::ModifierTerms>>,
     /// Phobos ShieldClass state: shield points and their recovery timers.
     /// Boxed: few objects have a shield, and a box saves as its contents.
     #[serde(default)]
@@ -1757,43 +1756,43 @@ impl GameEntity {
 
     /// The building door's phase.
     pub fn door_phase(&self) -> crate::sim::door::DoorPhase {
-        self.seldom.door.phase()
+        self.door.phase()
     }
 
     pub(crate) fn door_draw_progress(&self, frame: u32) -> f64 {
-        self.seldom.door.draw_progress(frame)
+        self.door.draw_progress(frame)
     }
 
     pub fn open_door(&mut self, ticks: u32, frame: u32) {
-        self.seldom.door.open(ticks, frame);
+        self.door.open(ticks, frame);
     }
 
     pub(crate) fn close_door(&mut self, ticks: u32, frame: u32) {
-        self.seldom.door.close(ticks, frame);
+        self.door.close(ticks, frame);
     }
 
     pub(crate) fn reverse_door(&mut self, frame: u32) {
-        self.seldom.door.reverse(frame);
+        self.door.reverse(frame);
     }
 
     pub(crate) fn advance_door(&mut self, frame: u32) {
-        self.seldom.door.advance(frame);
+        self.door.advance(frame);
     }
 
     /// Whether the door stands open or closed: [`Self::door_advances`] is
     /// false at every frame.
     pub(crate) fn door_rests(&self) -> bool {
-        self.seldom.door.rests()
+        self.door.rests()
     }
 
     /// Whether [`Self::advance_door`] changes the door at `frame`.
     pub(crate) fn door_advances(&self, frame: u32) -> bool {
-        self.seldom.door.advances(frame)
+        self.door.advances(frame)
     }
 
     pub(crate) fn hash_door_state(&self, hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
-        self.seldom.door.hash(hasher);
+        self.door.hash(hasher);
     }
 
     /// Gate open check: mission owns Open, door owns stable-open phase.
@@ -2700,14 +2699,14 @@ impl GameEntity {
     pub(crate) fn module_terms(
         &self,
     ) -> Option<&crate::sim::ext_modules::modifiers::ModifierTerms> {
-        self.seldom.module_modifiers.as_deref()
+        self.module_modifiers.as_deref()
     }
 
-    pub(crate) fn refresh_module_modifiers(
+    pub(in crate::sim) fn install_module_terms(
         &mut self,
-        store: &crate::sim::ext_modules::modifiers::ModifierStore,
+        terms: Option<Box<crate::sim::ext_modules::modifiers::ModifierTerms>>,
     ) {
-        self.seldom.module_modifiers = store.terms_for(self.stable_id());
+        self.module_modifiers = terms;
     }
 
     /// The particle systems GetROF and FireAt test (`+0x304`, `+0x308`,

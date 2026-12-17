@@ -207,7 +207,7 @@ impl<'a> GameEntityWireRef<'a> {
             sinking: &attachments.sinking,
             passenger_role: &attachments.passenger_role,
             bunker: &entity.bunker,
-            door: &entity.seldom.door,
+            door: &entity.door,
             behind_anim: attachments.rare_links.behind_anim,
             infantry: &entity.infantry,
             rocking: attachments.rocking.as_deref(),
@@ -453,8 +453,6 @@ impl GameEntityWire {
         }
         let foot_air = (self.foot_air != foot_air::FootAirState::new(self.stable_id))
             .then(|| Box::new(self.foot_air));
-        let mut seldom = self.seldom.0;
-        seldom.door = self.door;
         // A rare state at its default keeps no storage, so an ordinary
         // object loads without attachments.
         let linked = self.emp.is_stored()
@@ -525,7 +523,9 @@ impl GameEntityWire {
             mission_leaf: self.mission_leaf,
             drain: self.drain,
             names_unread: NamesUnread::default(),
-            seldom,
+            seldom: self.seldom.0,
+            door: self.door,
+            module_modifiers: None,
         };
         (entity, hot)
     }
