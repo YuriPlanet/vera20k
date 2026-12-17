@@ -3586,3 +3586,77 @@ fn extra_fire_use_alternate_flh_reads_the_transport_cargo_port() {
     );
     assert!((alternate.x - base.x).abs() <= 2);
 }
+
+#[test]
+fn auto_weapon_launch_from_projectile_uses_the_warhead_location() {
+    let run = |launch_from_projectile: bool| {
+        let rules = rules_with(
+            "AttachEffectTypes=Auto\nAffectShooter=no\n",
+            &format!(
+                "[Auto]\nDuration=-1\nAutoWeapon.Types=GUN\n\
+                 AutoWeapon.IsAttackerMark=yes\nAutoWeapon.ReceiverAttack=yes\n\
+                 AutoWeapon.FireOnce=yes\nAutoWeapon.LaunchFromProjectile={}\n",
+                if launch_from_projectile { "yes" } else { "no" }
+            ),
+        );
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_41);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let firer = sim
+            .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+            .expect("firer");
+        let target = sim
+            .spawn_object("TARGET", "Russians", 21, 20, 0, &rules)
+            .expect("target");
+        let target_position = crate::sim::movement::ground_pose::position_world_coord(
+            &sim.entities().get(target).unwrap().position,
+        );
+        let impact = ProjectileCoord::new(
+            target_position.x + 64,
+            target_position.y - 32,
+            target_position.z + 8,
+        );
+        let warhead_type = rules.warhead("WH").expect("warhead");
+        let warhead_id = sim.intern("WH");
+        let owner = sim.entities().get(firer).unwrap().owner();
+        crate::sim::combat::world_receiver::apply_area_damage(
+            &mut sim,
+            &rules,
+            None,
+            impact,
+            1,
+            warhead_type,
+            false,
+            (firer, Some(owner), warhead_id),
+            &mut FrameEffects::empty(),
+        );
+        let instance = sim
+            .entities()
+            .get(target)
+            .unwrap()
+            .kratos_attach_effects()
+            .instances
+            .first()
+            .expect("warhead attached AutoWeapon to the target")
+            .clone();
+        assert!(instance.from_warhead);
+        assert_eq!(instance.warhead_location, [impact.x, impact.y, impact.z]);
+        sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+        (
+            fired_projectile_origin(&sim, "GUN"),
+            [impact.x, impact.y, impact.z],
+        )
+    };
+    let (from_warhead, impact) = run(true);
+    assert_eq!(
+        (from_warhead.x, from_warhead.y, from_warhead.z),
+        (impact[0], impact[1], impact[2]),
+        "LaunchFromProjectile=yes launches from the AE warhead location"
+    );
+    let (without_override, impact) = run(false);
+    assert_ne!(
+        (without_override.x, without_override.y, without_override.z),
+        (impact[0], impact[1], impact[2]),
+        "LaunchFromProjectile=no keeps the normal shooter launch point"
+    );
+}

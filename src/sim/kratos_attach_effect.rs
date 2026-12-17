@@ -49,6 +49,14 @@ pub struct KratosAeInstance {
     pub type_index: usize,
     pub source: KratosAeSource,
     pub from_passenger: bool,
+    /// `AttachEffectScript::FromWarhead`: set when the attach call came from a
+    /// warhead detonation with a non-empty coordinate.
+    #[serde(default)]
+    pub from_warhead: bool,
+    /// `AttachEffectScript::WarheadLocation`: the detonation coordinate for a
+    /// warhead-attached instance (zero when `from_warhead` is false).
+    #[serde(default)]
+    pub warhead_location: [i32; 3],
     pub ae_mode: i32,
     /// `_duration`: total life set by `ResetDuration`/`MergeDuration`; -1 is
     /// immortal.
@@ -121,6 +129,8 @@ impl KratosAeInstance {
             type_index,
             source,
             from_passenger: ctx.from_passenger,
+            from_warhead: ctx.from_warhead,
+            warhead_location: ctx.warhead_location,
             ae_mode: ctx.ae_mode,
             duration_total: -1,
             remaining: -1,
@@ -161,6 +171,8 @@ pub struct KratosAeAttachContext {
     pub source_entity: Option<u64>,
     pub source_house: Option<InternedId>,
     pub from_passenger: bool,
+    pub from_warhead: bool,
+    pub warhead_location: [i32; 3],
     pub ae_mode: i32,
     /// `onceCheck`: TechnoType-level `Attach` honours `AttachOnceInTechnoType`.
     pub once_check: bool,
@@ -2137,6 +2149,8 @@ pub(crate) fn update_entity(
                         data.fire_flh
                     },
                     is_on_target: data.is_on_target,
+                    source_pos: (data.launch_from_projectile && state.instances[idx].from_warhead)
+                        .then_some(state.instances[idx].warhead_location),
                 };
                 let mut launch: Option<(u64, crate::sim::combat::TargetKind)> = None;
                 let mut end_effect = false;
@@ -2584,6 +2598,8 @@ pub(crate) fn update_entity(
                                         source_entity: Some(id),
                                         source_house: entities.get(id).map(|e| e.owner()),
                                         from_passenger: state.instances[idx].from_passenger,
+                                        from_warhead: false,
+                                        warhead_location: [0; 3],
                                         ae_mode: state.instances[idx].ae_mode,
                                         once_check: false,
                                     },
@@ -2599,6 +2615,8 @@ pub(crate) fn update_entity(
                                     source_entity: current_source,
                                     source_house: current_source_house,
                                     from_passenger: state.instances[idx].from_passenger,
+                                    from_warhead: false,
+                                    warhead_location: [0; 3],
                                     ae_mode: state.instances[idx].ae_mode,
                                     once_check: false,
                                 },
@@ -2646,6 +2664,8 @@ pub(crate) fn update_entity(
                                 source_entity: Some(id),
                                 source_house: entities.get(id).map(|e| e.owner()),
                                 from_passenger: state.instances[idx].from_passenger,
+                                from_warhead: false,
+                                warhead_location: [0; 3],
                                 ae_mode: state.instances[idx].ae_mode,
                                 once_check: false,
                             },
@@ -2793,6 +2813,8 @@ pub(crate) fn update_entity(
                                     source_entity,
                                     source_house,
                                     from_passenger: state.instances[idx].from_passenger,
+                                    from_warhead: false,
+                                    warhead_location: [0; 3],
                                     ae_mode: state.instances[idx].ae_mode,
                                     once_check: false,
                                 },
@@ -2921,6 +2943,8 @@ pub(crate) fn update_entity(
                                 source_entity,
                                 source_house,
                                 from_passenger: state.instances[idx].from_passenger,
+                                from_warhead: false,
+                                warhead_location: [0; 3],
                                 ae_mode: state.instances[idx].ae_mode,
                                 once_check: false,
                             },
@@ -3101,6 +3125,8 @@ pub(crate) fn update_entity(
                                             .get(resolved)
                                             .map(|entity| entity.owner()),
                                         from_passenger: false,
+                                        from_warhead: false,
+                                        warhead_location: [0; 3],
                                         ae_mode: -1,
                                         once_check: false,
                                     },
@@ -3326,6 +3352,8 @@ pub(crate) fn update_entity(
                                                 .get(resolved)
                                                 .map(|entity| entity.owner()),
                                             from_passenger: false,
+                                            from_warhead: false,
+                                            warhead_location: [0; 3],
                                             ae_mode: -1,
                                             once_check: false,
                                         },
@@ -5024,6 +5052,8 @@ pub(crate) fn trigger_warhead_attach(
     }
     let assign = &config.assign;
     let kratos_frame = world.session.binary_frame() as i32;
+    let warhead_location = [impact.x, impact.y, impact.z];
+    let from_warhead = warhead_location != [0, 0, 0];
     let source_usable = source_id != 0
         && world
             .substrate
@@ -5091,6 +5121,8 @@ pub(crate) fn trigger_warhead_attach(
             let ctx = KratosAeAttachContext {
                 source_entity: Some(target),
                 source_house: target_house,
+                from_warhead,
+                warhead_location,
                 ..Default::default()
             };
             attach_types(
@@ -5112,6 +5144,8 @@ pub(crate) fn trigger_warhead_attach(
             let ctx = KratosAeAttachContext {
                 source_entity: Some(source_id),
                 source_house,
+                from_warhead,
+                warhead_location,
                 ..Default::default()
             };
             attach_types(
@@ -5134,6 +5168,8 @@ pub(crate) fn trigger_warhead_attach(
             let ctx = KratosAeAttachContext {
                 source_entity: Some(target),
                 source_house: target_house,
+                from_warhead,
+                warhead_location,
                 ..Default::default()
             };
             attach_types(
@@ -7483,8 +7519,11 @@ impl Simulation {
                         {
                             flh = alternate;
                         }
-                        let custom_launch =
-                            crate::sim::combat::fire_coord::CustomFireLaunch { flh, is_on_target };
+                        let custom_launch = crate::sim::combat::fire_coord::CustomFireLaunch {
+                            flh,
+                            is_on_target,
+                            source_pos: None,
+                        };
                         let rof_key = format!("extra_fire:rof:{}", name.to_ascii_lowercase());
                         if attach_fire.check_rof
                             && frame_i32

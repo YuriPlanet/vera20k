@@ -61,6 +61,10 @@ pub struct FireCoordinate {
 pub struct CustomFireLaunch {
     pub flh: [i32; 3],
     pub is_on_target: bool,
+    /// `FireCustomWeapon` `sourcePos`: an explicit world launch coordinate
+    /// (AutoWeapon `LaunchFromProjectile` uses the AE warhead location). A
+    /// non-zero value skips `GetSourcePos` entirely, as upstream.
+    pub source_pos: Option<[i32; 3]>,
 }
 
 /// Computed custom launch coordinate and its building `ZAdjust` Y delta.
@@ -918,6 +922,12 @@ pub(crate) fn kratos_custom_fire_coordinate(
         source,
         obj,
     );
+    if let Some(pos) = launch.source_pos.filter(|pos| *pos != [0, 0, 0]) {
+        return Some(CustomLaunchOverride {
+            coord: ProjectileCoord::new(pos[0], pos[1], pos[2]),
+            offset_y: pos[1].wrapping_sub(base.y),
+        });
+    }
     if launch.is_on_target {
         let target = target?;
         let facing = facing16_between([base.x, base.y], [target.x, target.y]);
