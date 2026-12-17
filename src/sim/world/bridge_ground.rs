@@ -395,10 +395,7 @@ mod tests {
             4,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        assert_eq!(
-            sim.substrate.entities.health(bunker).unwrap().current(),
-            0
-        );
+        assert_eq!(sim.substrate.entities.health(bunker).unwrap().current(), 0);
     }
 
     #[test]
@@ -495,18 +492,9 @@ mod tests {
             4,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        assert_eq!(
-            sim.substrate.entities.health(head).unwrap().current(),
-            0
-        );
-        assert_eq!(
-            sim.substrate.entities.health(next).unwrap().current(),
-            0
-        );
-        assert_eq!(
-            sim.substrate.entities.health(tail).unwrap().current(),
-            100
-        );
+        assert_eq!(sim.substrate.entities.health(head).unwrap().current(), 0);
+        assert_eq!(sim.substrate.entities.health(next).unwrap().current(), 0);
+        assert_eq!(sim.substrate.entities.health(tail).unwrap().current(), 100);
         assert_eq!(
             members(&sim.substrate.occupancy, &sim.terrain_objects, 4, 4).collect::<Vec<_>>(),
             vec![CellObjectMember::Entity(tail)]

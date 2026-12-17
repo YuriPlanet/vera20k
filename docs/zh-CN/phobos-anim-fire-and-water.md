@@ -42,8 +42,10 @@ ExtraShadow=true                             ; 布尔值；默认 yes
 `beach`、`rough`、`ice`、`railroad`、`tunnel`、`weeds`；未知词项保留原值。
 `Scorch=yes` 动画默认禁止水面、岩石、海滩和冰面，`Flamer=yes` 动画默认为 `none`。
 
+`SpawnFireAnims` 在入口按值复制一份 Scenario RNG：各组的概率、动画列表抽取与子动画循环次数从该局部副本抽取，Flamer 的 SmallFire 与 LargeFire 共用同一副本；`GetRandomCoordsNear`、子动画构造以及 `SetAnimOwnerHouseKind` 的随机所属选择仍使用全局 Scenario RNG。
+
 当启用 Phobos 的动画在 `AnimClass::Middle` 触发且高度低于地面 30 lepton 以上、
-所在格地形未被禁止时：
+其绝对坐标所在格的地形未被禁止时：
 
 - `Flamer=yes` 先执行 SmallFire 组，再执行 LargeFire 组；仅 `Scorch=yes` 的动画只执行
   SmallFire 组。
@@ -60,16 +62,22 @@ ExtraShadow=true                             ; 布尔值；默认 yes
 - 子动画使用绘制标志 `0x600`、循环次数 `RandomRanged(1, 2)`，经
   `SetAnimOwnerHouseKind` 继承母动画所属，并复制母动画的 Phobos invoker 与 invoker house。
   `AttachFireAnimsToParent`（默认继承 `Scorch=`）在母动画有 owner object 时把子动画附加到
-  该 owner object。
+  该 owner object。`SetAnimOwnerHouseKind` 按动画的 `MakeInfantry`/`MakeInfantryOwner`
+  或 `CreateUnit`/`CreateUnit.Owner` 规则选择所属，并应用所属重映射，除非
+  `CreateUnit.RemapAnim=no`。
 
 水面与爆炸相关键用于 Phobos `AnimExt::HandleDebrisImpact`（钩子 `0x00423CC7`）以及额外
 地面阴影钩子（`0x00423365`），在弹跳物或流星动画落地时生效：
 
-- 陆地落地，或设置 `ExplodeOnWater=yes` 的水面落地，会在存储坐标 `Location` 处释放动画的
-  `Warhead=`，范围伤害取 `Damage=`。`Warhead.Detonate=no` 时按普通范围伤害加闪光处理
-  （`MapClass::DamageArea` 与 `MapClass::FlashbangWarheadAt`）；`Warhead.Detonate=yes` 时
-  经 `WarheadTypeExt::DetonateAt` 完整释放，不要求 `Bright=`。之后若设置了 `ExpireAnim=`
-  则以绘制标志 `0x2600`、z-adjust 0 生成。
+- 陆地落地、桥面以上落地，或设置 `ExplodeOnWater=yes` 的水面落地，会在存储坐标
+  `Location` 处释放动画的 `Warhead=`，范围伤害取 `Damage=`。`Warhead.Detonate=no`
+  时按普通范围伤害加闪光处理（`MapClass::DamageArea` 与
+  `MapClass::FlashbangWarheadAt`），来源为落地动画的所属；`Warhead.Detonate=yes`
+  时经 `WarheadTypeExt::DetonateAt` 完整释放，不要求 `Bright=`。`DetonateAt` 不传入
+  来源所属（`nullptr`），因此 Ares 的 `AffectsOwner`/`AffectsAllies` 不会豁免落地所属
+  自身或盟友的单位；Voxel 碎片的 `Warhead.Detonate=yes` 路径同样如此。之后若设置了
+  `ExpireAnim=` 则以绘制标志 `0x2600`、z-adjust 0 生成，所属从落地所属经
+  `SetAnimOwnerHouseKind` 解析。
 - 未设置 `ExplodeOnWater=` 的水面落地不释放弹头，也不生成 `ExpireAnim`。`SplashAnims`
   缺失或为 `<default>` 时使用 `[CombatDamage] SplashList=`；其他任何值（包括 `<none>` 或
   全部名称无法解析的列表）都会以解析后的自定义列表整体替换全局列表。
@@ -77,7 +85,8 @@ ExtraShadow=true                             ; 布尔值；默认 yes
   水花下标先于尾流选择抽取。
 - `WakeAnim` 是解析后的动画列表：列表非空时随机选一项，否则非流星播放
   `[General] Wake=`，流星不播放尾流。尾流与水花都在存储坐标 `Location` 以绘制标志 `0x600`
-  生成，先尾流后水花，所属均为落地动画的所属（`AnimExt::GetOwnerHouse`，当
-  `AnimClass::Owner` 未设置时回退到 owner object 的所属）。
+  生成，先尾流后水花，所属来源为落地动画的所属（`AnimExt::GetOwnerHouse`，当
+  `AnimClass::Owner` 未设置时回退到 owner object 的所属），再经
+  `SetAnimOwnerHouseKind` 解析。
 - `ExtraShadow=no` 仅隐藏绘制在普通动画本体之前的 `HasBounce`/`HasExtras` 地面阴影，
   不影响动画自身的 `Shadow=` 通道。Phobos 关闭时该阴影始终显示。

@@ -461,6 +461,7 @@ impl Simulation {
                     false,
                     true,
                     rules,
+                    Some(&self.houses),
                 );
                 self.foot_mark_remove(id, rules, registry);
                 Self::teleport_warp_sound(
@@ -647,6 +648,7 @@ impl Simulation {
                     true,
                     true,
                     rules,
+                    Some(&self.houses),
                 );
                 if let Some(warp) = self.substrate.chrono_warp_mut(id) {
                     warp.set_state(6);

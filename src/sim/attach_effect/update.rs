@@ -1311,6 +1311,7 @@ fn update_phobos_attach_animations(
                     || effect.cumulative_animations_restart_on_change,
             },
             rules,
+            None,
         );
     }
 }
@@ -1393,6 +1394,7 @@ fn maintain_phobos_attach_effect_anim(
     desired: Option<&str>,
     target: AttachEffectAnimTarget,
     rules: &crate::rules::ruleset::RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let AttachEffectAnimTarget {
         owner,
@@ -1507,6 +1509,7 @@ fn maintain_phobos_attach_effect_anim(
             rules,
             descriptor,
             world,
+            houses,
         ) {
             Ok(anim) => {
                 substrate

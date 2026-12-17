@@ -226,6 +226,7 @@ pub(crate) fn attach_effect_armor_multiplier(
                     world,
                     target_owner,
                     rules,
+                    Some(&*houses),
                 );
             }
         }
@@ -331,6 +332,7 @@ fn spawn_attach_effect_hit_anim(
     world: crate::sim::anim_class::AnimWorldCoord,
     house: crate::sim::intern::InternedId,
     rules: &crate::rules::ruleset::RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
     let type_name = interner.intern(name);
@@ -362,6 +364,7 @@ fn spawn_attach_effect_hit_anim(
         rules,
         descriptor,
         world,
+        houses,
     ) {
         Ok(anim) => {
             substrate.set_anim_owner_house(anim, house);

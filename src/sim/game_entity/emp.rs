@@ -403,8 +403,7 @@ mod receiver {
                     entity_store.status(occupant).unwrap_or_default(),
                     terrain,
                     Some((rules, interner)),
-                )
-            {
+                ) {
                 spread * 2.0
             } else {
                 spread
@@ -1535,6 +1534,7 @@ mod receiver {
             rules,
             descriptor,
             world,
+            None,
         ) {
             crate::sim::anim_class::set_anim_owner_object(
                 &mut *substrate,
@@ -1976,8 +1976,11 @@ mod receiver {
                 let before = &row["result"][0];
                 let focus = Some(TargetKind::Entity(source));
                 {
-                    let (victim, mut hot) =
-                        sim.substrate.entities.hot_slot_mut_for_test(target).unwrap();
+                    let (victim, mut hot) = sim
+                        .substrate
+                        .entities
+                        .hot_slot_mut_for_test(target)
+                        .unwrap();
                     victim.attachments_mut().emp.last_mission = int(&before["saved_mission"]);
                     victim.set_archive_target(focus);
                     hot.mission_mut().apply_test_fixture(MissionTestFixture {
@@ -2310,19 +2313,21 @@ mod receiver {
                     .status_mut()
                     .deactivated_mut_for_test()
                     .set_for_test(expected["deactivated"].as_bool().unwrap());
-                victim_hot.mission_mut().apply_test_fixture(MissionTestFixture {
-                    current: MissionId::from_raw(int(&before["current_mission"])),
-                    queued: MissionId::from_raw(int(&before["queued_mission"])),
-                    suspended: MissionId::NONE,
-                    movement_bypass_latch: int(&before["bypass"]) as u8,
-                    handler_state: 0,
-                    mission_start_frame: 0,
-                    ai_counter: int(&before["mission_timer"][1]) as u32,
-                    dispatch_timer: MissionDispatchTimer::from_raw(
-                        int(&before["mission_timer"][0]),
-                        int(&before["mission_timer"][2]),
-                    ),
-                });
+                victim_hot
+                    .mission_mut()
+                    .apply_test_fixture(MissionTestFixture {
+                        current: MissionId::from_raw(int(&before["current_mission"])),
+                        queued: MissionId::from_raw(int(&before["queued_mission"])),
+                        suspended: MissionId::NONE,
+                        movement_bypass_latch: int(&before["bypass"]) as u8,
+                        handler_state: 0,
+                        mission_start_frame: 0,
+                        ai_counter: int(&before["mission_timer"][1]) as u32,
+                        dispatch_timer: MissionDispatchTimer::from_raw(
+                            int(&before["mission_timer"][0]),
+                            int(&before["mission_timer"][2]),
+                        ),
+                    });
                 let rng =
                     crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
                 recover_ares_emp_foot_mission(
@@ -2626,8 +2631,11 @@ mod receiver {
                 .spawn_object_at_height("TANK", "Russians", 12, 10, 0, 0, &rules)
                 .unwrap();
             {
-                let (victim, mut hot) =
-                    sim.substrate.entities.hot_slot_mut_for_test(target).unwrap();
+                let (victim, mut hot) = sim
+                    .substrate
+                    .entities
+                    .hot_slot_mut_for_test(target)
+                    .unwrap();
                 hot.mission_mut()
                     .set_current_for_test(crate::sim::mission::MissionId::from_raw(5), 0);
                 victim.seldom.selection.select();

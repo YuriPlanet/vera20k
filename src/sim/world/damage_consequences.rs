@@ -630,6 +630,7 @@ pub(crate) fn admit_muzzle_anim(
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     event: &SimFireEvent,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let Some(type_name) = event.muzzle_anim else {
         return;
@@ -696,6 +697,7 @@ pub(crate) fn admit_muzzle_anim(
         descriptor,
         coord,
         constructor,
+        houses,
     ) {
         Ok(anim_id) => {
             if track_firing_anim {
@@ -821,6 +823,7 @@ mod muzzle_anim_tests {
             &mut sim.alpha_shapes,
             &rules,
             &event,
+            Some(&sim.houses),
         );
         let id = *sim.substrate.anims.iter().next().expect("muzzle anim").0;
         let relative = sim.anim(id).unwrap().world_coord();
@@ -882,6 +885,7 @@ mod muzzle_anim_tests {
             &mut sim.alpha_shapes,
             &rules,
             &event,
+            Some(&sim.houses),
         );
 
         assert_eq!(
@@ -960,6 +964,7 @@ mod muzzle_anim_tests {
             &mut sim.alpha_shapes,
             rules,
             event,
+            Some(&sim.houses),
         );
     }
 

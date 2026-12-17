@@ -302,6 +302,7 @@ pub(crate) fn launch_nuke_payload_at_cell(
             },
             stable_id,
             owner,
+            None,
         );
     }
     let origin = ProjectileCoord::new(location.x, location.y, location.z.wrapping_add(20000));

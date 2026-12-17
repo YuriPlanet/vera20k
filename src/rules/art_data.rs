@@ -1967,7 +1967,6 @@ impl AnimTypeRuntimeConfig {
             || !self.phobos_wake_anim.is_empty()
             || self.phobos_splash_anims.is_some()
             || self.phobos_splash_anims_pick_random
-            || !self.phobos_extra_shadow
     }
 
     /// AnimType `End` (`+0x2C0`), which `AnimClass::DrawIt`'s `Translucent=`
@@ -4823,6 +4822,13 @@ mod tests {
         assert!(!scorch.phobos_splash_anims_pick_random);
         assert!(scorch.phobos_extra_shadow);
         assert!(!scorch.phobos_fire_behavior_custom());
+        let shadow_only = ArtRegistry::from_ini(&IniFile::from_str("[FILE]\nExtraShadow=no\n"));
+        let shadow = shadow_only.anim_runtime_config("FILE").expect("FILE art");
+        assert!(!shadow.phobos_extra_shadow);
+        assert!(
+            !shadow.phobos_fire_behavior_custom(),
+            "ExtraShadow is presentation-only and does not enter the simulation hash fold"
+        );
 
         let art = ArtRegistry::from_ini(&IniFile::from_str("[FLAME]\nFlamer=yes\n"));
         let flamer = art.anim_runtime_config("FLAME").expect("FLAME art");

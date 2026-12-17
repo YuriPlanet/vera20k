@@ -56,6 +56,7 @@ pub(super) fn spawn(
     building: u64,
     warhead: InternedId,
     entry_foundation: &Foundation,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let sparky = interner
         .warhead_type(warhead, rules)
@@ -155,6 +156,7 @@ pub(super) fn spawn(
             descriptor,
             coordinate,
             AnimConstructorInput::Runtime,
+            houses,
         );
     }
 }

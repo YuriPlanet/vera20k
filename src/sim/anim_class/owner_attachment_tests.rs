@@ -84,6 +84,7 @@ fn an_owned_anim_leaves_display_as_construct_then_attach_does() {
         &rules,
         runtime_descriptor(type_id, 0),
         coord,
+        None,
     )
     .unwrap();
     assert!(set_anim_owner_object(
@@ -123,7 +124,8 @@ fn an_owned_anim_leaves_display_as_construct_then_attach_does() {
             &mut sim.alpha_shapes,
             &rules,
             descriptor,
-            coord
+            coord,
+            None,
         )
         .unwrap(),
         id

@@ -4034,6 +4034,7 @@ pub(super) fn emit_admitted_fire(
             &mut world.alpha_shapes,
             rules,
             event,
+            Some(&world.houses),
         );
         // Sonic6FF470 precedes the independent later-effect ladder.
         if weapon.is_sonic && callbacks_enabled(&world.receiver_fixture) {
@@ -4690,6 +4691,7 @@ fn commit_fire_bookkeeping(
                 &mut world.alpha_shapes,
                 drainer_id,
                 rules,
+                Some(&world.houses),
             );
             let placement_scope_depth = world.object_placement_scope_depth();
             crate::sim::teams::leave_team(

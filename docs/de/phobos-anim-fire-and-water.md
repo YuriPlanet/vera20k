@@ -45,8 +45,11 @@ aus `clear`, `road`, `water`, `rock`, `wall`, `tiberium`, `beach`, `rough`,
 Wert. Eine `Scorch=yes`-Animation verbietet standardmäßig Wasser, Rock, Strand
 und Eis, eine `Flamer=yes`-Animation verbietet nichts.
 
+`SpawnFireAnims` kopiert den Scenario-RNG beim Eintritt per Wert: Wahrscheinlichkeit, Animationslisten-Wahl und Schleifenzahl der Kinder beider Gruppen ziehen aus dieser lokalen Kopie, die sich Flamer-SmallFire und -LargeFire teilen; `GetRandomCoordsNear`, die Konstruktion der Kinder und die zufällige Hauswahl in `SetAnimOwnerHouseKind` nutzen weiterhin den globalen Scenario-RNG.
+
 Wenn eine Phobos-fähige Animation in `AnimClass::Middle` weniger als 30 Lepton
-über dem Boden steht und ihr Zell-Landtyp nicht verboten ist:
+über dem Boden steht und der Landtyp der Zelle an ihrer absoluten Koordinate
+nicht verboten ist:
 
 - `Flamer=yes` führt zuerst die SmallFire-Gruppe und danach die LargeFire-Gruppe
   aus; eine reine `Scorch=yes`-Animation führt nur SmallFire aus.
@@ -69,20 +72,28 @@ Wenn eine Phobos-fähige Animation in `AnimClass::Middle` weniger als 30 Lepton
   `SetAnimOwnerHouseKind` sowie Kopien des Phobos-Invokers und der Invoker-Haus
   der Elternanimation. `AttachFireAnimsToParent` (Standard `Scorch=`) hängt das
   Kind an das Owner-Objekt der Elternanimation, sofern vorhanden.
+  `SetAnimOwnerHouseKind` bestimmt das Haus nach den Regeln der Animation für
+  `MakeInfantry`/`MakeInfantryOwner` oder `CreateUnit`/`CreateUnit.Owner` und
+  wendet die Haus-Neuzuordnung an, sofern `CreateUnit.RemapAnim=no` nicht gesetzt ist.
 
 Die Wasser- und Explosionsschlüssel gehören zu Phobos'
 `AnimExt::HandleDebrisImpact` (Hook `0x00423CC7`) und zum Hook für den
 zusätzlichen Bodenschatten (`0x00423365`), wenn eine springende Animation oder
 ein Meteor landet:
 
-- Bei einer Landung auf Land oder einer Wasserlandung mit `ExplodeOnWater=yes`
-  wird der `Warhead=` der Animation an der gespeicherten `Location` mit
-  `Damage=` als Flächenschaden ausgelöst. Mit `Warhead.Detonate=no` geschieht
-  dies als einfacher Flächenschaden plus Blitz (`MapClass::DamageArea` und
-  `MapClass::FlashbangWarheadAt`); mit `Warhead.Detonate=yes` erfolgt die volle
+- Bei einer Landung auf trockenem Boden oder oberhalb des Decks oder einer
+  Wasserlandung mit `ExplodeOnWater=yes` wird der `Warhead=` der Animation an
+  der gespeicherten `Location` mit `Damage=` als Flächenschaden ausgelöst. Mit
+  `Warhead.Detonate=no` geschieht dies als einfacher Flächenschaden plus Blitz
+  (`MapClass::DamageArea` und `MapClass::FlashbangWarheadAt`) mit dem Haus der
+  landenden Animation als Quelle; mit `Warhead.Detonate=yes` erfolgt die volle
   Freisetzung über `WarheadTypeExt::DetonateAt`, unabhängig von `Bright=`.
-  Danach wird, falls gesetzt, `ExpireAnim=` mit den Zeichenflags `0x2600` und
-  z-adjust 0 erzeugt.
+  `DetonateAt` erhält kein Quellhaus (`nullptr`), daher können Ares-Prüfungen
+  für `AffectsOwner`/`AffectsAllies` eigene oder verbündete Einheiten des
+  Lande-Hauses nicht verschonen; beim Voxel-Trümmer-Pfad mit
+  `Warhead.Detonate=yes` ist es genauso. Danach wird, falls gesetzt,
+  `ExpireAnim=` mit den Zeichenflags `0x2600`, z-adjust 0 und einem aus dem
+  Lande-Haus über `SetAnimOwnerHouseKind` bestimmten Haus erzeugt.
 - Eine Wasserlandung ohne `ExplodeOnWater=` löst weder Sprengkopf noch
   `ExpireAnim` aus. Fehlt `SplashAnims` oder steht `<default>`, gilt
   `[CombatDamage] SplashList=`; jeder andere Wert — auch `<none>` oder eine
@@ -95,7 +106,8 @@ ein Meteor landet:
   Meteor spielt keinen Wake. Wake und Splash entstehen an der gespeicherten
   `Location` mit den Zeichenflags `0x600`, zuerst der Wake und dann der Splash,
   beide mit dem Haus der landenden Animation (`AnimExt::GetOwnerHouse`, mit
-  Rückfall auf das Haus des Owner-Objekts, wenn `AnimClass::Owner` fehlt).
+  Rückfall auf das Haus des Owner-Objekts, wenn `AnimClass::Owner` fehlt) als
+  Quelle und anschließender Bestimmung über `SetAnimOwnerHouseKind`.
 - `ExtraShadow=no` unterdrückt nur den `HasBounce`/`HasExtras`-Bodenschatten vor
   dem eigentlichen Animationskörper; der normale `Shadow=`-Durchgang bleibt
   unberührt. Bei ausgeschaltetem Phobos wird der Schatten immer gezeichnet.

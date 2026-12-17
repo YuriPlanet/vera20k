@@ -60,17 +60,15 @@ pub(in crate::sim::world) use mission_handlers::steady_due_handler;
 pub use mission_handlers::techno_unlimbo_idle_mode;
 #[cfg(any(test, feature = "test-support"))]
 use mission_handlers::*;
-pub(crate) use scan_batch::ScanBatch;
 pub(in crate::sim::world) use scan_batch::ScanAnswer;
+pub(crate) use scan_batch::ScanBatch;
 pub(super) use target_scan::PASSIVE_SCAN_CONSTRUCTION_DELAY_FRAMES;
 pub use target_scan::PassiveScan;
 pub(crate) use target_scan::direct_greatest_threat;
 pub(super) use target_scan::passive_block_acts;
 pub(crate) use target_scan::passive_target_acquire;
 pub(crate) use target_scan::scan as retaliate_and_scan;
-pub(super) use target_scan::{
-    PlannedPassiveScan, commit_planned_passive_scan, plan_passive_scan,
-};
+pub(super) use target_scan::{PlannedPassiveScan, commit_planned_passive_scan, plan_passive_scan};
 pub(crate) use target_scan::{can_fire_at, weapon_at_index};
 
 pub use target_scan::passive_acquire_step;
@@ -1480,6 +1478,7 @@ fn techno_ai_shell(
             &mut sim.alpha_shapes,
             id,
             rules,
+            Some(&sim.houses),
         );
         turret_rotate_sample = sample_building_turret_rotation(
             &sim.substrate.entities,

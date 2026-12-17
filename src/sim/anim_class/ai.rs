@@ -345,6 +345,7 @@ impl Simulation {
                                     next,
                                     rules,
                                     overlay_registry,
+                                    Some(&self.houses),
                                 );
                             }
                             return Ok(false);
@@ -571,6 +572,7 @@ impl Simulation {
                 descriptor,
                 world_coord,
                 constructor,
+                Some(&self.houses),
             ) {
                 Ok(spawned) => {
                     if let Some(house) = kratos_owner {
@@ -691,6 +693,7 @@ impl Simulation {
                     &config,
                     rules,
                     overlay_registry,
+                    Some(&self.houses),
                 );
             }
             return Ok(false);
@@ -876,6 +879,7 @@ impl Simulation {
                     config,
                     rules,
                     overlay_registry,
+                    Some(&self.houses),
                 );
             }
             let Some(anim) = self.substrate.anims.get_mut(id) else {
@@ -1011,6 +1015,7 @@ impl Simulation {
                     next,
                     rules,
                     overlay_registry,
+                    Some(&self.houses),
                 );
             }
         }
@@ -1523,6 +1528,7 @@ pub(super) fn anim_start(
     config: &AnimTypeRuntimeConfig,
     rules: &RuleSet,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let sound_name = substrate.anims.get(id).and_then(|anim| {
         (!anim.no_effects())
@@ -1598,6 +1604,7 @@ pub(super) fn anim_start(
             config,
             rules,
             overlay_registry,
+            houses,
         );
     }
 
@@ -1684,6 +1691,7 @@ pub(super) fn begin_chain_reaction<'r>(
     coord: AnimWorldCoord,
     location: AnimWorldCoord,
     rules: &'r RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) -> Result<Option<ChainReaction<'r>>, AnimSpawnError> {
     let ares = rules.ares_form();
     let registry = rules.overlay_registry();
@@ -1806,6 +1814,7 @@ pub(super) fn begin_chain_reaction<'r>(
             descriptor,
             child_coord,
             AnimConstructorInput::Runtime,
+            houses,
         ) {
             Ok(child) => {
                 // 424E72..424E95 assigns Convert and retained Cell
@@ -1924,6 +1933,7 @@ fn anim_middle(
     config: &AnimTypeRuntimeConfig,
     rules: &RuleSet,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     if let Some(kind) = config
         .spawns_particle
@@ -2002,7 +2012,7 @@ fn anim_middle(
                 .as_ref()
                 .map(|terrain| {
                     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-                    let cell = cells.lookup_world(stored.x, stored.y);
+                    let cell = cells.lookup_world(coord.x, coord.y);
                     let land_type = cells.land_type(cell);
                     u8::try_from(land_type).unwrap_or(u8::MAX)
                 })
@@ -2041,6 +2051,7 @@ fn anim_middle(
                 smudge_grid_slot,
                 dirty_cells,
                 alpha_shapes,
+                houses,
                 rules,
             };
             crate::sim::anim_class::phobos_fire::spawn_phobos_fire_anims(
@@ -2220,6 +2231,7 @@ pub(super) fn switch_anim_type(
     next: &str,
     rules: &RuleSet,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     // `Next=` is held as a name and interned only once its config is
     // found: a switch can be the name's first use, and interned ids are
@@ -2337,6 +2349,7 @@ pub(super) fn switch_anim_type(
         config,
         rules,
         overlay_registry,
+        houses,
     );
 }
 

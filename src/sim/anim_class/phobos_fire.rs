@@ -13,6 +13,7 @@ use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::anim_class::spawn::{resolved_anim_names, spawn_owned_anim_ext};
 use crate::sim::components::DriveCoord;
 use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::movement::bump_crush;
 use crate::sim::native_identity::NativeUniqueIdCursor;
@@ -69,6 +70,7 @@ pub(super) struct FireAnimWorld<'a> {
     pub smudge_grid_slot: &'a mut Option<SmudgeGrid>,
     pub dirty_cells: &'a mut DirtyCells,
     pub alpha_shapes: &'a mut AlphaShapes,
+    pub houses: Option<&'a Houses>,
     pub rules: &'a RuleSet,
 }
 
@@ -88,16 +90,23 @@ pub(super) fn spawn_phobos_fire_anims(
     if parent.land_type < 16 && disallowed & (1 << parent.land_type) != 0 {
         return;
     }
+    // `AnimExt::SpawnFireAnims` copies `ScenarioClass::Random` by value at
+    // entry; chance rolls, list picks and `LoopAnims` draw from that local
+    // copy while `GetRandomCoordsNear`, `GameCreate` and
+    // `SetAnimOwnerHouseKind` keep using the scenario stream. Flamer runs
+    // Small then Large against the same local copy.
+    let mut random = (*world.rng).clone();
     if config.flamer {
-        spawn_group(world, parent, config, true);
-        spawn_group(world, parent, config, false);
+        spawn_group(world, &mut random, parent, config, true);
+        spawn_group(world, &mut random, parent, config, false);
     } else if config.scorch {
-        spawn_group(world, parent, config, true);
+        spawn_group(world, &mut random, parent, config, true);
     }
 }
 
 fn spawn_group(
     world: &mut FireAnimWorld<'_>,
+    random: &mut SimRng,
     parent: FireAnimParent,
     config: &AnimTypeRuntimeConfig,
     small: bool,
@@ -185,14 +194,12 @@ fn spawn_group(
                 .bits();
             f64::from_bits(bits)
         };
-        if chance < world.rng.random_double() {
+        if chance < random.random_double() {
             continue;
         }
         let type_name = if resolved_custom.len() > 1 {
-            let pick = world
-                .rng
-                .next_range_i32_inclusive(0, (resolved_custom.len() - 1) as i32)
-                as usize;
+            let pick =
+                random.next_range_i32_inclusive(0, (resolved_custom.len() - 1) as i32) as usize;
             Some(resolved_custom[pick])
         } else if let Some(&only) = resolved_custom.first() {
             Some(only)
@@ -253,7 +260,7 @@ fn spawn_group(
                 };
             }
         }
-        let loop_count = world.rng.next_range_i32_inclusive(1, 2);
+        let loop_count = random.next_range_i32_inclusive(1, 2);
         let attach_owner_object = config.phobos_attach_fire_anims_to_parent();
         spawn_owned_anim_ext(
             world.object_placement_scope_depth,
@@ -276,6 +283,7 @@ fn spawn_group(
             world.dirty_cells,
             world.alpha_shapes,
             world.rules,
+            world.houses,
             type_name,
             coords,
             loop_count,

@@ -484,8 +484,7 @@ impl Simulation {
             // The visit is the Selling mission's handler; Assign_Mission
             // (which Selling does not refuse) can end it early.
             if !entity.building_down(hot_mission)
-                || hot_mission.current().known()
-                    != Some(crate::sim::mission::MissionType::Selling)
+                || hot_mission.current().known() != Some(crate::sim::mission::MissionType::Selling)
                 || entity.ai_frozen(hot_status)
                 || !entity.is_ai_alive_with(hot_status, hot.health())
                 || hot_status.in_limbo()
@@ -666,6 +665,7 @@ pub(crate) fn spawn_wakes_for_frame(
             rules,
             descriptor,
             world,
+            Some(houses),
         ) {
             log::debug!("wake [{name}] did not construct: {error}");
         }

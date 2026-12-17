@@ -544,7 +544,10 @@ fn object_select(
             );
         }
     }
-    if entities.set_selected_without_waking(stable_id, true).is_none() {
+    if entities
+        .set_selected_without_waking(stable_id, true)
+        .is_none()
+    {
         return false;
     }
     if logic {

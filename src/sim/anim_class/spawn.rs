@@ -25,6 +25,7 @@ use crate::sim::anim_class::lifecycle::set_anim_owner_object;
 use crate::sim::anim_class::store::effect_anims_presented;
 use crate::sim::bounce::BounceState;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::combat::destruction_effects::apply_phobos_set_anim_owner_house_kind;
 use crate::sim::combat::destruction_effects::ares_set_make_inf_owner;
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::dirty_cells::DirtyCells;
@@ -269,6 +270,7 @@ pub fn spawn_anim_object(
         rules,
         descriptor,
         world_coord,
+        None,
     )
 }
 
@@ -306,6 +308,7 @@ impl Simulation {
             &mut self.alpha_shapes,
             rules,
             descriptor,
+            Some(&self.houses),
         )
     }
 }
@@ -338,6 +341,7 @@ pub fn spawn_effect_anim_object(
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     descriptor: AnimClassSpawnDescriptor,
+    houses: Option<&Houses>,
 ) -> Result<AnimId, AnimSpawnError> {
     let world_coord = AnimWorldCoord::from_cell_sub_z(
         descriptor.rx,
@@ -372,6 +376,7 @@ pub fn spawn_effect_anim_object(
         descriptor,
         world_coord,
         constructor,
+        houses,
     )
 }
 
@@ -618,6 +623,7 @@ pub(crate) fn spawn_combat_explosion_anim_with_z_adjust(
         descriptor,
         world_coord,
         constructor,
+        Some(houses),
     ) {
         Ok(id) => {
             if let Some(house) = owner_house {
@@ -723,6 +729,7 @@ impl Simulation {
             rules,
             descriptor,
             world_coord,
+            Some(&self.houses),
         )
     }
 
@@ -759,11 +766,12 @@ impl Simulation {
             &mut self.dirty_cells,
             &mut self.alpha_shapes,
             rules,
+            &self.houses,
             type_name,
             world_coord,
             delay,
             draw_flags,
-            owner_house,
+            Some(owner_house),
             owner_object,
             invoker,
         )
@@ -797,11 +805,12 @@ pub(crate) fn spawn_owned_anim(
     dirty_cells: &mut DirtyCells,
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
+    houses: &Houses,
     type_name: InternedId,
     world_coord: AnimWorldCoord,
     delay: u16,
     draw_flags: u32,
-    owner_house: InternedId,
+    owner_house: Option<InternedId>,
     owner_object: Option<u64>,
     invoker: Option<u64>,
 ) -> Option<AnimId> {
@@ -826,15 +835,16 @@ pub(crate) fn spawn_owned_anim(
         dirty_cells,
         alpha_shapes,
         rules,
+        Some(houses),
         type_name,
         world_coord,
         1,
         delay,
         draw_flags,
-        Some(owner_house),
+        owner_house,
         owner_object,
         invoker,
-        Some(owner_house),
+        owner_house,
     )
 }
 
@@ -863,6 +873,7 @@ pub(crate) fn spawn_owned_anim_ext(
     dirty_cells: &mut DirtyCells,
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
+    houses: Option<&Houses>,
     type_name: InternedId,
     world_coord: AnimWorldCoord,
     loop_count: i32,
@@ -881,7 +892,7 @@ pub(crate) fn spawn_owned_anim_ext(
         owner: owner_object,
         ..AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, z)
     };
-    let id = spawn_anim_at_world(
+    let id = spawn_anim_at_world_with_constructor_houses(
         object_placement_scope_depth,
         substrate,
         interner,
@@ -904,9 +915,30 @@ pub(crate) fn spawn_owned_anim_ext(
         rules,
         descriptor,
         world_coord,
+        AnimConstructorInput::Runtime,
+        houses,
     )
     .ok()?;
-    if let Some(owner_house) = owner_house {
+    if rules.phobos() {
+        // Phobos `GameCreate<AnimClass>` producers finish with
+        // `SetAnimOwnerHouseKind(pAnim, owner_house, nullptr, false, true)`.
+        if let Some(houses) = houses {
+            apply_phobos_set_anim_owner_house_kind(
+                &mut *substrate,
+                &*interner,
+                rng,
+                houses,
+                id,
+                type_name,
+                rules,
+                owner_house,
+            );
+        } else if let Some(owner_house) = owner_house {
+            // Constructor-time fire spawn has no house registry to resolve
+            // `MakeInfantryOwner`/`CreateUnit.Owner` against.
+            substrate.set_anim_owner_house(id, owner_house);
+        }
+    } else if let Some(owner_house) = owner_house {
         substrate.set_anim_owner_house(id, owner_house);
     }
     substrate.set_anim_invoker(id, invoker, invoker_house);
@@ -1007,6 +1039,7 @@ pub fn spawn_anim_at_world(
     rules: &RuleSet,
     descriptor: AnimClassSpawnDescriptor,
     world_coord: AnimWorldCoord,
+    houses: Option<&Houses>,
 ) -> Result<AnimId, AnimSpawnError> {
     spawn_anim_at_world_with_constructor(
         object_placement_scope_depth,
@@ -1032,6 +1065,7 @@ pub fn spawn_anim_at_world(
         descriptor,
         world_coord,
         AnimConstructorInput::Runtime,
+        houses,
     )
 }
 
@@ -1167,6 +1201,7 @@ pub(crate) fn trigger_play_anim_at_cell(
         descriptor,
         world_coord,
         AnimConstructorInput::Runtime,
+        Some(&*houses),
     ) {
         Ok(id) => id,
         Err(_) => return false,
@@ -1232,6 +1267,7 @@ pub(crate) fn spawn_move_flash(
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     cell: (u16, u16),
+    houses: Option<&Houses>,
 ) -> bool {
     if rules.general.move_flash.name.is_empty() {
         return false;
@@ -1314,6 +1350,7 @@ pub(crate) fn spawn_move_flash(
         descriptor,
         world_coord,
         constructor,
+        houses,
     ) {
         Ok(_) => true,
         Err(error) => {
@@ -1447,6 +1484,7 @@ impl Simulation {
             &mut self.alpha_shapes,
             rules,
             waypoint,
+            Some(&self.houses),
         )
     }
 }
@@ -1476,6 +1514,7 @@ pub(crate) fn trigger_drop_zone_flare(
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     waypoint: i32,
+    houses: Option<&crate::sim::houses::Houses>,
 ) -> bool {
     let Some(type_name) = rules.general.drop_zone_anim.as_deref() else {
         //Native would pass the null pointer to the constructor.
@@ -1515,6 +1554,7 @@ pub(crate) fn trigger_drop_zone_flare(
         rules,
         descriptor,
         world_coord,
+        houses,
     ) {
         Ok(id) => id,
         Err(_) => return false,
@@ -1631,6 +1671,64 @@ pub(crate) fn spawn_anim_at_world_with_constructor(
     descriptor: AnimClassSpawnDescriptor,
     world_coord: AnimWorldCoord,
     constructor: AnimConstructorInput,
+    houses: Option<&Houses>,
+) -> Result<AnimId, AnimSpawnError> {
+    spawn_anim_at_world_with_constructor_houses(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        scenario_rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        world_coord,
+        constructor,
+        houses,
+    )
+}
+
+/// [`spawn_anim_at_world_with_constructor`] carrying the `Houses` owner
+/// resolver into a constructor-time `AnimClass::Start`/`Middle` callback.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_anim_at_world_with_constructor_houses(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    scenario_rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    descriptor: AnimClassSpawnDescriptor,
+    world_coord: AnimWorldCoord,
+    constructor: AnimConstructorInput,
+    houses: Option<&Houses>,
 ) -> Result<AnimId, AnimSpawnError> {
     // Anim42203D assigns before registry insertion and RandomRate4221F5.
     // Death debris may already have constructed at its pick/draw boundary.
@@ -1894,6 +1992,7 @@ pub(crate) fn spawn_anim_at_world_with_constructor(
             config,
             rules,
             Some(rules.overlay_registry()),
+            houses,
         );
     }
     if let Some(owner) = descriptor.owner {
@@ -2094,6 +2193,7 @@ pub(crate) fn spawn_bullet_warning(
     world: AnimWorldCoord,
     bullet: u64,
     house: InternedId,
+    houses: Option<&crate::sim::houses::Houses>,
 ) -> Option<AnimId> {
     let type_name = interner.intern(name);
     let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
@@ -2124,6 +2224,7 @@ pub(crate) fn spawn_bullet_warning(
         rules,
         descriptor,
         world,
+        houses,
     ) {
         Ok(id) => id,
         Err(_) => return None,
@@ -2339,13 +2440,27 @@ pub(crate) fn spawn_named_anim<'k>(
         delay,
         draw_flags,
         z_adjust,
-        None,
+        NamedAnimOwner::Direct(None),
     )
 }
 
-/// [`spawn_named_anim`] plus Kratos' post-constructor `pAnim->Owner = owner`
-/// write (`AnimExtHook.cpp` `0x423CD5`): the water wake and splash take the
-/// landing chunk's owner house when it has one.
+/// How a just-constructed anim receives its owner.
+#[derive(Clone, Copy)]
+pub(crate) enum NamedAnimOwner<'a> {
+    /// Kratos' post-constructor `pAnim->Owner = owner` write.
+    Direct(Option<crate::sim::intern::InternedId>),
+    /// Phobos `AnimExt::SetAnimOwnerHouseKind(pAnim, owner, nullptr, false,
+    /// true)`: resolve the type's `CreateUnit.Owner`/`MakeInfantryOwner`
+    /// selector over `owner`, assign it and its colour remap.
+    PhobosSetAnimOwnerHouseKind {
+        owner: Option<crate::sim::intern::InternedId>,
+        houses: &'a Houses,
+    },
+}
+
+/// [`spawn_named_anim`] plus the post-constructor owner tail: Kratos'
+/// `pAnim->Owner = owner` write (`AnimExtHook.cpp` `0x423CD5`) or Phobos'
+/// `SetAnimOwnerHouseKind`.
 pub(crate) fn spawn_named_anim_with_owner<'k>(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
@@ -2372,7 +2487,7 @@ pub(crate) fn spawn_named_anim_with_owner<'k>(
     delay: u16,
     draw_flags: u32,
     z_adjust: i32,
-    owner_house: Option<crate::sim::intern::InternedId>,
+    owner: NamedAnimOwner<'_>,
 ) -> bool {
     let type_name = type_name.into();
     let type_id = interner.intern_key(type_name);
@@ -2385,7 +2500,7 @@ pub(crate) fn spawn_named_anim_with_owner<'k>(
         reverse: false,
         ..AnimClassSpawnDescriptor::new(type_id, rx, ry, sub_x, sub_y, z)
     };
-    match spawn_anim_at_world(
+    match spawn_anim_at_world_with_constructor_houses(
         object_placement_scope_depth,
         substrate,
         interner,
@@ -2408,10 +2523,33 @@ pub(crate) fn spawn_named_anim_with_owner<'k>(
         rules,
         descriptor,
         coord,
+        AnimConstructorInput::Runtime,
+        match owner {
+            NamedAnimOwner::PhobosSetAnimOwnerHouseKind { houses, .. } => Some(houses),
+            NamedAnimOwner::Direct(_) => None,
+        },
     ) {
         Ok(anim) => {
-            if let Some(house) = owner_house {
-                substrate.set_anim_owner_house(anim, house);
+            match owner {
+                NamedAnimOwner::Direct(Some(house)) => {
+                    substrate.set_anim_owner_house(anim, house);
+                }
+                NamedAnimOwner::Direct(None) => {}
+                NamedAnimOwner::PhobosSetAnimOwnerHouseKind {
+                    owner: owner_house,
+                    houses,
+                } => {
+                    apply_phobos_set_anim_owner_house_kind(
+                        &mut *substrate,
+                        &*interner,
+                        rng,
+                        houses,
+                        anim,
+                        type_id,
+                        rules,
+                        owner_house,
+                    );
+                }
             }
             true
         }

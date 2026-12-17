@@ -37,8 +37,8 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
-use crate::sim::wave::WaveStore;
 use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{
     AlphaShapes, ExpiryListeners, FrameChannel, ObjectSubstrate, SimSoundEvent, Simulation,
@@ -602,12 +602,7 @@ fn break_weapon_name(
     shield: &ShieldWarheadRules,
     ty: &ShieldType,
 ) -> Option<String> {
-    let parsed = |name: &str| {
-        rules
-            .weapon(name)
-            .is_some()
-            .then(|| name.to_owned())
-    };
+    let parsed = |name: &str| rules.weapon(name).is_some().then(|| name.to_owned());
     shield
         .break_weapon
         .as_deref()
@@ -738,12 +733,11 @@ pub(crate) fn pre_receive_damage(
             target_status.on_bridge(),
             world.resolved_terrain.as_ref(),
         );
-        combat_light_requests
-            .emit(crate::sim::combat::CombatLightRequest::ShieldHitFlash {
-                coord: crate::sim::projectile::ProjectileCoord::new(coords.x, coords.y, coords.z),
-                base_size,
-                flags: result.hit_flash_flags,
-            });
+        combat_light_requests.emit(crate::sim::combat::CombatLightRequest::ShieldHitFlash {
+            coord: crate::sim::projectile::ProjectileCoord::new(coords.x, coords.y, coords.z),
+            base_size,
+            flags: result.hit_flash_flags,
+        });
     }
     Some(ShieldReceipt {
         remaining: result.remaining,
@@ -834,11 +828,9 @@ fn shield_stage(
             return remaining;
         }
         let type_immune = target_type.type_immune
-            && entities
-                .get(event.attacker_id)
-                .is_some_and(|source| {
-                    source.type_ref() == target.type_ref() && source.owner() == target.owner()
-                });
+            && entities.get(event.attacker_id).is_some_and(|source| {
+                source.type_ref() == target.type_ref() && source.owner() == target.owner()
+            });
         if type_immune {
             return remaining;
         }
@@ -1377,12 +1369,8 @@ impl ShieldWorld<'_> {
         owner_house: crate::sim::intern::InternedId,
         owner_object: Option<u64>,
     ) -> Option<crate::sim::anim_class::AnimId> {
-        let type_name = crate::sim::anim_class::pick_random_anim_type(
-            self.interner,
-            self.rng,
-            rules,
-            names,
-        )?;
+        let type_name =
+            crate::sim::anim_class::pick_random_anim_type(self.interner, self.rng, rules, names)?;
         self.spawn_named_owned_anim(rules, type_name, world_coord, owner_house, owner_object)
     }
 
@@ -1416,11 +1404,12 @@ impl ShieldWorld<'_> {
             self.dirty_cells,
             self.alpha_shapes,
             rules,
+            self.houses,
             type_name,
             world_coord,
             0,
             0x600,
-            owner_house,
+            Some(owner_house),
             owner_object,
             None,
         )
@@ -1604,14 +1593,18 @@ impl Simulation {
         to: u64,
         rules: &RuleSet,
     ) {
-        sync_shield_to_another(&mut self.substrate.entities, &self.interner, frame, from, to, rules);
+        sync_shield_to_another(
+            &mut self.substrate.entities,
+            &self.interner,
+            frame,
+            from,
+            to,
+            rules,
+        );
     }
 }
 
-fn clear_source_building_shield(
-    entities: &mut crate::sim::entity_store::EntityStore,
-    id: u64,
-) {
+fn clear_source_building_shield(entities: &mut crate::sim::entity_store::EntityStore, id: u64) {
     let is_building = entities
         .get(id)
         .is_some_and(|entity| entity.category() == crate::map::entities::EntityCategory::Structure);
@@ -1649,38 +1642,41 @@ fn enabled_by_owner_building(
     let Some(house) = houses.get(&owner) else {
         return Some(false);
     };
-    Some(house.base_projection().buildings().iter().any(|&building_id| {
-        let Some((building, building_status)) = entities.get_with_status(building_id) else {
-            return false;
-        };
-        if building_status.is_offline()
-            || entities.is_under_emp(building_id)
-            || !crate::sim::power_system::is_building_powered(
-                power_states.as_map(),
-                rules,
-                building,
-                interner,
-            )
-        {
-            return false;
-        }
-        interner
-            .object_type(building.type_ref(), rules)
-            .is_some_and(|object| {
-                configured
-                    .iter()
-                    .any(|name| name.eq_ignore_ascii_case(&object.id))
-            })
-    }))
+    Some(
+        house
+            .base_projection()
+            .buildings()
+            .iter()
+            .any(|&building_id| {
+                let Some((building, building_status)) = entities.get_with_status(building_id)
+                else {
+                    return false;
+                };
+                if building_status.is_offline()
+                    || entities.is_under_emp(building_id)
+                    || !crate::sim::power_system::is_building_powered(
+                        power_states.as_map(),
+                        rules,
+                        building,
+                        interner,
+                    )
+                {
+                    return false;
+                }
+                interner
+                    .object_type(building.type_ref(), rules)
+                    .is_some_and(|object| {
+                        configured
+                            .iter()
+                            .any(|name| name.eq_ignore_ascii_case(&object.id))
+                    })
+            }),
+    )
 }
 
 /// One `TechnoExt::OnEarlyUpdate -> ShieldClass::AI` visit, in the object's
 /// own AI turn.
-pub(crate) fn tick(
-    world: &mut ShieldWorld<'_>,
-    id: u64,
-    rules: &RuleSet,
-) -> ShieldEmissions {
+pub(crate) fn tick(world: &mut ShieldWorld<'_>, id: u64, rules: &RuleSet) -> ShieldEmissions {
     let frame = world.session.binary_frame() as i32;
     let Some((entity, core)) = world.substrate.entities.get_with_core(id) else {
         return ShieldEmissions::default();
@@ -1701,10 +1697,7 @@ pub(crate) fn tick(
         || !status.is_object_alive()
         || entity.sinking().is_active()
     {
-        if !health.is_alive()
-            || !status.is_object_alive()
-            || entity.sinking().is_active()
-        {
+        if !health.is_alive() || !status.is_object_alive() || entity.sinking().is_active() {
             // The shield pointer is gone; its attached idle animation still
             // belongs to this object's animation owner until `UnInit`.
             if let Some(mut dropped) = world

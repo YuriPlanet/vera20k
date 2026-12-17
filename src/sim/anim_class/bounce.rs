@@ -11,7 +11,8 @@ use crate::sim::anim_class::kratos_damage::KratosAnimSnapshot;
 use crate::sim::anim_class::lifecycle::anim_absolute_coord;
 use crate::sim::anim_class::lifecycle::destroy_anim;
 use crate::sim::anim_class::spawn::{
-    phobos_water_splash, phobos_water_wake, spawn_named_anim, spawn_named_anim_with_owner,
+    NamedAnimOwner, phobos_water_splash, phobos_water_wake, spawn_named_anim,
+    spawn_named_anim_with_owner,
 };
 use crate::sim::bounce::{BounceOutcome, BounceState};
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -271,7 +272,8 @@ impl Simulation {
             }
         } else {
             // Stopped (`0x00423976`).
-            landing_snapshot = KratosAnimSnapshot::capture(&self.substrate.anims, id);
+            landing_snapshot =
+                KratosAnimSnapshot::capture(&self.substrate.anims, &self.substrate.entities, id);
             destroy_anim(
                 self.object_placement_scope_depth(),
                 &mut self.substrate,
@@ -415,7 +417,7 @@ pub(super) fn anim_bounce_contact(
             0,
             BOUNCE_CONTACT_DRAW_FLAGS,
             0,
-            bounce_owner,
+            NamedAnimOwner::Direct(bounce_owner),
         );
     }
     // Tiberian Sun's BounceSound= at the same coordinates, with or without
@@ -588,7 +590,7 @@ impl Simulation {
                         0,
                         BOUNCE_CONTACT_DRAW_FLAGS,
                         0,
-                        owner_house,
+                        NamedAnimOwner::Direct(owner_house),
                     );
                 }
                 let splash = if let Some(name) = config.kratos_expire_anim_on_water.as_deref() {
@@ -629,7 +631,7 @@ impl Simulation {
                         0,
                         BOUNCE_CONTACT_DRAW_FLAGS,
                         0,
-                        owner_house,
+                        NamedAnimOwner::Direct(owner_house),
                     );
                 }
                 return Ok(bridge_state_changed);
@@ -749,7 +751,7 @@ impl Simulation {
                     0,
                     BOUNCE_EXPIRE_DRAW_FLAGS,
                     BOUNCE_EXPIRE_Z_ADJUST,
-                    kratos_owner,
+                    NamedAnimOwner::Direct(kratos_owner),
                 );
                 if kratos_takeover {
                     // Kratos hook 0x423E7B: dry landing uses
@@ -853,7 +855,7 @@ impl Simulation {
                     0,
                     BOUNCE_CONTACT_DRAW_FLAGS,
                     0,
-                    kratos_owner,
+                    NamedAnimOwner::Direct(kratos_owner),
                 );
             }
         }
@@ -954,8 +956,7 @@ impl Simulation {
                         warhead_ref,
                         None,
                         warhead.bright,
-                    )
-                    .with_source_house(owner_house),
+                    ),
                     reason: crate::sim::projectile::ProjectileDetonationReason::CritWarhead,
                 };
                 changed = self.commit_attach_effect_detonations(
@@ -1026,7 +1027,10 @@ impl Simulation {
                 0,
                 BOUNCE_EXPIRE_DRAW_FLAGS,
                 0,
-                owner_house,
+                NamedAnimOwner::PhobosSetAnimOwnerHouseKind {
+                    owner: owner_house,
+                    houses: &self.houses,
+                },
             );
         }
         changed
@@ -1085,7 +1089,10 @@ impl Simulation {
                 0,
                 BOUNCE_CONTACT_DRAW_FLAGS,
                 0,
-                owner_house,
+                NamedAnimOwner::PhobosSetAnimOwnerHouseKind {
+                    owner: owner_house,
+                    houses: &self.houses,
+                },
             );
         }
     }

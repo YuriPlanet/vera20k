@@ -95,9 +95,12 @@ pub(crate) fn update_building_damage_fire(
     alpha_shapes: &mut AlphaShapes,
     building_id: u64,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
-    let Some((current, type_ref, position, prior_state, category)) =
-        substrate.entities.get_with_core(building_id).map(|(entity, core)| {
+    let Some((current, type_ref, position, prior_state, category)) = substrate
+        .entities
+        .get_with_core(building_id)
+        .map(|(entity, core)| {
             (
                 core.health().current(),
                 entity.type_ref(),
@@ -245,6 +248,7 @@ pub(crate) fn update_building_damage_fire(
                 rules,
                 descriptor,
                 world,
+                houses,
             ) {
                 Ok(id) => id,
                 // A map or mod can list a `DamageFireTypes=` entry with

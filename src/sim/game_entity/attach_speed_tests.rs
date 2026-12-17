@@ -66,7 +66,10 @@ fn area_damage_attaches_the_warheads_ares_effect() {
     let warhead_ref = sim.interner.intern("SLOW");
     let warhead = rules.warhead("SLOW").unwrap();
     assert_eq!(
-        sim.entities().get(target).unwrap().effect_speed_multiplier(),
+        sim.entities()
+            .get(target)
+            .unwrap()
+            .effect_speed_multiplier(),
         1.0,
         "nothing is attached before the detonation"
     );

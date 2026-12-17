@@ -240,6 +240,7 @@ fn spawn_voxel_effect_anim(
     dirty_cells: &mut DirtyCells,
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
+    houses: &crate::sim::houses::Houses,
     type_name: InternedId,
     coord: AnimWorldCoord,
     delay: u16,
@@ -247,7 +248,7 @@ fn spawn_voxel_effect_anim(
     owner_house: Option<InternedId>,
 ) {
     let scope_depth = object_placement_scope.depth();
-    if let Some(owner_house) = owner_house.filter(|_| rules.phobos()) {
+    if rules.phobos() {
         crate::sim::anim_class::spawn_owned_anim(
             scope_depth,
             substrate,
@@ -269,6 +270,7 @@ fn spawn_voxel_effect_anim(
             dirty_cells,
             alpha_shapes,
             rules,
+            houses,
             type_name,
             coord,
             delay,
@@ -373,6 +375,7 @@ impl Simulation {
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
+                &self.houses,
                 type_name,
                 anim_coord(location),
                 u16::from(rules.phobos()),
@@ -606,6 +609,7 @@ impl Simulation {
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
+                    &self.houses,
                     name,
                     coord,
                     0,
@@ -644,8 +648,7 @@ impl Simulation {
                                 area.warhead_ref,
                                 None,
                                 area.warhead.bright,
-                            )
-                            .with_source_house(owner_house),
+                            ),
                             reason: crate::sim::projectile::ProjectileDetonationReason::CritWarhead,
                         };
                         self.commit_attach_effect_detonations(
@@ -705,6 +708,7 @@ impl Simulation {
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
+                    &self.houses,
                     expire_id,
                     anim_coord(location),
                     0,

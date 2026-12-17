@@ -4189,7 +4189,6 @@ impl RuleSet {
                             config.phobos_wake_anim.clone(),
                             config.phobos_splash_anims.clone(),
                             config.phobos_splash_anims_pick_random,
-                            config.phobos_extra_shadow,
                         ),
                     ));
                 }
@@ -4898,6 +4897,35 @@ mod tests {
         assert!(
             corridor.matches_previous_simulation_save(&corridor_ini, old_pathfinder),
             "the pre-base-normal pathfinder fallback still matches"
+        );
+    }
+
+    #[test]
+    fn phobos_extra_shadow_only_art_key_keeps_simulation_config_hash() {
+        let rules_for = |extra_shadow: bool| {
+            let art_text = format!(
+                "[FIRE]\nStart=0\nRate=1\nScorch=yes\nExtraShadow={}\n",
+                if extra_shadow { "yes" } else { "no" }
+            );
+            let art_ini = IniFile::from_str(&art_text);
+            let mut rules = RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
+                &IniFile::from_str("[General]\nPhobos=yes\n[Animations]\n0=FIRE\n"),
+                &art_ini,
+                &[],
+            )
+            .unwrap();
+            let mut art = crate::rules::art_data::ArtRegistry::from_ini(&art_ini);
+            art.bind_anim_frame_count_for_test("FIRE", 2);
+            rules.install_art_fixture(art);
+            rules
+        };
+        let yes = rules_for(true);
+        let no = rules_for(false);
+        assert!(yes.simulation_config_hash() != 0);
+        assert_eq!(
+            yes.simulation_config_hash(),
+            no.simulation_config_hash(),
+            "ExtraShadow changes only presentation and stays out of the simulation digest"
         );
     }
 }

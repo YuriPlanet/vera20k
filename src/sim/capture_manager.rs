@@ -1724,6 +1724,7 @@ impl Simulation {
                 target_id,
                 ring,
                 rules,
+                Some(&self.houses),
             );
         }
         true
@@ -1821,6 +1822,7 @@ impl Simulation {
                 id,
                 ring,
                 rules,
+                Some(&self.houses),
             );
         }
     }
@@ -1861,19 +1863,19 @@ impl Simulation {
             self.free_unit(controller, id, rules, registry, frame_effects);
         }
         self.change_owner_by_mind_control(id, house, rules, registry, frame_effects);
-        let ring = self
-            .substrate
-            .entities
-            .get_mut_with_mission(id)
-            .and_then(|(object, mission)| {
-                object.seldom.mind_control.permanent = true;
-                crate::sim::mission::authority::queue_entity_mission_deferred(
-                    object,
-                    mission,
-                    MissionId::from_known(MissionType::Guard),
-                );
-                object.seldom.mind_control.ring_anim.take()
-            });
+        let ring =
+            self.substrate
+                .entities
+                .get_mut_with_mission(id)
+                .and_then(|(object, mission)| {
+                    object.seldom.mind_control.permanent = true;
+                    crate::sim::mission::authority::queue_entity_mission_deferred(
+                        object,
+                        mission,
+                        MissionId::from_known(MissionType::Guard),
+                    );
+                    object.seldom.mind_control.ring_anim.take()
+                });
         if let Some(ring) = ring {
             destroy_anim(
                 self.object_placement_scope_depth(),
@@ -1927,6 +1929,7 @@ impl Simulation {
                 id,
                 ring,
                 rules,
+                Some(&self.houses),
             );
         }
         true
@@ -2015,6 +2018,7 @@ impl Simulation {
                 id,
                 ring,
                 rules,
+                Some(&self.houses),
             );
         }
     }
@@ -2208,22 +2212,23 @@ impl Simulation {
             return;
         };
         let location = match initial.target {
-            ProjectileTarget::Entity(id) => self
-                .substrate
-                .entities
-                .get_with_status(id)
-                .map(|(target, status)| {
-                    let location = crate::sim::movement::ground_pose::object_location(
-                        target,
-                        status.on_bridge(),
-                        self.map.resolved_terrain.as_ref(),
-                    );
-                    AnimWorldCoord {
-                        x: location.x,
-                        y: location.y,
-                        z: location.z,
-                    }
-                }),
+            ProjectileTarget::Entity(id) => {
+                self.substrate
+                    .entities
+                    .get_with_status(id)
+                    .map(|(target, status)| {
+                        let location = crate::sim::movement::ground_pose::object_location(
+                            target,
+                            status.on_bridge(),
+                            self.map.resolved_terrain.as_ref(),
+                        );
+                        AnimWorldCoord {
+                            x: location.x,
+                            y: location.y,
+                            z: location.z,
+                        }
+                    })
+            }
             ProjectileTarget::Terrain(id) => {
                 self.terrain_objects.objects().get(&id).map(|target| {
                     let location = target.world_coord();
@@ -2333,6 +2338,7 @@ fn attach_control_ring(
     target_id: u64,
     anim_name: &str,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let Some(target) = substrate.entities.get(target_id) else {
         return;
@@ -2388,6 +2394,7 @@ fn attach_control_ring(
         rules,
         descriptor,
         coord,
+        houses,
     ) {
         Ok(anim_id) => anim_id,
         Err(error) => {

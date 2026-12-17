@@ -846,7 +846,11 @@ fn move_arrival_drops_the_vehicle_target_and_queues_guard() {
 
     sim.object_ai_visit_one(1, Some(&rules), &mut ObjectAiCtx::default());
 
-    let (entity, hot) = sim.substrate.entities.get_with_hot(1).expect("fixture entity");
+    let (entity, hot) = sim
+        .substrate
+        .entities
+        .get_with_hot(1)
+        .expect("fixture entity");
     assert_eq!(
         hot.mission().queued(),
         MissionId::from_known(MissionType::Guard)

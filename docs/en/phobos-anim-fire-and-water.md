@@ -44,8 +44,11 @@ takes `none` or a comma list of `clear`, `road`, `water`, `rock`, `wall`,
 token keeps the previous value. A `Scorch=yes` anim defaults to disallowing
 water, rock, beach and ice; a `Flamer=yes` anim disallows none.
 
+`SpawnFireAnims` copies the Scenario RNG by value at entry: each group's chance roll, animation-list pick and child loop count draw from that local copy, and a flamer's SmallFire and LargeFire groups share it. `GetRandomCoordsNear`, child construction and the random house draw in `SetAnimOwnerHouseKind` keep using the global Scenario RNG.
+
 When a Phobos-enabled anim reaches `AnimClass::Middle` below 30 leptons above
-the ground, and its cell's land type is not disallowed:
+the ground, and the land type of the cell at its absolute coordinate is not
+disallowed:
 
 - `Flamer=yes` runs the SmallFire group first and the LargeFire group second.
   A `Scorch=yes` anim without `Flamer=yes` runs only the SmallFire group.
@@ -67,19 +70,27 @@ the ground, and its cell's land type is not disallowed:
   `RandomRanged(1, 2)`, the parent's owner house through
   `SetAnimOwnerHouseKind`, and copies of the parent's Phobos invoker and
   invoker house. `AttachFireAnimsToParent` (default `Scorch=`) attaches the
-  child to the parent's owner object, if any.
+  child to the parent's owner object, if any. `SetAnimOwnerHouseKind` resolves
+  the house using the animation's `MakeInfantry`/`MakeInfantryOwner` or
+  `CreateUnit`/`CreateUnit.Owner` rules and applies the remap unless
+  `CreateUnit.RemapAnim=no`.
 
 The water and debris keys are used by Phobos `AnimExt::HandleDebrisImpact`
 (hook at `0x00423CC7`) and the extra shadow hook (`0x00423365`) when a bouncer
 or meteor animation lands:
 
-- A dry landing, or a water landing with `ExplodeOnWater=yes`, applies the
-  animation's `Warhead=` at the stored `Location` with `Damage=` as its area
-  damage. With `Warhead.Detonate=no` this is plain area damage plus flashbang
-  (`MapClass::DamageArea` and `MapClass::FlashbangWarheadAt`); with
+- A landing on dry ground or above the deck, or a water-surface landing with
+  `ExplodeOnWater=yes`, applies the animation's `Warhead=` at the stored
+  `Location` with `Damage=` as its area damage. With `Warhead.Detonate=no`
+  this is plain area damage plus flashbang (`MapClass::DamageArea` and
+  `MapClass::FlashbangWarheadAt`) using the landing house as its source; with
   `Warhead.Detonate=yes` it is released whole through
-  `WarheadTypeExt::DetonateAt`, independent of `Bright=`. `ExpireAnim=` is
-  spawned afterwards with draw flags `0x2600` and z-adjust 0 if set.
+  `WarheadTypeExt::DetonateAt`, independent of `Bright=`. `DetonateAt` receives
+  no source house (`nullptr`), so Ares `AffectsOwner`/`AffectsAllies` checks
+  cannot spare the landing house's own or allied units; the voxel-debris
+  `Warhead.Detonate=yes` path does the same. `ExpireAnim=` is spawned
+  afterwards with draw flags `0x2600`, z-adjust 0 and its owner resolved from
+  the landing house through `SetAnimOwnerHouseKind` if set.
 - A water landing without `ExplodeOnWater=` applies no warhead and no
   `ExpireAnim`. `SplashAnims` absent or `<default>` takes
   `[CombatDamage] SplashList=`; any other value — including `<none>` or a list
@@ -92,7 +103,8 @@ or meteor animation lands:
   plays no wake. Wake and splash spawn at the stored `Location` with draw flags
   `0x600`, first the wake and then the splash, both owned by the landing
   anim's house (`AnimExt::GetOwnerHouse`, falling back to the owner object's
-  house when `AnimClass::Owner` is unset).
+  house when `AnimClass::Owner` is unset) and resolved through
+  `SetAnimOwnerHouseKind`.
 - `ExtraShadow=no` suppresses the `HasBounce`/`HasExtras` ground shadow drawn
   before the ordinary body. The animation's ordinary `Shadow=` pass is
   unaffected. With Phobos off the shadow is always drawn.

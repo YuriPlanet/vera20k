@@ -1373,6 +1373,7 @@ impl Simulation {
                 location,
                 None,
                 rules,
+                Some(&self.houses),
             );
         }
         // 0x0071A917..0x0071A978: a Trainable attacker gains
@@ -2067,6 +2068,7 @@ impl Simulation {
             coord,
             z_adjust,
             rules,
+            Some(&self.houses),
         )
     }
 }
@@ -2098,6 +2100,7 @@ pub(crate) fn spawn_once_anim(
     coord: AnimWorldCoord,
     z_adjust: Option<i32>,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     if anim_name.is_empty() {
         return;
@@ -2135,6 +2138,7 @@ pub(crate) fn spawn_once_anim(
         rules,
         descriptor,
         coord,
+        houses,
     ) {
         Ok(anim) => anim,
         Err(error) => {
@@ -2436,6 +2440,7 @@ fn warp_foot_sparkle(
         coord,
         None,
         rules,
+        None,
     );
 }
 
@@ -2542,6 +2547,7 @@ fn temporal_building_sparkle(
                     coord,
                     Some(PORT_ANIM_Z_ADJUST),
                     rules,
+                    None,
                 );
             }
         }
@@ -2571,6 +2577,7 @@ fn temporal_building_sparkle(
             building_coord,
             None,
             rules,
+            None,
         );
     }
 }

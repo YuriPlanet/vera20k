@@ -748,7 +748,11 @@ pub(crate) fn send_planes(
         mission_com,
         MissionId::from_known(mission),
     );
-    let plane_mission = sim.substrate.entities.mission(plane).expect("constructed plane");
+    let plane_mission = sim
+        .substrate
+        .entities
+        .mission(plane)
+        .expect("constructed plane");
     let (entity, attack_target, passive_scan) = sim
         .substrate
         .entities
