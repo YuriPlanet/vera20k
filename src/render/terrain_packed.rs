@@ -58,10 +58,14 @@ struct Params {
     warp: u32,
     reads_depth: u32,
     /// The camera's zoom: a warp's offsets and parities are in world pixels,
-    /// `zoom`-sized blocks of the target (`docs/en/zoom-one-pass.md`). Fills the
-    /// 32 bytes WGSL rounds the uniform struct up to.
+    /// `zoom`-sized blocks of the target (`docs/en/zoom-one-pass.md`).
     zoom: f32,
+    /// The camera's integer target-pixel subpixel offset (`CameraUniform::subpixel_offset`).
+    subpixel_offset: [f32; 2],
+    _pad: [f32; 2],
 }
+
+const _: () = assert!(std::mem::size_of::<Params>() == 48);
 
 pub(super) struct Stencil {
     words: wgpu::TextureView,
@@ -141,9 +145,7 @@ impl PackedSpriteGpu {
             let source = raster_source(body, fragment);
             let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Packed source stencil"),
-                source: wgpu::ShaderSource::Wgsl(
-                    crate::render::webgl::camera_source(device, source).into(),
-                ),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
             });
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Packed source layout"),
@@ -196,7 +198,7 @@ impl PackedSpriteGpu {
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Uniform,
                 has_dynamic_offset: true,
-                min_binding_size: wgpu::BufferSize::new(32),
+                min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<Params>() as u64),
             },
             count: None,
         };
@@ -315,7 +317,8 @@ impl PackedSpriteGpu {
             stencil: None,
             uniform_chunks: Vec::new(),
             uniform_slot: 0,
-            uniform_stride: u64::from(device.limits().min_uniform_buffer_offset_alignment).max(32),
+            uniform_stride: u64::from(device.limits().min_uniform_buffer_offset_alignment)
+                .max(std::mem::size_of::<Params>() as u64),
             batches: TerrainBatches::default(),
         }
     }
@@ -715,6 +718,8 @@ impl TerrainDrawRenderer {
                 ),
                 reads_depth: u32::from(member.render_z != RenderZPolicy::None),
                 zoom: camera.zoom,
+                subpixel_offset: camera.subpixel_offset,
+                _pad: [0.0; 2],
             };
             // Selector0 is the original opaque copy (494B60), also used when
             // a signed candidate cannot be compared as a wrapped hardware depth.
@@ -761,7 +766,7 @@ impl TerrainDrawRenderer {
                 resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                     buffer: &packed.uniform_chunks[chunk],
                     offset: 0,
-                    size: wgpu::BufferSize::new(32),
+                    size: wgpu::BufferSize::new(std::mem::size_of::<Params>() as u64),
                 }),
             };
             let transaction = packed.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1020,9 +1025,11 @@ fn warp_param(
     if camera.zoom == 1.0 {
         return 4 | ((tactical[1] & 1) << 1) | ((rect[0] ^ tactical[0]) & 1);
     }
-    let world = |target: u32| ((target as f32 + 0.5) / camera.zoom).floor() as i64;
-    let tactical_left = world(tactical[0]);
-    let top = world(tactical[1]);
+    let world = |target: u32, axis: usize| {
+        ((target as f32 + 0.5 - camera.subpixel_offset[axis]) / camera.zoom).floor() as i64
+    };
+    let tactical_left = world(tactical[0], 0);
+    let top = world(tactical[1], 1);
     let left = pieces
         .iter()
         .filter(|piece| piece_scissor(piece.instance, camera, tactical).is_some())

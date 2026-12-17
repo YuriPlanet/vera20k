@@ -3396,22 +3396,26 @@ pub fn cursor_outside_map(input: &MatchInputState, sim_runtime: &SimHost) -> boo
 }
 
 fn outside_map(input: &MatchInputState, (x, y, w, h): (f32, f32, f32, f32)) -> bool {
-    // Match world_block_corner in tactical_a.wgsl. The 1/64 pixel shift
+    // Match world_block_corner in tactical_a.wgsl (including the integer
+    // target-pixel subpixel_offset when zoomed in). The 1/64 pixel shift
     // decides which side owns a pixel exactly on a projected map edge.
     let scale = input.cursor_frame_scale();
     let zoom = input.zoom_level() * scale;
     let shift = if zoom == 1.0 { 0.0 } else { 1.0 / 64.0 };
-    let outside = |cursor: f32, camera: f32, start: f32, extent: f32| {
+    let camera = [input.camera_x(), input.camera_y()];
+    let rounded = [camera[0].round() + 0.0, camera[1].round() + 0.0];
+    let subpixel = crate::render::batch::camera_subpixel_offset(camera, rounded, zoom);
+    let outside = |cursor: f32, cam_round: f32, sub: f32, start: f32, extent: f32| {
         // Convert the first covered pixel back to the cursor's space.
         // Multiplying a stored coordinate by 3.5 can lose a pixel to rounding.
         let edge = |world: f32| {
-            let projected = (world - camera.round()) * zoom + shift;
+            let projected = (world - cam_round) * zoom + shift + sub;
             (projected - 0.5).ceil() / scale
         };
         cursor < edge(start) || cursor >= edge(start + extent)
     };
-    outside(input.cursor_x(), input.camera_x(), x, w)
-        || outside(input.cursor_y(), input.camera_y(), y, h)
+    outside(input.cursor_x(), rounded[0], subpixel[0], x, w)
+        || outside(input.cursor_y(), rounded[1], subpixel[1], y, h)
 }
 
 /// Video-only: fit the entire playable map into one frame and pin the camera

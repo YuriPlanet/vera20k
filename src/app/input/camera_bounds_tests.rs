@@ -210,7 +210,9 @@ fn rounded_camera_clamp_never_exposes_outside_map_edge_pixels() {
             src_height: (origin.1 + view.1) as u32,
             origin: (0, 0),
         });
-        let mut zooms = vec![floor, 1.0, MAX_ZOOM];
+        let mut zooms = vec![
+            floor, 1.0, 1.03, 1.15, 1.25, 1.5, 2.37, 3.03, 3.5, MAX_ZOOM,
+        ];
         let mut z = 1.0_f32;
         for _ in 0..40 {
             z = (z / 1.03).max(floor);
@@ -218,7 +220,16 @@ fn rounded_camera_clamp_never_exposes_outside_map_edge_pixels() {
         }
         zooms.push(0.9739); // glide zoom that rounded off-edge with left sidebar
         for zoom in zooms {
-            for seed in [(-1e6, -1e6), (1e6, 1e6)] {
+            let lo = clamp_camera_point_to_rect_with_origin((-1e6, -1e6), area, origin, view, zoom);
+            let hi = clamp_camera_point_to_rect_with_origin((1e6, 1e6), area, origin, view, zoom);
+            let mut seeds = vec![lo, hi];
+            for eps in [0.01_f32, 0.49, 0.51, 0.99] {
+                if lo.0 + eps <= hi.0 && lo.1 + eps <= hi.1 {
+                    seeds.push((lo.0 + eps, lo.1 + eps));
+                    seeds.push((hi.0 - eps, hi.1 - eps));
+                }
+            }
+            for seed in seeds {
                 let cam = clamp_camera_point_to_rect_with_origin(seed, area, origin, view, zoom);
                 let mut input = MatchInputState::new(Default::default());
                 input.set_zoom_immediate(zoom);
@@ -238,21 +249,27 @@ fn rounded_camera_clamp_never_exposes_outside_map_edge_pixels() {
                 let last_tx = (sx + sw - 1) as f32;
                 let first_ty = sy as f32;
                 let last_ty = (sy + sh - 1) as f32;
-                // Check shader world_block_corner directly against target pixel centres.
-                let cam_r = (cam.0.round(), cam.1.round());
+                // Check shader world_block_corner (including integer
+                // subpixel_offset when zoomed in) against target pixel centres.
+                let cam_r = (cam.0.round() + 0.0, cam.1.round() + 0.0);
                 let eff = zoom * scale;
                 let shift = if eff == 1.0 { 0.0 } else { 1.0 / 64.0 };
-                let left_edge = (shown.0 - cam_r.0) * eff + shift;
-                let right_edge = (shown.0 + shown.2 - cam_r.0) * eff + shift;
-                let top_edge = (shown.1 - cam_r.1) * eff + shift;
-                let bottom_edge = (shown.1 + shown.3 - cam_r.1) * eff + shift;
+                let [sub_x, sub_y] = crate::render::batch::camera_subpixel_offset(
+                    [cam.0, cam.1],
+                    [cam_r.0, cam_r.1],
+                    eff,
+                );
+                let left_edge = (shown.0 - cam_r.0) * eff + shift + sub_x;
+                let right_edge = (shown.0 + shown.2 - cam_r.0) * eff + shift + sub_x;
+                let top_edge = (shown.1 - cam_r.1) * eff + shift + sub_y;
+                let bottom_edge = (shown.1 + shown.3 - cam_r.1) * eff + shift + sub_y;
                 assert!(
                     left_edge <= first_tx + 0.5 && right_edge > last_tx + 0.5,
-                    "x edge sliver for origin={origin:?} view={view:?} {percent}% zoom={zoom} cam={cam:?}: [{left_edge}, {right_edge}) vs [{first_tx}, {last_tx}]"
+                    "x edge sliver for origin={origin:?} view={view:?} {percent}% zoom={zoom} cam={cam:?} sub={sub_x}: [{left_edge}, {right_edge}) vs [{first_tx}, {last_tx}]"
                 );
                 assert!(
                     top_edge <= first_ty + 0.5 && bottom_edge > last_ty + 0.5,
-                    "y edge sliver for origin={origin:?} view={view:?} {percent}% zoom={zoom} cam={cam:?}: [{top_edge}, {bottom_edge}) vs [{first_ty}, {last_ty}]"
+                    "y edge sliver for origin={origin:?} view={view:?} {percent}% zoom={zoom} cam={cam:?} sub={sub_y}: [{top_edge}, {bottom_edge}) vs [{first_ty}, {last_ty}]"
                 );
                 // Check production cursor outside_map at all four scissor corners.
                 for pixel in [

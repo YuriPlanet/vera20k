@@ -865,14 +865,24 @@ fn cursor_native_screen(input: &MatchInputState) -> [i32; 2] {
 }
 
 fn input_native_screen(input: &crate::app::input::state::MatchInputState) -> [i32; 2] {
-    // Match the overlay's rounded camera, using the shared inverse view
+    // Match the overlay's rounded camera and zoomed-in integer target-pixel
+    // subpixel offset (`world_block_corner`), using the shared inverse view
     // transform before quantizing its native hit point. The camera is the
     // world point at the frame's corner, so the cursor's frame pixel needs
     // no battlefield origin.
+    let scale = input.cursor_frame_scale();
+    let zoom = input.zoom_level();
+    let camera = [input.camera_x(), input.camera_y()];
+    let rounded = [camera[0].round() + 0.0, camera[1].round() + 0.0];
+    let [sub_x, sub_y] =
+        crate::render::batch::camera_subpixel_offset(camera, rounded, zoom * scale);
     let point = crate::app::match_runtime::sim_tick::screen_point_to_world_with_camera(
-        (input.cursor_x(), input.cursor_y()),
-        (input.camera_x().round(), input.camera_y().round()),
-        input.zoom_level(),
+        (
+            input.cursor_x() - sub_x / scale,
+            input.cursor_y() - sub_y / scale,
+        ),
+        (rounded[0], rounded[1]),
+        zoom,
     );
     [point.0.floor() as i32, point.1.floor() as i32]
 }
@@ -1070,10 +1080,14 @@ mod tests {
             input.set_camera_position(x - 100.25, y - 80.75);
             input.set_zoom_level(zoom);
             // Forward projection mirrors the render viewport, including its
-            // rounded camera.
+            // rounded camera and zoomed-in subpixel offset.
+            let camera = [input.camera_x(), input.camera_y()];
+            let rounded = [camera[0].round() + 0.0, camera[1].round() + 0.0];
+            let [sub_x, sub_y] =
+                crate::render::batch::camera_subpixel_offset(camera, rounded, zoom);
             input.set_cursor_position(
-                (x as i32 - input.camera_x().round() as i32) as f32 * zoom,
-                (y as i32 - input.camera_y().round() as i32) as f32 * zoom,
+                (x as i32 - rounded[0] as i32) as f32 * zoom + sub_x,
+                (y as i32 - rounded[1] as i32) as f32 * zoom + sub_y,
             );
             let point = input_native_screen(&input);
             let node = sim.planning_hover_node(local, &[], point);

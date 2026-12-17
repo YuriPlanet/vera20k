@@ -55,14 +55,21 @@ straight into the frame-sized composition target:
    frame health bars, band box, timers, ...) draws into the composition
    instead, as at zoom 1, with cameras that map world pixels by `z`.
 2. **Snap in world pixels, then scale.** Every world blitter's vertex
-   position is `floor(pos - camera_pos + 0.5) * zoom`, so a world pixel is
-   exactly a `zoom`-sized block whatever the zoom; at zoom 1 this is the
-   current rounding. (Today the shaders skip the snap when zoom != 1.)
-3. **World pixel of a fragment** is `floor(frag.xy / zoom)` from the
-   target's top-left; per-row native Z already comes from the interpolated
-   `world_pos`, and the A plane from `tactical_a_at` (already `/ zoom`).
-   Anything that uses `position.xy` as a world pixel (texel fetches,
-   parity, offsets, masks) divides first.
+   position is `floor(pos - camera_pos + 0.5) * zoom + ZOOM_BLOCK_SHIFT + subpixel_offset`,
+   so a world pixel is always an exact `zoom`-sized block whatever the zoom; at
+   zoom 1 (`subpixel_offset = 0`) this is the current rounding. While zoomed in
+   (`zoom > 1`), `camera_pos` stays rounded to whole world pixels for seams,
+   native Z rows and the A plane, while `subpixel_offset = round((camera_pos - camera) * zoom)`
+   carries the sub-world-pixel residual as an exact integer number of target
+   pixels so zooming in and panning glide one target pixel at a time instead of
+   stepping by `zoom`-pixel jumps.
+3. **World pixel of a fragment** is
+   `floor((frag.xy - subpixel_offset - ZOOM_BLOCK_SHIFT) / zoom)` from the
+   target's top-left (plain `floor(frag.xy)` at zoom 1); per-row native Z
+   already comes from the interpolated `world_pos`, and the A plane from
+   `tactical_a_at` (`block_world`). Anything that uses `position.xy` as a world
+   pixel (texel fetches, parity, offsets, masks) subtracts `subpixel_offset`
+   and divides first.
 4. **Pixel art stays blocky.** Palette-index pages are sampled nearest, so
    each world pixel's block shows one texel, as the magnified 1x image did.
 5. **Pictures are sharp.** An entry on a picture page with an HD twin

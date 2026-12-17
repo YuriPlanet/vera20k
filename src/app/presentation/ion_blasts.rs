@@ -100,13 +100,27 @@ pub(super) fn draws(
         match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
+    let camera = [input.camera_x(), input.camera_y()];
+    let world_camera = renderer.batch_renderer.camera_uniform();
+    let offset = crate::app::presentation::render::aligned_subpixel_offset(
+        world_camera,
+        camera.map(f32::floor),
+    );
+    let extra = if world_camera.zoom > 1.0 {
+        [
+            ((-offset[0]).max(0.0) / world_camera.zoom).ceil(),
+            ((-offset[1]).max(0.0) / world_camera.zoom).ceil(),
+        ]
+    } else {
+        [0.0, 0.0]
+    };
     ion_blast_draws(
         runtime.view().simulation().ion_blasts(),
-        [input.camera_x(), input.camera_y()],
+        camera,
         [origin.0, origin.1],
         [
-            width as f32 / input.zoom_level(),
-            height as f32 / input.zoom_level(),
+            width as f32 / input.zoom_level() + extra[0],
+            height as f32 / input.zoom_level() + extra[1],
         ],
         match_state.match_presentation.in_game_options().detail_level,
         renderer.native_z_seed.seed(),

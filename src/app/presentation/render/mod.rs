@@ -719,12 +719,7 @@ pub fn render_game<S>(
     state.renderer.combat_light_renderer.prepare(
         &state.renderer.gpu,
         &combat_lights,
-        world_camera.screen_size,
-        [
-            state.match_state.input.camera_x(),
-            state.match_state.input.camera_y(),
-        ],
-        world_camera.zoom,
+        world_camera,
     );
     let after_lights = render_started.map(|_| Instant::now());
     let composition_view = state.renderer.combat_light_renderer.composition_view();
@@ -956,6 +951,7 @@ pub fn render_game<S>(
     let terrain = &mut state.renderer.terrain_draw_renderer;
     let gpu = &state.renderer.gpu;
     terrain.begin_surface_lines();
+    terrain.set_surface_line_subpixel_offset(surface_line_subpixel_offset(viewport, world_camera));
     let laser_draws = lasers
         .draws()
         .filter(|draw| !effect_hidden(draw.to.x, draw.to.y));
@@ -1040,12 +1036,21 @@ pub fn render_game<S>(
         state.match_state.as_view(),
         state.settings,
     );
-    state.renderer.terrain_draw_renderer.prepare_ion_blasts(
-        state.renderer.gpu.device(),
-        state.renderer.gpu.queue(),
-        &ion_blasts,
-        world_camera.zoom,
-    );
+    let camera_exact = [
+        state.match_state.input.camera_x(),
+        state.match_state.input.camera_y(),
+    ];
+    let ion_blast_offset = aligned_subpixel_offset(world_camera, camera_exact.map(f32::floor));
+    state
+        .renderer
+        .terrain_draw_renderer
+        .prepare_ion_blasts_with_offset(
+            state.renderer.gpu.device(),
+            state.renderer.gpu.queue(),
+            &ion_blasts,
+            world_camera.zoom,
+            ion_blast_offset,
+        );
     let after_effects = render_started.map(|_| Instant::now());
     #[cfg(feature = "perf")]
     let encoding_cpu = crate::app::diagnostics::perf_recorder::CpuStart::now();
@@ -1242,17 +1247,25 @@ pub(crate) fn tactical_surface_line_viewport(
         match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
-    let clip = [x, y, w, h].map(|v| (v as f32 / z) as i32);
+    let mut clip = [x, y, w, h].map(|v| (v as f32 / z) as i32);
+    let camera = surface_line_camera(
+        [match_state.input.camera_x(), match_state.input.camera_y()],
+        [x, y, w, h],
+        z,
+    );
+    let world_camera = renderer.batch_renderer.camera_uniform();
+    if world_camera.zoom > 1.0 {
+        let origin = [(camera[0] - clip[0]) as f32, (camera[1] - clip[1]) as f32];
+        let offset = aligned_subpixel_offset(world_camera, origin);
+        clip[2] += ((-offset[0]).max(0.0) / world_camera.zoom).ceil() as i32;
+        clip[3] += ((-offset[1]).max(0.0) / world_camera.zoom).ceil() as i32;
+    }
     crate::render::surface_line::SurfaceLineViewport {
-        camera: surface_line_camera(
-            [match_state.input.camera_x(), match_state.input.camera_y()],
-            [x, y, w, h],
-            z,
-        ),
+        camera,
         clip,
         z_origin_y: (2 * clip[1]).wrapping_sub(renderer.native_z_seed.pan()),
         // The wheel zoom times the Options scale (`render_game`).
-        zoom: renderer.batch_renderer.camera_uniform().zoom,
+        zoom: world_camera.zoom,
     }
 }
 
@@ -1265,6 +1278,39 @@ pub(crate) fn surface_line_camera(camera: [f32; 2], tactical: [u32; 4], zoom: f3
         camera[1] + tactical[1] as f32 / zoom,
     ]
     .map(|v| v.floor() as i32)
+}
+
+/// Target-pixel shift aligning a pass whose logical coordinates are relative to
+/// integer `origin` (typically a floored camera) with `world_camera`'s exact
+/// projected lattice `(world - world_camera.camera_pos) * zoom + subpixel_offset`.
+/// Zero when `world_camera.zoom <= 1.0`.
+pub(crate) fn aligned_subpixel_offset(
+    world_camera: crate::render::batch::CameraUniform,
+    origin: [f32; 2],
+) -> [f32; 2] {
+    if world_camera.zoom > 1.0 {
+        [
+            (origin[0] - world_camera.camera_pos[0]) * world_camera.zoom
+                + world_camera.subpixel_offset[0],
+            (origin[1] - world_camera.camera_pos[1]) * world_camera.zoom
+                + world_camera.subpixel_offset[1],
+        ]
+    } else {
+        [0.0, 0.0]
+    }
+}
+
+/// Target-pixel shift aligning floored surface-line logical coordinates
+/// (`viewport.camera - viewport.clip[0..2]`) with the zoomed world camera.
+fn surface_line_subpixel_offset(
+    viewport: crate::render::surface_line::SurfaceLineViewport,
+    world_camera: crate::render::batch::CameraUniform,
+) -> [f32; 2] {
+    let origin = [
+        (viewport.camera[0] - viewport.clip[0]) as f32,
+        (viewport.camera[1] - viewport.clip[1]) as f32,
+    ];
+    aligned_subpixel_offset(world_camera, origin)
 }
 
 /// Cover the space outside the playable rectangle even for observers and
@@ -1335,6 +1381,59 @@ fn map_border_covers_only_the_space_outside_the_playfield() {
                 );
             }
         }
+    }
+}
+
+#[cfg(all(test, tests_app_presentation_render))]
+#[test]
+fn aligned_subpixel_offset_locks_floored_passes_to_world_camera() {
+    use bytemuck::Zeroable;
+    let world = 350.0_f32;
+    for zoom in [1.03_f32, 1.5, 1.6, 2.0, 3.03, 4.0] {
+        for cam in [300.0_f32, 300.25, 300.49, 300.51, 300.75, 300.99, 301.01] {
+            let rounded = cam.round() + 0.0;
+            let sub = crate::render::batch::camera_subpixel_offset([cam, 0.0], [rounded, 0.0], zoom);
+            let world_camera = crate::render::batch::CameraUniform {
+                camera_pos: [rounded, 0.0],
+                zoom,
+                subpixel_offset: sub,
+                ..crate::render::batch::CameraUniform::zeroed()
+            };
+            let floored = cam.floor();
+            let [aligned, _] = aligned_subpixel_offset(world_camera, [floored, 0.0]);
+            let world_target = (world - rounded) * zoom + sub[0];
+            let floored_target = (world - floored) * zoom + aligned;
+            assert!(
+                (world_target - floored_target).abs() < 1e-4,
+                "zoom={zoom} cam={cam}: world={world_target} vs floored={floored_target}"
+            );
+        }
+    }
+}
+
+#[cfg(all(test, tests_app_presentation_render))]
+#[test]
+fn map_border_with_subpixel_margin_covers_shifted_viewport_edges() {
+    // At zoom 4 with subpixel_offset = +2 or -2, expanding the world view
+    // covers target pixels [0, target_w) with zero unmasked edge slivers.
+    for sub in [-2.0_f32, 2.0] {
+        let base = tactical_world_viewport([100.0, 50.0], [0, 0, 200, 100]);
+        let view = build_instances::expand_tactical_view_for_subpixel(base, [sub, sub]);
+        // Playfield starts inside the view so left/top/right/bottom border bands exist.
+        let bands = map_border(view, (120.0, 60.0, 160.0, 80.0));
+        let zoom = 4.0_f32;
+        let shift = 1.0 / 64.0;
+        let covers_target = |tx: f32, ty: f32| {
+            bands.iter().any(|band| {
+                let x0 = (band.position[0] - 100.0) * zoom + shift + sub;
+                let y0 = (band.position[1] - 50.0) * zoom + shift + sub;
+                let x1 = (band.position[0] + band.size[0] - 100.0) * zoom + shift + sub;
+                let y1 = (band.position[1] + band.size[1] - 50.0) * zoom + shift + sub;
+                tx + 0.5 >= x0 && tx + 0.5 < x1 && ty + 0.5 >= y0 && ty + 0.5 < y1
+            })
+        };
+        assert!(covers_target(0.0, 0.0), "top-left corner uncovered for sub={sub}");
+        assert!(covers_target(799.0, 399.0), "bottom-right corner uncovered for sub={sub}");
     }
 }
 

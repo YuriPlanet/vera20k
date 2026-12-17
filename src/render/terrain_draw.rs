@@ -360,9 +360,7 @@ impl TerrainDrawRenderer {
             device,
             wgpu::ShaderModuleDescriptor {
                 label: Some("Terrain signed Z and packed destination edit"),
-                source: wgpu::ShaderSource::Wgsl(
-                    super::webgl::camera_source(device, edit_source(webgl)).into(),
-                ),
+                source: wgpu::ShaderSource::Wgsl(edit_source(webgl).into()),
             },
         );
         let edit_records = super::uniform_windows::UniformWindows::new(
@@ -748,6 +746,7 @@ impl TerrainDrawRenderer {
 
                 native_z_origin_y: 0.0,
                 native_z_pan: 0.0,
+                subpixel_offset: [0.0; 2],
             },
         }
     }
@@ -1938,12 +1937,21 @@ fn piece_scissor(
     } else {
         0.0
     };
-    let left = ((instance.position[0] - camera.camera_pos[0]) * camera.zoom - pad).floor() as i32;
-    let top = ((instance.position[1] - camera.camera_pos[1]) * camera.zoom - pad).floor() as i32;
+    let shift = if camera.zoom != 1.0 {
+        camera.subpixel_offset
+    } else {
+        [0.0, 0.0]
+    };
+    let left = ((instance.position[0] - camera.camera_pos[0]) * camera.zoom + shift[0] - pad)
+        .floor() as i32;
+    let top = ((instance.position[1] - camera.camera_pos[1]) * camera.zoom + shift[1] - pad)
+        .floor() as i32;
     let right = ((instance.position[0] + instance.size[0] - camera.camera_pos[0]) * camera.zoom
+        + shift[0]
         + pad)
         .ceil() as i32;
     let bottom = ((instance.position[1] + instance.size[1] - camera.camera_pos[1]) * camera.zoom
+        + shift[1]
         + pad)
         .ceil() as i32;
     let x = left.max(tactical[0] as i32).max(0);
@@ -1963,7 +1971,7 @@ mod projectile_gpu_tests;
 
 #[cfg(all(test, tests_render_s_z))]
 mod webgl_shader_tests {
-    use crate::render::{batch, tactical_shader, webgl::pad_camera_structs};
+    use crate::render::{batch, tactical_shader};
 
     /// Every module the browser WebGL2 fallback compiles, as it compiles it.
     fn fallback_sources() -> Vec<(&'static str, String)> {
@@ -1973,50 +1981,38 @@ mod webgl_shader_tests {
             include_str!("zsprite_shader.wgsl")
         );
         vec![
-            (
-                "batch",
-                pad_camera_structs(&tactical_shader::sprite_source(batch::BATCH_SHADER)),
-            ),
+            ("batch", tactical_shader::sprite_source(batch::BATCH_SHADER)),
             (
                 "z depth",
-                pad_camera_structs(&tactical_shader::world_source(batch::ZDEPTH_SHADER)),
+                tactical_shader::world_source(batch::ZDEPTH_SHADER),
             ),
             (
                 "z sprite",
-                pad_camera_structs(&tactical_shader::sprite_source(batch::ZSPRITE_SHADER)),
+                tactical_shader::sprite_source(batch::ZSPRITE_SHADER),
             ),
             (
                 "voxel sprite",
-                pad_camera_structs(&tactical_shader::world_source(batch::VOXEL_SPRITE_SHADER)),
+                tactical_shader::world_source(batch::VOXEL_SPRITE_SHADER),
             ),
             (
                 "surface strokes",
-                pad_camera_structs(&tactical_shader::world_source(batch::SURFACE_STROKE_SHADER)),
+                tactical_shader::world_source(batch::SURFACE_STROKE_SHADER),
             ),
             ("terrain snapshot", super::snapshot_source(true)),
-            (
-                "terrain edit",
-                pad_camera_structs(&super::edit_source(true)),
-            ),
+            ("terrain edit", super::edit_source(true)),
             ("read-only resolve", super::resolve_source()),
             ("packed composite", super::packed::packed_source()),
-            (
-                "translucent SHP",
-                pad_camera_structs(&super::translucent::shader_source()),
-            ),
+            ("translucent SHP", super::translucent::shader_source()),
             (
                 "packed SHP",
-                pad_camera_structs(&super::packed::raster_source(
-                    &sprite,
-                    include_str!("terrain_packed_shp.wgsl"),
-                )),
+                super::packed::raster_source(&sprite, include_str!("terrain_packed_shp.wgsl")),
             ),
             (
                 "packed voxel",
-                pad_camera_structs(&super::packed::raster_source(
+                super::packed::raster_source(
                     include_str!("sprite_voxel_shader.wgsl"),
                     include_str!("terrain_packed_voxel.wgsl"),
-                )),
+                ),
             ),
             ("surface lines", super::surface_lines::shader_source(true)),
             (
@@ -2034,7 +2030,7 @@ mod webgl_shader_tests {
             ),
             (
                 "combat light",
-                pad_camera_structs(&crate::render::combat_light::shader_source(true)),
+                crate::render::combat_light::shader_source(true),
             ),
             (
                 "shroud compose",
@@ -2197,5 +2193,67 @@ mod webgl_shader_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn webgl_camera_and_packed_uniforms_are_16_byte_aligned() {
+        let camera_size = std::mem::size_of::<crate::render::batch::CameraUniform>() as u32;
+        assert_eq!(camera_size, 48);
+        assert_eq!(camera_size % 16, 0);
+        let mut checked_cameras = 0;
+        let mut checked_packed = false;
+        for (name, source) in fallback_sources() {
+            let module = naga::front::wgsl::parse_str(&source)
+                .unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(&source)));
+            for (_, ty) in module.types.iter() {
+                if ty.name.as_deref() == Some("Camera") {
+                    let naga::TypeInner::Struct { span, .. } = &ty.inner else {
+                        panic!("{name}: Camera is not a struct");
+                    };
+                    assert_eq!(*span, camera_size, "{name}: Camera WGSL span mismatch");
+                    assert_eq!(span % 16, 0, "{name}: Camera not 16-byte aligned");
+                    checked_cameras += 1;
+                }
+                if name == "packed composite" && ty.name.as_deref() == Some("Params") {
+                    let naga::TypeInner::Struct { span, .. } = &ty.inner else {
+                        panic!("{name}: Params is not a struct");
+                    };
+                    assert_eq!(*span, 48, "{name}: Params WGSL span mismatch");
+                    assert_eq!(span % 16, 0, "{name}: Params not 16-byte aligned");
+                    checked_packed = true;
+                }
+            }
+        }
+        assert!(checked_cameras >= 9, "expected all Camera shaders checked");
+        assert!(checked_packed, "expected packed Params checked");
+    }
+
+    #[test]
+    fn piece_scissor_tracks_subpixel_offset() {
+        let instance = crate::render::batch::SpriteInstance {
+            position: [110.0, 220.0],
+            size: [10.0, 12.0],
+            ..Default::default()
+        };
+        let mut cam = crate::render::batch::CameraUniform {
+            screen_size: [400.0, 300.0],
+            camera_pos: [100.0, 200.0],
+            zoom: 3.0,
+            world_origin_y: 0.0,
+            world_height: 1.0,
+            _pad: 0.0,
+            native_z_origin_y: 0.0,
+            native_z_pan: 0.0,
+            subpixel_offset: [0.0, 0.0],
+        };
+        let tactical = [0, 0, 400, 300];
+        let base = super::piece_scissor(&instance, cam, tactical).unwrap();
+        cam.subpixel_offset = [2.0, -3.0];
+        let shifted = super::piece_scissor(&instance, cam, tactical).unwrap();
+        assert_eq!(shifted, [base[0] + 2, base[1] - 3, base[2], base[3]]);
+
+        cam.zoom = 1.0;
+        let at_one = super::piece_scissor(&instance, cam, tactical).unwrap();
+        assert_eq!(at_one, [10, 20, 10, 12]);
     }
 }

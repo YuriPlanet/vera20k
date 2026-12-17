@@ -16,6 +16,8 @@ struct Params {
     // world pixel, a `zoom`-sized block of target pixels: the warp's rows and
     // offsets are world pixels (see `snapshot_word`).
     zoom: f32,
+    subpixel_offset: vec2f,
+    pad: vec2f,
 };
 @group(0) @binding(0) var old_words: texture_2d<u32>;
 @group(0) @binding(1) var old_depth: texture_2d<u32>;
@@ -63,7 +65,7 @@ fn snapshot_word(p: vec2u) -> u32 {
         // The target pixel at the same place in the block of the world pixel
         // `warp` to the right, with the row parity of its world row.
         let centre = vec2f(p) + vec2f(0.5);
-        let row = u32(floor(centre.y / params.zoom));
+        let row = bitcast<u32>(i32(floor((centre.y - params.subpixel_offset.y) / params.zoom)));
         x = u32(floor(centre.x + f32(warp_words(row)) * params.zoom));
     }
     x = min(x, textureDimensions(old_words).x - 1u);

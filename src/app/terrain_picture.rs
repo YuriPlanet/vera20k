@@ -197,16 +197,35 @@ impl GroundShift {
         let unmoved = |camera: &CameraUniform| CameraUniform {
             camera_pos: [0.0; 2],
             native_z_pan: 0.0,
+            subpixel_offset: [0.0; 2],
             ..*camera
         };
-        if unmoved(now) != unmoved(kept) || now.zoom < 1.0 || now.zoom.fract() != 0.0 {
+        let whole_offset = |offset: [f32; 2]| {
+            offset
+                .into_iter()
+                .all(|value| value.is_finite() && value.fract() == 0.0)
+        };
+        if unmoved(now) != unmoved(kept)
+            || now.zoom < 1.0
+            || now.zoom.fract() != 0.0
+            || !whole_offset(kept.subpixel_offset)
+            || !whole_offset(now.subpixel_offset)
+        {
             return None;
         }
-        let moved = |axis: usize| (now.camera_pos[axis] - kept.camera_pos[axis]) as i32;
-        Self::between(
+        let zoom = now.zoom as i32;
+        let offset = |axis: usize| {
+            let world_delta = (now.camera_pos[axis] - kept.camera_pos[axis]) as i32;
+            let subpixel_delta =
+                (now.subpixel_offset[axis] - kept.subpixel_offset[axis]) as i32;
+            world_delta
+                .saturating_mul(zoom)
+                .saturating_sub(subpixel_delta)
+        };
+        Self::between_pixels(
             tactical,
-            [moved(0), moved(1)],
-            now.zoom as i32,
+            [offset(0), offset(1)],
+            zoom,
             now.native_z_origin_row()
                 .wrapping_sub(kept.native_z_origin_row()),
         )
@@ -215,13 +234,25 @@ impl GroundShift {
     /// The shift for a camera moved by `moved` world pixels at the whole
     /// zoom `zoom` over the tactical rect, if the kept ground still shows at
     /// least three quarters of it.
+    #[cfg(test)]
     fn between(
-        [x, y, width, height]: [u32; 4],
+        tactical: [u32; 4],
         moved: [i32; 2],
         zoom: i32,
         rows: i32,
     ) -> Option<Self> {
-        let [dx, dy] = moved.map(|world| world.saturating_mul(zoom));
+        Self::between_pixels(tactical, moved.map(|world| world.saturating_mul(zoom)), zoom, rows)
+    }
+
+    /// The shift for a target-pixel delta `[dx, dy]` at whole `zoom` over the
+    /// tactical rect, if the kept ground still shows at least three quarters
+    /// of it.
+    fn between_pixels(
+        [x, y, width, height]: [u32; 4],
+        [dx, dy]: [i32; 2],
+        zoom: i32,
+        rows: i32,
+    ) -> Option<Self> {
         let (width, height) = (width as i32, height as i32);
         let (left, right) = (dx.saturating_neg().max(0), width - dx.max(0));
         let (top, bottom) = (dy.saturating_neg().max(0), height - dy.max(0));
@@ -257,18 +288,19 @@ impl GroundShift {
     }
 
     /// The world pixels (left, top, right, bottom) `overlap` shows under
-    /// `camera`, whose owner rounds it to whole pixels
+    /// `camera` and its integer `subpixel_offset`
     /// (`BatchRenderer::update_cameras`): target pixel `p` shows world pixel
-    /// `camera + p / zoom`, rounded down.
-    fn world_area(&self, camera: [f32; 2]) -> [i32; 4] {
+    /// `camera + (p - subpixel_offset).div_euclid(zoom)`.
+    fn world_area(&self, camera: [f32; 2], subpixel_offset: [f32; 2]) -> [i32; 4] {
         let [x, y, width, height] = self.overlap.map(|side| side as i32);
         let [camera_x, camera_y] = camera.map(|side| side as i32);
-        // `between` never leaves the overlap empty: `start + length - 1` is
-        // its last pixel.
-        let world = |start: i32, length: i32| {
-            [start, start + length - 1].map(|pixel| pixel.div_euclid(self.zoom))
+        let [sub_x, sub_y] = subpixel_offset.map(|side| side as i32);
+        // `between_pixels` never leaves the overlap empty: `start + length - 1`
+        // is its last pixel.
+        let world = |start: i32, length: i32, sub: i32| {
+            [start, start + length - 1].map(|pixel| (pixel - sub).div_euclid(self.zoom))
         };
-        let ([left, last_column], [top, last_row]) = (world(x, width), world(y, height));
+        let ([left, last_column], [top, last_row]) = (world(x, width, sub_x), world(y, height, sub_y));
         [
             left + camera_x,
             top + camera_y,
@@ -375,7 +407,7 @@ impl KeptGround {
         }
         let shift = GroundShift::for_cameras(inputs.tactical, &self.camera, &inputs.camera)?;
         let camera = inputs.camera.camera_pos;
-        let area = shift.world_area(camera);
+        let area = shift.world_area(camera, inputs.camera.subpixel_offset);
         // A plane rounded apart from the camera addresses one pixel over at
         // the view's edge, so neither end may be.
         let tracks = |origin: [i32; 2], camera: [f32; 2]| origin.map(|v| v as f32) == camera;
@@ -652,7 +684,10 @@ mod tests {
         assert_eq!(shift.overlap, [10, 25, 90, 95]);
         assert_eq!(shift.offset, [10, -5]);
         assert_eq!(shift.strips, [[100, 20, 10, 100], [10, 20, 90, 5]]);
-        assert_eq!(shift.world_area([1000.0, 500.0]), [1010, 525, 1100, 620]);
+        assert_eq!(
+            shift.world_area([1000.0, 500.0], [0.0, 0.0]),
+            [1010, 525, 1100, 620]
+        );
 
         let shift = GroundShift::between(tactical, [-3, 7], 1, 0).unwrap();
         assert_eq!(shift.overlap, [13, 20, 97, 93]);
@@ -689,13 +724,60 @@ mod tests {
         assert_eq!(shift.strips, [[95, 0, 6, 60], [1, 0, 94, 3]]);
         // Target pixel 1 shows world column 102 + 1 / 3, and pixel 94, the
         // overlap's last, 102 + 94 / 3.
-        assert_eq!(shift.world_area([102.0, 199.0]), [102, 200, 134, 219]);
+        assert_eq!(
+            shift.world_area([102.0, 199.0], [0.0, 0.0]),
+            [102, 200, 134, 219]
+        );
         // At 150% the blocks' edges move by half pixels: drawn in full.
         assert!(
             GroundShift::for_cameras(
                 tactical,
                 &camera([100.0, 200.0], 1.5),
                 &camera([102.0, 199.0], 1.5),
+            )
+            .is_none()
+        );
+
+        // Sub-world-pixel panning at whole zoom shifts by exact target pixels.
+        let camera_sub = |camera_pos, zoom, subpixel_offset| CameraUniform {
+            camera_pos,
+            zoom,
+            subpixel_offset,
+            ..CameraUniform::zeroed()
+        };
+        let sub_shift = GroundShift::for_cameras(
+            [0, 0, 100, 60],
+            &camera_sub([300.0, 200.0], 4.0, [0.0, 0.0]),
+            &camera_sub([300.0, 200.0], 4.0, [-1.0, 2.0]),
+        )
+        .expect("whole-target-pixel subpixel shift reuses kept ground");
+        assert_eq!(sub_shift.offset, [1, -2]);
+        assert_eq!(sub_shift.overlap, [0, 2, 99, 58]);
+        // Pixel 0 with sub_x = -1 -> (0 - (-1)).div_euclid(4) + 300 = 300;
+        // pixel 98 -> (98 - (-1)).div_euclid(4) + 300 = 324 -> exclusive 325.
+        // Pixel 2 with sub_y = 2 -> (2 - 2).div_euclid(4) + 200 = 200;
+        // pixel 59 -> (59 - 2).div_euclid(4) + 200 = 214 -> exclusive 215.
+        assert_eq!(
+            sub_shift.world_area([300.0, 200.0], [-1.0, 2.0]),
+            [300, 200, 325, 215]
+        );
+
+        // Crossing 300.49 -> 300.51 at zoom 4.0 changes camera_pos +1 and
+        // subpixel_offset -2 -> +2, producing zero target-pixel jump.
+        let crossing = GroundShift::for_cameras(
+            [0, 0, 100, 60],
+            &camera_sub([300.0, 200.0], 4.0, [-2.0, 0.0]),
+            &camera_sub([301.0, 200.0], 4.0, [2.0, 0.0]),
+        )
+        .expect("half-world crossing at zoom 4.0 is zero shift");
+        assert_eq!(crossing.offset, [0, 0]);
+        assert_eq!(crossing.overlap, [0, 0, 100, 60]);
+        // Non-integer subpixel offsets are rejected safely.
+        assert!(
+            GroundShift::for_cameras(
+                [0, 0, 100, 60],
+                &camera_sub([300.0, 200.0], 4.0, [0.0, 0.0]),
+                &camera_sub([300.0, 200.0], 4.0, [0.5, 0.0]),
             )
             .is_none()
         );

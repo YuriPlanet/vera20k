@@ -17,6 +17,7 @@ struct Camera {
     pad0: f32,
     native_z_origin_y: f32,
     native_z_pan: f32,
+    subpixel_offset: vec2f,
 };
 @group(0) @binding(0) var<uniform> camera: Camera;
 
@@ -80,7 +81,7 @@ fn vertex_impl(
     let world_rel: vec2f = instance.position + local * instance.size - camera.camera_pos;
     let pixel_pos: vec2f = select(
         world_block_corner(world_rel),
-        world_rel * camera.zoom,
+        world_rel * camera.zoom + camera.subpixel_offset,
         on_frame,
     );
 
