@@ -520,6 +520,12 @@ impl AnimStore {
         if is_local_anim_id(id) {
             return self.local.contains_key(&id);
         }
+        self.contains_shared(id)
+    }
+
+    /// The same namespace as `iter`. Presentation-only animations are
+    /// absent from the saved simulation and cannot satisfy its references.
+    pub(crate) fn contains_shared(&self, id: AnimId) -> bool {
         self.anims.contains_key(&id)
     }
 

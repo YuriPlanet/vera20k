@@ -134,6 +134,30 @@ fn restore_validates_references_then_rebuilds_logic_particles_and_cells() {
 }
 
 #[test]
+fn restore_reports_the_first_bad_turn_in_file_order() {
+    use crate::sim::game_entity::GameEntity;
+    let mut sim = Simulation::new();
+    let id = sim.substrate.allocate_stable_id();
+    sim.substrate
+        .entities
+        .insert(GameEntity::test_default(id, "MTNK", "Americans", 5, 6));
+    let missing = id + 1;
+    for (order, expected) in [
+        (
+            vec![id, missing, id],
+            SnapshotRestoreError::MissingLogicIdentity { object_id: missing },
+        ),
+        (
+            vec![id, id, missing],
+            SnapshotRestoreError::DuplicateLogicIdentity { object_id: id },
+        ),
+    ] {
+        sim.substrate.logic.set_order_for_test(order);
+        assert_eq!(sim.restore_after_snapshot_load(), Err(expected));
+    }
+}
+
+#[test]
 fn restore_rejects_unresolved_native_pointer_before_weak_cleanup() {
     use crate::rules::particle_system_type::ParticleSystemTypeId;
     use crate::sim::game_entity::GameEntity;

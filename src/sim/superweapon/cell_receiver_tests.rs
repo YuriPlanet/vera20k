@@ -235,15 +235,7 @@ fn held_infantry_survives_launch(name: &str) {
             .collect::<Vec<_>>(),
         before_factory
     );
-    production::validate_restored_factory_state(
-        &sim.substrate.entities,
-        &sim.substrate.slave_managers,
-        &sim.substrate.spawn_managers,
-        &sim.interner,
-        &sim.production,
-        &rules,
-    )
-    .unwrap();
+    sim.validate_restored_factory_state(&rules).unwrap();
 }
 
 #[cfg(tests_sim_superweapon)]

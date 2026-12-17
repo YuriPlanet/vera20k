@@ -113,15 +113,9 @@ fn restore_saved_scenario(
     restored
         .restore_after_snapshot_load()
         .expect("saved object identities restore");
-    crate::sim::production::validate_restored_factory_state(
-        &restored.test_parts().substrate.entities,
-        &restored.test_parts().substrate.slave_managers,
-        &restored.test_parts().substrate.spawn_managers,
-        &restored.test_parts().interner,
-        &restored.test_parts().production,
-        &resources.rules,
-    )
-    .expect("saved production identities restore");
+    restored
+        .validate_restored_factory_state(&resources.rules)
+        .expect("saved production identities restore");
     restored.rebuild_caches_after_load(
         template.clone(),
         live.terrain_speed_config().clone(),

@@ -319,17 +319,12 @@ impl Simulation {
         }
 
         let (index, identities) = RestoredObjectIndex::build(self)?;
-        let seen_logic = self
-            .substrate
+        self.substrate
             .validate_restored_counters_and_logic(index.highest_id, &identities)?;
-        let pending_delete_ids = self
-            .substrate
-            .pending_delete
-            .object_tickets()
-            .collect::<BTreeSet<_>>();
+        let deletions = &self.substrate.pending_delete;
         for (object_id, _, alive, in_limbo) in self.substrate.particle_systems.detached_particles()
         {
-            if seen_logic.contains(&object_id)
+            if self.substrate.logic.contains(object_id)
                 || (in_limbo && self.display_layers().layer_of(object_id).is_some())
                 || (!alive && !in_limbo)
             {
@@ -338,14 +333,14 @@ impl Simulation {
                     reason: "detached body remains in Logic, limbo body remains in Display, or dead body is not in limbo",
                 });
             }
-            if !alive && !pending_delete_ids.contains(&object_id) {
+            if !alive && !deletions.contains_object(&object_id) {
                 return Err(SnapshotRestoreError::MissingDeferredDeleteIdentity {
                     registry: "ParticleSystemStore.detached",
                     object_id,
                 });
             }
         }
-        for ticket in self.substrate.pending_delete.retained_tickets() {
+        for ticket in deletions.retained_tickets() {
             use crate::sim::world::DeferredDeleteTicket;
             let (registry, identity, resolves) = match ticket {
                 DeferredDeleteTicket::Object(id) => ("Object", id, identities.contains_key(&id)),
@@ -374,13 +369,13 @@ impl Simulation {
                 if object.object_alive() || !object.in_limbo() {
                     return Err(SnapshotRestoreError::InvalidSmudgeLifetime { object_id });
                 }
-                if seen_logic.contains(&object_id) {
+                if self.substrate.logic.contains(object_id) {
                     return Err(SnapshotRestoreError::InactiveLogicIdentity {
                         registry: "SmudgeGrid",
                         object_id,
                     });
                 }
-                if !pending_delete_ids.contains(&object_id) {
+                if !deletions.contains_object(&object_id) {
                     return Err(SnapshotRestoreError::MissingDeferredDeleteIdentity {
                         registry: "SmudgeGrid",
                         object_id,
@@ -399,8 +394,8 @@ impl Simulation {
             .validate_membership()
             .map_err(|reason| SnapshotRestoreError::InvalidCellMembership { reason })?;
         for terrain in self.terrain_objects.objects().values() {
-            let in_logic = seen_logic.contains(&terrain.stable_id());
-            let pending_delete = pending_delete_ids.contains(&terrain.stable_id());
+            let in_logic = self.substrate.logic.contains(terrain.stable_id());
+            let pending_delete = deletions.contains_object(&terrain.stable_id());
             if !terrain.is_live() && in_logic {
                 return Err(SnapshotRestoreError::InactiveLogicIdentity {
                     registry: "TerrainObjectStore",
@@ -423,36 +418,30 @@ impl Simulation {
                 });
             }
         }
-        for (&object_id, _) in self.projectiles.iter() {
-            let in_logic = seen_logic.contains(&object_id);
-            let pending_delete = pending_delete_ids.contains(&object_id);
-            if !in_logic && !pending_delete {
-                return Err(SnapshotRestoreError::MissingRequiredLogicIdentity {
-                    registry: "ProjectileStore",
-                    object_id,
-                });
-            }
-            if in_logic && pending_delete {
-                return Err(SnapshotRestoreError::DeferredDeleteLogicIdentity {
-                    registry: "ProjectileStore",
-                    object_id,
-                });
-            }
-        }
-        for (&object_id, _) in self.waves.iter() {
-            let in_logic = seen_logic.contains(&object_id);
-            let pending_delete = pending_delete_ids.contains(&object_id);
-            if !in_logic && !pending_delete {
-                return Err(SnapshotRestoreError::MissingRequiredLogicIdentity {
-                    registry: "WaveStore",
-                    object_id,
-                });
-            }
-            if in_logic && pending_delete {
-                return Err(SnapshotRestoreError::DeferredDeleteLogicIdentity {
-                    registry: "WaveStore",
-                    object_id,
-                });
+        // A fired projectile or wave is either scheduled or awaiting destruction.
+        let shots = self
+            .projectiles
+            .iter()
+            .map(|(&id, _)| (id, "ProjectileStore"));
+        let waves = self.waves.iter().map(|(&id, _)| (id, "WaveStore"));
+        for (object_id, registry) in shots.chain(waves) {
+            match (
+                self.substrate.logic.contains(object_id),
+                deletions.contains_object(&object_id),
+            ) {
+                (false, false) => {
+                    return Err(SnapshotRestoreError::MissingRequiredLogicIdentity {
+                        registry,
+                        object_id,
+                    });
+                }
+                (true, true) => {
+                    return Err(SnapshotRestoreError::DeferredDeleteLogicIdentity {
+                        registry,
+                        object_id,
+                    });
+                }
+                _ => {}
             }
         }
 
@@ -467,7 +456,7 @@ impl Simulation {
                 entity.clear_distributed_fire_after_load();
             }
         }
-        restore_object_references(self, &identities)?;
+        restore_object_references(self)?;
 
         // EntityStore already restored its indexes during Deserialize (Clone
         // retains them too). Reference restoration above changes no indexed identity.

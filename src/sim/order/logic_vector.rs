@@ -283,6 +283,23 @@ impl LogicVector {
             .filter_map(|(id, kind)| (kind != SlotKind::Tombstone).then_some(id))
     }
 
+    /// Index in `iter()` of the first repeated ID. A valid order needs
+    /// only the two lengths. For a malformed save, report the offending
+    /// slot in order so an earlier missing object still fails first.
+    pub fn first_duplicate_index(&self) -> Option<usize> {
+        if self.len() == self.first.len() {
+            return None;
+        }
+        self.order
+            .iter()
+            .zip(&self.appended)
+            .zip(&self.kinds)
+            .filter_map(|((&id, &number), &kind)| {
+                (kind != SlotKind::Tombstone).then_some((id, number))
+            })
+            .position(|(id, number)| self.first_append_number(id) != Some(number))
+    }
+
     /// Whether `id` is currently registered in the Logic vector.
     #[inline]
     pub fn contains(&self, id: u64) -> bool {
@@ -507,6 +524,22 @@ mod tests {
         loaded.note_kind(7, ObjectKind::Wave);
         assert!(loaded.remove_first(7));
         assert_eq!(loaded.kind_of(7), Some(ObjectKind::Wave));
+    }
+
+    #[test]
+    fn duplicate_index_follows_the_live_order_through_deferred_removal() {
+        let mut order = LogicVector::from_order(vec![3, 5, 6, 6, 3]);
+        assert_eq!(order.first_duplicate_index(), Some(3));
+        order.begin_deferred_removals();
+        assert!(order.remove_first(5));
+        assert_eq!(order.first_duplicate_index(), Some(2));
+        assert!(order.remove_first(6));
+        assert_eq!(order.first_duplicate_index(), Some(2));
+        assert!(order.remove_first(3));
+        assert_eq!(order.first_duplicate_index(), None);
+        order.flush_deferred_removals();
+        assert_eq!(order.as_slice(), &[6, 3]);
+        assert_eq!(order.first_duplicate_index(), None);
     }
 
     #[test]

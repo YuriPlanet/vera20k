@@ -291,16 +291,12 @@ impl ObjectSubstrate {
         self.next_stable_object_id.allocate(&self.entities)
     }
 
-    /// Restore-time validation of the substrate's monotonic counters and the
-    /// deserialized LogicVector (F13; moved verbatim from
-    /// `restore_after_snapshot_load`, which remains the ordered coordinator).
-    /// Returns the validated logic-member set so the coordinator's store
-    /// cross-checks read exactly what was admitted here.
+    /// Validate the object cursor, display and saved turn order in file order.
     pub(crate) fn validate_restored_counters_and_logic(
         &self,
         highest_id: u64,
         identities: &std::collections::BTreeMap<u64, &'static str>,
-    ) -> Result<std::collections::BTreeSet<u64>, crate::sim::snapshot_restore::SnapshotRestoreError> {
+    ) -> Result<(), crate::sim::snapshot_restore::SnapshotRestoreError> {
         use crate::sim::snapshot_restore::SnapshotRestoreError;
         if self.next_stable_object_id.peek() <= highest_id {
             return Err(SnapshotRestoreError::ObjectIdCounterBehind {
@@ -309,21 +305,21 @@ impl ObjectSubstrate {
             });
         }
 
-        let mut seen_logic = std::collections::BTreeSet::new();
         for &object_id in self.display.ordered_ids() {
             if !identities.contains_key(&object_id) {
                 return Err(SnapshotRestoreError::MissingDisplayIdentity { object_id });
             }
         }
-        for object_id in self.logic.iter() {
-            if !seen_logic.insert(object_id) {
+        let duplicate = self.logic.first_duplicate_index();
+        for (index, object_id) in self.logic.iter().enumerate() {
+            if Some(index) == duplicate {
                 return Err(SnapshotRestoreError::DuplicateLogicIdentity { object_id });
             }
             if !identities.contains_key(&object_id) {
                 return Err(SnapshotRestoreError::MissingLogicIdentity { object_id });
             }
         }
-        Ok(seen_logic)
+        Ok(())
     }
 
     // State-hash folds over substrate-owned occupation state (F13).

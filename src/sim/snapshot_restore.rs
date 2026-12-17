@@ -483,14 +483,7 @@ impl Simulation {
         )?;
         self.validate_side_registry_for_load(rules)?;
         self.restore_after_snapshot_load()?;
-        crate::sim::production::validate_restored_factory_state(
-            &self.substrate.entities,
-            &self.substrate.slave_managers,
-            &self.substrate.spawn_managers,
-            &self.interner,
-            &self.production,
-            rules,
-        )?;
+        self.validate_restored_factory_state(rules)?;
         self.rebuild_caches_after_load(terrain_template, terrain_speed_config, rules);
 
         let map_restore = match cells {
