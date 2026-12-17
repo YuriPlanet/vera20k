@@ -22,6 +22,7 @@ use crate::assets::error::AssetError;
 use crate::assets::mix_archive::{MixArchive, SharedBytes};
 use crate::assets::mix_hash::mix_hash;
 use crate::assets::mod_definition::{ModDefinition, ResourceConfig};
+use crate::util::content_crypt;
 use crate::util::archive_names::ArchiveNames;
 use crate::util::ini_roots::{IniProfile, IniRootConfig};
 
@@ -96,15 +97,32 @@ impl LooseAsset {
         })
     }
 
+    /// The file's bytes, decrypted whole when it is encrypted
+    /// ([`content_crypt`]): loose files are a mod's small ones, and the
+    /// plaintext stays in memory only.
     fn read(&self, maximum: Option<usize>) -> Result<Arc<[u8]>, AssetError> {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        if let Some(file) = content_crypt::EncryptedFile::open_path(&self.path)? {
+            if let Some(maximum) = maximum {
+                check_asset_read_limit(file.len(), maximum)?;
+            }
+            return Ok(file.read_all()?.into());
+        }
         let Some(maximum) = maximum else {
-            return Ok(crate::util::file_system::read(&self.path)?.into());
+            let bytes = crate::util::file_system::read(&self.path)?;
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            let bytes = content_crypt::decode(bytes, None)?;
+            return Ok(bytes.into());
         };
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         {
-            crate::util::file_system::read_shared_admitted(&self.path, |len| {
+            let bytes = crate::util::file_system::read_shared_admitted(&self.path, |len| {
                 check_asset_read_limit(len, maximum)
-            })
+            })?;
+            if !content_crypt::is_encrypted(&bytes) {
+                return Ok(bytes);
+            }
+            Ok(content_crypt::decode(bytes.to_vec(), Some(maximum as u64))?.into())
         }
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         {
@@ -151,7 +169,9 @@ impl LooseAsset {
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
             target_os = "wasi"
         )))]
+        // An encrypted file is read whole into the snapshot, decrypted.
         if std::fs::metadata(&self.path).is_ok_and(|meta| mapped_loose(&self.path, meta.len()))
+            && !content_crypt::file_is_encrypted(&self.path)
             && let Ok(mapped) = SharedBytes::map_file(&self.path)
         {
             return Some(mapped);
@@ -3101,6 +3121,19 @@ pub mod test_support {
 mod tests {
     use super::test_support::{TestDirectory, audio_test_install, make_new_format_mix_bytes};
     use super::*;
+
+    #[test]
+    fn an_encrypted_loose_file_reads_decrypted() {
+        use crate::util::content_crypt::testing::{install_xor, seal};
+        install_xor();
+        let dir = test_support::TestDirectory::new("encrypted-loose");
+        let big = vec![3u8; (MAPPED_LOOSE_BYTES as usize) + 10];
+        std::fs::write(dir.path().join("rulesmd.ini"), seal(b"[General]\nName=x\n", 8, 0x11)).unwrap();
+        std::fs::write(dir.path().join("big.png"), seal(&big, 1 << 16, 0x22)).unwrap();
+        let assets = AssetManager::from_loose_root_for_test(dir.path());
+        assert_eq!(assets.get("rulesmd.ini").as_deref(), Some(&b"[General]\nName=x\n"[..]));
+        assert_eq!(assets.get_shared("big.png").as_deref(), Some(&big[..]));
+    }
 
     fn empty_manager(ra2_dir: &Path) -> AssetManager {
         AssetManager::from_roots(ra2_dir, None).expect("open loose test root")

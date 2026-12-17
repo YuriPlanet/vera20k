@@ -85,6 +85,13 @@ pub fn installed() -> bool {
     DECODER.read().is_ok_and(|slot| slot.is_some())
 }
 
+/// Whether the file at `path` is encrypted; false when it cannot be read.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub fn file_is_encrypted(path: &Path) -> bool {
+    let mut prefix = [0u8; MAGIC.len()];
+    std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut prefix)).is_ok() && is_encrypted(&prefix)
+}
+
 /// The error an encrypted file gives when no decoder is installed.
 #[derive(Debug)]
 pub struct MissingDecoder;
@@ -455,19 +462,20 @@ pub fn finish_pass_to_child(child: &mut std::process::Child) {
     });
 }
 
-#[cfg(all(test, tests_util))]
-mod tests {
+/// A test decoder and its files, for tests across crates: each block XORed with the key byte the
+/// file's header ends with and the block's index, then the tag `ok`.
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing {
     use super::*;
 
-    /// A test decoder: each block XORed with its index and the key byte in the header's last byte.
-    struct Xor;
+    pub struct XorDecoder;
 
-    impl Decoder for Xor {
+    impl Decoder for XorDecoder {
         fn open(&self, header: &[u8]) -> Result<u32, String> {
             header.last().map(|&key| u32::from(key)).ok_or_else(|| "no key".into())
         }
         fn decrypt_block(&self, file: u32, index: u64, sealed: &[u8], plain: &mut [u8]) -> Result<usize, String> {
-            let (body, tag) = sealed.split_at(sealed.len() - 2);
+            let (body, tag) = sealed.split_at(sealed.len().saturating_sub(2));
             if tag != b"ok" {
                 return Err("bad tag".into());
             }
@@ -479,7 +487,13 @@ mod tests {
         fn close(&self, _: u32) {}
     }
 
-    fn seal(plain: &[u8], block: u32, key: u8) -> Vec<u8> {
+    /// Installs [`XorDecoder`].
+    pub fn install_xor() {
+        install(Arc::new(XorDecoder), Handoff { decoder: vec![], session: vec![] });
+    }
+
+    /// `plain` encrypted for [`XorDecoder`] in blocks of `block` bytes under `key`.
+    pub fn seal(plain: &[u8], block: u32, key: u8) -> Vec<u8> {
         let mut out = MAGIC.to_vec();
         out.extend_from_slice(&33u32.to_le_bytes());
         out.extend_from_slice(&block.to_le_bytes());
@@ -494,10 +508,17 @@ mod tests {
         }
         out
     }
+}
+
+#[cfg(all(test, tests_util))]
+mod tests {
+    use super::*;
+
+    use super::testing::{install_xor, seal};
 
     #[test]
     fn encrypted_bytes_read_whole_and_in_ranges() {
-        install(Arc::new(Xor), Handoff { decoder: vec![], session: vec![] });
+        install_xor();
         let plain: Vec<u8> = (0..1000u32).map(|i| (i * 7) as u8).collect();
         let sealed = seal(&plain, 64, 0x5a);
         assert_eq!(decode(sealed.clone(), None).unwrap(), plain);
@@ -512,7 +533,7 @@ mod tests {
 
     #[test]
     fn a_damaged_or_cut_file_does_not_open() {
-        install(Arc::new(Xor), Handoff { decoder: vec![], session: vec![] });
+        install_xor();
         let sealed = seal(&[1; 300], 128, 3);
         let mut cut = sealed.clone();
         cut.pop();
