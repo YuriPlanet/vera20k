@@ -168,6 +168,8 @@ impl Batch {
         voice_interest: bool,
         mut voice: impl FnMut(u64),
     ) {
+        let waiting: usize = self.pages.iter().map(|work| work.waiting.len()).sum();
+        paths.reserve_pending(waiting);
         for work in &self.pages {
             for &Waiting {
                 offset,
@@ -176,13 +178,12 @@ impl Batch {
             } in &work.waiting
             {
                 let id = ids[work.chunk * WIDTH + usize::from(offset)];
-                paths.register(Some(slot), id, request);
+                paths.register_at_slot(slot, id, request);
                 if voice_interest {
                     voice(id);
                 }
-                entities.count_held_move(
+                entities.count_held_move_at(
                     slot,
-                    id,
                     frame,
                     matches!(request, WaitingRequest::Code2Ladder { .. }),
                 );

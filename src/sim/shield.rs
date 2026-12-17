@@ -698,7 +698,7 @@ pub(crate) fn warhead_armor_for_target(
 /// Phobos `ShieldClass::CanBePenetrated`, used by the receive hook at
 /// `0x701900+0x6`: Psychedelic selects ImmuneToBerserk before Shield.Penetrate.
 /// Source: Phobos b90ab4bc, src/New/Entity/ShieldClass.cpp:379..395.
-fn can_be_penetrated(
+pub(crate) fn can_be_penetrated(
     rules: &RuleSet,
     state: &ShieldState,
     ty: &ShieldType,
@@ -721,6 +721,31 @@ fn can_be_penetrated(
     } else {
         warhead.shield.penetrate
     }
+}
+
+/// Whether an active, damaged shield makes its carrier look damaged to a
+/// negative-damage weapon. Phobos `HealthRatio_Wrapper` and its GetFireError /
+/// WhatAction `AresScheme` prefix use the shield's health ratio unless the
+/// warhead penetrates the shield (`Shield.Penetrate` / `Shield.Penetrate.Types`
+/// / `ImmuneToBerserk`).
+pub(crate) fn shield_blocks_healing_target(
+    rules: &RuleSet,
+    target: &crate::sim::game_entity::GameEntity,
+    warhead: Option<&crate::rules::warhead_type::WarheadType>,
+) -> bool {
+    let Some(state) = target.shield() else {
+        return false;
+    };
+    if !state.is_active() {
+        return false;
+    }
+    let Some(ty) = rules.shield_type(state.type_name()) else {
+        return false;
+    };
+    if ty.strength() <= 0 || state.hp() >= ty.strength() {
+        return false;
+    }
+    !warhead.is_some_and(|warhead| can_be_penetrated(rules, state, ty, warhead))
 }
 
 /// `GeneralUtils::GetWarheadVersusArmor(WH, Techno, Type)`'s armor for a live
@@ -1039,12 +1064,43 @@ pub(crate) fn enter_temporal(
     }
 }
 
+/// Applies `ShieldClass::ConvertCheck`'s type decision to one shield state.
+/// The old type is kept when `AllowTransfer.Convert` admits it; otherwise the
+/// state adopts `new_ty` and scales its points. `SelfHealing.EnabledBy` is
+/// tested on the type the shield actually ends up with, not only the
+/// destination.
+fn apply_convert_check(
+    state: &mut ShieldState,
+    old_ty: Option<&ShieldType>,
+    new_ty: &ShieldType,
+    allow_transfer: bool,
+    frame: i32,
+) {
+    let chosen_ty = match old_ty {
+        Some(old_ty) if allow_transfer => old_ty,
+        _ => new_ty,
+    };
+    if let Some(old_ty) = old_ty
+        && chosen_ty.name() != old_ty.name()
+    {
+        state.retype(old_ty, chosen_ty, frame);
+    }
+    // `ConvertCheck` turns the flag on for the same-type early return too.
+    if chosen_ty.self_healing_enabled_by().is_empty() {
+        state.enable_self_healing();
+    }
+}
+
 /// `ShieldClass::ConvertCheck` (`ShieldClass.cpp:ConvertCheck`), the
 /// plain type-conversion path (no `pOldShield`): an old shield whose type
 /// allows `AllowTransfer.Convert` survives unchanged; otherwise it retypes
 /// to the destination's shield type, scaling HP and the running recovery
-/// timer, or disappears when the destination has no shield. A removed shield
-/// returns the idle animation `KillAnim` would uninit, for the caller's
+/// timer. When the destination type has no shield, the old state is parked in
+/// `Seldom::saved_shield` until a type with a shield converts it back through
+/// the same `AllowTransfer.Convert` decision. A destination type with a shield
+/// takes the parked state back (retyped or kept by `AllowTransfer.Convert`) or
+/// creates its own initial shield when none was parked. A removed active
+/// shield returns the idle animation `KillAnim` would uninit, for the caller's
 /// animation owner to delete.
 pub(crate) fn convert_shield_for_type_change(
     entities: &mut crate::sim::entity_store::EntityStore,
@@ -1053,42 +1109,50 @@ pub(crate) fn convert_shield_for_type_change(
     rules: &RuleSet,
     destination_shield_type: Option<&str>,
 ) -> Option<crate::sim::anim_class::AnimId> {
-    let Some(actor) = entities.get_mut(id) else {
+    let destination_ty = destination_shield_type
+        .and_then(|name| rules.shield_type(name))
+        .filter(|ty| ty.strength() > 0)
+        .cloned();
+    let actor = entities.get_mut(id)?;
+
+    if let Some(mut state) = actor.seldom.shield.take() {
+        let old_name = state.type_name().to_owned();
+        let Some(old_ty) = rules.shield_type(&old_name).cloned() else {
+            return state.idle_anim();
+        };
+        let Some(new_ty) = destination_ty else {
+            let idle_anim = state.take_idle_anim();
+            actor.seldom.saved_shield = Some(state);
+            return idle_anim;
+        };
+        let allow_transfer = old_ty.allow_transfer_convert(state.is_attached());
+        apply_convert_check(&mut state, Some(&old_ty), &new_ty, allow_transfer, frame);
+        actor.seldom.shield = Some(state);
+        actor.seldom.saved_shield = None;
         return None;
-    };
-    let Some(mut state) = actor.seldom.shield.take() else {
-        return None;
-    };
-    let old_name = state.type_name().to_owned();
-    let Some(old_ty) = rules.shield_type(&old_name).cloned() else {
-        return state.idle_anim();
-    };
-    // VERA constructs every shield as attached; `AllowTransfer` only
-    // matters for a shield that exists on the object.
-    if old_ty.allow_transfer_convert(true) {
-        if old_ty.self_healing_enabled_by().is_empty() {
-            state.enable_self_healing();
-        }
+    }
+
+    if let Some(mut state) = actor.seldom.saved_shield.take() {
+        let Some(new_ty) = destination_ty else {
+            actor.seldom.saved_shield = Some(state);
+            return None;
+        };
+        let old_ty = rules.shield_type(state.type_name()).cloned();
+        let allow_transfer = old_ty
+            .as_ref()
+            .is_some_and(|ty| ty.allow_transfer_convert(state.is_attached()));
+        apply_convert_check(&mut state, old_ty.as_ref(), &new_ty, allow_transfer, frame);
         actor.seldom.shield = Some(state);
         return None;
     }
-    let Some(new_ty) = destination_shield_type
-        .and_then(|name| rules.shield_type(name))
-        .cloned()
-    else {
-        return state.idle_anim();
-    };
-    if new_ty.strength() <= 0 {
-        return state.idle_anim();
+
+    if let Some(new_ty) = destination_ty {
+        actor.seldom.shield = Some(Box::new(ShieldState::new(
+            new_ty.name().to_owned(),
+            new_ty.initial_strength(),
+            new_ty.strength(),
+        )));
     }
-    if new_ty.name() != old_ty.name() {
-        state.retype(&old_ty, &new_ty, frame);
-    }
-    // `ConvertCheck` turns the flag on for the same-type early return too.
-    if new_ty.self_healing_enabled_by().is_empty() {
-        state.enable_self_healing();
-    }
-    actor.seldom.shield = Some(state);
     None
 }
 
@@ -1096,10 +1160,13 @@ pub(crate) fn convert_shield_for_type_change(
 /// TechnoClass* pTo)`: a deploy, undeploy or in-place conversion moves the
 /// source shield to the object it becomes. `pTo` first takes the source
 /// shield's type; `ConvertCheck(pTo->GetTechnoType(), pFromShield)` then
-/// either keeps it because `AllowTransfer` admits the move, or replaces it
-/// with the destination type's own shield (or deletes it when that type has
-/// no positive `Strength`). The source Building drops its shield; a source
-/// Unit is about to be uninitialized.
+/// either keeps it because `AllowTransfer` admits the move (tested with the
+/// receiving shield's existing `Attached` flag, false when it had no shield;
+/// the source's `Attached` is copied only afterward), or replaces it with the
+/// destination type's own shield. When the destination type has no shield,
+/// the original state is parked in `Seldom::saved_shield` until a conversion
+/// back restores it. The source Building drops both its active and parked
+/// shield; a source Unit is about to be uninitialized.
 pub(crate) fn sync_shield_to_another(
     entities: &mut crate::sim::entity_store::EntityStore,
     interner: &StringInterner,
@@ -1110,43 +1177,46 @@ pub(crate) fn sync_shield_to_another(
 ) {
     let Some(mut state) = entities
         .get(from)
-        .and_then(|entity| entity.shield().cloned())
+        .and_then(|entity| {
+            entity
+                .seldom
+                .shield
+                .as_deref()
+                .or(entity.seldom.saved_shield.as_deref())
+        })
+        .cloned()
     else {
         return;
     };
     let Some(old_ty) = rules.shield_type(state.type_name()).cloned() else {
         return;
     };
-    let destination_type = entities.get(to).and_then(|entity| {
-        interner
-            .object_type(entity.type_ref(), rules)
-            .and_then(|object| object.shield_type().map(str::to_owned))
-            .and_then(|name| rules.shield_type(&name).cloned())
-    });
-    let new_ty = if old_ty.allow_transfer(true) {
-        Some(old_ty.clone())
-    } else {
-        destination_type.filter(|ty| ty.strength() > 0)
-    };
-    let Some(new_ty) = new_ty else {
-        if let Some(entity) = entities.get_mut(to) {
-            entity.seldom.shield = None;
-        }
-        clear_source_building_shield(entities, from);
+    let Some(destination_entity) = entities.get(to) else {
         return;
     };
-    if new_ty.name() != old_ty.name() {
-        state.retype(&old_ty, &new_ty, frame);
-    }
-    // `ConvertCheck` also turns the flag on for the same-type path.
-    if new_ty.self_healing_enabled_by().is_empty() {
-        state.enable_self_healing();
-    }
+    let destination_attached = destination_entity
+        .seldom
+        .shield
+        .as_deref()
+        .is_some_and(ShieldState::is_attached);
+    let destination_type = interner
+        .object_type(destination_entity.type_ref(), rules)
+        .and_then(|object| object.shield_type().map(str::to_owned))
+        .and_then(|name| rules.shield_type(&name).cloned())
+        .filter(|ty| ty.strength() > 0);
     // The idle animation belongs to the source object's attachment; the
     // destination creates its own on the next shield visit.
     state.forget_idle_anim();
-    if let Some(entity) = entities.get_mut(to) {
-        entity.seldom.shield = Some(Box::new(state));
+    if let Some(new_ty) = destination_type {
+        let allow_transfer = old_ty.allow_transfer(destination_attached);
+        apply_convert_check(&mut state, Some(&old_ty), &new_ty, allow_transfer, frame);
+        if let Some(entity) = entities.get_mut(to) {
+            entity.seldom.shield = Some(Box::new(state));
+            entity.seldom.saved_shield = None;
+        }
+    } else if let Some(entity) = entities.get_mut(to) {
+        entity.seldom.shield = None;
+        entity.seldom.saved_shield = Some(Box::new(state));
     }
     clear_source_building_shield(entities, from);
 }
@@ -1181,6 +1251,7 @@ fn clear_source_building_shield(entities: &mut crate::sim::entity_store::EntityS
     }
     if let Some(entity) = entities.get_mut(id) {
         entity.seldom.shield = None;
+        entity.seldom.saved_shield = None;
     }
 }
 
@@ -1832,7 +1903,7 @@ pub(crate) fn apply_shield_modifiers(
             if replaceable {
                 // `pTargetExt->CurrentShieldType = shieldType; pShield =
                 // make_unique<ShieldClass>(pTarget, true); pShield->UpdateTint()`.
-                let mut new_state = ShieldState::new(
+                let mut new_state = ShieldState::new_attached(
                     name.to_owned(),
                     new_ty.initial_strength(),
                     new_ty.strength(),

@@ -433,13 +433,15 @@ pub(super) fn commit_receiver_health(
     };
     let strength = initial_ty.strength;
     let mut packet = receive_outcome.hp_delta;
+    let has_listener = world.trigger_runtime.has_any_module_listener();
+    let object_tag = super::world_receiver::callbacks_enabled(&world.receiver_fixture)
+        && world.trigger_runtime.object_tag(target_id).is_some();
     let callbacks_possible = execute_world_callbacks
-        && (world.trigger_runtime.has_any_module_listener()
+        && (has_listener
             || world
                 .trigger_runtime
                 .module_decides(vera20k_wasm_ext_abi::triggers::EVENT_TAKE_DAMAGE)
-            || (super::world_receiver::callbacks_enabled(&world.receiver_fixture)
-                && world.trigger_runtime.object_tag(target_id).is_some()));
+            || object_tag);
     let suppress_attacked_tags = rules.phobos()
         && world
             .interner

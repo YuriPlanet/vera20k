@@ -33,6 +33,8 @@ use serde::Serialize;
 mod make_infantry;
 #[path = "owner_attachment_tests.rs"]
 mod owner_attachment;
+#[path = "phobos_crater_sound_tests.rs"]
+mod phobos_crater_sound;
 #[path = "phobos_fire_tests.rs"]
 mod phobos_fire;
 
@@ -765,7 +767,8 @@ fn runtime_rules(art_text: &str, frame_counts: &[(&str, i32)]) -> RuleSet {
         .iter()
         .filter_map(|name| art_ini.section(name))
         .flat_map(|section| {
-            ["StartSound", "Report", "StopSound"].map(|key| section.get_for_test(key))
+            ["StartSound", "Report", "StopSound", "DetachedReport"]
+                .map(|key| section.get_for_test(key))
         })
         .flatten()
         .collect();

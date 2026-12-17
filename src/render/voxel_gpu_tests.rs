@@ -176,10 +176,31 @@ fn retail_paints_match_the_cpu_raster_in_every_orientation() {
         let part = VoxelPart::load(&assets, name, false).unwrap();
         for facing in (0..=255u8).step_by(32) {
             for tilt in [
-                BodyTilt::Fly([0.0, 0.0]),
-                BodyTilt::Fly([0.4, -0.3]),
-                BodyTilt::Fly([2.6, 0.2]),
-                BodyTilt::Fly([3.1, 1.0]),
+                BodyTilt::Fly {
+                    angles: [0.0, 0.0],
+                    aircraft_pitch: 0.0,
+                },
+                BodyTilt::Fly {
+                    angles: [0.4, -0.3],
+                    aircraft_pitch: 0.0,
+                },
+                BodyTilt::Fly {
+                    angles: [2.6, 0.2],
+                    aircraft_pitch: 0.0,
+                },
+                BodyTilt::Fly {
+                    angles: [3.1, 1.0],
+                    aircraft_pitch: 0.0,
+                },
+                BodyTilt::Fly {
+                    angles: [0.4, -0.3],
+                    aircraft_pitch: 0.35,
+                },
+                BodyTilt::FlyNormal {
+                    pitch: 0.25,
+                    roll: 0.2,
+                    aircraft_pitch: -0.4,
+                },
                 BodyTilt::Rocket(1.2),
             ] {
                 let params = VxlRenderParams {

@@ -1778,6 +1778,22 @@ impl RuleSet {
                 .collect::<Vec<_>>()
                 .hash(&mut hasher);
         }
+        // Kratos AircraftAttitude changes simulation pitch and spawn child
+        // facings; customized aircraft settings join the digest while Kratos
+        // plays so default rules keep their old identity.
+        if self.kratos() && self.object_list.iter().any(|object| {
+            object.category == ObjectCategory::Aircraft
+                && *object.kratos_aircraft_attitude()
+                    != crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeData::default()
+        }) {
+            b"kratos-aircraft-attitude-v1".hash(&mut hasher);
+            self.object_list
+                .iter()
+                .filter(|object| object.category == ObjectCategory::Aircraft)
+                .map(|object| (&object.id, object.kratos_aircraft_attitude()))
+                .collect::<Vec<_>>()
+                .hash(&mut hasher);
+        }
         self.object_list
             .iter()
             .filter(|object| object.category == ObjectCategory::Building)
@@ -4149,8 +4165,9 @@ impl RuleSet {
         types.extend(self.art_registry.scheduler_anim_types().iter().cloned());
         let mut phobos_anim_owners = Vec::new();
         let mut phobos_death_fact_flags = Vec::new();
-let mut phobos_anim_fire = Vec::new();
+        let mut phobos_anim_fire = Vec::new();
         let mut phobos_anim_elements = Vec::new();
+        let mut phobos_crater_destroy = Vec::new();
         let mut kratos_anim_damage_types = Vec::new();
         for name in types {
             name.hash(hasher);
@@ -4200,7 +4217,7 @@ let mut phobos_anim_fire = Vec::new();
                         config.phobos_create_unit_inherit_turret_facings,
                     ));
                 }
-if config.phobos_fire_behavior_custom() {
+                if config.phobos_fire_behavior_custom() {
                     phobos_anim_fire.push((
                         name.clone(),
                         (
@@ -4235,7 +4252,7 @@ if config.phobos_fire_behavior_custom() {
                     || config.phobos_damage_apply_firepower_mult.is_some()
                 {
                     phobos_anim_elements.push((
-                        name,
+                        name.clone(),
                         config.phobos_layer_use_object_layer,
                         attached_position,
                         config.phobos_weapon.clone(),
@@ -4244,6 +4261,9 @@ if config.phobos_fire_behavior_custom() {
                         config.phobos_damage_apply_once_per_loop,
                         config.phobos_damage_apply_firepower_mult,
                     ));
+                }
+                if let Some(destroy) = config.phobos_crater_destroy_tiberium {
+                    phobos_crater_destroy.push((name.clone(), destroy));
                 }
             }
         }
@@ -4255,13 +4275,20 @@ if config.phobos_fire_behavior_custom() {
             b"phobos-anim-death-facts-v1".hash(hasher);
             phobos_death_fact_flags.hash(hasher);
         }
-if !phobos_anim_fire.is_empty() {
+        if !phobos_anim_fire.is_empty() {
             b"phobos-anim-fire-v1".hash(hasher);
             phobos_anim_fire.hash(hasher);
         }
         if !phobos_anim_elements.is_empty() {
             b"phobos-anim-elements-v1".hash(hasher);
             phobos_anim_elements.hash(hasher);
+        }
+        if self.phobos()
+            && (!self.general.anim_crater_destroy_tiberium || !phobos_crater_destroy.is_empty())
+        {
+            b"phobos-anim-crater-destroy-v1".hash(hasher);
+            self.general.anim_crater_destroy_tiberium.hash(hasher);
+            phobos_crater_destroy.hash(hasher);
         }
         if self.kratos() && include_kratos_anim_damage {
             b"kratos-anim-damage-types-v1".hash(hasher);

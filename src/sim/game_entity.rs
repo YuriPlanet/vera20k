@@ -10,7 +10,6 @@ use crate::sim::anim_class::DamageFires;
 use crate::sim::cloak_disguise::{CloakRuntime, DisguiseRuntime, StealthAbility};
 use crate::sim::combat::base_defense_response::BaseDefenseResponseState;
 use crate::sim::combat::gattling::GattlingState;
-use vera20k_sim_world::sim::combat::parasite_state::{FootParasite, ParasiteState};
 use crate::sim::combat::{BerserkState, Health};
 use crate::sim::components::{NavigationState, Position};
 use crate::sim::entity_store::HotStatus;
@@ -27,6 +26,7 @@ use crate::sim::superweapon::invulnerability::InvulnerabilityState;
 use crate::sim::temporal::TemporalState;
 use crate::sim::world::SinkingState;
 use crate::util::sparse::{Sparse, SparseDefault};
+use vera20k_sim_world::sim::combat::parasite_state::{FootParasite, ParasiteState};
 
 #[cfg(any(test, feature = "test-support"))]
 mod fixtures;
@@ -42,8 +42,6 @@ mod attachments;
 mod distributed_fire;
 mod emp;
 mod foot_air;
-mod pip_fill;
-mod type_conversion;
 /// The bomb an old `0xE033_4F41` save wrote in each entity's cache reaches
 /// the converter through this map, not through a field on [`GameEntity`].
 /// Decoding sets the entity id from the preceding `stable_id`, so the
@@ -52,6 +50,8 @@ mod legacy_bomb_wire;
 mod legacy_miner_wire;
 mod legacy_slave_wire;
 mod legacy_spawn_wire;
+mod pip_fill;
+mod type_conversion;
 
 /// Current saves group cloaking and mind-control state with the other
 /// manager tables. Historical saves stored them in the entity stream.
@@ -94,11 +94,11 @@ mod legacy_manager_cache {
     }
 }
 
-mod wire;
 mod save_order;
-pub use save_order::read_early_columns;
+mod wire;
 pub(crate) use distributed_fire::DistributedFireCandidate;
 pub use pip_fill::rounded_pip_quantity;
+pub use save_order::read_early_columns;
 pub(in crate::sim) use type_conversion::LiveTypeStore;
 pub use wire::{GameEntityWire, GameEntityWireRef};
 
@@ -328,6 +328,13 @@ pub struct GameEntity {
     /// never saved, compared or hashed.
     #[serde(skip)]
     names_unread: NamesUnread,
+    /// Kratos aircraft attitude. The state lives in [`Attachments`]; this
+    /// zero-sized field exists only so the direct `GameEntity` schema that
+    /// `save_codec::deserialize_previous` walks for historical migration tests
+    /// consumes the snapshot wire's one-byte absent `Option` tag instead of
+    /// leaving `kratos_aircraft_attitude` out of the field table.
+    #[serde(rename = "kratos_aircraft_attitude", skip_serializing, default)]
+    _kratos_aircraft_attitude: Option<()>,
 }
 
 /// Optional controllers, links and rare states. An object that has none of
@@ -423,6 +430,10 @@ struct Attachments {
     /// present only when an explicit body-rocking producer activates it.
     #[serde(default)]
     rocking: Option<Box<RockingState>>,
+    /// Kratos `AircraftAttitude` pitch/target/location for voxel Fly aircraft.
+    #[serde(default)]
+    kratos_aircraft_attitude:
+        Option<Box<crate::sim::aircraft::kratos_attitude::KratosAircraftAttitude>>,
 }
 
 /// The `BuildingClass` state. A [`Sparse`] in [`GameEntity::building`] holds
@@ -998,6 +1009,12 @@ pub struct Seldom {
     /// of line and only once Ares code writes it.
     #[serde(default)]
     pub(crate) ares: Sparse<AresPart>,
+    /// Shield state parked while the object's current TechnoType has no
+    /// `ShieldType=`: deploy/undeploy and type conversion keep the original
+    /// shield data until a type with a shield takes it back. The active
+    /// [`Self::shield`] is absent meanwhile.
+    #[serde(default)]
+    pub(super) saved_shield: Option<Box<crate::sim::shield::ShieldState>>,
 }
 
 /// The Ares 3.0 extension state of an object (its TechnoExt and BuildingExt
@@ -1564,10 +1581,36 @@ impl GameEntity {
         object: &crate::rules::object_type::ObjectType,
         now: i32,
     ) -> bool {
-        (!object.mobile_fire
-            && crate::sim::movement::motion_query::is_moving(self)
-                .is_none_or(|moving| moving && self.seldom.ammo_reload_timer.remaining(now) > 0))
-            || self.techno_ammo_reloads(object, now)
+        self.reload_unit_ammo_writes_with_known_motion(object, now, None)
+    }
+
+    /// [`Self::reload_unit_ammo_writes`] for a Drive/Ship Unit whose
+    /// `LOCOMOTOR_RESTS` proof (`ground_process_rests`) holds: the locomotor is
+    /// present and its destination and head are clear, so
+    /// [`crate::sim::movement::motion_query::is_moving`] answers false and
+    /// only the ammo clock can still trigger a reload write.
+    pub(crate) fn reload_unit_ammo_writes_when_locomotor_rests(
+        &self,
+        object: &crate::rules::object_type::ObjectType,
+        now: i32,
+    ) -> bool {
+        self.reload_unit_ammo_writes_with_known_motion(object, now, Some(false))
+    }
+
+    fn reload_unit_ammo_writes_with_known_motion(
+        &self,
+        object: &crate::rules::object_type::ObjectType,
+        now: i32,
+        known_moving: Option<bool>,
+    ) -> bool {
+        let timer_open = self.seldom.ammo_reload_timer.remaining(now) > 0;
+        let moving_reload = !object.mobile_fire
+            && match known_moving {
+                Some(moving) => moving && timer_open,
+                None => crate::sim::movement::motion_query::is_moving(self)
+                    .is_none_or(|moving| moving && timer_open),
+            };
+        moving_reload || self.techno_ammo_reloads(object, now)
     }
 
     /// Whether [`Self::reload_techno_ammo`] reloads a round at `now`.
@@ -1650,7 +1693,8 @@ impl GameEntity {
                 query,
             );
         }
-        let (state, progress) = self.cloak()
+        let (state, progress) = self
+            .cloak()
             .map_or((0, 0), |c| (c.state(), c.depth() as i32));
         crate::sim::cloak_disguise::visual_character(
             state,
@@ -2393,7 +2437,9 @@ impl GameEntity {
         [
             self.parachute_animation(),
             self.emp_sparkle(),
-            self.parasite().class().and_then(|class| class.grapple_anim()),
+            self.parasite()
+                .class()
+                .and_then(|class| class.grapple_anim()),
         ]
         .into_iter()
         .flatten()
@@ -2606,10 +2652,7 @@ impl GameEntity {
     }
 
     pub(crate) fn start_ares_disable_weapons(&mut self, frame: i32, duration: i32) {
-        self.seldom
-            .ares
-            .ares_disable_weapons
-            .start(frame, duration);
+        self.seldom.ares.ares_disable_weapons.start(frame, duration);
     }
 
     #[inline]

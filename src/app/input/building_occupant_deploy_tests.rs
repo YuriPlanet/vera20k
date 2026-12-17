@@ -200,14 +200,211 @@ fn a_second_player_controlled_campaign_house_can_empty_its_garrison() {
                 .insert("AMERICANS".into());
             assert_eq!(check(sim, true), HoverTargetKind::EnemyStructure);
         }
-        runtime = queue_garrison_click(runtime, house);
+        runtime = queue_object_click(runtime, house, (16, 14));
         verify_exit(&mut runtime);
     }
 }
 
+#[test]
+fn a_second_player_controlled_campaign_house_can_empty_its_loaded_transport() {
+    use crate::app::input::context_order::{OrderModifier, self_click_command};
+    use crate::app::input::cursor::capability_cursor_for_hover;
+    use crate::app::input::entity_pick::hover_object_by_id;
+    use crate::app::types::{CursorFeedbackKind, HoverTargetKind};
+    use crate::sim::passenger::BoardingArm;
+    use crate::sim::scenario_session::ScenarioGameMode::{Campaign, Skirmish};
+
+    let Some(mut runtime) = retail_occupant_runtime(5607) else {
+        return;
+    };
+    let resources = runtime.resources.clone();
+    let rules = &resources.rules;
+    let sim = &mut runtime.simulation;
+    let player = sim.session().current_house().unwrap();
+    let second = sim.interner().get("Russians").unwrap();
+    sim.session_mut_for_test().set_game_mode(Campaign);
+    let transport = sim
+        .spawn_object("FV", "Russians", 12, 14, 0, rules)
+        .unwrap();
+    let capacity = sim
+        .interner()
+        .object_type(sim.entities().get(transport).unwrap().type_ref(), rules)
+        .unwrap()
+        .passengers as u32;
+    assert!(capacity > 0, "the fixture transport holds passengers");
+    let passenger = sim
+        .spawn_object("E1", "Russians", 13, 14, 0, rules)
+        .unwrap();
+    assert!(crate::sim::passenger::board_passenger(
+        sim,
+        rules,
+        passenger,
+        transport,
+        BoardingArm::InfantryTransport,
+        None,
+        &mut FrameEffects::default(),
+    ));
+    let check = |sim: &crate::sim::world::Simulation, allowed: bool| {
+        let hover = hover_object_by_id(sim, transport, sim.interner().resolve(player))
+            .and_then(|object| object.techno())
+            .unwrap();
+        let clicked =
+            self_click_command(sim, rules, None, player, &[transport], Some(&hover), false);
+        let cursor = capability_cursor_for_hover(
+            sim,
+            &[transport],
+            Some(transport),
+            &hover,
+            Some(rules),
+            None,
+            OrderModifier::Normal,
+            false,
+            false,
+            &mut Default::default(),
+        );
+        assert_eq!(cursor == CursorFeedbackKind::Deploy, allowed);
+        assert_eq!(
+            clicked,
+            allowed.then_some(Command::UnloadPassengers {
+                transport_id: transport
+            })
+        );
+        let key = deploy_key_commands(sim, Some(rules), &[transport], Some(player));
+        if allowed {
+            assert_eq!(
+                key,
+                [Command::DeployMcv {
+                    entity_id: transport
+                }]
+            );
+        } else {
+            assert!(key.is_empty());
+        }
+        hover.kind
+    };
+    check(sim, false);
+    sim.house_alliances_mut_for_test()
+        .entry("AMERICANS".into())
+        .or_default()
+        .insert("RUSSIANS".into());
+    check(sim, false);
+    sim.houses_mut_for_test()
+        .get_mut(&second)
+        .unwrap()
+        .set_player_control_for_test(true);
+    sim.session_mut_for_test().set_game_mode(Skirmish);
+    check(sim, false);
+    sim.session_mut_for_test().set_game_mode(Campaign);
+    assert_eq!(check(sim, true), HoverTargetKind::FriendlyUnit);
+    sim.house_alliances_mut_for_test()
+        .get_mut("AMERICANS")
+        .unwrap()
+        .remove("RUSSIANS");
+    assert_eq!(check(sim, true), HoverTargetKind::EnemyUnit);
+
+    runtime = queue_object_click(runtime, transport, (12, 14));
+    for _ in 0..240 {
+        if !runtime
+            .simulation
+            .entities()
+            .status(passenger)
+            .unwrap()
+            .in_limbo()
+        {
+            break;
+        }
+        step(&mut runtime);
+    }
+    let (infantry, status) = runtime.simulation.entities().get_with_status(passenger).unwrap();
+    assert!(!status.in_limbo());
+    assert!(!infantry.passenger_role().is_inside_transport());
+    assert_eq!(infantry.owner(), second);
+}
+
+#[test]
+fn a_second_player_controlled_campaign_house_can_empty_its_loaded_aircraft() {
+    use crate::app::input::context_order::{OrderModifier, self_click_command};
+    use crate::app::input::cursor::capability_cursor_for_hover;
+    use crate::app::input::entity_pick::hover_object_by_id;
+    use crate::app::types::{CursorFeedbackKind, HoverTargetKind};
+    use crate::map::entities::EntityCategory;
+    use crate::sim::passenger::{PassengerCargo, PassengerRole};
+    use crate::sim::scenario_session::ScenarioGameMode::{Campaign, Skirmish};
+
+    let Some(mut runtime) = retail_occupant_runtime(5608) else {
+        return;
+    };
+    // Stock `[AircraftTypes]` entries have `Passengers=0`; a mod can set it,
+    // and AircraftClass::What_Action_OnObject (`0x00417CC0`) answers self
+    // unload for that type's loaded hold.
+    let mut rules = runtime.resources.rules.clone();
+    rules.object_mut_for_test("ORCA").unwrap().passengers = 1;
+    let sim = &mut runtime.simulation;
+    let player = sim.session().current_house().unwrap();
+    let second = sim.interner().get("Russians").unwrap();
+    sim.session_mut_for_test().set_game_mode(Campaign);
+    let aircraft = sim.spawn_object("ORCA", "Russians", 12, 14, 0, &rules).unwrap();
+    assert_eq!(
+        sim.entities().get(aircraft).unwrap().category(),
+        EntityCategory::Aircraft
+    );
+    let mut cargo = PassengerCargo::new(1, 0.0);
+    cargo.board_forced_chain(&[(999, 1.0)]);
+    sim.entity_mut_for_test(aircraft)
+        .unwrap()
+        .set_passenger_role_for_test(PassengerRole::transport(cargo));
+    let check = |sim: &crate::sim::world::Simulation, allowed: bool| {
+        let hover = hover_object_by_id(sim, aircraft, sim.interner().resolve(player))
+            .and_then(|object| object.techno())
+            .unwrap();
+        let clicked =
+            self_click_command(sim, &rules, None, player, &[aircraft], Some(&hover), false);
+        let cursor = capability_cursor_for_hover(
+            sim,
+            &[aircraft],
+            Some(aircraft),
+            &hover,
+            Some(&rules),
+            None,
+            OrderModifier::Normal,
+            false,
+            false,
+            &mut Default::default(),
+        );
+        assert_eq!(cursor == CursorFeedbackKind::Deploy, allowed);
+        assert_eq!(
+            clicked,
+            allowed.then_some(Command::UnloadPassengers {
+                transport_id: aircraft
+            })
+        );
+        let key = deploy_key_commands(sim, Some(&rules), &[aircraft], Some(player));
+        if allowed {
+            assert_eq!(
+                key,
+                [Command::UnloadPassengers {
+                    transport_id: aircraft
+                }]
+            );
+        } else {
+            assert!(key.is_empty());
+        }
+        hover.kind
+    };
+    check(sim, false);
+    sim.houses_mut_for_test()
+        .get_mut(&second)
+        .unwrap()
+        .set_player_control_for_test(true);
+    sim.session_mut_for_test().set_game_mode(Skirmish);
+    check(sim, false);
+    sim.session_mut_for_test().set_game_mode(Campaign);
+    assert_eq!(check(sim, true), HoverTargetKind::EnemyUnit);
+}
+
 /// Enter the shared tactical dispatch with a radar hit so the simulation
 /// supplies the hover identity and alliance classification, without a GPU.
-fn queue_garrison_click(runtime: SimRuntime, house: u64) -> SimRuntime {
+fn queue_object_click(runtime: SimRuntime, object: u64, cell: (u16, u16)) -> SimRuntime {
     use crate::app::input::commands::CommandBus;
     use crate::app::input::context_order::{
         ContextClick, ContextOrderTarget, try_queue_context_order,
@@ -222,7 +419,7 @@ fn queue_garrison_click(runtime: SimRuntime, house: u64) -> SimRuntime {
     let mut host = SimHost::without_drivers_for_test();
     host.install(Some(runtime));
     let mut input = MatchInputState::new(Default::default());
-    input.replace_selection_order(vec![house], true);
+    input.replace_selection_order(vec![object], true);
     let mut bus = CommandBus {
         sim_runtime: &mut host,
         match_diagnostics: &Default::default(),
@@ -256,8 +453,8 @@ fn queue_garrison_click(runtime: SimRuntime, house: u64) -> SimRuntime {
         &crate::app::strings::Strings::new(None),
         &mut Default::default(),
         ContextOrderTarget::Radar(NativeRadarInputTarget {
-            cell: (16, 14),
-            tracker_hit: Some(house),
+            cell,
+            tracker_hit: Some(object),
         }),
         false,
     );

@@ -197,6 +197,11 @@ pub struct ShieldState {
     /// change without resolving the anim's interned type again.
     #[serde(default)]
     idle_anim_name: Option<String>,
+    /// Whether this shield came from a warhead's `Shield.AttachTypes` rather
+    /// than the TechnoType's own `ShieldType=`. `AllowTransfer` defaults to
+    /// this flag when the key is unset.
+    #[serde(default)]
+    attached: bool,
 }
 
 impl ShieldState {
@@ -381,7 +386,18 @@ impl ShieldState {
             self_healing_modifier: None,
             idle_anim: None,
             idle_anim_name: None,
+            attached: false,
         }
+    }
+
+    pub fn new_attached(type_name: String, initial_strength: i32, strength: i32) -> Self {
+        let mut state = Self::new(type_name, initial_strength, strength);
+        state.attached = true;
+        state
+    }
+
+    pub fn is_attached(&self) -> bool {
+        self.attached
     }
 
     pub fn type_name(&self) -> &str {

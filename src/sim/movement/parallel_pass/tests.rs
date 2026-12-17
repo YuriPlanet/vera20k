@@ -681,6 +681,80 @@ fn track_turn_completed_runs_pure_and_defers_if_cell_becomes_occupied() {
 }
 
 #[test]
+fn turn_completed_cell_occupant_defers_only_when_crushable() {
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Clear]\nFoot=100%\nTrack=100%\n\
+         [VehicleTypes]\n0=MTNK\n1=BLOCK\n[InfantryTypes]\n0=E1\n\
+         [MTNK]\nStrength=300\nSpeed=6\nROT=10\nSpeedType=Track\nMovementZone=Normal\nCrusher=yes\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+         [BLOCK]\nStrength=300\nSpeed=6\nROT=10\nSpeedType=Track\nMovementZone=Normal\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+         [E1]\nStrength=125\nSpeed=4\nCrushable=yes\n",
+    ))
+    .unwrap();
+    let plans_with_occupant = |occupant_kind: &str, seed: u64| {
+        let mut sim = rival_arena(&rules, seed);
+        let tank = sim
+            .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+            .expect("tank");
+        {
+            let entity = sim.substrate.entities.get_mut(tank).unwrap();
+            let mut loco = LocomotorState::for_test_kind(LocomotorKind::Drive);
+            loco.install_drive_state_for_test(Some(DriveLocomotionRuntime::default()));
+            loco.store_track_turn_latched(TrackFamily::Drive, true);
+            entity.locomotor = Some(loco);
+        }
+        let occupant = sim
+            .spawn_object(occupant_kind, "Russians", 11, 10, 0, &rules)
+            .expect("occupant");
+        sim.substrate
+            .entities
+            .get_mut(occupant)
+            .unwrap()
+            .position
+            .put_location(DriveCoord::cell(10, 10, 0));
+        sim.substrate.occupancy.add_with_slot(
+            10,
+            10,
+            occupant,
+            None,
+            MovementLayer::Ground,
+            Some(0),
+            CellListInsertion::PrependNonBuilding,
+        );
+        let slot = sim.substrate.entities.get_in_hot_slot(tank).unwrap().0;
+        let candidates = [MoveCandidate::new(tank, slot, false)];
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let view = move_view(&sim, &rules, &dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        plans.ordered_for_test(0)
+    };
+    assert!(
+        matches!(
+            plans_with_occupant("BLOCK", 0xA8),
+            MovePlan::Pure {
+                update: PureMove::TrackTail {
+                    latch: Some(false),
+                    ..
+                },
+                ..
+            }
+        ),
+        "a non-crushable occupant must not defer the completed turn"
+    );
+    assert!(
+        !matches!(
+            plans_with_occupant("E1", 0xA9),
+            MovePlan::Pure { .. }
+        ),
+        "a crushable occupant must keep the completed turn on the serial path"
+    );
+}
+
+#[test]
 fn walk_cross_cell_commits_occupancy_pure_when_cells_clean() {
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[Clear]\nFoot=100%\n\

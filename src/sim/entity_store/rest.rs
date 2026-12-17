@@ -443,6 +443,18 @@ impl EntityStore {
         }
     }
 
+    /// Mark `stable_id` quiet for a test, optionally with the locomotor-rests
+    /// proof that a full quiet turn records.
+    #[cfg(test)]
+    pub(crate) fn set_quiet_for_test(&mut self, stable_id: u64, locomotor_rests: bool) {
+        if let Some(cell) = self.cell_mut(stable_id) {
+            cell.marks |= QUIET;
+            if locomotor_rests {
+                cell.marks |= LOCOMOTOR_RESTS;
+            }
+        }
+    }
+
     /// How many objects are asleep.
     pub(crate) fn sleeping_count(&self) -> usize {
         self.cols
@@ -482,11 +494,22 @@ impl EntityStore {
 
     /// The route stays with the scheduler. Only the local visit clocks
     /// advance, so no movement or target stamps need to change.
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub(crate) fn count_held_move(&mut self, slot: EntitySlot, id: u64, frame: u32, blocked: bool) {
         let Some(slot) = self.resolve_slot(Some(slot), id) else {
             return;
         };
+        self.count_held_move_at(slot, frame, blocked);
+    }
+
+    /// Count a held mover at a slot already validated in this pass. Callers
+    /// must keep the store layout unchanged (no insert, remove or compaction)
+    /// between resolving `slot` and this call; `continue_waits` meets that
+    /// because committing the path turn leaves the layout alone.
+    #[inline]
+    pub(crate) fn count_held_move_at(&mut self, slot: EntitySlot, frame: u32, blocked: bool) {
+        debug_assert!(self.slot_matches(slot));
         let idx = slot.index();
         let hot = &mut self.cols.hot;
         let sleep = &mut self.cols.rest.cells[idx];

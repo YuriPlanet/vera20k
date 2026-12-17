@@ -605,6 +605,11 @@ impl FlyRuntime {
         self.target_height
     }
 
+    /// Fly+0x38 `FlightLevel`, read by Kratos `AircraftAttitude::OnUpdate`.
+    pub fn flight_level(&self) -> i32 {
+        self.target_height
+    }
+
     /// MoveTo4CCEAE..4CCED4. The caller owns admission and the Aircraft
     /// landing-base query (zero for ordinary, non-Carryall aircraft).
     pub fn should_begin_takeoff(

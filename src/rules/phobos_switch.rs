@@ -183,7 +183,9 @@
 //! `DebrisTypes.Limit` and `DebrisMinimums`, with `[General]`/WarheadType
 //! `Debris.Conventional`, and a VoxelAnimType's `Trailer.SpawnDelay`,
 //! `ExplodeOnWater`, `Warhead.Detonate`, `WakeAnim`, `SplashAnims`,
-//! `SplashAnims.PickRandom` and `ExtraShadow`), the beacon placement options
+//! `SplashAnims.PickRandom` and `ExtraShadow`, plus an AnimType's
+//! `Crater.DestroyTiberium` with `[General] AnimCraterDestroyTiberium` and
+//! `DetachedReport`), the beacon placement options
 //! (`[General] AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`),
 //! and the custom overpower thresholds (a BuildingType's
 //! `Overpower.KeepOnline`/`Overpower.ChargeWeapon` and a WarheadType's
@@ -419,7 +421,7 @@ const ART_PHOBOS_KEYS: &[&str] = &[
     "ShadowSizeCharacteristicHeight",
     // A BuildingType ART override of the pose-direction landing default.
     "AircraftDockingDir.DefaultToPoseDir",
-// AnimTypeExt fire spawning and water-impact keys.
+    // AnimTypeExt fire spawning and water-impact keys.
     "ConstrainFireAnimsToCellSpots",
     "FireAnimDisallowedLandTypes",
     "AttachFireAnimsToParent",
@@ -444,6 +446,9 @@ const ART_PHOBOS_KEYS: &[&str] = &[
     "Damage.DealtByInvoker",
     "Damage.ApplyOncePerLoop",
     "Damage.ApplyFirepowerMult",
+    // AnimTypeExt crater tiberium destruction and detached start cue.
+    "Crater.DestroyTiberium",
+    "DetachedReport",
 ];
 
 /// The first `(section, key)` in `art` whose key a Phobos ART reader owns.

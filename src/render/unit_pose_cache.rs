@@ -177,12 +177,16 @@ enum PagePixels {
 
 /// Bit keys preserve every retained input, including signed zero and the
 /// locomotor arm. Palette/house state is applied after rasterization.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 enum PoseTiltKey {
-    Fly([u32; 2]),
+    Fly {
+        angles: [u32; 2],
+        aircraft_pitch: u32,
+    },
     FlyNormal {
         pitch: u32,
         roll: u32,
+        aircraft_pitch: u32,
     },
     Jumpjet([u32; 2]),
     Rocket(u32),
@@ -206,10 +210,21 @@ type ShadowPartKey = (bool, usize, [u32; 2], [u32; 2], [i32; 2]);
 impl From<PoseTilt> for PoseTiltKey {
     fn from(tilt: PoseTilt) -> Self {
         match tilt {
-            PoseTilt::Fly(angles) => Self::Fly(angles.map(f32::to_bits)),
-            PoseTilt::FlyNormal { pitch, roll } => Self::FlyNormal {
+            PoseTilt::Fly {
+                angles,
+                aircraft_pitch,
+            } => Self::Fly {
+                angles: angles.map(f32::to_bits),
+                aircraft_pitch: aircraft_pitch.to_bits(),
+            },
+            PoseTilt::FlyNormal {
+                pitch,
+                roll,
+                aircraft_pitch,
+            } => Self::FlyNormal {
                 pitch: pitch.to_bits(),
                 roll: roll.to_bits(),
+                aircraft_pitch: aircraft_pitch.to_bits(),
             },
             PoseTilt::Jumpjet(angles) => Self::Jumpjet(angles.map(f32::to_bits)),
             PoseTilt::Rocket(pitch) => Self::Rocket(pitch.to_bits()),
@@ -1521,7 +1536,11 @@ mod tests {
             .render(
                 source,
                 &key,
-                PoseTilt::FlyNormal { pitch: 0.0, roll },
+                PoseTilt::FlyNormal {
+                    pitch: 0.0,
+                    roll,
+                    aircraft_pitch: 0.0,
+                },
                 false,
             )
             .expect("stock SPYP VXL accepts a normal positive bank");
@@ -1533,6 +1552,7 @@ mod tests {
                 PoseTilt::FlyNormal {
                     pitch: 0.0,
                     roll: -roll,
+                    aircraft_pitch: 0.0,
                 },
                 false,
             )
@@ -1547,22 +1567,79 @@ mod tests {
         // With pitch zero, the crash arm's X(roll)-then-Y(0) matrix equals
         // normal Y(0)-then-X(roll), but they remain distinct pose identities.
         let crash = cache
-            .render(source, &key, PoseTilt::Fly([roll, 0.0]), false)
+.render(
+                source,
+                &key,
+                PoseTilt::Fly {
+                    angles: [roll, 0.0],
+                    aircraft_pitch: 0.0,
+                },
+                false,
+            )
             .expect("stock SPYP VXL accepts the existing crash pose");
         assert_ne!(positive.uv_origin, crash.uv_origin);
         assert_eq!(positive_texels, pose_texels(&cache, crash));
 
         let pitch = 20.0_f32.to_radians();
         let pitched_normal = cache
-            .render(source, &key, PoseTilt::FlyNormal { pitch, roll }, false)
+.render(
+                source,
+                &key,
+                PoseTilt::FlyNormal {
+                    pitch,
+                    roll,
+                    aircraft_pitch: 0.0,
+                },
+                false,
+            )
             .expect("stock SPYP VXL accepts a pitched normal-flight matrix");
         let pitched_crash = cache
-            .render(source, &key, PoseTilt::Fly([roll, pitch]), false)
+            .render(
+                source,
+                &key,
+                PoseTilt::Fly {
+                    angles: [roll, pitch],
+                    aircraft_pitch: 0.0,
+                },
+                false,
+            )
             .expect("stock SPYP VXL accepts the existing pitched crash matrix");
         assert_ne!(
             pose_texels(&cache, pitched_normal),
             pose_texels(&cache, pitched_crash),
             "normal yaw→pitch→roll and crash yaw→roll→pitch keep their native matrix order"
+        );
+    }
+
+    #[test]
+    fn pose_tilt_key_distinguishes_aircraft_pitch() {
+        let level_fly = PoseTiltKey::from(PoseTilt::Fly {
+            angles: [0.1, 0.2],
+            aircraft_pitch: 0.0,
+        });
+        let pitched_fly = PoseTiltKey::from(PoseTilt::Fly {
+            angles: [0.1, 0.2],
+            aircraft_pitch: 0.3,
+        });
+        assert_ne!(level_fly, pitched_fly);
+
+        let level_normal = PoseTiltKey::from(PoseTilt::FlyNormal {
+            pitch: 0.1,
+            roll: 0.2,
+            aircraft_pitch: 0.0,
+        });
+        let pitched_normal = PoseTiltKey::from(PoseTilt::FlyNormal {
+            pitch: 0.1,
+            roll: 0.2,
+            aircraft_pitch: 0.3,
+        });
+        assert_ne!(level_normal, pitched_normal);
+        assert_eq!(
+            pitched_fly,
+            PoseTiltKey::from(PoseTilt::Fly {
+                angles: [0.1, 0.2],
+                aircraft_pitch: 0.3,
+            })
         );
     }
 

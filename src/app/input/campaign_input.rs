@@ -247,6 +247,27 @@ mod tests {
         assert!(cursor.is_visible());
     }
 
+    #[test]
+    fn main_menu_load_reconciles_retained_cursor_depth_with_the_loaded_lock() {
+        // A mission that ended while input was locked leaves depth -1 across
+        // the main menu. Loading an unlocked save must restore the pointer.
+        let mut cursor = CursorVisibility::default();
+        cursor.apply_input_lock(true, false);
+        cursor.reconcile_for_loaded_scenario(false);
+        assert_eq!(cursor.level(), 0);
+        assert!(cursor.is_visible());
+
+        // A save made while locked stays hidden, and its later unlock shows it.
+        let mut cursor = CursorVisibility::default();
+        cursor.apply_input_lock(true, false);
+        cursor.reconcile_for_loaded_scenario(true);
+        assert_eq!(cursor.level(), -1);
+        assert!(!cursor.is_visible());
+        cursor.apply_input_lock(false, true);
+        assert_eq!(cursor.level(), 0);
+        assert!(cursor.is_visible());
+    }
+
     /// TAction 46 (`0x006DED8B..0x006DEDD7`) drops the current placement and the cursor
     /// modes, but never the super pointer +0x11B8.
     #[test]

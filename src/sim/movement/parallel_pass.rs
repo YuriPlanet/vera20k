@@ -523,13 +523,10 @@ impl MovementScratch {
             let candidate = candidates[idx];
             // These vehicles need to see the cell just released by the
             // vehicle in front of them during the ordered movement commit.
-            if view
+            let in_file = view
                 .path_batch
-                .is_some_and(|batch| batch.in_file(candidate.id))
-            {
-                return Decision::Ordered(MovePlan::Deferred);
-            }
-            compute_one_mover(view, candidate)
+                .is_some_and(|batch| batch.in_file(candidate.id));
+            compute_one_mover(view, candidate, in_file)
         });
     }
 
@@ -714,10 +711,17 @@ pub(crate) fn apply_post_move_batch(
 // Per-entity pure movement classification
 // ---------------------------------------------------------------------------
 
-fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate) -> Decision {
+fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_file: bool) -> Decision {
+    let non_pure = |plan| {
+        if in_file {
+            MovePlan::Deferred
+        } else {
+            plan
+        }
+    };
     let id = candidate.id;
     let Some((slot, entity)) = view.entry.entities.get_at_slot(candidate.slot, id) else {
-        return Decision::Ordered(MovePlan::NotAdmitted);
+        return Decision::Ordered(non_pure(MovePlan::NotAdmitted));
     };
     let status = view.entry.entities.status_at(slot);
     let quiet = candidate.entered_quiet && view.entry.entities.is_quiet_at(slot);
@@ -730,13 +734,13 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate) -> D
                     EntityCategory::Unit | EntityCategory::Infantry
                 ) && entity.active_tube().is_some())))
     {
-        return Decision::Ordered(MovePlan::NotAdmitted);
+        return Decision::Ordered(non_pure(MovePlan::NotAdmitted));
     }
     let Some(loco) = entity.locomotor.as_ref() else {
-        return Decision::Ordered(MovePlan::NotAdmitted);
+        return Decision::Ordered(non_pure(MovePlan::NotAdmitted));
     };
     if entity.sinking().is_active() || (!quiet && entity.is_falling_down()) || status.in_limbo() {
-        return Decision::Ordered(MovePlan::NotAdmitted);
+        return Decision::Ordered(non_pure(MovePlan::NotAdmitted));
     }
     if view.entry.rules.ares() && entity.ares_drop_pod().is_some() {
         return Decision::Ordered(MovePlan::Deferred);
@@ -769,6 +773,9 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate) -> D
             slot,
             update: PureMove::RestingSlope { slope },
         });
+    }
+    if in_file {
+        return Decision::Ordered(MovePlan::Deferred);
     }
     if !quiet && entity.navigation.destination_setter_owed() {
         return Decision::Ordered(MovePlan::Deferred);
@@ -858,6 +865,7 @@ fn can_pure_cross_cell(
 fn unit_turn_complete_per_cell_is_noop(
     view: &ParallelMoveView<'_>,
     id: u64,
+    slot: EntitySlot,
     entity: &GameEntity,
     status: HotStatus,
 ) -> bool {
@@ -891,10 +899,40 @@ fn unit_turn_complete_per_cell_is_noop(
     } else {
         MovementLayer::Ground
     };
-    view.entry
-        .occupancy
-        .get(at.0, at.1)
-        .is_none_or(|list| list.iter_layer(layer).all(|occ| occ.entity_id == id))
+    let Some(list) = view.entry.occupancy.get(at.0, at.1) else {
+        return true;
+    };
+    let mut others = list
+        .iter_layer(layer)
+        .filter(|occ| occ.entity_id != id);
+    let Some(first) = others.next() else {
+        return true;
+    };
+    let facts = view.entry.entities.mover_facts_at(slot);
+    let capability = super::bump_crush::CrushCapability::new(
+        facts.regular_crusher(),
+        facts.omni_crusher(),
+    );
+    if !capability.can_crush_units() {
+        return true;
+    }
+    let coord = super::ground_pose::position_world_coord(&entity.position);
+    let frame = view.entry.session.binary_frame();
+    for occ in std::iter::once(first).chain(others) {
+        if super::bump_crush::crushes(
+            occ.entity_id,
+            view.entry.entities,
+            id,
+            view.entry.alliances,
+            view.entry.interner,
+            (coord.x, coord.y),
+            capability,
+            frame,
+        ) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Read-only check for parallel consumption of an unclaimed `path_batch` route
@@ -1399,7 +1437,7 @@ fn compute_track(
     if rotating {
         return tail(TrackStop::Idle);
     }
-    if completed && !unit_turn_complete_per_cell_is_noop(view, id, entity, status) {
+    if completed && !unit_turn_complete_per_cell_is_noop(view, id, slot, entity, status) {
         return MovePlan::Deferred;
     }
 

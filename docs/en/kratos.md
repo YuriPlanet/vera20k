@@ -68,6 +68,7 @@ a game loads carry it, so a save, a replay and every peer reach the same answer.
 - [Mobile base nodes](kratos-mobile-base-nodes.md) (`AllowUnitAsBaseNormal`, `AllowJumpjetAsBaseNormal`, `AllowStandAsBaseNormal`, `BaseNormal`, `EligibileForAllyBuilding`)
 - [Health text](kratos-health-text.md) (`HealthText.*`)
 - [Building range](kratos-building-range.md) (`BuildingRange.Mode`, `BuildingRange.Color`, `BuildingRange.Dashed`, `BuildingRange.SHP`, `BuildingRange.ZeroFrameIndex`)
+- [Aircraft pitch and spawn taking-off/landing facing](kratos-aircraft-attitude.md) (`DisableAircraftAutoPitch`, `SpawnTakingOffDir`, `SpawnLandingDir`)
 
 ## Original project and authors
 
