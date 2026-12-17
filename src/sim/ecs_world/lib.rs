@@ -46,6 +46,7 @@ pub mod sim {
     #[cfg(any(test, feature = "test-support"))]
     pub mod ai_team_oracle_fixture;
     pub mod airstrike_state;
+    pub mod ammo_state;
     pub mod animation_state;
     pub mod ares_tiberium_storage_state;
     pub mod authority_tokens;
@@ -64,6 +65,7 @@ pub mod sim {
     pub mod command_queue;
     pub mod components;
     pub mod credit_income_state;
+    pub mod debug_event_log_state;
     pub mod deploy_state;
     pub mod flashing_state;
     pub mod game_entity_state;
@@ -71,8 +73,11 @@ pub mod sim {
     pub mod house_tracking_state;
     pub mod infantry_state;
     pub mod limpet_state;
+    pub mod locomotor_lift_state;
     pub mod mcv_deploy_state;
     pub mod occupancy_buckets;
+    pub mod shield_state;
+    pub mod spawn_manager_state;
     pub mod tesla_charging_state;
     pub mod transport_unload_state;
     pub mod visceroid_state;
@@ -149,8 +154,10 @@ pub mod sim {
     }
 
     pub mod mission {
+        pub mod authority_state;
         pub mod control;
         pub mod leaf;
+        pub mod mega_mission_state;
         pub mod state;
         pub mod timer;
         pub mod verb;
@@ -281,6 +288,10 @@ pub mod sim {
 
     pub mod miner {
         pub mod refinery_dock_state;
+    }
+
+    pub mod particles {
+        pub mod spawn_state;
     }
 
     pub mod world {

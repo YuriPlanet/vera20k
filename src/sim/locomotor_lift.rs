@@ -87,6 +87,8 @@ use crate::sim::world::next_cell_object;
 use crate::sim::world::object_deselect;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
+pub use vera20k_sim_world::sim::locomotor_lift_state::DropCredit;
+
 /// Magnetron shot admission compares signed Bullet strength to the current
 /// Type's binary64 Size with FILD/FCOMP (`0x004696BD`): only greater passes.
 fn shot_strength_exceeds_size(strength: i32, size: f64) -> bool {
@@ -208,84 +210,6 @@ impl LocomotorLift {
     pub fn set_source_for_test(&mut self, source: Option<u64>) {
         crate::sim::game_entity::NameNote::fixture();
         self.source = source;
-    }
-}
-
-/// The kill credit a fall carries: IsBeingManipulated (`Techno+0x427`,
-/// constructor `0x006F3005` zero), BeingManipulatedBy (`+0x428`) and
-/// ChronoWarpedByHouse (`+0x42C`).
-///
-/// A Magnetron that lets its object go in the air sets all three
-/// (`0x0070FF32`, `0x0070FF3F`, `0x0070FF51`), so its Jumpjet State 5 lands it
-/// on whatever is below (`0x0054CC39`) and the Magnetron and its house are
-/// credited with what the fall kills; a Chronosphere warp credits the house
-/// alone (`0x006CCC67`, [`Self::credit_warp`]). Every Jumpjet touchdown clears
-/// `+0x427` (`0x0054CA08`, [`Self::land`]). The fall's end, `End_Piggyback`
-/// (Jumpjet and Teleport) and the Chrono Warp's arrival drop `+0x428` and
-/// `+0x42C` ([`Self::forget`]); pointer expiry drops the Magnetron
-/// (`0x0070783B`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct DropCredit {
-    #[serde(default)]
-    being_manipulated: bool,
-    #[serde(default)]
-    manipulated_by: Option<u64>,
-    #[serde(default)]
-    warped_by_house: Option<crate::sim::intern::InternedId>,
-}
-
-impl DropCredit {
-    /// `+0x427`: a Magnetron let this object go in the air.
-    pub const fn being_manipulated(self) -> bool {
-        self.being_manipulated
-    }
-
-    /// `+0x428`: the Magnetron that dropped this object.
-    pub const fn manipulated_by(self) -> Option<u64> {
-        self.manipulated_by
-    }
-
-    /// `+0x42C`: the house credited with this object's death on landing.
-    pub const fn warped_by_house(self) -> Option<crate::sim::intern::InternedId> {
-        self.warped_by_house
-    }
-
-    /// The Chronosphere warp's credit (`0x006CCC67`): the Super's owner.
-    pub(crate) fn credit_warp(&mut self, house: crate::sim::intern::InternedId) {
-        self.warped_by_house = Some(house);
-    }
-
-    /// A Jumpjet touchdown's clear of `+0x427` (`0x0054CA08`).
-    pub(crate) fn land(&mut self) {
-        self.being_manipulated = false;
-    }
-
-    /// The drop and warp credits go (`+0x428`, `+0x42C`).
-    pub(crate) fn forget(&mut self) {
-        self.manipulated_by = None;
-        self.warped_by_house = None;
-    }
-
-    /// Install a fixture's drop latch.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_being_manipulated_for_test(&mut self, being_manipulated: bool) {
-        self.being_manipulated = being_manipulated;
-    }
-
-    /// Install a fixture's dropping Magnetron.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_manipulated_by_for_test(&mut self, manipulated_by: Option<u64>) {
-        crate::sim::game_entity::NameNote::fixture();
-        self.manipulated_by = manipulated_by;
-    }
-
-    /// Install a fixture's credited house.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_warped_by_house_for_test(
-        &mut self,
-        warped_by_house: Option<crate::sim::intern::InternedId>,
-    ) {
-        self.warped_by_house = warped_by_house;
     }
 }
 
@@ -813,11 +737,9 @@ impl Simulation {
             Some(height) if height > 0 => {
                 if let Some(entity) = self.substrate.entities.get_mut(held) {
                     entity.crash.raise();
-                    entity.seldom.drop_credit.being_manipulated = true;
                     // A name the pointer-expiry index reads.
                     let _ = entity.note_names();
-                    entity.seldom.drop_credit.manipulated_by = Some(firer);
-                    entity.seldom.drop_credit.warped_by_house = Some(firer_house);
+                    entity.seldom.drop_credit.manipulate(firer, firer_house);
                 }
                 self.stun(held, UninitContext::new(rules).with_effects(effects));
                 self.assign_null_destination(held, rules);
@@ -875,7 +797,7 @@ impl Simulation {
                 .expect("same listener")
                 .seldom
                 .drop_credit
-                .manipulated_by = None;
+                .forget_manipulator();
         }
         if holds {
             self.release_locomotor(listener, true, rules, registry, effects);

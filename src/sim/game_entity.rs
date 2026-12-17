@@ -33,6 +33,7 @@ mod fixtures;
 
 mod construction;
 pub(in crate::sim) use construction::ActorInit;
+pub(crate) use vera20k_sim_world::sim::game_entity_state::ParticleSystemSlot;
 pub use vera20k_sim_world::sim::game_entity_state::TetherSlot;
 
 mod attach_effect;
@@ -199,30 +200,6 @@ impl SlaveSlot {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn add_bales(&mut self, bale: crate::sim::miner::CargoBale, amount: u16) {
         self.inner.add_bales(bale, amount);
-    }
-}
-
-/// Read-only view of `Sparse<AttachedParticleSystem>` inside [`Seldom`].
-#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct ParticleSystemSlot {
-    inner: Sparse<crate::sim::particles::spawn::AttachedParticleSystem>,
-}
-
-impl ParticleSystemSlot {
-    #[inline]
-    pub(crate) fn system(&self) -> Option<u64> {
-        self.inner.system()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn bind(&mut self, system: Option<u64>, note: NameNote) {
-        self.inner.bind(system, note);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, system: Option<u64>) {
-        self.inner.set_for_test(system);
     }
 }
 
@@ -630,12 +607,7 @@ macro_rules! sparse_components {
     )+};
 }
 
-sparse_components!(
-    BuildingPart,
-    AresPart,
-    crate::sim::mission::mega_mission::MegaMission,
-    crate::sim::locomotor_lift::DropCredit,
-);
+sparse_components!(BuildingPart, AresPart,);
 
 /// The part of an object's record its own turn does not read each step:
 /// state read on orders, on events, by other objects or when drawing. It is
@@ -2628,15 +2600,15 @@ impl GameEntity {
     }
 
     pub(crate) fn bind_fire_particle_system(&mut self, system: Option<u64>, note: NameNote) {
-        self.seldom.fire_particle_system.inner.bind(system, note);
+        self.seldom.fire_particle_system.bind(system, note);
     }
 
     pub(crate) fn bind_spark_particle_system(&mut self, system: Option<u64>, note: NameNote) {
-        self.seldom.spark_particle_system.inner.bind(system, note);
+        self.seldom.spark_particle_system.bind(system, note);
     }
 
     pub(crate) fn bind_railgun_particle_system(&mut self, system: Option<u64>, note: NameNote) {
-        self.seldom.railgun_particle_system.inner.bind(system, note);
+        self.seldom.railgun_particle_system.bind(system, note);
     }
 
     pub(crate) fn forget_spark_particle_system(&mut self) {

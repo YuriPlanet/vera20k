@@ -58,7 +58,7 @@ impl HouseTracking {
     }
 
     fn change_phobos_limbo_count(&mut self, entity: &GameEntity, delta: i32) {
-        if entity.tracking_facts().insignificant || entity.tracking_facts().dont_score() {
+        if entity.tracking_facts().insignificant() || entity.tracking_facts().dont_score() {
             return;
         }
         let count = self.phobos_limbo_counts[category_index(entity.category())]
