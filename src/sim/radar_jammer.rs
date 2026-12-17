@@ -137,6 +137,10 @@ fn unjam(entities: &mut EntityStore, power_states: &mut PowerStates, jammer: u64
     let Some(target) = entities.get_mut(building) else {
         return;
     };
+    // A building no jammer registered with keeps its sparse slot empty.
+    if !target.seldom.ares.radar_jam.is_jammed() {
+        return;
+    }
     if target.seldom.ares.radar_jam.unregister(jammer) {
         let owner = target.owner();
         power_states.house_mut(owner).recheck_radar();

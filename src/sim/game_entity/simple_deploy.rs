@@ -41,6 +41,8 @@ impl GameEntity {
 
     /// Techno destructor6F467F takes the retained animation for UnInit.
     pub(crate) fn take_deploy_anim(&mut self) -> Option<AnimId> {
+        // Without an animation the sparse slot stays empty.
+        self.deploy_anim()?;
         self.seldom.deploy_attachment.take_anim()
     }
 
