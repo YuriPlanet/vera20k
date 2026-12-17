@@ -67,6 +67,7 @@ a game loads carry it, so a save, a replay and every peer reach the same answer.
 - [Debris water behavior, animation damage and VXL debris](kratos-debris-water-and-vxl.md) (`AllowDamageIfDebrisHitWater`, `WakeAnimOnWater`, `ExpireAnimOnWater`, `AllowMakeVoxelDebrisByKratos`)
 - [Mobile base nodes](kratos-mobile-base-nodes.md) (`AllowUnitAsBaseNormal`, `AllowJumpjetAsBaseNormal`, `AllowStandAsBaseNormal`, `BaseNormal`, `EligibileForAllyBuilding`)
 - [Health text](kratos-health-text.md) (`HealthText.*`)
+- [Building range](kratos-building-range.md) (`BuildingRange.Mode`, `BuildingRange.Color`, `BuildingRange.Dashed`, `BuildingRange.SHP`, `BuildingRange.ZeroFrameIndex`)
 
 ## Original project and authors
 
@@ -118,6 +119,9 @@ The features ported here originate with:
   **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/HealthTextData.h`,
   `src/Ext/TechnoType/HealthText.cpp`, `src/Ext/Common/PrintTextData.h`,
   `src/Ext/Common/PrintTextManager.cpp` and `src/Hooks/TechnoExtHook.cpp`.
+- Building range (`BuildingRange.*`) -
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/BuildingRangeData.h` and
+  `src/Hooks/MapExtHook.cpp`.
 
 ## VERA20K porting credits
 
@@ -130,7 +134,8 @@ requests that carried each chain:
   switch (`AllowAIAttackFriendlies`), debris water behavior/VXL debris
   (`AllowDamageIfDebrisHitWater`, `WakeAnimOnWater`, `ExpireAnimOnWater`,
   `AllowMakeVoxelDebrisByKratos`), mobile base nodes (`Allow*AsBaseNormal`, non-building
-  `BaseNormal`/`EligibileForAllyBuilding`), and health text (`HealthText.*`).
+  `BaseNormal`/`EligibileForAllyBuilding`), health text (`HealthText.*`), and
+  building range (`BuildingRange.*`).
 
 简体中文：[Kratos 扩展支持](../zh-CN/kratos.md) · [扩展支持与原作者](../zh-CN/credits.md).
 
