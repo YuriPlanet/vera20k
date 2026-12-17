@@ -560,6 +560,7 @@ fn native_mirage_ring_tail_uses_current_house_or_campaign_control_flags() {
             target,
             "MINDANIM",
             &rules,
+            Some(&sim.houses),
         );
         let owner = sim.interner.get("Americans").unwrap();
         let viewer = if input["viewer"] == input["owner"] {

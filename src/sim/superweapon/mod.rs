@@ -378,6 +378,7 @@ pub(super) fn spawn_super_anim<'k>(
         rules,
         descriptor,
         world,
+        None,
     ) {
         Ok(anim) => Some(anim),
         Err(error) => {
@@ -3959,8 +3960,8 @@ pub(crate) fn grant_super_for_trainer(
             false,
         );
     }
-    let upgrade_permanent = (!prev_active && !one_time)
-        || (prev_active && (!one_time || prev_suspended));
+    let upgrade_permanent =
+        (!prev_active && !one_time) || (prev_active && (!one_time || prev_suspended));
     if let Some(instance) = super_weapons.instance_mut(&owner, &type_id) {
         if upgrade_permanent {
             instance.set_trainer_permanent();

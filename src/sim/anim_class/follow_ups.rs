@@ -90,6 +90,7 @@ impl Simulation {
                     coord,
                     location,
                     rules,
+                    Some(&self.houses),
                 ) {
                     Ok(Some(reaction)) => {
                         // RESIDUAL: Start returns nothing, so the bridge-change

@@ -151,18 +151,18 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
     target_hot
         .mission_mut()
         .apply_test_fixture(MissionTestFixture {
-        current: MissionId::from_raw(signed(&before["mission"])),
-        suspended: MissionId::NONE,
-        queued: MissionId::from_raw(signed(&before["queued"])),
-        movement_bypass_latch: 0,
-        handler_state: signed(&before["status"]) as u32,
-        mission_start_frame: 0,
-        ai_counter: signed(&before["visit"]) as u32,
-        dispatch_timer: MissionDispatchTimer::from_raw(
-            signed(&before["dispatch"][0]),
-            signed(&before["dispatch"][1]),
-        ),
-    });
+            current: MissionId::from_raw(signed(&before["mission"])),
+            suspended: MissionId::NONE,
+            queued: MissionId::from_raw(signed(&before["queued"])),
+            movement_bypass_latch: 0,
+            handler_state: signed(&before["status"]) as u32,
+            mission_start_frame: 0,
+            ai_counter: signed(&before["visit"]) as u32,
+            dispatch_timer: MissionDispatchTimer::from_raw(
+                signed(&before["dispatch"][0]),
+                signed(&before["dispatch"][1]),
+            ),
+        });
     // These supplied flags follow successful ground Unlimbo. Preserve the
     // original ground object heads and EMPTY upper lists, including deck rows.
     for pose in case["poses"].as_array().unwrap() {

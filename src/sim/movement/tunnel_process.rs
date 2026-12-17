@@ -295,6 +295,7 @@ pub(crate) fn tunnel_dig_effects(
     id: u64,
     effects: DigEffects,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return;
@@ -355,6 +356,7 @@ pub(crate) fn tunnel_dig_effects(
         rules,
         descriptor,
         world,
+        houses,
     ) {
         log::debug!("Tunnel dig anim [{anim}] did not construct: {error}");
     }
@@ -751,6 +753,7 @@ impl Simulation {
                         id,
                         DigEffects::DIG_IN,
                         rules,
+                        Some(&self.houses),
                     );
                     let context = UninitContext::new(rules).with_effects(effects);
                     self.detach_all(id, false, context);
@@ -825,15 +828,13 @@ impl Simulation {
                         Err(error) => log::debug!("Tunnel {id} arrival PerCellProcess: {error}"),
                     }
                     outcome.per_cell_ran = true;
-                    let on_map = self
-                        .substrate
-                        .entities
-                        .get_with_status(id)
-                        .is_some_and(|(entity, status)| {
+                    let on_map = self.substrate.entities.get_with_status(id).is_some_and(
+                        |(entity, status)| {
                             status.is_object_alive()
                                 && !status.in_limbo()
                                 && !entity.is_falling_down()
-                        });
+                        },
+                    );
                     if on_map {
                         tunnel_stop_moving(
                             self.playfield_bounds(),
@@ -1005,6 +1006,7 @@ fn tunnel_pre_dig_in(
         id,
         DigEffects::DIG_IN,
         rules,
+        None,
     );
 }
 
@@ -1264,6 +1266,7 @@ impl Simulation {
                     id,
                     DigEffects::SURFACING,
                     rules,
+                    Some(&self.houses),
                 );
             }
             tunnel_set_state(&mut self.substrate.entities, id, TunnelState::PreDigOut);
@@ -1387,6 +1390,7 @@ fn tunnel_pre_dig_out(
                 id,
                 DigEffects::DIG_OUT,
                 rules,
+                Some(&*houses),
             );
         }
         return;

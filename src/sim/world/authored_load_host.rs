@@ -110,6 +110,7 @@ impl<'a> SimulationAuthoredLoadHost<'a> {
             descriptor,
             world,
             AnimConstructorInput::AssignedIdentity(native_unique_id),
+            Some(&self.sim.houses),
         )?;
         // What the constructor left for the world lands with it, at load.
         self.sim
@@ -290,6 +291,7 @@ impl AuthoredOverlayLoadHost for SimulationAuthoredLoadHost<'_> {
             request,
             ground,
             AnimConstructorInput::AssignedIdentity(native_unique_id),
+            Some(&self.sim.houses),
         )?)
     }
 

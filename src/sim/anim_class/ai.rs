@@ -345,6 +345,7 @@ impl Simulation {
                                     next,
                                     rules,
                                     overlay_registry,
+                                    Some(&self.houses),
                                 );
                             }
                             return Ok(false);
@@ -571,6 +572,7 @@ impl Simulation {
                 descriptor,
                 world_coord,
                 constructor,
+                Some(&self.houses),
             ) {
                 Ok(spawned) => {
                     if let Some(house) = kratos_owner {
@@ -669,10 +671,11 @@ impl Simulation {
                 anim_start(
                     self.object_placement_scope_depth(),
                     &mut self.substrate,
-                    &self.interner,
+                    &mut self.interner,
                     &mut self.terrain_objects,
                     &self.ore_growth_config,
                     &mut self.ore_growth_state,
+                    &self.session,
                     &mut self.scenario_rng,
                     &mut self.native_unique_ids,
                     &mut self.lifecycle_test_events,
@@ -690,6 +693,7 @@ impl Simulation {
                     &config,
                     rules,
                     overlay_registry,
+                    Some(&self.houses),
                 );
             }
             return Ok(false);
@@ -853,13 +857,15 @@ impl Simulation {
                 anim_middle(
                     self.object_placement_scope_depth(),
                     &mut self.substrate,
-                    &self.interner,
+                    &mut self.interner,
                     &mut self.terrain_objects,
                     &self.ore_growth_config,
                     &mut self.ore_growth_state,
+                    &self.session,
                     &mut self.scenario_rng,
                     &mut self.native_unique_ids,
                     &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
                     &mut self.map.resolved_terrain,
@@ -873,6 +879,7 @@ impl Simulation {
                     config,
                     rules,
                     overlay_registry,
+                    Some(&self.houses),
                 );
             }
             let Some(anim) = self.substrate.anims.get_mut(id) else {
@@ -1008,6 +1015,7 @@ impl Simulation {
                     next,
                     rules,
                     overlay_registry,
+                    Some(&self.houses),
                 );
             }
         }
@@ -1498,10 +1506,11 @@ impl Simulation {
 pub(super) fn anim_start(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
-    interner: &StringInterner,
+    interner: &mut StringInterner,
     terrain_objects: &mut TerrainObjectStore,
     ore_growth_config: &OreGrowthConfig,
     ore_growth_state: &mut OreGrowthState,
+    session: &crate::sim::scenario_session::ScenarioSession,
     rng: &mut SimRng,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
@@ -1519,6 +1528,7 @@ pub(super) fn anim_start(
     config: &AnimTypeRuntimeConfig,
     rules: &RuleSet,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let sound_name = substrate.anims.get(id).and_then(|anim| {
         (!anim.no_effects())
@@ -1576,9 +1586,11 @@ pub(super) fn anim_start(
             terrain_objects,
             ore_growth_config,
             ore_growth_state,
+            session,
             rng,
             native_unique_ids_slot,
             lifecycle_test_events,
+            sounds,
             projectiles,
             waves,
             resolved_terrain,
@@ -1592,6 +1604,7 @@ pub(super) fn anim_start(
             config,
             rules,
             overlay_registry,
+            houses,
         );
     }
 
@@ -1678,6 +1691,7 @@ pub(super) fn begin_chain_reaction<'r>(
     coord: AnimWorldCoord,
     location: AnimWorldCoord,
     rules: &'r RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) -> Result<Option<ChainReaction<'r>>, AnimSpawnError> {
     let ares = rules.ares_form();
     let registry = rules.overlay_registry();
@@ -1800,6 +1814,7 @@ pub(super) fn begin_chain_reaction<'r>(
             descriptor,
             child_coord,
             AnimConstructorInput::Runtime,
+            houses,
         ) {
             Ok(child) => {
                 // 424E72..424E95 assigns Convert and retained Cell
@@ -1896,13 +1911,15 @@ pub(super) fn finish_chain_reaction(
 fn anim_middle(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
-    interner: &StringInterner,
+    interner: &mut StringInterner,
     terrain_objects: &mut TerrainObjectStore,
     ore_growth_config: &OreGrowthConfig,
     ore_growth_state: &mut OreGrowthState,
+    session: &crate::sim::scenario_session::ScenarioSession,
     rng: &mut SimRng,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
     waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
@@ -1916,6 +1933,7 @@ fn anim_middle(
     config: &AnimTypeRuntimeConfig,
     rules: &RuleSet,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     if let Some(kind) = config
         .spawns_particle
@@ -1964,7 +1982,8 @@ fn anim_middle(
             }
         }
     }
-    if !(config.scorch || config.crater) {
+    let phobos_fire = rules.phobos() && (config.scorch || config.flamer);
+    if !(config.scorch || config.crater) && !phobos_fire {
         return;
     }
     let (Some(stored), Some(coord)) = (
@@ -1985,6 +2004,62 @@ fn anim_middle(
         stored,
     );
     if stored.z.wrapping_sub(ground) >= ANIM_MIDDLE_MAX_HEIGHT {
+        return;
+    }
+    if phobos_fire {
+        let parent = substrate.anims.get(id).map(|anim| {
+            let land_type = resolved_terrain
+                .as_ref()
+                .map(|terrain| {
+                    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+                    let cell = cells.lookup_world(coord.x, coord.y);
+                    let land_type = cells.land_type(cell);
+                    u8::try_from(land_type).unwrap_or(u8::MAX)
+                })
+                .unwrap_or(0);
+            crate::sim::anim_class::phobos_fire::FireAnimParent {
+                coord: AnimWorldCoord {
+                    x: coord.x,
+                    y: coord.y,
+                    z: coord.z,
+                },
+                land_type,
+                owner_house: anim.owner_house,
+                owner_object: anim.owner_entity,
+                invoker: anim.invoker,
+                invoker_house: anim.invoker_house,
+            }
+        });
+        if let Some(parent) = parent {
+            let mut world = crate::sim::anim_class::phobos_fire::FireAnimWorld {
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                alpha_shapes,
+                houses,
+                rules,
+            };
+            crate::sim::anim_class::phobos_fire::spawn_phobos_fire_anims(
+                &mut world, parent, config,
+            );
+        }
+    }
+    if !(config.scorch || config.crater) {
         return;
     }
     // The middle frame's size is on the ART entry, which the lookup
@@ -2156,6 +2231,7 @@ pub(super) fn switch_anim_type(
     next: &str,
     rules: &RuleSet,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     // `Next=` is held as a name and interned only once its config is
     // found: a switch can be the name's first use, and interned ids are
@@ -2251,10 +2327,11 @@ pub(super) fn switch_anim_type(
     anim_start(
         object_placement_scope_depth,
         substrate,
-        &*interner,
+        interner,
         terrain_objects,
         ore_growth_config,
         ore_growth_state,
+        session,
         rng,
         native_unique_ids_slot,
         lifecycle_test_events,
@@ -2272,6 +2349,7 @@ pub(super) fn switch_anim_type(
         config,
         rules,
         overlay_registry,
+        houses,
     );
 }
 

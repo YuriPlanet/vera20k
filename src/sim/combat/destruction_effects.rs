@@ -450,6 +450,7 @@ pub(crate) fn admit_death_anim(
             crate::sim::anim_class::AnimConstructorInput::Runtime,
             crate::sim::anim_class::AnimConstructorInput::Preconsumed,
         ),
+        Some(&*houses),
     ) {
         Ok(anim) => anim,
         Err(error) => {
@@ -636,6 +637,27 @@ fn assign_set_anim_owner_house_kind(
         }
     }
     owner
+}
+
+/// Phobos `AnimExt::SetAnimOwnerHouseKind(pAnim, pInvoker, nullptr, false,
+/// true)`, shared by `GameCreate<AnimClass>` producers whose owner comes from
+/// an explicit invoker house. `pDefaultOwner` and `pInvoker` are that house
+/// and `pVictim` is null (`src/Ext/Anim/Body.cpp:108-146`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_phobos_set_anim_owner_house_kind(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    rng: &mut SimRng,
+    houses: &Houses,
+    anim: crate::sim::anim_class::AnimId,
+    type_id: InternedId,
+    rules: &RuleSet,
+    invoker: Option<InternedId>,
+) -> Option<InternedId> {
+    assign_set_anim_owner_house_kind(
+        substrate, interner, rng, houses, anim, type_id, rules, invoker, invoker, invoker, None,
+        None,
+    )
 }
 
 /// Ares AnimTypeExt::SetMakeInfOwner (installed 1000A5F0), after the

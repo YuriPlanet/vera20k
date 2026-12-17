@@ -1460,14 +1460,14 @@ impl Simulation {
                 // Event17 4C718F resolves a Building, then6386E0 receives
                 // that pointer (NULL is a no-op). Only afterward4C71A7 tests
                 // +90. A failed cast must not detach an unrelated Foot plan.
-                let Some(alive) =
-                    self.substrate
-                        .entities
-                        .get_with_status(*entity_id)
-                        .and_then(|(entity, status)| {
-                            (entity.category() == EntityCategory::Structure)
-                                .then_some(status.is_object_alive())
-                        })
+                let Some(alive) = self
+                    .substrate
+                    .entities
+                    .get_with_status(*entity_id)
+                    .and_then(|(entity, status)| {
+                        (entity.category() == EntityCategory::Structure)
+                            .then_some(status.is_object_alive())
+                    })
                 else {
                     return Err(CommandRefusal::Other);
                 };
@@ -1967,6 +1967,7 @@ impl Simulation {
                 &mut self.alpha_shapes,
                 rules,
                 (*rx, *ry),
+                Some(&self.houses),
             )),
             Command::Ally { house_index } => {
                 // EventClass::Execute 0x004C6DEE..0x004C6E23: no admission

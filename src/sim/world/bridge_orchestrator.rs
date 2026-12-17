@@ -1114,6 +1114,7 @@ fn spawn_bridge_debris(
                 alpha_shapes,
                 rules,
                 spawn,
+                None,
             );
         }
         // Native does not guard an empty MetallicDebris vector before indexing.
@@ -1144,6 +1145,7 @@ fn spawn_bridge_debris(
             alpha_shapes,
             rules,
             spawn,
+            None,
         );
     }
 }
@@ -1197,6 +1199,7 @@ fn construct_bridge_anim(
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     spawn: BridgeAnimSpawn,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     if let Err(error) = spawn_anim_at_world(
         object_placement_scope_depth,
@@ -1221,6 +1224,7 @@ fn construct_bridge_anim(
         rules,
         spawn.descriptor,
         spawn.coord,
+        houses,
     ) {
         // The loader binds both resolved lists, including registered types
         // without ART such as retail's truncated final MetallicDebris token D.
@@ -1293,6 +1297,7 @@ fn spawn_walker_bridge_explosion(
         alpha_shapes,
         rules,
         bridge_anim_spawn(bridge_explosions[slot], coord, delay),
+        None,
     );
 }
 

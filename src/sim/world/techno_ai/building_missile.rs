@@ -729,15 +729,17 @@ fn emp_arc_pitch(
                 status.on_bridge(),
                 terrain,
             );
-            let tar_com = entities.attack_target_of(entity.stable_id()).and_then(|target| {
-                crate::sim::movement::ground_pose::target_get_coords(
-                    target,
-                    entities,
-                    voxel_anims,
-                    terrain_objects,
-                    cells.as_ref(),
-                )
-            });
+            let tar_com = entities
+                .attack_target_of(entity.stable_id())
+                .and_then(|target| {
+                    crate::sim::movement::ground_pose::target_get_coords(
+                        target,
+                        entities,
+                        voxel_anims,
+                        terrain_objects,
+                        cells.as_ref(),
+                    )
+                });
             crate::sim::projectile::launch::high_arc_root(
                 weapon.lobber,
                 ProjectileCoord::new(location.x, location.y, location.z),
@@ -1470,6 +1472,7 @@ fn spawn_anim(
         rules,
         descriptor,
         world,
+        None,
     ) {
         Ok(anim) => Some(anim),
         Err(error) => {

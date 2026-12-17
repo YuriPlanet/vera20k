@@ -151,6 +151,7 @@ pub(crate) fn teleport_warp_anim(
     arrival: bool,
     chronoshift: bool,
     rules: &crate::rules::ruleset::RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return;
@@ -219,6 +220,7 @@ pub(crate) fn teleport_warp_anim(
         rules,
         descriptor,
         world,
+        houses,
     ) {
         // An art type that never bound draws nothing natively either; see
         // `spawn_combat_explosion_anim`.

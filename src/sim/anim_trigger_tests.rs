@@ -403,6 +403,7 @@ fn constructor_zero_z_adjust_uses_type_and_nonzero_overrides_match_original() {
                 y: 2688,
                 z: 0,
             },
+            None,
         )
         .unwrap();
         let anim = sim.anim(id).unwrap();
@@ -497,7 +498,8 @@ fn a_network_drop_zone_flare_reveals_for_every_human_whoever_is_local() {
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             &rules,
-            1
+            1,
+            Some(&sim.houses),
         ));
         // The step's end reveals the flare's DropZone.
         sim.apply_world_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());

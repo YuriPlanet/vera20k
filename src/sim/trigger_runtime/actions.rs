@@ -1920,6 +1920,7 @@ impl Simulation {
                     &mut self.alpha_shapes,
                     rules,
                     waypoint as i32,
+                    Some(&self.houses),
                 );
             }
             98 => {

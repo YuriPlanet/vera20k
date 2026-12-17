@@ -756,6 +756,7 @@ pub(crate) fn pickup_crate(
                     anim_slot,
                     cell,
                     receiver,
+                    Some(&sim.houses),
                 );
             };
             match effects::place_unit_crate(
@@ -804,6 +805,7 @@ pub(crate) fn pickup_crate(
                         anim_slot,
                         cell,
                         receiver,
+                        Some(&sim.houses),
                     );
                 }
                 UnitCrateOutcome::FellBackToMoney => {
@@ -1150,6 +1152,7 @@ pub(crate) fn pickup_crate(
         anim_slot,
         cell,
         receiver,
+        Some(&sim.houses),
     )
 }
 
@@ -1180,6 +1183,7 @@ fn spawn_pickup_anim(
     slot: usize,
     cell: (i16, i16),
     receiver: Option<NativeCellIdentity>,
+    houses: Option<&crate::sim::houses::Houses>,
 ) -> bool {
     // Preserve the existing bounded lookup for a saved index whose Type was
     // deleted without a replacement. Native only checks -1 before indexing.
@@ -1236,6 +1240,7 @@ fn spawn_pickup_anim(
             y: center.y,
             z: center.z.wrapping_add(PICKUP_ANIM_HEIGHT),
         },
+        houses,
     ) && !matches!(
         error,
         crate::sim::anim_class::AnimSpawnError::MissingType(_)

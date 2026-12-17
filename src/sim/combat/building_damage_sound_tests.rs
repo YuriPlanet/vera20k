@@ -449,6 +449,7 @@ fn replay_building_history(corpus: &Value, rules: &RuleSet, history: &Value, typ
             &mut world.alpha_shapes,
             target_id,
             rules,
+            Some(&world.houses),
         );
         let (target, target_health) = world
             .substrate

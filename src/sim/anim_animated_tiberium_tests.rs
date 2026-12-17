@@ -82,6 +82,7 @@ fn animated_tiberium_checks_live_cell_identity_after_delay_without_cutting_the_v
             y: 16 * 256 + 384,
             z: 777,
         },
+        None,
     )
     .unwrap();
     assert!(set_anim_owner_object(
@@ -208,6 +209,7 @@ fn inactive_tiberium_anim_lands_before_retirement_without_an_ordinary_trailer() 
             &rules,
             AnimClassSpawnDescriptor::new(type_name, 0, 0, SimFixed::ZERO, SimFixed::ZERO, 0),
             coord(before),
+            None,
         )
         .unwrap()
     };

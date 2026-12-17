@@ -34,6 +34,8 @@ use serde::Serialize;
 mod make_infantry;
 #[path = "owner_attachment_tests.rs"]
 mod owner_attachment;
+#[path = "phobos_fire_tests.rs"]
+mod phobos_fire;
 
 /// Phobos' `AnimClass_AI_Early @ 0x423B95` replacement of the stock
 /// `HideIfNoOre` test: the anim's cell `Get_Tiberium_Value @ 0x00485020`
@@ -98,6 +100,7 @@ fn hide_if_no_ore_threshold_moves_the_value_cut_off() {
                 y: 8 * 256 + 128,
                 z: 0,
             },
+            None,
         )
         .expect("the twinkle constructs");
         sim.visit_anim(
@@ -182,6 +185,7 @@ fn damage_fire_references_follow_original_owner_then_anim_expiry() {
                 y: owner_coord.y + 256,
                 z: owner_coord.z + 300,
             },
+            None,
         )
         .unwrap();
         set_anim_owner_object(
@@ -296,6 +300,7 @@ fn building_uninit_expires_attached_fires_then_limbo_uninits_them_and_survives_s
         &mut sim.alpha_shapes,
         building_id,
         &rules,
+        Some(&sim.houses),
     );
     let ids = sim
         .entities()
@@ -445,6 +450,7 @@ fn animation_display_owner_histories_match_native_and_survive_save() {
                 y: 2944,
                 z: 300,
             },
+            None,
         )
         .unwrap();
         // Native corpus deliberately has type+340=999 and a different
@@ -477,6 +483,7 @@ fn animation_display_owner_histories_match_native_and_survive_save() {
             "A_NEXT",
             &rules,
             None,
+            Some(&sim.houses),
         );
         assert_eq!(
             sim.anim(id).unwrap().display.y_sort_adjust,
@@ -1157,6 +1164,7 @@ fn bouncer_launch_matches_the_original() {
                     z: at(2),
                 },
                 AnimConstructorInput::AssignedIdentity(native_id),
+                None,
             )
             .unwrap();
             assert_eq!(
@@ -1241,6 +1249,7 @@ fn bouncer_launch_int_min_axes_match_the_original() {
                     z: at(2),
                 },
                 AnimConstructorInput::AssignedIdentity(native_id),
+                None,
             )
             .unwrap()
         });
@@ -1475,6 +1484,7 @@ fn anim_store_slots_scheduler_and_hash_roundtrip() {
         &mut sim.alpha_shapes,
         building_id,
         &rules,
+        Some(&sim.houses),
     );
     assert!(sim.substrate.pending_delete.is_empty());
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate

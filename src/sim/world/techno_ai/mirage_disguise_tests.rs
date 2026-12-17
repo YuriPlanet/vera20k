@@ -236,7 +236,10 @@ fn whole_unit_fixture(
             json!([position.x, position.y, position.z]),
             actors[role]["xyz"]
         );
-        assert_eq!(json!(entity_core.health().current()), actors[role]["health"]);
+        assert_eq!(
+            json!(entity_core.health().current()),
+            actors[role]["health"]
+        );
         if actors[role]["limbo"] != 0 {
             assert_eq!(
                 role, "candidate",
@@ -338,18 +341,18 @@ fn whole_unit_fixture(
             let foot = &first["foot_before"];
             hot.mission_mut_for_test()
                 .apply_test_fixture(MissionTestFixture {
-                current: MissionId::from_raw(signed(&foot["mission"])),
-                suspended: MissionId::NONE,
-                queued: MissionId::from_raw(signed(&foot["queued"])),
-                movement_bypass_latch: 0,
-                handler_state: signed(&foot["status"]) as u32,
-                mission_start_frame: frame,
-                ai_counter: signed(&foot["visit"]) as u32,
-                dispatch_timer: MissionDispatchTimer::from_raw(
-                    signed(&foot["dispatch"][0]),
-                    signed(&foot["dispatch"][1]),
-                ),
-            });
+                    current: MissionId::from_raw(signed(&foot["mission"])),
+                    suspended: MissionId::NONE,
+                    queued: MissionId::from_raw(signed(&foot["queued"])),
+                    movement_bypass_latch: 0,
+                    handler_state: signed(&foot["status"]) as u32,
+                    mission_start_frame: frame,
+                    ai_counter: signed(&foot["visit"]) as u32,
+                    dispatch_timer: MissionDispatchTimer::from_raw(
+                        signed(&foot["dispatch"][0]),
+                        signed(&foot["dispatch"][1]),
+                    ),
+                });
             hot.status_mut_for_test()
                 .set_on_bridge_for_test(foot["on_bridge"] != 0);
             hot.body_facing_mut().snap(
@@ -372,7 +375,11 @@ fn whole_unit_fixture(
             assert_eq!(before["limbo"], 1);
             entity.infantry = Some(InfantryRuntime::new());
         }
-        fixture.sim.substrate.entities.insert_with_hot_for_test(entity, hot);
+        fixture
+            .sim
+            .substrate
+            .entities
+            .insert_with_hot_for_test(entity, hot);
         if before["limbo"] == 0 {
             let foot = &first["before"];
             fixture
@@ -449,11 +456,7 @@ fn whole_unit_fixture(
             before["alive"] != 0,
             "{role}: alive"
         );
-        assert_eq!(
-            status.in_limbo(),
-            before["limbo"] != 0,
-            "{role}: Limbo"
-        );
+        assert_eq!(status.in_limbo(), before["limbo"] != 0, "{role}: Limbo");
         assert_eq!(
             entity.seldom.in_logic_vector.is_member(),
             before["logic_registered"] != 0,

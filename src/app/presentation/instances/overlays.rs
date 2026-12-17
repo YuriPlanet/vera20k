@@ -844,6 +844,8 @@ pub(crate) fn build_display_effect_instances_with_stats(
                             anim,
                             drawn_coord,
                         ),
+                        extra_shadow: !input.rules.phobos()
+                            || config.is_none_or(|config| config.phobos_extra_shadow),
                     },
                     pieces,
                 )

@@ -78,11 +78,7 @@ fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return()
             let id = world
                 .spawn_object("FV", "Americans", 10, 20, 0, &rules)
                 .unwrap();
-            let (target, target_health) = world
-                .substrate
-                .entities
-                .get_mut_with_health(id)
-                .unwrap();
+            let (target, target_health) = world.substrate.entities.get_mut_with_health(id).unwrap();
             target.position.set_sub_x_for_test(SimFixed::from_num(128));
             target.position.set_sub_y_for_test(SimFixed::from_num(128));
             target.position.set_exact_z_leptons_for_test(Some(624));
@@ -343,11 +339,7 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
             let id = world
                 .spawn_object("FV", "Americans", 10, 20, 0, &rules)
                 .unwrap();
-            let (entity, mut hot) = world
-                .substrate
-                .entities
-                .hot_slot_mut_for_test(id)
-                .unwrap();
+            let (entity, mut hot) = world.substrate.entities.hot_slot_mut_for_test(id).unwrap();
             entity.position.set_sub_x_for_test(SimFixed::from_num(
                 128 + input["distance"].as_i64().unwrap() as i32,
             ));
@@ -524,11 +516,7 @@ fn area_ic_primary_cell_controls_cross_cell_health() {
             let id = world
                 .spawn_object("MTNK", "Americans", (x / 256) as u16, 20, 0, &rules)
                 .unwrap();
-            let (target, target_health) = world
-                .substrate
-                .entities
-                .get_mut_with_health(id)
-                .unwrap();
+            let (target, target_health) = world.substrate.entities.get_mut_with_health(id).unwrap();
             target
                 .position
                 .set_sub_x_for_test(SimFixed::from_num(x % 256));

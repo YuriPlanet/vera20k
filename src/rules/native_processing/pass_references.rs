@@ -861,7 +861,8 @@ impl RulesPassProcessor {
         let _ = self.resolve_scalar_from(section, "Smoke", RulesTypeFamily::Animation, 0x80);
         let _ = self.resolve_scalar_from(section, "Smoke", RulesTypeFamily::Animation, 0x80);
         for key in ["SmallFire", "LargeFire"] {
-            let _ = self.resolve_scalar_from(section, key, RulesTypeFamily::Animation, 0x80);
+            let resolved = self.resolve_scalar_from(section, key, RulesTypeFamily::Animation, 0x80);
+            self.rules_type_references.read_pointer(key, resolved);
         }
         // Firestorm 2.0's WebbedInfantry (`docs/en/ts-webs.md`): ReadString into
         // 0x80 bytes and AnimType FindOrMake (`0x005D39A0`), an empty value

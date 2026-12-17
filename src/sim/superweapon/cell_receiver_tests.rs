@@ -174,13 +174,7 @@ fn held_infantry_survives_launch(name: &str) {
     let marked = sim
         .spawn_object_at_height("E1", "Americans", 1, 1, 0, 0, &rules)
         .unwrap();
-    assert!(
-        sim.substrate
-            .entities
-            .status(marked)
-            .unwrap()
-            .cell_marked()
-    );
+    assert!(sim.substrate.entities.status(marked).unwrap().cell_marked());
     assert!(sim.substrate.entities.in_limbo(held));
     assert!(!sim.substrate.occupancy.contains_entity(0, 0, held));
     assert!(!sim.substrate.occupancy.contains_entity(0, 0, twin));

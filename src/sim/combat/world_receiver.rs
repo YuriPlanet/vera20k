@@ -1078,6 +1078,7 @@ pub(crate) fn commit_terrain(
                 &mut world.alpha_shapes,
                 event.stable_id,
                 rules,
+                Some(&world.houses),
             );
         }
         return (effects, caller_damage.read(&world.voxel_type_damage, rules));
@@ -1113,6 +1114,7 @@ pub(crate) fn commit_terrain(
             &mut world.alpha_shapes,
             lethal.stable_id,
             rules,
+            Some(&world.houses),
         );
     }
     // Take_Damage71BAE0: the lethal arm of a burning ordinary tree
@@ -2579,6 +2581,7 @@ fn commit_entity(
                     target_id,
                     event.warhead_ref,
                     foundation,
+                    Some(&world.houses),
                 );
             }
         }

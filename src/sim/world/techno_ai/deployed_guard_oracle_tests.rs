@@ -223,7 +223,8 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
     // The companion supplies a post-constructor Location at Cell10,10;
     // transport the complete saved XYZ through the existing coordinate owner.
     actor.position.put_location(coordinate(&before["position"]));
-    hot.status_mut().set_on_bridge_for_test(input["bridge"] != 0);
+    hot.status_mut()
+        .set_on_bridge_for_test(input["bridge"] != 0);
     actor.set_falling_down_for_test(input["falling"].as_i64().unwrap_or(0) != 0);
     actor
         .infantry
@@ -460,11 +461,7 @@ fn native_gi_reacquire_uses_deployed_weapon_range_and_clears_firing_latch() {
             row["input"]["name"].as_str().unwrap(),
         );
         assert_eq!(
-            sim.substrate
-                .entities
-                .mission(id)
-                .unwrap()
-                .dispatch_timer(),
+            sim.substrate.entities.mission(id).unwrap().dispatch_timer(),
             MissionDispatchTimer::from_raw(
                 sim.session.binary_frame() as i32,
                 signed(&row["return_signed"])

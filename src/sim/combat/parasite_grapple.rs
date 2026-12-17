@@ -591,6 +591,7 @@ fn grapple_wakes(
             0,
             0,
             rules,
+            None,
         );
     }
 }
@@ -663,6 +664,7 @@ fn grapple_splashes(
                 2,
                 -10,
                 rules,
+                None,
             );
         }
     }
@@ -693,6 +695,7 @@ fn spawn_grapple_effect(
     delay: i32,
     z_adjust: i32,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let type_id = interner.intern(name);
     let (rx, ry, sx, sy, z) = position.to_cell_sub_z();
@@ -725,6 +728,7 @@ fn spawn_grapple_effect(
         rules,
         descriptor,
         position,
+        houses,
     ) {
         log::debug!("grapple effect [{name}] did not construct: {error}");
     }
