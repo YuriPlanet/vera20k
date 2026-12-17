@@ -773,13 +773,31 @@ pub fn attach_team_trigger_tag(
     let type_index = if let Some(&cached) = triggers.indexes.team_type_tag_cache.1.get(&team_type) {
         cached
     } else {
-        let definitions = triggers.tables();
+        if triggers.indexes.team_type_tag_by_name.0 != team_types_len {
+            let built = {
+                // The linear scan took the first ASCII-case-insensitive match;
+                // keep that order when building the transient name index.
+                let definitions = triggers.tables();
+                let mut by_name = crate::util::lookup_hash::LookupMap::default();
+                for (index, id) in definitions.team_types.iter().enumerate() {
+                    let key = id.to_ascii_lowercase();
+                    by_name
+                        .entry(key)
+                        .or_insert(definitions.team_tags.get(index).copied().flatten());
+                }
+                by_name
+            };
+            triggers.indexes.team_type_tag_by_name = (team_types_len, built);
+        }
         let name = interner.resolve(team_type);
-        let resolved = definitions
-            .team_types
-            .iter()
-            .position(|id| id.eq_ignore_ascii_case(name))
-            .and_then(|index| definitions.team_tags[index]);
+        let key = name.to_ascii_lowercase();
+        let resolved = triggers
+            .indexes
+            .team_type_tag_by_name
+            .1
+            .get(&key)
+            .copied()
+            .flatten();
         triggers
             .indexes
             .team_type_tag_cache
