@@ -13,12 +13,10 @@ use super::{SimSoundEvent, Simulation, UninitContext};
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
-use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
-use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::ground_pose::{ground_surface_z_at, position_world_coord};
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::CallFollowUp;
@@ -311,27 +309,7 @@ impl Simulation {
         // Chrono Warp's sink leaves the hull marked, so it takes the marked
         // arm. Both rejoin the changed-coordinate/OpenTopped tail, not a
         // separate raw-Z setter. Native execution: naval_sink_tick.json.
-        foot_set_location_marked(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            coord,
-            rules,
-            registry,
-        );
+        self.foot_set_location_marked(id, coord, rules, registry);
         if coord.z.wrapping_sub(floor) < -400 {
             // Unit736500/Aircraft414E15 call their actual RecordKill(NULL)
             // callback before UnInit. A fatal-receiver ship already recorded
@@ -371,30 +349,7 @@ impl Simulation {
                 draw_flags: 0x600,
                 ..AnimClassSpawnDescriptor::new(type_id, rx, ry, sub_x, sub_y, z)
             };
-            if let Err(error) = spawn_anim_at_world(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.alpha_shapes,
-                rules,
-                descriptor,
-                wake,
-            ) {
+            if let Err(error) = self.spawn_anim_at_world(rules, descriptor, wake) {
                 log::debug!("sinking wake [{wake_name}] did not construct: {error}");
             }
         }
@@ -438,27 +393,7 @@ impl Simulation {
         coord.x = coord.x.wrapping_add(3 * dx);
         coord.y = coord.y.wrapping_add(3 * dy);
         coord.z = coord.z.wrapping_sub(9);
-        foot_set_location_marked(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            coord,
-            rules,
-            registry,
-        );
+        self.foot_set_location_marked(id, coord, rules, registry);
         let floor = ground_surface_z_at(
             [coord.x, coord.y],
             on_bridge,

@@ -1773,7 +1773,7 @@ fn build_planning_draw_graph(
         let has_nodes = path.is_some_and(|path| !path.nodes.is_empty());
         let is_deliberate = hot.mission().current().known() == Some(MissionType::Deliberate)
             || hot.mission().queued().known() == Some(MissionType::Deliberate);
-        let selected = entity.seldom.selection.is_selected();
+        let selected = hot.is_selected();
         if !has_nodes && !selected && !is_deliberate {
             continue;
         }

@@ -41,11 +41,15 @@
 //! Nothing heals: the victim resumes at full health and a later attacker
 //! starts again at `Strength * 10`.
 //!
-//! Scenario draws: none in the Temporal functions themselves (InitiateWarp,
-//! CanWarpTarget, Update, SumChainDamage, LetGo, ClearLinkedList and the
-//! pointer-expiry forward call no RNG). A warp's start can draw through the
-//! spawns it kills and the captives it frees, its erase through the target's
-//! UnInit and the attackers' idle selection.
+//! Scenario draws: none in the stock Temporal functions themselves
+//! (InitiateWarp, CanWarpTarget, Update, SumChainDamage, LetGo, ClearLinkedList
+//! and the pointer-expiry forward call no RNG). With the Phobos switch on, the
+//! Temporal chain helper's `Temporal.ApplyMultiplier` read calls
+//! `CalculateArmorMultipliers(..., realHit=false)` and draws one `RandomDouble`
+//! per active restricted AttachEffect armor-multiplier chance (no delay or
+//! HitAnim side effects). A warp's start can draw through the spawns it kills
+//! and the captives it frees, its erase through the target's UnInit and the
+//! attackers' idle selection.
 //!
 //! Evidence: control flow and ordering read from the disassembly at the
 //! addresses cited here. Native execution, compared in the `native_` tests:
@@ -86,8 +90,8 @@
 //!   make no queue callback: warp alone keeps producing, while release alone
 //!   preserves a hold caused by another building's loss. Ares adds that
 //!   callback (hooks `0x004521C8`, `0x00452218`), run at the next factory
-//!   sweep (`building_power::ares_refresh_temporal_factories`). GoOffline/GoOnline's
-//!   independent +660 owner is called by map input and trigger61/62.
+//!   sweep. Fix Original Gameplay Bugs enables the same refresh.
+//!   GoOffline/GoOnline's power switch remains separate from the freeze.
 //!   Not wired:
 //!   - `HouseClass::CanBuild`'s upgrade-prerequisite scan
 //!     (`0x004F7DE6..0x004F7E4E`: an upgrade prerequisite counts only on an
@@ -140,7 +144,6 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
-use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::teleport_movement::process_teleport;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
@@ -158,7 +161,6 @@ use crate::sim::superweapon::AresChronoWarps;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
@@ -175,6 +177,10 @@ use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 /// `SumChainDamage @ 0x0071AB10` recurses while the depth is at most this
 /// (`0x0071AB22 CMP EAX,0x32; JG`).
 const CHAIN_DEPTH_LIMIT: i32 = 0x32;
+/// Phobos `TemporalClass_GetWarpPerStep` (`Ext/Techno/Hooks.cpp:2298-2379`)
+/// breaks before processing when its incremented helper count exceeds 50,
+/// so a Phobos chain sums at most 50 helper links after the head.
+const PHOBOS_TEMPORAL_HELPER_LIMIT: i32 = 50;
 /// `AnimClass(type, coord, 0, 1, 0x600, 0, 0)` for WarpAway, the sparkles
 /// and KillOccupants' assault anim.
 const TEMPORAL_ANIM_DRAW_FLAGS: u32 = 0x600;
@@ -521,7 +527,7 @@ impl Simulation {
             &mut self.houses,
             &mut self.power_states,
             attacker,
-            ares,
+            rules.refreshes_temporal_factories(),
         );
         let Some(target) = target else {
             return;
@@ -660,8 +666,11 @@ impl Simulation {
             (entity.category() == EntityCategory::Structure).then_some(entity.owner())
         }) {
             Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, false); //71B126, before release
-            self.substrate
-                .set_building_online_for_temporal(target, false, ares); //71B12F
+            self.substrate.set_building_online_for_temporal(
+                target,
+                false,
+                rules.refreshes_temporal_factories(),
+            );
             self.houses.request_house_tech_tree_recheck(owner); //71B13A
         }
         // 0x0071B14E..0x0071B162: a victim that was itself warping lets go.
@@ -670,7 +679,7 @@ impl Simulation {
             &mut self.houses,
             &mut self.power_states,
             target,
-            ares,
+            rules.refreshes_temporal_factories(),
         );
         // 0x0071B167..0x0071B175: with a current House (`0x00A83D4C`), the
         // victim's Deselect (vt+0x150, `ObjectClass::Deselect`).
@@ -906,7 +915,7 @@ impl Simulation {
                     &mut self.houses,
                     &mut self.power_states,
                     head,
-                    rules.ares_form(),
+                    rules.refreshes_temporal_factories(),
                 );
                 return;
             }
@@ -928,7 +937,34 @@ impl Simulation {
         }
         // 0x0071A84E..0x0071A88A: the chain first, then the head's own weapon.
         let chain = link.next.map_or(0, |next| {
-            temporal_chain_damage(&self.substrate, &self.interner, next, 1, rules)
+            if rules.phobos() {
+                let scope_depth = self.object_placement_scope_depth();
+                let mut owners = TemporalChainOwners {
+                    object_placement_scope_depth: scope_depth,
+                    substrate: &mut self.substrate,
+                    interner: &mut self.interner,
+                    terrain_objects: &mut self.terrain_objects,
+                    ore_growth_config: &self.ore_growth_config,
+                    ore_growth_state: &mut self.ore_growth_state,
+                    session: &self.session,
+                    rng: &mut self.scenario_rng,
+                    native_unique_ids: &mut self.native_unique_ids,
+                    alliances: &self.house_alliances,
+                    lifecycle_test_events: &mut self.lifecycle_test_events,
+                    sounds: &mut self.sound_events,
+                    projectiles: &mut self.projectiles,
+                    houses: &self.houses,
+                    resolved_terrain: &mut self.map.resolved_terrain,
+                    shared_cell_dummy: &self.map.shared_cell_dummy,
+                    overlay_grid: &mut self.map.overlay_grid,
+                    smudge_grid_slot: &mut self.map.smudge_grid,
+                    dirty_cells: &mut self.dirty_cells,
+                    alpha_shapes: &mut self.alpha_shapes,
+                };
+                phobos_temporal_chain_damage(&mut owners, next, rules)
+            } else {
+                temporal_chain_damage(&self.substrate, &self.interner, next, 1, rules)
+            }
         });
         let damage = temporal_owner_damage(&self.substrate.entities, &self.interner, head, rules);
         let remaining = link.warp_remaining.wrapping_sub(damage.wrapping_add(chain));
@@ -1000,22 +1036,212 @@ fn temporal_chain_damage(
     temporal_owner_damage(&substrate.entities, interner, attacker, rules).wrapping_add(rest)
 }
 
-/// `Owner->GetWeapon(Owner->SelectWeapon(0))->Damage` (vtable `+0x2E4`
-/// then `+0x3F8`, `0x0071A860..0x0071A87B`): the current weapon's raw
-/// `Damage=`, the elite weapon when elite, with no firepower bonus, armor
-/// or Verses.
-fn temporal_owner_damage(
+/// The owners the Phobos Temporal chain helper uses: the restricted AttachEffect
+/// armor read creates and changes animation state, so the helper takes those
+/// owners together rather than the whole simulation.
+struct TemporalChainOwners<'a> {
+    object_placement_scope_depth: u32,
+    substrate: &'a mut ObjectSubstrate,
+    interner: &'a mut StringInterner,
+    terrain_objects: &'a mut TerrainObjectStore,
+    ore_growth_config: &'a OreGrowthConfig,
+    ore_growth_state: &'a mut OreGrowthState,
+    session: &'a ScenarioSession,
+    rng: &'a mut SimRng,
+    native_unique_ids: &'a mut Option<NativeUniqueIdCursor>,
+    alliances: &'a HouseAlliances,
+    lifecycle_test_events: &'a mut LifecycleTestEvents,
+    sounds: &'a mut FrameChannel<SimSoundEvent>,
+    projectiles: &'a mut ProjectileStore,
+    houses: &'a Houses,
+    resolved_terrain: &'a mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &'a SharedCellDummy,
+    overlay_grid: &'a mut Option<OverlayGrid>,
+    smudge_grid_slot: &'a mut Option<SmudgeGrid>,
+    dirty_cells: &'a mut DirtyCells,
+    alpha_shapes: &'a mut AlphaShapes,
+}
+
+/// The Phobos `TemporalClass_GetWarpPerStep` restricted-effect armor read
+/// (`Ext/Techno/Hooks.cpp:2298-2379`, `CalculateArmorMultipliers` default
+/// `realHit=false`): it consumes the per-effect chance draws but does not
+/// restart armor-multiplier delays or spawn HitAnims.
+fn temporal_armor_multiplier(
+    owners: &mut TemporalChainOwners<'_>,
+    target_id: u64,
+    warhead: &WarheadType,
+    source_house: Option<crate::sim::intern::InternedId>,
+    rules: &RuleSet,
+) -> f64 {
+    let warhead_id = owners.interner.intern(warhead.id.as_str());
+    crate::sim::attach_effect::attach_effect_armor_multiplier(
+        owners.object_placement_scope_depth,
+        owners.substrate,
+        owners.interner,
+        owners.terrain_objects,
+        owners.ore_growth_config,
+        owners.ore_growth_state,
+        owners.session,
+        owners.rng,
+        owners.native_unique_ids,
+        owners.alliances,
+        owners.lifecycle_test_events,
+        owners.sounds,
+        owners.projectiles,
+        owners.houses,
+        owners.resolved_terrain,
+        owners.shared_cell_dummy,
+        owners.overlay_grid,
+        owners.smudge_grid_slot,
+        owners.dirty_cells,
+        owners.alpha_shapes,
+        target_id,
+        Some(warhead_id),
+        source_house,
+        rules,
+        false,
+    )
+}
+
+/// Phobos replaces `SumChainDamage @ 0x0071AB10` with
+/// `TemporalClass_GetWarpPerStep` (`Ext/Techno/Hooks.cpp:2298-2379`).
+/// Native `TemporalClass::Update @ 0x0071A84E` passes the head's `next`
+/// (`+0x44`) and count 1; the hook checks `helperCount > 50` before
+/// incrementing, so it processes at most 50 helper links and never the
+/// head. The head's own raw weapon damage stays at `0x0071A876..0x0071A88A`.
+fn phobos_temporal_chain_damage(
+    owners: &mut TemporalChainOwners<'_>,
+    first_helper: u64,
+    rules: &RuleSet,
+) -> i32 {
+    let first_source_house = owners
+        .substrate
+        .entities
+        .get(first_helper)
+        .map(GameEntity::owner);
+    let mut current = Some(first_helper);
+    let mut helper_count = 1_i32;
+    let mut sum = 0_i32;
+    while let Some(attacker) = current {
+        if helper_count > PHOBOS_TEMPORAL_HELPER_LIMIT {
+            break;
+        }
+        helper_count += 1;
+        let Some(link) = Simulation::temporal_link(&owners.substrate, attacker).copied() else {
+            break;
+        };
+        current = link.next;
+        let Some(weapon) = temporal_owner_weapon(
+            &owners.substrate.entities,
+            &owners.interner,
+            attacker,
+            rules,
+            true,
+        ) else {
+            continue;
+        };
+        let mut warp_per_step = weapon.damage;
+        let Some(warhead) = weapon
+            .warhead
+            .as_deref()
+            .and_then(|name| rules.warhead(name))
+        else {
+            sum = sum.wrapping_add(warp_per_step);
+            continue;
+        };
+        let apply_multiplier = warhead
+            .temporal_apply_multiplier()
+            .unwrap_or(rules.combat_damage.temporal_apply_multiplier);
+        let apply_versus = warhead
+            .temporal_apply_versus()
+            .unwrap_or(rules.combat_damage.temporal_apply_versus);
+        if apply_multiplier && let Some(owner) = owners.substrate.entities.get(attacker) {
+            let firepower = crate::sim::combat::crit::current_firepower_multiplier(
+                &owners.substrate.entities,
+                &owners.interner,
+                &owners.houses,
+                rules,
+                owner,
+            );
+            warp_per_step = crate::sim::attach_effect::scale_i32(warp_per_step, firepower);
+        }
+        if warp_per_step > 0
+            && let Some(target_id) = link.target
+        {
+            let target_facts = owners.substrate.entities.get(target_id).and_then(|target| {
+                owners
+                    .interner
+                    .object_type(target.type_ref(), rules)
+                    .map(|object| {
+                        (
+                            target.category(),
+                            target.is_deployed(),
+                            crate::sim::infantry::is_prone_for_damage(target),
+                            object.armor_id(),
+                        )
+                    })
+            });
+            if let Some((category, deployed, prone, armor_id)) = target_facts {
+                let mut multiplier = 1.0_f64;
+                if apply_multiplier {
+                    let ae_armor = temporal_armor_multiplier(
+                        owners,
+                        target_id,
+                        warhead,
+                        first_source_house,
+                        rules,
+                    );
+                    let armor = crate::sim::combat::current_armor_multiplier(
+                        &owners.substrate.entities,
+                        &owners.interner,
+                        &owners.houses,
+                        rules,
+                        target_id,
+                        ae_armor,
+                    );
+                    multiplier /= armor;
+                }
+                if apply_versus {
+                    if category == EntityCategory::Infantry {
+                        if deployed {
+                            multiplier *= warhead.phobos_damage_deployed();
+                        } else if prone {
+                            multiplier *= warhead.prone_damage_f64;
+                        }
+                    }
+                    warp_per_step = crate::sim::combat::damage::kernel::apply_warhead_damage(
+                        warp_per_step,
+                        warhead.cell_spread_f64,
+                        warhead.percent_at_max_f64,
+                        warhead.interaction(armor_id).multiplier(),
+                        0,
+                        owners.session.no_damage(),
+                        rules.combat_damage.max_damage,
+                    );
+                }
+                warp_per_step = crate::sim::attach_effect::scale_i32(warp_per_step, multiplier);
+            }
+        }
+        sum = sum.wrapping_add(warp_per_step);
+    }
+    sum
+}
+
+/// The owner's current weapon (`Owner->SelectWeapon(0)` -> `GetWeapon`), or
+/// Ares's warp weapon slot when `ares_warp_slot` is requested by the Phobos
+/// chain hook (`AresHelper::CanUseAres ? WeaponIndex_Warp : SelectWeapon(0)`).
+fn temporal_owner_weapon<'r>(
     entities: &EntityStore,
     interner: &StringInterner,
     attacker: u64,
-    rules: &RuleSet,
-) -> i32 {
-    let Some((entity, hot)) = entities.get_with_hot(attacker) else {
-        return 0;
-    };
-    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
-        return 0;
-    };
+    rules: &'r RuleSet,
+    ares_warp_slot: bool,
+) -> Option<&'r crate::rules::weapon_type::WeaponType> {
+    if ares_warp_slot && rules.ares() {
+        return ares_warp_weapon(entities, interner, attacker, rules);
+    }
+    let (entity, hot) = entities.get_with_hot(attacker)?;
+    let object = interner.object_type(entity.type_ref(), rules)?;
     let facts = crate::sim::combat::combat_weapon::attacker_facts(entity, hot.mission(), object);
     let index = crate::sim::combat::combat_weapon::what_weapon_should_i_use(
         rules,
@@ -1029,6 +1255,19 @@ fn temporal_owner_damage(
         },
     );
     crate::sim::combat::combat_weapon::get_weapon(entity, object, index, entities, rules, interner)
+}
+
+/// `Owner->GetWeapon(Owner->SelectWeapon(0))->Damage` (vtable `+0x2E4`
+/// then `+0x3F8`, `0x0071A860..0x0071A87B`): the current weapon's raw
+/// `Damage=`, the elite weapon when elite, with no firepower bonus, armor
+/// or Verses.
+fn temporal_owner_damage(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    attacker: u64,
+    rules: &RuleSet,
+) -> i32 {
+    temporal_owner_weapon(entities, interner, attacker, rules, false)
         .map_or(0, |weapon| weapon.damage)
 }
 
@@ -1119,7 +1358,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -1130,6 +1368,7 @@ impl Simulation {
                 location,
                 None,
                 rules,
+                Some(&self.houses),
             );
         }
         // 0x0071A917..0x0071A978: a Trainable attacker gains
@@ -1535,36 +1774,33 @@ impl Simulation {
     /// DecideUnitFate (`0x004723E4..0x004723F3`).
     /// Ordinary Stop only clears TarCom; the due Attack handler invokes this
     /// before its cadence draw. Native deadline/LetGo controls are retained in
-    /// `tools/spatial_oracle/temporal_stop.json`. `ares` is the game's
-    /// `RuleSet::ares_form`, for [`Self::temporal_let_go`].
+    /// `tools/spatial_oracle/temporal_stop.json`.
     pub(crate) fn temporal_release_if_warping(
         substrate: &mut ObjectSubstrate,
         houses: &mut Houses,
         power_states: &mut PowerStates,
         attacker: u64,
-        ares: bool,
+        refresh_factories: bool,
     ) {
         if substrate
             .entities
             .get(attacker)
             .is_some_and(|entity| entity.temporal().is_warping_someone())
         {
-            Self::temporal_let_go(substrate, houses, power_states, attacker, ares);
+            Self::temporal_let_go(substrate, houses, power_states, attacker, refresh_factories);
         }
     }
 
     /// `TemporalClass::LetGo @ 0x0071ABC0`: a head hands the chain and its
     /// progress to the next attacker, a lone head frees the target (a building
     /// comes back online), a chained link unlinks. LetGo never idles its own
-    /// attacker. `ares` is the game's `RuleSet::ares_form`: the building's
-    /// return queues the Ares factory refresh
-    /// ([`ObjectSubstrate::set_building_online_for_temporal`]).
+    /// attacker. Only the last release can bring a factory back online.
     pub(crate) fn temporal_let_go(
         substrate: &mut ObjectSubstrate,
         houses: &mut Houses,
         power_states: &mut PowerStates,
         attacker: u64,
-        ares: bool,
+        refresh_factories: bool,
     ) {
         // The link as the let-go read it: the walk below rewrites it and its
         // neighbours through `substrate`.
@@ -1583,7 +1819,7 @@ impl Simulation {
                     }
                 } else if let Some(target) = link.target {
                     substrate.clear_temporal_target(target);
-                    substrate.set_building_online_for_temporal(target, true, ares); //71AC3D
+                    substrate.set_building_online_for_temporal(target, true, refresh_factories);
                     if let Some(owner) = substrate.entities.get(target).and_then(|entity| {
                         (entity.category() == EntityCategory::Structure).then_some(entity.owner())
                     }) {
@@ -1753,7 +1989,7 @@ pub(crate) fn temporal_pointer_expired(
             &mut *houses,
             &mut *power_states,
             listener,
-            rules.ares_form(),
+            rules.refreshes_temporal_factories(),
         );
     } else if target == Some(expired) {
         substrate.temporal_clear_fields(listener);
@@ -1771,20 +2007,25 @@ impl Simulation {
     /// TemporalClass returns to the gunner, which lets go of the IFV's victim
     /// (`0x00746557`).
     /// Returns whether the manager moved, so the passenger owner can run
-    /// the callback's conditional burst/GetROF/rearm continuation. `ares` is
-    /// the game's `RuleSet::ares_form`, for [`Self::temporal_let_go`].
+    /// the callback's conditional burst/GetROF/rearm continuation.
     pub(crate) fn temporal_remove_gunner(
         substrate: &mut ObjectSubstrate,
         houses: &mut Houses,
         power_states: &mut PowerStates,
         ifv: u64,
         gunner: u64,
-        ares: bool,
+        refresh_factories: bool,
     ) -> bool {
         if !substrate.temporal_move_link(ifv, gunner) {
             return false;
         }
-        Self::temporal_release_if_warping(substrate, houses, power_states, gunner, ares);
+        Self::temporal_release_if_warping(
+            substrate,
+            houses,
+            power_states,
+            gunner,
+            refresh_factories,
+        );
         true
     }
 
@@ -1811,7 +2052,6 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.map.resolved_terrain,
             &self.map.shared_cell_dummy,
             &mut self.map.overlay_grid,
@@ -1822,6 +2062,7 @@ impl Simulation {
             coord,
             z_adjust,
             rules,
+            Some(&self.houses),
         )
     }
 }
@@ -1842,7 +2083,6 @@ pub(crate) fn spawn_once_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1853,6 +2093,7 @@ pub(crate) fn spawn_once_anim(
     coord: AnimWorldCoord,
     z_adjust: Option<i32>,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     if anim_name.is_empty() {
         return;
@@ -1880,7 +2121,6 @@ pub(crate) fn spawn_once_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -1890,6 +2130,7 @@ pub(crate) fn spawn_once_anim(
         rules,
         descriptor,
         coord,
+        houses,
     ) {
         Ok(anim) => anim,
         Err(error) => {
@@ -1961,7 +2202,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -1994,7 +2234,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -2079,7 +2318,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -2114,33 +2352,7 @@ impl Simulation {
                 .get(id)
                 .is_some_and(|entity| entity.navigation.nav_com().is_some());
         if clears_destination {
-            assign_null_destination(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
-                id,
-                rules,
-            );
+            self.assign_null_destination(id, rules);
             self.apply_call_follow_ups(rules, &mut ctx.effects);
         }
         true
@@ -2164,7 +2376,6 @@ fn warp_foot_sparkle(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -2206,7 +2417,6 @@ fn warp_foot_sparkle(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -2217,6 +2427,7 @@ fn warp_foot_sparkle(
         coord,
         None,
         rules,
+        None,
     );
 }
 
@@ -2238,7 +2449,6 @@ fn temporal_building_sparkle(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -2312,7 +2522,6 @@ fn temporal_building_sparkle(
                     lifecycle_test_events,
                     sounds,
                     projectiles,
-                    waves,
                     resolved_terrain,
                     shared_cell_dummy,
                     overlay_grid,
@@ -2323,6 +2532,7 @@ fn temporal_building_sparkle(
                     coord,
                     Some(PORT_ANIM_Z_ADJUST),
                     rules,
+                    None,
                 );
             }
         }
@@ -2341,7 +2551,6 @@ fn temporal_building_sparkle(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -2352,6 +2561,7 @@ fn temporal_building_sparkle(
             building_coord,
             None,
             rules,
+            None,
         );
     }
 }

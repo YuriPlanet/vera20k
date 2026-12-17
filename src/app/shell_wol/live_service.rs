@@ -286,11 +286,14 @@ impl OnlineCleanup {
         }
         if retired.service.logging_out.is_none()
             && retired.service.match_id.is_none()
-            && retired.service.finishing.is_none()
-            && retired.service.leaving.is_none()
+            && retired.service.cleanup_settled()
         {
-            // A completed logout returns above; initial retirement still
-            // needs to issue it after any finish/leave acknowledgement.
+            // A launcher lent us its session for one match. Once finish or
+            // leave settles, stop the worker and keep the launcher signed in.
+            if retired.service.spawned() {
+                retired.service.stopping.store(true, Ordering::Release);
+                return Some(now + POLL_INTERVAL);
+            }
             retired.service.begin_logout(now);
         }
         retired.service.begin_finish(now);

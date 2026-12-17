@@ -170,6 +170,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Rocker amplitude](phobos-rocker-amplitude.md) (`Rocker.AmplitudeMultiplier` and `Rocker.AmplitudeOverride` per warhead)
 - [Warhead Jumpjet overrides](phobos-jumpjet-overrides.md) (nine nullable `Jumpjet*` keys per warhead, applied by Magnetron-style Jumpjet lifts)
 - [Parasite grapple and particle overrides](phobos-parasite-grapple.md) (`Parasite.GrappleAnim`, `Parasite.ParticleSystem`, `Parasite.DisableParticleSystem` and `Parasite.CullingTarget`, globally and per warhead)
+- [Temporal damage and Psychedelic stacking](phobos-temporal-psychedelic.md) (`Temporal.ApplyVersus`, `Temporal.ApplyMultiplier`, `Damage.Deployed` and `Psychedelic.StackingMode`, globally and per warhead)
 - [Airstrike flare](phobos-airstrike-flare.md) (`LaserTargetColor` and `AirstrikeLineColor` per TechnoType, and the line depth fix)
 - [AttachEffect](phobos-attach-effect.md) (`[AttachEffectTypes]` catalog, warhead and TechnoType attach lists, stat multipliers, tint, discard conditions, expire/revenge/reflect weapons and the weapon-side gates)
 - [Critical hits](phobos-critical-hit.md) (per-warhead `Crit.*` chance, extra damage, second warhead and animations, `ImmuneToCrit`, rank abilities)
@@ -189,6 +190,12 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Warhead flash rules and combat lights](phobos-warhead-combat-light.md) (`[AudioVisual]` and per-warhead `CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`, plus `CombatLightChance` and `CLIsBlack`)
 - [Custom electric bolts](phobos-electric-bolt.md) (`Bolt.Disable1/2/3`, `Bolt.Arcs`, `Bolt.Duration`, `Bolt.FollowFLH`, and `EBoltZAdjust`/`EBoltZAdjust.ClampInitialDepthForBuilding` globally and per weapon)
 - [FireOnce reset, charge turret delays and aircraft passenger kick-out](phobos-fireonce-charge-kick.md) (`FireOnce.ResetSequence`, `ChargeTurret.Delays` and `KickOutPassengers` with `[General] AircraftWeapon.KickOutPassengers`)
+- [Delayed automatic attacks on mind-controlled units](phobos-mind-control-threat-delay.md) (`[General]` and per-warhead `MindControl.ThreatDelay`)
+- [Nonprovocative warheads](phobos-nonprovocative-warheads.md) (`[Warhead] Nonprovocative`)
+- [Berserk on allies](phobos-allow-berzerk-on-allies.md) (`[CombatDamage] AllowBerzerkOnAllies`)
+- [Fire child animations and debris water impact](phobos-anim-fire-and-water.md) (`Scorch=`/`Flamer=` `SmallFire*`/`LargeFire*` keys, `FireAnimDisallowedLandTypes`, `ConstrainFireAnimsToCellSpots`, `AttachFireAnimsToParent`, plus `ExplodeOnWater`, `Warhead.Detonate`, `WakeAnim`, `SplashAnims*` and `ExtraShadow`)
+- [Animation weapons, damage and attachment](phobos-animation-weapon-attach.md) (`Animation.Weapon=`, Phobos `Damage.*` keys, `AttachedAnimPosition=` and `Layer.UseObjectLayer=`)
+- [Crater ore destruction and detached anim report](phobos-anim-crater-sound.md) (`[General] AnimCraterDestroyTiberium`, per-animation `Crater.DestroyTiberium` and `DetachedReport`)
 
 ## Reference only
 

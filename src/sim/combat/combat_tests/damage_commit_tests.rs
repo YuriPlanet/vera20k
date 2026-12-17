@@ -51,29 +51,31 @@ fn gsi_04_10_projectile_inert_suppresses_bridge_ore_and_collector_rng() {
 #[test]
 fn lifecycle_authority_immediate_combat_death_reaches_uninit_without_precleanup() {
     let rules = test_rules();
-    let mut store = EntityStore::new();
+    let mut sim = crate::sim::world::Simulation::new();
+    let store = &mut sim.substrate.entities;
 
     let mut dead = make_entity(1, "MTNK", 5, 5, 0);
-    dead.seldom.selection.set_selected_for_test(true);
     dead.navigation
         .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(9, 9)));
-    dead.seldom.in_logic_vector.set_for_test(true);
     dead.seldom.radio_contacts.insert(2);
-    insert_marked(&mut store, dead);
+    insert_marked(store, dead);
+    store.set_selected_for_test(1, true);
     store
         .attack_target_mut_for_test(1)
         .unwrap()
         .set_for_test(Some(TargetKind::Entity(2)));
 
     let observer = make_entity(2, "MTNK", 6, 5, 300);
-    insert_live(&mut store, observer);
+    insert_live(store, observer);
     store
         .attack_target_mut_for_test(2)
         .unwrap()
         .set_for_test(Some(TargetKind::Entity(1)));
 
+    assert!(sim.register_live_object(1));
+    let store = &mut sim.substrate.entities;
     let mut interner = test_interner();
-    let result = run_combat_death_handoff(&mut store, &rules, &mut interner, &[1], &[]);
+    let result = run_combat_death_handoff(store, &rules, &mut interner, &[1], &[]);
 
     assert_eq!(result.immediate_uninit_ids, vec![1]);
     assert_eq!(result.despawned_ids, vec![1]);
@@ -86,10 +88,7 @@ fn lifecycle_authority_immediate_combat_death_reaches_uninit_without_precleanup(
         !dead_status.is_dying(),
         "immediate UnInit, not combat, owns the death gate"
     );
-    assert!(
-        dead.seldom.selection.is_selected(),
-        "UnInit owns deselection"
-    );
+    assert!(store.is_selected(1), "UnInit owns deselection");
     assert!(
         store.attack_target_of(1).is_some(),
         "UnInit owns attack cleanup"
@@ -99,7 +98,7 @@ fn lifecycle_authority_immediate_combat_death_reaches_uninit_without_precleanup(
         "UnInit owns movement cleanup"
     );
     assert!(
-        dead.seldom.in_logic_vector.is_member(),
+        sim.substrate.logic.contains(1),
         "UnInit owns LogicVector removal"
     );
     assert!(dead_status.is_object_alive());
@@ -134,11 +133,11 @@ fn lifecycle_authority_combat_leaves_transport_cargo_for_carrier_uninit() {
     passenger.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::inside_for_test(
         1, false,
     ));
-    passenger.seldom.selection.set_selected_for_test(true);
     passenger
         .navigation
         .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(9, 9)));
     insert_live(&mut store, passenger);
+    store.set_selected_for_test(2, true);
     store
         .attack_target_mut_for_test(2)
         .unwrap()
@@ -158,7 +157,7 @@ fn lifecycle_authority_combat_leaves_transport_cargo_for_carrier_uninit() {
     assert_eq!(passenger_core.health().current(), 125);
     assert!(!passenger_core.status().is_dying());
     assert_eq!(passenger.passenger_role().inside_transport_id(), Some(1));
-    assert!(passenger.seldom.selection.is_selected());
+    assert!(store.is_selected(2));
     assert!(store.attack_target_of(2).is_some());
     assert!(passenger.navigation.nav_com().is_some());
 }

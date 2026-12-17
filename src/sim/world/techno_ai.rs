@@ -42,10 +42,10 @@ use common_body::techno_common_post;
 use common_body::techno_common_steps;
 use common_body::unit_techno_bracket;
 pub(super) use common_body::{
-    allied_target_drops_entity, behind_indicator_cell, behind_indicator_coord,
-    behind_indicator_may_act, combat_damage_heals, house_heal_frame, house_heals,
-    illegal_target_drop_frame, illegal_target_drops, off_mission_clear_drops, stage_step,
-    target_reach_acts, target_reach_asks,
+    Healing, TargetWatch, behind_indicator_cell, behind_indicator_coord, behind_indicator_may_act,
+    charge_turret_step, combat_damage_heals, house_heal_frame, house_heals,
+    illegal_target_drop_frame, illegal_target_drops, off_mission_clear_drops, retained_target,
+    stage_step, target_reach_acts, target_reach_asks,
 };
 pub(crate) use foot_patrol::PatrolPost;
 mod mission_handlers;
@@ -60,20 +60,17 @@ pub(in crate::sim::world) use mission_handlers::steady_due_handler;
 pub use mission_handlers::techno_unlimbo_idle_mode;
 #[cfg(any(test, feature = "test-support"))]
 use mission_handlers::*;
+pub(in crate::sim::world) use scan_batch::ScanAnswer;
 pub(crate) use scan_batch::ScanBatch;
-pub(in crate::sim::world) use scan_batch::{AdmissionScan, ScanAnswer};
 pub(super) use target_scan::PASSIVE_SCAN_CONSTRUCTION_DELAY_FRAMES;
 pub use target_scan::PassiveScan;
 pub(crate) use target_scan::direct_greatest_threat;
 pub(super) use target_scan::passive_block_acts;
 pub(crate) use target_scan::passive_target_acquire;
 pub(crate) use target_scan::scan as retaliate_and_scan;
-pub(super) use target_scan::{
-    PlannedPassiveScan, commit_planned_passive_scan, plan_passive_scan,
-};
+pub(super) use target_scan::{PlannedPassiveScan, commit_planned_passive_scan, plan_passive_scan};
 pub(crate) use target_scan::{can_fire_at, weapon_at_index};
 
-use target_scan::can_acquire_target;
 pub use target_scan::passive_acquire_step;
 
 use super::{FrameAdvanceError, techno_ai_cloak, turret_rotate_sound};
@@ -580,7 +577,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -753,7 +749,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -780,7 +775,6 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.lighting_sources,
                 &mut self.projectiles,
-                &mut self.waves,
                 &self.houses,
                 &self.effect_anims,
                 &mut self.map.resolved_terrain,
@@ -795,15 +789,7 @@ impl Simulation {
                 impact,
             );
         }
-        self.finish_logic_bullet(
-            id,
-            &result.detonations,
-            Vec::new(),
-            terminal,
-            rules,
-            ctx,
-            &mut outcome,
-        );
+        self.finish_logic_bullet(id, &result.detonations, terminal, rules, ctx, &mut outcome);
         outcome
     }
 
@@ -814,17 +800,15 @@ impl Simulation {
         &mut self,
         id: u64,
         detonations: &[crate::sim::projectile::ProjectileDetonation],
-        prepared_areas: Vec<Option<crate::sim::combat::combat_aoe::PreparedArea>>,
         terminal: bool,
         rules: &RuleSet,
         ctx: &mut ObjectAiCtx<'_>,
         outcome: &mut ObjectAiOutcome,
     ) {
-        outcome.bridge_state_changed |= self.commit_logic_projectile_detonations_with_areas(
+        outcome.bridge_state_changed |= self.commit_logic_projectile_detonations(
             rules,
             ctx.overlay_registry,
             detonations,
-            prepared_areas,
             &mut ctx.effects,
         );
         if terminal {
@@ -850,18 +834,10 @@ impl Simulation {
     ) -> ObjectAiOutcome {
         let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::BULLETS);
         let mut outcome = ObjectAiOutcome::visited();
-        let (updated, detonations, prepared_areas) = prepared.into_commit();
+        let (updated, detonations) = prepared.into_commit();
         self.projectiles.commit_pure_flight(id, updated);
         // A prepared turn always detonated or expired.
-        self.finish_logic_bullet(
-            id,
-            &detonations,
-            prepared_areas,
-            true,
-            rules,
-            ctx,
-            &mut outcome,
-        );
+        self.finish_logic_bullet(id, &detonations, true, rules, ctx, &mut outcome);
         outcome
     }
 
@@ -999,19 +975,14 @@ impl Simulation {
             let _classify_guard = crate::sim::world::unit_ai_profile::Guard::new(
                 crate::sim::world::unit_ai_profile::CLASSIFY,
             );
-            classify_object(
-                &self.substrate.logic,
-                &self.substrate.entities,
-                &self.substrate.anims,
-                &self.substrate.voxel_anims,
-                &self.substrate.spotlights,
-                &self.substrate.particle_systems,
-                &self.terrain_objects,
-                &self.projectiles,
-                &self.waves,
-                self.map.smudge_grid.as_ref(),
-                id,
-            )
+            self.substrate
+                .object_stores(
+                    &self.terrain_objects,
+                    &self.projectiles,
+                    &self.waves,
+                    self.map.smudge_grid.as_ref(),
+                )
+                .kind_of(id)
         };
         // These kinds' whole turn is this dispatch.
         let _area = {
@@ -1131,7 +1102,6 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.lighting_sources,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &self.houses,
                     &mut self.map,
                     &mut self.dirty_cells,
@@ -1246,10 +1216,8 @@ impl Simulation {
                 &mut self.native_unique_ids,
                 &mut self.lifecycle_test_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &self.houses,
                 self.map.resolved_terrain.as_ref(),
-                self.map.smudge_grid.as_ref(),
                 &mut self.alpha_shapes,
                 self.session.binary_frame(),
                 id,
@@ -1321,11 +1289,10 @@ impl Simulation {
             let finished = crate::sim::animation::tick_dying_animation(
                 self.substrate
                     .entities
-                    .get_mut(id)
-                    .expect("dying object remained present"),
+                    .death_sprite_mut(id)
+                    .and_then(|(_, anim)| anim),
                 sequence_set,
                 self.session.game_options(),
-                self.session.binary_frame(),
             );
             if finished {
                 self.uninit_with_context(
@@ -1499,6 +1466,7 @@ fn techno_ai_shell(
             &mut sim.alpha_shapes,
             id,
             rules,
+            Some(&sim.houses),
         );
         turret_rotate_sample = sample_building_turret_rotation(
             &sim.substrate.entities,
@@ -1600,7 +1568,6 @@ fn techno_ai_shell(
             lifecycle_test_events: &mut sim.lifecycle_test_events,
             sounds: &mut sim.sound_events,
             projectiles: &mut sim.projectiles,
-            waves: &mut sim.waves,
             resolved_terrain: &mut sim.map.resolved_terrain,
             shared_cell_dummy: &sim.map.shared_cell_dummy,
             overlay_grid: &mut sim.map.overlay_grid,
@@ -1656,18 +1623,13 @@ fn techno_ai_shell(
     // Techno6F9F6E..9F precedes veterancy promotion, missions and acquisition for every
     // Techno category. object_ai_visit_one excludes the entry-active Tube leaf
     // before this common owner. Actual health and this retained estimate differ.
-    let frame = sim.session.binary_frame();
-    if let Some(slot) = sim.substrate.entities.slot_of(id) {
-        let actual_health = sim.substrate.entities.health_at(slot).current();
-        if sim
-            .substrate
-            .entities
-            .estimated_health_at(slot)
-            .recovers(actual_health, frame)
-            && let Some(estimated) = sim.substrate.entities.estimated_health_mut(id)
-        {
-            estimated.recover(actual_health, frame);
-        }
+    if sim
+        .substrate
+        .entities
+        .recover_estimated_health(id, None, sim.session.binary_frame())
+    {
+        // A full visit also invalidates the actor's current turn plan.
+        sim.substrate.entities.wake(id);
     }
     match category {
         EntityCategory::Unit => {
@@ -1964,33 +1926,7 @@ fn techno_ai_shell(
                 .health(id)
                 .is_some_and(|health| health.current() == 0)
             {
-                clear_building_damage_fire_slots(
-                    sim.object_placement_scope_depth(),
-                    &mut sim.substrate,
-                    &mut sim.interner,
-                    &sim.building_upgrade_art_names,
-                    &mut sim.terrain_objects,
-                    &sim.ore_growth_config,
-                    &mut sim.ore_growth_state,
-                    &sim.session,
-                    &mut sim.scenario_rng,
-                    &mut sim.native_unique_ids,
-                    &mut sim.fog,
-                    &mut sim.lifecycle_test_events,
-                    &mut sim.sound_events,
-                    &mut sim.projectiles,
-                    &mut sim.waves,
-                    &mut sim.expiry_listeners,
-                    &mut sim.map.resolved_terrain,
-                    &sim.map.shared_cell_dummy,
-                    &mut sim.map.overlay_grid,
-                    &mut sim.map.smudge_grid,
-                    &mut sim.dirty_cells,
-                    &sim.power_states,
-                    &mut sim.alpha_shapes,
-                    id,
-                    rules,
-                );
+                sim.clear_building_damage_fire_slots(id, rules);
                 let ready = sim.substrate.entities.get(id).is_some_and(|entity| {
                     entity
                         .building
@@ -2225,7 +2161,24 @@ fn techno_ai_shell(
                 );
                 sim.apply_call_follow_ups(rules, &mut ctx.effects);
             }
+            let frame = sim.session.binary_frame();
+            crate::sim::aircraft::kratos_attitude::on_update(
+                &mut sim.substrate.entities,
+                &sim.interner,
+                sim.map.resolved_terrain.as_ref(),
+                rules,
+                frame,
+                id,
+            );
             if !techno_common_steps(sim, id, rules, ctx.overlay_registry, &mut ctx.effects, None) {
+                kratos_aircraft_update_end(
+                    &mut sim.substrate.entities,
+                    &sim.interner,
+                    sim.session.binary_frame(),
+                    sim.map.resolved_terrain.as_ref(),
+                    rules,
+                    id,
+                );
                 return;
             }
             clear_passive_target_off_mission(
@@ -2243,6 +2196,14 @@ fn techno_ai_shell(
             );
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             if !mission_counter_step(sim, id, rules, ctx, outcome) {
+                kratos_aircraft_update_end(
+                    &mut sim.substrate.entities,
+                    &sim.interner,
+                    sim.session.binary_frame(),
+                    sim.map.resolved_terrain.as_ref(),
+                    rules,
+                    id,
+                );
                 return;
             }
             // MissionClass::AI, inside this slot and before Fly Process
@@ -2253,14 +2214,43 @@ fn techno_ai_shell(
             }
             passive_acquire_step(sim, id, rules, ctx);
             if !techno_after_acquisition(sim, id, rules, ctx, outcome) {
+                kratos_aircraft_update_end(
+                    &mut sim.substrate.entities,
+                    &sim.interner,
+                    sim.session.binary_frame(),
+                    sim.map.resolved_terrain.as_ref(),
+                    rules,
+                    id,
+                );
                 return;
             }
             techno_common_post(sim, id, rules, &mut ctx.effects);
             if rules.phobos() {
                 aircraft_guard::aircraft_unlandable_damage(sim, id, rules, ctx);
             }
+            kratos_aircraft_update_end(
+                &mut sim.substrate.entities,
+                &sim.interner,
+                sim.session.binary_frame(),
+                sim.map.resolved_terrain.as_ref(),
+                rules,
+                id,
+            );
         }
     }
+}
+
+fn kratos_aircraft_update_end(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    frame: u32,
+    terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    id: u64,
+) {
+    crate::sim::aircraft::kratos_attitude::on_update_end(
+        entities, interner, terrain, rules, frame, id,
+    );
 }
 
 #[cfg(all(test, tests_sim_world_techno))]
@@ -2289,7 +2279,6 @@ mod targeting_delay_tests;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::anim_absolute_coord;
-use crate::sim::anim_class::clear_building_damage_fire_slots;
 use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::anim_class::update_building_damage_fire;
 use crate::sim::ares_firestorm::ares_burn_flying_bullet;
@@ -2314,7 +2303,6 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::alpha_shape::update_alpha_shape;
 use crate::sim::world::gap_generator::visit_building_operational;
-use crate::sim::world::lifecycle::classify_object;
 use crate::sim::world::object_sound::object_ai_sounds;
 use crate::sim::world::sim_combat_commit::wave_cell_target_position;
 use crate::sim::world::sim_map_services::map_size_diamond;
@@ -2331,17 +2319,14 @@ pub use common_body::object_seen_by;
 pub(crate) use common_body::object_visible_on_known_cell;
 #[cfg(any(test, feature = "test-support"))]
 pub use mission_handlers::infantry_idle_guard_pick_for_test;
-pub(in crate::sim::world) use scan_batch::admission_view;
 pub use scan_batch::batch_target_scans;
-pub(in crate::sim::world) use scan_batch::batched_scan_objects;
-pub(in crate::sim::world) use scan_batch::batched_scans;
 #[cfg(any(test, feature = "test-support"))]
 pub use scan_batch::batched_scans_used;
 pub(crate) use scan_batch::finish_batched_scans;
 pub(in crate::sim::world) use scan_batch::install_scan_answers;
 pub(crate) use scan_batch::note_disguise_blink_started;
 pub(in crate::sim::world) use scan_batch::release_batched_scan_pick;
-pub use scan_batch::{PatrolReads, PatrolScanSlot, PatrolScans};
+pub use scan_batch::{PatrolReads, PatrolScans};
 pub use target_scan::engage_check;
 pub(crate) use target_scan::greatest_threat_represented;
 pub use target_scan::selected_weapon_fire_error;

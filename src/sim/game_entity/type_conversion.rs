@@ -99,6 +99,7 @@ fn replace_live_type<'w>(
     let actor = entities.get_mut(id)?;
     actor.type_ref = new_type;
     actor.is_voxel = GameEntity::object_uses_voxel(&destination.id, destination, rules);
+    actor.clear_kratos_aircraft_attitude();
     actor.refresh_after_type_store(LiveTypeStore(()), destination, rules);
     if let Some(locomotor) = actor.locomotor.as_mut() {
         locomotor.rebind_type_caches(destination);

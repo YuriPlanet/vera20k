@@ -280,11 +280,7 @@ fn completed_empty_smoke_limbo_clears_every_matching_techno_before_late_drain() 
         insert_particle_system(&mut sim, id);
         assert!(reveal_particle_system(
             &mut sim.substrate,
-            &mut sim.terrain_objects,
             &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
             id
         ));
     }
@@ -377,7 +373,7 @@ fn completed_empty_smoke_limbo_clears_every_matching_techno_before_late_drain() 
     let system = sim.substrate.particle_systems.get(4).unwrap();
     assert!(!system.alive());
     assert!(system.in_limbo());
-    assert!(!system.in_logic_vector());
+    assert!(!sim.in_logic_vector(system.stable_id()));
     assert_eq!(sim.substrate.pending_delete.object_ids(), vec![4]);
     assert_eq!(sim.substrate.display.layer_of(4), None);
     let visited = sim
@@ -463,9 +459,7 @@ fn particle_system_physical_disposal_removes_retained_child_air_entries() {
         &mut sim.native_unique_ids,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         sim.map.resolved_terrain.as_ref(),
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         crate::rules::particle_system_type::ParticleSystemTypeId(0),
         IVec3::new(500, 700, 90),

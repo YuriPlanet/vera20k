@@ -683,6 +683,7 @@ fn open_skirmish_game_options(
     use crate::ui::skirmish_shell::superweapons::SuperweaponPage;
     let rules = MatchRules {
         superweapon_limit: options_profile.superweapon_limit(),
+        production_queue_limit: options_profile.production_queue_limit(),
         terrain_deformation: options_profile.terrain_deformation(),
         fix_original_bugs: options_profile.fix_original_bugs(),
         unit_rebalance: options_profile.unit_rebalance(),
@@ -742,6 +743,7 @@ pub fn close_skirmish_game_options(
     skirmish_shell.set_short_game(rules.short_game);
     let shared_rules_changed = (
         settings.superweapon_limit(),
+        settings.production_queue_limit(),
         settings.terrain_deformation(),
         settings.fix_original_bugs(),
         settings.unit_rebalance(),
@@ -751,6 +753,7 @@ pub fn close_skirmish_game_options(
         settings.automation_allowed(),
     ) != (
         rules.superweapon_limit,
+        rules.production_queue_limit,
         rules.terrain_deformation,
         rules.fix_original_bugs,
         rules.unit_rebalance,
@@ -770,6 +773,7 @@ pub fn close_skirmish_game_options(
         rules.skirmish_cheats,
     );
     settings.set_unit_rebalance(rules.unit_rebalance);
+    settings.set_production_queue_limit(rules.production_queue_limit);
     settings.set_skirmish_rule_switches(
         rules.original_ai,
         rules.building_production_queue,
@@ -781,6 +785,7 @@ pub fn close_skirmish_game_options(
         process_assets.set_terrain_deformation(rules.terrain_deformation);
         process_assets.set_fix_original_bugs(rules.fix_original_bugs);
         process_assets.set_unit_rebalance(rules.unit_rebalance);
+        process_assets.set_production_queue_limit(rules.production_queue_limit);
         process_assets.set_retail_pathfinding(rules.retail_pathfinding);
         process_assets.set_original_ai(rules.original_ai);
         process_assets.set_building_production_queue(rules.building_production_queue);

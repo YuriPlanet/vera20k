@@ -182,7 +182,7 @@ fn stock_tank_bunker_entry_contacts_before_arrival_then_installs() {
             .known(),
         Some(MissionType::Guard)
     );
-    assert!(!unit.seldom.selection.is_selected());
+    assert!(!sim.substrate.entities.is_selected(tank));
 }
 
 #[test]

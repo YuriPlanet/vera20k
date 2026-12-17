@@ -78,9 +78,10 @@ pub fn estimate_zone_threat(
     let (source_raw, source) = decode(index(source)?);
     let (target_raw, target) = decode(target_index);
     let read = |coord: (i16, i16)| {
-        lookup(
-            crate::sim::sim_geo::spatial_threat_index_for_grid(graph.cell_grid(), coord),
-        )
+        lookup(crate::sim::sim_geo::spatial_threat_index_for_grid(
+            graph.cell_grid(),
+            coord,
+        ))
     };
     if source == target {
         let a = read(target_raw)?;
@@ -141,7 +142,8 @@ pub fn estimate_zone_threat(
 }
 
 pub const ZONE_PRECHECK_LEVELS: usize = 3;
-const TOP_LEVEL: usize = 2;
+#[cfg(all(test, tests_sim_pathfinding))]
+const TOP_LEVEL: usize = ZONE_PRECHECK_LEVELS - 1;
 /// Per-terrain-type base cost `Zone_precheck` @ `0x0042C290` adds per hop.
 ///
 /// The native table is the eight f32s at `0x007E3794`
@@ -183,8 +185,9 @@ impl ZoneRecord {
         grid: crate::map::cell_index::CellGrid,
     ) -> Self {
         let mut record = Self::new(zone_id, parent, zone_type);
-        record.native_threat_index =
-            Some(crate::sim::sim_geo::spatial_threat_index_for_grid(grid, seed));
+        record.native_threat_index = Some(crate::sim::sim_geo::spatial_threat_index_for_grid(
+            grid, seed,
+        ));
         record
     }
 
@@ -452,65 +455,10 @@ impl<'de> serde::Deserialize<'de> for FlatEdges {
     }
 }
 
-/// Sentinel packed into [`ZoneLevelGraph::node_meta`] when a zone slot has no
-/// record.
-const NODE_META_NONE: u32 = u32::MAX;
-/// Tag in bits `28..32` indicating the full `records` slot must be consulted
-/// (parent exceeds 28 bits or zone type exceeds 13).
-const NODE_META_FALLBACK_TAG: u32 = 0xE;
-const NODE_META_PARENT_MASK: u32 = 0x0FFF_FFFF;
-
-#[inline]
-fn pack_node_meta(record: Option<ZoneRecord>) -> u32 {
-    match record {
-        None => NODE_META_NONE,
-        Some(rec) => {
-            if rec.parent <= NODE_META_PARENT_MASK && rec.zone_type < NODE_META_FALLBACK_TAG as u8 {
-                (u32::from(rec.zone_type) << 28) | rec.parent
-            } else {
-                NODE_META_FALLBACK_TAG << 28
-            }
-        }
-    }
-}
-
-/// Wire layout matching [`ZoneLevelGraph`] so deserialization populates the
-/// derived compact `node_meta` table without changing saved bytes.
-#[derive(serde::Deserialize)]
-#[serde(rename = "ZoneLevelGraph")]
-struct ZoneLevelGraphWire {
-    records: Vec<Option<ZoneRecord>>,
-    edges: FlatEdges,
-    cell_zone_ids: Vec<ZoneId>,
-    native_padding_zone_ids: BTreeMap<usize, ZoneId>,
-    width: u16,
-    height: u16,
-}
-
-impl From<ZoneLevelGraphWire> for ZoneLevelGraph {
-    fn from(wire: ZoneLevelGraphWire) -> Self {
-        let node_meta = wire.records.iter().copied().map(pack_node_meta).collect();
-        Self {
-            records: wire.records,
-            node_meta,
-            edges: wire.edges,
-            cell_zone_ids: wire.cell_zone_ids,
-            native_padding_zone_ids: wire.native_padding_zone_ids,
-            width: wire.width,
-            height: wire.height,
-        }
-    }
-}
-
 /// One hierarchy level. Index 0 is the invalid sentinel zone.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(from = "ZoneLevelGraphWire")]
 pub struct ZoneLevelGraph {
     records: Vec<Option<ZoneRecord>>,
-    /// Compact 4-byte mirror of `(zone_type, parent)` per slot for hot
-    /// precheck traversal; never serialized or hashed independently.
-    #[serde(skip)]
-    node_meta: Vec<u32>,
     edges: FlatEdges,
     cell_zone_ids: Vec<ZoneId>,
     /// Native Map+70 also has addressable slots beyond our terrain rectangle.
@@ -530,7 +478,6 @@ impl ZoneLevelGraph {
         let slots = zone_count as usize + 1;
         Self {
             records: vec![None; slots],
-            node_meta: vec![NODE_META_NONE; slots],
             edges: FlatEdges::with_slots(slots),
             cell_zone_ids: Vec::new(),
             native_padding_zone_ids: BTreeMap::new(),
@@ -556,7 +503,6 @@ impl ZoneLevelGraph {
         let idx = record.zone_id as usize;
         if idx < self.records.len() {
             self.records[idx] = Some(record);
-            self.node_meta[idx] = pack_node_meta(Some(record));
         }
     }
 
@@ -573,7 +519,6 @@ impl ZoneLevelGraph {
             return false;
         }
         self.records.push(Some(record));
-        self.node_meta.push(pack_node_meta(Some(record)));
         self.edges.push_empty();
         true
     }
@@ -612,7 +557,6 @@ impl ZoneLevelGraph {
         let idx = zone as usize;
         if let Some(Some(record)) = self.records.get_mut(idx) {
             record.parent = parent;
-            self.node_meta[idx] = pack_node_meta(Some(*record));
         }
     }
 
@@ -629,22 +573,6 @@ impl ZoneLevelGraph {
     #[inline]
     pub fn record(&self, zone: ZoneId) -> Option<ZoneRecord> {
         self.records.get(zone as usize).copied().flatten()
-    }
-
-    /// Fast `(zone_type, parent)` lookup from the 4-byte `node_meta` plane.
-    #[inline(always)]
-    fn meta_type_and_parent(&self, zone: ZoneId) -> Option<(u8, ZoneId)> {
-        let packed = *self.node_meta.get(zone as usize)?;
-        if packed == NODE_META_NONE {
-            return None;
-        }
-        let tag = packed >> 28;
-        if tag < NODE_META_FALLBACK_TAG {
-            Some((tag as u8, packed & NODE_META_PARENT_MASK))
-        } else {
-            let rec = self.records.get(zone as usize).copied().flatten()?;
-            Some((rec.zone_type, rec.parent))
-        }
     }
 
     #[inline]
@@ -859,11 +787,7 @@ impl ZoneHierarchy {
     }
 
     /// Levels are passed low-to-high: level 0, level 1, level 2.
-    pub fn new(
-        level0: ZoneLevelGraph,
-        level1: ZoneLevelGraph,
-        level2: ZoneLevelGraph,
-    ) -> Self {
+    pub fn new(level0: ZoneLevelGraph, level1: ZoneLevelGraph, level2: ZoneLevelGraph) -> Self {
         Self {
             levels: [level0, level1, level2],
             memo: PrecheckMemo::default(),
@@ -1039,7 +963,9 @@ impl FromIterator<ZoneId> for MarkedZones {
 /// zones it marks. A level the memo answered shares the memo's own copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ZonePrecheckResult {
-    levels: [Arc<PrecheckLevelResult>; ZONE_PRECHECK_LEVELS],
+    // A windowed search goes straight from the coarse route to cell A*.
+    // The full ladder used by retries and cost queries populates every level.
+    levels: [Option<Arc<PrecheckLevelResult>>; ZONE_PRECHECK_LEVELS],
     #[cfg(any(test, feature = "test-support"))]
     pub pops: Vec<(usize, ZoneId, u32, u32)>,
 }
@@ -1047,7 +973,10 @@ pub struct ZonePrecheckResult {
 impl ZonePrecheckResult {
     /// `level`'s route, start zone first.
     pub fn route(&self, level: usize) -> &[ZoneId] {
-        &self.levels[level].path
+        self.levels
+            .get(level)
+            .and_then(Option::as_ref)
+            .map_or(&[], |route| route.path.as_slice())
     }
 
     /// Every level's route, level 0 first.
@@ -1057,7 +986,14 @@ impl ZonePrecheckResult {
 
     /// The zones `level`'s route marks.
     pub fn marked(&self, level: usize) -> &MarkedZones {
-        &self.levels[level].marked
+        static EMPTY: MarkedZones = MarkedZones {
+            base_word: 0,
+            bits: Vec::new(),
+        };
+        self.levels
+            .get(level)
+            .and_then(Option::as_ref)
+            .map_or(&EMPTY, |route| &route.marked)
     }
 }
 
@@ -1099,18 +1035,7 @@ fn by_cost(a: &QueuedZone, b: &QueuedZone) -> bool {
     precheck_cost_less(a.cost, b.cost)
 }
 
-/// Integer order for finite non-negative binary32 costs (no-threat searches).
-#[inline(always)]
-fn by_cost_nonneg(a: &QueuedZone, b: &QueuedZone) -> bool {
-    debug_assert_eq!(
-        a.cost.bits() < b.cost.bits(),
-        precheck_cost_less(a.cost, b.cost)
-    );
-    a.cost.bits() < b.cost.bits()
-}
-
-/// Deterministic finite binary32 order for the precheck heap, matching
-/// `X87Chop53::compare == Less` without lifting both operands through x87.
+/// Deterministic order of finite costs in the route heap.
 #[inline(always)]
 fn precheck_cost_less(a: NativeF32Bits, b: NativeF32Bits) -> bool {
     let less = f32::from_bits(a.bits()) < f32::from_bits(b.bits());
@@ -1243,42 +1168,6 @@ fn chop_to_f32(value: f64) -> f32 {
     }
 }
 
-/// Fast edge cost for threat-free searches where `cost_bits` is finite and
-/// non-negative and `base` is from [`ZONE_BASE_COSTS`] (`0` or `1`).
-#[inline(always)]
-fn precheck_edge_cost_no_threat(cost_bits: u32, base: i32, flag: u8) -> NativeF32Bits {
-    // `0x4B80_0000` is `16_777_216.0f32` (`2^24`).
-    if flag == 0 {
-        if base == 0 {
-            return NativeF32Bits::from_bits(cost_bits);
-        }
-        if cost_bits < 0x4B80_0000 {
-            let fast = NativeF32Bits::from_bits(
-                chop_sum_f32(f32::from_bits(cost_bits), base as f32).to_bits(),
-            );
-            debug_assert_eq!(
-                fast,
-                precheck_edge_cost_x87(NativeF32Bits::from_bits(cost_bits), base, 0, 0)
-            );
-            return fast;
-        }
-    } else if cost_bits < 0x4B80_0000 {
-        let mut total = if base == 0 {
-            f64::from(f32::from_bits(cost_bits))
-        } else {
-            chop53_sum(f64::from(base), f64::from(f32::from_bits(cost_bits)))
-        };
-        total = chop53_sum(total, f64::from_bits(EDGE_FLAG_COST.bits()));
-        let fast = NativeF32Bits::from_bits(chop_to_f32(total).to_bits());
-        debug_assert_eq!(
-            fast,
-            precheck_edge_cost_x87(NativeF32Bits::from_bits(cost_bits), base, 0, flag)
-        );
-        return fast;
-    }
-    precheck_edge_cost_x87(NativeF32Bits::from_bits(cost_bits), base, 0, flag)
-}
-
 /// One level search's answer: its route and the zones the route marks.
 #[derive(Debug, PartialEq, Eq)]
 struct PrecheckLevelResult {
@@ -1288,62 +1177,7 @@ struct PrecheckLevelResult {
     pops: Vec<(usize, ZoneId, u32, u32)>,
 }
 
-/// Complete threat-free top-level shortest-path tree from `start`.
-/// Because top-level Dijkstra never inspects the goal until a zone is popped
-/// and every cost improvement strictly lowers `best[z]`, the last record
-/// pushed for each reachable zone is its unique first-popped record; following
-/// `parents` from any goal back to `start` reproduces the exact route.
-const SPT_NO_PARENT: ZoneId = ZoneId::MAX;
-
-struct Level2Spt {
-    start: ZoneId,
-    parents: Vec<ZoneId>,
-}
-
-impl Level2Spt {
-    fn reconstruct(&self, goal: ZoneId) -> Option<Vec<ZoneId>> {
-        let start = self.start;
-        if goal == start {
-            return Some(vec![start]);
-        }
-        let parent = *self.parents.get(goal as usize)?;
-        if parent == SPT_NO_PARENT {
-            return None;
-        }
-        let mut path = Vec::with_capacity(32);
-        let mut cur = goal;
-        loop {
-            path.push(cur);
-            if cur == start {
-                break;
-            }
-            cur = self.parents[cur as usize];
-            debug_assert_ne!(cur, SPT_NO_PARENT, "broken level-2 SPT parent chain");
-        }
-        path.reverse();
-        Some(path)
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct SptKey {
-    movement_zone: MovementZone,
-    start: ZoneId,
-}
-
-enum SptEntry {
-    InProgress,
-    Ready(Arc<Level2Spt>),
-}
-
-/// One lock-sharded bucket of [`PrecheckMemo`]: exact `(mz, start, goal)`
-/// answers plus (at the top level only) threat-free single-source shortest-path
-/// trees keyed by `(mz, start)`.
-#[derive(Default)]
-struct PrecheckShard {
-    answers: LookupMap<PrecheckKey, Option<Arc<PrecheckLevelResult>>>,
-    spts: LookupMap<SptKey, SptEntry>,
-}
+type PrecheckShard = LookupMap<PrecheckKey, Option<Arc<PrecheckLevelResult>>>;
 
 /// Level searches already answered for one hierarchy's levels.
 ///
@@ -1384,21 +1218,6 @@ struct PrecheckKey {
 /// only searched again.
 const PRECHECK_MEMO_ANSWERS: usize = (1 << 16) / PRECHECK_MEMO_SHARDS;
 
-/// Complete top-level shortest-path trees kept per shard before evicting ready
-/// entries (32 shards * 32 = up to 1,024 active start trees).
-const MAX_SPTS_PER_SHARD: usize = 32;
-
-/// Minimum top-level pops before promoting a threat-free search to finish and
-/// cache its connected-component shortest-path tree.
-const SPT_PROMOTE_POPS: usize = 64;
-
-/// Minimum pops on an unreachable top-level search before caching its
-/// exhausted connected component as an SPT.
-const SPT_UNREACHABLE_PROMOTE_POPS: usize = 32;
-
-/// Upper bound on top-level zone count for SPT allocation.
-const MAX_SPT_ZONES: usize = 16_384;
-
 impl PrecheckMemo {
     fn shard(&self, level: usize, key: &PrecheckKey) -> &RwLock<PrecheckShard> {
         let pair = (u64::from(key.start) << 32) | u64::from(key.goal);
@@ -1408,65 +1227,6 @@ impl PrecheckMemo {
         &self.0[level * PRECHECK_MEMO_SHARDS + (spread as usize % PRECHECK_MEMO_SHARDS)]
     }
 
-    #[inline]
-    fn spt_shard_index(key: &SptKey) -> usize {
-        let mix = ((u64::from(key.start) << 8) | u64::from(key.movement_zone as u8))
-            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            >> 56;
-        mix as usize % PRECHECK_MEMO_SHARDS
-    }
-
-    fn get_spt(&self, key: &SptKey) -> Option<Arc<Level2Spt>> {
-        let idx = Self::spt_shard_index(key);
-        let guard = self.0[TOP_LEVEL * PRECHECK_MEMO_SHARDS + idx]
-            .read()
-            .unwrap_or_else(PoisonError::into_inner);
-        match guard.spts.get(key) {
-            Some(SptEntry::Ready(spt)) => Some(Arc::clone(spt)),
-            _ => None,
-        }
-    }
-
-    fn try_claim_spt(&self, key: SptKey) -> bool {
-        let idx = Self::spt_shard_index(&key);
-        let mut guard = self.0[TOP_LEVEL * PRECHECK_MEMO_SHARDS + idx]
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        if guard.spts.contains_key(&key) {
-            return false;
-        }
-        if guard.spts.len() >= MAX_SPTS_PER_SHARD {
-            guard
-                .spts
-                .retain(|_, entry| matches!(entry, SptEntry::InProgress));
-            if guard.spts.len() >= MAX_SPTS_PER_SHARD {
-                return false;
-            }
-        }
-        guard.spts.insert(key, SptEntry::InProgress);
-        true
-    }
-
-    fn finish_spt(&self, key: SptKey, spt: Arc<Level2Spt>) {
-        let idx = Self::spt_shard_index(&key);
-        let mut guard = self.0[TOP_LEVEL * PRECHECK_MEMO_SHARDS + idx]
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        guard.spts.insert(key, SptEntry::Ready(spt));
-    }
-
-    fn abort_spt(&self, key: SptKey) {
-        let idx = Self::spt_shard_index(&key);
-        let mut guard = self.0[TOP_LEVEL * PRECHECK_MEMO_SHARDS + idx]
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        if matches!(guard.spts.get(&key), Some(SptEntry::InProgress)) {
-            guard.spts.remove(&key);
-        }
-    }
-
-    /// The memoized answer for `key` at `level`, else `search`'s, kept for
-    /// next time. No lock is held while `search` runs.
     fn answer(
         &self,
         level: usize,
@@ -1477,7 +1237,6 @@ impl PrecheckMemo {
         let kept = shard
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .answers
             .get(&key)
             .cloned();
         if let Some(answer) = kept {
@@ -1493,124 +1252,19 @@ impl PrecheckMemo {
         }
         let answer = search()?.map(Arc::new);
         let mut guard = shard.write().unwrap_or_else(PoisonError::into_inner);
-        if guard.answers.len() >= PRECHECK_MEMO_ANSWERS {
-            guard.answers.clear();
+        if guard.len() >= PRECHECK_MEMO_ANSWERS {
+            guard.clear();
         }
-        guard.answers.insert(key, answer.clone());
-        Ok(answer)
-    }
-
-    /// Top-level threat-free memoized lookup backed by both per-pair answers
-    /// and single-source shortest-path trees (`Level2Spt`).
-    fn answer_top_level_no_threat(
-        &self,
-        graph: &ZoneLevelGraph,
-        key: PrecheckKey,
-    ) -> Result<Option<Arc<PrecheckLevelResult>>, String> {
-        let shard = self.shard(TOP_LEVEL, &key);
-        let kept = shard
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .answers
-            .get(&key)
-            .cloned();
-        if let Some(answer) = kept {
-            #[cfg(any(test, feature = "test-support"))]
-            {
-                let fresh = search_precheck_level(
-                    graph,
-                    TOP_LEVEL,
-                    key.start,
-                    key.goal,
-                    key.movement_zone,
-                    None,
-                    &ZonePrecheckExclusions::default(),
-                    None,
-                )?;
-                assert_eq!(
-                    answer.as_deref(),
-                    fresh.as_ref(),
-                    "a kept precheck answer went stale"
-                );
-            }
-            return Ok(answer);
-        }
-
-        let spt_key = SptKey {
-            movement_zone: key.movement_zone,
-            start: key.start,
-        };
-        if let Some(spt) = self.get_spt(&spt_key) {
-            let spt_path = spt.reconstruct(key.goal);
-            #[cfg(not(any(test, feature = "test-support")))]
-            let answer = spt_path.map(|path| {
-                Arc::new(PrecheckLevelResult {
-                    marked: MarkedZones::from_slice(&path),
-                    path,
-                })
-            });
-            #[cfg(any(test, feature = "test-support"))]
-            let answer = {
-                let fresh = search_precheck_level(
-                    graph,
-                    TOP_LEVEL,
-                    key.start,
-                    key.goal,
-                    key.movement_zone,
-                    None,
-                    &ZonePrecheckExclusions::default(),
-                    None,
-                )?;
-                assert_eq!(
-                    spt_path.as_deref(),
-                    fresh.as_ref().map(|res| res.path.as_slice()),
-                    "level-2 SPT diverged from exact Dijkstra for ({}, {})",
-                    key.start,
-                    key.goal
-                );
-                fresh.map(Arc::new)
-            };
-            let mut guard = shard.write().unwrap_or_else(PoisonError::into_inner);
-            if guard.answers.len() >= PRECHECK_MEMO_ANSWERS {
-                guard.answers.clear();
-            }
-            guard.answers.insert(key, answer.clone());
-            return Ok(answer);
-        }
-
-        let mut claimed = false;
-        let (result, built_spt) = search_precheck_level_no_threat_with_spt(
-            graph,
-            TOP_LEVEL,
-            key.start,
-            key.goal,
-            key.movement_zone,
-            None,
-            None,
-            &mut || {
-                claimed = self.try_claim_spt(spt_key);
-                claimed
-            },
-        );
-        if let Some(spt) = built_spt {
-            self.finish_spt(spt_key, Arc::new(spt));
-        } else if claimed {
-            self.abort_spt(spt_key);
-        }
-        let answer = result.map(Arc::new);
-        let mut guard = shard.write().unwrap_or_else(PoisonError::into_inner);
-        if guard.answers.len() >= PRECHECK_MEMO_ANSWERS {
-            guard.answers.clear();
-        }
-        guard.answers.insert(key, answer.clone());
+        guard.insert(key, answer.clone());
         Ok(answer)
     }
 
     fn clear(&mut self) {
         for shard in self.0.iter_mut() {
-            let inner = shard.get_mut().unwrap_or_else(PoisonError::into_inner);
-            inner.answers.clear();
-            inner.spts.clear();
+            shard
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
         }
     }
 
@@ -1618,13 +1272,7 @@ impl PrecheckMemo {
     fn len(&self) -> usize {
         self.0
             .iter()
-            .map(|shard| {
-                shard
-                    .read()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .answers
-                    .len()
-            })
+            .map(|shard| shard.read().unwrap_or_else(PoisonError::into_inner).len())
             .sum()
     }
 }
@@ -1675,6 +1323,7 @@ pub fn zone_precheck_flat(
     threat: Option<ZonePrecheckThreat<'_>>,
 ) -> Result<ZonePrecheckOutcome, String> {
     zone_precheck(
+        0,
         hierarchy,
         start_level0,
         goal_level0,
@@ -1682,28 +1331,6 @@ pub fn zone_precheck_flat(
         exclusions,
         threat,
         None,
-    )
-}
-
-/// [`zone_precheck_flat`] optionally reusing a pass-scoped
-/// [`ThreatPrecheckMemo`] when `exclusions` is empty.
-pub fn zone_precheck_flat_with_memo(
-    hierarchy: &ZoneHierarchy,
-    start_level0: ZoneId,
-    goal_level0: ZoneId,
-    movement_zone: MovementZone,
-    exclusions: &ZonePrecheckExclusions,
-    threat: Option<ZonePrecheckThreat<'_>>,
-    threat_memo: Option<&ThreatPrecheckMemo>,
-) -> Result<ZonePrecheckOutcome, String> {
-    zone_precheck(
-        hierarchy,
-        start_level0,
-        goal_level0,
-        movement_zone,
-        exclusions,
-        threat,
-        threat_memo,
     )
 }
 
@@ -1718,6 +1345,7 @@ pub fn zone_precheck_flat_memoized(
     memo: &ThreatPrecheckMemo,
 ) -> Result<ZonePrecheckOutcome, String> {
     zone_precheck(
+        0,
         hierarchy,
         start_level0,
         goal_level0,
@@ -1750,7 +1378,8 @@ pub fn is_active_threat_coefficient(coefficient: NativeF64Bits) -> bool {
     active
 }
 
-fn zone_precheck(
+pub(super) fn zone_precheck(
+    finest: usize,
     hierarchy: &ZoneHierarchy,
     start_level0: ZoneId,
     goal_level0: ZoneId,
@@ -1798,7 +1427,7 @@ fn zone_precheck(
     let mut levels: [Option<Arc<PrecheckLevelResult>>; ZONE_PRECHECK_LEVELS] = Default::default();
     #[cfg(any(test, feature = "test-support"))]
     let mut pops = Vec::new();
-    for level in (0..ZONE_PRECHECK_LEVELS).rev() {
+    for level in (finest..ZONE_PRECHECK_LEVELS).rev() {
         let start = start_zones[level];
         let goal = goal_zones[level];
         // Start and goal already validated by `ancestors_from_level0`; avoid
@@ -1813,45 +1442,33 @@ fn zone_precheck(
             continue;
         }
         let graph = hierarchy.level(level).expect("fixed hierarchy level");
-        let selected = if level == TOP_LEVEL && active_threat.is_none() && let Some(memo) = memo {
-            memo.answer_top_level_no_threat(
+        let parent_marked = levels
+            .get(level + 1)
+            .and_then(Option::as_deref)
+            .map(|parent| &parent.marked);
+        let search = || {
+            search_precheck_level(
                 graph,
+                level,
+                start,
+                goal,
+                movement_zone,
+                parent_marked,
+                exclusions,
+                active_threat.zip(threat.as_ref().map(|context| context.padded_lookup)),
+            )
+        };
+        let selected = match memo {
+            Some(memo) => memo.answer(
+                level,
                 PrecheckKey {
                     movement_zone,
                     start,
                     goal,
                 },
-            )?
-        } else {
-            let parent_marked = if level < TOP_LEVEL {
-                levels[level + 1].as_deref().map(|parent| &parent.marked)
-            } else {
-                None
-            };
-            let search = || {
-                search_precheck_level(
-                    graph,
-                    level,
-                    start,
-                    goal,
-                    movement_zone,
-                    parent_marked,
-                    exclusions,
-                    active_threat.zip(threat.as_ref().map(|context| context.padded_lookup)),
-                )
-            };
-            match memo {
-                Some(memo) => memo.answer(
-                    level,
-                    PrecheckKey {
-                        movement_zone,
-                        start,
-                        goal,
-                    },
-                    search,
-                )?,
-                None => search()?.map(Arc::new),
-            }
+                search,
+            )?,
+            None => search()?.map(Arc::new),
         };
         let Some(selected) = selected else {
             return Ok(ZonePrecheckOutcome::Failed);
@@ -1862,7 +1479,7 @@ fn zone_precheck(
     }
 
     Ok(ZonePrecheckOutcome::Passed(ZonePrecheckResult {
-        levels: levels.map(|level| level.expect("every level passed or the precheck failed")),
+        levels,
         #[cfg(any(test, feature = "test-support"))]
         pops,
     }))
@@ -1933,34 +1550,6 @@ fn search_precheck_level(
     })
 }
 
-fn search_precheck_level_no_threat_with_spt(
-    graph: &ZoneLevelGraph,
-    level: usize,
-    start: ZoneId,
-    goal: ZoneId,
-    movement_zone: MovementZone,
-    parent_marked: Option<&MarkedZones>,
-    excluded: Option<&BTreeSet<ZoneEdgeKey>>,
-    claim_spt: &mut dyn FnMut() -> bool,
-) -> (Option<PrecheckLevelResult>, Option<Level2Spt>) {
-    PRECHECK_SCRATCH.with(|cell| {
-        let mut scratch = cell
-            .try_borrow_mut()
-            .expect("zone precheck re-entered: a precheck must not start another");
-        search_precheck_level_no_threat_in(
-            &mut scratch,
-            graph,
-            level,
-            start,
-            goal,
-            movement_zone,
-            parent_marked,
-            excluded,
-            Some(claim_spt),
-        )
-    })
-}
-
 fn search_precheck_level_in(
     scratch: &mut PrecheckScratch,
     graph: &ZoneLevelGraph,
@@ -1973,249 +1562,6 @@ fn search_precheck_level_in(
     threat: Option<ActiveZoneThreat<'_>>,
 ) -> Result<Option<PrecheckLevelResult>, String> {
     let excluded = exclusions.at_level(level);
-    let Some((coefficient, lookup)) = threat else {
-        return Ok(search_precheck_level_no_threat_in(
-            scratch,
-            graph,
-            level,
-            start,
-            goal,
-            movement_zone,
-            parent_marked,
-            excluded,
-            None,
-        )
-        .0);
-    };
-    search_precheck_level_with_threat_in(
-        scratch,
-        graph,
-        level,
-        start,
-        goal,
-        movement_zone,
-        parent_marked,
-        excluded,
-        coefficient,
-        lookup,
-    )
-}
-
-/// Specialized hot loop for threat-free precheck searches (the vast majority
-/// of live pathfinding and approach queries). Uses 4-byte `node_meta`,
-/// contiguous `FlatEdges`, integer `u32` cost comparisons, and optional
-/// warm-heap continuation into a complete top-level [`Level2Spt`].
-#[allow(clippy::too_many_arguments)]
-fn search_precheck_level_no_threat_in(
-    scratch: &mut PrecheckScratch,
-    graph: &ZoneLevelGraph,
-    #[cfg_attr(not(any(test, feature = "test-support")), allow(unused_variables))] level: usize,
-    start: ZoneId,
-    goal: ZoneId,
-    movement_zone: MovementZone,
-    parent_marked: Option<&MarkedZones>,
-    excluded: Option<&BTreeSet<ZoneEdgeKey>>,
-    mut claim_spt: Option<&mut dyn FnMut() -> bool>,
-) -> (Option<PrecheckLevelResult>, Option<Level2Spt>) {
-    if graph.meta_type_and_parent(start).is_none() || graph.meta_type_and_parent(goal).is_none() {
-        return (None, None);
-    }
-    if start == goal {
-        return (
-            Some(PrecheckLevelResult {
-                path: vec![start],
-                marked: MarkedZones::singleton(start),
-                #[cfg(any(test, feature = "test-support"))]
-                pops: Vec::new(),
-            }),
-            None,
-        );
-    }
-
-    let zone_count = graph.zone_count() as usize;
-    let PrecheckScratch {
-        best_bits,
-        nodes,
-        heap,
-    } = scratch;
-    for node in nodes.drain(..) {
-        best_bits[node.zone as usize] = INF_COST_BITS;
-    }
-    if best_bits.len() <= zone_count {
-        best_bits.resize(zone_count + 1, INF_COST_BITS);
-    }
-    heap.clear();
-    nodes.push(PrecheckNode {
-        parent: NO_PARENT,
-        zone: start,
-        #[cfg(any(test, feature = "test-support"))]
-        depth: 0,
-    });
-    best_bits[start as usize] = 0;
-    heap.push(
-        QueuedZone {
-            index: 0,
-            cost: NativeF32Bits::from_bits(0),
-        },
-        by_cost_nonneg,
-    );
-    #[cfg(any(test, feature = "test-support"))]
-    let mut pops = Vec::new();
-    let hop_costs: [Option<i32>; passability::TERRAIN_TYPE_COUNT] =
-        std::array::from_fn(|zone_type| {
-            passability::is_passable_for_zone(zone_type as u8, movement_zone)
-                .then_some(ZONE_BASE_COSTS[zone_type])
-        });
-    let can_build_spt = claim_spt.is_some()
-        && parent_marked.is_none()
-        && excluded.is_none()
-        && zone_count <= MAX_SPT_ZONES;
-    let mut dropped = false;
-    let mut popped: usize = 0;
-    let mut found_result: Option<PrecheckLevelResult> = None;
-    let mut building_spt = false;
-
-    while let Some(QueuedZone { index, cost }) = heap.pop(by_cost_nonneg) {
-        let node = &nodes[index as usize];
-        let zone = node.zone;
-        let cost_bits = cost.bits();
-        popped += 1;
-        #[cfg(any(test, feature = "test-support"))]
-        let depth = node.depth;
-        #[cfg(any(test, feature = "test-support"))]
-        if !building_spt {
-            pops.push((level, zone, cost_bits, depth));
-        }
-
-        if !building_spt && zone == goal {
-            let path = reconstruct_zone_path(nodes, index);
-            let result = PrecheckLevelResult {
-                marked: MarkedZones::from_slice(&path),
-                path,
-                #[cfg(any(test, feature = "test-support"))]
-                pops: std::mem::take(&mut pops),
-            };
-            if can_build_spt
-                && !dropped
-                && popped >= SPT_PROMOTE_POPS
-                && claim_spt.as_mut().is_some_and(|claim| claim())
-            {
-                found_result = Some(result);
-                building_spt = true;
-                // Fall through so `goal`'s outgoing edges are also expanded
-                // into the complete shortest-path tree.
-            } else {
-                return (Some(result), None);
-            }
-        }
-
-        // Without a threat term every edge cost is non-negative, so a stale
-        // record popped after a cheaper one cannot improve any neighbour
-        // (unless a full heap dropped an insert).
-        if !dropped && cost_bits > best_bits[zone as usize] {
-            continue;
-        }
-        for edge in graph.edges(zone) {
-            let neighbor = edge.neighbor;
-            let neighbor_idx = neighbor as usize;
-            if neighbor_idx > zone_count {
-                continue;
-            }
-            let previous_bits = best_bits[neighbor_idx];
-            if cost_bits >= previous_bits {
-                continue;
-            }
-            let Some((zone_type, parent)) = graph.meta_type_and_parent(neighbor) else {
-                continue;
-            };
-            if let Some(marked) = parent_marked
-                && zone_type != 1
-                && !marked.contains(&parent)
-            {
-                continue;
-            }
-            let Some(base_cost) = hop_costs.get(usize::from(zone_type)).copied().flatten() else {
-                continue;
-            };
-            if excludes(excluded, zone, neighbor) {
-                continue;
-            }
-            let new_cost = precheck_edge_cost_no_threat(cost_bits, base_cost, edge.flag);
-            let new_bits = new_cost.bits();
-            debug_assert!(new_bits < INF_COST_BITS);
-            if new_bits >= previous_bits {
-                continue;
-            }
-            best_bits[neighbor_idx] = new_bits;
-            let next = u32::try_from(nodes.len()).expect("a level search's records fit u32");
-            nodes.push(PrecheckNode {
-                parent: index,
-                zone: neighbor,
-                #[cfg(any(test, feature = "test-support"))]
-                depth: depth + 1,
-            });
-            if !heap.push(
-                QueuedZone {
-                    index: next,
-                    cost: new_cost,
-                },
-                by_cost_nonneg,
-            ) {
-                dropped = true;
-                if building_spt {
-                    // Abort SPT build if heap overflowed after finding `goal`.
-                    return (found_result, None);
-                }
-            }
-        }
-    }
-
-    if building_spt {
-        debug_assert!(!dropped);
-        return (found_result, Some(build_level2_spt(start, zone_count, nodes)));
-    }
-    // Unreachable goal: the entire connected component from `start` was
-    // exhausted without a drop, so we can cache it directly as an SPT.
-    let built_spt = if can_build_spt
-        && !dropped
-        && popped >= SPT_UNREACHABLE_PROMOTE_POPS
-        && claim_spt.as_mut().is_some_and(|claim| claim())
-    {
-        Some(build_level2_spt(start, zone_count, nodes))
-    } else {
-        None
-    };
-    (None, built_spt)
-}
-
-/// Build an exact [`Level2Spt`] from a completed, drop-free, threat-free
-/// Dijkstra `nodes` log. Each subsequent record for the same zone has a
-/// strictly smaller cost, so overwriting in forward order retains every
-/// reachable zone's unique minimum-cost (first-popped) predecessor.
-fn build_level2_spt(start: ZoneId, zone_count: usize, nodes: &[PrecheckNode]) -> Level2Spt {
-    let mut parents = vec![SPT_NO_PARENT; zone_count + 1];
-    parents[start as usize] = start;
-    for node in nodes.iter().skip(1) {
-        parents[node.zone as usize] = nodes[node.parent as usize].zone;
-    }
-    Level2Spt { start, parents }
-}
-
-/// Threat-weighted precheck level search preserving exact threat-lookup read
-/// order before passability, corridor, and exclusion gates.
-#[allow(clippy::too_many_arguments)]
-fn search_precheck_level_with_threat_in(
-    scratch: &mut PrecheckScratch,
-    graph: &ZoneLevelGraph,
-    level: usize,
-    start: ZoneId,
-    goal: ZoneId,
-    movement_zone: MovementZone,
-    parent_marked: Option<&MarkedZones>,
-    excluded: Option<&BTreeSet<ZoneEdgeKey>>,
-    coefficient: crate::util::native_x87::X87Value,
-    lookup: &dyn Fn(i32) -> Result<i32, String>,
-) -> Result<Option<PrecheckLevelResult>, String> {
     if graph.record(start).is_none() || graph.record(goal).is_none() {
         return Ok(None);
     }
@@ -2258,6 +1604,10 @@ fn search_precheck_level_with_threat_in(
     #[cfg(any(test, feature = "test-support"))]
     let mut pops = Vec::new();
 
+    let passable = std::array::from_fn::<_, { passability::TERRAIN_TYPE_COUNT }, _>(|terrain| {
+        passability::is_passable_for_zone(terrain as u8, movement_zone)
+    });
+    let mut dropped = false;
     while let Some(QueuedZone { index, cost }) = heap.pop(by_cost) {
         let node = &nodes[index as usize];
         let zone = node.zone;
@@ -2275,44 +1625,53 @@ fn search_precheck_level_with_threat_in(
             }));
         }
 
+        // A threat adjustment can be negative and its read can fail.
+        // Only a plain route may discard a more expensive queued visit.
+        if threat.is_none() && !dropped && cost.bits() > best_bits[zone as usize] {
+            continue;
+        }
         for edge in graph.edges(zone) {
             let neighbor = edge.neighbor;
-            if neighbor as usize > zone_count {
+            let Some(&old) = best_bits.get(neighbor as usize) else {
+                continue;
+            };
+            if threat.is_none() && cost.bits() >= old {
                 continue;
             }
-            let previous = f32::from_bits(best_bits[neighbor as usize]);
-            let Some(record) = graph.record(neighbor) else {
+            let Some(ZoneRecord {
+                zone_type, parent, ..
+            }) = graph.record(neighbor)
+            else {
                 continue;
             };
-            let estimate = estimate_zone_threat(graph, level, zone, neighbor, lookup)?;
-            let threat_cost = if estimate == 0 {
-                0
-            } else {
-                X87Chop53::ftol_i32_low_masked(X87Chop53::mul(
-                    X87Chop53::load_i32(estimate),
-                    coefficient,
-                ))
-            };
-            let Some(base_cost) = ZONE_BASE_COSTS.get(record.zone_type as usize).copied() else {
-                continue;
-            };
-            let new_cost = precheck_edge_cost(cost, base_cost, threat_cost, edge.flag);
-            if f32::from_bits(new_cost.bits()) >= previous {
-                continue;
-            }
-            if let Some(marked) = parent_marked {
-                let parent_allowed = record.zone_type == 1 || marked.contains(&record.parent);
-                if !parent_allowed {
-                    continue;
+            let penalty = if let Some((coefficient, lookup)) = threat {
+                let estimate = estimate_zone_threat(graph, level, zone, neighbor, lookup)?;
+                if estimate == 0 {
+                    0
+                } else {
+                    X87Chop53::ftol_i32_low_masked(X87Chop53::mul(
+                        X87Chop53::load_i32(estimate),
+                        coefficient,
+                    ))
                 }
-            }
-            if !passability::is_passable_for_zone(record.zone_type, movement_zone) {
+            } else {
+                0
+            };
+            let terrain = usize::from(zone_type);
+            let Some(&base) = ZONE_BASE_COSTS.get(terrain) else {
+                continue;
+            };
+            if !passable[terrain]
+                || parent_marked.is_some_and(|marked| zone_type != 1 && !marked.contains(&parent))
+                || excludes(excluded, zone, neighbor)
+            {
                 continue;
             }
-            if excludes(excluded, zone, neighbor) {
+            let adjusted = precheck_edge_cost(cost, base, penalty, edge.flag);
+            if f32::from_bits(adjusted.bits()) >= f32::from_bits(old) {
                 continue;
             }
-            best_bits[neighbor as usize] = new_cost.bits();
+            best_bits[neighbor as usize] = adjusted.bits();
             let next = u32::try_from(nodes.len()).expect("a level search's records fit u32");
             nodes.push(PrecheckNode {
                 parent: index,
@@ -2320,10 +1679,10 @@ fn search_precheck_level_with_threat_in(
                 #[cfg(any(test, feature = "test-support"))]
                 depth: depth + 1,
             });
-            let _ = heap.push(
+            dropped |= !heap.push(
                 QueuedZone {
                     index: next,
-                    cost: new_cost,
+                    cost: adjusted,
                 },
                 by_cost,
             );
@@ -2377,6 +1736,46 @@ mod tests {
         }
 
         ZoneHierarchy::new(level0, level1, level2)
+    }
+
+    #[test]
+    fn a_window_uses_the_same_coarse_routes_without_searching_finer_levels() {
+        let map = fixture_hierarchy();
+        let routes = |level| {
+            let passed = zone_precheck(
+                level,
+                &map,
+                1,
+                6,
+                MovementZone::Normal,
+                &ZonePrecheckExclusions::default(),
+                None,
+                None,
+            )
+            .unwrap();
+            let ZonePrecheckOutcome::Passed(routes) = passed else {
+                panic!("connected hierarchy");
+            };
+            routes
+        };
+        let full = routes(0);
+        for finest in 1..ZONE_PRECHECK_LEVELS {
+            let window = routes(finest);
+            for level in 0..ZONE_PRECHECK_LEVELS {
+                if level >= finest {
+                    assert_eq!(window.route(level), full.route(level));
+                    assert_eq!(window.marked(level), full.marked(level));
+                } else {
+                    assert!(window.route(level).is_empty());
+                    assert!(window.levels[level].is_none());
+                }
+            }
+        }
+        assert_eq!(
+            routes(0),
+            full,
+            "a later strict retry still sees every level"
+        );
     }
 
     #[test]
@@ -2949,7 +2348,8 @@ mod tests {
             Some(inactive()),
         )
         .unwrap();
-        let memoized_inactive = zone_precheck_flat_with_memo(
+        let memoized_inactive = zone_precheck(
+            0,
             &hierarchy,
             1,
             6,
@@ -2972,7 +2372,8 @@ mod tests {
             Some(active()),
         )
         .unwrap();
-        let first_active = zone_precheck_flat_with_memo(
+        let first_active = zone_precheck(
+            0,
             &hierarchy,
             1,
             6,
@@ -2982,7 +2383,8 @@ mod tests {
             Some(&memo),
         )
         .unwrap();
-        let second_active = zone_precheck_flat_with_memo(
+        let second_active = zone_precheck(
+            0,
             &hierarchy,
             1,
             6,
@@ -3008,7 +2410,8 @@ mod tests {
             Some(active()),
         )
         .unwrap();
-        let excluded_with_memo = zone_precheck_flat_with_memo(
+        let excluded_with_memo = zone_precheck(
+            0,
             &hierarchy,
             1,
             6,
@@ -3056,7 +2459,10 @@ mod tests {
             graph.set_record(ZoneRecord::new(z, 1, 0));
         }
         for neighbor in 1..=12 {
-            graph.push_edge(1, ZoneEdgeRecord::new(neighbor % 10 + 1, (neighbor & 1) as u8));
+            graph.push_edge(
+                1,
+                ZoneEdgeRecord::new(neighbor % 10 + 1, (neighbor & 1) as u8),
+            );
         }
         graph.push_edge(2, ZoneEdgeRecord::new(1, 0));
         graph.push_edge(2, ZoneEdgeRecord::new(3, 1));
@@ -3086,15 +2492,11 @@ mod tests {
         for z in 0..=10 {
             assert_eq!(restored.record(z), graph.record(z));
             assert_eq!(restored.edges(z), graph.edges(z));
-            assert_eq!(
-                restored.meta_type_and_parent(z),
-                graph.meta_type_and_parent(z)
-            );
         }
     }
 
     #[test]
-    fn level2_spt_matches_exact_dijkstra_across_random_graphs_and_threads() {
+    fn routes_match_exact_dijkstra_across_random_graphs_and_threads() {
         let mut state = 0x9E37_79B9_7F4A_7C15_u64;
         let mut next = |bound: u32| {
             state ^= state << 13;
@@ -3103,7 +2505,6 @@ mod tests {
             (state >> 32) as u32 % bound
         };
         let mut scratch = PrecheckScratch::default();
-        let mut built_count = 0usize;
         for trial in 0..80 {
             let zone_count = 90 + next(140);
             let mut graph = ZoneLevelGraph::new(zone_count);
@@ -3139,47 +2540,36 @@ mod tests {
                 MovementZone::AmphibiousDestroyer,
             ][trial % 3];
             let start = 1 + next(split);
-            let goal = 1 + next(zone_count);
             let exclusions = ZonePrecheckExclusions::default();
-            let (first, spt) = search_precheck_level_no_threat_in(
-                &mut scratch,
-                &graph,
-                TOP_LEVEL,
-                start,
-                goal,
-                movement_zone,
-                None,
-                None,
-                Some(&mut || true),
-            );
-            let (expected_first, _) =
-                native_level_search(&graph, TOP_LEVEL, start, goal, movement_zone, None, &exclusions);
-            assert_eq!(
-                first.as_ref().map(|r| (r.path.clone(), r.pops.clone())),
-                expected_first,
-                "trial {trial} first query"
-            );
-            if let Some(spt) = spt {
-                built_count += 1;
-                for check_goal in 1..=zone_count {
-                    let (expected, _) = native_level_search(
-                        &graph,
-                        TOP_LEVEL,
-                        start,
-                        check_goal,
-                        movement_zone,
-                        None,
-                        &exclusions,
-                    );
-                    assert_eq!(
-                        spt.reconstruct(check_goal),
-                        expected.map(|(path, _)| path),
-                        "trial {trial} start={start} goal={check_goal}"
-                    );
-                }
+            for check_goal in 1..=zone_count {
+                let found = search_precheck_level_in(
+                    &mut scratch,
+                    &graph,
+                    TOP_LEVEL,
+                    start,
+                    check_goal,
+                    movement_zone,
+                    None,
+                    &exclusions,
+                    None,
+                )
+                .unwrap();
+                let (expected, _) = native_level_search(
+                    &graph,
+                    TOP_LEVEL,
+                    start,
+                    check_goal,
+                    movement_zone,
+                    None,
+                    &exclusions,
+                );
+                assert_eq!(
+                    found.map(|route| (route.path, route.pops)),
+                    expected,
+                    "trial {trial} start={start} goal={check_goal}"
+                );
             }
         }
-        assert!(built_count > 10, "expected SPT promotion on random graphs");
 
         // Concurrent lookup determinism through `ZoneHierarchy::memo` across threads.
         let zone_count = 160u32;
@@ -3257,7 +2647,7 @@ mod tests {
     }
 
     #[test]
-    fn level2_spt_reconstructs_one_hop_neighbors_from_zone_zero() {
+    fn reconstructs_one_hop_neighbors_from_zone_zero() {
         let mut graph = ZoneLevelGraph::new(4);
         for z in 0..=4u32 {
             graph.set_record(ZoneRecord::new(z, 0, 0));
@@ -3267,27 +2657,23 @@ mod tests {
         graph.push_edge(1, ZoneEdgeRecord::new(2, 0));
         graph.push_edge(2, ZoneEdgeRecord::new(1, 0));
         // Zone 3 is intentionally disconnected.
-        let nodes = vec![
-            PrecheckNode {
-                zone: 0,
-                parent: 0,
-                depth: 0,
-            },
-            PrecheckNode {
-                zone: 1,
-                parent: 0,
-                depth: 1,
-            },
-            PrecheckNode {
-                zone: 2,
-                parent: 1,
-                depth: 2,
-            },
-        ];
-        let spt = build_level2_spt(0, 4, &nodes);
-        assert_eq!(spt.reconstruct(0), Some(vec![0]));
-        assert_eq!(spt.reconstruct(1), Some(vec![0, 1]));
-        assert_eq!(spt.reconstruct(2), Some(vec![0, 1, 2]));
-        assert_eq!(spt.reconstruct(3), None);
+        let route = |goal| {
+            search_precheck_level(
+                &graph,
+                TOP_LEVEL,
+                0,
+                goal,
+                MovementZone::Normal,
+                None,
+                &ZonePrecheckExclusions::default(),
+                None,
+            )
+            .unwrap()
+            .map(|r| r.path)
+        };
+        assert_eq!(route(0), Some(vec![0]));
+        assert_eq!(route(1), Some(vec![0, 1]));
+        assert_eq!(route(2), Some(vec![0, 1, 2]));
+        assert_eq!(route(3), None);
     }
 }

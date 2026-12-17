@@ -8,12 +8,12 @@ use crate::rules::vera_ai::{AiProfile, BrainTuning};
 use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
 use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRuntimeState};
 use crate::sim::command::Command;
-use crate::sim::commander_state::{BLOCK, Remembered};
+use crate::sim::commander_state::Remembered;
 use crate::sim::house_state::HouseDifficulty;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::vera_commander::model::Profiles;
-use crate::sim::vera_commander::view::{Memory, View};
+use crate::sim::vera_commander::view::View;
 use crate::sim::vera_commander::{CommanderState, Dice, think};
 use crate::sim::world::Simulation;
 
@@ -344,10 +344,7 @@ fn a_yard_does_not_pack_up_for_water_that_does_not_reach_the_enemy() {
     assert_eq!(site(true), None, "none by water that reaches the enemy");
 }
 
-/// The way by land: open through a wall, shut by water, and open again
-/// across a broken bridge whose end on its side it has not looked at or by
-/// whose end on its side it saw a repair hut; not across one it has looked
-/// at and found no hut by on its side, as its engineers walk.
+/// Engineers can open a broken bridge only from a reachable hut.
 #[test]
 fn a_way_by_land_can_open_through_walls_and_across_bridges_a_hut_can_mend() {
     let rules = rules();
@@ -356,59 +353,36 @@ fn a_way_by_land_can_open_through_walls_and_across_bridges_a_hut_can_mend() {
         View::read(sim, &rules, &profiles, owner, false, false).unwrap()
     };
     let (sim, owner, _, _) = arena(&rules, Split::Wall);
-    let memory = Memory::default();
     assert!(
-        land_way_can_open(&sim, &view_of(&sim, owner), &memory, YARD, ENEMY),
+        land_way_can_open(&sim, &view_of(&sim, owner), YARD, ENEMY),
         "through the wall"
     );
     let (mut sim, owner, _, _) = arena(&rules, Split::Channel);
     let view = view_of(&sim, owner);
     assert!(
-        !land_way_can_open(&sim, &view, &memory, YARD, ENEMY),
+        !land_way_can_open(&sim, &view, YARD, ENEMY),
         "water parts the land"
     );
     // A broken bridge across the channel.
     let (west, east) = ((28, 20), (35, 20));
     *sim.bridge_state_mut_for_test() = Some(broken_bridges(&sim, &[(west, east)]));
-    assert!(
-        land_way_can_open(&sim, &view, &memory, YARD, ENEMY),
-        "a broken bridge whose end on its side it has not seen may have its hut"
-    );
-    let mut near_side = Memory {
-        explored_width: SIZE / BLOCK,
-        ..Memory::default()
-    };
-    near_side.mark_explored(west, 10);
-    assert!(
-        !land_way_can_open(&sim, &view, &near_side, YARD, ENEMY),
-        "its end seen, with no hut by it: a hut beyond is out of its engineers' reach"
-    );
-    let mut explored = Memory {
-        explored_width: SIZE / BLOCK,
-        ..Memory::default()
-    };
-    explored.mark_explored(west, 10);
-    explored.mark_explored(east, 10);
-    assert!(
-        !land_way_can_open(&sim, &view, &explored, YARD, ENEMY),
-        "seen, with no hut by it: not mended"
-    );
+    assert!(!land_way_can_open(&sim, &view, YARD, ENEMY));
     let mut with_hut = view_of(&sim, owner);
     with_hut.huts.push((999, (26, 23)));
     assert!(
-        land_way_can_open(&sim, &with_hut, &explored, YARD, ENEMY),
+        land_way_can_open(&sim, &with_hut, YARD, ENEMY),
         "a hut it saw by its end on its side mends it"
     );
     let mut far_bank = view_of(&sim, owner);
     far_bank.huts.push((999, (37, 23)));
     assert!(
-        !land_way_can_open(&sim, &far_bank, &explored, YARD, ENEMY),
+        !land_way_can_open(&sim, &far_bank, YARD, ENEMY),
         "a hut only on the far bank: its engineers cannot walk there"
     );
     let mut far_hut = view_of(&sim, owner);
     far_hut.huts.push((999, (20, 50)));
     assert!(
-        !land_way_can_open(&sim, &far_hut, &explored, YARD, ENEMY),
+        !land_way_can_open(&sim, &far_hut, YARD, ENEMY),
         "a hut far from both ends is another bridge's"
     );
 }
@@ -427,56 +401,39 @@ fn a_way_by_land_opens_across_bridges_mended_one_after_another() {
     ));
     let profiles = Profiles::new(sim.interner(), &rules);
     let view = || View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
-    let mut explored = Memory {
-        explored_width: SIZE / BLOCK,
-        ..Memory::default()
-    };
-    for end in [(28, 20), (35, 20), (38, 20), (45, 20)] {
-        explored.mark_explored(end, 10);
-    }
     let mut island_hut = view();
     island_hut.huts.push((998, (38, 24)));
     assert!(
-        !land_way_can_open(&sim, &island_hut, &explored, YARD, ENEMY),
+        !land_way_can_open(&sim, &island_hut, YARD, ENEMY),
         "the island's hut alone: its engineers cannot get there"
     );
     let mut home_hut = view();
     home_hut.huts.push((999, (20, 24)));
     assert!(
-        !land_way_can_open(&sim, &home_hut, &explored, YARD, ENEMY),
+        !land_way_can_open(&sim, &home_hut, YARD, ENEMY),
         "its own side's hut mends the first only"
     );
     let mut both = view();
     both.huts.push((998, (38, 24)));
     both.huts.push((999, (20, 24)));
     assert!(
-        land_way_can_open(&sim, &both, &explored, YARD, ENEMY),
+        land_way_can_open(&sim, &both, YARD, ENEMY),
         "its own side's hut mends the first, then the island's the second"
     );
 }
 
-/// Cut off by water across a broken bridge: it looked at the bridge's end
-/// on its side and saw no hut there, so a hut on the far bank, which its
-/// engineers could not walk to, is no reason to wait. The yard packs up.
+/// The commander knows there is no repair hut even with both banks in shroud.
 #[test]
-fn a_yard_packs_up_when_only_the_far_bank_of_a_broken_bridge_is_unseen() {
+fn a_yard_packs_up_by_a_broken_bridge_without_a_hut() {
     let rules = rules();
     let (mut sim, owner, yard, enemy) = arena(&rules, Split::Channel);
     let (west, east) = ((28, 20), (35, 20));
     *sim.bridge_state_mut_for_test() = Some(broken_bridges(&sim, &[(west, east)]));
-    // A fog the size of the map, so that it remembers what it explored.
     *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(SIZE, SIZE);
     let mut state = cut_off_state(&sim, enemy);
-    assert!(
-        !packs(&mut sim, &rules, owner, yard, true, &mut state, 6_000),
-        "its own end not looked at yet: a hut may stand there"
-    );
-    state.memory.mark_explored(west, 10);
-    assert!(!state.memory.is_explored(east));
-    assert!(
-        packs(&mut sim, &rules, owner, yard, true, &mut state, 6_000),
-        "its own end seen with no hut: the far end does not keep the yard"
-    );
+    assert!(packs(
+        &mut sim, &rules, owner, yard, true, &mut state, 6_000
+    ));
 }
 
 /// `ShorePackCheck=`: an isolated pond that happens to be the nearest water to

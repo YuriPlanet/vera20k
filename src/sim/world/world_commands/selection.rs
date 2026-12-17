@@ -334,7 +334,7 @@ pub fn can_select_object(
 /// command. Keep the graphical-client B73550 gate there: replaying this
 /// command must not depend on a renderer.
 /// The MCV deploy and undeploy reselections still write the byte
-/// directly ([`Selection::select`]) and raise no event 33.
+/// directly on the replacement and raise no event 33.
 pub(crate) fn try_select_object(
     entities: &mut EntityStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
@@ -518,17 +518,12 @@ fn object_select(
         houses,
         stable_id,
         context.rules(),
-    ) || entities
-        .get(stable_id)
-        .is_some_and(|e| e.seldom.selection.is_selected())
+    ) || entities.is_selected(stable_id)
     {
         return false;
     }
     if logic {
-        let first = entities
-            .values()
-            .find(|entity| entity.seldom.selection.is_selected())
-            .map(|entity| entity.stable_id());
+        let first = entities.selected_ids().next();
         if first.is_some_and(|first| {
             select_unselects_all(&*entities, session, houses, first, stable_id)
         }) {
@@ -544,7 +539,10 @@ fn object_select(
             );
         }
     }
-    if entities.set_selected_without_waking(stable_id, true).is_none() {
+    if entities
+        .set_selected_without_waking(stable_id, true)
+        .is_none()
+    {
         return false;
     }
     if logic {

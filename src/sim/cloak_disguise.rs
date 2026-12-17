@@ -1,7 +1,5 @@
 //! Evidence-bounded cloak and disguise runtime producers.
 
-use std::collections::BTreeMap;
-
 use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
 use crate::sim::timer::CdTimer;
@@ -599,119 +597,43 @@ impl CloakRuntime {
     }
 }
 
-/// World-owned entity→CloakRuntime records. The entity's cloak box is a
-/// derived read/save cache; this table is the only gameplay writer.
-#[derive(Debug, Clone, Default)]
-pub struct CloakStore {
-    records: BTreeMap<u64, CloakRuntime>,
-}
-
-impl CloakStore {
-    pub(crate) fn records(&self) -> &BTreeMap<u64, CloakRuntime> {
-        &self.records
-    }
-
-    pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, CloakRuntime>) {
-        self.records = records;
-    }
-}
-
-impl ObjectSubstrate {
+impl EntityStore {
     pub(crate) fn cloak(&self, id: u64) -> Option<&CloakRuntime> {
-        self.cloaks
-            .records
-            .get(&id)
-            .or_else(|| self.entities.get(id)?.cloak())
+        self.get(id)?.cloak()
     }
 
+    /// Keep a read-only tick from waking an actor. A changed cloak goes
+    /// through the same entity mutation boundary as other attachments.
     pub(crate) fn update_cloak<T>(
         &mut self,
         id: u64,
         update: impl FnOnce(&mut CloakRuntime) -> T,
     ) -> Option<T> {
-        if !self.cloaks.records.contains_key(&id) {
-            self.import_cloak_cache(id);
-        }
-        let result = update(self.cloaks.records.get_mut(&id)?);
-        let cloak = *self.cloaks.records.get(&id)?;
-        if self.entities.get(id).and_then(|entity| entity.cloak()) == Some(&cloak) {
-            return Some(result);
-        }
-        if let Some(entity) = self.entities.get_mut(id) {
-            if let Some(cached) = entity.cloak_mut() {
-                *cached = cloak;
-            } else {
-                entity.install_cloak(Some(Box::new(cloak)));
-            }
+        let old = *self.cloak(id)?;
+        let mut next = old;
+        let result = update(&mut next);
+        if next != old {
+            *self.get_mut(id)?.cloak_mut()? = next;
         }
         Some(result)
     }
 
     pub(crate) fn install_cloak_record(&mut self, id: u64, cloak: CloakRuntime) {
-        let Some(entity) = self.entities.get_mut(id) else {
-            return;
-        };
-        self.cloaks.records.insert(id, cloak);
-        entity.install_cloak(Some(Box::new(cloak)));
+        if let Some(entity) = self.get_mut(id) {
+            entity.install_cloak(Some(Box::new(cloak)));
+        }
     }
 
     pub(crate) fn install_cloak_state(&mut self, id: u64, current_frame: i32, fully_cloaked: bool) {
-        let Some(mut cloak) = self.cloak(id).copied() else {
-            let mut cloak = CloakRuntime::new(current_frame);
-            if fully_cloaked {
-                cloak.establish_unlimbo_fully_cloaked();
-            }
-            self.install_cloak_record(id, cloak);
-            return;
+        let mut cloak = match self.cloak(id) {
+            Some(_) if !fully_cloaked => return,
+            Some(&cloak) => cloak,
+            None => CloakRuntime::new(current_frame),
         };
         if fully_cloaked {
             cloak.establish_unlimbo_fully_cloaked();
-            self.install_cloak_record(id, cloak);
         }
-    }
-
-    pub(crate) fn install_cloak_if_absent(&mut self, id: u64, current_frame: i32) {
-        if self.cloak(id).is_some() {
-            return;
-        }
-        self.install_cloak_record(id, CloakRuntime::new(current_frame));
-    }
-
-    pub(crate) fn import_cloak_cache(&mut self, id: u64) {
-        if let Some(cloak) = self
-            .entities
-            .get(id)
-            .and_then(|entity| entity.cloak())
-            .copied()
-        {
-            self.cloaks.records.insert(id, cloak);
-        }
-    }
-
-    pub(crate) fn remove_cloak(&mut self, id: u64) {
-        self.cloaks.records.remove(&id);
-        if let Some(entity) = self.entities.get_mut(id) {
-            entity.install_cloak(None);
-        }
-    }
-
-    #[cfg(debug_assertions)]
-    pub(crate) fn debug_assert_cloaks(&self) {
-        for (id, entity) in self.entities.iter_sorted() {
-            debug_assert_eq!(
-                entity.cloak().copied(),
-                self.cloaks.records.get(&id).copied(),
-                "cloak cache differs from its authoritative record"
-            );
-        }
-        debug_assert_eq!(
-            self.cloaks.records.len(),
-            self.entities
-                .iter_sorted()
-                .filter(|(_, entity)| entity.cloak().is_some())
-                .count(),
-            "cloak table contains a missing entity"
-        );
+        self.install_cloak_record(id, cloak);
     }
 }
 
@@ -768,6 +690,13 @@ pub fn is_disguised_to(
 }
 
 impl crate::sim::game_entity::GameEntity {
+    /// Only a worn disguise can affect targeting or the displayed identity.
+    /// The runtime also keeps timers and an earlier identity after it ends.
+    #[inline]
+    pub fn active_disguise(&self) -> Option<&DisguiseRuntime> {
+        self.disguise_state().filter(|d| d.is_disguised())
+    }
+
     /// vtable `+0xC8` `IsDisguisedTo(observer)` for a represented object: the
     /// inputs of [`is_disguised_to`] read from live state. `HouseClass::IsAlliedWith
     /// @ 0x004F9A90` is one-way (the asker's ally bits): the object's owner asks
@@ -782,7 +711,7 @@ impl crate::sim::game_entity::GameEntity {
         alliances: Option<&crate::sim::house_diplomacy::HouseAlliances>,
         interner: &crate::sim::intern::StringInterner,
     ) -> bool {
-        let Some(disguise) = self.seldom.disguise.as_ref() else {
+        let Some(disguise) = self.active_disguise() else {
             return false;
         };
         // Building and Aircraft keep the Techno base (`0x0041C020`): the raw
@@ -825,11 +754,7 @@ impl crate::sim::game_entity::GameEntity {
         owner_allied_with_player: bool,
     ) -> Option<InternedId> {
         use crate::map::entities::EntityCategory;
-        let worn = self
-            .seldom
-            .disguise
-            .as_ref()
-            .and_then(DisguiseRuntime::house);
+        let worn = self.disguise_state().and_then(DisguiseRuntime::house);
         match self.category() {
             EntityCategory::Unit | EntityCategory::Infantry
                 if owner_allied_with_player && !skip_own =>
@@ -945,19 +870,6 @@ pub struct DisguiseRuntime {
 impl Default for DisguiseRuntime {
     fn default() -> Self {
         Self::new(0)
-    }
-}
-
-impl crate::sim::game_entity::GameEntity {
-    /// The disguise runtime, created at `frame` when the object has none yet.
-    /// Native keeps the disguise fields inline; sparse Rust storage creates
-    /// them on the first disguise write, stamped with that frame. A stored
-    /// object's writer that puts a disguise on also calls
-    /// `EntityStore::note_look`, which the atlas check reads.
-    pub(crate) fn disguise_mut(&mut self, frame: u32) -> &mut DisguiseRuntime {
-        self.seldom
-            .disguise
-            .get_or_insert_with(|| DisguiseRuntime::new(frame))
     }
 }
 
@@ -1109,7 +1021,7 @@ impl crate::sim::world::Simulation {
     pub fn clear_disguise(&mut self, id: u64) -> bool {
         let entities = &mut self.substrate.entities;
         let Some(category) = entities.get(id).and_then(|entity| {
-            let disguise = entity.seldom.disguise.as_ref()?;
+            let disguise = entity.disguise_state()?;
             disguise.is_disguised().then_some(entity.category())
         }) else {
             return false;
@@ -1118,7 +1030,7 @@ impl crate::sim::world::Simulation {
         entities.note_look(id);
         if let Some(disguise) = entities
             .get_mut(id)
-            .and_then(|entity| entity.seldom.disguise.as_mut())
+            .and_then(|entity| entity.existing_disguise_mut())
         {
             disguise.clear(category);
         }
@@ -1165,12 +1077,7 @@ pub(crate) fn forced_disguise_type(
     ) {
         return None;
     }
-    if let Some(kind) = entity
-        .seldom
-        .disguise
-        .as_ref()
-        .and_then(DisguiseRuntime::type_id)
-    {
+    if let Some(kind) = entity.disguise_state().and_then(DisguiseRuntime::type_id) {
         return Some(kind);
     }
     if entity.category() != EntityCategory::Infantry {
@@ -1248,29 +1155,27 @@ pub(crate) fn disguise_as(
             else {
                 return;
             };
-            Some(
-                match target.seldom.disguise.as_ref().filter(|d| d.is_disguised()) {
-                    Some(disguise) => (
-                        forced_disguise_type(
-                            &*entities,
-                            interner,
-                            session,
-                            houses,
-                            target.stable_id(),
-                            rules,
-                        ),
-                        // In lockstep multiplayer each peer has its own local
-                        // current house, so only offline games fall back to it
-                        // when a disguised target holds no disguise house.
-                        disguise.house().or_else(|| {
-                            (!session.execution_topology().is_lockstep())
-                                .then(|| session.current_house())
-                                .flatten()
-                        }),
+            Some(match target.active_disguise() {
+                Some(disguise) => (
+                    forced_disguise_type(
+                        &*entities,
+                        interner,
+                        session,
+                        houses,
+                        target.stable_id(),
+                        rules,
                     ),
-                    None => (Some(target.type_ref()), Some(target.owner())),
-                },
-            )
+                    // In lockstep multiplayer each peer has its own local
+                    // current house, so only offline games fall back to it
+                    // when a disguised target holds no disguise house.
+                    disguise.house().or_else(|| {
+                        (!session.execution_topology().is_lockstep())
+                            .then(|| session.current_house())
+                            .flatten()
+                    }),
+                ),
+                None => (Some(target.type_ref()), Some(target.owner())),
+            })
         }
         EntityCategory::Structure | EntityCategory::Aircraft if target_present => None,
         EntityCategory::Structure | EntityCategory::Aircraft => return,
@@ -1344,7 +1249,7 @@ pub(crate) fn unit_disguise_step(
         return Ok(None);
     }
     let frame = session.binary_frame();
-    let worn = entity.seldom.disguise.as_ref();
+    let worn = entity.disguise_state();
     // Both original calls ask ILoco+10, not the queued Move/NavCom. The
     // predicate has no intervening simulation writer on this route.
     let moving = crate::sim::movement::motion_query::is_moving(entity)
@@ -1487,7 +1392,7 @@ pub(crate) fn update_unit_disguise(
             if let Some(disguise) = substrate
                 .entities
                 .get_mut(id)
-                .and_then(|e| e.seldom.disguise.as_mut())
+                .and_then(|e| e.existing_disguise_mut())
             {
                 disguise.clear_unit();
             }
@@ -1544,7 +1449,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cloak_table_owns_writes_and_clears_the_entity_cache() {
+    fn the_entity_and_store_borrow_the_same_cloak_through_updates_and_removal() {
         let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
         let id = sim
             .construct_object_limbo_at_height(
@@ -1559,23 +1464,26 @@ mod tests {
             )
             .unwrap();
         sim.substrate
+            .entities
             .install_cloak_record(id, CloakRuntime::new(10));
-        sim.substrate.update_cloak(id, |cloak| {
+        sim.substrate.entities.update_cloak(id, |cloak| {
             cloak.set_state_for_test(2);
             cloak.set_depth_for_test(7);
         });
-        let cached = sim
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity.cloak())
-            .expect("derived cache");
-        assert_eq!(cached.state(), 2);
-        assert_eq!(cached.depth(), 7);
-        assert_eq!(sim.substrate.cloak(id), Some(cached));
+        let visible = sim.substrate.entities.get(id).unwrap().cloak().unwrap();
+        assert_eq!(visible.state(), 2);
+        assert_eq!(visible.depth(), 7);
+        assert!(std::ptr::eq(
+            sim.substrate.entities.cloak(id).unwrap(),
+            visible
+        ));
 
-        sim.substrate.remove_cloak(id);
-        assert!(sim.substrate.cloak(id).is_none());
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .install_cloak(None);
+        assert!(sim.substrate.entities.cloak(id).is_none());
         assert!(
             sim.substrate
                 .entities
@@ -1600,12 +1508,12 @@ mod tests {
                 &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
-        assert!(sim.substrate.cloak(id).is_none());
+        assert!(sim.substrate.entities.cloak(id).is_none());
 
-        sim.substrate.install_cloak_state(id, 10, true);
+        sim.substrate.entities.install_cloak_state(id, 10, true);
 
         assert_eq!(
-            sim.substrate.cloak(id).map(|cloak| cloak.state()),
+            sim.substrate.entities.cloak(id).map(|cloak| cloak.state()),
             Some(2),
             "UnitClass::Unlimbo establishes state 2 on a new runtime"
         );
@@ -1857,7 +1765,7 @@ mod tests {
             let worn_house = sim
                 .entities()
                 .get(spy)
-                .and_then(|e| e.seldom.disguise.as_ref())
+                .and_then(|e| e.disguise_state())
                 .and_then(DisguiseRuntime::house);
             (worn_house, sim.state_hash())
         };

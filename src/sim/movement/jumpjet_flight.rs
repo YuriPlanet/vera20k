@@ -325,8 +325,7 @@ pub struct JumpjetFlight {
 }
 
 impl JumpjetFlight {
-    /// See the field.
-    #[cfg(any(test, feature = "test-support"))]
+    /// See the field; Kratos `GetRelativeDir` reads `LocomotionFacing`.
     pub fn facing(&self) -> &FacingClass {
         &self.facing
     }
@@ -1324,10 +1323,7 @@ pub fn state3_translate(
 /// Not modelled: `0x0053A130`'s constant-false arm.
 pub fn process(runtime: &mut JumpjetRuntime, host: &mut impl JumpjetFlightHost) -> i32 {
     let state = runtime.phase;
-    if !runtime.moving
-        && !(crate::sim::movement::locomotor_ready::LocomotorReadyState::Jumpjet { state })
-            .is_moving_now()
-    {
+    if !runtime.moving && !runtime.is_moving_now() {
         return state;
     }
     let destination = [

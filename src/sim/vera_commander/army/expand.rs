@@ -19,7 +19,7 @@
 //!    Construction Yard so new Refineries place right beside the fresh ore.
 
 use super::{
-    ArmyState, Orders, Reach, UNDEPLOY_BUILDING, army_way, ore_fields, reach_at, reach_of, reaches,
+    ArmyState, Orders, Reach, UNDEPLOY_BUILDING, army_way, reach_at, reach_of, reaches,
     turns_before_end,
 };
 use crate::rules::locomotor_type::MovementZone;
@@ -73,14 +73,10 @@ const BRIDGE_HUT_CELLS: i32 = 16;
 /// walls or crushable things block (they can be broken), or across broken
 /// bridges its engineers can mend. Engineers walk, so a bridge counts only
 /// when a repair hut it has seen within `BRIDGE_HUT_CELLS` of an end stands
-/// on its own side (its home ground, or across a bridge it already counts),
-/// or when an end on its own side is not explored yet (the map shows its
-/// bridges, not whether a hut is left to mend them). A hut on the far bank
-/// only, or an unexplored far end, does not open the way.
+/// on its own side or across a bridge it can already repair.
 pub(crate) fn land_way_can_open(
     sim: &Simulation,
     view: &View,
-    memory: &Memory,
     from: (u16, u16),
     to: (u16, u16),
 ) -> bool {
@@ -156,14 +152,11 @@ pub(crate) fn land_way_can_open(
     // A bridge mended from its side joins the land beyond to that side, from
     // where the next one may be mended; each bridge joins once.
     loop {
-        let found = broken.iter().position(|(a, b, zones_a, zones_b)| {
-            let (home_a, home_b) = (at_home(&parent, zones_a), at_home(&parent, zones_b));
-            (home_a && !memory.is_explored(*a))
-                || (home_b && !memory.is_explored(*b))
-                || huts.iter().any(|(hut, zones)| {
-                    (near(*hut, *a, BRIDGE_HUT_CELLS) || near(*hut, *b, BRIDGE_HUT_CELLS))
-                        && at_home(&parent, zones)
-                })
+        let found = broken.iter().position(|(a, b, _, _)| {
+            huts.iter().any(|(hut, zones)| {
+                (near(*hut, *a, BRIDGE_HUT_CELLS) || near(*hut, *b, BRIDGE_HUT_CELLS))
+                    && at_home(&parent, zones)
+            })
         });
         let Some(index) = found else {
             break;
@@ -471,7 +464,7 @@ pub(crate) fn coastal_mcv_site(
     // Prefer water reachable toward the enemy if a water zone near the enemy
     // base or start place is known; fall back to any navigable water footprint
     // (`ShorePackCheck=`: to water that comes near the enemy's base).
-    let enemy_cell = enemy_home.or_else(|| view.starts.get(1).copied());
+    let enemy_cell = enemy_home.or_else(|| view.rival_start());
     let mut water_reaches_enemy: Vec<(u32, bool)> = Vec::new();
     let mut zone_reaches_enemy = |zone: u32| -> bool {
         match water_reaches_enemy.iter().find(|(z, _)| *z == zone) {
@@ -618,28 +611,13 @@ pub(crate) fn expansion_ore_site(
         })
         .map(|object| object.cell)
         .collect();
-    let fallback_ore: Vec<(u16, u16)> = if state.ore.is_empty() {
-        let Some(terrain) = sim.resolved_terrain() else {
-            return None;
-        };
-        let ore = LandType::Tiberium.as_index();
-        ore_fields(view, &[], |(x, y)| {
-            terrain.cell(x, y).is_some_and(|cell| cell.land_type == ore)
-        })
-    } else {
-        Vec::new()
-    };
-    let ore_centers: &[(u16, u16)] = if state.ore.is_empty() {
-        &fallback_ore
-    } else {
-        &state.ore
-    };
+    // An empty survey means there is no remote field left. The
+    // harvester and bridge planners use the same remaining bales.
     let mut best: Option<(i32, u16, u16)> = None;
-    for &ore_cell in ore_centers {
-        if own_anchors
-            .iter()
-            .any(|&anchor| distance_sq(ore_cell, anchor) < REMOTE_ORE_MIN_DIST * REMOTE_ORE_MIN_DIST)
-        {
+    for &ore_cell in &state.ore {
+        if own_anchors.iter().any(|&anchor| {
+            distance_sq(ore_cell, anchor) < REMOTE_ORE_MIN_DIST * REMOTE_ORE_MIN_DIST
+        }) {
             continue;
         }
         if count_ore_near(sim, ore_cell, 10) < REMOTE_ORE_MIN_CELLS {
@@ -695,15 +673,7 @@ pub(crate) fn enemy_home_hint(
         })
         .min_by_key(|object| distance_sq(object.cell, view.base_center))
         .map(|object| object.cell)
-        .or_else(|| {
-            view.starts
-                .iter()
-                .skip(1)
-                .copied()
-                .filter(|&cell| !memory.start_seen(cell))
-                .min_by_key(|&cell| distance_sq(cell, view.base_center))
-        })
-        .or_else(|| view.starts.get(1).copied())
+        .or_else(|| view.rival_start())
 }
 
 /// Whether the commander wants to train an extra MCV from its War Factory
@@ -920,8 +890,7 @@ pub(super) fn manage_mcv(
             // for breakable walls and repairable low/high bridges accurately.
             let cut_off = !tuning.shore_pack_check
                 || tuning.repairable_reach
-                || enemy_home
-                    .is_some_and(|home| !land_way_can_open(sim, view, memory, yard.cell, home));
+                || enemy_home.is_some_and(|home| !land_way_can_open(sim, view, yard.cell, home));
             if cut_off
                 && let Some(site) = coastal_mcv_site(
                     sim,

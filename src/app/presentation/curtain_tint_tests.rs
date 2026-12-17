@@ -1107,7 +1107,7 @@ fn building_animation_retains_the_pre_techno_airstrike_sample() {
     sim.session_mut_for_test().set_binary_frame_for_test(1011);
     let input = PaletteLight::color_scheme([1000; 3], 500);
     let mut record = ObjectRecord::of_test(&building);
-    record.airstrike_tint = tint;
+    record.details_mut_for_test().airstrike_tint = tint;
     let (_, retained) = building_anim_light(&record, TINT, input, &sim, None);
     let (_, body) =
         techno_effect_light_at(&record, TINT, input, 1010, true, 0, 0, TechnoDraw::Shape);
@@ -1450,7 +1450,7 @@ fn jumpjet_deploy_anim_intensity_uses_level_cell_and_bridge() {
     sim.entities_mut_for_test().insert(unit);
     let record = ObjectRecord::of_test_sim(&sim, &rules, 1);
     assert_eq!(record.place.flight_height, 800);
-    assert!(!record.flashing.flashed());
+    assert!(!record.flashed);
     assert!(!record.place.airstrike_tint_active);
     assert_eq!(
         sim.session()
@@ -1470,7 +1470,7 @@ fn jumpjet_deploy_anim_intensity_uses_level_cell_and_bridge() {
     // A Jumpjet's level term keeps `GetMapCoords`' physical cell even when
     // its navigation cell differs.
     let mut jumpjet_navigation_record = ObjectRecord::of_test_sim(&sim, &rules, 1);
-    jumpjet_navigation_record.scene.radar.navigation_cell_words = Some((11, 10));
+    jumpjet_navigation_record.radar.navigation_cell_words = Some((11, 10));
     let mut jumpjet_navigation_lighting = CellLightGrid::new();
     jumpjet_navigation_lighting.insert_profiled_light((10, 10), [1.0, 1.0, 1.0], 0.8);
     jumpjet_navigation_lighting.insert_profiled_light((11, 10), [1.0, 1.0, 1.0], 0.9);
@@ -1562,7 +1562,7 @@ fn jumpjet_deploy_anim_intensity_uses_level_cell_and_bridge() {
     // physical `GetCoords` cell. Keep the unit at (10,10) and move only its
     // captured navigation cell to (11,10).
     let mut navigation_record = ObjectRecord::of_test_sim(&drive_sim, &rules, 1);
-    navigation_record.scene.radar.navigation_cell_words = Some((11, 10));
+    navigation_record.radar.navigation_cell_words = Some((11, 10));
     let mut navigation_lighting = CellLightGrid::new();
     navigation_lighting.insert_profiled_light((10, 10), [1.0, 1.0, 1.0], 0.7);
     navigation_lighting.insert_profiled_light((11, 10), [1.0, 1.0, 1.0], 0.9);

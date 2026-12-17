@@ -13,7 +13,7 @@ use crate::sim::world::Simulation;
 /// tests take their click and box coordinates from [`screen_of`] rather than
 /// inventing pixel values that no longer have anywhere to be stored.
 fn spawn_mobile(store: &mut EntityStore, sid: u64, rx: u16, ry: u16, owner: &str, selected: bool) {
-    let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
+    let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
         sid,
         rx,
         ry,
@@ -27,7 +27,7 @@ fn spawn_mobile(store: &mut EntityStore, sid: u64, rx: u16, ry: u16, owner: &str
         5,
         false,
     );
-    entity.seldom.selection.set_selected_for_test(selected);
+    hot.set_selected_for_test(selected);
     // Revealed onto the map — the picker refuses limbo objects.
     hot.status_mut_for_test()
         .lifecycle_mut_for_test()
@@ -48,11 +48,7 @@ fn encounter_order(store: &EntityStore) -> Vec<u64> {
 }
 
 fn selected_order(store: &EntityStore) -> Vec<u64> {
-    store
-        .values()
-        .filter(|entity| entity.seldom.selection.is_selected())
-        .map(|entity| entity.stable_id())
-        .collect()
+    store.selected_ids().collect()
 }
 
 #[test]

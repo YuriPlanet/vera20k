@@ -26,9 +26,7 @@ use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::particles::ParticleSystemStore;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
@@ -209,9 +207,7 @@ pub(crate) fn update_damage_spark_after_ai(
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &Option<ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     id: u64,
     rules: &RuleSet,
@@ -283,9 +279,7 @@ pub(crate) fn update_damage_spark_after_ai(
         native_unique_ids_slot,
         lifecycle_test_events,
         projectiles,
-        waves,
         resolved_terrain.as_ref(),
-        smudge_grid,
         alpha_shapes,
         selected,
         coords,
@@ -446,9 +440,7 @@ impl Simulation {
             &mut self.native_unique_ids,
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
-            &mut self.waves,
             self.map.resolved_terrain.as_ref(),
-            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             type_id,
             coords,
@@ -508,9 +500,7 @@ pub(crate) fn spawn_particle_system(
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     terrain: Option<&ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     type_id: ParticleSystemTypeId,
     coords: IVec3,
@@ -571,7 +561,6 @@ pub(crate) fn spawn_particle_system(
     let sys = ParticleSystem {
         stable_id,
         native_unique_id,
-        in_logic_vector: false,
         type_id,
         coords,
         offset,
@@ -608,15 +597,7 @@ pub(crate) fn spawn_particle_system(
     substrate.particle_systems.insert(sys);
     // A presentation system, which no shared store holds, joins neither
     // Logic nor Display here.
-    reveal_particle_system(
-        &mut *substrate,
-        &mut *terrain_objects,
-        &mut *lifecycle_test_events,
-        &mut *projectiles,
-        &mut *waves,
-        smudge_grid,
-        stable_id,
-    );
+    reveal_particle_system(substrate, lifecycle_test_events, stable_id);
     // A system at 0,0,0 gets no glow even where VERA reveals it
     // (`unlimbo_alpha_shape`).
     unlimbo_alpha_shape(
@@ -670,11 +651,9 @@ impl Simulation {
             &mut self.native_unique_ids,
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
-            &mut self.waves,
             &self.effect_anims,
             self.map.resolved_terrain.as_ref(),
             &self.map.shared_cell_dummy,
-            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             type_id,
             coords,
@@ -710,11 +689,9 @@ pub(crate) fn spawn_effect_particle_system(
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     effect_anims: &EffectAnims,
     terrain: Option<&ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     type_id: ParticleSystemTypeId,
     coords: IVec3,
@@ -734,9 +711,7 @@ pub(crate) fn spawn_effect_particle_system(
             &mut *native_unique_ids_slot,
             &mut *lifecycle_test_events,
             &mut *projectiles,
-            &mut *waves,
             terrain,
-            smudge_grid,
             &mut *alpha_shapes,
             type_id,
             coords,
@@ -755,9 +730,7 @@ pub(crate) fn spawn_effect_particle_system(
             &mut *native_unique_ids_slot,
             &mut *lifecycle_test_events,
             &mut *projectiles,
-            &mut *waves,
             terrain,
-            smudge_grid,
             &mut *alpha_shapes,
             type_id,
             coords,
@@ -940,9 +913,7 @@ pub(crate) fn trigger_create_particle_system_at_waypoint(
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     index: i32,
     waypoint: i32,
@@ -983,9 +954,7 @@ pub(crate) fn trigger_create_particle_system_at_waypoint(
         native_unique_ids_slot,
         lifecycle_test_events,
         projectiles,
-        waves,
         resolved_terrain,
-        smudge_grid,
         alpha_shapes,
         type_id,
         IVec3::new(center.x, center.y, z),
@@ -996,6 +965,25 @@ pub(crate) fn trigger_create_particle_system_at_waypoint(
         rules,
     );
     true
+}
+
+impl ParticleSystemStore {
+    /// This changes the completion byte only. Owner and target links remain valid.
+    fn finish_spawning_in_cell(&mut self, cell: (i16, i16)) {
+        for system in self
+            .systems
+            .values_mut()
+            .chain(self.presented.systems.values_mut())
+        {
+            let at = (
+                crate::util::lepton::lepton_to_cell_packed(system.coords.x),
+                crate::util::lepton::lepton_to_cell_packed(system.coords.y),
+            );
+            if system.alive() && at == cell {
+                system.mark_done_spawning();
+            }
+        }
+    }
 }
 
 impl Simulation {
@@ -1011,18 +999,7 @@ impl Simulation {
         let Some(cell) = session.waypoint_cell(waypoint) else {
             return false;
         };
-        let mark = |system: &mut ParticleSystem| {
-            let at = (
-                crate::util::lepton::lepton_to_cell_packed(system.coords.x),
-                crate::util::lepton::lepton_to_cell_packed(system.coords.y),
-            );
-            if system.alive() && at == cell {
-                system.mark_done_spawning();
-            }
-        };
-        let systems = &mut substrate.particle_systems;
-        systems.iter_mut().for_each(|(_, system)| mark(system));
-        systems.presented_systems_mut().for_each(mark);
+        substrate.particle_systems.finish_spawning_in_cell(cell);
         true
     }
 
@@ -1044,11 +1021,9 @@ impl Simulation {
             &mut self.native_unique_ids,
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
-            &mut self.waves,
             &self.effect_anims,
             &self.map.resolved_terrain,
             &self.map.shared_cell_dummy,
-            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             stable_id,
             state,
@@ -1068,11 +1043,9 @@ pub(crate) fn maintain_damage_smoke_after_receive(
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     effect_anims: &EffectAnims,
     resolved_terrain: &Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     stable_id: u64,
     state: crate::sim::combat::damage::DamageState,
@@ -1171,9 +1144,7 @@ pub(crate) fn maintain_damage_smoke_after_receive(
             &mut *native_unique_ids_slot,
             &mut *lifecycle_test_events,
             &mut *projectiles,
-            &mut *waves,
             resolved_terrain.as_ref(),
-            smudge_grid,
             &mut *alpha_shapes,
             system_types[selected],
             coords,
@@ -1199,9 +1170,7 @@ pub(crate) fn maintain_damage_smoke_after_receive(
         &mut *native_unique_ids_slot,
         &mut *lifecycle_test_events,
         &mut *projectiles,
-        &mut *waves,
         resolved_terrain.as_ref(),
-        smudge_grid,
         &mut *alpha_shapes,
         system_types[selected],
         coords,
@@ -1236,9 +1205,7 @@ pub(crate) fn construct_natural_particle_system(
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &Option<ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     building_id: u64,
     rules: &RuleSet,
@@ -1268,9 +1235,7 @@ pub(crate) fn construct_natural_particle_system(
         native_unique_ids_slot,
         lifecycle_test_events,
         projectiles,
-        waves,
         resolved_terrain.as_ref(),
-        smudge_grid,
         alpha_shapes,
         type_id,
         coords,
@@ -1328,9 +1293,7 @@ pub(crate) fn construct_destroy_smoke(
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &Option<ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     building_id: u64,
     rules: &RuleSet,
@@ -1375,9 +1338,7 @@ pub(crate) fn construct_destroy_smoke(
         native_unique_ids_slot,
         lifecycle_test_events,
         projectiles,
-        waves,
         resolved_terrain.as_ref(),
-        smudge_grid,
         alpha_shapes,
         system_types[pick],
         coords,
@@ -1686,9 +1647,7 @@ mod tests {
                 &mut sim.native_unique_ids,
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &sim.map.resolved_terrain,
-                sim.map.smudge_grid.as_ref(),
                 &mut sim.alpha_shapes,
                 id,
                 &rules,
@@ -1841,9 +1800,7 @@ mod tests {
                 &mut sim.native_unique_ids,
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 sim.map.resolved_terrain.as_ref(),
-                sim.map.smudge_grid.as_ref(),
                 &mut sim.alpha_shapes,
                 ParticleSystemTypeId(0),
                 source,
@@ -1940,9 +1897,7 @@ mod tests {
             &mut sim.native_unique_ids,
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             sim.map.resolved_terrain.as_ref(),
-            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             ParticleSystemTypeId(0),
             IVec3::ZERO,

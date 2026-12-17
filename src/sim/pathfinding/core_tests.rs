@@ -413,7 +413,7 @@ fn row_level0_graph(zones: &[ZoneId]) -> ZoneLevelGraph {
 #[test]
 fn astar_hierarchy_allows_off_marker_cell_with_blocker_neighbor_count() {
     let grid = PathGrid::new(3, 1);
-    let level0_zones = row_level0_graph(&[1, 2, 3]);
+    let route_zones = row_level0_graph(&[1, 2, 3]);
     let marked_zones = MarkedZones::from_iter([1, 3]);
     let mut blocker_counts = BlockerNeighborCounts::new(3, 1);
     blocker_counts.set_count(1, 0, 1);
@@ -425,10 +425,10 @@ fn astar_hierarchy_allows_off_marker_cell_with_blocker_neighbor_count() {
         (2, 0),
         &AStarOptions {
             hierarchy_gate: Some(HierarchyGate {
-                level0_zones: &level0_zones,
-                marked_level0: &marked_zones,
-                blocker_neighbor_counts: &blocker_counts,
-                level0_route: &[],
+                route_zones: &route_zones,
+                marked_zones: &marked_zones,
+                blocker_neighbor_counts: blocker_counts.view(None),
+                zone_route: &[],
             }),
             ..AStarOptions::new(&WalkableEntry::new(&grid))
         },

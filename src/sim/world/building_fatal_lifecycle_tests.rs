@@ -1067,7 +1067,7 @@ impl Fixture {
                     .iter()
                     .filter(|(_, a)| a.native_unique_id() >= floor
                         && a.native_unique_id() < actual.native_unique_id()
-                        && a.in_logic_vector())
+                        && self.sim.in_logic_vector(a.stable_id()))
                     .all(|(id, _)| logic.iter().position(|live| live == id).unwrap() < crew_slot),
                 "{boundary}: death Anims admitted before crew"
             );
@@ -1531,7 +1531,7 @@ impl Fixture {
         in_logic
             .substrate
             .logic
-            .try_push(first, super::ObjectKind::Smudge)
+            .try_push_for_test(first, super::ObjectKind::Smudge)
             .unwrap();
         assert_eq!(
             in_logic.restore_after_snapshot_load(),

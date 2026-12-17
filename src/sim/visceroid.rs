@@ -50,7 +50,6 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
 use crate::sim::world::first_ground_cell_object;
-use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::util::direction::DIRECTION_DELTAS;
@@ -306,12 +305,13 @@ fn wander_cell_admits(
         ),
         previous_cell: Some(cells.lookup(narrow(cell))),
     };
-    foot_can_enter(
+    crate::sim::world::entry_reads(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,
@@ -323,11 +323,9 @@ fn wander_cell_admits(
         resolved_terrain,
         overlays,
         ares_firestorm,
-        id,
-        cells.lookup(narrow(target)),
-        args,
         rules,
     )
+    .foot_can_enter(id, cells.lookup(narrow(target)), args)
     .is_ok_and(|code| code == 0)
 }
 

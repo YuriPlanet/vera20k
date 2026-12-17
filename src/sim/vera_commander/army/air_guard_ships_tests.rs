@@ -235,7 +235,7 @@ impl Arena {
 
 fn commands(orders: Orders) -> Vec<Command> {
     orders
-        .groups
+        .into_groups()
         .into_iter()
         .flatten()
         .map(|envelope| envelope.payload)
@@ -330,7 +330,6 @@ fn an_idle_navy_waits_on_the_side_towards_the_threat() {
             &mut ArmyState::default(),
             &mut orders,
             &naval,
-            &[],
             &[],
             &mut Vec::new(),
         );

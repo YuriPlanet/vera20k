@@ -58,6 +58,7 @@ pub(crate) fn emit_after_damage(
     }
     if world
         .substrate
+        .entities
         .cloak(target_id)
         .is_some_and(|cloak| matches!(cloak.state(), 1 | 2))
     {

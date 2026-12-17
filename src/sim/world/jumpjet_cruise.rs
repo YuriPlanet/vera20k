@@ -27,15 +27,11 @@ use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::movement::air_movement::AirMovementTickStats;
-use crate::sim::movement::assign_null_destination;
-use crate::sim::movement::foot_mark::foot_mark_put;
-use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::foot_mark::foot_pick_up;
 use crate::sim::movement::ground_pose::set_object_z;
 use crate::sim::movement::ground_pose::{
     foot_set_location, ground_surface_z_at, position_world_xy,
 };
-use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::jumpjet_movement::JumpjetRuntime;
 use crate::sim::movement::jumpjet_movement::jumpjet_flight::{
@@ -54,7 +50,7 @@ use crate::sim::vision::FogState;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::lifecycle::discover_techno;
 use crate::sim::world::lifecycle::techno_discovered_by_viewer;
-use crate::sim::world::object_entry::mover_can_enter;
+
 use crate::sim::world::planning::planning_start_actor;
 use crate::sim::world::shroud_refresh::deselect_over_player_shroud;
 use crate::sim::world::shroud_refresh::each_represented_player_map;
@@ -84,29 +80,7 @@ impl CruiseHost<'_> {
     /// DoAction(AirDeathStart) on the owner, for an infantry whose crash
     /// latched.
     fn start_air_death(&mut self) -> Result<bool, String> {
-        let answer = infantry_do_action(
-            self.sim.playfield_bounds(),
-            self.sim.playfield_size_height(),
-            self.sim.object_placement_scope_depth(),
-            &mut self.sim.substrate,
-            &mut self.sim.interner,
-            &self.sim.terrain_objects,
-            &self.sim.session,
-            &self.sim.debug_tools,
-            &mut self.sim.scenario_rng,
-            &self.sim.fog,
-            &self.sim.house_alliances,
-            &mut self.sim.lifecycle_test_events,
-            &mut self.sim.sound_events,
-            &*self.sim.team_script_vm,
-            &self.sim.houses,
-            self.sim.map.zone_grid.as_ref(),
-            &self.sim.map.path_grid,
-            &self.sim.map.resolved_terrain,
-            &self.sim.map.shared_cell_dummy,
-            self.sim.map.overlay_grid.as_ref(),
-            &self.sim.ares_firestorm,
-            &self.sim.trigger_runtime,
+        let answer = self.sim.infantry_do_action(
             self.stable_id,
             crate::sim::movement::infantry_action::DO_AIR_DEATH_START,
             false,
@@ -690,29 +664,11 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
     }
     fn can_enter_cell(&self, cell: (i16, i16)) -> i32 {
-        let answer = mover_can_enter(
-            self.sim.playfield_bounds(),
-            self.sim.object_placement_scope_depth(),
-            &self.sim.substrate.occupancy,
-            &self.sim.substrate.raw_cell_occupation,
-            &self.sim.substrate.entities,
-            &self.sim.substrate.slave_managers,
-            &self.sim.interner,
-            &self.sim.terrain_objects,
-            &self.sim.session,
-            &self.sim.debug_tools,
-            &self.sim.fog,
-            &self.sim.house_alliances,
-            &*self.sim.team_script_vm,
-            &self.sim.houses,
-            self.sim.map.resolved_terrain.as_ref(),
-            self.sim.map.overlay_grid.as_ref(),
-            &self.sim.ares_firestorm,
+        let answer = self.sim.entry_reads(self.rules).mover_can_enter(
             self.stable_id,
             cell,
             InfantryEntryArgs::REPAIR,
             crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
-            self.rules,
         );
         answer.map_or_else(
             |error| {
@@ -850,33 +806,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             frame_effects,
         );
         if result.is_ok() {
-            assign_null_destination(
-                self.sim.playfield_bounds(),
-                self.sim.playfield_size_height(),
-                self.sim.object_placement_scope_depth(),
-                &mut self.sim.substrate,
-                &mut self.sim.interner,
-                &self.sim.terrain_objects,
-                &self.sim.session,
-                &self.sim.debug_tools,
-                &mut self.sim.scenario_rng,
-                &self.sim.fog,
-                &self.sim.house_alliances,
-                &mut self.sim.lifecycle_test_events,
-                &mut self.sim.sound_events,
-                &*self.sim.team_script_vm,
-                &self.sim.houses,
-                self.sim.map.zone_grid.as_ref(),
-                &self.sim.map.path_grid,
-                &self.sim.map.resolved_terrain,
-                &self.sim.map.shared_cell_dummy,
-                self.sim.map.overlay_grid.as_ref(),
-                &self.sim.ares_firestorm,
-                &self.sim.ares_tunnels,
-                &self.sim.trigger_runtime,
-                id,
-                rules,
-            );
+            self.sim.assign_null_destination(id, rules);
             self.sim.apply_call_follow_ups(rules, frame_effects);
         }
         reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
@@ -993,37 +923,13 @@ impl JumpjetFlightHost for CruiseHost<'_> {
     }
     fn mark(&mut self, put: bool) {
         if put {
-            foot_mark_put(
-                self.sim.playfield_bounds(),
-                self.sim.object_placement_scope_depth(),
-                &mut self.sim.substrate,
-                &self.sim.interner,
-                &self.sim.session,
-                &self.sim.fog,
-                &mut self.sim.lifecycle_test_events,
-                &mut self.sim.houses,
-                &mut self.sim.map.zone_grid,
-                &mut self.sim.map.path_grid,
-                &self.sim.map.structure_navigation_cells,
-                &mut self.sim.map.resolved_terrain,
-                &mut self.sim.map.overlay_grid,
-                &mut self.sim.power_states,
-                &self.sim.trigger_runtime,
+            self.sim.foot_mark_put(
                 self.stable_id,
                 self.rules,
                 Some(self.rules.overlay_registry()),
             );
         } else {
-            foot_mark_remove(
-                self.sim.playfield_bounds(),
-                &mut self.sim.substrate,
-                &self.sim.interner,
-                &mut self.sim.lifecycle_test_events,
-                &mut self.sim.map.zone_grid,
-                &mut self.sim.map.path_grid,
-                &self.sim.map.structure_navigation_cells,
-                &mut self.sim.map.resolved_terrain,
-                &mut self.sim.map.overlay_grid,
+            self.sim.foot_mark_remove(
                 self.stable_id,
                 self.rules,
                 Some(self.rules.overlay_registry()),
@@ -1104,33 +1010,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         let rules = self.rules;
         let frame_effects = &mut self.frame_effects;
         publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
-        assign_null_destination(
-            self.sim.playfield_bounds(),
-            self.sim.playfield_size_height(),
-            self.sim.object_placement_scope_depth(),
-            &mut self.sim.substrate,
-            &mut self.sim.interner,
-            &self.sim.terrain_objects,
-            &self.sim.session,
-            &self.sim.debug_tools,
-            &mut self.sim.scenario_rng,
-            &self.sim.fog,
-            &self.sim.house_alliances,
-            &mut self.sim.lifecycle_test_events,
-            &mut self.sim.sound_events,
-            &*self.sim.team_script_vm,
-            &self.sim.houses,
-            self.sim.map.zone_grid.as_ref(),
-            &self.sim.map.path_grid,
-            &self.sim.map.resolved_terrain,
-            &self.sim.map.shared_cell_dummy,
-            self.sim.map.overlay_grid.as_ref(),
-            &self.sim.ares_firestorm,
-            &self.sim.ares_tunnels,
-            &self.sim.trigger_runtime,
-            id,
-            rules,
-        );
+        self.sim.assign_null_destination(id, rules);
         self.sim.apply_call_follow_ups(rules, frame_effects);
         reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
     }
@@ -1241,16 +1121,7 @@ impl Simulation {
         if !(object.balloon_hover || object.jumpjet) || owner.seldom.radio_contacts.is_empty() {
             return;
         }
-        crate::sim::radio::transmit_object_message_to_contact(
-            &mut self.substrate,
-            &self.interner,
-            &self.house_alliances,
-            &self.houses,
-            &self.ares_tunnels,
-            &self.terrain_objects,
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            &mut self.lifecycle_test_events,
+        self.transmit_object_message_to_contact(
             id,
             crate::sim::radio::RadioMessage::RequestClearance,
             rules,

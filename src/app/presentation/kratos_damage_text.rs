@@ -7,6 +7,8 @@
 //! number as GAME.FNT text or `UseSHP` frames. It never touches simulation
 //! state or the simulation RNG.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::app::presentation::kratos_health_text::{
     font_size, shp_frame_offset, text_step_x, text_tint,
 };
@@ -35,21 +37,30 @@ struct RollingLabel {
     print: PrintTextData,
 }
 
-struct DamageTextCacheEntry {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct DamageTextCacheKey {
     target_id: u64,
     warhead_ref: InternedId,
     is_damage: bool,
+}
+
+struct DamageTextCacheEntry {
     value: i32,
-    start_frame: i32,
     entity: DamageTextEntity,
+    /// Admission order, used to keep same-frame flushes deterministic.
+    sequence: u64,
 }
 
 #[derive(Default)]
 pub struct KratosDamageText {
     labels: Vec<RollingLabel>,
-    caches: Vec<DamageTextCacheEntry>,
-    /// Kratos `VisualRandomRanged`'s separate `std::mt19937` stream; this
-    /// presentation-only LCG never draws from the simulation RNG.
+    caches: BTreeMap<DamageTextCacheKey, DamageTextCacheEntry>,
+    /// `(start_frame + rate, sequence, key)` for every aggregate in `caches`,
+    /// so `flush` visits only aggregates whose rate has elapsed.
+    cache_due: BTreeSet<(i64, u64, DamageTextCacheKey)>,
+    next_cache_sequence: u64,
+    /// Presentation-only deterministic stand-in for Kratos `VisualRandomRanged`'s
+    /// per-process `std::mt19937` stream; it never draws from the simulation RNG.
     rng: u32,
 }
 
@@ -96,21 +107,28 @@ impl KratosDamageText {
                 format!("+{amount}")
             };
             self.order_rolling(text, notice.coord, entity, notice.frame);
-        } else if let Some(entry) = self.caches.iter_mut().find(|entry| {
-            entry.target_id == notice.target_id
-                && entry.warhead_ref == notice.warhead_ref
-                && entry.is_damage == is_damage
-        }) {
-            entry.value = entry.value.wrapping_add(amount);
         } else {
-            self.caches.push(DamageTextCacheEntry {
+            let key = DamageTextCacheKey {
                 target_id: notice.target_id,
                 warhead_ref: notice.warhead_ref,
                 is_damage,
-                value: amount,
-                start_frame: notice.frame,
-                entity: entity.clone(),
-            });
+            };
+            if let Some(entry) = self.caches.get_mut(&key) {
+                entry.value = entry.value.wrapping_add(amount);
+            } else {
+                let sequence = self.next_cache_sequence;
+                self.next_cache_sequence = self.next_cache_sequence.wrapping_add(1);
+                let due_frame = i64::from(notice.frame) + i64::from(entity.rate);
+                self.caches.insert(
+                    key,
+                    DamageTextCacheEntry {
+                        value: amount,
+                        entity: entity.clone(),
+                        sequence,
+                    },
+                );
+                self.cache_due.insert((due_frame, sequence, key));
+            }
         }
     }
 
@@ -145,13 +163,24 @@ impl KratosDamageText {
     /// elapsed, using the target's coordinates on this frame. The rolling
     /// label starts its lifetime at the flush frame, not at the first hit.
     pub fn flush(&mut self, sim: ClientWorld<'_>, current_frame: i32) {
-        let pending = std::mem::take(&mut self.caches);
-        for entry in pending {
-            if current_frame.saturating_sub(entry.start_frame) < entry.entity.rate {
-                self.caches.push(entry);
-                continue;
+        let mut due = Vec::new();
+        let current_frame_i64 = i64::from(current_frame);
+        while let Some(&(due_frame, sequence, key)) = self.cache_due.first() {
+            if due_frame > current_frame_i64 {
+                break;
             }
-            let Some((entity, status)) = sim.entities().get_with_status(entry.target_id) else {
+            self.cache_due.pop_first();
+            if let Some(entry) = self.caches.remove(&key) {
+                debug_assert_eq!(entry.sequence, sequence);
+                due.push((key, entry));
+            }
+        }
+        if due.is_empty() {
+            return;
+        }
+        due.sort_unstable_by_key(|(_, entry)| entry.sequence);
+        for (key, entry) in due {
+            let Some((entity, status)) = sim.entities().get_with_status(key.target_id) else {
                 continue;
             };
             let coord = crate::sim::movement::ground_pose::object_get_coords(
@@ -159,7 +188,7 @@ impl KratosDamageText {
                 status.on_bridge(),
                 sim.resolved_terrain(),
             );
-            let text = if entry.is_damage {
+            let text = if key.is_damage {
                 format!("-{}", entry.value)
             } else {
                 format!("+{}", entry.value)
@@ -225,6 +254,8 @@ impl KratosDamageText {
     pub(crate) fn clear_on_load(&mut self) {
         self.labels.clear();
         self.caches.clear();
+        self.cache_due.clear();
+        self.next_cache_sequence = 0;
     }
 
     /// Build screen-fixed text and SHP instances for the final UI pass. The
@@ -540,7 +571,8 @@ mod tests {
         text.admit(sim.client_world(), &rules, notice(actor, warhead, 5, 100));
         assert!(text.labels.is_empty());
         assert_eq!(text.caches.len(), 1);
-        assert_eq!(text.caches[0].value, 15);
+        let cache = text.caches.values().next().expect("cached aggregate");
+        assert_eq!(cache.value, 15);
 
         text.flush(sim.client_world(), 103);
         assert!(text.labels.is_empty());
@@ -549,6 +581,7 @@ mod tests {
         text.flush(sim.client_world(), 105);
         assert_eq!(text.labels.len(), 1);
         assert_eq!(text.labels[0].text, "-15");
+        assert!(text.cache_due.is_empty());
         assert_eq!(
             text.labels[0].start_frame, 105,
             "lifetime starts when the cached total flushes"
@@ -603,7 +636,7 @@ mod tests {
 
         text.admit(sim.client_world(), &rules, notice(actor, warhead, 9, 0));
         text.clear_on_load();
-        assert!(text.labels.is_empty() && text.caches.is_empty());
+        assert!(text.labels.is_empty() && text.caches.is_empty() && text.cache_due.is_empty());
     }
 
     #[test]
@@ -680,7 +713,16 @@ mod tests {
         text.admit(sim.client_world(), &rules, notice(actor, warhead, -7, 100));
         text.admit(sim.client_world(), &rules, notice(actor2, warhead, 3, 100));
         assert_eq!(text.caches.len(), 3, "damage, repair and second target");
-        assert_eq!(text.caches[0].value, 15);
+        assert_eq!(text.cache_due.len(), text.caches.len());
+        let damage = text
+            .caches
+            .get(&DamageTextCacheKey {
+                target_id: actor,
+                warhead_ref: warhead,
+                is_damage: true,
+            })
+            .expect("damage cache entry");
+        assert_eq!(damage.value, 15);
 
         let mut dead = notice(actor, warhead, 9, 100);
         dead.is_now_dead = true;

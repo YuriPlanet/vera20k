@@ -193,13 +193,7 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
     let body_entry = *atlas.get(&body_key).expect("retail body frame atlas entry");
     // The native draw decision is made for this spawned entity by the same
     // admission owner used by the tactical builder, not a test-supplied state.
-    let mut observer = observer_draw_context(
-        sim.client_world(),
-        entity,
-        Some(owner_name),
-        Some(owner_id),
-        Some(rules),
-    );
+    let mut observer = observer_draw_context(sim.client_world(), entity, Some(owner_id), rules);
     observer.drawn_voxel = Some(false);
     let decision = tactical_entity_admission(
         TacticalEntityPurpose::Drawing,
@@ -284,7 +278,7 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
 
     // Read the actual selected atlas frame's index mask. A populated pixel
     // edits RGB565/Z; a zero index remains a hole in the same real frame.
-    let page = &atlas.page(page_index).expect("shadow atlas page").texture;
+    let page = atlas.pages().get(page_index).expect("shadow atlas page");
     let source_size = [
         shadow.instance.size[0].round() as u32,
         shadow.instance.size[1].round() as u32,

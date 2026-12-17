@@ -179,12 +179,14 @@ pub fn sync(
     let owner = bindings
         .command_at(dialog_ref.captured)
         .filter(|_| dialog_ref.current_owner_visible)
-        .and_then(|owner| {
-            dialog_ref.commands.iter().position(|row| {
-                catalog
-                    .get(row.command_index)
-                    .is_some_and(|metadata| metadata.command == owner)
-            })
+        .and_then(|owner| catalog.iter().find(|meta| meta.command == owner))
+        .map(|meta| {
+            let name = localized(strings, meta.name_key, meta.parameter);
+            if name.starts_with("MISSING:") || name == meta.name_key {
+                meta.ini_name.to_owned()
+            } else {
+                name
+            }
         });
     let capture = key_name(dialog_ref.captured);
     let error = dialog_ref.error.map(|key| strings.label(key, key));
@@ -216,7 +218,7 @@ pub fn sync(
             set_text(gui, root, DESCRIPTION_TEXT, Prop::Text, description);
             let id = KeyboardControl::CurrentShortcut.id();
             set_text(gui, root, id, Prop::Text, &shortcut);
-            let name = owner.map_or("", |row| commands[row].name.as_str());
+            let name = owner.as_deref().unwrap_or("");
             set_text(
                 gui,
                 root,
@@ -233,7 +235,26 @@ pub fn sync(
 }
 
 fn localized(strings: &Strings, key: &str, parameter: Option<u8>) -> String {
-    let text = strings.label(key, key);
+    // Extension commands can be available without the matching string table.
+    // Keep an installed or mod-supplied command name whenever one exists.
+    let fallback = match key {
+        "TXT_TOGGLE_POWER" => Some("VERA:TogglePower"),
+        "TXT_TOGGLE_POWER_DESC" => Some("VERA:TogglePowerDesc"),
+        "TXT_FPS_COUNTER" => Some("VERA:AresFpsCounter"),
+        "TXT_FPS_COUNTER_DESC" => Some("VERA:AresFpsCounterDesc"),
+        "TXT_DEVELOPMENT" => Some(hotkeys::catalog::VERA_CATEGORY_KEY),
+        "TXT_FIRE_TACTICAL_SW_XX" => Some("VERA:SidebarSlot"),
+        "TXT_FIRE_TACTICAL_SW_XX_DESC" => Some("VERA:SidebarSlotDesc"),
+        "TXT_TOGGLE_SW_SIDEBAR" => Some("VERA:ToggleLeftSidebar"),
+        "TXT_TOGGLE_SW_SIDEBAR_DESC" => Some("VERA:ToggleLeftSidebarDesc"),
+        _ => None,
+    };
+    let text = match fallback {
+        Some(vera) if strings.table().and_then(|csf| csf.get(key)).is_none() => {
+            crate::i18n::tr(vera)
+        }
+        _ => strings.label(key, key),
+    };
     match parameter {
         Some(value) => text
             .replace("%2d", &format!("{value:2}"))
@@ -248,16 +269,23 @@ pub fn command_rows(rules: Option<&RuleSet>, strings: &Strings) -> Vec<KeyboardC
         .filter(|rules| rules.phobos())
         .map(|rules| rules.sw_sidebar);
     let ares = rules.is_some_and(RuleSet::ares);
+    let offline_power = rules.is_some_and(crate::app::input::power_mode::offers_offline_shortcut);
     registered_commands()
         .iter()
         .enumerate()
-        .filter(|(_, metadata)| ares || !hotkeys::catalog::is_ares_command(metadata.command))
         .filter(|(_, metadata)| {
-            sw_sidebar_globals.is_none_or(|globals| match metadata.command {
-                hotkeys::HotkeyCommand::FireTacticalSw(_) => globals.keys_enabled,
-                hotkeys::HotkeyCommand::ToggleSwSidebar => globals.toggle_key_enabled,
+            ares || !hotkeys::catalog::is_ares_command(metadata.command)
+                || (offline_power && metadata.command == hotkeys::HotkeyCommand::TogglePower)
+        })
+        .filter(|(_, metadata)| {
+            use hotkeys::HotkeyCommand::{FireTacticalSw, ToggleSwSidebar};
+            match metadata.command {
+                FireTacticalSw(_) => sw_sidebar_globals.is_some_and(|globals| globals.keys_enabled),
+                ToggleSwSidebar => {
+                    sw_sidebar_globals.is_some_and(|globals| globals.toggle_key_enabled)
+                }
                 _ => true,
-            })
+            }
         })
         .map(|(index, metadata)| KeyboardCommandRow {
             command_index: index,
@@ -401,6 +429,26 @@ pub fn commit_close(
     Some(dialog.parent)
 }
 
+/// A hidden command cannot be rebound here. Keep its saved shortcut until
+/// the player enables that command or explicitly resets the keyboard.
+pub fn assign_key(
+    bindings: &mut hotkeys::HotkeyBindings,
+    rows: &[KeyboardCommandRow],
+    command: hotkeys::HotkeyCommand,
+    key: u16,
+) -> Result<(), BindingAssignmentError> {
+    let catalog = registered_commands();
+    if let Some(owner) = bindings.command_at(key)
+        && owner != command
+        && !rows
+            .iter()
+            .any(|row| catalog[row.command_index].command == owner)
+    {
+        return Err(BindingAssignmentError::CannotRemap);
+    }
+    bindings.assign(command, key)
+}
+
 fn activate(
     config: &Config,
     dialog: &mut Option<KeyboardState>,
@@ -428,7 +476,12 @@ fn activate(
             else {
                 return None;
             };
-            let result = input.hotkey_bindings_mut().assign(command, dialog.captured);
+            let result = assign_key(
+                input.hotkey_bindings_mut(),
+                &dialog.commands,
+                command,
+                dialog.captured,
+            );
             dialog.error = result.err().map(|error| match error {
                 BindingAssignmentError::CannotMap => "Error:CannotMap",
                 BindingAssignmentError::CannotRemap => "Error:CannotRemap",
@@ -797,6 +850,112 @@ fn capture_key(before: u16, vk: u16, modifiers: u16, pressed: bool, extended: bo
 #[cfg(all(test, tests_app_menus))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offline_power_has_one_keyboard_entry_and_uses_supplied_labels() {
+        let stock = {
+            let _way = crate::rules::ares_switch::read_ares_way(false);
+            RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[General]\nBuildSpeed=0.5\n",
+            ))
+            .unwrap()
+        };
+        let ares = {
+            let _way = crate::rules::ares_switch::read_ares_way(true);
+            RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[General]\nTogglePowerAllowed=yes\n",
+            ))
+            .unwrap()
+        };
+        let strings = Strings::new(Some(vera20k_rules::assets::csf_file::test_csf(&[(
+            "TXT_INTERFACE",
+            "Interface",
+        )])));
+        let commands = registered_commands();
+        for rules in [&stock, &ares] {
+            let rows = command_rows(Some(rules), &strings);
+            let power: Vec<_> = rows
+                .iter()
+                .filter(|row| commands[row.command_index].ini_name == "TogglePower")
+                .collect();
+            assert_eq!(power.len(), 1);
+            assert!(!power[0].name.starts_with("MISSING:"));
+            assert!(!power[0].description.starts_with("MISSING:"));
+            assert_eq!(power[0].name, crate::i18n::tr("VERA:TogglePower"));
+            assert_eq!(power[0].category, "Interface");
+            assert_eq!(
+                power[0].description,
+                crate::i18n::tr("VERA:TogglePowerDesc")
+            );
+            let fps = rows
+                .iter()
+                .find(|row| commands[row.command_index].ini_name == "FPSCounter");
+            assert_eq!(fps.is_some(), rules.ares());
+            if let Some(row) = fps {
+                assert!(!row.name.starts_with("MISSING:"));
+                assert!(!row.description.starts_with("MISSING:"));
+                assert_eq!(row.name, crate::i18n::tr("VERA:AresFpsCounter"));
+                assert_eq!(row.description, crate::i18n::tr("VERA:AresFpsCounterDesc"));
+                assert_eq!(
+                    row.category,
+                    crate::i18n::tr(hotkeys::catalog::VERA_CATEGORY_KEY)
+                );
+            }
+        }
+        let labels = [
+            ("TXT_TOGGLE_POWER", "Mod power"),
+            ("TXT_TOGGLE_POWER_DESC", "Mod details"),
+            ("TXT_DEVELOPMENT", "Mod tools"),
+            ("TXT_FPS_COUNTER", "Mod FPS"),
+            ("TXT_FPS_COUNTER_DESC", "Mod FPS details"),
+        ];
+        let custom = Strings::new(Some(vera20k_rules::assets::csf_file::test_csf(&labels)));
+        for (key, label) in labels {
+            assert_eq!(localized(&custom, key, None), label);
+        }
+    }
+
+    #[test]
+    fn sidebar_shortcut_names_keep_slot_numbers_and_custom_text() {
+        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "[General]\nPhobos=yes\n[GlobalControls]\nSuperWeaponSidebarKeysEnabled=yes\n",
+        ))
+        .unwrap();
+        let fallback = Strings::new(Some(vera20k_rules::assets::csf_file::test_csf(&[(
+            "TXT_INTERFACE",
+            "Interface",
+        )])));
+        let rows = command_rows(Some(&rules), &fallback);
+        let catalog = registered_commands();
+        let by_name = |name: &str| {
+            rows.iter()
+                .find(|row| catalog[row.command_index].ini_name == name)
+                .unwrap()
+        };
+        for number in 1..=10 {
+            let item = by_name(&format!("FireTacticalSW{number}"));
+            for text in [&item.name, &item.description] {
+                assert!(text.contains(&number.to_string()));
+                assert!(!text.contains("%d") && !text.starts_with("MISSING:"));
+            }
+        }
+        let toggle = by_name("Toggle Super Weapon Sidebar");
+        assert!(!toggle.name.starts_with("MISSING:"));
+        assert!(!toggle.description.starts_with("MISSING:"));
+        let custom = Strings::new(Some(vera20k_rules::assets::csf_file::test_csf(&[
+            ("TXT_FIRE_TACTICAL_SW_XX", "Custom %2d"),
+            ("TXT_TOGGLE_SW_SIDEBAR", "Custom bar"),
+        ])));
+        assert_eq!(
+            localized(&custom, "TXT_FIRE_TACTICAL_SW_XX", Some(3)),
+            "Custom  3"
+        );
+        assert_eq!(
+            localized(&custom, "TXT_TOGGLE_SW_SIDEBAR", None),
+            "Custom bar"
+        );
+    }
+
     #[cfg(not(windows))]
     #[test]
     fn a3_punctuation_capture_assignment_and_reload_use_the_same_virtual_key() {
@@ -849,6 +1008,83 @@ mod tests {
         }
         assert!(KeyboardExit::PumpTerminated.recreate_parent(KeyboardParent::Launcher));
         assert!(!KeyboardExit::PumpTerminated.recreate_parent(KeyboardParent::GameControls));
+    }
+
+    #[test]
+    fn hidden_sidebar_keys_survive_unrelated_edits_and_rejected_conflicts() {
+        use hotkeys::HotkeyCommand::{FireTacticalSw, StopObject, ToggleSwSidebar};
+
+        let mut bindings = hotkeys::HotkeyBindings::reload_from_ini_bytes(Some(
+            b"[Hotkey]\nFireTacticalSW1=88\nToggle Super Weapon Sidebar=89\nStopObject=83\n",
+        ));
+        let strings = Strings::new(None);
+        let rows = command_rows(None, &strings);
+        assert_eq!(bindings.command_at(88), Some(FireTacticalSw(0)));
+        assert_eq!(bindings.command_at(89), Some(ToggleSwSidebar));
+        for key in [88, 89] {
+            assert_eq!(
+                assign_key(&mut bindings, &rows, StopObject, key),
+                Err(BindingAssignmentError::CannotRemap)
+            );
+            assert_eq!(bindings.first_key(StopObject), Some(83));
+        }
+        assign_key(&mut bindings, &rows, StopObject, 90).unwrap();
+        let saved = bindings.to_ini_string();
+        let restored = hotkeys::HotkeyBindings::reload_from_ini_bytes(Some(saved.as_bytes()));
+        assert_eq!(restored.command_at(88), Some(FireTacticalSw(0)));
+        assert_eq!(restored.command_at(89), Some(ToggleSwSidebar));
+        assert_eq!(restored.command_at(90), Some(StopObject));
+
+        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "[General]\nPhobos=yes\n[GlobalControls]\nSuperWeaponSidebarKeysEnabled=yes\n",
+        ))
+        .unwrap();
+        let visible = command_rows(Some(&rules), &strings);
+        assign_key(&mut bindings, &visible, StopObject, 88).unwrap();
+        assert_eq!(bindings.command_at(88), Some(StopObject));
+        assert_eq!(bindings.first_key(FireTacticalSw(0)), None);
+        assign_key(&mut bindings, &visible, StopObject, 0).unwrap();
+        assert_eq!(bindings.first_key(StopObject), None);
+    }
+
+    #[test]
+    fn sidebar_shortcuts_require_phobos_and_their_own_switch() {
+        use hotkeys::HotkeyCommand::{CenterView, FireTacticalSw, ToggleSwSidebar};
+        let strings = Strings::new(None);
+        let catalog = registered_commands();
+        let check = |rules: Option<&RuleSet>, slots: bool, toggle: bool| {
+            let commands: Vec<_> = command_rows(rules, &strings)
+                .iter()
+                .map(|row| catalog[row.command_index].command)
+                .collect();
+            assert!(commands.contains(&CenterView));
+            assert_eq!(commands.contains(&ToggleSwSidebar), toggle);
+            for slot in 0..10 {
+                assert_eq!(commands.contains(&FireTacticalSw(slot)), slots);
+            }
+        };
+        check(None, false, false);
+        for (phobos, keys, toggle) in [
+            ("no", "yes", "yes"),
+            ("yes", "no", "no"),
+            ("yes", "yes", "no"),
+            ("yes", "no", "yes"),
+            ("yes", "yes", "yes"),
+        ] {
+            let ini = format!(
+                "[General]\nPhobos={phobos}\n[GlobalControls]\n\
+                 SuperWeaponSidebarKeysEnabled={keys}\nToggleSuperWeaponSidebarKeyEnabled={toggle}\n"
+            );
+            let rules =
+                RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(&ini)).unwrap();
+            let active = phobos == "yes";
+            assert_eq!(rules.phobos(), active);
+            check(
+                Some(&rules),
+                active && keys == "yes",
+                active && toggle == "yes",
+            );
+        }
     }
 
     #[test]

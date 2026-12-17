@@ -1,6 +1,6 @@
 //! Power mode (Display `+0x11B2`): the cursor that switches the player's own
-//! buildings off and on. YR never arms it; Ares 3.0's TogglePower command
-//! does. The mode byte is the sidebar gadget state's
+//! buildings off and on. The unbound Toggle Power key opens it in the
+//! original offline game or when Ares rules allow it. The sidebar owns it
 //! ([`crate::ui::sidebar::gadget_flash::SidebarGadgetState::set_power_mode`]);
 //! the switch itself is the existing On/Off Line event
 //! ([`Command::SetBuildingOnLine`]).
@@ -8,6 +8,7 @@
 use crate::app::input::commands::{CommandBus, PickWorld};
 use crate::app::input::dispatch::SelectionCtx;
 use crate::app::input::state::MatchInputState;
+use crate::app::match_runtime::session::SessionMode;
 use crate::app::types::PaintedAnchors;
 use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
@@ -16,28 +17,40 @@ use crate::sim::command::Command;
 use crate::sim::world::Simulation;
 use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 
-/// Ares 3.0 `TogglePowerCommandClass::Execute` (Ares.dll `100025C0`,
-/// registered by CommandClassCallback_Register, hook `0x533058`,
-/// `10002A80`): with RulesExt `TogglePowerAllowed` (`+0x1C`) set it calls
-/// `SetTogglePowerMode(-1)`; entry unselects (`0x004AC89B`). The command
-/// exists only while Ares plays.
+/// The base game's unbound shortcut needs no mod or Ares rules. A mod
+/// keeps control of its own commands, including when Ares is forced off.
+pub fn offers_offline_shortcut(rules: &RuleSet) -> bool {
+    !rules.ares() && !rules.ares_kept_off() && crate::map::source::mod_dir().is_none()
+}
+
+fn command_allowed(rules: &RuleSet, mode: SessionMode, network: bool, replay: bool) -> bool {
+    !replay
+        && ((rules.ares() && rules.ares_toggle_power_allowed())
+            || (!network && mode.is_single_player() && offers_offline_shortcut(rules)))
+}
+
+/// Entering the mode clears the selection. The same key leaves it.
 pub fn execute_command(
     ctx: &mut SelectionCtx<'_>,
     gadgets: &mut SidebarGadgetState,
     sounds: &mut UiSounds,
 ) {
-    if !ctx
-        .bus
-        .rules()
-        .is_some_and(|rules| rules.ares() && rules.ares_toggle_power_allowed())
-    {
+    let Some(runtime) = ctx.bus.sim_runtime.runtime() else {
+        return;
+    };
+    let sim = &runtime.simulation;
+    if !ctx.bus.rules().is_some_and(|rules| {
+        command_allowed(
+            rules,
+            sim.session().game_mode(),
+            ctx.bus.live_network.is_some(),
+            ctx.bus.match_diagnostics.is_replay_playback(),
+        )
+    }) {
         return;
     }
-    let has_building = ctx.bus.sim_runtime.runtime().is_some_and(|runtime| {
-        crate::app::match_runtime::tactical_queries::local_has_manageable_building(
-            &runtime.simulation,
-        )
-    });
+    let has_building =
+        crate::app::match_runtime::tactical_queries::local_has_manageable_building(sim);
     let placement_armed = ctx.input.armed_building_type().is_some();
     if gadgets.set_power_mode(true, placement_armed, i32::from(has_building)) {
         super::dispatch::unselect_all(ctx, sounds);

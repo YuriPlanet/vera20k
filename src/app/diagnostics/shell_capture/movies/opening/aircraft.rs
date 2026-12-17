@@ -13,7 +13,7 @@ const CLEAR_PIXEL: [u8; 4] = [255, 0, 255, 255];
 
 pub(super) fn observe(
     platform: &PlatformState,
-    renderer: &RendererState,
+    renderer: &mut RendererState,
     frontend: &ShellFrontendView<'_>,
     match_state: &ShellMatchView<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -44,8 +44,8 @@ pub(super) fn observe(
         .map(|(entity, status)| {
             let name = sim.interner().resolve(entity.type_ref());
             let frames = match_state.match_presentation.atlases().unit_atlas()
-                .map(|atlas| atlas.frame_counts.iter().filter(|((model,_,_),_)| model == name)
-                    .map(|((_,layer,turret),count)| json!({"layer": format!("{layer:?}"), "turret": turret, "frames": count}))
+                .map(|atlas| atlas.frame_counts(name).into_iter()
+                    .map(|(layer,turret,count)| json!({"layer": format!("{layer:?}"), "turret": turret, "frames": count}))
                     .collect::<Vec<_>>()).unwrap_or_default();
             json!({"id": entity.stable_id(), "type": name, "voxel": entity.is_voxel(),
                 "limbo": status.in_limbo(), "passenger": entity.passenger_role().is_inside_transport(),
@@ -172,7 +172,7 @@ fn raster(
     });
     let view = texture.create_view(&Default::default());
     let mut encoder = gpu.device().create_command_encoder(&Default::default());
-    let pose = renderer.unit_frame.poses().borrow();
+    let pose = renderer.unit_frame.poses();
     let palette = match_presentation
         .atlases().palette_set()
         .context("aircraft palette absent")?;
@@ -217,7 +217,7 @@ fn raster(
             let texture = match piece.target {
                 ObjectTexture::UnitAtlasPage(page) => match_presentation
                     .atlases().unit_atlas()
-                    .and_then(|atlas| atlas.page_texture(page)),
+                    .and_then(|atlas| atlas.pages().get(page)),
                 ObjectTexture::UnitPosePage(page) => pose.page_texture(page),
                 _ => None,
             }

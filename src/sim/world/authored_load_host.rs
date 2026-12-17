@@ -99,7 +99,6 @@ impl<'a> SimulationAuthoredLoadHost<'a> {
             &mut self.sim.lifecycle_test_events,
             &mut self.sim.sound_events,
             &mut self.sim.projectiles,
-            &mut self.sim.waves,
             &mut self.sim.map.resolved_terrain,
             &self.sim.map.shared_cell_dummy,
             &mut self.sim.map.overlay_grid,
@@ -110,6 +109,7 @@ impl<'a> SimulationAuthoredLoadHost<'a> {
             descriptor,
             world,
             AnimConstructorInput::AssignedIdentity(native_unique_id),
+            Some(&self.sim.houses),
         )?;
         // What the constructor left for the world lands with it, at load.
         self.sim
@@ -279,7 +279,6 @@ impl AuthoredOverlayLoadHost for SimulationAuthoredLoadHost<'_> {
             &mut self.sim.lifecycle_test_events,
             &mut self.sim.sound_events,
             &mut self.sim.projectiles,
-            &mut self.sim.waves,
             &mut self.sim.map.resolved_terrain,
             &self.sim.map.shared_cell_dummy,
             &mut self.sim.map.overlay_grid,
@@ -290,6 +289,7 @@ impl AuthoredOverlayLoadHost for SimulationAuthoredLoadHost<'_> {
             request,
             ground,
             AnimConstructorInput::AssignedIdentity(native_unique_id),
+            Some(&self.sim.houses),
         )?)
     }
 
@@ -409,7 +409,9 @@ mod tests {
         assert_eq!(
             crate::sim::anim_class::anim_display_layer(
                 &sim.substrate.anims,
+                &sim.substrate.entities,
                 &sim.interner,
+                sim.map.resolved_terrain.as_ref(),
                 id,
                 &rules
             ),
@@ -479,7 +481,9 @@ mod tests {
         assert_eq!(
             crate::sim::anim_class::anim_display_layer(
                 &restored.substrate.anims,
+                &restored.substrate.entities,
                 &restored.interner,
+                restored.map.resolved_terrain.as_ref(),
                 id,
                 &rules
             ),

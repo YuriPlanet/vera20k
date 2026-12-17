@@ -143,8 +143,6 @@ impl ReceiverDamage {
     }
 }
 
-
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BaseDefenseResponseCallSite {
     BuildingPrelude,
@@ -221,13 +219,17 @@ pub(super) fn apply_building_receive_prelude(
     // `0x00442262` returns zero for disallowed self damage. Phobos
     // `BuildingClass_ReceiveDamage_DamageSelf @ 0x0044224F` skips that return
     // when the warhead's AllowDamageOnSelf admits the firer.
+    let warhead = interner.warhead_type(event.warhead_ref, rules);
     if event.attacker_id == event.target_id
         && !target_type.damage_self
-        && !interner
-            .warhead_type(event.warhead_ref, rules)
-            .is_some_and(|warhead| rules.allow_damage_on_self_for(warhead))
+        && !warhead.is_some_and(|warhead| rules.allow_damage_on_self_for(warhead))
     {
         return BuildingReceivePrelude::ReturnZero;
+    }
+    // Phobos `BuildingClass_ReceiveDamage_Nonprovocative1` (0x442290):
+    // skip the house attack marker and RespondToBaseAttack.
+    if rules.phobos() && warhead.is_some_and(|warhead| warhead.nonprovocative()) {
+        return BuildingReceivePrelude::Continue;
     }
     if event.attacker_id == RAD_NO_ATTACKER || target_type.is_1x1_with_undeploy() {
         return BuildingReceivePrelude::Continue;
@@ -287,23 +289,23 @@ pub(super) fn prepare_infantry_receiver(
     {
         prepared.damage =
             if infantry_spared_mutation(target, target_status.on_bridge(), warhead, terrain) {
-            0
-        } else if let Some(damage) = infantry_deployed_raw_damage(
-            target,
-            warhead,
-            event.damage,
-            event.receiver_flags,
-            rules.ares(),
-        ) {
-            damage
-        } else {
-            infantry_prone_raw_damage(
+                0
+            } else if let Some(damage) = infantry_deployed_raw_damage(
                 target,
                 warhead,
                 event.damage,
-                event.receiver_flags.ignore_defenses,
-            )
-        };
+                event.receiver_flags,
+                rules.ares(),
+            ) {
+                damage
+            } else {
+                infantry_prone_raw_damage(
+                    target,
+                    warhead,
+                    event.damage,
+                    event.receiver_flags.ignore_defenses,
+                )
+            };
     }
     prepared
 }
@@ -345,6 +347,32 @@ pub fn receiver_divisors(
             .with_module_modifiers(crate::sim::ext_modules::modifiers::Stat::Armor, ae_armor),
         rank_armor,
     }
+}
+
+/// `TechnoExt::GetCurrentArmorMultiplier`: unit armor multiplier * house
+/// country armor * the AttachEffect armor product * the STRONGER rank
+/// divisor. Shared by AttachEffect duration factors and the Phobos Temporal
+/// chain hook, which passes its restricted-effect read as `ae_armor`.
+pub(crate) fn current_armor_multiplier(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    rules: &RuleSet,
+    target_id: u64,
+    ae_armor: f64,
+) -> f64 {
+    let Some(target) = entities.get(target_id) else {
+        return 1.0;
+    };
+    let target_type = interner.object_type(target.type_ref(), rules);
+    let divisors = receiver_divisors(target, target_type, rules, interner, houses, ae_armor);
+    let mut armor = f64::from_bits(divisors.unit_armor.bits());
+    armor *= f64::from(f32::from_bits(divisors.house_type_armor.bits()));
+    armor *= divisors.ae_armor;
+    if let Some(rank) = divisors.rank_armor {
+        armor *= f64::from_bits(rank.bits());
+    }
+    armor
 }
 
 /// Build the native ReceiveDamage value ABI for one ordered area or direct
@@ -429,13 +457,26 @@ pub(super) fn resolve_receive_damage_with_input(
     // shield stage may have replaced it with the surviving damage.
 
     let allied = |asker: InternedId, other: InternedId| alliances.is_allied(interner, asker, other);
-    // Techno701CA1 asks the live attacker's House about the target;
-    // Psychedelic701CE5 asks the target's House about the literal sourceHouse argument.
+    // Stock Techno701CA1 asks the live attacker's House about the target.
+    // Psychedelic701CE5 asks the target's House about the literal sourceHouse
+    // argument, while Phobos' 0x701D2E uses the live attacker's owner and
+    // falls back to sourceHouse when no attacker is present. Cached
+    // InvokerHouse eligibility reaches Phobos's per-target effects and the
+    // Phobos-shaped Ares `CanTargetHouse` gate below, not this stock gate.
     let attacker_is_allied =
         source.is_some_and(|attacker| allied(attacker.owner(), target.owner()));
-    let source_house_is_allied = event
-        .source_house
-        .is_some_and(|owner| allied(target.owner(), owner));
+    // Phobos' 0x701D2E hook uses the live attacker's owner and falls back to
+    // sourceHouse when no attacker is present; a stock game keeps the original
+    // sourceHouse operand.
+    let psychedelic_source = if rules.phobos() {
+        source
+            .map(|attacker| attacker.owner())
+            .or(event.source_house)
+    } else {
+        event.source_house
+    };
+    let source_house_is_allied =
+        psychedelic_source.is_some_and(|owner| allied(target.owner(), owner));
     // Installed Ares TechnoClass_ReceiveDamage_Abilities1004A950 (hook
     // 0x701BFE): the rank's RADIMMUNE, PSIONICWEAPONIMMUNE, POISONIMMUNE and
     // PSIONICSIMMUNE join the type flags, and `ImmuneToBerserk` overrides the
@@ -456,13 +497,30 @@ pub(super) fn resolve_receive_damage_with_input(
         (false, false, false, false)
     };
     // Installed Ares TechnoClass_ReceiveDamage_Abilities1004A950, at1004AA5F:
-    // a live attacker's owner wins over arg7 sourceHouse. CanTargetHouse10051B70
+    // an Ares-only game lets a live attacker's owner win over arg7 sourceHouse;
+    // with Phobos on, the resolved source house wins, matching
+    // MapClass_DamageArea's `pDecidedHouse` above. The bullet detonation path
+    // already resolves that house live-owner-first (falling back to the cached
+    // InvokerHouse only once the invoker is gone), while the animation Warhead
+    // path resolves InvokerHouse first as Phobos's AnimClass::AI damage hook
+    // does. CanTargetHouse10051B70
     // replaces the stock ally gate after Poison and before Psychedelic, including
     // ignoreDefenses calls. Reuse the EMP/AttachEffect policy's retained owner.
-    let ares_house_damage_allowed = if rules.ares() {
+    // Phobos hooks Ares' `CanTargetHouse` call (`AresBase+0x4AAAA`) out for
+    // `Psychedelic=yes` warheads, leaving stock `AffectsAllies=` and the
+    // `AllowBerzerkOnAllies` gate to decide.
+    let ares_house_damage_allowed = if rules.ares()
+        && !(rules.phobos() && warhead.is_some_and(|warhead| warhead.psychedelic))
+    {
         warhead.and_then(|warhead| {
             let settings = warhead.ares_rules()?;
-            let owner = source.map(|entity| entity.owner()).or(event.source_house);
+            let owner = if rules.phobos() {
+                event
+                    .source_house
+                    .or_else(|| source.map(|entity| entity.owner()))
+            } else {
+                source.map(|entity| entity.owner()).or(event.source_house)
+            };
             Some(settings.can_affect_house(
                 owner.is_some(),
                 owner == Some(target.owner()),
@@ -556,6 +614,7 @@ pub(super) fn resolve_receive_damage_with_input(
         attacker_is_allied,
         ares_house_damage_allowed,
         source_house_is_allied,
+        allow_berzerk_on_allies: rules.phobos() && rules.phobos_globals.allow_berzerk_on_allies,
         psychedelic: warhead.is_some_and(|warhead| warhead.psychedelic),
         // The Psychedelic gate is berserk (`ImmunityFlags` bit 6).
         psionics_immune: target.module_immune(

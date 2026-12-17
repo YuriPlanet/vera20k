@@ -110,24 +110,18 @@ pub(crate) fn blocker_motion_and_slot_a4(entity: &GameEntity) -> (Option<bool>, 
     let Some(locomotor) = entity.locomotor.as_ref() else {
         return (None, false);
     };
-    let kind = locomotor.active_kind();
-    let moving = match kind {
-        LocomotorKind::Drive => Some(
-            super::track_head::motion_state_with_loco(entity, Some(locomotor), TrackFamily::Drive).0,
-        ),
-        LocomotorKind::Ship => Some(
-            super::track_head::motion_state_with_loco(entity, Some(locomotor), TrackFamily::Ship).0,
-        ),
-        LocomotorKind::Walk | LocomotorKind::Mech => locomotor.walk_is_moving(),
-        _ => is_moving_with_loco(entity, locomotor),
+    let Some(family) = TrackFamily::from_kind(locomotor.active_kind()) else {
+        return (is_moving_with_loco(entity, locomotor), false);
     };
-    let slot_a4 = TrackFamily::from_kind(kind)
-        .and_then(|family| locomotor.track_progress(family))
-        .is_some_and(|track| {
-            let path_head = entity.navigation.path_replay().first_direction();
-            super::drive_track::occupant_can_use_track(&track, path_head)
-        });
-    (moving, slot_a4)
+    let Some(motion) = locomotor.track_motion(family) else {
+        return (Some(false), false);
+    };
+    let (moving, _) = motion.motion_at(super::ground_pose::position_world_xy(&entity.position));
+    let path_head = entity.navigation.path_replay().first_direction();
+    (
+        Some(moving),
+        super::drive_track::occupant_can_use_track(&motion.track(), path_head),
+    )
 }
 
 /// Whether a quiet ground unit's next native Process has no movement writes.
@@ -162,10 +156,12 @@ pub(crate) fn ground_process_rests(
             let Some(family) = TrackFamily::from_kind(locomotor.active_kind()) else {
                 return false;
             };
-            super::track_head::active_track_family(entity).is_none()
-                && locomotor.track_turn_latched(family) == Some(false)
-                && locomotor.track_destination(family).is_none()
-                && locomotor.track_head(family).is_none()
+            locomotor.track_motion(family).is_some_and(|motion| {
+                !motion.active()
+                    && !motion.turn_latched()
+                    && motion.destination().is_none()
+                    && motion.head_to().is_none()
+            })
         }
         LocomotorKind::Walk | LocomotorKind::Mech => {
             locomotor.step_head().is_none() && locomotor.walk_destination().is_none()
@@ -174,29 +170,48 @@ pub(crate) fn ground_process_rests(
     }
 }
 
-/// `Is_Moving_Now` (ILocomotion+0x80) of the active locomotor: Fly
-/// `0x004CCAC0`, Rocket `0x00661F90`, and the readiness families of
-/// [`super::ready_producer::ready_state_for`] (Drive `0x004AFC20`, Ship,
-/// Walk, Hover `0x00514C80`, Teleport and Jumpjet `0x0054D0D0`). No locomotor
-/// answers false. `rules` gives Drive and Ship the owner's speed getter.
+/// Read motion from the active locomotor. Drive and Ship first check
+/// the hull turn. A straight step needs a committed head, a live move
+/// and a positive speed after the owner's integer adjustments.
 pub fn is_moving_now(
     entity: &GameEntity,
     body_facing: super::FacingClass,
     rules: super::SpeedRules<'_>,
     binary_frame: u32,
 ) -> bool {
-    let Some(locomotor) = entity.locomotor.as_ref() else {
+    let Some(loco) = entity.locomotor.as_ref() else {
         return false;
     };
-    match locomotor.active_kind() {
-        LocomotorKind::Fly => locomotor
-            .fly_runtime()
-            .is_some_and(super::fly_height::FlyRuntime::is_moving_now),
-        LocomotorKind::Rocket => locomotor
-            .rocket_runtime()
-            .is_some_and(super::rocket_movement::RocketRuntime::is_moving_now),
-        _ => super::ready_producer::ready_state_for(entity, body_facing, rules, binary_frame)
-            .is_some_and(super::locomotor_ready::LocomotorReadyState::is_moving_now),
+    let kind = loco.active_kind();
+    match kind {
+        LocomotorKind::Drive | LocomotorKind::Ship => {
+            if body_facing.is_rotating(binary_frame) {
+                return true;
+            }
+            let family = TrackFamily::from_kind(kind).expect("track family");
+            let (moving, head) =
+                super::track_head::motion_state_with_loco(entity, Some(loco), family);
+            moving && head && rules.owner_current_speed(entity) > 0
+        }
+        LocomotorKind::Walk => {
+            loco.walk_is_moving() == Some(true)
+                && entity.foot_speed.speed_fraction_is_positive()
+                && loco
+                    .step_head()
+                    .is_some_and(|c| c.x != 0 || c.y != 0 || c.z != 0)
+        }
+        LocomotorKind::Mech => {
+            body_facing.is_rotating(binary_frame)
+                || (loco.walk_is_moving() == Some(true)
+                    && loco.step_head().is_some()
+                    && rules.owner_current_speed(entity) > 0)
+        }
+        LocomotorKind::Hover => loco.hover_runtime().is_some_and(|r| r.is_moving_now()),
+        LocomotorKind::Jumpjet => loco.jumpjet_runtime().is_some_and(|r| r.is_moving_now()),
+        LocomotorKind::Teleport => loco.teleport_runtime().is_some_and(|r| r.is_moving()),
+        LocomotorKind::Tunnel => loco.tunnel_runtime().is_some_and(|r| r.is_moving_now()),
+        LocomotorKind::Fly => loco.fly_runtime().is_some_and(|r| r.is_moving_now()),
+        LocomotorKind::Rocket => loco.rocket_runtime().is_some_and(|r| r.is_moving_now()),
     }
 }
 
@@ -223,3 +238,7 @@ pub(crate) fn is_really_moving_now(
 #[cfg(all(test, any(tests_sim_motion, tests_sim_world_c_o)))]
 #[path = "motion_query_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(all(test, tests_sim_motion))]
+#[path = "ready_producer_tests.rs"]
+mod readiness_tests;

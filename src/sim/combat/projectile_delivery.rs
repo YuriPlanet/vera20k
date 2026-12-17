@@ -524,7 +524,6 @@ fn admit_bullet(
                 &mut world.lifecycle_test_events,
                 &mut world.sound_events,
                 &mut world.projectiles,
-                &mut world.waves,
                 &mut world.map,
                 &mut world.dirty_cells,
                 &world.ares_firestorm,

@@ -1203,6 +1203,7 @@ fn play_startup_personal_rules(
             let mut rules = process_assets.personal_rules().clone();
             rules.set_retail_pathfinding(false);
             rules.set_unit_rebalance(false);
+            rules.set_production_queue_limit(0);
             rules.set_automation_allowed(false);
             rules
         }
@@ -1346,6 +1347,7 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     // once loading begins and the install replaces them, so free them before
     // this load builds its own.
     state.match_state.match_presentation.drop_outgoing_map_atlases();
+    state.renderer.unit_frame.zshape_skips().forget_frames();
     // Release any bind groups the kept terrain layer holds on those outgoing
     // atlases and their HD twins so GPU memory actually frees before the new
     // match allocates its own.

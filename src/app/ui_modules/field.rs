@@ -223,7 +223,7 @@ fn status_objects<'f>(view: &FieldView<'f>) -> Vec<StatusObject<'f>> {
             let worn = entity
                 .seen
                 .disguised_to_observer
-                .then(|| entity.disguise.as_ref())
+                .then(|| entity.details().disguise.as_ref())
                 .flatten()
                 .and_then(|disguise| Some((disguise.type_id()?, disguise.house()?)));
             if entity.seen.disguised_to_observer && worn.is_none() {
@@ -266,7 +266,7 @@ fn status_objects<'f>(view: &FieldView<'f>) -> Vec<StatusObject<'f>> {
                 category: drawn_type.map_or(entity.category(), |object| object.category.into()),
                 own,
                 allied,
-                selected: entity.selection.is_selected(),
+                selected: entity.selected,
                 hovered: view.hovered == Some(entity.stable_id()),
                 health,
                 shield: shield(entity, view.rules).filter(|_| real),
@@ -290,9 +290,8 @@ fn shield(
 ) -> Option<(i32, i32)> {
     #[cfg(feature = "phobos")]
     {
-        let shield = entity.shield().filter(|shield| shield.is_active())?;
-        let strength = rules?.shield_type(shield.type_name())?.strength();
-        Some((shield.hp(), strength))
+        let (shield, ty) = entity.shield(rules?)?;
+        shield.active.then_some((shield.hp, ty.strength()))
     }
     #[cfg(not(feature = "phobos"))]
     {

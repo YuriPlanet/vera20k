@@ -8,7 +8,6 @@ use crate::sim::ares_rubble::ares_destroy_into_rubble;
 use crate::sim::ares_tiberium::ares_spill_tiberium;
 use crate::sim::ares_tiberium::ares_tiberium_remains;
 use crate::sim::combat::unit_damage_response::drop_unit_cargo_crate;
-use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::world::begin_ship_sinking;
 
 pub(crate) fn handle_death(
@@ -198,7 +197,6 @@ pub(crate) fn handle_death(
                         &mut world.sound_events,
                         &mut world.lighting_sources,
                         &mut world.projectiles,
-                        &mut world.waves,
                         &world.houses,
                         &mut world.map,
                         &mut world.dirty_cells,
@@ -235,7 +233,6 @@ pub(crate) fn handle_death(
                         &mut world.sound_events,
                         &mut world.lighting_sources,
                         &mut world.projectiles,
-                        &mut world.waves,
                         &world.houses,
                         &mut world.map,
                         &mut world.dirty_cells,
@@ -279,31 +276,8 @@ pub(crate) fn handle_death(
                 // death weapon; ordinary water deaths still run them. The
                 // plan carries that test.
                 if plan.debris {
-                    throw_debris_for_death(
-                        world.object_placement_scope_depth(),
-                        &mut world.substrate,
-                        &mut world.interner,
-                        &mut world.terrain_objects,
-                        &world.ore_growth_config,
-                        &mut world.ore_growth_state,
-                        &world.session,
-                        &mut world.scenario_rng,
-                        &mut world.native_unique_ids,
-                        &mut world.lifecycle_test_events,
-                        &world.receiver_fixture,
-                        &mut world.sound_events,
-                        &mut world.projectiles,
-                        &mut world.waves,
-                        &mut world.houses,
-                        &world.effect_anims,
-                        &mut world.map.resolved_terrain,
-                        &world.map.shared_cell_dummy,
-                        &mut world.map.overlay_grid,
-                        &mut world.map.smudge_grid,
-                        &mut world.dirty_cells,
-                        &mut world.alpha_shapes,
+                    world.death_animations(rules).throw_debris_for_death(
                         obj,
-                        rules,
                         owner,
                         glam::IVec3::new(center.0, center.1, location.z),
                         &mut voxel_debris,
@@ -503,7 +477,7 @@ fn finish_concrete_death(
     effects: &mut DeathEffects,
     frame_effects: &mut FrameEffects<'_>,
 ) {
-    let Some(entity) = world.substrate.entities.get(dead_id) else {
+    let Some((slot, entity)) = world.substrate.entities.get_in_hot_slot(dead_id) else {
         return;
     };
     let category = entity.category();
@@ -512,7 +486,7 @@ fn finish_concrete_death(
         entity.owner(),
         entity.position.rx(),
         entity.position.ry(),
-        entity.animation.is_some(),
+        world.substrate.entities.animation_at(slot).is_some(),
     );
     let mut concrete_smudge_plans = Vec::new();
     // Ares TechnoClass_ReceiveDamage_SuppressUnitLost (1004B020, hook
@@ -609,33 +583,10 @@ fn finish_concrete_death(
                     dead_id,
                 );
                 world.apply_call_follow_ups(rules, frame_effects);
-            } else if !unit_dropped_bomb_water_splash(
-                world.object_placement_scope_depth(),
-                &mut world.substrate,
-                &mut world.interner,
-                &mut world.terrain_objects,
-                &world.ore_growth_config,
-                &mut world.ore_growth_state,
-                &world.session,
-                &mut world.scenario_rng,
-                &mut world.native_unique_ids,
-                &mut world.lifecycle_test_events,
-                &world.receiver_fixture,
-                &mut world.sound_events,
-                &mut world.projectiles,
-                &mut world.waves,
-                &mut world.houses,
-                &world.effect_anims,
-                &mut world.map.resolved_terrain,
-                &world.map.shared_cell_dummy,
-                &mut world.map.overlay_grid,
-                &mut world.map.smudge_grid,
-                &mut world.dirty_cells,
-                &mut world.alpha_shapes,
-                rules,
-                dead_id,
-                &mut effects.explosion_effects,
-            ) {
+            } else if !world
+                .death_animations(rules)
+                .unit_dropped_bomb_water_splash(dead_id, &mut effects.explosion_effects)
+            {
                 world.unit_death_explosion(
                     rules,
                     dead_id,
@@ -645,33 +596,9 @@ fn finish_concrete_death(
                 );
             }
         }
-        EntityCategory::Aircraft => aircraft_death_explosion(
-            world.object_placement_scope_depth(),
-            &mut world.substrate,
-            &mut world.interner,
-            &mut world.terrain_objects,
-            &world.ore_growth_config,
-            &mut world.ore_growth_state,
-            &world.session,
-            &mut world.scenario_rng,
-            &mut world.native_unique_ids,
-            &mut world.lifecycle_test_events,
-            &world.receiver_fixture,
-            &mut world.sound_events,
-            &mut world.projectiles,
-            &mut world.waves,
-            &mut world.houses,
-            &world.effect_anims,
-            &mut world.map.resolved_terrain,
-            &world.map.shared_cell_dummy,
-            &mut world.map.overlay_grid,
-            &mut world.map.smudge_grid,
-            &mut world.dirty_cells,
-            &mut world.alpha_shapes,
-            rules,
-            dead_id,
-            &mut effects.explosion_effects,
-        ),
+        EntityCategory::Aircraft => world
+            .death_animations(rules)
+            .aircraft_death_explosion(dead_id, &mut effects.explosion_effects),
         _ => {}
     }
     // `UnitClass::ReceiveDamage` then lifts the dying unit off its cell
@@ -684,20 +611,7 @@ fn finish_concrete_death(
             .object_type(type_id, rules)
             .is_some_and(|object| object.crashable);
     if category == EntityCategory::Unit && callbacks_enabled(&world.receiver_fixture) {
-        foot_mark_remove(
-            world.playfield_bounds(),
-            &mut world.substrate,
-            &world.interner,
-            &mut world.lifecycle_test_events,
-            &mut world.map.zone_grid,
-            &mut world.map.path_grid,
-            &world.map.structure_navigation_cells,
-            &mut world.map.resolved_terrain,
-            &mut world.map.overlay_grid,
-            dead_id,
-            rules,
-            overlay_registry,
-        );
+        world.foot_mark_remove(dead_id, rules, overlay_registry);
         let dying = crate::sim::crew_survival::DyingTransport {
             attacker: killing_attacker(&world.substrate.entities, damage_events, dead_id),
             ignore_defenses,
@@ -746,7 +660,6 @@ fn finish_concrete_death(
             &mut world.sound_events,
             &mut world.lighting_sources,
             &mut world.projectiles,
-            &mut world.waves,
             &world.houses,
             &mut world.map,
             &mut world.dirty_cells,
@@ -834,15 +747,14 @@ fn finish_concrete_death(
         // Non-Infantry SHP lifetime remains on its existing, VERA-only path.
         // Natively only InfantryClass::ReceiveDamage reads InfDeath; this
         // corpse borrows the infantry table's Die1/Die2 arms.
-        if let Some((entity, status)) = world.substrate.entities.get_mut_with_status(dead_id) {
+        if let Some((status, animation)) = world.substrate.entities.death_sprite_mut(dead_id) {
             status.death_mut().begin();
             if let (Some(sequence), Some(anim)) = (
                 crate::sim::world::InfantryDeathSequence::for_inf_death(inf_death),
-                entity.animation.as_mut(),
+                animation,
             ) {
                 anim.switch_to(sequence.animation());
             }
-            world.substrate.entities.note_death_begin();
         }
         // VERA-only death sequence: native's UnInit would Limbo the object
         // here, whose ReReveal (`0x006F6B16`) takes its sight off the maps.
@@ -860,14 +772,12 @@ fn finish_concrete_death(
         if rules.ares() {
             //41668B ->10048C50 reads the live selected byte here (unlike
             //Unit's entry snapshot), then calls shared survivors100464C0.
-            let selected = world
-                .substrate
-                .entities
-                .get(dead_id)
-                .is_some_and(|aircraft| {
-                    aircraft.seldom.selection.is_selected()
-                        && owner_is_human(&world.session, &world.houses, aircraft.owner())
-                });
+            let selected = world.substrate.entities.is_selected(dead_id)
+                && world
+                    .substrate
+                    .entities
+                    .owner_of(dead_id)
+                    .is_some_and(|owner| owner_is_human(&world.session, &world.houses, owner));
             let dying = crate::sim::crew_survival::DyingTransport {
                 attacker: killing_attacker(&world.substrate.entities, damage_events, dead_id),
                 ignore_defenses,

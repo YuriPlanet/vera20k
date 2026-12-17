@@ -727,14 +727,7 @@ mod tests {
             .unwrap()
             .mission_leaf
             .set_building_ready_latch(1);
-        crate::sim::world::set_logic_order_for_test(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
-            vec![GATE],
-        );
+        sim.set_logic_order_for_test(vec![GATE]);
         assert_eq!(
             u64::from(request_gate_open_for_cell(
                 &mut sim.substrate,
@@ -819,7 +812,7 @@ mod tests {
             // GameSnapshot serializes this entity through EntityStore's
             // GameEntityWireRef/GameEntityWire adapter. This focused wire
             // check deliberately excludes load's process RNG reset/caches.
-            let wire = crate::sim::game_entity::GameEntityWireRef::from_parts(entity, hot, 0);
+            let wire = crate::sim::game_entity::GameEntityWireRef::from_parts(entity, hot);
             let bytes = crate::util::save_codec::serialize(&wire).unwrap();
             let (restored, restored_hot) = crate::util::save_codec::deserialize::<
                 crate::sim::game_entity::GameEntityWire,

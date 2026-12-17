@@ -188,7 +188,7 @@ fn parallel_regions_cover_the_last_cell_and_distinguish_zero_bridge_coordinates(
     let compare = |grid: &ZoneGrid| {
         let serial = grid.digest_regions(false);
         assert_eq!(grid.digest_regions(true), serial);
-        grid.warm_navigation_history();
+        assert_eq!(grid.history_digest(), serial);
         assert_fresh(grid);
         serial
     };

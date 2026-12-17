@@ -30,7 +30,6 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::LoadObjectLifecycle;
@@ -410,7 +409,6 @@ pub(crate) fn place_tiberium(
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
@@ -454,7 +452,6 @@ pub(crate) fn place_tiberium(
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,
@@ -528,7 +525,6 @@ pub(crate) fn place_new_tiberium(
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
@@ -598,7 +594,6 @@ pub(crate) fn place_new_tiberium(
         sounds,
         lighting_sources,
         projectiles,
-        waves,
         houses,
         map,
         dirty_cells,
@@ -660,7 +655,6 @@ pub(crate) fn spread_tiberium(
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
@@ -702,7 +696,6 @@ pub(crate) fn spread_tiberium(
                 sounds,
                 lighting_sources,
                 projectiles,
-                waves,
                 houses,
                 map,
                 dirty_cells,
@@ -787,7 +780,6 @@ pub(crate) fn spread_tiberium(
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,
@@ -843,7 +835,6 @@ fn spawner_cell_spread(
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
@@ -921,7 +912,6 @@ fn spawner_cell_spread(
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,
@@ -1147,7 +1137,6 @@ mod tests {
                 &mut sim.sound_events,
                 &mut sim.lighting_sources,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &sim.houses,
                 &mut sim.map,
                 &mut sim.dirty_cells,
@@ -1186,7 +1175,6 @@ mod tests {
                 &mut sim.sound_events,
                 &mut sim.lighting_sources,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &sim.houses,
                 &mut sim.map,
                 &mut sim.dirty_cells,

@@ -399,6 +399,7 @@ pub fn sync_process_assets_from_options(
     process_assets.set_terrain_deformation(options.terrain_deformation());
     process_assets.set_fix_original_bugs(options.fix_original_bugs());
     process_assets.set_unit_rebalance(options.unit_rebalance());
+    process_assets.set_production_queue_limit(options.production_queue_limit());
     process_assets.set_retail_pathfinding(options.retail_pathfinding());
     process_assets.set_building_production_queue(options.building_production_queue());
     process_assets.set_original_ai(options.original_ai());
@@ -1534,6 +1535,7 @@ pub fn read_live_setting(
 ) -> Option<SettingValue> {
     Some(match key {
         "SuperweaponLimit" => SettingValue::Int(i32::from(options.superweapon_limit())),
+        "ProductionQueueLimit" => SettingValue::Int(options.production_queue_limit()),
         "TechLevel" => SettingValue::Int(skirmish.tech_level.clamp(1, 10)),
         "UpgradeCrateLimit" => SettingValue::Int(i32::from(skirmish.upgrade_crate_limit)),
         "ExtraUpgradeCrates" => SettingValue::Bool(skirmish.extra_upgrade_crates),
@@ -1651,6 +1653,11 @@ pub fn write_live_setting(
                     options.retail_pathfinding(),
                     options.box_ticked(C::AllowCheats),
                 );
+            }
+        }
+        "ProductionQueueLimit" => {
+            if let Some(total) = value.as_int() {
+                options.set_production_queue_limit(total);
             }
         }
         "UnitRebalance" => {
@@ -1971,6 +1978,24 @@ mod tests {
         assert_eq!(reloaded.color_vision(), ColorVisionMode::Deuteranopia);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn production_queue_limit_can_be_saved_and_reset_from_a_basic_profile() {
+        let mut options = RetailOptionsProfile::default();
+        let mut skirmish = SessionOptions::default();
+        let key = "ProductionQueueLimit";
+        for total in [0, 100, 500, 0] {
+            let value = SettingValue::Int(total);
+            write_live_setting(key, &value, &mut options, &mut skirmish);
+            assert_eq!(read_live_setting(key, &options, &skirmish), Some(value));
+            let visible = visible_skirmish_controls(None, None, &options, &skirmish);
+            assert_eq!(
+                visible.contains(&SkirmishControlKey::ProductionQueueLimit),
+                total != 0
+            );
+            assert!(!options.building_production_queue());
+        }
     }
 
     #[test]

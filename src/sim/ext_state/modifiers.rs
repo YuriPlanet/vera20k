@@ -4,8 +4,8 @@
 //! [`ModifierStore`] is the one owner: it holds every modifier by handle,
 //! expires them in the module phase, drops those of a removed object, and is
 //! saved and hashed with the modules. Each object with modifiers carries
-//! derived stats and counts by origin and group in [`ModifierTerms`] in
-//! `Seldom`. The store rebuilds them on addition, removal, expiry and load.
+//! derived stats and counts by origin and group in [`ModifierTerms`]. The
+//! store rebuilds them on addition, removal, expiry and load.
 //! Objects and properties without modifier terms keep their original stats.
 //!
 //! Wired properties and where they compose:
@@ -493,10 +493,6 @@ impl ModifierTerms {
 }
 
 impl GameEntity {
-    fn module_terms(&self) -> Option<&ModifierTerms> {
-        self.module_modifiers()
-    }
-
     /// Active modifiers on this object from `origin` in `group`,
     /// including modifiers whose terms leave the stat unchanged.
     pub fn module_modifier_count(&self, origin: ModuleSource, group: i32) -> usize {
@@ -864,6 +860,16 @@ impl ModifierStore {
         let Some((entity, body_facing)) = entities.get_mut_with_body_facing(target) else {
             return;
         };
+        let terms = self.terms_for(target);
+        let rot_held = terms
+            .as_ref()
+            .is_some_and(|terms| !terms.stat(Stat::Rot).is_none());
+        entity.install_module_terms(terms);
+        self.apply_rot(entity, body_facing, target, rot_held);
+    }
+
+    /// Compose the derived terms from the store's handle order.
+    fn terms_for(&self, target: u64) -> Option<Box<ModifierTerms>> {
         let mut stats: [Terms; Stat::COUNT] = std::array::from_fn(|_| Terms::NONE);
         let mut added = [0i64; Stat::COUNT];
         let mut group_counts = BTreeMap::new();
@@ -884,14 +890,12 @@ impl ModifierStore {
         for ((terms, added), scale) in stats.iter_mut().zip(added).zip(ALL_STATS.map(Stat::scale)) {
             terms.added = added as f64 / scale;
         }
-        let rot_held = !stats[Stat::Rot as usize].is_none();
-        entity.set_module_modifiers((!group_counts.is_empty()).then(|| {
+        (!group_counts.is_empty()).then(|| {
             Box::new(ModifierTerms {
                 stats,
                 group_counts,
             })
-        }));
-        self.apply_rot(entity, body_facing, target, rot_held);
+        })
     }
 
     /// Recomposes house `index`'s `BuildTimeMultiplier` (target `target`)

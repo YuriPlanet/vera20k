@@ -556,9 +556,7 @@ fn disguise(sim: &mut Simulation, spy: u64, model: u64, owner: InternedId) {
     let uniform = sim.entities().get(model).unwrap().type_ref();
     sim.entity_mut_for_test(spy)
         .unwrap()
-        .seldom
-        .disguise
-        .get_or_insert_with(|| crate::sim::cloak_disguise::DisguiseRuntime::new(0))
+        .disguise_mut_for_test()
         .acquire(0, Some(uniform), Some(owner));
 }
 
@@ -781,7 +779,7 @@ fn a_watcher_that_stopped_guarding_its_post_guards_it_again() {
             &watch,
             &mut Vec::new(),
         );
-        orders.groups.into_iter().flatten().any(|envelope| {
+        orders.into_groups().into_iter().flatten().any(|envelope| {
             matches!(
                 envelope.payload,
                 Command::Guard { entity_id, .. } if entity_id == dog
@@ -846,7 +844,7 @@ fn a_watcher_chasing_a_spy_is_not_called_back() {
             &mut Vec::new(),
         );
         let sent: Vec<Command> = orders
-            .groups
+            .into_groups()
             .into_iter()
             .flatten()
             .map(|envelope| envelope.payload)
@@ -1128,7 +1126,7 @@ fn unreachable_detector_active_wave_and_initial_positioning_work() {
         &mut Vec::new(),
     );
     let sent: Vec<Command> = orders
-        .groups
+        .into_groups()
         .into_iter()
         .flatten()
         .map(|envelope| envelope.payload)

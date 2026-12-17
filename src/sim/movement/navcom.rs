@@ -46,11 +46,6 @@ pub use vera20k_sim_world::sim::movement::nav_state::NavigationState;
 /// Pixels Walk Move_To lifts a bridge destination (`0x0075AD4D MOV ECX,0x3C`).
 const WALK_BRIDGE_LIFT_PIXELS: i32 = 60;
 
-/// Drive Stop_Moving 0x4AFE00 and Ship 0x69F510 clamp the class target
-/// fraction to the float 0.3 at 0x7E6240 / 0x7F1308 (identical bodies).
-const TRACK_STOP_TARGET_FRACTION: crate::util::native_x87::NativeF64Bits =
-    crate::util::native_x87::NativeF64Bits::from_bits(0x3fd3_3333_4000_0000);
-
 /// Accepted Walk75ACB0 destination store. This conversion is independent of
 /// HeadTo/OnBridge's416: a bridge cell lifts the destination by
 /// `native_pixel_height_leptons(60)` (`0x0075AD52 CALL 0x006D2120`), 414.
@@ -100,20 +95,8 @@ pub(crate) fn set_walk_destination_coord(
     }
 }
 
-/// The Foot's Locomotor (`+0x674`) is a `DriveLocomotionClass` (Move_To `0x004AFD40`).
-fn is_drive_locomotor(entity: &GameEntity) -> bool {
-    entity
-        .locomotor
-        .as_ref()
-        .is_some_and(|loco| matches!(loco.active_kind(), LocomotorKind::Drive))
-}
-
-/// The Foot's Locomotor (`+0x674`) is a `ShipLocomotionClass` (Move_To `0x0069F450`).
-fn is_ship_locomotor(entity: &GameEntity) -> bool {
-    entity
-        .locomotor
-        .as_ref()
-        .is_some_and(|loco| matches!(loco.active_kind(), LocomotorKind::Ship))
+fn track_family(entity: &GameEntity) -> Option<TrackFamily> {
+    TrackFamily::from_kind(entity.locomotor.as_ref()?.active_kind())
 }
 
 /// The Foot's Locomotor (`+0x674`) is a `HoverLocomotionClass` (CLSID `0x007E9A40`).
@@ -229,7 +212,14 @@ pub(super) fn refresh_drive_destination_coord(
     if loco.track_destination(TrackFamily::Drive) == requested {
         return false;
     }
-    drive_set_destination(entity, status, coord, terrain, binary_frame)
+    set_track_destination(
+        entity,
+        status,
+        TrackFamily::Drive,
+        coord,
+        terrain,
+        binary_frame,
+    )
 }
 
 /// The cell of `BuildingClass::GetDockCoord @ 0x00447B20` for `building`, as
@@ -467,10 +457,15 @@ pub(crate) fn set_destination_internal_coord(
 ) -> bool {
     publish_nav_com(entity, target);
 
-    if is_drive_locomotor(entity) {
-        drive_set_destination(entity, status, coord, resolved_terrain, binary_frame);
-    } else if is_ship_locomotor(entity) {
-        ship_set_destination(entity, status, coord, resolved_terrain, binary_frame);
+    if let Some(family) = track_family(entity) {
+        set_track_destination(
+            entity,
+            status,
+            family,
+            coord,
+            resolved_terrain,
+            binary_frame,
+        );
     } else {
         use super::hover::HoverMoveTo;
         // 0x004D95B3..0x004D9601: ahead of Hover's Move_To an expired +640
@@ -528,9 +523,10 @@ pub(super) fn publish_null_nav_com(entity: &mut GameEntity) {
     entity.navigation.publish_nav_com(None, note);
 }
 
-fn drive_set_destination(
+fn set_track_destination(
     entity: &mut GameEntity,
     status: HotStatus,
+    family: TrackFamily,
     destination: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
     binary_frame: u32,
@@ -551,13 +547,11 @@ fn drive_set_destination(
     };
     loco.ensure_installed_track_state();
     // Native4AFD40 writes destination only. Accepted movement owns Head_To.
-    loco.store_track_destination(TrackFamily::Drive, destination)
+    loco.store_track_destination(family, destination)
 }
 
-/// ILocomotion +0x44 Move_To of the active Drive/Ship instance without the
-/// Foot setter (Drive 0x4AFD40 / Ship 0x69F450): the outer Process's NavCom
-/// reissue (0x4B09A3 / 0x6A006C) calls it directly. Paralysis and warp
-/// admission belong to the shared destination setters below.
+/// A reissued destination goes directly to the locomotor without
+/// republishing the navigation order.
 pub(super) fn track_move_to(
     entity: &mut GameEntity,
     status: HotStatus,
@@ -565,24 +559,22 @@ pub(super) fn track_move_to(
     terrain: Option<&ResolvedTerrainGrid>,
     binary_frame: u32,
 ) {
-    if is_drive_locomotor(entity) {
-        drive_set_destination(entity, status, coord, terrain, binary_frame);
-    } else if is_ship_locomotor(entity) {
-        ship_set_destination(entity, status, coord, terrain, binary_frame);
+    if let Some(family) = track_family(entity) {
+        set_track_destination(entity, status, family, coord, terrain, binary_frame);
     }
 }
 
-/// The class-local writes of ILocomotion +0x48 Stop_Moving for Drive, Ship
-/// and Hover. The simulation dispatcher stops linked cars before this point.
-/// NavCom and the committed head are untouched.
+/// Stop the active locomotor after its followers. Keep the order and
+/// the committed head until the movement pass finishes the segment.
 pub fn track_stop_moving(entity: &mut GameEntity) -> bool {
-    if is_drive_locomotor(entity) {
-        drive_stop_moving(entity);
-    } else if is_ship_locomotor(entity) {
-        ship_stop_moving(entity);
-    } else {
+    let Some(loco) = entity
+        .locomotor
+        .as_mut()
+        .filter(|l| TrackFamily::from_kind(l.active_kind()).is_some())
+    else {
         return super::hover::hover_stop_moving(entity);
-    }
+    };
+    loco.stop_track();
     true
 }
 
@@ -620,64 +612,6 @@ impl TrackFollowers {
         self.current = id;
         Some(id)
     }
-}
-
-fn drive_stop_moving(entity: &mut GameEntity) {
-    let Some(loco) = entity.locomotor.as_mut() else {
-        return;
-    };
-    loco.ensure_installed_track_state();
-    // 0x4AFE00 clamps the class target fraction (+0x50), then clears only
-    // the destination; the head (+0x40) may continue to its endpoint.
-    // The locomotor host has already stopped linked cars.
-    if let Some(target) = loco.track_target_fraction_native(TrackFamily::Drive) {
-        loco.store_track_target_fraction_native(
-            TrackFamily::Drive,
-            stopped_target_fraction(target),
-        );
-    }
-    loco.store_track_destination(TrackFamily::Drive, None);
-    // Foot+578 is retained here. The common Process tail4B0828 owns its
-    // eventual zero, after the destination/head/path gates (track_turn).
-}
-
-fn ship_set_destination(
-    entity: &mut GameEntity,
-    status: HotStatus,
-    destination: DriveCoord,
-    terrain: Option<&ResolvedTerrainGrid>,
-    binary_frame: u32,
-) {
-    // Ship69F46E calls FootIsParalyzed4DE770 before even a zero destination
-    // write. Warp gates69F481/90 follow; Stop69F510 is a separate entry.
-    if entity.parasite().is_paralyzed(binary_frame)
-        || super::locomotor_owner::owner_is_warping(entity, status)
-    {
-        return;
-    }
-    let destination = adjusted_destination(destination, terrain);
-    let Some(loco) = entity.locomotor.as_mut() else {
-        return;
-    };
-    loco.ensure_installed_track_state();
-    // Ship's Move_To slot writes only +0x30. The committed +0x3C head is
-    // selected later by Process_Movement from the owner's path.
-    loco.store_track_destination(TrackFamily::Ship, destination);
-}
-
-fn ship_stop_moving(entity: &mut GameEntity) {
-    let Some(loco) = entity.locomotor.as_mut() else {
-        return;
-    };
-    loco.ensure_installed_track_state();
-    // Ship Stop_Moving clamps the class-owned target fraction, then clears
-    // only +0x30. A committed head may continue to its track endpoint.
-    if let Some(target) = loco.track_target_fraction_native(TrackFamily::Ship) {
-        loco.store_track_target_fraction_native(TrackFamily::Ship, stopped_target_fraction(target));
-    }
-    loco.store_track_destination(TrackFamily::Ship, None);
-    // Foot+578 is retained here. The common Process tail 0x69FEF0 owns its
-    // eventual zero, after the destination/head/path gates (track_turn).
 }
 
 /// FootClass::Set_Destination_Internal calls the installed ground
@@ -1348,22 +1282,4 @@ mod nav_overflow_tests {
         assert!(!cleared_restored.has_overflow_for_test());
         assert_eq!(cleared_restored, NavigationState::default());
     }
-}
-
-/// Stop4AFEA4/69F5B4 always spills the selected value. TEST AH,1 keeps
-/// Less/Unordered, and Equal/Greater selects the promoted-float floor.
-fn stopped_target_fraction(
-    target: crate::util::native_x87::NativeF64Bits,
-) -> crate::util::native_x87::NativeF64Bits {
-    use crate::util::native_x87::{
-        MaskedX87Chop53 as X,
-        MaskedX87Ordering::{Less, Unordered},
-    };
-    let target = X::load_f64(target);
-    let floor = X::load_f64(TRACK_STOP_TARGET_FRACTION);
-    X::store_f64_masked_chop(if matches!(X::compare(target, floor), Less | Unordered) {
-        target
-    } else {
-        floor
-    })
 }

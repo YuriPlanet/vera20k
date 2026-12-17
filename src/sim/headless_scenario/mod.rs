@@ -24,8 +24,6 @@
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod bridge_test_evidence;
-#[cfg(any(test, feature = "test-support"))]
-pub mod radiation_test_evidence;
 
 use std::path::Path;
 

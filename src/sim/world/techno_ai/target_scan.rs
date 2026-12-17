@@ -32,6 +32,7 @@ use crate::sim::capture_manager::capture_manager_is_full;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::fire_error::FireError;
 use crate::sim::combat::fire_error_world::FireSubject;
+use crate::sim::combat::greatest_threat::ScanWorld;
 use crate::sim::combat::{ScanMission, TargetKind, combat_weapon};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -40,7 +41,6 @@ use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::mission::timer::MissionTimer;
 use crate::sim::occupancy::OccupancyGrid;
-use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
@@ -55,7 +55,6 @@ use crate::sim::world::ScanBatch;
 use crate::sim::world::Simulation;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
-use crate::sim::world::display_layers::DisplayLayers;
 use crate::sim::world::planning::PlanningState;
 use crate::sim::world::planning::planning_has_remaining_nodes;
 use crate::sim::world::sim_house_ownership::owner_is_human;
@@ -133,6 +132,12 @@ impl PassiveScan {
     /// expiry's short re-arm.
     pub(crate) fn arm_timer(&mut self, start: u32, duration: u32) {
         self.timer.arm(start, duration);
+    }
+
+    /// Publish an answered scan after its turn has drawn the timer jitter.
+    pub(crate) fn complete(&mut self, frame: u32, duration: u32) {
+        self.stamp_scan(frame);
+        self.arm_timer(frame, duration);
     }
 
     /// The scanner's entry stamp.
@@ -395,7 +400,8 @@ fn attack_move_paused(
     }
     let ammo = entity.ammo().map_or(0, |ammo| ammo.current());
     // A height lookup off the map updates the shared fallback cell, even when empty.
-    let in_air = crate::sim::movement::air_movement::current_fly_height(entity, on_bridge, terrain) > 0;
+    let in_air =
+        crate::sim::movement::air_movement::current_fly_height(entity, on_bridge, terrain) > 0;
     ammo == 0 || !in_air
 }
 
@@ -441,62 +447,53 @@ fn targeting_slot_when_due(
     TargetingSlot::PassiveAcquire
 }
 
-/// Whether the passive block acts for `id` when its targeting timer runs out:
+/// Whether the passive block acts for this actor when its targeting timer runs out:
 /// an attack-mover's arrival handler, or a scan [`passive_acquire_gate`]
-/// admits. On Guard and Area Guard every term reads `id`'s own state and
+/// admits. On Guard and Area Guard every term reads the actor's own state and
 /// type and its owner's control, so it holds while those stay as they are
 /// (`world::idle_sleep`).
 pub(in crate::sim::world) fn passive_block_acts(
-    occupancy: &OccupancyGrid,
-    entities: &EntityStore,
-    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
-    bombs: &crate::sim::bomb::BombList,
-    voxel_anims: &VoxelAnimStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    fog: &FogState,
-    alliances: &HouseAlliances,
-    active_wave_links: &ActiveWaveLinks,
-    teams: &dyn TeamRoster,
-    houses: &Houses,
-    terrain: Option<&ResolvedTerrainGrid>,
-    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
-    power_states: &PowerStates,
-    planning: &PlanningState,
-    id: u64,
-    rules: &RuleSet,
+    view: &crate::sim::world::parallel_ai::ActorView<'_>,
+    slot: crate::sim::entity_store::EntitySlot,
+    entity: &crate::sim::game_entity::GameEntity,
 ) -> bool {
-    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
-        return false;
-    };
+    let entities = view.world.entities;
     let mission = entities.mission_at(slot);
     match targeting_slot_when_due(entity, mission) {
         TargetingSlot::Skip => false,
         TargetingSlot::ArrivalHandler => true,
-        TargetingSlot::PassiveAcquire => passive_acquire_gate(
-            occupancy,
-            entities,
-            spawn_managers,
-            bombs,
-            voxel_anims,
-            interner,
-            terrain_objects,
-            session,
-            fog,
-            alliances,
-            active_wave_links,
-            teams,
-            houses,
-            terrain,
-            overlays,
-            power_states,
-            planning,
-            id,
-            rules,
-            crate::sim::game_entity::GameEntity::passive_acquire_mission(mission),
+        TargetingSlot::PassiveAcquire => passive_scan_allowed(
+            view,
+            entity,
+            mission,
+            entities.attack_target_at(slot).target(),
         ),
     }
+}
+
+pub(super) fn passive_scan_allowed(
+    view: &crate::sim::world::parallel_ai::ActorView<'_>,
+    entity: &crate::sim::game_entity::GameEntity,
+    mission: crate::sim::mission::MissionCom,
+    target: Option<TargetKind>,
+) -> bool {
+    let world = &view.world;
+    passive_acquire_gate(
+        world.entities,
+        world.interner,
+        world.terrain_objects,
+        world.session,
+        world.alliances,
+        world.teams,
+        world.houses,
+        world.terrain,
+        world.overlays,
+        view.planning,
+        entity,
+        view.rules,
+        crate::sim::game_entity::GameEntity::passive_acquire_mission(mission),
+        target,
+    )
 }
 
 /// `TechnoClass::Passive_Target_Acquire @ 0x00709480`: false unless
@@ -512,47 +509,32 @@ pub(crate) fn passive_target_acquire(
     rules: &RuleSet,
     ctx: &mut ObjectAiCtx<'_>,
 ) -> bool {
-    let Some(mission) = sim
-        .substrate
-        .entities
-        .mission(id)
-        .map(crate::sim::game_entity::GameEntity::passive_acquire_mission)
-    else {
+    let entities = &sim.substrate.entities;
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return false;
     };
+    let mission =
+        crate::sim::game_entity::GameEntity::passive_acquire_mission(entities.mission_at(slot));
+    let before = entities.attack_target_at(slot).target();
     if !passive_acquire_gate(
-        &sim.substrate.occupancy,
-        &sim.substrate.entities,
-        &sim.substrate.spawn_managers,
-        &sim.bombs,
-        &sim.substrate.voxel_anims,
+        entities,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
-        &sim.fog,
         &sim.house_alliances,
-        &sim.active_wave_links,
         &*sim.team_script_vm,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
-        &sim.power_states,
         &sim.planning,
-        id,
+        entity,
         rules,
         mission,
+        before,
     ) {
         return false;
     }
     let now = sim.session.binary_frame();
-    let Some(before) = sim
-        .substrate
-        .entities
-        .attack_target(id)
-        .map(crate::sim::combat::TarCom::target)
-    else {
-        return false;
-    };
     if let Some(scan) = sim.substrate.entities.passive_scan_mut(id) {
         scan.stamp_scan(now);
     }
@@ -582,9 +564,8 @@ const PASSIVE_SCAN: (ScanMission, Option<[i32; 3]>) = (ScanMission::Guard, None)
 /// and held-target timer re-arms (target kept without scanning).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::sim::world) struct PlannedPassiveScan {
-    /// True when the committed mission is Area Guard (selects the Area Guard
-    /// targeting delay rather than the normal targeting delay).
-    pub(in crate::sim::world) area_guard: bool,
+    /// The worker resolves the mission, side and any type override once.
+    pub(in crate::sim::world) delay: i32,
     /// True when the empty scan must clear the retarget-after-stop latch.
     pub(in crate::sim::world) clears_retarget_after_stop: bool,
     /// True when the batched empty scan encountered an unblinking disguised
@@ -601,36 +582,32 @@ pub(in crate::sim::world) struct PlannedPassiveScan {
 /// Returns `Some(PlannedPassiveScan)` when the passive block only stamps the
 /// last-scan frame, draws the targeting-delay jitter, re-arms the targeting
 /// timer, and (at most) clears the retarget-after-stop latch.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sim::world) fn plan_passive_scan(
-    occupancy: &OccupancyGrid,
-    entities: &EntityStore,
-    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
-    bombs: &crate::sim::bomb::BombList,
-    voxel_anims: &VoxelAnimStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    fog: &FogState,
-    alliances: &HouseAlliances,
-    active_wave_links: &ActiveWaveLinks,
-    houses: &Houses,
-    terrain: Option<&ResolvedTerrainGrid>,
-    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
-    power_states: &PowerStates,
+    view: &crate::sim::world::parallel_ai::ActorView<'_>,
+    slot: crate::sim::entity_store::EntitySlot,
     entity: &crate::sim::game_entity::GameEntity,
-    mission: crate::sim::mission::MissionCom,
-    attack_target: crate::sim::combat::TarCom,
-    passive_scan: PassiveScan,
-    scan_batch: super::scan_batch::AdmissionScan<'_>,
-    rules: &RuleSet,
+    object: &crate::rules::object_type::ObjectType,
+    scan_batch: Option<&super::scan_batch::ScanAnswer>,
 ) -> Option<PlannedPassiveScan> {
+    let rules = view.rules;
+    let world = &view.world;
+    let entities = world.entities;
     if rules.kratos() || entity.seldom.mega_mission.is_attack_move() {
         return None;
     }
-    let area_guard = mission.current().raw() == AREA_GUARD_MISSION;
     let id = entity.stable_id();
-    match attack_target.target() {
+    let delay = || {
+        resolved_targeting_delay(
+            entities,
+            world.interner,
+            world.session,
+            world.houses,
+            rules,
+            id,
+            entities.mission_at(slot).current().raw() == AREA_GUARD_MISSION,
+        )
+    };
+    match entities.attack_target_at(slot).target() {
         None => {
             let details = super::scan_batch::turn_scan_finds_nothing_details(
                 scan_batch,
@@ -638,11 +615,8 @@ pub(in crate::sim::world) fn plan_passive_scan(
                 PASSIVE_SCAN.0,
                 PASSIVE_SCAN.1,
             )?;
-            if !details.fast_key_ok {
-                return None;
-            }
             Some(PlannedPassiveScan {
-                area_guard,
+                delay: delay(),
                 clears_retarget_after_stop: details.foot_wrapper_entered
                     && entity.seldom.foot_retarget_after_stop.get(),
                 met_idle_disguise: details.met_idle_disguise,
@@ -651,51 +625,36 @@ pub(in crate::sim::world) fn plan_passive_scan(
             })
         }
         Some(target) => {
-            if passive_scan.acquired() {
+            let acquired = entities.passive_scan_at(slot).acquired();
+            if acquired {
                 let weapon = select_weapon(
                     entities,
-                    interner,
-                    terrain_objects,
-                    alliances,
-                    terrain,
-                    overlays,
-                    session.binary_frame(),
+                    world.interner,
+                    world.terrain_objects,
+                    world.alliances,
+                    world.terrain,
+                    world.overlays,
+                    world.session.binary_frame(),
                     rules,
                     id,
                     Some(target),
                 );
-                let code = fire_subject(
-                    occupancy,
-                    entities,
-                    spawn_managers,
-                    bombs,
-                    voxel_anims,
-                    interner,
-                    terrain_objects,
-                    session,
-                    fog,
-                    alliances,
-                    active_wave_links,
-                    houses,
-                    terrain,
-                    overlays,
-                    power_states,
-                    rules,
-                    id,
-                    Some(target),
-                    weapon,
-                )?
-                .fire_error(true);
-                if matches!(code, FireError::Cant | FireError::Illegal | FireError::Range) {
+                let code = world
+                    .fire_subject(rules, Some(view.fog), entity, object, target, weapon)
+                    .fire_error(true);
+                if matches!(
+                    code,
+                    FireError::Cant | FireError::Illegal | FireError::Range
+                ) {
                     return None;
                 }
             }
             Some(PlannedPassiveScan {
-                area_guard,
+                delay: delay(),
                 clears_retarget_after_stop: false,
                 met_idle_disguise: false,
                 requires_held_target: true,
-                passively_acquired: passive_scan.acquired(),
+                passively_acquired: acquired,
             })
         }
     }
@@ -741,74 +700,30 @@ pub(in crate::sim::world) fn resolved_targeting_delay(
         .unwrap_or_else(|| general.targeting_delay(kind, human))
 }
 
-/// Commit a worker-planned passive scan directly at `slot` without re-evaluating
-/// the passive acquisition gate or searching `ScanBatch` on the main thread.
-/// When `restore_resting` is true (a steady unit whose mission handler did not
-/// modify its dispatch timer), restores the steady/quiet marks and cached
-/// steady summary so `mark_resting_after_pass` does not need to reload the
-/// cold entity record.
-#[allow(clippy::too_many_arguments)]
+/// Only the jitter draw and the local clock write need the ordered turn.
 pub(in crate::sim::world) fn commit_planned_passive_scan(
     entities: &mut EntityStore,
-    interner: &StringInterner,
-    session: &ScenarioSession,
-    houses: &Houses,
     scenario_rng: &mut SimRng,
     #[cfg(any(test, feature = "test-support"))] scan_batch: &mut Option<ScanBatch>,
     #[cfg(not(any(test, feature = "test-support")))] _scan_batch: &mut Option<ScanBatch>,
     planned: PlannedPassiveScan,
     slot: crate::sim::entity_store::EntitySlot,
     frame: u32,
-    rules: &RuleSet,
     id: u64,
-    restore_resting: bool,
 ) {
-    // Save steady metadata before `passive_scan_mut` wakes the slot. Never
-    // restore `QUIET` here: Phase 1 already cleared `QUIET` (and captured
-    // `body_frame_before_process = Some(...)`) for Phase 2/3, so only `STEADY`
-    // and its cached summary may be preserved for next frame's Phase 1.
-    let saved_resting = restore_resting.then(|| {
-        (
-            entities.is_quiet_impossible_at(slot),
-            entities.steady_summary_at(slot),
-        )
-    });
     let draw = scenario_rng.next_range_i32_inclusive(0, 2);
-    entities.focus_slot(slot, id);
-    let delay = resolved_targeting_delay(
-        entities,
-        interner,
-        session,
-        houses,
-        rules,
+    entities.complete_steady_scan(
+        slot,
         id,
-        planned.area_guard,
+        frame,
+        planned.delay.wrapping_add(draw) as u32,
+        planned.clears_retarget_after_stop,
     );
-    if let Some(scan) = entities.passive_scan_mut(id) {
-        scan.stamp_scan(frame);
-        scan.arm_timer(frame, delay.wrapping_add(draw) as u32);
-    }
-    if planned.clears_retarget_after_stop
-        && let Some(entity) = entities.get_mut(id)
-    {
-        entity.seldom.foot_retarget_after_stop.finish_scan(false);
-    }
     #[cfg(any(test, feature = "test-support"))]
     if !planned.requires_held_target
         && let Some(batch) = scan_batch.as_mut()
     {
         batch.note_fast_used();
-    }
-    if let Some((quiet_imp, summary)) = saved_resting {
-        entities.publish_resting_marks_at_slot(
-            slot,
-            id,
-            None,
-            true,
-            quiet_imp,
-            false,
-            summary.is_valid().then_some(summary),
-        );
     }
 }
 
@@ -816,7 +731,7 @@ pub(in crate::sim::world) fn commit_planned_passive_scan(
 /// 1. a computer-owned Foot with no target, in a team whose TeamType is
 ///    `Aggressive=yes` and `Suicide=no`, passes on Move without
 ///    CanAcquireTarget (`0x0070929A..0x007092EC`);
-/// 2. otherwise [`can_acquire_target`] must pass;
+/// 2. otherwise [`passive_scanner_type`] must pass;
 /// 3. on Move, an eligible object parked on its NavCom's cell without
 ///    remaining planned nodes passes, and a
 ///    `BalloonHover=` object that is no Foot fails ([`parked_on_move`],
@@ -830,37 +745,29 @@ pub(in crate::sim::world) fn commit_planned_passive_scan(
 ///
 /// Native execution: `tools/spatial_oracle/passive_acquire_gate.py` runs the
 /// original gate and CanAcquireTarget with supplied queries ([`tests`]).
-pub(super) fn passive_acquire_gate(
-    occupancy: &OccupancyGrid,
+fn passive_acquire_gate(
     entities: &EntityStore,
-    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
-    bombs: &crate::sim::bomb::BombList,
-    voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
-    fog: &FogState,
     alliances: &HouseAlliances,
-    active_wave_links: &ActiveWaveLinks,
     teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
-    power_states: &PowerStates,
     planning: &PlanningState,
-    id: u64,
+    entity: &crate::sim::game_entity::GameEntity,
     rules: &RuleSet,
     mission: MissionType,
+    target: Option<TargetKind>,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
-        return false;
-    };
+    let id = entity.stable_id();
     let is_foot = matches!(
         entity.category(),
         EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
     );
     if mission == MissionType::Move
-        && entities.attack_target_of(id).is_none()
+        && target.is_none()
         && is_foot
         && !owner_is_human(session, houses, entity.owner())
         && teams
@@ -869,10 +776,7 @@ pub(super) fn passive_acquire_gate(
     {
         return true;
     }
-    if !can_acquire_target(entities, interner, session, houses, id, rules) {
-        return false;
-    }
-    let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
+    let Some(obj) = passive_scanner_type(entities, interner, session, houses, entity, rules) else {
         return false;
     };
     if mission == MissionType::Move
@@ -887,30 +791,9 @@ pub(super) fn passive_acquire_gate(
         return false;
     }
     let (slot, _) = combat_weapon::deploy_weapon(obj, entity.veterancy.rank());
-    let target = entities.attack_target_of(id);
-    let area_fire = fire_subject(
-        occupancy,
-        entities,
-        spawn_managers,
-        bombs,
-        voxel_anims,
-        interner,
-        terrain_objects,
-        session,
-        fog,
-        alliances,
-        active_wave_links,
-        houses,
-        terrain,
-        overlays,
-        power_states,
-        rules,
-        id,
-        target,
-        slot,
-    )
-    .and_then(|subject| subject.weapon_at(slot).map(|weapon| weapon.area_fire))
-    .unwrap_or(false);
+    let area_fire =
+        combat_weapon::get_weapon_against(entity, obj, slot, entities, rules, interner, target)
+            .is_some_and(|weapon| weapon.area_fire);
     !(area_fire
         && select_weapon(
             entities,
@@ -999,49 +882,44 @@ fn parked_on_move(
 /// - it is not armed (vt+0x2AC).
 ///
 /// Every term is a pure predicate, so their order is not observable.
-pub(super) fn can_acquire_target(
+pub(super) fn passive_scanner_type<'a>(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
-    id: u64,
-    rules: &RuleSet,
-) -> bool {
-    let Some(entity) = entities.get(id) else {
-        return false;
-    };
+    entity: &crate::sim::game_entity::GameEntity,
+    rules: &'a RuleSet,
+) -> Option<&'a crate::rules::object_type::ObjectType> {
     if entity.temporal().is_warping_someone() {
-        return false;
+        return None;
     }
     // Ares7091D6 ->10049F70 returns70927D before the remaining passive gates.
     if rules.ares() && entity.driver_killed() {
-        return false;
+        return None;
     }
     if entity.seldom.slave.owner().is_some() {
-        return false;
+        return None;
     }
-    let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
-        return false;
-    };
+    let obj = interner.object_type(entity.type_ref(), rules)?;
     if !obj.can_passive_acquire {
-        return false;
+        return None;
     }
     if entity.category() == EntityCategory::Structure
         && obj.can_be_occupied
         && entity.passenger_role().occupants().is_empty()
     {
-        return false;
+        return None;
     }
     if capture_manager_is_full(entities, interner, entity.stable_id(), rules) {
-        return false;
+        return None;
     }
     if entity.category() == EntityCategory::Infantry
         && obj.engineer
         && owner_is_human(session, houses, entity.owner())
     {
-        return false;
+        return None;
     }
-    combat_weapon::is_armed(entity, obj, entities, rules, interner)
+    combat_weapon::is_armed(entity, obj, entities, rules, interner).then_some(obj)
 }
 
 pub(super) fn fire_subject<'a>(
@@ -1854,11 +1732,6 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
             && let Some(estimated) = self.sim.substrate.entities.estimated_health_mut(target_id)
         {
             estimated.debit(amount);
-            if self.sim.session.binary_frame() & 4 != 0
-                && let Some(batch) = self.sim.scan_batch.as_mut()
-            {
-                batch.note_debited_target(target_id);
-            }
         }
     }
 }
@@ -1942,31 +1815,33 @@ pub(crate) fn greatest_threat_represented_with_bridge_state(
     scan_coord: Option<[i32; 3]>,
 ) -> Option<TargetKind> {
     let result = threat_scan(
-        playfield_bounds,
-        playfield_size_height,
-        &substrate.display,
-        &substrate.occupancy,
-        &substrate.raw_cell_occupation,
-        &substrate.entities,
-        &substrate.spawn_managers,
-        bombs,
-        &substrate.voxel_anims,
-        interner,
-        type_tech_levels,
-        terrain_objects,
-        session,
-        &*rng,
+        ScanWorld {
+            playfield_bounds,
+            playfield_size_height,
+            display: &substrate.display,
+            occupancy: &substrate.occupancy,
+            raw_occupation: &substrate.raw_cell_occupation,
+            entities: &substrate.entities,
+            spawn_managers: &substrate.spawn_managers,
+            bombs,
+            voxel_anims: &substrate.voxel_anims,
+            interner,
+            type_tech_levels,
+            terrain_objects,
+            session,
+            rng,
+            alliances,
+            active_wave_links,
+            teams,
+            houses,
+            zone_grid,
+            path_grid,
+            terrain,
+            overlays,
+            bridge_state,
+            power_states,
+        },
         fog,
-        alliances,
-        active_wave_links,
-        teams,
-        houses,
-        zone_grid,
-        path_grid,
-        terrain,
-        overlays,
-        bridge_state,
-        power_states,
         rules,
         overlay_registry,
         id,
@@ -2102,42 +1977,36 @@ fn batched_greatest_threat(
             scan_coord,
         )
     };
-    let result = match batched {
-        Some(answer) => answer,
-        None => threat_scan(
-            playfield_bounds,
-            playfield_size_height,
-            &substrate.display,
-            &substrate.occupancy,
-            &substrate.raw_cell_occupation,
-            &substrate.entities,
-            &substrate.spawn_managers,
-            bombs,
-            &substrate.voxel_anims,
-            interner,
-            type_tech_levels,
-            terrain_objects,
-            session,
-            &*rng,
-            fog,
-            alliances,
-            active_wave_links,
-            teams,
-            houses,
-            zone_grid,
-            path_grid,
-            terrain,
-            overlays,
-            bridge_state,
-            power_states,
-            rules,
-            overlay_registry,
-            id,
-            mask,
-            scan_coord,
-        ),
-    };
-    Simulation::commit_threat_scan(&mut *rng, &mut substrate.entities, id, result)
+    if let Some(result) = batched {
+        return Simulation::commit_threat_scan(rng, &mut substrate.entities, id, result);
+    }
+    greatest_threat_represented_with_bridge_state(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        bombs,
+        interner,
+        type_tech_levels,
+        terrain_objects,
+        session,
+        rng,
+        fog,
+        alliances,
+        active_wave_links,
+        teams,
+        houses,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        bridge_state,
+        power_states,
+        rules,
+        overlay_registry,
+        id,
+        mask,
+        scan_coord,
+    )
 }
 
 /// The coordinate a direct Greatest_Threat call ([`direct_greatest_threat`])
@@ -2156,31 +2025,8 @@ pub(super) fn direct_scan_coord(
 /// ([`crate::sim::combat::combat_targeting::greatest_threat_for_entity`])
 /// against the world as it stands.
 pub(super) fn threat_scan(
-    playfield_bounds: Option<PlayfieldBounds>,
-    playfield_size_height: Option<i32>,
-    display: &DisplayLayers,
-    occupancy: &OccupancyGrid,
-    raw_occupation: &RawCellOccupationGrid,
-    entities: &EntityStore,
-    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
-    bombs: &crate::sim::bomb::BombList,
-    voxel_anims: &VoxelAnimStore,
-    interner: &StringInterner,
-    type_tech_levels: &TypeTechLevels,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    rng: &SimRng,
+    world: ScanWorld<'_>,
     fog: &FogState,
-    alliances: &HouseAlliances,
-    active_wave_links: &ActiveWaveLinks,
-    teams: &dyn TeamRoster,
-    houses: &Houses,
-    zone_grid: Option<&ZoneGrid>,
-    path_grid: Option<&crate::sim::pathfinding::PathGrid>,
-    terrain: Option<&ResolvedTerrainGrid>,
-    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
-    bridge_state: Option<&crate::sim::bridge_state::BridgeRuntimeState>,
-    power_states: &PowerStates,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     id: u64,
@@ -2189,51 +2035,31 @@ pub(super) fn threat_scan(
 ) -> crate::sim::combat::greatest_threat::ThreatScanOutcome {
     let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::TARGETING);
     crate::sim::combat::combat_targeting::greatest_threat_for_entity(
-        entities,
-        occupancy,
+        world.entities,
+        world.occupancy,
         rules,
-        interner,
+        world.interner,
         id,
         Some(fog),
-        terrain,
-        playfield_bounds.is_some(),
+        world.terrain,
+        world.playfield_bounds.is_some(),
         mask,
-        zone_grid,
+        world.zone_grid,
         crate::sim::combat::line_of_fire::LineOfFireInputs {
-            overlay_grid: overlays,
+            overlay_grid: world.overlays,
             overlay_registry,
-            alliances: Some(alliances),
+            alliances: Some(world.alliances),
             buildings: Some(crate::sim::combat::line_of_fire::CellBuildings::of(
-                occupancy, entities,
+                world.occupancy,
+                world.entities,
             )),
         },
-        Some(crate::sim::combat::greatest_threat::ScanWorld {
-            playfield_bounds,
-            playfield_size_height,
-            display,
-            occupancy,
-            raw_occupation,
-            entities,
-            spawn_managers,
-            bombs,
-            voxel_anims,
-            interner,
-            type_tech_levels,
-            terrain_objects,
-            session,
-            rng,
-            alliances,
-            active_wave_links,
-            teams,
-            houses,
-            bridge_state,
-            zone_grid,
-            path_grid,
-            terrain,
-            overlays,
-            power_states,
-        }),
+        Some(world),
         scan_coord,
+        Some(crate::sim::combat::greatest_threat::ThreatGateContext {
+            frame: world.session.binary_frame() as i32,
+            alliances: world.alliances,
+        }),
     )
 }
 
@@ -2995,26 +2821,20 @@ mod tests {
             };
             assert_eq!(
                 passive_acquire_gate(
-                    &sim.substrate.occupancy,
                     &sim.substrate.entities,
-                    &sim.substrate.spawn_managers,
-                    &sim.bombs,
-                    &sim.substrate.voxel_anims,
                     &sim.interner,
                     &sim.terrain_objects,
                     &sim.session,
-                    &sim.fog,
                     &sim.house_alliances,
-                    &sim.active_wave_links,
                     &*sim.team_script_vm,
                     &sim.houses,
                     sim.map.resolved_terrain.as_ref(),
                     sim.map.overlay_grid.as_ref(),
-                    &sim.power_states,
                     &sim.planning,
-                    1,
+                    sim.substrate.entities.get(1).unwrap(),
                     &rules,
-                    mission
+                    mission,
+                    sim.substrate.entities.attack_target_of(1),
                 ),
                 row["output"]["passes"].as_bool().unwrap(),
                 "{name}"
@@ -3064,7 +2884,7 @@ mod tests {
         aircraft.set_type_ref_for_test(type_ref);
         aircraft.install_ammo_for_test(Some(TechnoAmmo::new(4)));
         aircraft.ammo_mut().unwrap().set_current_for_test(0);
-        aircraft.seldom.mega_mission = MegaMission::attack_move(Some(TargetKind::Cell(1, 1)));
+        *aircraft.seldom.mega_mission = MegaMission::attack_move(Some(TargetKind::Cell(1, 1)));
         aircraft.position.set_exact_z_leptons_for_test(Some(1000));
         sim.substrate.entities.insert(aircraft);
 

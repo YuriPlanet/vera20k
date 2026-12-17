@@ -729,7 +729,7 @@ pub(crate) enum CallFollowUp {
         id: u64,
         head: crate::sim::components::NavTargetRef,
     },
-    /// The driver stop (vt+0x500, [`crate::sim::movement::foot_stop_driver`])
+    /// The driver stop (vt+0x500, [`crate::sim::world::Simulation::foot_stop_driver`])
     /// Ares' Deactivated Unit block (TechnoClass_Update1004B320) makes on
     /// `id` after its destination drop, whose answer it does not read.
     StopDriver { id: u64 },
@@ -1414,7 +1414,6 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        self.fire_answers.note_visit_cross_write();
         let mut pending = self
             .substrate
             .call_follow_ups
@@ -1554,11 +1553,7 @@ impl Simulation {
                     if let Some(partners) = self.planning.begin_select_expansion(id, planning_mode)
                     {
                         for member in partners {
-                            let selected = self
-                                .substrate
-                                .entities
-                                .get(member)
-                                .is_some_and(|entity| entity.seldom.selection.is_selected());
+                            let selected = self.substrate.entities.is_selected(member);
                             if !selected {
                                 super::techno_select(
                                     &mut self.substrate.entities,
@@ -1966,11 +1961,7 @@ impl Simulation {
                 CallFollowUp::OpenToppedLogic { id } => {
                     register_open_topped_passenger(
                         &mut self.substrate,
-                        &mut self.terrain_objects,
                         &mut self.lifecycle_test_events,
-                        &mut self.projectiles,
-                        &mut self.waves,
-                        self.map.smudge_grid.as_ref(),
                         id,
                     );
                 }
@@ -2234,7 +2225,6 @@ impl Simulation {
                             &mut self.lifecycle_test_events,
                             &mut self.sound_events,
                             &mut self.projectiles,
-                            &mut self.waves,
                             &mut self.map,
                             &mut self.dirty_cells,
                             &mut self.alpha_shapes,
@@ -2495,11 +2485,7 @@ impl Simulation {
                     }
                     finish_particle_system_retirement(
                         &mut self.substrate,
-                        &mut self.terrain_objects,
                         &mut self.lifecycle_test_events,
-                        &mut self.projectiles,
-                        &mut self.waves,
-                        &self.map,
                         id,
                         expire,
                     );

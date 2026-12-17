@@ -502,7 +502,7 @@ impl SlotScene {
         assert_eq!(anim.runtime().temporal_paused, erased);
         assert_eq!(anim.draw_runtime().forced_translucent, erased);
         assert!(sim.display_layers().layer_of(expected).is_some());
-        assert!(anim.in_logic_vector());
+        assert!(sim.in_logic_vector(expected));
     }
 
     pub(crate) fn resume_after_power_restoration(&mut self, released_slot: u64) -> u64 {
@@ -637,13 +637,11 @@ impl SlotScene {
         );
         let record = frame.object(self.plant).unwrap();
         let viewer_id = sim.session().current_house();
-        let viewer = viewer_id.map(|id| sim.interner().resolve(id));
         let mut observer = super::super::helpers::observer_draw_context(
             sim.client_world(),
             building,
-            viewer,
             viewer_id,
-            Some(rules),
+            rules,
         );
         observer.drawn_voxel = Some(false);
         let color = HouseColorIndex(0); // add_human_house's launch color.

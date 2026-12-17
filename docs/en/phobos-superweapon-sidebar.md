@@ -100,10 +100,10 @@ Ares's reads, and a superweapon with `SW.UseAITargeting=yes` whose
 once it can fire, on the right.
 
 The left sidebar lays out in native screen pixels, so the client's Sidebar size
-does not scale or resize it. While Phobos plays, the keyboard settings page
-lists `FireTacticalSW1..10` only while `SuperWeaponSidebarKeysEnabled=yes`, and
-the toggle command only while `ToggleSuperWeaponSidebarKeyEnabled=yes`; with
-Phobos off it still lists them and they do nothing.
+does not scale or resize it. Keyboard Options shows these commands only
+when Phobos is active. `SuperWeaponSidebarKeysEnabled=yes` enables
+`FireTacticalSW1..10` and `ToggleSuperWeaponSidebarKeyEnabled=yes` enables the
+sidebar toggle. Hiding a command preserves its saved binding.
 
 VERA's own `LeftSupportPowerBar` option (Options, behind its experimental master
 switch) takes the left edge while it is on: the Phobos column then draws

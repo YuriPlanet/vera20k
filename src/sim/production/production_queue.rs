@@ -25,9 +25,6 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_queue_exact;
-use crate::sim::movement::foot_mark::foot_mark_put;
-use crate::sim::movement::foot_mark::foot_mark_remove;
-use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::ground_pose::set_object_z;
 use crate::sim::movement::queue_navigation_list;
 use crate::sim::occupancy::OccupancyGrid;
@@ -559,20 +556,7 @@ fn exit_naval(
     }
     // 44443F..44447A: the explicit outer marks repeat Cell list/raw
     // occupation effects, even though Unlimbo already placed this ship.
-    foot_mark_remove(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.lifecycle_test_events,
-        &mut sim.map.zone_grid,
-        &mut sim.map.path_grid,
-        &sim.map.structure_navigation_cells,
-        &mut sim.map.resolved_terrain,
-        &mut sim.map.overlay_grid,
-        spawned,
-        rules,
-        overlay_registry,
-    );
+    sim.foot_mark_remove(spawned, rules, overlay_registry);
     let coord = crate::sim::movement::target_cell_coord(
         cell.0,
         cell.1,
@@ -582,47 +566,8 @@ fn exit_naval(
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
             .as_ref(),
     );
-    foot_set_location_marked(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.houses,
-        &mut sim.map.zone_grid,
-        &mut sim.map.path_grid,
-        &sim.map.structure_navigation_cells,
-        &mut sim.map.resolved_terrain,
-        &mut sim.map.overlay_grid,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
-        spawned,
-        coord,
-        rules,
-        overlay_registry,
-    );
-    foot_mark_put(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.houses,
-        &mut sim.map.zone_grid,
-        &mut sim.map.path_grid,
-        &sim.map.structure_navigation_cells,
-        &mut sim.map.resolved_terrain,
-        &mut sim.map.overlay_grid,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
-        spawned,
-        rules,
-        overlay_registry,
-    );
+    sim.foot_set_location_marked(spawned, coord, rules, overlay_registry);
+    sim.foot_mark_put(spawned, rules, overlay_registry);
     BuildingExit::Placed
 }
 
@@ -1735,27 +1680,7 @@ fn exit_aircraft(
             sim.map.resolved_terrain.as_ref(),
             &sim.interner,
         );
-        foot_set_location_marked(
-            sim.playfield_bounds(),
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.session,
-            &sim.fog,
-            &mut sim.lifecycle_test_events,
-            &mut sim.houses,
-            &mut sim.map.zone_grid,
-            &mut sim.map.path_grid,
-            &sim.map.structure_navigation_cells,
-            &mut sim.map.resolved_terrain,
-            &mut sim.map.overlay_grid,
-            &mut sim.power_states,
-            &sim.trigger_runtime,
-            spawned,
-            pad,
-            rules,
-            overlay_registry,
-        );
+        sim.foot_set_location_marked(spawned, pad, rules, overlay_registry);
         sim.substrate.set_aircraft_dock(spawned, Some(producer_id));
         let rally = sim
             .substrate

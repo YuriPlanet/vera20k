@@ -84,7 +84,7 @@ pub(crate) fn health_text_instances(
     if !own && !state.show_enemy {
         return None;
     }
-    let selected = entity.selection.is_selected();
+    let selected = entity.selected;
     // `HealthText::PrintHealthText` gates unselected objects on `ShowHover`
     // alone; stock bar admission already limits that to hovered objects, while
     // Phobos' permanent bars also pass through here.
@@ -108,7 +108,7 @@ pub(crate) fn health_text_instances(
         return None;
     }
 
-    let coord = entity.hud.get_coords;
+    let coord = entity.hud.center();
     let (sx, sy) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
     let (bar_width, base) = if is_building {
         let geometry = BuildingBarGeometry::new(rules, object);

@@ -12,7 +12,6 @@ use crate::sim::world::{ObjectSubstrate, Simulation};
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
 use super::{ConcealOutcome, LifecycleOutput, UninitContext};
-use crate::sim::anim_class::clear_building_damage_fire_slots;
 use crate::sim::ares_veterancy::update_ares_academy_membership;
 use crate::sim::bounty::flush_bounty_display;
 use crate::sim::combat::gattling::gattling_limbo;
@@ -20,14 +19,12 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::limbo_ares_attach_effects;
 use crate::sim::house_threat::spatial_threat_before_limbo;
 use crate::sim::house_tracking::phobos_tracking_before_limbo;
-use crate::sim::movement::foot_stop_driver;
 use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::passenger::open_topped_passengers_take_target;
 use crate::sim::radar_jammer::remove_radar_jammer;
 use crate::sim::sensor_lifecycle::remove_building_sensor_before_limbo;
 use crate::sim::sensor_lifecycle::remove_unit_sensors_at_current;
 use crate::sim::world::house_base::recalculate_house_base_geometry;
-use crate::sim::world::lifecycle::logic_objects::unregister_logic_object;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::lifecycle::placement::clear_building_base_reservation_and_repair;
 use crate::sim::world::lifecycle::placement::unmark_entity_remove;
@@ -51,9 +48,6 @@ impl Simulation {
             return if crate::sim::world::lifecycle::logic_objects::conceal_anim(
                 &mut self.substrate,
                 &mut self.terrain_objects,
-                &mut self.projectiles,
-                &mut self.waves,
-                self.map.smudge_grid.as_ref(),
                 stable_id,
             ) {
                 ConcealOutcome::Concealed
@@ -62,14 +56,7 @@ impl Simulation {
             };
         }
         if self.substrate.particle_systems.contains_key(stable_id) {
-            return if crate::sim::world::lifecycle::logic_objects::conceal_particle_system(
-                &mut self.substrate,
-                &mut self.terrain_objects,
-                &mut self.projectiles,
-                &mut self.waves,
-                self.map.smudge_grid.as_ref(),
-                stable_id,
-            ) {
+            return if self.substrate.withdraw_non_actor(stable_id) {
                 ConcealOutcome::Concealed
             } else {
                 ConcealOutcome::AlreadyConcealed
@@ -358,14 +345,7 @@ impl Simulation {
             LifecycleTestEvent::ConcealVocBoundary,
         );
 
-        if unregister_logic_object(
-            &mut self.substrate,
-            &mut self.terrain_objects,
-            &mut self.projectiles,
-            &mut self.waves,
-            self.map.smudge_grid.as_ref(),
-            stable_id,
-        ) {
+        if self.substrate.logic.remove_first(stable_id) {
             #[cfg(any(test, feature = "test-support"))]
             trace_lifecycle_for_test(
                 &mut self.lifecycle_test_events,
@@ -506,33 +486,7 @@ impl Simulation {
                 .get(stable_id)
                 .is_some_and(|entity| entity.category() == EntityCategory::Structure)
             {
-                clear_building_damage_fire_slots(
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.building_upgrade_art_names,
-                    &mut self.terrain_objects,
-                    &self.ore_growth_config,
-                    &mut self.ore_growth_state,
-                    &self.session,
-                    &mut self.scenario_rng,
-                    &mut self.native_unique_ids,
-                    &mut self.fog,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    &mut self.expiry_listeners,
-                    &mut self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    &mut self.map.overlay_grid,
-                    &mut self.map.smudge_grid,
-                    &mut self.dirty_cells,
-                    &self.power_states,
-                    &mut self.alpha_shapes,
-                    stable_id,
-                    context.rules(),
-                );
+                self.clear_building_damage_fire_slots(stable_id, context.rules());
             }
             HouseTracking::unregister_factory(&mut self.substrate, &mut self.houses, stable_id);
             // Building445D99 follows Recount and precedes Techno Limbo.
@@ -662,32 +616,7 @@ impl Simulation {
                     entity.category() != EntityCategory::Structure && !status.in_limbo()
                 })
         {
-            let answer = foot_stop_driver(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.trigger_runtime,
-                stable_id,
-                rules,
-            );
+            let answer = self.foot_stop_driver(stable_id, rules);
             self.apply_call_follow_ups(rules, context.effects());
             if let Err(cause) = answer {
                 log::debug!("Foot {stable_id} Limbo Stop_Driver: {cause}");

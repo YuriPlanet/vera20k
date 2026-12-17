@@ -128,7 +128,7 @@ fn factory_counts_match_original_raw_class_dispatch() {
                     _ => panic!("unreviewed original counter offset {offset:x}"),
                 });
                 assert_eq!(
-                    TrackingFacts::of(EntityCategory::Structure, Some(ty), &rules).factory,
+                    TrackingFacts::of(EntityCategory::Structure, ty, &rules).factory,
                     expected,
                     "{} {row} Naval={naval}",
                     table["name"],

@@ -128,7 +128,7 @@ pub(crate) fn build_target_line_strokes(
         {
             return;
         }
-        let Some(line) = entity.place.action_line else {
+        let Some(line) = entity.action_line() else {
             return;
         };
         let line = line.at_draw(entity.stable_id(), motion);
@@ -296,7 +296,7 @@ pub(crate) fn build_factory_rally_line_strokes(
         let Some(entity) = frame.object(id) else {
             continue;
         };
-        if !entity.selection.is_selected()
+        if !entity.selected
             || !entity.is_object_alive()
             || entity.category() != EntityCategory::Structure
         {
@@ -315,7 +315,7 @@ pub(crate) fn build_factory_rally_line_strokes(
         let Some(target) = entity.hud.rally_target() else {
             continue;
         };
-        let start = project(entity.hud.get_coords);
+        let start = project(entity.hud.center());
         let end = project(target);
         let word = rally_word_for_owner(owner, house_color_map, &rules.house_color_ramps);
         emit_rally_line(
@@ -334,13 +334,13 @@ fn selected_action_line_for_entity(
     entity: &ObjectRecord,
     sim: &Simulation,
 ) -> Option<SelectedActionLine> {
-    if !entity.selection.is_selected()
+    if !entity.selected
         || entity.category() == EntityCategory::Structure
         || !sim.house_is_human_player(entity.owner())
     {
         return None;
     }
-    entity.place.action_line
+    entity.action_line()
 }
 
 /// The world coordinate of a building's `TechnoClass::ArchiveTarget`, at its
@@ -555,8 +555,7 @@ fn target_laser_draws_at<'a>(
         return draws;
     }
     let points = entity
-        .place
-        .action_line
+        .action_line()
         .filter(|line| line.kind == SelectedLineKind::Attack)
         .map(|line| line.at_draw(entity.stable_id(), motion))
         .map(|line| [line.start, line.end]);
@@ -726,7 +725,6 @@ mod tests {
         let mut unit = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
         unit.set_owner_for_test(sim.intern("Americans"));
         unit.set_type_ref_for_test(sim.intern("MTNK"));
-        unit.seldom.selection.set_selected_for_test(true);
         sim.session_mut_for_test().set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
         );
@@ -738,6 +736,7 @@ mod tests {
         target.set_owner_for_test(sim.intern("Soviet"));
         target.set_type_ref_for_test(sim.intern("HTNK"));
         sim.entities_mut_for_test().insert(unit);
+        sim.entities_mut_for_test().set_selected_for_test(1, true);
         sim.entities_mut_for_test()
             .attack_target_mut_for_test(1)
             .unwrap()

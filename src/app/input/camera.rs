@@ -540,16 +540,18 @@ pub enum ScrollSteps {
     /// One whole step sampled now and moved at once: a game frame's own step
     /// under a held view, an exact poll, or a clock's first pass.
     Whole,
+    /// Follow owns the view. A watcher can still advance wheel zoom for this frame.
+    ZoomOnly,
     /// The time since the last pass, as points on the scroll clock in steps.
     Span { from: f64, to: f64 },
 }
 
 impl ScrollSteps {
-    /// The steps owed, whole and part.
+    /// Steps on the camera clock, including wheel zoom during Follow.
     pub fn owed(self) -> f32 {
         match self {
             Self::None => 0.0,
-            Self::Whole => 1.0,
+            Self::Whole | Self::ZoomOnly => 1.0,
             Self::Span { from, to } => (to - from) as f32,
         }
     }
@@ -1577,7 +1579,7 @@ pub fn queue_keyboard_scroll(
     steps: ScrollSteps,
 ) {
     let owed = steps.owed();
-    if owed == 0.0 || scroll_input_locked(world) {
+    if steps == ScrollSteps::ZoomOnly || owed == 0.0 || scroll_input_locked(world) {
         return;
     }
     let held = |arrow| !messages_editing && input.is_camera_scroll_key_held(arrow);
@@ -1636,12 +1638,27 @@ pub fn take_scroll_steps_capped(
     game_frame: bool,
     max_steps: u32,
 ) -> ScrollSteps {
-    let view_held = frames_running
-        && (input.follow_target().is_some() || input.pending_camera_scroll().focus_running());
+    let following = frames_running && input.follow_target().is_some();
+    let view_held = following || (frames_running && input.pending_camera_scroll().focus_running());
     let now_us = input.edge_scroll().clock_us();
-    input
+    let steps = input
         .edge_scroll_mut()
-        .take_scroll_steps_capped(now_us, admitted, view_held, game_frame, max_steps)
+        .take_scroll_steps_capped(now_us, admitted, view_held, game_frame, max_steps);
+    if following {
+        // A threaded frame can show a pan before Follow recenters the view.
+        // Keep the clock running, but discard any motion from before Follow.
+        input.pending_camera_scroll_mut().clear();
+        let scroll = input.edge_scroll_mut();
+        scroll.coast_level = 0;
+        scroll.last_coast_change = None;
+        scroll.mouse_step = None;
+        scroll.mouse_carry = (0.0, 0.0);
+        scroll.key_carry = (0.0, 0.0);
+        if steps == ScrollSteps::Whole {
+            return ScrollSteps::ZoomOnly;
+        }
+    }
+    steps
 }
 
 /// Whether the mouse or the arrow keys scrolled the view in the last pass or
@@ -1657,7 +1674,7 @@ pub fn scrolling(input: &crate::app::input::state::MatchInputState) -> bool {
 /// committing the view: Main_Tick's input poll (0x55D8AB) writes the right-drag
 /// latch when `input_poll` says this pass is one, then the mouse's step of each
 /// radar-timer unit in `steps` counts by its share. `None` means no step was
-/// owed.
+/// owed or Follow holds the view.
 pub fn sample_mouse_scroll(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -1674,7 +1691,7 @@ pub fn sample_mouse_scroll(
         latch_right_drag(renderer, screen, input);
     }
     let movement = match steps {
-        ScrollSteps::None => return None,
+        ScrollSteps::None | ScrollSteps::ZoomOnly => return None,
         ScrollSteps::Whole => {
             let now = input.edge_scroll().radar_timer();
             unit_mouse_step(
@@ -2727,16 +2744,13 @@ pub fn local_tactical_view(
     input: &MatchInputState,
     sidebar_layout_spec: &SidebarChromeLayoutSpec,
     settings: &RetailOptionsProfile,
-) -> crate::sim::combat::LocalTacticalView {
+) -> crate::util::rect::LocalTacticalView {
     let (x, y, width, height) =
         tactical_viewport_px(platform, renderer, screen, sidebar_layout_spec, settings);
-    let zoom = input.zoom_level();
-    crate::sim::combat::LocalTacticalView::from_corner_size(
-        [
-            input.camera_x() + x as f32 / zoom,
-            input.camera_y() + y as f32 / zoom,
-        ],
-        [width as f32 / zoom, height as f32 / zoom],
+    crate::util::rect::LocalTacticalView::from_viewport(
+        [input.camera_x(), input.camera_y()],
+        [x, y, width, height],
+        input.zoom_level(),
     )
 }
 
@@ -2999,9 +3013,7 @@ pub fn update_follow_camera(
         .and_then(|sim| {
             sim.entities()
                 .get_with_status(id)
-                .filter(|(entity, status)| {
-                    status.is_object_alive() && entity.seldom.selection.is_selected()
-                })
+                .filter(|(_, status)| status.is_object_alive() && sim.entities().is_selected(id))
                 .map(|(entity, status)| entity_lepton_coord(sim, entity, status.on_bridge()))
         });
     let Some((x, y, z)) = coord else {
@@ -3816,6 +3828,83 @@ mod tests {
         );
         assert_eq!(take(202.0, true, true, false), ScrollSteps::None);
         assert_eq!(take(203.0, true, true, true), ScrollSteps::Whole);
+    }
+
+    #[test]
+    fn follow_blocks_edge_motion_during_a_frame_and_discards_old_coast() {
+        let mut input = MatchInputState::new(Default::default());
+        let edge = |state: &mut EdgeScrollState| {
+            edge_scroll_step_with_context(
+                state,
+                ((VIEW_W - 1) as f32, 300.0),
+                VIEW_W,
+                VIEW_H,
+                DEFAULT_SCROLL_RATE,
+                DEFAULT_SCROLL_MULTIPLIER,
+                false,
+                true,
+                0,
+            )
+        };
+        let first = edge(input.edge_scroll_mut());
+        assert!(first.0 > 0.0);
+        input.edge_scroll_mut().mouse_step = Some((0, first));
+        input.edge_scroll_mut().mouse_carry = (0.4, 0.0);
+        input.pending_camera_scroll_mut().request((21.0, 0.0));
+        input.set_follow_target(Some(7));
+
+        // The view can be drawn before a threaded frame returns. A whole
+        // pan here would shift the view for that picture, then snap back.
+        let frame = take_scroll_steps(&mut input, true, true, true);
+        assert_eq!(frame, ScrollSteps::ZoomOnly);
+        assert_eq!(frame.owed(), 1.0, "watcher zoom still advances");
+        input.press_held_key(winit::keyboard::KeyCode::ArrowRight);
+        let world = CameraWorld {
+            sim_runtime: &crate::app::match_runtime::sim_host::SimHost::without_drivers_for_test(),
+            sidebar_layout_spec: &Default::default(),
+            terrain_rect: None,
+            scroll_rate: DEFAULT_SCROLL_RATE,
+            is_replay: false,
+            cheat_panel_dragging: false,
+        };
+        queue_keyboard_scroll(&mut input, world, false, frame);
+        assert!(input.pending_camera_scroll().is_idle());
+        assert_eq!(
+            take_scroll_steps(&mut input, true, true, false),
+            ScrollSteps::None
+        );
+        assert!(input.edge_scroll().coasting_direction().is_none());
+        assert!(input.edge_scroll().mouse_step.is_none());
+        assert_eq!(input.edge_scroll().mouse_carry, (0.0, 0.0));
+
+        input.clear_follow_target();
+        assert_eq!(edge(input.edge_scroll_mut()), first);
+    }
+
+    #[test]
+    fn follow_leaves_stopped_frames_and_cinematic_pans_alone() {
+        let mut input = MatchInputState::new(Default::default());
+        input.set_follow_target(Some(7));
+        assert_eq!(
+            take_scroll_steps(&mut input, true, false, false),
+            ScrollSteps::Whole
+        );
+        assert_eq!(
+            take_scroll_steps(&mut input, false, true, true),
+            ScrollSteps::None
+        );
+        input.clear_follow_target();
+        let focus = &mut input.pending_camera_scroll_mut().focus;
+        focus.target = [10, 10];
+        focus.rate_bits = CameraFocus::RATE_BITS[0];
+        assert_eq!(
+            take_scroll_steps(&mut input, true, true, true),
+            ScrollSteps::Whole
+        );
+        assert_eq!(
+            take_scroll_steps(&mut input, true, true, false),
+            ScrollSteps::None
+        );
     }
 
     #[test]

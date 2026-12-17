@@ -11,8 +11,6 @@ use crate::sim::rng::SimRng;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::append_house_base_building_for_test;
 use crate::sim::world::edge_cell;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::set_logic_order_for_test;
 use serde_json::Value;
 
 fn oracle() -> &'static Value {
@@ -940,14 +938,7 @@ fn an_empty_fighter_lets_go_heads_for_its_edge_and_idles() {
             .attack_target_mut_for_test(plane_id)
             .unwrap()
             .set_for_test(Some(TargetKind::Cell(45, 40)));
-        set_logic_order_for_test(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
-            vec![1],
-        );
+        sim.set_logic_order_for_test(vec![1]);
         let mut expected_rng = sim.scenario_rng.clone();
         let edge = edge_cell::find_paradrop_edge_cell(
             Some(bounds),

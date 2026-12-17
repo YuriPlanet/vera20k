@@ -1,8 +1,15 @@
 //! Ship69F670 numeric controls and physical model/pose-page integration.
 //! Native corpus assertions are added with the original harness output;
 //! ordinary per-part integration is independent of a final-frame golden.
-use super::*;
+use crate::assets::vpl_file::VplFile;
+use crate::assets::vxl_file::VxlFile;
 use crate::render::unit_atlas::{PoseTilt, UnitModel, UnitSpriteKey, VxlLayer};
+use crate::render::vxl_raster::{
+    GroundPose, ground_unit_pose_matrices, voxel_facing_step, voxel_facing_step_u16,
+};
+use crate::rules::voxel_asset_catalog::voxel_tilt_half_sizes;
+use crate::util::voxel_pose::{VxlSlopeBlend, ground_locomotor_matrix, voxel_tilt_applies};
+use glam::Mat4;
 
 #[test]
 fn physical_destroyer_pose_uses_loaded_hull_and_omits_unregistered_guns() {
@@ -39,9 +46,11 @@ fn physical_destroyer_pose_uses_loaded_hull_and_omits_unregistered_guns() {
         .unwrap();
     assert!(body.palette_indices.iter().any(|&index| index != 0));
     assert!(body_bounds.is_some());
+    let poses_atlas = crate::render::unit_atlas::UnitAtlas::from_test_entries(Default::default());
+    let source = poses_atlas.images(&assets, Some(rules));
     let mut cache = crate::render::unit_pose_cache::VxlPoseFrameCache::default();
     let entry = cache
-        .render(&assets, Some(rules), &key, PoseTilt::Ground(pose), false)
+        .render(source, &key, PoseTilt::Ground(pose), false)
         .unwrap();
     assert_eq!(entry.pixel_size, [body.width as f32, body.height as f32]);
     assert_eq!(
@@ -66,7 +75,7 @@ fn physical_destroyer_pose_uses_loaded_hull_and_omits_unregistered_guns() {
         );
         assert!(
             cache
-                .render(&assets, Some(rules), &key, PoseTilt::Ground(pose), false,)
+                .render(source, &key, PoseTilt::Ground(pose), false,)
                 .is_none()
         );
     }

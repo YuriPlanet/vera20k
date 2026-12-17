@@ -1359,12 +1359,11 @@ impl Run<'_, '_, '_, '_> {
             _ => return status(Status::Refused),
         };
         if fail {
-            let entry = self.sim.mover_can_enter(
+            let entry = self.sim.entry_reads(rules).mover_can_enter(
                 id,
                 cell,
                 InfantryEntryArgs::REPAIR,
                 EntryQueryMode::CheckLocomotor,
-                rules,
             );
             if entry != Ok(0) {
                 return status(Status::Refused);

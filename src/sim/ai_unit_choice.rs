@@ -175,6 +175,36 @@ impl HouseAiUnitChoices {
     }
 }
 
+/// All production channels of a house see the same roster and members
+/// during one decision. Read their needs at most once, and only if a
+/// channel actually asks. Each channel still tallies and draws in order.
+pub(crate) struct TeamDemand<'a> {
+    roster: &'a dyn TeamRoster,
+    entities: &'a EntityStore,
+    owner: InternedId,
+    needed: std::cell::OnceCell<Vec<(i32, Vec<TeamMemberTypeIdentity>)>>,
+}
+
+impl<'a> TeamDemand<'a> {
+    pub(crate) fn new(
+        roster: &'a dyn TeamRoster,
+        entities: &'a EntityStore,
+        owner: InternedId,
+    ) -> Self {
+        Self {
+            roster,
+            entities,
+            owner,
+            needed: Default::default(),
+        }
+    }
+
+    fn needs(&self) -> &[(i32, Vec<TeamMemberTypeIdentity>)] {
+        self.needed
+            .get_or_init(|| self.roster.needs_of_house(self.owner, self.entities))
+    }
+}
+
 /// The chooser of `kind` for house `owner`, when its choice is -1.
 ///
 /// The Unit chooser (`0x004FEA7D..0x004FEBD7`) first looks for the first
@@ -190,21 +220,21 @@ impl HouseAiUnitChoices {
 /// Otherwise it asks the teams. Original RA2 counts differently
 /// ([`ra2_harvester_decision`]).
 pub(crate) fn choose(
-    entities: &EntityStore,
+    demand: &TeamDemand<'_>,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
     production: &ProductionState,
     session: &ScenarioSession,
     debug_tools: &DebugTools,
     rng: &mut SimRng,
-    teams: &dyn TeamRoster,
     houses: &mut Houses,
     triggers: &TriggerRuntime,
     ext_modules: &ExtModules,
     rules: &RuleSet,
-    owner: InternedId,
     kind: UnitChoiceKind,
 ) {
+    let entities = demand.entities;
+    let owner = demand.owner;
     let Some(house) = houses.get(&owner) else {
         return;
     };
@@ -286,18 +316,16 @@ pub(crate) fn choose(
         ),
         None => {
             let candidates = candidates(
-                entities,
+                demand,
                 interner,
                 type_tech_levels,
                 production,
                 session,
                 debug_tools,
-                teams,
                 &*houses,
                 triggers,
                 ext_modules,
                 rules,
-                owner,
                 kind,
             );
             pick(
@@ -804,20 +832,21 @@ struct Candidate {
 /// The house's candidates of `kind`'s class ([`tally`] over its teams and
 /// objects).
 fn candidates(
-    entity_store: &EntityStore,
+    demand: &TeamDemand<'_>,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
     production: &ProductionState,
     session: &ScenarioSession,
     debug_tools: &DebugTools,
-    team_script_vm: &dyn TeamRoster,
     houses: &Houses,
     triggers: &TriggerRuntime,
     ext_modules: &ExtModules,
     rules: &RuleSet,
-    owner: InternedId,
     kind: UnitChoiceKind,
 ) -> Vec<Candidate> {
+    let entity_store = demand.entities;
+    let owner = demand.owner;
+    let team_script_vm = demand.roster;
     let category = kind.category();
     let type_count = rules.type_array_ids(category).len();
     let type_index = |id: InternedId| {
@@ -835,22 +864,22 @@ fn candidates(
             .and_then(|index| usize::try_from(index).ok())
             .filter(|&index| index < type_count)
     };
-    let teams: Vec<(i32, Vec<usize>)> = team_script_vm
-        .needs_of_house(owner, entity_store)
-        .into_iter()
-        .map(|(created_frame, needed)| {
-            let needed = needed
-                .into_iter()
+    let teams: Vec<(i32, Vec<usize>)> = demand
+        .needs()
+        .iter()
+        .filter_map(|(created_frame, needed)| {
+            let needed: Vec<_> = needed
+                .iter()
                 .filter(|member_type| member_type.category == category)
                 .filter_map(|member_type| type_index(member_type.id))
                 .collect();
-            (created_frame, needed)
+            (!needed.is_empty()).then_some((*created_frame, needed))
         })
         .collect();
     // With no need tallied, the tally asks IsRecruitable of no object and
     // CanBuild and Cost_Of of no type, and keeps no candidate whatever the
     // objects are, so VERA skips their walk. The pick still draws.
-    if teams.iter().all(|(_, needed)| needed.is_empty()) {
+    if teams.is_empty() {
         return Vec::new();
     }
     let class = EntityCategory::from(category);

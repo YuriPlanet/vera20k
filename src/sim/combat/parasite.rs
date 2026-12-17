@@ -69,7 +69,6 @@ use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::cell_rect::cell_passability_map;
@@ -82,7 +81,6 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::mega_mission::mega_mission;
-use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::force_track;
 use crate::sim::movement::{ground_pose, target_cell_coord};
 use crate::sim::occupancy::OccupancyGrid;
@@ -96,7 +94,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
@@ -113,7 +110,6 @@ use crate::sim::world::techno_select;
 use crate::sim::world::terrain_cell_level;
 use crate::sim::world::unlimbo_alpha_shape;
 use crate::sim::world::unlimbo_class_entry;
-use crate::sim::world::unregister_non_entity_object;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, Simulation,
     UninitContext,
@@ -424,33 +420,7 @@ impl Simulation {
             ) {
                 self.raise_module_event(rules, effects, event);
             }
-            assign_null_destination(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
-                owner,
-                rules,
-            );
+            self.assign_null_destination(owner, rules);
             self.apply_call_follow_ups(rules, effects);
         }
         crate::sim::world::enter_idle_mode(
@@ -623,9 +593,7 @@ impl Simulation {
                     &mut self.native_unique_ids,
                     &mut self.lifecycle_test_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     self.map.resolved_terrain.as_ref(),
-                    self.map.smudge_grid.as_ref(),
                     &mut self.alpha_shapes,
                     system,
                     glam::IVec3::new(location.x, location.y, location.z),
@@ -662,30 +630,7 @@ impl Simulation {
                         z,
                     )
                 };
-                if let Err(error) = spawn_anim_at_world(
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &mut self.terrain_objects,
-                    &self.ore_growth_config,
-                    &mut self.ore_growth_state,
-                    &self.session,
-                    &mut self.scenario_rng,
-                    &mut self.native_unique_ids,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    &mut self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    &mut self.map.overlay_grid,
-                    &mut self.map.smudge_grid,
-                    &mut self.dirty_cells,
-                    &mut self.alpha_shapes,
-                    rules,
-                    descriptor,
-                    world,
-                ) {
+                if let Err(error) = self.spawn_anim_at_world(rules, descriptor, world) {
                     log::debug!("parasite bite anim [{name}] did not construct: {error}");
                 }
             }
@@ -1577,7 +1522,7 @@ pub(crate) fn prepare_limbo_launch(
     // of a human player's house (IsHumanPlayer 0x0050B6F0, 0x006FF786)
     // jumping an Infantry target.
     let reselect = object.reselect_if_limboed
-        && entity.seldom.selection.is_selected()
+        && entities.is_selected(firer)
         && house_is_human_player(session, houses, entity.owner())
         && target_infantry;
     if reselect {
@@ -1608,7 +1553,6 @@ pub(crate) fn finish_limbo_launch(
     terrain_objects: &mut TerrainObjectStore,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &WorldMap,
     alpha_shapes: &mut AlphaShapes,
@@ -1644,14 +1588,7 @@ pub(crate) fn finish_limbo_launch(
     if parasite && let Some(bullet) = bullet {
         let flat = substrate.display.layer_of(bullet)
             == Some(crate::sim::world::display_layers::DisplayLayer::SURFACE);
-        if unregister_non_entity_object(
-            substrate,
-            terrain_objects,
-            projectiles,
-            waves,
-            map.smudge_grid.as_ref(),
-            bullet,
-        ) {
+        if substrate.withdraw_non_actor(bullet) {
             projectiles.set_owner(bullet, firer);
             Simulation::construct_bullet_scheme(
                 interner,
@@ -1661,16 +1598,8 @@ pub(crate) fn finish_limbo_launch(
                 bullet,
                 rules,
             );
-            let registered = register_projectile(
-                substrate,
-                terrain_objects,
-                lifecycle_test_events,
-                projectiles,
-                waves,
-                map.smudge_grid.as_ref(),
-                bullet,
-                flat,
-            );
+            let registered =
+                register_projectile(substrate, lifecycle_test_events, projectiles, bullet, flat);
             debug_assert!(registered);
             unlimbo_alpha_shape(
                 &substrate.entities,

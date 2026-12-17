@@ -46,7 +46,7 @@ fn wakeup_selection_and_deferred_mission_state_match_original_controls() {
         );
         // Supplied Tag links, not an original Tag construction comparison.
         // All identities deliberately share ONE TriggerType, as in native.
-        let tag_type = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
+        let tag_type = sim.trigger_runtime.tag_type_for_test("TAG").unwrap();
         let live: Vec<_> = (0..8)
             .map(|_| {
                 let tag = construct_trigger_tag(
@@ -59,7 +59,7 @@ fn wakeup_selection_and_deferred_mission_state_match_original_controls() {
             })
             .collect();
         let typ = sim.trigger_runtime.trigger(live[0]).unwrap().type_index;
-        let action = sim.trigger_runtime.definitions.trigger_types[typ].actions[0].clone();
+        let action = sim.trigger_runtime.tables().trigger_types[typ].actions[0].clone();
         assert_eq!(action.value, Some(int(&control["native_read"]["value"])));
         let actors = control["actors"].as_array().unwrap();
         let order = control[if kind == 81 {
@@ -392,7 +392,7 @@ fn retail_all02_prisoner_damage_enable_elapsed_wakeup_survives_restore() {
             .copied()
             .find(|&index| {
                 sim.trigger_runtime.trigger(index).is_some_and(|trigger| {
-                    sim.trigger_runtime.definitions.trigger_types[trigger.type_index].id == name
+                    sim.trigger_runtime.tables().trigger_types[trigger.type_index].id == name
                 })
             })
             .unwrap()

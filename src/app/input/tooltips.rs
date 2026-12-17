@@ -283,7 +283,9 @@ fn tactical_world_tip_text(
         painted_anchors: None,
         high_terrain: crate::render::locomotor_visual::HighTerrainLift::Native,
     };
-    tactical_world_tip_text_for_viewer(view, source, csf, world, cursor_coordinates, None)
+    let frame =
+        crate::app::presentation::frame::PresentationFrame::of_test(view.simulation(), rules);
+    tactical_world_tip_text_for_viewer(view, source, csf, world, cursor_coordinates, Some(&frame))
 }
 
 fn tactical_world_tip_text_for_viewer(
@@ -324,30 +326,29 @@ fn tactical_world_tip_text_for_viewer(
     {
         return text;
     }
-    // Share the normal click owner, including live admission and foundation
-    // fallback, instead of keeping a tooltip object pointer. In Observer Mode,
-    // pick without a single player's shroud or cloak filter so all sides show
-    // tooltips.
+    // Score the same spans and painted anchors as the cursor. The common
+    // pick keeps display order for ties and checks the clicked cell last.
     let sim = view.simulation();
-    let own_order;
-    let order = match frame {
-        Some(frame) => frame.display_order().ordered(),
-        None => {
-            own_order = sim.display_draw_order(Some(rules));
-            &own_order
-        }
-    };
-    let picked = crate::app::input::entity_pick::pick_entity_at_point(
+    let spans = frame.map(|frame| frame.display_members(sim).pick_spans());
+    let picked = crate::app::input::entity_pick::pick_object_with_spans(
         source,
-        order.iter().map(|(_, id)| id),
-        (!observer_view).then_some(view.fog()),
-        viewer.map(|v| view.interner().resolve(v)),
+        spans,
         world.0,
         world.1,
-        Some(view.interner()),
-        Some(terrain),
-    );
-    let Some(entity) = picked.and_then(|id| view.entities().get(id)) else {
+        viewer,
+        observer_view,
+    )
+    .and_then(|object| match object {
+        crate::sim::occupancy::CellObjectMember::Entity(id) => view.entities().get(id),
+        crate::sim::occupancy::CellObjectMember::Terrain(_) => None,
+    });
+    // RESIDUAL (dormant: retail Tiberiums set no UIName): a non-Techno pick,
+    // a tree, sends Display::GetTooltipText 0x004AE4F0 to CellClass::GetUIName
+    // 0x00484FF0 (call 0x004AE68A), the clicked cell's Tiberium UIName.
+    // AbstractTypeClass::ReadINI 0x00410A60 leaves it the empty string without
+    // a UIName key, so no tip shows either way. A mod's Tiberium UIName would
+    // show over a tree on ore; VERA shows none and does not read that key.
+    let Some(entity) = picked else {
         return String::new();
     };
     let Some(object) = rules.object(view.interner().resolve(entity.type_ref())) else {
@@ -366,11 +367,7 @@ fn tactical_world_tip_text_for_viewer(
         }
         EntityCategory::Infantry
             if let Some(viewer) = viewer
-                && entity
-                    .seldom
-                    .disguise
-                    .as_ref()
-                    .is_some_and(|d| d.is_disguised())
+                && entity.active_disguise().is_some()
                 && !crate::sim::combat::combat_weapon::is_ally_by_object(
                     Some(sim.house_alliances()),
                     view.interner(),
@@ -1392,10 +1389,7 @@ mod tests {
         let viewer = sim.intern("British");
         sim.entity_mut_for_test(fixture.entity_id)
             .unwrap()
-            .seldom
-            .disguise
-            .as_mut()
-            .unwrap()
+            .existing_disguise_for_test()
             .acquire(0, Some(worn), Some(viewer));
         // Infantry51F2C0 asks raw +C4, not observer-sensitive +C8: neither
         // disguise detectors nor a reverse-only alliance change its name.
@@ -1442,9 +1436,7 @@ mod tests {
                 .simulation
                 .entity_mut_for_test(fixture.entity_id)
                 .unwrap()
-                .seldom
-                .disguise
-                .get_or_insert_with(|| crate::sim::cloak_disguise::DisguiseRuntime::new(0))
+                .disguise_mut_for_test()
                 .acquire(0, kind, house);
             let before = fixture.runtime.simulation.state_hash();
             let text = tactical_world_tip_text(

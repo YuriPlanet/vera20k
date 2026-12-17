@@ -51,6 +51,11 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::PROCESSED_TYPE_WARHEAD_PARASITE,
                 super::migration::NATIVE_RULES_PARASITE_FIELDS,
                 super::migration::PROCESSED_TYPE_WARHEAD_JUMPJET,
+                super::migration::MIND_CONTROL_THREAT_FRAME_FIELD,
+                super::migration::KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                super::migration::ANIM_DETACHED_REPORT_FIELD,
+                super::migration::SHIELD_ATTACHED_FIELD,
+                super::migration::SELDOM_SAVED_SHIELD_FIELD,
             ],
             absent_fills: &[
                 (
@@ -80,6 +85,13 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                     "warhead_jumpjet",
                     super::migration::JUMPJET_DEFAULT_READ,
                 ),
+                ("AnimTypeReferences", "detached_report", &[0]),
+                (
+                    "ShieldState",
+                    "attached",
+                    super::migration::SHIELD_ATTACHED_LEGACY,
+                ),
+                ("Seldom", "saved_shield", super::migration::NONE_OPTION),
             ],
             removed_fields: &[],
             absent_variants: &[],
@@ -113,6 +125,11 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::PROCESSED_TYPE_WARHEAD_PARASITE,
                 super::migration::NATIVE_RULES_PARASITE_FIELDS,
                 super::migration::PROCESSED_TYPE_WARHEAD_JUMPJET,
+                super::migration::MIND_CONTROL_THREAT_FRAME_FIELD,
+                super::migration::KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                super::migration::ANIM_DETACHED_REPORT_FIELD,
+                super::migration::SHIELD_ATTACHED_FIELD,
+                super::migration::SELDOM_SAVED_SHIELD_FIELD,
             ],
             absent_fills: &[
                 ("PathBatch", "paced", &[0; 8]),
@@ -143,6 +160,13 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                     "warhead_jumpjet",
                     super::migration::JUMPJET_DEFAULT_READ,
                 ),
+                ("AnimTypeReferences", "detached_report", &[0]),
+                (
+                    "ShieldState",
+                    "attached",
+                    super::migration::SHIELD_ATTACHED_LEGACY,
+                ),
+                ("Seldom", "saved_shield", super::migration::NONE_OPTION),
             ],
             removed_fields: &[],
             absent_variants: &[],
@@ -235,6 +259,11 @@ fn initial_layout() -> save_codec::PreviousLayout {
             super::migration::PROCESSED_TYPE_WARHEAD_PARASITE,
             super::migration::NATIVE_RULES_PARASITE_FIELDS,
             super::migration::PROCESSED_TYPE_WARHEAD_JUMPJET,
+            super::migration::MIND_CONTROL_THREAT_FRAME_FIELD,
+            super::migration::KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+            super::migration::ANIM_DETACHED_REPORT_FIELD,
+            super::migration::SHIELD_ATTACHED_FIELD,
+            super::migration::SELDOM_SAVED_SHIELD_FIELD,
         ],
         absent_fills: &[
             (
@@ -272,6 +301,13 @@ fn initial_layout() -> save_codec::PreviousLayout {
                 "warhead_jumpjet",
                 super::migration::JUMPJET_DEFAULT_READ,
             ),
+            ("AnimTypeReferences", "detached_report", &[0]),
+            (
+                "ShieldState",
+                "attached",
+                super::migration::SHIELD_ATTACHED_LEGACY,
+            ),
+            ("Seldom", "saved_shield", super::migration::NONE_OPTION),
             (
                 "TechnoTypeReferences",
                 "deploying_anim_reverse_for_undeploy",

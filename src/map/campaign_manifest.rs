@@ -183,6 +183,13 @@ impl CampaignManifest {
             .map_err(|error| {
                 file_error(path, 1, error.to_string(), "Check access to campaign.ini")
             })?;
+        // An encrypted campaign.ini (content_crypt) reads as its plaintext.
+        let bytes = crate::util::content_crypt::decrypt_read(
+            path,
+            bytes,
+            Some(MAX_CAMPAIGN_MANIFEST_BYTES as u64),
+        )
+        .map_err(|error| file_error(path, 1, error.to_string(), "Check campaign.ini and its launcher"))?;
         if bytes.len() > MAX_CAMPAIGN_MANIFEST_BYTES {
             return Err(file_error(
                 path,

@@ -201,11 +201,13 @@ impl MotionInterval {
             .min(1.) as f32
     }
 
-    /// The gate may admit a VSync draw 1/16 of a refresh early. That slack
-    /// alone cannot buy an extra picture. Leave the same work headroom as
-    /// the high-refresh setting.
+    /// Allow a refresh of work headroom at short intervals. A longer
+    /// span can still fit two draws and a full draw's worth of service
+    /// time. Never schedule another picture on the VSync slack alone.
     pub fn repeat_fits(self, picture: Duration, work: Duration) -> bool {
-        self.duration - self.duration / 16 > picture && work <= picture / 2 && !picture.is_zero()
+        !picture.is_zero()
+            && self.duration - self.duration / 16 > picture
+            && work <= (picture / 2).max(self.duration / 3)
     }
 }
 
@@ -1362,6 +1364,20 @@ impl LocalFramePacer {
                         Duration::from_millis(u64::from((wall_ms as u32).wrapping_sub(start)));
                     let duration =
                         Duration::from_millis(u64::from(timer.due_ms(start).wrapping_sub(start)));
+                    // An overdue local worker frame has already spent its
+                    // entire interval before it can be drawn. Sample the
+                    // confirmed poses while the next tick runs. Bound a
+                    // stall to four clock buckets and leave admission,
+                    // audio and network deadlines on their own clocks.
+                    if network_fps.is_none()
+                        && elapsed >= duration
+                        && self.lent_frame_cost.is_some_and(|cost| cost > picture_interval)
+                    {
+                        return Some(MotionInterval {
+                            start: now,
+                            duration: elapsed.min(4 * FRAME_BUCKET),
+                        });
+                    }
                     Some(MotionInterval {
                         start: now.checked_sub(elapsed)?,
                         duration,
@@ -1523,6 +1539,57 @@ pub fn wall_clock_bucket() -> u32 {
 #[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeat_budget_accounts_for_the_time_between_worlds() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let span = |n| MotionInterval {
+            start,
+            duration: ms(n),
+        };
+        assert!(!span(17).repeat_fits(ms(16), ms(3)));
+        assert!(span(20).repeat_fits(ms(16), ms(8)));
+        assert!(!span(20).repeat_fits(ms(16), ms(9)));
+        assert!(span(48).repeat_fits(ms(16), ms(16)));
+        assert!(!span(48).repeat_fits(ms(16), ms(17)));
+        assert!(!span(64).repeat_fits(Duration::ZERO, ms(5)));
+    }
+
+    #[test]
+    fn late_local_motion_starts_on_publication_and_never_reschedules_the_simulation() {
+        let now = Instant::now();
+        let mut pacer = LocalFramePacer::new();
+        pacer.record_admitted_frame(0);
+        pacer.record_frame_cost(2 * FRAME_BUCKET, true);
+        assert!(pacer.should_admit(32, 1, None, false));
+        pacer.commit_motion_frame(7, 1, None, false, FRAME_BUCKET, now, 32);
+        let span = pacer.motion_interval(8).unwrap();
+        assert_eq!(span.fraction(now + FRAME_BUCKET), 0.5);
+        assert_eq!(span.fraction(now + 3 * FRAME_BUCKET), 1.0);
+        assert!(pacer.motion_interval(7).is_none());
+        assert_eq!(pacer.last_frame_start(32), Some(0));
+        assert!(pacer.should_admit(32, 1, None, false));
+
+        pacer.commit_motion_frame(8, 1, None, false, FRAME_BUCKET, now, 800);
+        assert_eq!(pacer.motion_interval(9).unwrap().duration, 4 * FRAME_BUCKET);
+        pacer.reset_for_immediate_frame();
+        assert!(pacer.motion_interval(9).is_none());
+    }
+
+    #[test]
+    fn on_time_local_and_network_motion_keep_their_deadlines() {
+        let now = Instant::now();
+        let mut pacer = LocalFramePacer::new();
+        pacer.record_admitted_frame(0);
+        pacer.record_frame_cost(2 * FRAME_BUCKET, true);
+        pacer.commit_motion_frame(2, 2, None, false, FRAME_BUCKET, now, 8);
+        assert_eq!(pacer.motion_interval(3).unwrap().fraction(now), 0.25);
+        pacer.commit_motion_frame(3, 1, Some(25), false, FRAME_BUCKET, now, 80);
+        assert_eq!(pacer.motion_interval(4).unwrap().fraction(now), 1.0);
+        pacer.commit_motion_frame(4, 0, None, false, FRAME_BUCKET, now, 120);
+        assert!(pacer.motion_interval(5).is_none());
+    }
 
     fn push_receipt(at: Instant, frame: u32) -> SequencedTiming {
         SequencedTiming {

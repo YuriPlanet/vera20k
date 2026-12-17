@@ -26,6 +26,82 @@ fn allow_deploy_controlled_mcv_enters_the_match_digest_only_with_phobos() {
 }
 
 #[test]
+fn phobos_berzerk_nonprovocative_and_threat_delay_enter_the_match_digest() {
+    let base = RuleSet::from_ini(&IniFile::from_str("[Warheads]\n0=WH\n[WH]\n")).unwrap();
+    let mut stock = base.clone();
+    stock.phobos_globals.allow_berzerk_on_allies = true;
+    stock.mind_control.mind_control_threat_delay = 120;
+    stock
+        .warhead_mut("WH")
+        .unwrap()
+        .set_nonprovocative_for_test(true);
+    stock
+        .warhead_mut("WH")
+        .unwrap()
+        .set_mind_control_threat_delay_for_test(Some(30));
+    assert_eq!(
+        base.simulation_config_hash(),
+        stock.simulation_config_hash(),
+        "the Phobos keys change nothing while the master switch is off"
+    );
+
+    let mut phobos = base.clone();
+    phobos.set_phobos_for_test(true);
+    let base_hash = phobos.simulation_config_hash();
+    let changed = |mutate: &dyn Fn(&mut RuleSet)| {
+        let mut rules = phobos.clone();
+        mutate(&mut rules);
+        rules.simulation_config_hash() != base_hash
+    };
+    assert!(changed(&|rules| {
+        rules.phobos_globals.allow_berzerk_on_allies = true;
+    }));
+    assert!(changed(&|rules| {
+        rules.mind_control.mind_control_threat_delay = 120;
+    }));
+    assert!(changed(&|rules| {
+        rules
+            .warhead_mut("WH")
+            .unwrap()
+            .set_nonprovocative_for_test(true);
+    }));
+    assert!(changed(&|rules| {
+        rules
+            .warhead_mut("WH")
+            .unwrap()
+            .set_mind_control_threat_delay_for_test(Some(0));
+    }));
+}
+
+#[test]
+fn phobos_nonprovocative_digest_is_case_and_order_insensitive() {
+    let make = |list: &str, sections: &str| {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[Warheads]\n{list}\n{sections}"
+        )))
+        .unwrap();
+        rules.set_phobos_for_test(true);
+        // The raw INI spelling and section order stay in the source hash;
+        // this test isolates the resolved Nonprovocative digest block.
+        rules.source_ini_hash = 0;
+        rules
+    };
+    let canonical = make("0=WH\n1=Other\n", "[WH]\nNonprovocative=yes\n[Other]\n");
+    let mixed_case = make("0=wH\n1=oThEr\n", "[wH]\nNonprovocative=yes\n[oThEr]\n");
+    let reordered = make("0=Other\n1=WH\n", "[WH]\nNonprovocative=yes\n[Other]\n");
+    assert_eq!(
+        canonical.simulation_config_hash(),
+        mixed_case.simulation_config_hash(),
+        "the nonprovocative digest hashes upper-case IDs, not section spelling"
+    );
+    assert_eq!(
+        canonical.simulation_config_hash(),
+        reordered.simulation_config_hash(),
+        "the nonprovocative digest sorts entries by ID"
+    );
+}
+
+#[test]
 fn simulation_config_hash_covers_registered_slot_names_offsets_and_runtime() {
     let ini = IniFile::from_str("[BuildingTypes]\n0=B\n[B]\nImage=BODY\n[Animations]\n0=N\n1=D\n");
     let make = |slot: &str, runtime: &str| {

@@ -87,7 +87,7 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
     // Rust objects in limbo; this comparison starts after that lifecycle.
     if input["mind_controlled"] == true {
         // Prepared native +2C0 pointer control. This does not execute capture.
-        actor.seldom.mind_control = MindControlLink::controlled_by_for_test(ACTOR + 1);
+        *actor.seldom.mind_control = MindControlLink::controlled_by_for_test(ACTOR + 1);
     }
     sim.substrate.entities.insert(actor);
     sim.substrate
@@ -267,15 +267,7 @@ fn building_mission_only_selection_uses_native_virtual_control_admission() {
                     .unwrap(),
                 "mission_only={mission_only}, {input}"
             );
-            assert!(
-                !sim.substrate
-                    .entities
-                    .get(ACTOR)
-                    .unwrap()
-                    .seldom
-                    .selection
-                    .is_selected()
-            );
+            assert!(!sim.substrate.entities.hot_of(ACTOR).unwrap().is_selected());
             compared += 1;
         }
     }

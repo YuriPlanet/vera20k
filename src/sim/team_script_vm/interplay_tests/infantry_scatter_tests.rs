@@ -87,8 +87,6 @@ fn damage_gates_match_original_execution() {
             .mission_leaf
             .set_infantry_doing_verified(input["doing"].as_i64().unwrap_or(-1) as i32)
             .unwrap();
-        // Presentation cannot admit or refuse simulation work.
-        victim.animation = Some(Animation::new(SequenceKind::Die1));
         victim
             .veterancy
             .set_rank_for_test(input["rank"].as_u64().unwrap_or(0) as u16 * 100);
@@ -106,6 +104,9 @@ fn damage_gates_match_original_execution() {
         let type_ref = victim.type_ref();
         let victim_id = victim.stable_id();
         let mut sim = sim_with(victim);
+        // Presentation cannot admit or refuse simulation work.
+        sim.entities_mut_for_test()
+            .set_animation_for_test(victim_id, Some(Animation::new(SequenceKind::Die1)));
         set_mission(&mut sim, victim_id, MissionType::Guard);
         if flag("target", false) {
             sim.entities_mut_for_test()

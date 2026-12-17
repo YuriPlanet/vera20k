@@ -292,6 +292,7 @@ fn mapless_guard_pick(shell: &str) -> Option<u64> {
         },
         None,
         None,
+        None,
     )
     .object()
 }
@@ -317,7 +318,7 @@ fn guarding_pick(art: &str, target: &str, ra2: bool, controller: Option<u64>) ->
     insert_live(&mut store, scanner);
     let mut vehicle = make_entity_owned(20, "MTNK", 6, 5, 300, "Soviet");
     if let Some(id) = controller {
-        vehicle.seldom.mind_control =
+        *vehicle.seldom.mind_control =
             crate::sim::capture_manager::MindControlLink::controlled_by_for_test(id);
     }
     insert_live(&mut store, vehicle);
@@ -342,6 +343,7 @@ fn guarding_pick(art: &str, target: &str, ra2: bool, controller: Option<u64>) ->
         },
         None,
         None,
+        None,
     )
     .object()
 }
@@ -352,10 +354,7 @@ fn a_captured_school_bus_keeps_its_civilian_protection_only_in_ra2() {
     for ra2 in [true, false] {
         assert_eq!(guarding_pick("", bus, ra2, None), None);
         assert_eq!(guarding_pick("", "ThreatPosed=0", ra2, None), Some(20));
-        assert_eq!(
-            guarding_pick("", bus, ra2, Some(99)),
-            (!ra2).then_some(20)
-        );
+        assert_eq!(guarding_pick("", bus, ra2, Some(99)), (!ra2).then_some(20));
     }
 }
 
@@ -392,10 +391,7 @@ fn gsi_08_01_unarmed_building_loses_to_a_tank_at_equal_distance() {
         &mut store,
         make_entity_owned(10, "MTNK", 5, 5, 300, "Americans"),
     );
-    insert_live(
-        &mut store,
-        make_entity_owned(99, "MTNK", 6, 5, 0, "Soviet"),
-    ); // dead
+    insert_live(&mut store, make_entity_owned(99, "MTNK", 6, 5, 0, "Soviet")); // dead
     let mut building = make_entity_owned(1, "GAPOWR", 7, 5, 750, "Soviet");
     building.set_category_for_test(crate::map::entities::EntityCategory::Structure);
     insert_live(&mut store, building);
@@ -424,6 +420,7 @@ fn gsi_08_01_unarmed_building_loses_to_a_tank_at_equal_distance() {
             alliances: Some(&HouseAlliances::default()),
             ..Default::default()
         },
+        None,
         None,
         None,
     )

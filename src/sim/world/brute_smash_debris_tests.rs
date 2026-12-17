@@ -21,7 +21,6 @@ use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::sim::world::sim_object_admission::admit_projectile;
-use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
 
 fn bound_retail_rules(
     patch: Option<&crate::rules::ini_parser::IniFile>,
@@ -245,7 +244,7 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
                         None,
                         "Bullet passes a null debris owner"
                     );
-                    assert!(piece.in_logic_vector() && !piece.marked_for_deletion());
+                    assert!(sim.in_logic_vector(piece.stable_id()) && !piece.marked_for_deletion());
                     assert!(
                         piece.duration() > 0
                             && piece.duration() <= rules.voxel_anim_type(tire_id).duration
@@ -282,7 +281,7 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
                 assert_eq!(anim.owner_house(), None);
                 assert_eq!(anim.attached_bullet(), None);
                 assert!(
-                    anim.in_logic_vector(),
+                    sim.in_logic_vector(anim.stable_id()),
                     "constructor admits each piece to live Logic"
                 );
                 let config = rules
@@ -426,18 +425,7 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
                         ids.iter()
                             .all(|&id| sim.display_layers().layer_of(id).is_none())
                     );
-                    debug_assert_logic_membership_consistent(
-                        &sim.substrate.logic,
-                        &sim.substrate.entities,
-                        &sim.substrate.anims,
-                        &sim.substrate.voxel_anims,
-                        &sim.substrate.spotlights,
-                        &sim.substrate.particle_systems,
-                        &sim.terrain_objects,
-                        &sim.projectiles,
-                        &sim.waves,
-                        sim.map.smudge_grid.as_ref(),
-                    );
+                    sim.object_stores_for_test().debug_assert_membership();
                     return;
                 }
             }
@@ -703,14 +691,11 @@ fn compare_native_smashing_tail(retired: bool, typed: bool) {
         let id = world.substrate.allocate_stable_id();
         admit_projectile(
             &mut world.substrate,
-            &mut world.terrain_objects,
             &mut world.lifecycle_outputs,
             &mut world.lifecycle_test_events,
             &mut world.projectiles,
-            &mut world.waves,
             world.map.resolved_terrain.as_ref(),
             &world.map.shared_cell_dummy,
-            world.map.smudge_grid.as_ref(),
             world.session.binary_frame(),
             id,
             ProjectileSpawn {
@@ -854,7 +839,7 @@ fn compare_native_smashing_tail(retired: bool, typed: bool) {
             );
             assert_eq!(json!(anim.z_adjust()), expected["z_adjust"], "{context}");
             assert_eq!(
-                json!(anim.in_logic_vector()),
+                json!(world.in_logic_vector(anim.stable_id())),
                 expected["logic_registered"],
                 "{context}"
             );
@@ -926,7 +911,7 @@ fn compare_native_smashing_tail(retired: bool, typed: bool) {
                 );
                 assert_eq!(json!(piece.duration()), native["duration"], "{context}");
                 assert_eq!(
-                    json!(piece.in_logic_vector()),
+                    json!(world.in_logic_vector(piece.stable_id())),
                     native["logic_registered"],
                     "{context}"
                 );
@@ -1135,7 +1120,7 @@ fn original_fatal_mtnk_tires_precede_the_concrete_death_anim_identity() {
             json!(prior["marked"] == 1)
         );
         assert_eq!(
-            json!(entity.seldom.in_logic_vector.is_member()),
+            json!(world.in_logic_vector(entity.stable_id())),
             prior["logic_registered"]
         );
         assert!(world.voxel_anims().iter().next().is_none() && world.anims().next().is_none());
@@ -1243,7 +1228,10 @@ fn original_fatal_mtnk_tires_precede_the_concrete_death_anim_identity() {
                 "{context}: logical owner maps to the supplied native source house"
             );
             assert_eq!(json!(piece.duration()), native["duration"]);
-            assert_eq!(json!(piece.in_logic_vector()), native["logic_registered"]);
+            assert_eq!(
+                json!(world.in_logic_vector(piece.stable_id())),
+                native["logic_registered"]
+            );
             assert_eq!(
                 json!(piece.marked_for_deletion()),
                 native["marked_for_deletion"]
@@ -1285,7 +1273,10 @@ fn original_fatal_mtnk_tires_precede_the_concrete_death_anim_identity() {
             assert_eq!(json!(anim.draw_flags()), native["draw_flags"]);
             assert_eq!(json!(anim.z_adjust()), native["z_adjust"]);
             assert_eq!(anim.bounce().is_some(), native["is_bouncing"] == 1);
-            assert_eq!(json!(anim.in_logic_vector()), native["logic_registered"]);
+            assert_eq!(
+                json!(world.in_logic_vector(anim.stable_id())),
+                native["logic_registered"]
+            );
             let layers: Vec<_> = world
                 .display_layers()
                 .layer_of(**id)
@@ -1325,17 +1316,6 @@ fn original_fatal_mtnk_tires_precede_the_concrete_death_anim_identity() {
             actual_order, native_order,
             "{context}: constructor/admission order"
         );
-        debug_assert_logic_membership_consistent(
-            &world.substrate.logic,
-            &world.substrate.entities,
-            &world.substrate.anims,
-            &world.substrate.voxel_anims,
-            &world.substrate.spotlights,
-            &world.substrate.particle_systems,
-            &world.terrain_objects,
-            &world.projectiles,
-            &world.waves,
-            world.map.smudge_grid.as_ref(),
-        );
+        world.object_stores_for_test().debug_assert_membership();
     }
 }

@@ -183,7 +183,9 @@
 //! `DebrisTypes.Limit` and `DebrisMinimums`, with `[General]`/WarheadType
 //! `Debris.Conventional`, and a VoxelAnimType's `Trailer.SpawnDelay`,
 //! `ExplodeOnWater`, `Warhead.Detonate`, `WakeAnim`, `SplashAnims`,
-//! `SplashAnims.PickRandom` and `ExtraShadow`), the beacon placement options
+//! `SplashAnims.PickRandom` and `ExtraShadow`, plus an AnimType's
+//! `Crater.DestroyTiberium` with `[General] AnimCraterDestroyTiberium` and
+//! `DetachedReport`), the beacon placement options
 //! (`[General] AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`),
 //! and the custom overpower thresholds (a BuildingType's
 //! `Overpower.KeepOnline`/`Overpower.ChargeWeapon` and a WarheadType's
@@ -209,7 +211,16 @@
 //! `LaserZAdjust`), and the warhead combat-light rules
 //! (`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`
 //! and a WarheadType's `CombatLightDetailLevel`,
-//! `CombatLightDetailLevel.CheckColored`, `CombatLightChance` and `CLIsBlack`).
+//! `CombatLightDetailLevel.CheckColored`, `CombatLightChance` and `CLIsBlack`),
+//! and the Temporal/Psychedelic options (`[CombatDamage] Temporal.ApplyVersus`,
+//! `Temporal.ApplyMultiplier` and `Psychedelic.StackingMode`, and a
+//! WarheadType's `Temporal.ApplyVersus`, `Temporal.ApplyMultiplier` and
+//! `Psychedelic.StackingMode`). Phobos also reads the Ares-owned
+//! `Damage.Deployed` through its own parser for Temporal helpers; that read is
+//! kept out of the switch recorder so the Ares key still belongs to Ares.
+//! The mind-control threat delay (`[General]` and a WarheadType's
+//! `MindControl.ThreatDelay`), nonprovocative warheads (`Nonprovocative`) and
+//! allied berserk (`[CombatDamage] AllowBerzerkOnAllies`).
 //! `AllowParallelAIQueues`, which
 //! Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
@@ -252,6 +263,14 @@ use crate::util::phobos_launch::PhobosSetting;
 pub fn phobos_read<T>(read: impl FnOnce() -> T) -> T {
     let _phobos = crate::rules::ares_switch::phobos_reads();
     read()
+}
+
+/// Read a Phobos-owned copy of a key another extension also owns without
+/// recording the key: a shared Ares/Phobos input must not decide either
+/// switch on its own. Used for `Damage.Deployed`, which Phobos's Temporal
+/// hook reads independently of Ares.
+pub(crate) fn phobos_shared_key_read<T>(read: impl FnOnce() -> T) -> T {
+    crate::rules::ares_switch::record(read).0
 }
 
 /// Note that a `Locomotor=` value selected a Phobos semantic alias rather than
@@ -402,6 +421,34 @@ const ART_PHOBOS_KEYS: &[&str] = &[
     "ShadowSizeCharacteristicHeight",
     // A BuildingType ART override of the pose-direction landing default.
     "AircraftDockingDir.DefaultToPoseDir",
+    // AnimTypeExt fire spawning and water-impact keys.
+    "ConstrainFireAnimsToCellSpots",
+    "FireAnimDisallowedLandTypes",
+    "AttachFireAnimsToParent",
+    "SmallFireCount",
+    "SmallFireAnims",
+    "SmallFireChances",
+    "SmallFireDistances",
+    "LargeFireCount",
+    "LargeFireAnims",
+    "LargeFireChances",
+    "LargeFireDistances",
+    "ExplodeOnWater",
+    "Warhead.Detonate",
+    "WakeAnim",
+    "SplashAnims",
+    "SplashAnims.PickRandom",
+    "ExtraShadow",
+    // AnimTypeExt layer/position and Phobos-only damage options. `Weapon=` and
+    // `Damage.Delay=` are shared with Ares/Kratos and deliberately excluded.
+    "Layer.UseObjectLayer",
+    "AttachedAnimPosition",
+    "Damage.DealtByInvoker",
+    "Damage.ApplyOncePerLoop",
+    "Damage.ApplyFirepowerMult",
+    // AnimTypeExt crater tiberium destruction and detached start cue.
+    "Crater.DestroyTiberium",
+    "DetachedReport",
 ];
 
 /// The first `(section, key)` in `art` whose key a Phobos ART reader owns.

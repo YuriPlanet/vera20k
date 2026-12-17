@@ -3740,22 +3740,41 @@ class MapObservationTests(unittest.TestCase):
             with self.assertRaises(observation.ValidationError):
                 observation._building(invalid, 'building')
 
-    def test_animation_temporal_pause_extension_is_optional_and_strict(self):
+    def test_jumpjet_flight_parameter_generations_are_complete_and_typed(self):
+        base = dict(turn_rate=4, speed=14, height=500, deviation=-1, climb_bits=1,
+                    crash_bits=2, accel_bits=3, wobbles_bits=4, no_wobbles=False)
+        switches = dict(climb_ignore_building=True, rotate_on_crash=False, allow_layer_deviation=True)
+        modern = dict(base, **switches, crash_rot=-1)
+        for valid in (base, dict(base, **switches), modern, dict(modern, crash_rot=256)):
+            original = valid.copy()
+            observation._jumpjet_params(valid, 'params')
+            self.assertEqual(valid, original)
+        invalid = [dict(base, crash_rot=-1), dict(modern, other=True)]
+        for key in switches:
+            invalid.append({k: v for k, v in modern.items() if k != key})
+            invalid.append({**modern, key: 0})
+        invalid.extend(dict(modern, crash_rot=value) for value in (True, 1.0, None, 1 << 31, -(1 << 31) - 1))
+        for params in invalid:
+            with self.subTest(params=params), self.assertRaises(ValidationError):
+                observation._jumpjet_params(params, 'params')
+
+    def test_animation_runtime_flags_are_optional_and_strict(self):
         legacy = self.building()['animation_slots'][0]['animation']['runtime']
         legacy.pop('temporal_paused')
         original = deepcopy(legacy)
         observation._animation_runtime(legacy, 'runtime')
         self.assertEqual(legacy, original)
-        self.assertNotIn('temporal_paused', legacy)
-        for paused in (False, True):
-            with self.subTest(paused=paused):
-                current = dict(legacy, temporal_paused=paused)
-                observation._animation_runtime(current, 'runtime')
-                self.assertEqual(current, dict(original, temporal_paused=paused))
-        for invalid in (None, 0, 1, 0.0, 'false', [], {}):
-            with self.subTest(invalid=invalid), self.assertRaises(ValidationError):
-                observation._animation_runtime(dict(legacy, temporal_paused=invalid), 'runtime')
-        for extra in ({}, {'temporal_paused': False}):
+        for key in ('temporal_paused', 'is_veins'):
+            self.assertNotIn(key, legacy)
+            for value in (False, True):
+                with self.subTest(key=key, value=value):
+                    current = {**legacy, key: value}
+                    observation._animation_runtime(current, 'runtime')
+                    self.assertEqual(current, {**original, key: value})
+            for invalid in (None, 0, 1, 0.0, 'false', [], {}):
+                with self.subTest(key=key, invalid=invalid), self.assertRaises(ValidationError):
+                    observation._animation_runtime({**legacy, key: invalid}, 'runtime')
+        for extra in ({}, {'temporal_paused': False}, {'is_veins': False, 'temporal_paused': True}):
             current = dict(legacy, **extra)
             with self.subTest(extra=extra), self.assertRaises(ValidationError):
                 observation._animation_runtime(dict(current, unknown_flag=False), 'runtime')
@@ -3782,6 +3801,19 @@ class MapObservationTests(unittest.TestCase):
                     self.assertNotIn('temporal_paused', slots[0]['animation']['runtime'])
                 for path, raw in originals.items():
                     self.assertEqual(path.read_bytes(), raw)
+
+    def test_veins_flag_is_observed_even_when_false(self):
+        self.production_profile()
+        runtime = self.actor_frames[1][0]['building']['animation_slots'][0]['animation']['runtime']
+        before = self.valid_capture('building-before-veins')
+        runtime['is_veins'] = False
+        after = self.valid_capture('building-with-veins')
+        report = observation.compare_runs(before, after)
+        self.assertEqual(report['status'], 'MISMATCH', report['errors'])
+        self.assertEqual(report['differences'], [{
+            'field': 'observations.frames[1].actors[0].building.animation_slots[0].animation.runtime.is_veins',
+            'before_present': False, 'after_present': True, 'before': None, 'after': False,
+        }])
 
     def test_building_temporal_pause_is_retained_and_compared(self):
         self.production_profile()

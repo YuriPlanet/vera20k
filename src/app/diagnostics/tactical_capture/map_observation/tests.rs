@@ -359,7 +359,7 @@ fn spawn_snapshots_preserve_current_type_and_ordered_pool_without_advancing_stat
     let owner = sim.intern("Player");
     let carrier_type = sim.intern("CARRIER");
     let hornet_type = sim.intern("HORNET");
-    let (mut entity, _hot) = GameEntity::new_at_frame_zero_for_test(
+    let (entity, _hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         10,
         10,
@@ -512,9 +512,16 @@ fn wave_snapshot_reads_owner_and_geometry_without_advancing_state() {
     let rows = snapshot.waves.as_ref().unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["stable_id"], 41);
+    assert_eq!(rows[0]["in_logic_vector"], false);
     assert_eq!(rows[0]["source_leptons"], json!([1024, 1280, 0]));
     assert_eq!(rows[0]["lifetime"], Wave::DEFAULT_LIFETIME);
     assert_eq!(sim.state_hash(), hash);
+    assert_eq!(sim.rng_state(), rng);
+    assert!(sim.register_live_object(41));
+    let scheduled = sim.state_hash();
+    let snapshot = MapEffectObservation::capture(&sim, &rules, &profile).unwrap();
+    assert_eq!(snapshot.waves.unwrap()[0]["in_logic_vector"], true);
+    assert_eq!(sim.state_hash(), scheduled);
     assert_eq!(sim.rng_state(), rng);
     profile.observe_waves = None;
     let absent = MapEffectObservation::capture(&sim, &rules, &profile).unwrap();

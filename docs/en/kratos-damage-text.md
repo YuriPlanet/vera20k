@@ -58,7 +58,10 @@ DamageText.Damage.SHP=pipsnum.shp
   rolling-number path does not use them. Normalised custom SHP files are loaded
   during match loading with the shared `palette.pal`.
 
-RESIDUAL: label lifetime follows the native frame clock, and each rendered
+RESIDUAL: spawn offsets use a deterministic presentation-only LCG rather than
+Kratos' per-process `std::mt19937` seeded from `std::random_device`, so individual
+jitter values can differ from Kratos (it never draws from the simulation RNG).
+Label lifetime follows the native frame clock, and each rendered
 frame runs one visibility check (lifetime, screen bound, and player fog;
 observer views skip the player fog check); labels outside the bound or newly under
 shroud are deleted when that check fails, and drawing is clipped above the bottom

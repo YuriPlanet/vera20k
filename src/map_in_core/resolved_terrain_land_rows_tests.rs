@@ -153,14 +153,14 @@ fn fractional_retail_land_row_reaches_rhino_entry_and_drive() {
         )
         .expect("Rhino enters the fractional Clear row");
     assert_eq!(
-        sim.mover_can_enter(
-            tank,
-            (13, 12),
-            InfantryEntryArgs::REPAIR,
-            EntryQueryMode::CheckLocomotor,
-            rules,
-        )
-        .unwrap(),
+        sim.entry_reads(rules)
+            .mover_can_enter(
+                tank,
+                (13, 12),
+                InfantryEntryArgs::REPAIR,
+                EntryQueryMode::CheckLocomotor
+            )
+            .unwrap(),
         0
     );
     assert!(sim.set_unit_destination(

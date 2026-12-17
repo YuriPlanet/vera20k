@@ -33,7 +33,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{
     AlphaShapes, FrameChannel, FrameEffects, ObjectSubstrate, SimSoundEvent, Simulation, WorldMap,
@@ -126,11 +125,19 @@ pub(super) struct KratosAnimSnapshot {
 }
 
 impl KratosAnimSnapshot {
-    pub(super) fn capture(anims: &AnimStore, id: AnimId) -> Option<Self> {
+    pub(super) fn capture(anims: &AnimStore, entities: &EntityStore, id: AnimId) -> Option<Self> {
         let anim = anims.get(id)?;
+        // Phobos `AnimExt::GetOwnerHouse`: a missing `AnimClass::Owner` falls
+        // back to the owner object's house. The owner object is gone once the
+        // Stopped arm destroys the anim, so freeze the fallback here.
+        let owner_house = anim.owner_house.or_else(|| {
+            anim.owner_entity
+                .and_then(|owner| entities.get(owner))
+                .map(|entity| entity.owner())
+        });
         Some(Self {
             type_id: anim.type_id,
-            owner_house: anim.owner_house,
+            owner_house,
             creator: anim.kratos_creator,
             timer: anim.kratos_damage_timer,
             timer_started: anim.kratos_damage_timer_started,
@@ -365,7 +372,6 @@ impl Simulation {
                 &mut self.ore_growth_state,
                 &mut self.native_unique_ids,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 object_placement_scope_depth,
@@ -374,6 +380,7 @@ impl Simulation {
                 warhead,
                 damage,
                 location,
+                Some(&self.houses),
             );
         }
         bridge_state_changed
@@ -399,7 +406,6 @@ fn kratos_play_warhead_anim(
     ore_growth_state: &mut OreGrowthState,
     native_unique_ids: &mut Option<NativeUniqueIdCursor>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     dirty_cells: &mut DirtyCells,
     alpha_shapes: &mut AlphaShapes,
     object_placement_scope_depth: u32,
@@ -408,6 +414,7 @@ fn kratos_play_warhead_anim(
     warhead: &WarheadType,
     damage: i32,
     location: ProjectileCoord,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let land = detonation_anim::land_at(
         map.resolved_terrain.as_ref(),
@@ -456,7 +463,6 @@ fn kratos_play_warhead_anim(
         lifecycle_test_events,
         sound_events,
         projectiles,
-        waves,
         &mut map.resolved_terrain,
         &map.shared_cell_dummy,
         &mut map.overlay_grid,
@@ -466,6 +472,7 @@ fn kratos_play_warhead_anim(
         rules,
         descriptor,
         world_coord,
+        houses,
     ) {
         log::debug!(
             "Kratos warhead anim [{}] did not construct: {error}",

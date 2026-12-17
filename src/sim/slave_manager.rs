@@ -114,13 +114,11 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
@@ -376,6 +374,13 @@ pub struct SlaveManagerStore {
 }
 
 impl SlaveManagerStore {
+    /// Restart only the managers this store owns. Their links are unchanged.
+    pub(crate) fn restart_after_player_load(&mut self, frame: i32) {
+        for manager in self.records.values_mut() {
+            manager.restart_timer_after_load(frame);
+        }
+    }
+
     /// Test-only writer: a fixture that holds the table without a world.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn install_record_for_test(&mut self, master: u64, manager: SlaveManager) {
@@ -897,7 +902,6 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.houses,
                     &self.map,
                     &mut self.alpha_shapes,
@@ -1007,7 +1011,6 @@ fn slave_returning_step(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     map: &WorldMap,
     alpha_shapes: &mut AlphaShapes,
@@ -1055,10 +1058,8 @@ fn slave_returning_step(
             &mut *native_unique_ids_slot,
             &mut *lifecycle_test_events,
             &mut *projectiles,
-            &mut *waves,
             &mut *houses,
             map.resolved_terrain.as_ref(),
-            map.smudge_grid.as_ref(),
             &mut *alpha_shapes,
             slave,
             master,
@@ -2881,10 +2882,8 @@ pub(crate) fn slave_deposit(
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     terrain: Option<&ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     slave: u64,
     master: u64,
@@ -2922,9 +2921,7 @@ pub(crate) fn slave_deposit(
             native_unique_ids_slot,
             lifecycle_test_events,
             projectiles,
-            waves,
             terrain,
-            smudge_grid,
             alpha_shapes,
             rules,
             master,

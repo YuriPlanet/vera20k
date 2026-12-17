@@ -349,6 +349,16 @@ pub fn remove_mod(folder: &str) -> Result<u32, JsValue> {
     Ok(crate::util::file_system::forget_tree(path) as u32)
 }
 
+/// The launcher's content decoder (`vera:decoder@1.0`) and the session blob it reads its keys
+/// from, for the encrypted maps and mods the next games and probes read: call it before them,
+/// between launches as other imports. A later call replaces the decoder and its keys.
+#[wasm_bindgen]
+pub fn set_content_decoder(decoder: Vec<u8>, session: Vec<u8>) -> Result<(), JsValue> {
+    idle("Set the content decoder")?;
+    crate::app::content_decoder::install(crate::util::content_crypt::Handoff { decoder, session })
+        .map_err(|message| JsValue::from_str(&message))
+}
+
 /// The mod the next `start_spawn`, `start_game` or `probe` plays: a folder
 /// imported with `import_mod_file`, or none for the original game. It reads
 /// as VERA.INI's `[Paths] Mod` does on the desktop (app::mods).

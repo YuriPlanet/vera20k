@@ -394,9 +394,10 @@ nonce); `tag` is HMAC-SHA256(relay ticket key, `VERA20k relay federation roster
 v1\0` ‖ the table through the masks ‖ index byte ‖ nonce ‖ wrapped). The client
 appends it unchanged to every CONFIRM; the first relay coordinates the start.
 The lobby federates a match only when every human's sign-in request carried the
-header `Vera-Relay-Federation: 1`, which desktop games send since they forward the
-roster. Browser games do not ([sign-in headers](#sign-in-headers)), so a match with a
-browser player stays on one relay.
+header `Vera-Relay-Federation: 1`. Both desktop and browser games send it
+([sign-in headers](#sign-in-headers)). The browser connects only to its assigned
+relay through the gateway. The relays exchange match data directly. A client
+without the header keeps the whole match on one relay.
 
 The relay room uses the fresh `match_id`, including for rematches. The server sends
 `game_started` only after all current participants agree to revision, version,
@@ -830,9 +831,8 @@ not know.
   most 8192 characters; the lobby ignores a malformed one whole.
 - `Vera-Quick-Match: 1` ([Quick Match](#quick-match)), `Vera-Host-Handover: 1` (host
   handover), `Vera-Watch-AI: 1` ([Watching](#watching)) and `Vera-Relay-Federation: 1`
-  (a RelayGrant's `federation`): what it can do. A browser game sends every header but
-  this last one, which its gateway would not forward either (`FORWARDED_HEADERS` in
-  `tools/wasm/gateway/server.mjs`).
+  (a RelayGrant's `federation`): what it can do. The browser gateway forwards the
+  game's capabilities unchanged (`FORWARDED_HEADERS` in `tools/wasm/gateway/server.mjs`).
 
 Two games compare their builds when both name one, else their versions. They are on
 another version when both name what they compare and it differs: they could never start

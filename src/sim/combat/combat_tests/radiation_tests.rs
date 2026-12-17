@@ -714,6 +714,14 @@ fn phobos_radiation_tail_rules(extra_warhead_keys: &str) -> RuleSet {
 }
 
 fn phobos_radiation_tail_rules_with_art(extra_warhead_keys: &str, art_text: &str) -> RuleSet {
+    phobos_radiation_tail_rules_with_art_and_factor(extra_warhead_keys, art_text, "1.0")
+}
+
+fn phobos_radiation_tail_rules_with_art_and_factor(
+    extra_warhead_keys: &str,
+    art_text: &str,
+    rad_level_factor: &str,
+) -> RuleSet {
     let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
         "\
 [General]\nPhobos=yes\n\n\
@@ -729,7 +737,7 @@ SplashList=C,D\nSplashList.CreateAll=yes\n{extra_warhead_keys}\n\n\
 [Radiation]\nRadDurationMultiple=1\nRadApplicationDelay=16\nRadLevelMax=500\n\
 RadLevelDelay=90\nRadLevelFactor=.2\nRadSiteWarhead=RadSite\n\n\
 [RadiationTypes]\n0=BlastFull\n\n\
-[BlastFull]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadSiteWarhead=BlastWH\n\
+[BlastFull]\nRadLevelFactor={rad_level_factor}\nRadLevelMax=250\nRadSiteWarhead=BlastWH\n\
 RadSiteWarhead.Detonate=yes\nRadSiteWarhead.Detonate.Full=yes\nRadHasOwner=yes\n\n\
 [Animations]\n0=A\n1=B\n2=C\n3=D\n"
     ));
@@ -873,5 +881,39 @@ fn phobos_radiation_full_detonation_passes_invoker_and_victim_houses() {
             ("B".to_owned(), Some(firing_house)),
         ],
         "the full radiation detonation passes the victim and the firing House"
+    );
+}
+
+#[test]
+fn phobos_radiation_zero_damage_full_detonation_anim_z_adjust_zero_sets_anim_object() {
+    let art = "\
+[A]\nRate=100000\nZAdjust=7\n\
+[B]\nRate=100000\nZAdjust=9\n\
+[C]\nRate=100000\nZAdjust=11\n\
+[D]\nRate=100000\nZAdjust=13\n";
+    let rules = phobos_radiation_tail_rules_with_art_and_factor(
+        "AnimZAdjust=0\nCreateAnimsOnZeroDamage=yes\n",
+        art,
+        "0.0",
+    );
+    let mut sim = radiation_scene(&rules);
+    sim.spawn_object("E2", "Americans", 5, 5, 0, &rules)
+        .expect("victim spawns");
+    irradiate_bound(&mut sim, &rules, (5, 5), 500, 2, Some("BlastFull"));
+    rad_frame(&mut sim, &rules, 16);
+    let mut anims: Vec<(String, i32)> = sim
+        .anims()
+        .map(|(_, anim)| {
+            (
+                sim.interner.resolve(anim.type_id()).to_owned(),
+                anim.z_adjust(),
+            )
+        })
+        .collect();
+    anims.sort();
+    assert_eq!(
+        anims,
+        vec![("A".to_owned(), 7), ("B".to_owned(), 9)],
+        "AnimZAdjust=0 on a zero-damage full RadSite detonation reaches the AnimObject as the art ZAdjust"
     );
 }

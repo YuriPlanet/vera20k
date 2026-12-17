@@ -14,11 +14,7 @@ use serde_json::{Value, json};
 
 fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
     let actor = sim.test_parts().substrate.entities.get(source).unwrap().clone();
-    let owed = sim.test_parts().substrate.entities.owed_visits(source);
     let mut hot = sim.test_parts().substrate.entities.hot_of(source).unwrap();
-    if owed != 0 {
-        hot.mission_mut_for_test().add_owed_ai_visits(owed);
-    }
     if expected_load {
         // Unit/Foot Load executes FootClass::Load's audio-reset tail
         // @ 0x004DB60D..0x004DB624, rebuilding Foot+0x544 and clearing the
@@ -38,15 +34,15 @@ fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
                     .arm_timer_mut_for_test()
                     .start(sim.test_parts().session.binary_frame() as i32, 0);
             }
-            json!({"state":bullet,"in_logic":bullet.in_logic_vector()})
+            json!({"state":bullet,"in_logic":sim.in_logic_vector(bullet.id())})
         })
         .collect();
     json!({
-        "actor":actor,"actor_hot":crate::util::sha256::sha256_hex(&save_codec::serialize(&crate::sim::game_entity::GameEntityWireRef::from_parts(&actor, hot, 0)).unwrap()),
-        "actor_in_logic":actor.seldom.in_logic_vector.is_member(),
+        "actor":actor,"actor_hot":crate::util::sha256::sha256_hex(&save_codec::serialize(&crate::sim::game_entity::GameEntityWireRef::from_parts(&actor, hot)).unwrap()),
+        "actor_in_logic":sim.in_logic_vector(actor.stable_id()),
         "bullets":bullets,
         "anims":sim.test_parts().substrate.anims.iter().map(|(_, anim)|
-            json!({"state":anim,"in_logic":anim.in_logic_vector(),
+            json!({"state":anim,"in_logic":sim.in_logic_vector(anim.stable_id()),
                 "building_slot":anim.building_slot(),"damage_fire_slot":anim.damage_fire_slot()})
         ).collect::<Vec<_>>(),
         "logic":sim.test_parts().substrate.logic.snapshot(),"display":sim.test_parts().substrate.display,

@@ -57,7 +57,6 @@ pub mod sim {
     pub mod components;
     pub mod flashing_state;
     pub mod limpet_state;
-    pub mod selection;
 
     pub mod anim_class {
         pub mod runtime_state;
@@ -142,7 +141,6 @@ pub mod sim {
         pub mod drive_state;
         pub mod facing_class;
         pub mod fly_height;
-        pub mod group_destination;
         pub mod hover_state;
         pub mod infantry_entry;
         pub mod jumpjet_state;
@@ -153,7 +151,6 @@ pub mod sim {
             pub use piggyback::{BeginOutcome, LocomotorRuntimePayload, StashedLocomotor};
         }
         pub mod locomotor;
-        pub mod locomotor_ready;
         pub mod movement_bridge;
         pub mod nav_state;
         pub mod position;
@@ -166,8 +163,8 @@ pub mod sim {
         pub mod tunnel_movement;
 
         pub use drive_state::{
-            DriveLocomotionRuntime, DriveRuntime, ShipLocomotionRuntime, ShipRuntime,
-            TrackStateMutation,
+            DriveLocomotionRuntime, DriveRuntime, ShipLocomotionRuntime, ShipRuntime, TrackMotion,
+            TrackRuntime,
         };
         pub use facing_class::FacingClass;
         pub use hover_state::HoverRuntime;

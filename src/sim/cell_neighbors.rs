@@ -9,8 +9,6 @@ use crate::sim::intern::StringInterner;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
-#[cfg(test)]
-use crate::sim::sim_geo::NeighborCountChanges;
 
 pub use vera20k_sim_world::sim::cell_neighbors_state::FootNeighborState;
 
@@ -86,40 +84,40 @@ pub(crate) fn foot_neighbors_after_unlimbo(
     high_flight
 }
 
-impl Simulation {
-    /// Foot PerCell(reason2)4D8627..4D8757 skips the WHOLE migration on zero.
-    /// Call only at native PerCell boundaries, never on every coordinate change.
-    pub(crate) fn foot_neighbors_at_per_cell(
-        substrate: &mut ObjectSubstrate,
-        resolved_terrain: &Option<ResolvedTerrainGrid>,
-        overlay_grid: &mut Option<OverlayGrid>,
-        id: u64,
-    ) {
-        if Self::foot_neighbor_position(substrate, id).is_none() {
-            return;
-        }
-        let old = substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .navigation
-            .neighbor_state()
-            .cell();
-        if old == (0, 0) {
-            return;
-        }
-        Self::adjust_foot_neighbors(resolved_terrain, overlay_grid, old, false);
-        let cell = Self::foot_neighbor_position(substrate, id).unwrap();
-        substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .navigation
-            .neighbor_state_mut()
-            .record_cell(cell);
-        Self::adjust_foot_neighbors(resolved_terrain, overlay_grid, cell, true);
+/// A cell arrival affects the old and new neighbourhoods exactly once.
+/// A zero history has never been placed, so it has nothing to migrate.
+#[derive(Clone, Copy)]
+pub(crate) struct CellStep {
+    pub from: (i16, i16),
+    pub to: (i16, i16),
+}
+
+impl CellStep {
+    pub(crate) fn of(actor: &crate::sim::game_entity::GameEntity) -> Option<Self> {
+        let from = actor.navigation.neighbor_state().cell();
+        (actor.category() != EntityCategory::Structure && from != (0, 0)).then_some(Self {
+            from,
+            to: (actor.position.rx() as i16, actor.position.ry() as i16),
+        })
     }
 
+    pub(crate) fn commit(
+        self,
+        entities: &mut EntityStore,
+        terrain: &Option<ResolvedTerrainGrid>,
+        overlays: &mut Option<OverlayGrid>,
+        id: u64,
+    ) {
+        let Some(actor) = entities.get_mut(id) else {
+            return;
+        };
+        Simulation::adjust_foot_neighbors(terrain, overlays, self.from, false);
+        actor.navigation.neighbor_state_mut().record_cell(self.to);
+        Simulation::adjust_foot_neighbors(terrain, overlays, self.to, true);
+    }
+}
+
+impl Simulation {
     /// Foot Limbo4DB298..4DB2E9 decrements even a zero source; the saved cell
     /// survives Limbo. The caller's InLimbo check suppresses repeat removal.
     pub(crate) fn foot_neighbors_before_limbo(
@@ -334,12 +332,16 @@ mod tests {
                             .unwrap_or(crate::rules::ruleset::RuleSet::empty_for_test()),
                     );
                 }
-                "per_cell" => Simulation::foot_neighbors_at_per_cell(
-                    &mut sim.substrate,
-                    &sim.map.resolved_terrain,
-                    &mut sim.map.overlay_grid,
-                    1,
-                ),
+                "per_cell" => {
+                    if let Some(step) = sim.substrate.entities.get(1).and_then(CellStep::of) {
+                        step.commit(
+                            &mut sim.substrate.entities,
+                            &sim.map.resolved_terrain,
+                            &mut sim.map.overlay_grid,
+                            1,
+                        );
+                    }
+                }
                 "limbo" => Simulation::foot_neighbors_before_limbo(
                     &sim.substrate,
                     &sim.map.resolved_terrain,
@@ -466,16 +468,6 @@ mod tests {
                 .retained_neighbor_counts(),
             before
         );
-        assert_eq!(
-            restored
-                .map
-                .overlay_grid
-                .as_ref()
-                .unwrap()
-                .foot_neighbor_revision(),
-            0,
-            "the replay journal is derived, not serialized"
-        );
         // Terrain is rebuilt separately by the production loader. Check the
         // serialized history's hash contribution without equating that missing
         // map/cache state with the live simulation.
@@ -594,24 +586,20 @@ mod tests {
     }
 
     #[test]
-    fn journal_lag_and_revision_wrap_force_rebuild() {
-        let mut journal = NeighborCountChanges::default();
-        assert_eq!(journal.since(0).unwrap().count(), 0);
-        for n in 0..4097 {
-            assert!(journal.record(n, n % 2 == 0));
-        }
-        assert!(journal.since(0).is_none());
-        assert_eq!(journal.since(1).unwrap().count(), 4096);
-        assert_eq!(
-            journal.since(4096).unwrap().collect::<Vec<_>>(),
-            vec![(4096, 1)]
-        );
-        journal.set_revision_for_test(u64::MAX);
-        assert!(!journal.record(3, false));
-        assert!(journal.since(u64::MAX).is_none());
-        assert_eq!(
-            journal.since(0).unwrap().collect::<Vec<_>>(),
-            vec![(3, 255)]
-        );
+    fn the_flat_neighbor_plane_reads_and_writes_the_previous_layout() {
+        use crate::util::save_codec::{deserialize, serialize};
+        use crate::util::synced::{ChunkedVec, Synced};
+        let cells: Vec<u8> = (0..789).map(|i| (i * 37) as u8).collect();
+        let old = ChunkedVec::from(cells.clone());
+        let before = serialize(&old).unwrap();
+        let mut counts: Synced<Vec<u8>> = deserialize(&before).unwrap();
+        assert_eq!(*counts, cells);
+        assert_eq!(serialize(&counts).unwrap(), before);
+        let mut mirror = Synced::default();
+        counts.sync_into(&mut mirror);
+        counts[259] = counts[259].wrapping_add(1);
+        counts.sync_into(&mut mirror);
+        let restored: ChunkedVec<u8> = deserialize(&serialize(&mirror).unwrap()).unwrap();
+        assert_eq!(restored.to_vec(), *counts);
     }
 }

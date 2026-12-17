@@ -61,14 +61,8 @@ pub(crate) struct ShpInputs<'a> {
     pub atlas: Option<&'a crate::render::sprite_atlas::SpriteAtlas>,
     pub overlay_atlas: Option<&'a crate::render::overlay_atlas::OverlayAtlas>,
     pub unit_atlas: Option<&'a crate::render::unit_atlas::UnitAtlas>,
-    /// The owner's cell (`MatchPresentationState::voxel_images`), shared with
-    /// the other Display-order visitors.
-    pub voxel_images: &'a std::cell::RefCell<crate::render::voxel_image_cache::VoxelImageCache>,
-    /// The skip table the left-edge building bodies of this picture fill
-    /// (`MatchPresentationState::zshape_skips`).
-    pub zshape_skips: &'a std::cell::RefCell<crate::render::zshape_skips::ZShapeSkips>,
     /// Renders a building gun's depth-tested image; None draws the atlas's.
-    pub depth_tested_images: Option<super::units::DepthTestedImages<'a>>,
+    pub depth_tested_images: Option<crate::render::unit_atlas::UnitImages<'a>>,
     pub camera: [f32; 2],
     pub render_size: [u32; 2],
     pub zoom: f32,
@@ -81,10 +75,6 @@ pub(crate) struct ShpInputs<'a> {
     pub house_colors: &'a crate::map::houses::HouseColorMap,
     /// The loaded BUILDNGZ frame's offset in its canvas.
     pub building_zshape: Option<(i32, i32)>,
-    /// VERA-only, experimental (`docs/en/picture-model-art.md`): the frame's
-    /// model drawing, for a building whose voxel guns' art declares
-    /// `Model=`; None draws no model.
-    pub model_frame: Option<&'a std::cell::RefCell<crate::render::model_draw::ModelFrame>>,
 }
 
 /// `extra_light` is the class's
@@ -115,7 +105,7 @@ fn shp_body_tint(
 /// The production inputs; `local_owner` is the preferred local owner's name.
 pub(crate) fn shp_inputs<'a>(
     platform: &PlatformState,
-    renderer: &'a RendererState,
+    renderer: &RendererState,
     screen: &'a GameScreen,
     match_state: PresentationMatch<'a>,
     frame: &'a crate::app::presentation::frame::PresentationFrame,
@@ -134,6 +124,7 @@ pub(crate) fn shp_inputs<'a>(
         match_state,
         settings,
     );
+    let unit_atlas = presentation.atlases().unit_atlas();
     Some(ShpInputs {
         motion: presentation
             .effects().unit_motion()
@@ -147,14 +138,10 @@ pub(crate) fn shp_inputs<'a>(
         frame,
         atlas: presentation.atlases().sprite_atlas(),
         overlay_atlas: presentation.atlases().overlay_atlas(),
-        unit_atlas: presentation.atlases().unit_atlas(),
-        voxel_images: presentation.voxel_images_cell(),
-        zshape_skips: presentation.zshape_skips_cell(),
-        depth_tested_images: super::units::DepthTestedImages::of(
-            renderer.unit_frame.poses(),
-            rules,
-            process_assets,
-        ),
+        unit_atlas,
+        depth_tested_images: unit_atlas
+            .zip(process_assets.manager())
+            .map(|(atlas, assets)| atlas.images(assets, rules)),
         camera,
         render_size: [
             renderer.render_width(screen),
@@ -170,7 +157,6 @@ pub(crate) fn shp_inputs<'a>(
         building_zshape: presentation
             .atlases().building_zshape()
             .map(|zshape| zshape.frame_offset),
-        model_frame: Some(renderer.unit_frame.models()),
     })
 }
 
@@ -306,7 +292,7 @@ impl ShpInputs<'_> {
             ];
             diagnostics.record_actor_draw(
                 entity.stable_id(),
-                || entity.actor_motion_observation(&self.runtime.simulation),
+                self.frame.traced.as_ref(),
                 self.runtime.simulation.session().binary_frame(),
                 point,
                 native,
@@ -334,8 +320,11 @@ pub(crate) enum ShpDraw<'a> {
 }
 
 /// A [`shp_visitor`], as the unit visitor calls it for an SHP cargo.
-pub(crate) type ShpVisit<'v> =
-    dyn FnMut(ShpDraw<'_>, &crate::app::presentation::frame::ObjectRecord) + 'v;
+pub(crate) type ShpVisit<'v> = dyn FnMut(
+        &mut crate::app::renderer_state::UnitFrameCaches,
+        ShpDraw<'_>,
+        &crate::app::presentation::frame::ObjectRecord,
+    ) + 'v;
 
 /// Whether this SHP body is drawing the Techno's disguise image rather than
 /// its ordinary type. Phobos marks the disguise context at `0x7060D6`; the
@@ -362,9 +351,10 @@ pub(crate) fn build_shp_instances_from_inputs(
     ground_objects: &mut PlannedObjects,
     ground_order: &NativeDisplayOrder,
 ) {
+    let mut caches = crate::app::renderer_state::UnitFrameCaches::default();
     let mut visit = shp_visitor(input, ground_order);
     for (entity, _) in super::helpers::drawn_display_entities(input.frame) {
-        visit(ShpDraw::Member(ground_objects), entity);
+        visit(&mut caches, ShpDraw::Member(ground_objects), entity);
     }
 }
 
@@ -383,7 +373,11 @@ pub(crate) fn build_shp_instances_from_inputs(
 pub(crate) fn shp_visitor<'a>(
     input: &'a ShpInputs<'a>,
     ground_order: &'a NativeDisplayOrder,
-) -> impl FnMut(ShpDraw<'_>, &crate::app::presentation::frame::ObjectRecord) + 'a {
+) -> impl FnMut(
+    &mut crate::app::renderer_state::UnitFrameCaches,
+    ShpDraw<'_>,
+    &crate::app::presentation::frame::ObjectRecord,
+) + 'a {
     let runtime = input.runtime;
     let sim = &runtime.simulation;
     let rules = Some(&runtime.resources.rules);
@@ -426,7 +420,9 @@ pub(crate) fn shp_visitor<'a>(
     // the plan allocates nothing once these have grown.
     let mut pieces = Vec::new();
     let mut building_pieces = Vec::new();
-    move |mut draw: ShpDraw<'_>, entity: &crate::app::presentation::frame::ObjectRecord| {
+    move |caches: &mut crate::app::renderer_state::UnitFrameCaches,
+          mut draw: ShpDraw<'_>,
+          entity: &crate::app::presentation::frame::ObjectRecord| {
         let stable_id = entity.stable_id();
         let (carrier, carried_light_at) = match &draw {
             ShpDraw::Carried {
@@ -518,7 +514,7 @@ pub(crate) fn shp_visitor<'a>(
         let mut observer = entity.seen.observer;
         // Infantry's draw (0x00518DDF) and the shared remap (0x00705DAB) both
         // ask vt+0x440 (0x0070EE30) before taking the disguise.
-        let active_disguise = entity.disguise.as_ref().filter(|disguise| {
+        let active_disguise = entity.details().disguise.as_ref().filter(|disguise| {
             disguise.is_disguised()
                 && DrawState::draws_disguise(entity, sim.session().binary_frame(), observer)
         });
@@ -727,7 +723,7 @@ pub(crate) fn shp_visitor<'a>(
         // 0 (a human player's placement, idle for a frame before its
         // Construction mission begins) draws its Buildup at the completed
         // body's frame; a null Buildup draws neither body nor bib.
-        let structure_art = entity.place.structure;
+        let structure_art = entity.structure_art();
         let image = structure_art.map(|art| {
             art.image[usize::from(rules.is_none_or(|rules| rules.has_buildup(type_str)))]
         });
@@ -888,7 +884,7 @@ pub(crate) fn shp_visitor<'a>(
                     type_id: name.clone(),
                     facing: 0,
                     // A door a module holds open shows its last opening frame.
-                    frame: if entity.place.structure.and_then(|art| art.module_door) == Some(true) {
+                    frame: if entity.structure_art().and_then(|art| art.module_door) == Some(true) {
                         half.saturating_sub(1)
                     } else {
                         shp_frame.min(*half)
@@ -988,7 +984,7 @@ pub(crate) fn shp_visitor<'a>(
         // instead. Physical position still owns shroud, depth and the
         // extra's side/ground/height queries; on a smoothed frame depth and
         // those queries read the drawn point.
-        let light_cell = match (entity.category(), entity.scene.radar.navigation_cell_words) {
+        let light_cell = match (entity.category(), entity.radar.navigation_cell_words) {
             (EntityCategory::Infantry, Some((x, y)))
                 if !crate::app::presentation::lighting::phobos_jumpjet_level_light(
                     entity,
@@ -1010,7 +1006,7 @@ pub(crate) fn shp_visitor<'a>(
             )
         };
         let palette_light = if entity.category() == EntityCategory::Structure {
-            let crate::sim::components::DriveCoord { x, y, .. } = entity.hud.get_coords;
+            let crate::sim::components::DriveCoord { x, y, .. } = entity.hud.center();
             let coords_cell = (
                 crate::util::lepton::lepton_to_cell(x) as u16,
                 crate::util::lepton::lepton_to_cell(y) as u16,
@@ -1056,7 +1052,7 @@ pub(crate) fn shp_visitor<'a>(
                     crate::app::presentation::lighting::shp_colour_word(entity, sim, rules, || {
                         let cell = if entity.category() == EntityCategory::Structure {
                             let crate::sim::components::DriveCoord { x, y, .. } =
-                                entity.hud.get_coords;
+                                entity.hud.center();
                             ((x / 256) as u16, (y / 256) as u16)
                         } else {
                             (pos.rx(), pos.ry())
@@ -1180,10 +1176,8 @@ pub(crate) fn shp_visitor<'a>(
                     input.building_viewport.camera[0],
                     instance.position[0],
                 );
-                instance.draw_state.fx_params[3] = input
-                    .zshape_skips
-                    .borrow_mut()
-                    .slot(atlas, &body_key, entry, skip);
+                instance.draw_state.fx_params[3] =
+                    caches.zshape_skips().slot(atlas, &body_key, entry, skip);
             }
             (ObjectTexture::ShpPage(entry.page as usize), instance)
         });
@@ -1501,8 +1495,7 @@ pub(crate) fn shp_visitor<'a>(
                 .zip(rules)
                 .and_then(|(rules_obj, rules)| rules.building_gun_model(&rules_obj.id));
             if let Some(Some(model)) = gun_model
-                && let (Some(rules_obj), Some(rules), Some(frame)) =
-                    (object_type, rules, input.model_frame)
+                && let (Some(rules_obj), Some(rules)) = (object_type, rules)
                 && building_voxel_turret_visible(entity, rules_obj.artillary)
             {
                 let (tint, light) = crate::app::presentation::lighting::techno_effect_light(
@@ -1514,7 +1507,7 @@ pub(crate) fn shp_visitor<'a>(
                     crate::app::presentation::lighting::TechnoDraw::Voxel,
                 );
                 super::model_art::emit_building_gun_model(
-                    frame,
+                    caches.models_mut(),
                     rules,
                     &rules_obj.id,
                     model,
@@ -1563,10 +1556,12 @@ pub(crate) fn shp_visitor<'a>(
                         rules,
                         crate::app::presentation::lighting::TechnoDraw::Voxel,
                     );
+                let (poses, images) = caches.voxels();
                 emit_building_turret_vxl(
+                    poses,
                     unit_atlas,
-                    &mut input.voxel_images.borrow_mut(),
-                    input.depth_tested_images.as_ref(),
+                    images,
+                    input.depth_tested_images,
                     super::units::VoxelDrawer::of(rules, type_str),
                     type_str,
                     render_pose.body,
@@ -1746,7 +1741,11 @@ fn ares_shp_unit_shadow_admitted(
     decision: crate::render::draw_state::DrawDecision,
 ) -> bool {
     matches!(decision.native_visual_state, 0 | 1)
-        && entity.cloak.as_ref().is_none_or(|cloak| cloak.state() == 0)
+        && entity
+            .details()
+            .cloak
+            .as_ref()
+            .is_none_or(|cloak| cloak.state() == 0)
         && !object.is_some_and(|object| object.underwater || object.visceroid())
 }
 
@@ -1774,13 +1773,11 @@ fn ares_shp_unit_shadow_piece(
         [
             entity.hud.location.x,
             entity.hud.location.y,
-            entity.place.world_z_leptons,
+            entity.hud.location.z,
         ],
         |p| p.coord,
     );
-    let fly = entity.locomotor.as_ref().is_some_and(|locomotor| {
-        locomotor.active_kind() == crate::rules::locomotor_type::LocomotorKind::Fly
-    });
+    let fly = entity.locomotor == Some(crate::rules::locomotor_type::LocomotorKind::Fly);
     let point_y =
         crate::render::unit_shadow::shadow_point_y(xyz, entity.on_bridge(), fly, |coord| {
             super::foot_depth::depth_cell(terrain, None, None, coord)
@@ -1795,7 +1792,7 @@ fn ares_shp_unit_shadow_piece(
             placement.map_or(body_point[1], |p| p.shadow_body_y) + point_y as f32
                 - carried_shadow_raise(entity),
         ],
-        super::foot_depth::unit_z_adjust_in(world, entity, true, placement.map(|p| p.coord))
+        super::foot_depth::unit_z_adjust(world, entity, true, placement.map(|p| p.coord))
             .wrapping_sub(2) as f32,
         policy,
     )
@@ -1827,10 +1824,10 @@ fn shp_unit_composite(
         .flatten()
         .map(|part| part.position[1] + part.size[1])
         .fold(f32::NEG_INFINITY, f32::max);
-    let z_adjust = super::foot_depth::unit_z_adjust_in(world, entity, true, coord) as f32;
+    let z_adjust = super::foot_depth::unit_z_adjust(world, entity, true, coord) as f32;
     let z_gradient = native_z::pack_voxel_z_gradient(
         ZGradient::Vertical,
-        super::foot_depth::unit_bridge_split_in(world, entity, true, coord),
+        super::foot_depth::unit_bridge_split(world, entity, true, coord),
     );
     for part in parts.into_iter().flatten() {
         part.z_adjust = z_adjust;
@@ -1861,7 +1858,7 @@ fn stock_turreted_shp_shadow_piece(
         atlas.object_shp_frame_count(&body_key.type_id)?,
         body_instance,
         [body_point[0], body_point[1] - carried_shadow_raise(entity)],
-        super::foot_depth::unit_z_adjust_in(world, entity, true, placement.map(|p| p.coord))
+        super::foot_depth::unit_z_adjust(world, entity, true, placement.map(|p| p.coord))
             .wrapping_sub(2) as f32,
         policy,
     )
@@ -2041,9 +2038,10 @@ pub(super) fn building_gun_frames(
 /// keeps the building's own sort depth. Folding the adjustment into the sort key
 /// instead would pull the turret over units standing in front of the building.
 fn emit_building_turret_vxl(
+    poses: &mut crate::render::unit_pose_cache::VxlPoseFrameCache,
     unit_atlas: &crate::render::unit_atlas::UnitAtlas,
     voxel_images: &mut crate::render::voxel_image_cache::VoxelImageCache,
-    depth_tested_images: Option<&super::units::DepthTestedImages<'_>>,
+    depth_tested_images: Option<crate::render::unit_atlas::UnitImages<'_>>,
     drawer: super::units::VoxelDrawer,
     type_id: &str,
     turret_facing: u16,
@@ -2064,12 +2062,7 @@ fn emit_building_turret_vxl(
     anim_z_adjust: i32,
     pieces: &mut Vec<PlannedBuildingPieceInstance>,
 ) {
-    let frame_count = |layer| {
-        unit_atlas
-            .frame_counts
-            .get(&(type_id.into(), layer, 0))
-            .copied()
-    };
+    let frame_count = |layer| unit_atlas.frame_count(type_id, layer, 0);
     let turret_frames = frame_count(VxlLayer::Turret);
     let barrel_frames = frame_count(VxlLayer::Barrel);
     let has_turret = turret_frames.is_some();
@@ -2127,6 +2120,7 @@ fn emit_building_turret_vxl(
             source,
             bit_blit,
         }) = super::units::cached_part_entry(
+            poses,
             voxel_images,
             unit_atlas,
             depth_tested_images,
@@ -2211,7 +2205,7 @@ fn factory_unload_art<'a>(
 ) -> Option<FactoryUnloadArt<'a>> {
     // VERA: a Wasm module's `DoorOpen` write holds the door drawn open or
     // shut (`ext_modules::held`), whatever the mission.
-    let held = entity.place.structure.and_then(|art| art.module_door);
+    let held = entity.structure_art().and_then(|art| art.module_door);
     let unloading =
         entity.mission.effective().known() == Some(crate::sim::mission::MissionType::Unload);
     if !held.unwrap_or(unloading) {
@@ -2221,15 +2215,12 @@ fn factory_unload_art<'a>(
     // made at its start, where gamemd switches to the front door once a
     // Floating Disc releases contact 0 before the door has closed.
     let live_roof = entity
-        .place
-        .contact0
-        .as_ref()
+        .first_contact()
         .and_then(|product| sim.interner().object_type(product.type_ref, rules))
         .is_some_and(|object| object.jumpjet || object.balloon_hover);
     let roof = if unloading {
         entity
-            .place
-            .structure
+            .structure_art()
             .and_then(|art| art.factory_unload_roof)
             .unwrap_or(live_roof)
     } else {
@@ -2459,14 +2450,14 @@ fn emit_building_bib(
 pub(super) const BUILDING_SLOT_WINDOW_SLACK: f32 = 768.0;
 
 /// The cells of the buildings whose slot Anims the slot admission
-/// (`helpers::projection_admitted`: 360 px across, 180 px down past the
+/// (`LocalTacticalView::contains_world_point`: 360 px across, 180 px down past the
 /// view) can pass, widened by [`BUILDING_SLOT_WINDOW_SLACK`].
 fn building_slot_window(
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    admission: super::helpers::TacticalAdmission,
+    admission: super::helpers::LocalTacticalView,
 ) -> crate::render::cell_window::CellWindow {
     let slack = BUILDING_SLOT_WINDOW_SLACK;
-    let ([left, top], [width, height]) = (admission.corner, admission.size);
+    let ([left, top], [width, height]) = admission.corner_and_size();
     crate::render::cell_window::CellWindow::covering(
         crate::render::cell_window::AnchorBounds {
             left: left - 360.0 - slack,
@@ -2483,7 +2474,7 @@ pub(crate) fn build_building_anim_instances(
     screen: &GameScreen,
     match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
-    admission: super::helpers::TacticalAdmission,
+    admission: super::helpers::LocalTacticalView,
     objects: &mut PlannedObjects,
     order: &NativeDisplayOrder,
 ) {
@@ -2529,7 +2520,7 @@ pub(crate) fn build_building_anim_instances(
     // A slot Anim stands on or beside its building, so a building far off
     // the view has none to admit: its cell passes it by before any slot is
     // projected. The window is the slot admission's box
-    // (`helpers::projection_admitted`) widened by the slack.
+    // (`LocalTacticalView::contains_world_point`) widened by the slack.
     let slot_window = building_slot_window(sim.resolved_terrain(), admission);
     let mut anim_types = super::overlays::AnimTypeArts::new(rules, atlas);
     for building in frame.structures() {
@@ -2648,7 +2639,7 @@ fn admitted_slot_anims<'a>(
     sim: &'a crate::sim::world::Simulation,
     frame: &crate::app::presentation::frame::PresentationFrame,
     building: &crate::app::presentation::frame::ObjectRecord,
-    admission: super::helpers::TacticalAdmission,
+    admission: super::helpers::LocalTacticalView,
 ) -> [Option<&'a crate::sim::anim_class::AnimObject>; 21] {
     if slot_anims_hidden_by_sale(building) {
         return [None; 21];
@@ -2889,6 +2880,8 @@ fn emit_building_anims(
                         instance,
                         [coord.x, coord.y, coord.z],
                     ),
+                    extra_shadow: rules.is_none_or(|rules| !rules.phobos())
+                        || config.is_none_or(|config| config.phobos_extra_shadow),
                     body: SpriteInstance {
                         depth: anim_depth,
                         tint: anim_tint,
@@ -3203,6 +3196,7 @@ impl<'r> ShpUnitLayout<'r> {
             crate::rules::shp_vehicle_sequence::UnitShpReadState::facings,
         );
         let disguised = entity
+            .details()
             .disguise
             .as_ref()
             .is_some_and(|disguise| disguise.is_disguised());
@@ -3467,10 +3461,10 @@ mod tests {
     fn a_building_near_the_view_stays_in_the_slot_window() {
         let window = super::building_slot_window(
             None,
-            crate::app::presentation::instances::TacticalAdmission {
-                corner: [0.0, 0.0],
-                size: [600.0, 400.0],
-            },
+            crate::app::presentation::instances::LocalTacticalView::from_corner_size(
+                [0.0, 0.0],
+                [600.0, 400.0],
+            ),
         );
         // Anchor x = 30 * (10 - 44) - 30 = -1,050.
         assert!(window.contains(10, 44));

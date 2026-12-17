@@ -70,9 +70,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
-use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::ground_pose::foot_set_location_marked;
-use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
@@ -91,7 +89,6 @@ use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -100,7 +97,6 @@ use crate::sim::world::cell_grid;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
-use crate::sim::world::mover_can_enter;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, SimSoundEvent, Simulation, UninitContext,
 };
@@ -350,7 +346,7 @@ fn can_enter(
     cell: (i16, i16),
     mode: EntryQueryMode,
 ) -> bool {
-    mover_can_enter(
+    crate::sim::world::entry_reads(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
@@ -368,12 +364,9 @@ fn can_enter(
         terrain,
         overlays,
         ares_firestorm,
-        id,
-        cell,
-        InfantryEntryArgs::REPAIR,
-        mode,
         rules,
     )
+    .mover_can_enter(id, cell, InfantryEntryArgs::REPAIR, mode)
     .is_ok_and(|code| code == 0)
 }
 
@@ -618,7 +611,6 @@ fn spawn_drop_pod_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -644,7 +636,6 @@ fn spawn_drop_pod_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -735,27 +726,7 @@ impl Simulation {
         {
             pod.assign_landing(destination, out_of_map);
         }
-        foot_set_location_marked(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            start,
-            rules,
-            registry,
-        );
+        self.foot_set_location_marked(id, start, rules, registry);
         let placed = self
             .reveal_constructed_object_at_coord_with_overlay_context(
                 id,
@@ -780,27 +751,7 @@ impl Simulation {
             );
             return;
         }
-        foot_set_location_marked(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            start,
-            rules,
-            registry,
-        );
+        self.foot_set_location_marked(id, start, rules, registry);
         let frame = self.session.binary_frame();
         if let Some(body_facing) = self.substrate.entities.body_facing_mut(id) {
             body_facing.snap(0x8000, frame);
@@ -819,7 +770,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -902,7 +852,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.houses,
                 &mut self.map,
                 &mut self.dirty_cells,
@@ -960,7 +909,6 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.houses,
             &self.effect_anims,
             &mut self.map,
@@ -998,7 +946,6 @@ fn fly_drop_pod<'r>(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -1079,7 +1026,6 @@ fn fly_drop_pod<'r>(
                 lifecycle_test_events,
                 sounds,
                 projectiles,
-                waves,
                 &mut map.resolved_terrain,
                 &map.shared_cell_dummy,
                 &mut map.overlay_grid,
@@ -1263,7 +1209,6 @@ fn drop_pod_explosion(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     effect_anims: &EffectAnims,
     map: &mut WorldMap,
@@ -1301,7 +1246,6 @@ fn drop_pod_explosion(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             houses,
             effect_anims,
             &mut map.resolved_terrain,
@@ -1330,31 +1274,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Option<DropPodBlast<'r>> {
-        set_object_height(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.building_upgrade_art_names,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &mut self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            self.map.bridge_state.as_ref(),
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            &mut self.dirty_cells,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            0,
-            rules,
-            effects,
-        );
+        self.set_object_height(id, 0, rules, effects);
         let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return None;
         };
@@ -1402,7 +1322,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -1430,7 +1349,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -1466,51 +1384,8 @@ impl Simulation {
             self.apply_drop_pod_blast(id, blast, rules, registry, effects);
         }
         // Mark(DOWN) refuses the Foot the Unlimbo marked.
-        let _ = foot_mark_put(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            rules,
-            registry,
-        );
-        set_object_height(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.building_upgrade_art_names,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &mut self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            self.map.bridge_state.as_ref(),
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            &mut self.dirty_cells,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            0,
-            rules,
-            effects,
-        );
+        let _ = self.foot_mark_put(id, rules, registry);
+        self.set_object_height(id, 0, rules, effects);
         crate::sim::world::enter_idle_mode(self, id, rules, registry, effects);
         let now = self.session.binary_frame();
         let _ = self.substrate.mission_commence_exact(id, now);

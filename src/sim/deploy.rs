@@ -22,7 +22,6 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
-use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::locomotor::MovementLayer;
@@ -169,48 +168,9 @@ pub(crate) fn issue_order(
     // actor's class setter takes a null destination (`0x004C77F8`, Building
     // `0x00455D50` / Unit `0x00741970`) and a null target (`0x004C7804`)
     // before Queue_Mission(Unload) (`0x004C7812`).
-    crate::sim::radio::transmit_object_message_to_contact(
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.house_alliances,
-        &sim.houses,
-        &sim.ares_tunnels,
-        &sim.terrain_objects,
-        sim.map.resolved_terrain.as_ref(),
-        sim.session.binary_frame(),
-        &mut sim.lifecycle_test_events,
-        id,
-        crate::sim::radio::RadioMessage::Break,
-        rules,
-    );
+    sim.transmit_object_message_to_contact(id, crate::sim::radio::RadioMessage::Break, rules);
     // Queue's same-mission guard keeps the handler and timer on a repeated D.
-    assign_null_destination(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &mut sim.scenario_rng,
-        &sim.fog,
-        &sim.house_alliances,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &*sim.team_script_vm,
-        &sim.houses,
-        sim.map.zone_grid.as_ref(),
-        &sim.map.path_grid,
-        &sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
-        &sim.ares_tunnels,
-        &sim.trigger_runtime,
-        id,
-        rules,
-    );
+    sim.assign_null_destination(id, rules);
     sim.apply_call_follow_ups(rules, effects);
     let _ = sim.assign_target_represented(id, None, rules, effects);
     sim.mission_queue_exact(
@@ -1011,34 +971,7 @@ impl Simulation {
         let mut delay = -1;
         if (27..=30).contains(&doing) {
             if object.undeploy_delay <= -1 {
-                let undeploy = infantry_do_action(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    self.map.zone_grid.as_ref(),
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    self.map.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.trigger_runtime,
-                    id,
-                    31,
-                    true,
-                    rules,
-                );
+                let undeploy = self.infantry_do_action(id, 31, true, rules);
                 // Sim-scale deviation (notes wait for the world caller):
                 // what Do_Action leaves (a zero-health re-entry's notes, a Wasm
                 // `DeployAllowed` deploy) applies when Mission_Unload (0x0051F6E0) has
@@ -1057,29 +990,7 @@ impl Simulation {
             // The forced Do_Action(Deploy 0x1B), once the Wasm module
             // `DeployAllowed` (veto, `ext_modules::control`) allows it:
             // Mission_Unload holds the world and asks first.
-            infantry_do_action(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.trigger_runtime,
+            self.infantry_do_action(
                 id,
                 crate::sim::movement::infantry_action::DO_DEPLOY,
                 true,

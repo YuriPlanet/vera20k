@@ -774,12 +774,14 @@ fn network_hash_omits_local_control_but_preserves_sight_fog_credits_and_timer() 
     assert_eq!(left.simulation.state_hash(), right.simulation.state_hash());
     let fog_before = left.simulation.fog.plane_digests();
     left.simulation
-        .reveal_map_for_owner(host, &left.resources.rules);
+        .house_maps()
+        .set_explored(host, true, &left.resources.rules);
     assert_ne!(left.simulation.fog.plane_digests(), fog_before);
     assert_ne!(left.simulation.state_hash(), right.simulation.state_hash());
     right
         .simulation
-        .reveal_map_for_owner(host, &right.resources.rules);
+        .house_maps()
+        .set_explored(host, true, &right.resources.rules);
     assert_eq!(left.simulation.state_hash(), right.simulation.state_hash());
     // AllowWin Tag destruction owns the same +298 timer as ToDie. Its
     // shared anchor remains detectable even with identical result flags.

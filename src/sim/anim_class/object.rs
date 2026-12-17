@@ -10,9 +10,21 @@ use crate::sim::timer::CdTimer;
 use crate::util::native_x87::NativeF64Bits;
 use serde::{Deserialize, Serialize};
 
+fn phobos_default_firepower_mult() -> NativeF64Bits {
+    NativeF64Bits::ONE
+}
+
 pub use vera20k_sim_world::sim::anim_class::runtime_state::{
     AnimDisplayState, AnimDrawRuntime, AnimRemap, AnimRuntime,
 };
+
+/// Both slot lists own their animations exclusively. The attachment to a
+/// moving object and the building draw flag have separate lifetimes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BuildingLink {
+    Art(u64, u8),
+    DamageFire(u64, u8),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnimObject {
@@ -63,15 +75,11 @@ pub struct AnimObject {
     /// Precision residual: round-to-nearest replaces native PC53/chop. Near
     /// an integer threshold a long-running fire can emit on a different visit.
     pub(super) damage_accumulator: NativeF64Bits,
-    /// LogicClass membership is reconstructed from the serialized vector.
-    /// ObjectClass::Save does not persist its local membership byte.
-    #[serde(skip)]
-    pub(super) in_logic_vector: bool,
     pub(super) owner_entity: Option<u64>,
-    /// Derived reverse index of Building+55C's slot reference, rebuilt on load.
-    /// Independent of both Anim+118 and the Anim+CC Object-owner attachment.
+    /// Rebuilt from the building's saved slots. Damage fires remain linked
+    /// after their owner expires until the animation itself is retired.
     #[serde(skip)]
-    pub(super) building_slot: Option<(u64, u8)>,
+    pub(super) building_link: Option<BuildingLink>,
     /// Anim+118: ctor421F44 clears it; Building45199B sets it. It suppresses
     /// independent drawing and admits451B40, even after the slot is cleared.
     #[serde(default)]
@@ -83,6 +91,15 @@ pub struct AnimObject {
     /// Phobos `AnimExt::InvokerHouse` (`Ext/Anim/Body.h:29`).
     #[serde(default)]
     pub(super) invoker_house: Option<InternedId>,
+    /// Phobos `AnimExt::FirepowerMult` (`Ext/Anim/Body.h:41`, default 1.0):
+    /// cached invoker firepower multiplier for Phobos animation damage.
+    #[serde(default = "phobos_default_firepower_mult")]
+    pub(super) phobos_firepower_mult: NativeF64Bits,
+    /// Phobos `AttachedAnimPosition` in effect for this attached instance.
+    /// Derived from the current type at attach/type change; `Ground` makes
+    /// `GetCoords` pin Z to the cell floor height.
+    #[serde(default)]
+    pub(super) phobos_attached_position: crate::rules::art_data::AttachedAnimPosition,
     /// Phobos `AnimExt::FromDeathUnit` (`Ext/Anim/Body.h:26`): the anim came
     /// from `AnimTypeExt::ProcessDestroyAnims` (`Ext/AnimType/Body.cpp:55`).
     #[serde(default)]
@@ -96,10 +113,6 @@ pub struct AnimObject {
     /// Phobos `AnimExt::DeathUnitTurretFacing` (`Ext/Anim/Body.h:25`, `DirStruct`, 16-bit raw).
     #[serde(default)]
     pub(super) death_unit_turret_facing: Option<u16>,
-    /// Derived reverse index of Building+5C8's damage-fire slot, rebuilt on
-    /// load. It survives owner expiry until the Anim's own UnInit broadcast.
-    #[serde(skip)]
-    pub(super) damage_fire_slot: Option<(u64, u8)>,
     /// Phobos `AnimExt` firing-anim tracking (`Ext/Anim/Body.h:36-40`): set
     /// by the `0x006FF42B` muzzle-anim hook when the firing weapon's
     /// `Anim.Update=` resolves on. Absent unless tracked.
@@ -208,12 +221,7 @@ impl AnimObject {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_building_slot_for_test(&mut self, value: Option<(u64, u8)>) {
-        self.building_slot = value;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_in_logic_vector_for_test(&mut self, value: bool) {
-        self.in_logic_vector = value;
+        self.building_link = value.map(|(owner, slot)| BuildingLink::Art(owner, slot));
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -259,13 +267,6 @@ impl AnimObject {
         })
     }
 
-    /// LogicClass membership: RegisterObject sets it (`0x0055BAC6`),
-    /// UnregisterObject clears it (`0x0055BB27`). Only the logic vector's
-    /// owner writes it, and a load rebuilds it from the saved vector.
-    pub(crate) fn mark_logic_membership(&mut self, member: bool) {
-        self.in_logic_vector = member;
-    }
-
     /// Building43F738 moves a slot anim to its building's new coordinate;
     /// it neither reconstructs the anim nor resets its timers.
     pub(crate) fn move_with_building(&mut self, coord: AnimWorldCoord) {
@@ -275,32 +276,25 @@ impl AnimObject {
     /// The anim takes slot `slot` of `building` (Building+55C), with the
     /// slot config's `ZAdjust=`. The reverse index is derived from that slot.
     pub(crate) fn enter_building_slot(&mut self, building: u64, slot: u8, z_adjust: i32) {
-        self.building_slot = Some((building, slot));
+        self.building_link = Some(BuildingLink::Art(building, slot));
         self.z_adjust = z_adjust;
-    }
-
-    /// The reverse index of the building slot that holds this anim, rebuilt
-    /// from Building+55C on load.
-    pub(crate) fn index_building_slot(&mut self, building: u64, slot: u8) {
-        self.building_slot = Some((building, slot));
     }
 
     /// The building slot leaves the anim: the index is cleared and returned.
     pub(crate) fn take_building_slot(&mut self) -> Option<(u64, u8)> {
-        self.building_slot.take()
+        let slot = self.building_slot()?;
+        self.building_link = None;
+        Some(slot)
     }
 
-    /// The reverse index of the Building+5C8 damage-fire slot that holds
-    /// this anim, rebuilt on load.
-    pub(crate) fn index_damage_fire_slot(&mut self, building: u64, slot: u8) {
-        self.damage_fire_slot = Some((building, slot));
+    pub(super) fn enter_damage_fire_slot(&mut self, building: u64, slot: u8) {
+        self.building_link = Some(BuildingLink::DamageFire(building, slot));
     }
 
-    /// Drop both derived slot indexes before a rebuild, or when the
-    /// building releases the anim.
-    pub(crate) fn clear_slot_indexes(&mut self) {
-        self.building_slot = None;
-        self.damage_fire_slot = None;
+    pub(super) fn take_damage_fire_slot(&mut self) -> Option<(u64, u8)> {
+        let slot = self.damage_fire_slot()?;
+        self.building_link = None;
+        Some(slot)
     }
 
     /// Anim pause (`0x00425260`): only Anim+19E changes; the absolute frame
@@ -372,6 +366,7 @@ impl AnimObject {
         rate_reload: u16,
         frame_timer: CdTimer,
         reverse: bool,
+        attached_position: crate::rules::art_data::AttachedAnimPosition,
     ) {
         let old_end = self.effective_end.max(1);
         let percent = f64::from(self.runtime.current_frame) / f64::from(old_end);
@@ -383,6 +378,7 @@ impl AnimObject {
         self.runtime.constructor_reverse = reverse;
         self.runtime.rate_reload = rate_reload;
         self.runtime.frame_timer = frame_timer;
+        self.phobos_attached_position = attached_position;
         self.damage_accumulator = NativeF64Bits::POSITIVE_ZERO;
     }
 
@@ -451,20 +447,22 @@ impl AnimObject {
         self.terrain_attached
     }
 
-    pub const fn in_logic_vector(&self) -> bool {
-        self.in_logic_vector
-    }
-
     pub const fn owner_entity(&self) -> Option<u64> {
         self.owner_entity
     }
 
     pub const fn building_slot(&self) -> Option<(u64, u8)> {
-        self.building_slot
+        match self.building_link {
+            Some(BuildingLink::Art(owner, slot)) => Some((owner, slot)),
+            _ => None,
+        }
     }
 
     pub const fn damage_fire_slot(&self) -> Option<(u64, u8)> {
-        self.damage_fire_slot
+        match self.building_link {
+            Some(BuildingLink::DamageFire(owner, slot)) => Some((owner, slot)),
+            _ => None,
+        }
     }
 
     pub const fn start_sound_active(&self) -> bool {
@@ -514,7 +512,7 @@ impl AnimObject {
     /// constructor's ZAdjust and YSortAdjust stay.
     pub(crate) fn enter_ares_firewall_slot(&mut self, building: u64, slot: u8) {
         self.building_anim = true;
-        self.building_slot = Some((building, slot));
+        self.building_link = Some(BuildingLink::Art(building, slot));
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -550,17 +548,17 @@ impl AnimObject {
             terrain_attached: false,
             no_effects: false,
             damage_accumulator: NativeF64Bits::POSITIVE_ZERO,
-            in_logic_vector: false,
             owner_entity: None,
-            building_slot: None,
+            building_link: None,
             building_anim: false,
             invoker: None,
             invoker_house: None,
+            phobos_firepower_mult: NativeF64Bits::ONE,
+            phobos_attached_position: crate::rules::art_data::AttachedAnimPosition::Default,
             from_death_unit: false,
             death_unit_facing: None,
             death_unit_has_turret: false,
             death_unit_turret_facing: None,
-            damage_fire_slot: None,
             completed: false,
             firing_anim: None,
             start_sound_active: false,
@@ -641,7 +639,7 @@ impl AnimObject {
 
     /// Preserve the former field order; the new damage-fire reverse index is
     /// derived from already-hashed Building slots and never enters this fold.
-    pub(crate) fn hash_before_display(&self, hasher: &mut impl std::hash::Hasher) {
+    pub(crate) fn hash_state(&self, scheduled: bool, hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         self.stable_id.hash(hasher);
         self.native_unique_id.hash(hasher);
@@ -660,9 +658,9 @@ impl AnimObject {
         }
         self.use_cell_drawer.hash(hasher);
         self.terrain_attached.hash(hasher);
-        self.in_logic_vector.hash(hasher);
+        scheduled.hash(hasher);
         self.owner_entity.hash(hasher);
-        self.building_slot.hash(hasher);
+        self.building_slot().hash(hasher);
         self.start_sound_active.hash(hasher);
         self.stop_sound_id.hash(hasher);
         self.completed.hash(hasher);
@@ -698,6 +696,10 @@ impl AnimObject {
             self.invoker.hash(hasher);
             self.invoker_house.hash(hasher);
         }
+        if self.phobos_firepower_mult != NativeF64Bits::ONE {
+            b"phobos-anim-firepower-mult-v1".hash(hasher);
+            self.phobos_firepower_mult.hash(hasher);
+        }
         if self.from_death_unit
             || self.death_unit_facing.is_some()
             || self.death_unit_has_turret
@@ -722,12 +724,6 @@ impl AnimObject {
             b"anim-firing-anim-v1".hash(hasher);
             tracking.hash(hasher);
         }
-    }
-}
-
-impl std::hash::Hash for AnimObject {
-    fn hash<H: std::hash::Hasher>(&self, hasher: &mut H) {
-        self.hash_before_display(hasher);
         self.display.hash(hasher);
     }
 }
@@ -776,21 +772,50 @@ pub(crate) fn anim_owner_sort_term(owner: &crate::sim::game_entity::GameEntity) 
     x.wrapping_add(y)
 }
 
+/// `MapClass::GetCellFloorHeight @ 0x00578080` for Phobos's
+/// `AttachedAnimPosition=ground` override in the virtual `GetCoords` hook.
+/// `query_ground_height` rejects only unsupported slope data; fall back to Z=0
+/// rather than panicking on malformed external terrain. With no terrain (a
+/// headless fixture) there is no map cell, so the flat base height 0 applies.
+pub(super) fn phobos_attached_ground_z(
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    x: i32,
+    y: i32,
+) -> i32 {
+    let Some(terrain) = terrain else {
+        return 0;
+    };
+    crate::sim::movement::ground_pose::query_ground_height(
+        &crate::map::resolved_terrain::NativeCellQuery::canonical(terrain),
+        crate::sim::components::DriveCoord { x, y, z: 0 },
+    )
+    .unwrap_or(0)
+}
+
 pub(crate) fn anim_world_coords(
     anim: &AnimObject,
     entities: &crate::sim::entity_store::EntityStore,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> AnimWorldCoord {
-    let Some((owner, owner_status)) = anim
+    let mut coord = if let Some((owner, owner_status)) = anim
         .owner_entity
         .and_then(|id| entities.get_with_status(id))
-    else {
-        return anim.world_coord;
+    {
+        let owner = anim_owner_world_coords(owner, owner_status.on_bridge(), terrain);
+        AnimWorldCoord {
+            x: anim.world_coord.x.wrapping_add(owner.x),
+            y: anim.world_coord.y.wrapping_add(owner.y),
+            z: anim.world_coord.z.wrapping_add(owner.z),
+        }
+    } else {
+        anim.world_coord
     };
-    let owner = anim_owner_world_coords(owner, owner_status.on_bridge(), terrain);
-    AnimWorldCoord {
-        x: anim.world_coord.x.wrapping_add(owner.x),
-        y: anim.world_coord.y.wrapping_add(owner.y),
-        z: anim.world_coord.z.wrapping_add(owner.z),
+    // Phobos `_GetCenterCoords`: attached Ground animations pin Z to the
+    // floor of their final XY on every GetCoords query.
+    if anim.phobos_attached_position == crate::rules::art_data::AttachedAnimPosition::Ground
+        && (anim.owner_entity.is_some() || anim.owner_terrain.is_some())
+    {
+        coord.z = phobos_attached_ground_z(terrain, coord.x, coord.y);
     }
+    coord
 }

@@ -122,7 +122,7 @@ impl Replay {
         // Foot+5C4: the corpus supplies MegaMission 29 with neither a
         // MegaDestination nor a MegaTarget.
         if int(&before["saved_mission"]) == 29 {
-            entity.seldom.mega_mission =
+            *entity.seldom.mega_mission =
                 crate::sim::mission::mega_mission::MegaMission::attack_move(None);
         }
         let miner_id = entity.stable_id();

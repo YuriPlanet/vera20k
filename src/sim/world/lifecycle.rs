@@ -40,17 +40,7 @@ pub(crate) use discovery::techno_discovered_by_viewer;
 pub(crate) use discovery::update_techno_discovery_from_shroud;
 pub(crate) use limbo::raise_factory_building_limbo;
 pub(crate) use limbo::restore_factory_building_limbo;
-pub(crate) use logic_objects::classify_object;
 pub(crate) use logic_objects::conceal_anim;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use logic_objects::conceal_particle_system;
-pub(in crate::sim::world) use logic_objects::conceal_spotlight_logic;
-#[cfg(debug_assertions)]
-pub(in crate::sim::world) use logic_objects::logic_membership_flag;
-#[cfg(debug_assertions)]
-pub(in crate::sim::world) use logic_objects::object_store_holds;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use logic_objects::register_live_object;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use logic_objects::register_open_topped_passenger;
 pub(crate) use logic_objects::register_projectile;
@@ -61,9 +51,6 @@ pub(crate) use logic_objects::register_wave;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use logic_objects::reveal_particle_system;
 pub(crate) use logic_objects::reveal_voxel_anim;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use logic_objects::unregister_live_object;
-pub(crate) use logic_objects::unregister_non_entity_object;
 pub(crate) use placement::MarkPut;
 pub(crate) use placement::base_reservation_house_index;
 pub(crate) use placement::begin_mark_entity_put;
@@ -1050,7 +1037,6 @@ pub enum LifecycleTestEvent {
     },
     RevealDisplayBoundary,
     LogicAppended,
-    LogicMembershipSet,
     ConcealDeselected,
     ConcealDestroyNotifyBoundary {
         stable_id: u64,

@@ -86,7 +86,7 @@ fn native_trigger_reveal_initial_event48_tags_receive_neutral_discovery_dispatch
         let chain = sim.trigger_runtime.tag(tag).unwrap().triggers.clone();
         assert_eq!(chain.len(), 1);
         let trigger = sim.trigger_runtime.trigger(chain[0]).unwrap();
-        let events = &sim.trigger_runtime.definitions.trigger_types[trigger.type_index].events;
+        let events = &sim.trigger_runtime.tables().trigger_types[trigger.type_index].events;
         assert_eq!(events.len(), 1);
         assert_eq!(
             json!(events[0].condition.kind),

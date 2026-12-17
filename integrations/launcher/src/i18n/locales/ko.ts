@@ -266,6 +266,9 @@ export const KO_LOCALE: ExtraLocaleBundle = {
     },
     countries: {
       Random: '무작위',
+      RandomAllies: '무작위 연합군',
+      RandomSoviets: '무작위 소련군',
+      RandomSideUnavailable: '선택한 진영에 플레이 가능한 국가가 없습니다. 다른 국가를 선택하세요.',
       America: '미국',
       Korea: '대한민국',
       France: '프랑스',
@@ -457,6 +460,8 @@ export const KO_LOCALE: ExtraLocaleBundle = {
       playersVsAi: '플레이어 대 AI',
       aiTeamsN: (n) => `AI ${n}팀`,
       freeForAll: '팀 없음',
+      westEast: '서쪽 대 동쪽',
+      northSouth: '북쪽 대 남쪽',
       fillEasyAi: 'AI로 채우기 · 쉬움',
       fillNormalAi: 'AI로 채우기 · 보통',
       fillHardAi: 'AI로 채우기 · 매우 어려움',
@@ -475,6 +480,8 @@ export const KO_LOCALE: ExtraLocaleBundle = {
         fewAi: (n) => `AI ${n}개 이상 필요`,
         noFreeTeam: '남은 팀 없음',
         modeNeedsTeams: '이 모드는 팀이 필요함',
+        mapStartsNeeded: '플레이어마다 다른 시작 위치 필요',
+        startsAligned: '시작 위치가 일렬로 배치됨',
       },
     },
     maps: {

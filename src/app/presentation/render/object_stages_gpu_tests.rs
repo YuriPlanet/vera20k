@@ -11,7 +11,7 @@ use super::object_stages::SERIAL;
 use crate::render::batch::{BatchRenderer, InstanceBufferPool, SpriteInstance};
 use crate::render::combat_light::{CombatLightDrawRecord, CombatLightRenderer};
 use crate::render::draw_state::DrawState;
-use crate::render::sprite_atlas::{SpriteAtlas, SpriteAtlasPage};
+use crate::render::sprite_atlas::SpriteAtlas;
 use crate::render::surface_line::{SurfaceDraw, SurfaceLineViewport};
 use crate::render::tactical_draw_plan::{
     BlitPolicy, ObjectDraw, RenderZPolicy, SpriteEncoding, TacticalLayer,
@@ -112,8 +112,8 @@ fn animated_base_replays_in_fixed_passes_with_strict_order_pixels() {
     let dv = depth.create_view(&Default::default());
     let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
     terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
-    let page = |rgba: &[u8], index: &[u8]| SpriteAtlasPage {
-        texture: batch.create_texture_on_device(&gpu.device, &gpu.queue, rgba, 2, 1, Some(index)),
+    let page = |rgba: &[u8], index: &[u8]| {
+        batch.create_texture_on_device(&gpu.device, &gpu.queue, rgba, 2, 1, Some(index))
     };
     let atlas = SpriteAtlas::from_test_pages(vec![
         page(&[40, 90, 200, 255, 30, 160, 60, 255], &[1, 2]),
@@ -262,8 +262,8 @@ fn overlapping_bodies_and_shadows_share_passes_with_strict_order_pixels() {
     let depth = gpu.target(SIZE, wgpu::TextureFormat::Depth32Float);
     let dv = depth.create_view(&Default::default());
     let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
-    let page = |rgba: &[u8], index: &[u8]| SpriteAtlasPage {
-        texture: batch.create_texture_on_device(&gpu.device, &gpu.queue, rgba, 2, 1, Some(index)),
+    let page = |rgba: &[u8], index: &[u8]| {
+        batch.create_texture_on_device(&gpu.device, &gpu.queue, rgba, 2, 1, Some(index))
     };
     let atlas = SpriteAtlas::from_test_pages(vec![
         page(&[40, 90, 200, 255, 30, 160, 60, 255], &[1, 2]),
@@ -454,8 +454,8 @@ fn effects_between_sprites_replay_in_fixed_passes_with_strict_order_pixels() {
         .collect();
     assert_eq!(layer.line_batches.len(), 12, "each store follows a light");
     let layer = &layers[2];
-    let page = |rgba: &[u8], index: &[u8]| SpriteAtlasPage {
-        texture: batch.create_texture_on_device(&gpu.device, &gpu.queue, rgba, 2, 1, Some(index)),
+    let page = |rgba: &[u8], index: &[u8]| {
+        batch.create_texture_on_device(&gpu.device, &gpu.queue, rgba, 2, 1, Some(index))
     };
     let atlas =
         SpriteAtlas::from_test_pages(vec![page(&[40, 90, 200, 255, 30, 160, 60, 255], &[1, 2])]);
@@ -666,16 +666,14 @@ fn overlapping_translucent_smoke_plume_matches_strict_order_in_minimal_passes() 
                 &palette,
             )
         } else {
-            let smoke_page = SpriteAtlasPage {
-                texture: batch.create_texture_on_device(
-                    &gpu.device,
-                    &gpu.queue,
-                    &rgba,
-                    tex_w,
-                    tex_h,
-                    Some(&indices),
-                ),
-            };
+            let smoke_page = batch.create_texture_on_device(
+                &gpu.device,
+                &gpu.queue,
+                &rgba,
+                tex_w,
+                tex_h,
+                Some(&indices),
+            );
             (SpriteAtlas::from_test_pages(vec![smoke_page]), 0)
         };
         let layers = lower_object_instances(make_scene(source_palette).into());
@@ -781,16 +779,7 @@ fn multi_wave_multi_atlas_and_near_one_zoom_translucent_shps_match_strict_order(
                 }
             }
         }
-        SpriteAtlasPage {
-            texture: batch.create_texture_on_device(
-                &gpu.device,
-                &gpu.queue,
-                &rgba,
-                tex_w,
-                tex_h,
-                Some(&indices),
-            ),
-        }
+        batch.create_texture_on_device(&gpu.device, &gpu.queue, &rgba, tex_w, tex_h, Some(&indices))
     };
 
     let make_scene = || -> Vec<OwnedPlannedObject> {

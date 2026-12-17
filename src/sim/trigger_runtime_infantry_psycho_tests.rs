@@ -100,12 +100,12 @@ fn run(
 ) -> bool {
     let typ = sim
         .trigger_runtime
-        .definitions
+        .tables()
         .trigger_types
         .iter()
         .position(|t| t.id == "CONTROL")
         .unwrap();
-    let action = sim.trigger_runtime.definitions.trigger_types[typ].actions[0].clone();
+    let action = sim.trigger_runtime.tables().trigger_types[typ].actions[0].clone();
     sim.apply_live_trigger_action(
         &action,
         TriggerActionContext {
@@ -176,11 +176,7 @@ fn go_berzerk_admission_uses_live_trigger_identity_and_the_infantry_array() {
                 }),
             );
         }
-        let control = sim
-            .trigger_runtime
-            .definitions
-            .tag_type("CONTROLTAG")
-            .unwrap();
+        let control = sim.trigger_runtime.tag_type_for_test("CONTROLTAG").unwrap();
         let tag = shared_trigger_tag(
             &sim.session,
             &mut sim.scenario_rng,
@@ -188,11 +184,7 @@ fn go_berzerk_admission_uses_live_trigger_identity_and_the_infantry_array() {
             control,
         );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
-        let (_, mut hot) = sim
-            .substrate
-            .entities
-            .hot_slot_mut_for_test(actor)
-            .unwrap();
+        let (_, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(actor).unwrap();
         match variant {
             "dead" => hot
                 .status_mut()
@@ -361,6 +353,7 @@ fn psycho_stops_the_cell_on_an_ally_while_hunt_still_sees_the_enemy_behind_it() 
             crate::sim::combat::line_of_fire::LineOfFireInputs::terrain_only(),
             None,
             None,
+            None,
         )
         .object()
     };
@@ -372,11 +365,7 @@ fn psycho_stops_the_cell_on_an_ally_while_hunt_still_sees_the_enemy_behind_it() 
         actor,
         Some("CONTROLTAG"),
     );
-    let typ = sim
-        .trigger_runtime
-        .definitions
-        .tag_type("CONTROLTAG")
-        .unwrap();
+    let typ = sim.trigger_runtime.tag_type_for_test("CONTROLTAG").unwrap();
     let tag = shared_trigger_tag(
         &sim.session,
         &mut sim.scenario_rng,
@@ -422,6 +411,7 @@ fn attack_friendlies_is_consumed_by_the_shared_ground_and_flat_scans() {
                 mask,
                 None,
                 crate::sim::combat::line_of_fire::LineOfFireInputs::terrain_only(),
+                None,
                 None,
                 None,
             )

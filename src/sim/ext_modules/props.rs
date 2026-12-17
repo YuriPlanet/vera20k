@@ -279,12 +279,7 @@ impl Reader<'_> {
                 Some(_) => return (0, Status::Unsupported),
             },
             "DisguiseType" | "DisguiseOwner" => {
-                let Some(disguise) = entity
-                    .seldom
-                    .disguise
-                    .as_ref()
-                    .filter(|disguise| disguise.is_disguised())
-                else {
+                let Some(disguise) = entity.active_disguise() else {
                     return (0, Status::Ok);
                 };
                 if name == "DisguiseOwner" {

@@ -240,6 +240,7 @@ body:has(#main-stage select[data-dropdown-open], footer select[data-dropdown-ope
 #skirmish-footer-actions { margin-top:14px; }
 #skirmish-footer-actions button { padding-inline:24px; font-size:15px; height:48px; }
 .roster-row button[data-sk-rm] { opacity:.64; }
+.roster-row .sk-country-sides { width:146px; }
 .roster-row button[data-sk-rm]:hover { opacity:1; }
 [data-scroll-key=sk-roster-scroll] .roster-row {
   height:auto; min-height:2rem; flex-wrap:wrap; row-gap:6px; padding-block:5px;
@@ -254,6 +255,7 @@ body:has(#main-stage select[data-dropdown-open], footer select[data-dropdown-ope
 @media (max-width:1400px) {
   #sk-team-bar { padding:7px; }
   #sk-team-bar .inline-select, .roster-row .inline-select { font-size:13px; max-width:110px; }
+  .roster-row .inline-select.sk-country-sides { max-width:132px; padding-inline-start:4px; font-size:12px; }
   [data-scroll-key=sk-roster-scroll] { padding-inline:10px; }
   [data-scroll-key=sk-roster-scroll] .roster-row {
     height:auto; min-height:40px; padding:6px 9px; gap:3px; flex-wrap:wrap;

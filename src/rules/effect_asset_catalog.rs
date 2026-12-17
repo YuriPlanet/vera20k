@@ -533,6 +533,25 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
     // AnimType constructors even when no other producer names them. The
     // keys are ignored while Phobos is off, so their art stays unbound then.
     if rules.phobos() {
+        // Phobos `[AudioVisual] SmallFire=`/`LargeFire=` and AnimTypeExt fire
+        // and water-impact lists are constructor roots even when no other list
+        // names them.
+        insert(&rules.general.small_fire.name);
+        insert(&rules.general.large_fire.name);
+        for anim_type in &rules.anim_type_names {
+            let Some(config) = rules.art().anim_runtime_config(anim_type) else {
+                continue;
+            };
+            for name in config
+                .phobos_wake_anim
+                .iter()
+                .chain(config.phobos_splash_anims.iter().flatten())
+                .chain(&config.phobos_small_fire_anims)
+                .chain(&config.phobos_large_fire_anims)
+            {
+                insert(name);
+            }
+        }
         for name in [
             rules.general.wake_grapple.as_deref(),
             rules.general.wake_sinking.as_deref(),

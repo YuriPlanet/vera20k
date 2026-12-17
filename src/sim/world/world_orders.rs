@@ -25,7 +25,6 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
-use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::navcom::navigation_target_coordinate;
 use crate::sim::occupancy::OccupancyGrid;
@@ -427,16 +426,7 @@ impl Simulation {
                     None,
                     context.reborrow(),
                 );
-                crate::sim::radio::transmit_object_message_to_contact(
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.house_alliances,
-                    &self.houses,
-                    &self.ares_tunnels,
-                    &self.terrain_objects,
-                    self.map.resolved_terrain.as_ref(),
-                    self.session.binary_frame(),
-                    &mut self.lifecycle_test_events,
+                self.transmit_object_message_to_contact(
                     target_id,
                     crate::sim::radio::RadioMessage::Break,
                     rules,
@@ -658,9 +648,11 @@ pub fn click_order_receivers(entities: &EntityStore, selection: &[u64], ares: bo
         .iter()
         .copied()
         .filter(|&id| {
-            !entities.get_with_status(id).is_some_and(|(entity, status)| {
-                entity.berserk().is_active() || (ares && status.is_offline())
-            })
+            !entities
+                .get_with_status(id)
+                .is_some_and(|(entity, status)| {
+                    entity.berserk().is_active() || (ares && status.is_offline())
+                })
         })
         .collect()
 }
@@ -804,20 +796,32 @@ pub fn unit_repair_action_with(
     if !alliances.is_allied(interner, actor.owner(), target.owner()) {
         return Some(UnitRepairAction::Move);
     }
+    let heal_warhead = heal_warhead_against(
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        terrain,
+        overlays,
+        binary_frame,
+        actor_id,
+        target_id,
+        rules,
+    );
+    let damaged = !target_core.health().is_full(target_type.strength)
+        || crate::sim::shield::shield_blocks_healing_target(rules, target, heal_warhead);
     if rules.ares() {
         return ares_unit_heal_arm(
             occupancy,
             entities,
             interner,
-            terrain_objects,
-            alliances,
             terrain,
-            overlays,
-            binary_frame,
             actor_id,
             target_id,
             keys,
             rules,
+            damaged,
+            heal_warhead,
         );
     }
     vanilla_unit_heal_arm(
@@ -830,6 +834,7 @@ pub fn unit_repair_action_with(
         target_core,
         target_type,
         rules,
+        damaged,
     )
 }
 
@@ -844,6 +849,7 @@ fn vanilla_unit_heal_arm(
     target_core: crate::sim::entity_store::HotCore,
     target_type: &crate::rules::object_type::ObjectType,
     rules: &RuleSet,
+    damaged: bool,
 ) -> Option<UnitRepairAction> {
     let target_status = target_core.status();
     // The target's vt+80 (`0x0073FDBD`); every GameEntity is a Techno
@@ -881,7 +887,7 @@ fn vanilla_unit_heal_arm(
         return None;
     }
     // Rules+16F8 is the fixed 1.0 threshold, not an INI condition key.
-    (!target_core.health().is_full(target_type.strength)).then_some(UnitRepairAction::Repair)
+    damaged.then_some(UnitRepairAction::Repair)
 }
 
 /// `0x0073FDE1..0x0073FE06`: an Aircraft (WhatAmI 2) whose GetCoords
@@ -912,11 +918,11 @@ fn aircraft_rests_on_building(
     })
 }
 
-/// Ares' heal arms (`1004E5A0`, `1004E2E0`): the Verses of the warhead of
-/// the weapon the healer would pick against `target_id` (SelectWeapon,
-/// GetWeapon) for the target's armor
-/// (`WarheadTypeExt::ExtData::GetVerses`) is above 0.
-fn ares_heal_verses_positive(
+/// The warhead of the weapon the healer would pick against `target_id`
+/// (SelectWeapon, GetWeapon), used by both the Phobos shield-target heal
+/// checks and Ares' heal arms (`1004E5A0`, `1004E2E0`), whose Verses for the
+/// target's armor must be above 0.
+fn heal_warhead_against<'a>(
     entities: &EntityStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -926,19 +932,18 @@ fn ares_heal_verses_positive(
     binary_frame: u32,
     actor_id: u64,
     target_id: u64,
-    rules: &RuleSet,
-) -> bool {
-    let (Some((actor_slot, actor)), Some(target)) = (
-        entities.get_in_hot_slot(actor_id),
-        entities.get(target_id),
-    ) else {
-        return false;
+    rules: &'a RuleSet,
+) -> Option<&'a crate::rules::warhead_type::WarheadType> {
+    let (Some((actor_slot, actor)), Some(target)) =
+        (entities.get_in_hot_slot(actor_id), entities.get(target_id))
+    else {
+        return None;
     };
-    let (Some(actor_type), Some(target_type)) = (
+    let (Some(actor_type), Some(_target_type)) = (
         interner.object_type(actor.type_ref(), rules),
         interner.object_type(target.type_ref(), rules),
     ) else {
-        return false;
+        return None;
     };
     let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
     combat::combat_weapon::select_weapon_index_against_in_query(
@@ -959,7 +964,15 @@ fn ares_heal_verses_positive(
         combat::combat_weapon::get_weapon(actor, actor_type, index, entities, rules, interner)
     })
     .and_then(|weapon| rules.weapon_warhead(weapon))
-    .is_some_and(|warhead| {
+}
+
+/// Ares' heal arms require the selected warhead's Verses against the target's
+/// armor to be above 0.
+fn heal_verses_positive(
+    target_type: &crate::rules::object_type::ObjectType,
+    warhead: Option<&crate::rules::warhead_type::WarheadType>,
+) -> bool {
+    warhead.is_some_and(|warhead| {
         f64::from_bits(
             warhead
                 .interaction(target_type.armor_id())
@@ -982,15 +995,13 @@ fn ares_unit_heal_arm(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    alliances: &HouseAlliances,
     terrain: Option<&ResolvedTerrainGrid>,
-    overlays: Option<&OverlayGrid>,
-    binary_frame: u32,
     actor_id: u64,
     target_id: u64,
     keys: HealArmKeys,
     rules: &RuleSet,
+    damaged: bool,
+    heal_warhead: Option<&crate::rules::warhead_type::WarheadType>,
 ) -> Option<UnitRepairAction> {
     if keys.guard_area {
         return None;
@@ -999,22 +1010,11 @@ fn ares_unit_heal_arm(
     if target_id == actor_id || keys.force_move {
         return select;
     }
-    let (target, target_core) = entities.get_with_core(target_id)?;
+    let (target, _target_core) = entities.get_with_core(target_id)?;
     let target_type = interner.object_type(target.type_ref(), rules)?;
-    if target_core.health().is_full(target_type.strength)
+    if !damaged
         || aircraft_rests_on_building(occupancy, terrain, target)
-        || !ares_heal_verses_positive(
-            entities,
-            interner,
-            terrain_objects,
-            alliances,
-            terrain,
-            overlays,
-            binary_frame,
-            actor_id,
-            target_id,
-            rules,
-        )
+        || !heal_verses_positive(target_type, heal_warhead)
     {
         return select;
     }
@@ -1180,24 +1180,23 @@ pub fn infantry_heal_action_with(
     if !alliances.is_allied(interner, actor.owner(), target.owner()) {
         return Some(InfantryHealAction::AttackSupport);
     }
-    let damaged = !target_core.health().is_full(target_type.strength);
+    let heal_warhead = heal_warhead_against(
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        terrain,
+        overlays,
+        binary_frame,
+        actor_id,
+        target_id,
+        rules,
+    );
+    let damaged = !target_core.health().is_full(target_type.strength)
+        || crate::sim::shield::shield_blocks_healing_target(rules, target, heal_warhead);
     let infantry = target.category() == EntityCategory::Infantry;
     if rules.ares() {
-        if damaged
-            && !keys.force_move
-            && ares_heal_verses_positive(
-                entities,
-                interner,
-                terrain_objects,
-                alliances,
-                terrain,
-                overlays,
-                binary_frame,
-                actor_id,
-                target_id,
-                rules,
-            )
-        {
+        if damaged && !keys.force_move && heal_verses_positive(target_type, heal_warhead) {
             return Some(InfantryHealAction::Heal {
                 organic: target_type.organic || infantry,
             });
@@ -1401,11 +1400,13 @@ fn unit_building_click_action_with(
                 EntryClickAction::NoEnter
             });
         }
-        Some(if target_obj.grinding || (rules.ra2() && target_obj.cloning) {
-            EntryClickAction::Grind
-        } else {
-            EntryClickAction::Enter
-        })
+        Some(
+            if target_obj.grinding || (rules.ra2() && target_obj.cloning) {
+                EntryClickAction::Grind
+            } else {
+                EntryClickAction::Enter
+            },
+        )
     }
 }
 
@@ -3287,7 +3288,8 @@ impl Simulation {
         if infantry.navigation.nav_com().is_some() {
             return Ok(BuildingEntryResult::default());
         }
-        if self.substrate.entities.mission_at(slot).current().known() != Some(MissionType::AreaGuard)
+        if self.substrate.entities.mission_at(slot).current().known()
+            != Some(MissionType::AreaGuard)
         {
             self.infantry_enter_idle_mode(id, rules, registry, frame_effects);
         }
@@ -3408,9 +3410,9 @@ impl Simulation {
                         .get(&building.owner())
                         .is_some_and(|house| house.multiplay_passive()));
             let full = building_hot.health().current() == object.strength;
-            let refused_capture =
-                building_hot.mission().current().known() == Some(MissionType::Selling)
-                    || building_status.is_warped_out();
+            let refused_capture = building_hot.mission().current().known()
+                == Some(MissionType::Selling)
+                || building_status.is_warped_out();
             let capturable = object.capturable;
             let native_type_index = self
                 .interner
@@ -3853,33 +3855,7 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), super::FrameAdvanceError> {
-        assign_null_destination(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &*self.team_script_vm,
-            &self.houses,
-            self.map.zone_grid.as_ref(),
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.ares_tunnels,
-            &self.trigger_runtime,
-            infantry_id,
-            rules,
-        );
+        self.assign_null_destination(infantry_id, rules);
         self.apply_call_follow_ups(rules, frame_effects);
         self.scatter_from_building(infantry_id, building_id, rules, registry, frame_effects)
     }

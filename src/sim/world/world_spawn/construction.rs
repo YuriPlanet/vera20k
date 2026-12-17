@@ -4,7 +4,6 @@
 //! callers share one constructor. Child allocation still belongs to the parent
 //! store transaction in world_spawn, after these manager descriptors exist.
 
-use super::GeneratedTechnoInitError;
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::object_type::ObjectType;
@@ -13,12 +12,11 @@ use crate::sim::animation::{Animation, SequenceKind};
 use crate::sim::ares_veterancy::apply_ares_academy;
 use crate::sim::combat::Health;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::game_entity::{GameEntity, TechnoConstructorInit};
+use crate::sim::game_entity::{ActorInit, GameEntity};
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternKey, InternedId, StringInterner};
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::native_identity::NativeUniqueIdCursor;
-use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::vision::sight_radius;
@@ -84,15 +82,12 @@ pub(super) fn construct_runtime_techno<'k>(
     facing: u8,
     z: u8,
     rules: &RuleSet,
-    init: TechnoConstructorInit,
-) -> Result<Option<(GameEntity, crate::sim::entity_store::HotRow)>, GeneratedTechnoInitError> {
+) -> Option<(GameEntity, crate::sim::entity_store::HotRow)> {
     let type_id = type_id.into();
-    let Some(obj) = interner.key_object_type(type_id, rules) else {
-        return Ok(None);
-    };
+    let obj = interner.key_object_type(type_id, rules)?;
     let owner = interner.intern_key(owner.into());
     let type_id = interner.intern_key(type_id);
-    construct_resolved_runtime_techno(
+    Some(construct_resolved_runtime_techno(
         substrate,
         interner,
         session,
@@ -108,8 +103,7 @@ pub(super) fn construct_runtime_techno<'k>(
         facing,
         z,
         rules,
-        init,
-    )
+    ))
 }
 
 /// Whether Phobos' `BuildingStartFacing` rules a building's start direction:
@@ -184,8 +178,7 @@ pub(super) fn construct_resolved_runtime_techno(
     facing: u8,
     z: u8,
     rules: &RuleSet,
-    init: TechnoConstructorInit,
-) -> Result<Option<(GameEntity, crate::sim::entity_store::HotRow)>, GeneratedTechnoInitError> {
+) -> (GameEntity, crate::sim::entity_store::HotRow) {
     // Native class constructors copy signed type Strength unchanged.
     // Original copy slices: object_health corpus / constructors.
     let health = Health::new(obj.strength);
@@ -196,26 +189,20 @@ pub(super) fn construct_resolved_runtime_techno(
     let uses_voxel = GameEntity::object_uses_voxel(interner.resolve(type_iid), obj, rules);
     let sight_range = sight_radius(obj.sight, rules.ares());
     let stable_id = substrate.allocate_stable_id();
-    let techno_ctor_random_word = super::resolve_techno_constructor_word(&mut *rng, init, None)?;
-    let native_unique_id = next_native_runtime_id(native_unique_ids_slot);
-
-    let (mut ge, mut hot) = GameEntity::new_at_frame_from_constructor_word(
-        stable_id,
-        native_unique_id,
-        rx,
-        ry,
+    let (mut ge, mut hot) = GameEntity::construct(ActorInit {
+        identity: super::SpawnIdentity::fresh(stable_id, rng, native_unique_ids_slot),
+        cell: (rx, ry),
         z,
         facing,
-        owner_iid,
-        health,
-        type_iid,
+        owner: owner_iid,
+        type_ref: type_iid,
         category,
-        0, // veterancy = rookie for production spawns
-        sight_range,
-        uses_voxel,
-        session.binary_frame(),
-        techno_ctor_random_word,
-    );
+        health,
+        veterancy: 0,
+        vision_range: sight_range,
+        is_voxel: uses_voxel,
+        frame: session.binary_frame(),
+    });
 
     Simulation::install_techno_components(
         &mut *interner,
@@ -225,7 +212,7 @@ pub(super) fn construct_resolved_runtime_techno(
         &mut substrate.spawn_managers,
         &mut ge,
         &mut hot,
-        Some(obj),
+        obj,
         rules,
         ComponentOrigin::Runtime,
     );
@@ -253,7 +240,7 @@ pub(super) fn construct_resolved_runtime_techno(
     {
         ge.seldom.ares.ares_initial_payload.mark_created();
     }
-    Ok(Some((ge, hot)))
+    (ge, hot)
 }
 
 /// Phobos `TechnoClass_Init` (`0x6F42F7`): whether a new techno's first
@@ -267,13 +254,12 @@ pub(super) fn construct_resolved_runtime_techno(
 /// the original RNG stream; Phobos draws one for every techno it initializes.
 fn distribute_targeting_frame_extra(
     ge: &GameEntity,
-    obj: Option<&ObjectType>,
+    obj: &ObjectType,
     session: &ScenarioSession,
     houses: &Houses,
     rng: &mut SimRng,
     rules: &RuleSet,
 ) -> Option<u32> {
-    let obj = obj?;
     if !rules.phobos() {
         return None;
     }
@@ -294,6 +280,76 @@ fn distribute_targeting_frame_extra(
     Some(rng.next_range_i32_inclusive(0, 15) as u32)
 }
 
+/// Apply the type and country lists against the same starting state.
+/// Publish their combined modifiers once, before the first turn.
+fn attach_starting_effects(
+    ge: &mut GameEntity,
+    obj: &ObjectType,
+    country: Option<&str>,
+    frame: u32,
+    rules: &RuleSet,
+) {
+    let mut initial = crate::sim::attach_effect::AttachEffectList::default();
+    let invulnerability = ge.invulnerability().copied();
+    let incoming = crate::sim::attach_effect::AttachEffectDurationFactors {
+        firepower: 1.0,
+        armor: f64::from_bits(ge.armor_multiplier().bits()) * ge.phobos_armor_multiplier(),
+    };
+    let mut attached = crate::sim::attach_effect::attach_initial_effects(
+        &mut initial,
+        ge.category().into(),
+        invulnerability.as_ref(),
+        obj,
+        rules,
+        frame,
+        None,
+        &[],
+        incoming,
+    );
+    if let Some(country) = country {
+        attached += crate::sim::attach_effect::attach_country_effects(
+            &mut initial,
+            ge.category().into(),
+            invulnerability.as_ref(),
+            obj,
+            rules,
+            frame,
+            country,
+            &[],
+            incoming,
+        );
+    }
+    ge.set_phobos_attach_effects(initial);
+    if attached > 0 {
+        ge.recalculate_phobos_stat_multipliers(rules.attach_effect_types().types());
+    }
+}
+
+/// Country lists can promote any matching type. Spy bonuses require a
+/// trainable type. Ares also grants naval, aircraft and building bonuses.
+fn starts_veteran(
+    house: &crate::sim::house_state::HouseState,
+    interner: &StringInterner,
+    category: EntityCategory,
+    obj: &ObjectType,
+    rules: &RuleSet,
+) -> bool {
+    if rules.country_starts_veteran(interner.resolve(house.house_type_id()), obj) {
+        return true;
+    }
+    obj.trainable
+        && match category {
+            EntityCategory::Infantry => house.veteran_infantry(),
+            EntityCategory::Unit if obj.naval => rules.ares() && house.naval_veterancy(),
+            EntityCategory::Unit => house.veteran_units(),
+            EntityCategory::Aircraft => rules.ares() && house.aircraft_veterancy(),
+            EntityCategory::Structure => {
+                (house.veteran_units() && !obj.naval && obj.undeploys_into.is_some())
+                    || (rules.ares() && house.building_veterancy())
+            }
+        }
+}
+
 impl Simulation {
     pub(super) fn install_techno_components(
         interner: &mut StringInterner,
@@ -303,57 +359,18 @@ impl Simulation {
         spawn_managers: &mut crate::sim::spawn_manager::SpawnManagerStore,
         ge: &mut GameEntity,
         hot: &mut crate::sim::entity_store::HotRow,
-        obj: Option<&ObjectType>,
+        obj: &ObjectType,
         rules: &RuleSet,
         origin: ComponentOrigin,
     ) {
         let category = ge.category();
         let initial = hot.body_facing().destination();
         let uses_voxel = ge.is_voxel();
-        // Phobos attaches the type's AttachEffect.AttachTypes at creation,
-        // before the object can be observed or act. The list mutably borrows
-        // the entity, so the gate's target facts are read first. The owner
-        // country's list attaches in the same step, as
-        // `TechnoExt::InitializeAttachEffects` does.
-        let mut attached = 0;
-        if let Some(obj) = obj {
-            let mut initial = crate::sim::attach_effect::AttachEffectList::default();
-            let invulnerability = ge.invulnerability().copied();
-            let frame = session.binary_frame();
-            let incoming = crate::sim::attach_effect::AttachEffectDurationFactors {
-                firepower: 1.0,
-                armor: f64::from_bits(ge.armor_multiplier().bits()) * ge.phobos_armor_multiplier(),
-            };
-            attached = crate::sim::attach_effect::attach_initial_effects(
-                &mut initial,
-                category.into(),
-                invulnerability.as_ref(),
-                obj,
-                rules,
-                frame,
-                None,
-                &[],
-                incoming,
-            );
-            if let Some(country) = houses.get(&ge.owner()).and_then(|house| house.country()) {
-                let country = interner.resolve(country).to_owned();
-                attached += crate::sim::attach_effect::attach_country_effects(
-                    &mut initial,
-                    category.into(),
-                    invulnerability.as_ref(),
-                    obj,
-                    rules,
-                    frame,
-                    &country,
-                    &[],
-                    incoming,
-                );
-            }
-            ge.set_phobos_attach_effects(initial);
-        }
-        if attached > 0 {
-            ge.recalculate_phobos_stat_multipliers(rules.attach_effect_types().types());
-        }
+        let house = houses.get(&ge.owner());
+        let country = house
+            .and_then(|house| house.country())
+            .map(|id| interner.resolve(id));
+        attach_starting_effects(ge, obj, country, session.binary_frame(), rules);
         // InitManagers6F3F40 classifies the owner after construction; it does
         // not manufacture either discovery-history byte. The launch-owned
         // current house is distinct from the notification/viewer binding.
@@ -361,7 +378,7 @@ impl Simulation {
         ge.seldom.discovery.classify_owner(owner_is_playing);
 
         if rules.ares() {
-            ge.initialize_factory_country(houses.get(&ge.owner()).and_then(|house| {
+            ge.initialize_factory_country(house.and_then(|house| {
                 crate::sim::factory_owners::parent_or_self_country(
                     rules,
                     interner.resolve(house.house_type_id()),
@@ -373,8 +390,7 @@ impl Simulation {
         // array index (+0xB8), not its House registration index. Capture and
         // snapshot restoration retain this value; only construction runs here.
         if category == EntityCategory::Structure
-            && let Some(country) = houses.get(&ge.owner()).and_then(|house| house.country())
-            && let Some(index) = rules.country_index(interner.resolve(country))
+            && let Some(index) = country.and_then(|name| rules.country_index(name))
         {
             ge.initialize_building_loss_index(i32::from(index.0));
         }
@@ -383,8 +399,7 @@ impl Simulation {
         // Phobos `TechnoClass_Init` (`Hooks.cpp:297..301`): allocate the
         // ShieldClass only when the bound type resolves and its `Strength` is
         // above zero; `SetHP(InitialStrength.Get(Strength))` clamps at creation.
-        if let Some(object) = obj
-            && let Some(name) = object.shield_type()
+        if let Some(name) = obj.shield_type()
             && let Some(ty) = rules.shield_type(name)
             && ty.strength() > 0
         {
@@ -400,10 +415,8 @@ impl Simulation {
         // (`BuildingClass::Init`, `0x00442CA5`, without testing `Turret=`: a
         // turretless building's `+0x388` is the body Mission_Attack aims and
         // ReceiveDamage's retaliation turns); 127 for infantry (`0x00517BC5`).
-        if let Some(obj) = obj {
-            hot.configure_body_facing_rot(category, obj.turret_rot);
-        }
-        if let Some(obj) = obj.filter(|obj| GameEntity::type_has_secondary_facing(obj, category)) {
+        hot.configure_body_facing_rot(category, obj.turret_rot);
+        if GameEntity::type_has_secondary_facing(obj, category) {
             // Ares 3.0 UnitClass_CTOR_TurretROT (1004BC40, hook 0x735584) and
             // AircraftClass_Init_TurretROT (10048AC0, hook 0x413FFA) give the
             // secondary controller `TurretROT=`, else `ROT=`.
@@ -444,12 +457,8 @@ impl Simulation {
         // SHP vehicles also need animation for walk/attack frame cycling.
         if !uses_voxel && (category == EntityCategory::Unit || category == EntityCategory::Aircraft)
         {
-            ge.animation = Some(Animation::new(SequenceKind::Stand));
+            hot.install_animation(Animation::new(SequenceKind::Stand));
         }
-        let Some(obj) = obj else {
-            install_authored_bridge(ge, hot, origin);
-            return;
-        };
         if category == EntityCategory::Structure {
             // Building43BCBD..43BCD0 calls Radio65AE60 with the signed
             // NumberOfDocks floored at one. Both authored and runtime objects
@@ -568,7 +577,7 @@ impl Simulation {
         // house's GetDisguise instead, which `side_disguise` answers.
         if obj.can_disguise
             && obj.perma_disguise
-            && let Some(side) = houses.get(&ge.owner()).map(|h| h.side_index())
+            && let Some(side) = house.map(|h| h.side_index())
         {
             let worn = match rules.side_disguise(side) {
                 Some(value) => value.map(|name| interner.intern(name)),
@@ -584,61 +593,15 @@ impl Simulation {
             let frame = session.binary_frame();
             ge.disguise_mut(frame).wear_from_construction(worn, owner);
         }
-        // After the managers, InitFromType makes the object veteran
-        // (`SetVeteran(1)`, `0x00750090`) where its house's spies entered a
-        // factory (`sim::spy_infiltration`): a `Trainable=` infantryman after
-        // a barracks (`+0x2BF`, `0x00517D20..0x00517D51`); after a war
-        // factory (`+0x2C0`) a `Trainable=` unit that is not `Naval=` (the
-        // constructor `0x0073563D..0x00735678` and InitFromType
-        // `0x00746860..0x0074689B` alike) and such a building that undeploys
-        // (`BuildingClass::Init_Managers`, `0x00442CD8..0x00442D0F`).
-        // Country list membership runs first and has no Trainable/Naval
-        // restriction: Infantry517CE7, Unit735604/746827, and the reached
-        // Aircraft InitFromType413F98 called by constructor413E2E.
-        // Aircraft read VeteranAircraft but neither of the spy flags below.
-        // Ares Building Init_Managers442D1B ->100236D0 adds the current
-        // Country's retained VeteranBuildings membership, also without a
-        // Trainable gate. The shared Rules query owns all four categories.
-        // Evidence: tools/rules_oracle/{country_veterancy,ares_country_veterancy}.md.
-        let house = houses.get(&ge.owner());
         if let Some(house) = house
-            && rules.country_starts_veteran(interner.resolve(house.house_type_id()), obj)
+            && starts_veteran(house, interner, category, obj, rules)
         {
-            ge.veterancy.set_veteran();
-        }
-        let veteran = obj.trainable
-            && house.is_some_and(|house| match category {
-                EntityCategory::Infantry => house.veteran_infantry(),
-                EntityCategory::Unit => house.veteran_units() && !obj.naval,
-                EntityCategory::Structure => {
-                    house.veteran_units() && !obj.naval && obj.undeploys_into.is_some()
-                }
-                _ => false,
-            });
-        // Ares 3.0 100237C0, 10023600 and 100236D0 (hooks 0x00735678 and
-        // 0x0074689B, 0x00413FD2, 0x00442D1B): the owner's SpyEffect
-        // veterancy (HouseExt +0x48..+0x4A, `sim::spy_infiltration`) makes a
-        // `Trainable=` naval unit, aircraft or building veteran too.
-        let veteran = if rules.ares() {
-            veteran
-                || obj.trainable
-                    && house.is_some_and(|house| match category {
-                        EntityCategory::Unit => obj.naval && house.naval_veterancy(),
-                        EntityCategory::Aircraft => house.aircraft_veterancy(),
-                        EntityCategory::Structure => house.building_veterancy(),
-                        EntityCategory::Infantry => false,
-                    })
-        } else {
-            veteran
-        };
-        if veteran {
             ge.veterancy.set_veteran();
         }
         // Phobos `TechnoClass_Init` (`0x6F42F7`): a techno the distribution
         // covers starts its first passive scan 45 + 0..=15 frames from now,
         // spreading a mass spawn's scans over 15 frames.
-        if let Some(extra) =
-            distribute_targeting_frame_extra(ge, Some(obj), session, houses, rng, rules)
+        if let Some(extra) = distribute_targeting_frame_extra(ge, obj, session, houses, rng, rules)
         {
             hot.arm_passive_scan_timer(
                 session.binary_frame(),
@@ -655,20 +618,23 @@ impl GameEntity {
         destination: &ObjectType,
         rules: &RuleSet,
     ) {
-        self.refresh_type_projection(Some(destination), rules);
+        self.refresh_type_projection(destination, rules);
     }
 
     /// Derived reads of the live Type pointer. Construction, native bare type
     /// stores and Ares conversion10043740 share these caches without replaying constructors,
     /// manager allocation, passenger setup or discovery-history writes.
-    fn refresh_type_projection(&mut self, object: Option<&ObjectType>, rules: &RuleSet) {
+    fn refresh_type_projection(&mut self, object: &ObjectType, rules: &RuleSet) {
         self.stamp_scoring_flags(TypeProjectionWrite(()), object, rules);
-        if let Some(object) = object {
-            self.seldom.sight.stamp_type_sight(object.sight);
-            self.seldom.crushable_facts = CrushableFacts::stamp(object);
-            self.seldom.removal_facts.stamp_occupier(object.occupier);
-            stamp_building_cell_profile(self, Some(object));
+        self.seldom.sight.stamp_type_sight(object.sight);
+        self.seldom.crushable_facts = CrushableFacts::stamp(object);
+        self.seldom.removal_facts.stamp_occupier(object.occupier);
+        // Keep the building part sparse for units without a spotlight.
+        if self.building.building_light.spotlight_capable() != object.has_spotlight {
+            self.building.building_light.stamp(object.has_spotlight);
         }
+        let category = self.category();
+        self.seldom.type_facts.stamp(category, object);
     }
 
     /// Whether `barrel_facing` models the `+0x3A0` Secondary: a turreted
@@ -698,22 +664,6 @@ fn install_authored_bridge(
         }
         hot.status_mut().on_bridge_mut().store(true);
     }
-}
-
-fn stamp_building_cell_profile(
-    ge: &mut GameEntity,
-    obj: Option<&crate::rules::object_type::ObjectType>,
-) {
-    let Some(obj) = obj else {
-        return;
-    };
-    // Written only on a change, so a type without a spotlight leaves a unit's
-    // building part unwritten.
-    if ge.building.building_light.spotlight_capable() != obj.has_spotlight {
-        ge.building.building_light.stamp(obj.has_spotlight);
-    }
-    let category = ge.category();
-    ge.seldom.type_facts.stamp(category, obj);
 }
 
 /// `Crushable=` and `DeployedCrushable=`, copied when the object is built for

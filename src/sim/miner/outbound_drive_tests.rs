@@ -286,7 +286,7 @@ fn spawn_stock_miner(
     assert!(status.is_object_alive());
     assert!(!status.in_limbo());
     assert!(status.cell_marked());
-    assert!(entity.seldom.in_logic_vector.is_member());
+    assert!(sim.in_logic_vector(entity.stable_id()));
     assert!(sim.live_object_order_snapshot().contains(&id));
     assert_eq!(
         sim.miner_of(entity).expect("miner component").kind,
@@ -376,7 +376,7 @@ fn spawn_stock_refinery(
     assert!(status.is_object_alive());
     assert!(!status.in_limbo());
     assert!(status.cell_marked());
-    assert!(entity.seldom.in_logic_vector.is_member());
+    assert!(sim.in_logic_vector(entity.stable_id()));
     assert!(sim.live_object_order_snapshot().contains(&id));
     id
 }

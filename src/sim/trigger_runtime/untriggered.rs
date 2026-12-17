@@ -107,7 +107,7 @@ pub fn stock_definition(
     kind: StockReferenceKind,
     id: &str,
 ) -> Option<usize> {
-    let definitions = &triggers.definitions;
+    let definitions = triggers.tables();
     match kind {
         StockReferenceKind::Team => definitions
             .team_types
@@ -127,11 +127,7 @@ pub fn stock_definition(
 /// The TeamType ID `index` names (the module API's TeamType ID is the
 /// map definitions' ordinal).
 pub fn stock_team_type_name(triggers: &TriggerRuntime, index: usize) -> Option<&str> {
-    triggers
-        .definitions
-        .team_types
-        .get(index)
-        .map(String::as_str)
+    triggers.tables().team_types.get(index).map(String::as_str)
 }
 
 /// Which definitions [`stock_definition`] searches.

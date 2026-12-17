@@ -249,9 +249,7 @@ pub struct OverlayGrid {
     /// Retained wall and Foot contribution to CellClass+0x122, one byte per
     /// cell. It is the sole wall authority, even when all zero: final wall
     /// identities are never scanned as a substitute.
-    retained_neighbor_counts: crate::util::synced::ChunkedVec<u8>,
-    #[serde(skip, default)]
-    foot_neighbor_changes: crate::sim::sim_geo::NeighborCountChanges,
+    retained_neighbor_counts: crate::util::synced::Synced<Vec<u8>>,
     /// Derived overlay-ID presence counts and bitmask for O(1) wall/crate
     /// checks. `None` after deserialization or `cell_mut_for_test` (answers
     /// conservatively `true`). Never serialized or hashed.
@@ -262,16 +260,12 @@ pub struct OverlayGrid {
     #[serde(skip, default)]
     dirty_cells: Vec<(u16, u16)>,
     /// Test-only epoch bumped by mutators that can change overlay identity or
-    /// retained neighbor bytes; movement reads `wall_plane_epoch` instead.
-    /// Not every internal write bumps it; the public and wall-transaction entry
-    /// points do. Not game state; never serialized.
+    /// retained neighbor bytes at the public and wall-transaction entry points.
     #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
     mutation_epoch: u64,
-    /// Bumped only when the retained wall-neighbour plane itself changes. The
-    /// movement blocker plane reads nothing else from a grid that retains one,
-    /// so ore growth and harvesting, which change overlay bytes most frames,
-    /// do not make it rebuild. Not game state; never serialized.
+    /// Projectile work stays valid across ore growth and foot traffic.
+    /// Wall edits invalidate it.
     #[serde(skip)]
     wall_plane_epoch: u64,
     /// Cells whose overlay identity was erased this tick *without* a native
@@ -313,8 +307,7 @@ impl OverlayGrid {
             width,
             height,
             cells: crate::util::synced::ChunkedVec::filled(OverlayCell::default(), count),
-            retained_neighbor_counts: crate::util::synced::ChunkedVec::filled(0u8, count),
-            foot_neighbor_changes: Default::default(),
+            retained_neighbor_counts: vec![0; count].into(),
             presence: Some(Box::default()),
             dirty_cells: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
@@ -363,7 +356,6 @@ impl OverlayGrid {
             height,
             cells: cells.into(),
             retained_neighbor_counts: retained_neighbor_counts.into(),
-            foot_neighbor_changes: Default::default(),
             presence: Some(presence),
             dirty_cells: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
@@ -417,22 +409,6 @@ impl OverlayGrid {
         self.presence
             .as_deref()
             .is_none_or(|p| p.matches_mask(registry.wall_or_crate_mask()))
-    }
-
-    /// Whether any cell currently holds a collapsed ordinary bridge cap overlay
-    /// (IDs 100, 101 for low bridges and 231, 232 for high ordinary bridges).
-    /// Conservatively answers `true` if presence tracking was invalidated.
-    #[inline]
-    pub fn has_collapsed_ordinary_bridge(&self) -> bool {
-        const MASK: [u64; 4] = [
-            0,
-            (1u64 << (100 - 64)) | (1u64 << (101 - 64)),
-            0,
-            (1u64 << (231 - 192)) | (1u64 << (232 - 192)),
-        ];
-        self.presence
-            .as_deref()
-            .is_none_or(|p| p.matches_mask(&MASK))
     }
 
     /// Borrow the exact live CellClass identity/state pair for one load-time
@@ -644,8 +620,7 @@ impl OverlayGrid {
         true
     }
 
-    /// The epoch under which the movement blocker plane's wall part is
-    /// current: the wall plane's own.
+    /// Wall edits invalidate any projectile work that read the old walls.
     #[inline]
     pub fn blocker_plane_epoch(&self) -> u64 {
         self.wall_plane_epoch
@@ -654,26 +629,8 @@ impl OverlayGrid {
     /// Read the retained wall and Foot contribution plane. All-zero is
     /// authoritative and must not fall back to a final-identity scan.
     #[inline]
-    pub fn retained_neighbor_counts(&self) -> &crate::util::synced::ChunkedVec<u8> {
+    pub fn retained_neighbor_counts(&self) -> &[u8] {
         &self.retained_neighbor_counts
-    }
-
-    #[inline]
-    pub fn retained_neighbor_count_storage_len(&self) -> usize {
-        self.retained_neighbor_counts.len()
-    }
-
-    #[inline]
-    pub fn foot_neighbor_revision(&self) -> u64 {
-        self.foot_neighbor_changes.revision()
-    }
-
-    #[inline]
-    pub fn foot_neighbor_changes_since(
-        &self,
-        revision: u64,
-    ) -> Option<impl Iterator<Item = (usize, u8)> + '_> {
-        self.foot_neighbor_changes.since(revision)
     }
 
     /// Foot counter loops use one saved packed source for all eight probes,
@@ -742,9 +699,6 @@ impl OverlayGrid {
         } else {
             count.wrapping_sub(1)
         };
-        if !self.foot_neighbor_changes.record(index, add) {
-            self.wall_plane_epoch = self.wall_plane_epoch.wrapping_add(1);
-        }
     }
 
     fn adjust_retained_wall_neighbor_source(
@@ -2443,15 +2397,13 @@ pub fn test_wall_overlays(terrain: &mut ResolvedTerrainGrid, cells: &[(u16, u16)
 
 impl OverlayGrid {
     /// Bring `mirror`, the presentation copy of the world's grid, up to
-    /// this one (docs/en/sim-thread.md): the chunks written since the last
-    /// sync, and the small fields whole.
+    /// date. Copy changed overlay chunks and the flat counter plane if dirty.
     pub fn sync_into(&mut self, mirror: &mut Self) {
         let Self {
             width,
             height,
             cells,
             retained_neighbor_counts,
-            foot_neighbor_changes,
             dirty_cells,
             #[cfg(any(test, feature = "test-support"))]
             mutation_epoch,
@@ -2464,9 +2416,6 @@ impl OverlayGrid {
         mirror.height = *height;
         cells.sync_into(&mut mirror.cells);
         retained_neighbor_counts.sync_into(&mut mirror.retained_neighbor_counts);
-        mirror
-            .foot_neighbor_changes
-            .clone_from(foot_neighbor_changes);
         mirror.dirty_cells.clone_from(dirty_cells);
         mirror.presence.clone_from(presence);
         #[cfg(any(test, feature = "test-support"))]
@@ -2527,7 +2476,7 @@ mod tests {
 
     /// The probes around an interior source reach the counters the native
     /// lookups reach, in the same order, on a holed terrain too: the counts,
-    /// the change journal, the wall epoch and the shared Dummy agree.
+    /// the wall epoch and shared dummy still agree.
     #[test]
     fn interior_foot_probes_match_the_native_lookups() {
         use crate::map::resolved_terrain::test_flat_cell;
@@ -2565,15 +2514,9 @@ mod tests {
             }
         }
         assert_eq!(
-            fast.retained_neighbor_counts().to_vec(),
-            slow.retained_neighbor_counts().to_vec()
+            fast.retained_neighbor_counts(),
+            slow.retained_neighbor_counts()
         );
-        let journal = |grid: &OverlayGrid| {
-            grid.foot_neighbor_changes_since(0)
-                .map(|changes| changes.collect::<Vec<_>>())
-        };
-        assert_eq!(journal(&fast), journal(&slow));
-        assert_eq!(fast.foot_neighbor_revision(), slow.foot_neighbor_revision());
         assert_eq!(fast.blocker_plane_epoch(), slow.blocker_plane_epoch());
         assert_eq!(fast.mutation_epoch, slow.mutation_epoch);
         assert_eq!(

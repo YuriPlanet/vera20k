@@ -266,6 +266,9 @@ export const SV_LOCALE: ExtraLocaleBundle = {
     },
     countries: {
       Random: 'Slumpmässig',
+      RandomAllies: 'Slumpad allierad',
+      RandomSoviets: 'Slumpad sovjet',
+      RandomSideUnavailable: 'Det finns inga länder för den valda sidan. Välj ett annat land.',
       America: 'USA',
       Korea: 'Korea',
       France: 'Frankrike',
@@ -457,6 +460,8 @@ export const SV_LOCALE: ExtraLocaleBundle = {
       playersVsAi: 'Spelare mot AI',
       aiTeamsN: (n) => `AI i ${n} lag`,
       freeForAll: 'Inga lag',
+      westEast: 'Väst mot öst',
+      northSouth: 'Nord mot syd',
       fillEasyAi: 'Fyll med lätt AI',
       fillNormalAi: 'Fyll med normal AI',
       fillHardAi: 'Fyll med brutal AI',
@@ -475,6 +480,8 @@ export const SV_LOCALE: ExtraLocaleBundle = {
         fewAi: (n) => `kräver ${n}+ AI`,
         noFreeTeam: 'inget lag ledigt',
         modeNeedsTeams: 'läget kräver lag',
+        mapStartsNeeded: 'varje spelare behöver en egen startplats',
+        startsAligned: 'startplatserna ligger i linje',
       },
     },
     maps: {

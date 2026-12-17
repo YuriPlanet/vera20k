@@ -26,7 +26,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -60,7 +59,6 @@ pub(crate) fn trigger_explosion_at_waypoint(
     sounds: &mut FrameChannel<SimSoundEvent>,
     combat_light_requests: &mut FrameChannel<CombatLightRequest>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     effect_anims: &EffectAnims,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
@@ -91,7 +89,6 @@ pub(crate) fn trigger_explosion_at_waypoint(
         sounds,
         combat_light_requests,
         projectiles,
-        waves,
         houses,
         effect_anims,
         resolved_terrain,
@@ -128,7 +125,6 @@ fn trigger_explosion_at_cell(
     sounds: &mut FrameChannel<SimSoundEvent>,
     combat_light_requests: &mut FrameChannel<CombatLightRequest>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     effect_anims: &EffectAnims,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
@@ -184,7 +180,6 @@ fn trigger_explosion_at_cell(
             &mut *lifecycle_test_events,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut *houses,
             effect_anims,
             &mut *resolved_terrain,
@@ -250,7 +245,6 @@ impl super::Simulation {
             &mut self.sound_events,
             &mut self.combat_light_requests,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.houses,
             &self.effect_anims,
             &mut self.map.resolved_terrain,

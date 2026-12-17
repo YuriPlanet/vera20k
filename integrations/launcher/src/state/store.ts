@@ -476,9 +476,21 @@ export function socialPanelGroup(s: LauncherState): keyof LauncherState['socialP
   return lobby && (!isLiveOnline() || s.online.connected) ? 'multiplayer' : 'other';
 }
 
+// A country index belongs to the installation and mod that produced it.
+// Changing the UI language alone can keep the last successful probe.
+export function captureProbeTarget(s: LauncherState) {
+  const { veraBin, ra2Dir } = s.engine;
+  const { activeMod } = s.user;
+  return {
+    veraBin, ra2Dir, activeMod,
+    isCurrent: () => veraBin === s.engine.veraBin && ra2Dir === s.engine.ra2Dir && activeMod === s.user.activeMod,
+  };
+}
+
 export function createInitialLauncherState(): LauncherState {
   const previousCategory = readView('online');
-  return {
+  let probe: { target: ReturnType<typeof captureProbeTarget>; result: ProbeResult } | null = null;
+  const initial: LauncherState = {
     lang: detectSystemUiLang(),
     savedUiLang: null,
     topSection: 'multiplayer',
@@ -509,7 +521,12 @@ export function createInitialLauncherState(): LauncherState {
       retailArchives: [],
       preflightBannerDismissed: false,
       versionStr: null,
-      liveProbeJson: null,
+      get liveProbeJson() {
+        return probe?.target.isCurrent() ? probe.result : null;
+      },
+      set liveProbeJson(result: ProbeResult | null) {
+        probe = result ? { target: captureProbeTarget(initial), result } : null;
+      },
       probing: false,
       showRawProbe: false,
       hideOnLaunch: false,
@@ -1294,6 +1311,7 @@ export function createInitialLauncherState(): LauncherState {
       { id: 'r5', date: 'Dec 3', mapId: 'countryswing', format: '2v2', mode: 'Battle', duration: '19:35', victory: true, osDelta: '+1.15', players: '4 humans' },
     ],
   };
+  return initial;
 }
 
 export const state: LauncherState = createInitialLauncherState();

@@ -87,11 +87,13 @@ pub(super) fn spawn_structure(
         false,
     );
     ge.building_art.set_actually_placed_for_test(true);
-    *ge.tracking_facts_mut_for_test() = crate::sim::house_tracking::TrackingFacts::of(
-        crate::map::entities::EntityCategory::Structure,
-        rules.object(type_id),
-        rules,
-    );
+    if let Some(object) = rules.object(type_id) {
+        *ge.tracking_facts_mut_for_test() = crate::sim::house_tracking::TrackingFacts::of(
+            crate::map::entities::EntityCategory::Structure,
+            object,
+            rules,
+        );
+    }
     sim.substrate.entities.insert_pair((ge, ge_hot));
     let status = sim.substrate.entities.status_mut_for_test(sid).unwrap();
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);

@@ -163,7 +163,7 @@ fn try_iron_curtain(
             })
             .filter(|u| {
                 distance_sq(u.cell, state.target_cell) <= 20 * 20
-                    || view.seen.iter().any(|e| {
+                    || view.contacts().any(|e| {
                         (e.kind == Kind::Defense || e.kind.fights())
                             && distance_sq(e.cell, u.cell) <= 12 * 12
                     })
@@ -178,7 +178,7 @@ fn try_iron_curtain(
             }
             let (cx, cy) = (i32::from(center.0), i32::from(center.1));
             // Never grant 45s invulnerability to an adjacent enemy tank or building.
-            let enemy_shielded = view.seen.iter().any(|e| {
+            let enemy_shielded = view.contacts().any(|e| {
                 if e.kind.building() {
                     building_overlaps_3x3(sim, rules, e.cell, e.type_id, center)
                 } else {
@@ -244,8 +244,7 @@ fn try_iron_curtain(
                 return None;
             }
             let threatened = view
-                .seen
-                .iter()
+                .contacts()
                 .any(|e| e.kind.fights() && distance_sq(e.cell, b.cell) <= 12 * 12);
             threatened.then_some((building_worth(profiles, b.type_id), b.id, b.cell, b.type_id))
         })
@@ -289,7 +288,7 @@ fn try_chronosphere(
 
     // Priority 1: Chrono-sink a dense cluster of enemy land armor into deep water.
     if let Some((src, value, count)) = find_enemy_armor_cluster(view, profiles)
-        && let Some(water) = find_explored_water_3x3(sim, view, memory)
+        && let Some(water) = find_water_3x3(sim, view)
     {
         orders.launch_super_weapon(sphere_id, src);
         orders.launch_super_weapon(warp_id, water);
@@ -354,47 +353,58 @@ fn is_sinkable_enemy_vehicle(profile: &Profile) -> bool {
 }
 
 fn find_enemy_armor_cluster(view: &View, profiles: &Profiles) -> Option<((u16, u16), i64, usize)> {
-    let targets: Vec<&Seen> = view
-        .seen
-        .iter()
-        .filter(|e| !e.invulnerable && profiles.get(e.type_id).is_some_and(is_sinkable_enemy_vehicle))
-        .collect();
-    let mut best: Option<(i64, usize, (u16, u16))> = None;
-    for &anchor in &targets {
-        let (cx, cy) = (i32::from(anchor.cell.0), i32::from(anchor.cell.1));
-        // Never warp our own or allied units into water.
-        let friendly_inside = view.own.iter().any(|u| {
-            !u.kind.building()
-                && (i32::from(u.cell.0) - cx).abs() <= 1
-                && (i32::from(u.cell.1) - cy).abs() <= 1
-        }) || view.allies.iter().any(|a| {
-            a.category != EntityCategory::Structure
-                && (i32::from(a.cell.0) - cx).abs() <= 1
-                && (i32::from(a.cell.1) - cy).abs() <= 1
-        });
-        if friendly_inside {
-            continue;
-        }
-        let mut value: i64 = 0;
-        let mut count: usize = 0;
-        for &e in &targets {
-            if (i32::from(e.cell.0) - cx).abs() <= 1 && (i32::from(e.cell.1) - cy).abs() <= 1 {
-                value += i64::from(profiles.get(e.type_id).map_or(0, |p| p.cost));
-                count += 1;
-            }
-        }
-        if value >= MIN_CLUSTER_VALUE
-            && best.is_none_or(|(v, c, cell)| {
-                (value, count, std::cmp::Reverse(anchor.cell)) > (v, c, std::cmp::Reverse(cell))
-            })
+    // Tally each cell once. Score the nine cells around each tank,
+    // keeping friendly fire exclusions and a total tie break by cell.
+    use vera20k_util::util::lookup_hash::LookupMap;
+    let mut cells = LookupMap::<(u16, u16), (i64, usize, bool)>::default();
+    for enemy in view.contacts().filter(|e| !e.invulnerable) {
+        if let Some(profile) = profiles
+            .get(enemy.type_id)
+            .filter(|p| is_sinkable_enemy_vehicle(p))
         {
-            best = Some((value, count, anchor.cell));
+            let (worth, count, _) = cells.entry(enemy.cell).or_default();
+            *worth += i64::from(profile.cost);
+            *count += 1;
         }
     }
-    best.map(|(v, c, cell)| (cell, v, c))
+    if cells.is_empty() {
+        return None;
+    }
+    for unit in view.own.iter().filter(|u| !u.kind.building()) {
+        cells.entry(unit.cell).or_default().2 = true;
+    }
+    for ally in view
+        .allies
+        .iter()
+        .filter(|u| u.category != EntityCategory::Structure)
+    {
+        cells.entry(ally.cell).or_default().2 = true;
+    }
+    cells
+        .iter()
+        .filter_map(|(&(x, y), &(_, count, _))| {
+            if count == 0 {
+                return None;
+            }
+            let (mut value, mut tanks) = (0, 0);
+            for row in y.saturating_sub(1)..=y.saturating_add(1) {
+                for col in x.saturating_sub(1)..=x.saturating_add(1) {
+                    if let Some(&(worth, n, friendly)) = cells.get(&(col, row)) {
+                        if friendly {
+                            return None;
+                        }
+                        value += worth;
+                        tanks += n;
+                    }
+                }
+            }
+            (value >= MIN_CLUSTER_VALUE).then_some((value, tanks, std::cmp::Reverse((x, y))))
+        })
+        .max()
+        .map(|(value, count, std::cmp::Reverse(cell))| (cell, value, count))
 }
 
-fn is_pure_water_3x3(sim: &Simulation, memory: &Memory, center: (u16, u16)) -> bool {
+fn is_pure_water_3x3(sim: &Simulation, center: (u16, u16)) -> bool {
     let Some(grid) = sim.zone_grid() else {
         return false;
     };
@@ -413,9 +423,6 @@ fn is_pure_water_3x3(sim: &Simulation, memory: &Memory, center: (u16, u16)) -> b
                 return false;
             }
             let (ux, uy) = (x as u16, y as u16);
-            if !memory.is_explored((ux, uy)) {
-                return false;
-            }
             if water_map.zone_at(ux, uy, MovementLayer::Ground) == ZONE_INVALID
                 || land_map.zone_at(ux, uy, MovementLayer::Ground) != ZONE_INVALID
             {
@@ -432,7 +439,7 @@ fn is_pure_water_3x3(sim: &Simulation, memory: &Memory, center: (u16, u16)) -> b
     true
 }
 
-fn find_explored_water_3x3(sim: &Simulation, view: &View, memory: &Memory) -> Option<(u16, u16)> {
+fn find_water_3x3(sim: &Simulation, view: &View) -> Option<(u16, u16)> {
     let (w, h) = view.map_size;
     if w < 4 || h < 4 {
         return None;
@@ -443,7 +450,7 @@ fn find_explored_water_3x3(sim: &Simulation, view: &View, memory: &Memory) -> Op
         let mut x = 2u16;
         while x.saturating_add(2) < w {
             let cell = (x, y);
-            if is_pure_water_3x3(sim, memory, cell) {
+            if is_pure_water_3x3(sim, cell) {
                 return Some(cell);
             }
             let Some(next_x) = x.checked_add(4) else {
@@ -494,7 +501,7 @@ fn find_friendly_chrono_cluster(
                 && (i32::from(u.cell.0) - cx).abs() <= 1
                 && (i32::from(u.cell.1) - cy).abs() <= 1
                 && !vehicles.iter().any(|v| v.id == u.id)
-        }) || view.seen.iter().any(|e| {
+        }) || view.contacts().any(|e| {
             !e.kind.building()
                 && (i32::from(e.cell.0) - cx).abs() <= 1
                 && (i32::from(e.cell.1) - cy).abs() <= 1
@@ -567,9 +574,6 @@ fn is_clear_land_3x3(
             if (w > 0 && ux >= w) || (h > 0 && uy >= h) {
                 return false;
             }
-            if !memory.is_explored((ux, uy)) {
-                return false;
-            }
             if land_map.zone_at(ux, uy, MovementLayer::Ground) == ZONE_INVALID {
                 return false;
             }
@@ -601,7 +605,7 @@ fn is_clear_land_3x3(
     }) {
         return false;
     }
-    !view.seen.iter().any(|e| {
+    !view.contacts().any(|e| {
         if e.kind.building() {
             building_overlaps_3x3(sim, rules, e.cell, e.type_id, center)
         } else {
@@ -654,7 +658,7 @@ fn find_chrono_landing(
         if local_def.value > max_def {
             continue;
         }
-        // Look for a clear, explored 3x3 land patch 4..=7 cells away.
+        // Look for a clear 3x3 land patch 4..=7 cells away.
         let mut landing = None;
         'ring: for r in 4..=7i32 {
             for dy in -r..=r {
@@ -714,12 +718,8 @@ pub(super) fn is_clear_land_3x3_for_test(
 }
 
 #[cfg(all(test, tests_sim_commander))]
-pub(super) fn is_pure_water_3x3_for_test(
-    sim: &Simulation,
-    memory: &Memory,
-    center: (u16, u16),
-) -> bool {
-    is_pure_water_3x3(sim, memory, center)
+pub(super) fn is_pure_water_3x3_for_test(sim: &Simulation, center: (u16, u16)) -> bool {
+    is_pure_water_3x3(sim, center)
 }
 
 #[cfg(all(test, tests_sim_commander))]

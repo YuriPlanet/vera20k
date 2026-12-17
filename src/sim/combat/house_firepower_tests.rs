@@ -500,11 +500,15 @@ fn world_fire_stamps_phobos_firepower_multiplier_only_when_phobos_is_enabled() {
             target_entity.position.sub_y(),
         );
         let target_type_ref = target_entity.type_ref();
-        if use_prepared {
+        let prepared = use_prepared.then(|| {
             let slot = sim.substrate.entities.slot_of(shooter).unwrap();
             let firer = sim.substrate.entities.get(shooter).unwrap();
             let mission = sim.substrate.entities.mission(shooter).unwrap();
-            let target_status = sim.substrate.entities.status(target).expect("target status");
+            let target_status = sim
+                .substrate
+                .entities
+                .status(target)
+                .expect("target status");
             let prep = super::try_prepare_shot(
                 &sim.substrate.entities,
                 &sim.substrate.voxel_anims,
@@ -525,8 +529,8 @@ fn world_fire_stamps_phobos_firepower_multiplier_only_when_phobos_is_enabled() {
                 &selected,
             )
             .expect("try_prepare_shot must produce a PreparedShot");
-            sim.fire_answers.park_prepared(shooter, Box::new(prep));
-        }
+            Box::new(prep)
+        });
         let mut out = super::super::CombatEmit::default();
         let mut effects = crate::sim::world::FrameEffects::empty();
         let frame = sim.session.binary_frame();
@@ -534,6 +538,7 @@ fn world_fire_stamps_phobos_firepower_multiplier_only_when_phobos_is_enabled() {
             &mut sim,
             &rules,
             super::AdmittedFire {
+                prepared,
                 snap,
                 obj,
                 selected,

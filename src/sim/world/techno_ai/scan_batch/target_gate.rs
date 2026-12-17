@@ -54,7 +54,7 @@ impl TargetGate<'_> {
         scanner: &GameEntity,
         pick: u64,
         check_range: bool,
-        prepared: Option<(&super::ObjectType, &super::FirerPart)>,
+        worker: bool,
     ) -> Option<bool> {
         let Self {
             occupancy,
@@ -75,7 +75,6 @@ impl TargetGate<'_> {
             rules,
         } = *self;
         let id = scanner.stable_id();
-        let worker = prepared.is_some();
         if worker
             && (rules.ares()
                 || rules.ares_form()
@@ -142,13 +141,7 @@ impl TargetGate<'_> {
         };
         // A temporary refusal can precede the range test. Reuse this
         // subject for the explicit range query in that case.
-        let result = match prepared {
-            Some((obj, fire)) if std::ptr::eq(obj, subject.obj) => {
-                subject.fire_error_with(fire, check_range)
-            }
-            Some(_) => return None,
-            None => subject.fire_error(check_range),
-        };
+        let result = subject.fire_error(check_range);
         Some(match result {
             FireError::Illegal | FireError::Cant => false,
             FireError::Range => !check_range,

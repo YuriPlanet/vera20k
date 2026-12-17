@@ -192,6 +192,117 @@ fn gassed_computer_fortress_charges_the_chaos_drone() {
     assert_eq!(queued(&sim, fortress), MOVE);
 }
 
+/// Phobos `[CombatDamage] AllowBerzerkOnAllies=yes` (hook `0x701D2E`): a
+/// Psychedelic warhead berserks the attacker's allies unless the warhead's
+/// own `AffectsAllies=no` refuses them first (`0x701CE5`).
+#[test]
+fn phobos_allow_berzerk_on_allies_gas_allies_and_respects_affects_allies() {
+    let Some(base) = retail_unlayered_rules() else {
+        return;
+    };
+    let gassed = |rules: &RuleSet| {
+        let mut sim = arena(rules);
+        let target = spawn(&mut sim, rules, "BFRT", "Russians", (10, 10));
+        let source = spawn(&mut sim, rules, "CAOS", "Russians", (11, 10));
+        hit_by(
+            &mut sim,
+            rules,
+            "PsychGasCreate",
+            target,
+            source,
+            600,
+            false,
+        );
+        sim.substrate
+            .entities
+            .get(target)
+            .unwrap()
+            .berserk()
+            .is_active()
+    };
+
+    let mut default_off = base.clone();
+    default_off.set_phobos_for_test(true);
+    assert!(!default_off.phobos_globals.allow_berzerk_on_allies);
+    assert!(
+        !gassed(&default_off),
+        "allied gas stays inert without AllowBerzerkOnAllies"
+    );
+
+    let mut on = default_off.clone();
+    on.phobos_globals.allow_berzerk_on_allies = true;
+    assert!(gassed(&on), "AllowBerzerkOnAllies admits an allied target");
+
+    let mut no_affects_allies = on.clone();
+    no_affects_allies
+        .warhead_mut("PsychGasCreate")
+        .unwrap()
+        .affects_allies = false;
+    assert!(
+        !gassed(&no_affects_allies),
+        "AffectsAllies=no still refuses the allied target"
+    );
+}
+
+#[test]
+fn phobos_allow_berzerk_on_allies_skips_ares_can_target_house_for_psychedelic() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch;
+
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let Some(retail) = retail_battle_rules_with_map_patch(&IniFile::from_str(
+        "[PsychGasCreate]\nAffectsOwner=no\n",
+    )) else {
+        return;
+    };
+    let mut rules = retail.rules;
+    rules.set_phobos_for_test(true);
+    rules.set_ares_for_test(true);
+    rules.phobos_globals.allow_berzerk_on_allies = true;
+    let ares = rules
+        .warhead("PsychGasCreate")
+        .unwrap()
+        .ares_rules()
+        .expect("Ares warhead rules are bound");
+    assert!(
+        !ares.can_affect_house(true, true, true, true),
+        "Ares CanTargetHouse would refuse this same-owner target"
+    );
+    let gassed = |rules: &RuleSet| {
+        let mut sim = arena(rules);
+        let target = spawn(&mut sim, rules, "BFRT", "Russians", (10, 10));
+        let source = spawn(&mut sim, rules, "CAOS", "Russians", (11, 10));
+        hit_by(
+            &mut sim,
+            rules,
+            "PsychGasCreate",
+            target,
+            source,
+            600,
+            false,
+        );
+        sim.substrate
+            .entities
+            .get(target)
+            .unwrap()
+            .berserk()
+            .is_active()
+    };
+    assert!(
+        gassed(&rules),
+        "Phobos psychedelic AllowBerzerkOnAllies bypasses Ares CanTargetHouse"
+    );
+    let mut no_affects_allies = rules.clone();
+    no_affects_allies
+        .warhead_mut("PsychGasCreate")
+        .unwrap()
+        .affects_allies = false;
+    assert!(
+        !gassed(&no_affects_allies),
+        "Phobos still honors stock AffectsAllies=no with Ares enabled"
+    );
+}
+
 /// A computer's War Miner carrying ore and at `ConditionYellow` (half its
 /// strength, equal counts), hit by a tank, sends its refinery HELLO and
 /// queues Enter. An empty miner, one above yellow and one already in contact

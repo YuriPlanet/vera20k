@@ -117,6 +117,21 @@ using the same JSON v1 format (export or copy any `<slug>.veraprofile.json` from
   account, display/audio devices, language, hotkeys, or `veraui.ini` through it. It is
   also client-only and excluded from multiplayer mod file digests.
 
+## Longer production queues
+
+In offline **Skirmish**, select **Advanced → Game Options → Longer Queues**.
+Choose 50, 100, 250, 500 or 1,000 orders per queue, including the active build.
+For example, 50 lets you train one unit and line up 49 more. Turn on
+**Building Production Queue** separately to queue structures. With
+[per-factory queues](multi-factory-production.md), each factory contributes
+its own capacity.
+
+**Off** (the default) keeps the game’s limit. A mod that disables queuing or
+already allows more keeps its setting. Map and mode overrides still apply.
+The profile saves the selected total as `ProductionQueueLimit` under `[VERA]`
+in `VERA.INI`, with 0 for Off. This choice leaves campaign and multiplayer
+rules and the Shift-click batch size unchanged.
+
 ## Online and multiplayer matches
 
 Local HUD, widget, visual, and control preferences from your active Play Profile apply

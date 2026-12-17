@@ -57,7 +57,8 @@ no such page can still be open.
 `VERA_LOBBY_URL` defaults to `https://lobby.vera20k.org`. It must be an HTTPS
 origin. `/v1/*` forwards the existing method, path, Authorization, the headers a
 game signs in with (`Vera-Version`, `Vera-Build`, `Vera-Quick-Match`,
-`Vera-Host-Handover`, `Vera-Watch-AI`, `Vera-Language` and `Vera-Changes`) and body without JSON
+`Vera-Host-Handover`, `Vera-Watch-AI`, `Vera-All-Games`, `Vera-Password-Watch`,
+`Vera-Relay-Federation`, `Vera-Language` and `Vera-Changes`) and body without JSON
 conversion, following redirects or replaying requests. It preserves the upstream
 status and body. `VERA_WEB_ORIGIN` is required: the origin of every site that serves
 the game, comma-separated (`https://game.example.com,https://www.example.org`), each
@@ -66,6 +67,11 @@ origins, each answered under its own name, GET/POST and those headers with
 Content-Type. Ambient cookies are not forwarded. Deploy a gateway at least as new as
 the browser package it serves: an older one refuses a newer package's sign-in headers
 at its CORS check, and that sign-in fails.
+
+The gateway forwards `Vera-Relay-Federation: 1` only when the game sends it.
+An updated browser game can share a match with players on other relays. Its
+WebSocket still connects to its own relay. Older browser packages keep their
+matches on a single relay until the site updates the game and players reload.
 
 The lobby keys its per-network limits on the requesting address, which for
 proxied requests is the gateway's. To give each browser player its own limits,

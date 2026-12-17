@@ -27,6 +27,8 @@
 
 mod client_host;
 mod client_module;
+mod decoder_host;
+mod decoder_module;
 mod host;
 mod instrument;
 mod module;
@@ -52,11 +54,12 @@ pub use vera20k_wasm_ext_abi::{
     SCOPE_OBJECTS, SCOPE_SUPER_WEAPONS, SCOPE_TYPES, SCOPES, SIM_IMPORT_MODULE, SKIPS_PER_OP,
     STOCK_ACTIONS, STOCK_EVENTS, SimHost, Source, Status, TABLE_ACTION, TABLE_NAME_KIND,
     TABLE_PROPERTY, TABLE_SCOPE, TriggerDef, VarDecl, VarScope, Visibility, action_kind_id,
-    action_kind_name, client, command_issuer, decide, event_kind_id, ini_name_valid, notify_id,
+    action_kind_name, client, command_issuer, decide, decoder, event_kind_id, ini_name_valid, notify_id,
     property_id, property_name, refuse_reason, routine_kind, triggers,
 };
 
 pub use client_module::ClientModuleOn;
+pub use decoder_module::DecoderModuleOn;
 pub use module::{MAX_BATCH, SimModuleOn};
 pub mod sections;
 
@@ -74,6 +77,14 @@ pub type ClientModule = ClientModuleOn<native::Embedded>;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub type ClientModule = ClientModuleOn<browser::Browser>;
 
+/// A content decoder on this platform's runtime, as [`SimModule`] is.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub type DecoderModule = DecoderModuleOn<native::Embedded>;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub type DecoderModule = DecoderModuleOn<browser::Browser>;
+
+#[cfg(test)]
+mod decoder_tests;
 #[cfg(test)]
 mod sandbox_tests;
 

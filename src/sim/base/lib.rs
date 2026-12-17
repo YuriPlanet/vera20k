@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
 
-//! Cycle-free simulation substrates (`vera20k-sim-base`): RNG, string interning,
-//! parallel work pool, timers, game options, and low-level simulation primitives.
+//! Shared simulation values, clocks and names. The deterministic streams
+//! and parallel workers are re-exported from `vera20k-sim-execution`.
 //!
 //! Sits below `vera20k-skirmish-launch`, `vera20k-sim-pathfinding`, and
 //! `vera20k-sim`, preserving exact `src/sim/...` file paths and `sim::...`
@@ -33,7 +33,7 @@
 compile_error!("browser builds require --features wasm");
 
 // Lower crates at the exact `crate::...` paths the simulation expects.
-use vera20k_map::{map, rng_continuation};
+use vera20k_map::map;
 use vera20k_rules::rules;
 use vera20k_util::util;
 
@@ -56,14 +56,7 @@ pub mod sim {
     pub mod intern;
     pub mod ion_blast_ripple;
     pub mod object_fall;
-    #[cfg_attr(
-        all(target_arch = "wasm32", not(feature = "wasm-threads")),
-        path = "parallel_web.rs"
-    )]
-    pub mod parallel;
-    #[cfg(all(test, tests_sim_base, feature = "wasm", not(target_arch = "wasm32")))]
-    #[path = "parallel_web.rs"]
-    mod parallel_web_tests;
+    pub use vera20k_sim_execution::sim::{parallel, rng};
     // The production and superweapon views, the radar event types and the
     // saved local view the client's interface (`vera20k-ui`) reads: plain
     // data the simulation fills, kept below it so an edit to the simulation
@@ -73,19 +66,16 @@ pub mod sim {
     pub mod production_types;
     #[path = "base/radar_event_type.rs"]
     pub mod radar_event_type;
-    pub mod rng;
     #[path = "snapshot/saved_local_view.rs"]
     pub mod saved_local_view;
     #[path = "base/sim_geo.rs"]
     pub mod sim_geo;
     pub mod stage;
     pub use stage::StageClass;
-    pub mod state_hasher;
     #[path = "base/superweapon_view.rs"]
     pub mod superweapon_view;
     pub mod timer;
-    pub mod touch_log;
-    pub use touch_log::{Touched, live_read_check_enabled};
+    pub use crate::util::debug_checks::live_read_check_enabled;
     pub mod type_handle_table;
     pub mod warhead_anim;
 }
