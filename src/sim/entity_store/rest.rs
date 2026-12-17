@@ -443,6 +443,18 @@ impl EntityStore {
         }
     }
 
+    /// Mark `stable_id` quiet for a test, optionally with the locomotor-rests
+    /// proof that a full quiet turn records.
+    #[cfg(test)]
+    pub(crate) fn set_quiet_for_test(&mut self, stable_id: u64, locomotor_rests: bool) {
+        if let Some(cell) = self.cell_mut(stable_id) {
+            cell.marks |= QUIET;
+            if locomotor_rests {
+                cell.marks |= LOCOMOTOR_RESTS;
+            }
+        }
+    }
+
     /// How many objects are asleep.
     pub(crate) fn sleeping_count(&self) -> usize {
         self.cols

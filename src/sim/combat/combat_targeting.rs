@@ -536,39 +536,62 @@ pub(crate) fn should_retaliate(
     let victim_enemy = houses
         .get(&victim.owner())
         .and_then(|house| house.enemy_house());
-    if !human
-        && let Some(TargetKind::Entity(current_id)) = victim_target
-        && let (Some(current_score), Some(source_score)) = (
-            calculate_ai_threat_score(
-                entities,
-                victim_id,
-                current_id,
-                rules,
-                interner,
-                terrain,
-                Some(alliances),
-                victim_enemy,
-                session.binary_frame() as i32,
-            ),
-            calculate_ai_threat_score(
-                entities,
-                victim_id,
-                source_id,
-                rules,
-                interner,
-                terrain,
-                Some(alliances),
-                victim_enemy,
-                session.binary_frame() as i32,
-            ),
-        )
-        && retaliation_score_refuses(
-            current_score,
-            source_score,
-            rules.retaliation_keeps_equal_threat_target(),
-        )
-    {
-        return false;
+    if !human {
+        let score_pair = match victim_target {
+            Some(TargetKind::Entity(current_id)) if current_id == source_id => {
+                // Both calls read the same (victim, candidate, frame) state
+                // and no write happens between them; compute once.
+                calculate_ai_threat_score(
+                    entities,
+                    victim_id,
+                    source_id,
+                    rules,
+                    interner,
+                    terrain,
+                    Some(alliances),
+                    victim_enemy,
+                    session.binary_frame() as i32,
+                )
+                .map(|score| (score, score))
+            }
+            Some(TargetKind::Entity(current_id)) => match (
+                calculate_ai_threat_score(
+                    entities,
+                    victim_id,
+                    current_id,
+                    rules,
+                    interner,
+                    terrain,
+                    Some(alliances),
+                    victim_enemy,
+                    session.binary_frame() as i32,
+                ),
+                calculate_ai_threat_score(
+                    entities,
+                    victim_id,
+                    source_id,
+                    rules,
+                    interner,
+                    terrain,
+                    Some(alliances),
+                    victim_enemy,
+                    session.binary_frame() as i32,
+                ),
+            ) {
+                (Some(current_score), Some(source_score)) => Some((current_score, source_score)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((current_score, source_score)) = score_pair
+            && retaliation_score_refuses(
+                current_score,
+                source_score,
+                rules.retaliation_keeps_equal_threat_target(),
+            )
+        {
+            return false;
+        }
     }
     // `0x00708AAA..0x00708AC3`: a Foot never turns on the parasite eating it.
     if victim.parasite().eater() == Some(source_id) {

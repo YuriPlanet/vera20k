@@ -1638,10 +1638,36 @@ impl GameEntity {
         object: &crate::rules::object_type::ObjectType,
         now: i32,
     ) -> bool {
-        (!object.mobile_fire
-            && crate::sim::movement::motion_query::is_moving(self)
-                .is_none_or(|moving| moving && self.seldom.ammo_reload_timer.remaining(now) > 0))
-            || self.techno_ammo_reloads(object, now)
+        self.reload_unit_ammo_writes_with_known_motion(object, now, None)
+    }
+
+    /// [`Self::reload_unit_ammo_writes`] for a Drive/Ship Unit whose
+    /// `LOCOMOTOR_RESTS` proof (`ground_process_rests`) holds: the locomotor is
+    /// present and its destination and head are clear, so
+    /// [`crate::sim::movement::motion_query::is_moving`] answers false and
+    /// only the ammo clock can still trigger a reload write.
+    pub(crate) fn reload_unit_ammo_writes_when_locomotor_rests(
+        &self,
+        object: &crate::rules::object_type::ObjectType,
+        now: i32,
+    ) -> bool {
+        self.reload_unit_ammo_writes_with_known_motion(object, now, Some(false))
+    }
+
+    fn reload_unit_ammo_writes_with_known_motion(
+        &self,
+        object: &crate::rules::object_type::ObjectType,
+        now: i32,
+        known_moving: Option<bool>,
+    ) -> bool {
+        let timer_open = self.seldom.ammo_reload_timer.remaining(now) > 0;
+        let moving_reload = !object.mobile_fire
+            && match known_moving {
+                Some(moving) => moving && timer_open,
+                None => crate::sim::movement::motion_query::is_moving(self)
+                    .is_none_or(|moving| moving && timer_open),
+            };
+        moving_reload || self.techno_ammo_reloads(object, now)
     }
 
     /// Whether [`Self::reload_techno_ammo`] reloads a round at `now`.

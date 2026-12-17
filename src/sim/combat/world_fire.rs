@@ -1522,6 +1522,12 @@ pub(super) fn retaliation_reaches(
     ) else {
         return false;
     };
+    // A non-human owner always reaches the return below, so its weapon query
+    // and range test cannot affect the answer. Skip those reads.
+    let human = owner_is_human(session, houses, victim.owner());
+    if !human {
+        return true;
+    }
     // Original702A69 asks CanFireAt(vt+3A8), including the shared wall
     // query, before the human Sight fallback at702A7D..702B2C.
     let in_range = super::fire_error_world::FireSubject {
@@ -1558,8 +1564,7 @@ pub(super) fn retaliation_reaches(
         ),
     }
     .in_range();
-    let human = owner_is_human(session, houses, victim.owner());
-    if in_range || !human {
+    if in_range {
         return true;
     }
     let (Some(from), Some(to)) = (
