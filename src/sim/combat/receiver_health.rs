@@ -39,7 +39,6 @@ struct ReceiverHealthHost<'world, 'input, 'effects> {
     rules: &'input RuleSet,
     effects: FrameEffects<'effects>,
     execute_world_callbacks: bool,
-    has_damage_callbacks: bool,
     suppress_attacked_tags: bool,
     #[cfg(any(test, feature = "test-support"))]
     reached_exact_zero: bool,
@@ -202,7 +201,14 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
     }
 
     fn has_damage_callbacks(&self) -> bool {
-        self.has_damage_callbacks
+        self.execute_world_callbacks
+            && (self.world.trigger_runtime.has_any_module_listener()
+                || (super::world_receiver::callbacks_enabled(&self.world.receiver_fixture)
+                    && self
+                        .world
+                        .trigger_runtime
+                        .object_tag(self.event.target_id)
+                        .is_some()))
     }
 
     fn invoke(&mut self, callback: super::object_health::HealthCallback) {
@@ -436,7 +442,6 @@ pub(super) fn commit_receiver_health(
                 .trigger_runtime
                 .module_decides(vera20k_wasm_ext_abi::triggers::EVENT_TAKE_DAMAGE)
             || object_tag);
-    let has_damage_callbacks = execute_world_callbacks && (has_listener || object_tag);
     let suppress_attacked_tags = rules.phobos()
         && world
             .interner
@@ -449,7 +454,6 @@ pub(super) fn commit_receiver_health(
         rules,
         effects: effects.reborrow(),
         execute_world_callbacks,
-        has_damage_callbacks,
         suppress_attacked_tags,
         #[cfg(any(test, feature = "test-support"))]
         reached_exact_zero: false,

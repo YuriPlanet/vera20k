@@ -1641,11 +1641,12 @@ impl GameEntity {
         self.reload_unit_ammo_writes_with_known_motion(object, now, None)
     }
 
-    /// [`Self::reload_unit_ammo_writes`] for a quiet resting Unit: the quiet
-    /// mark's `ground_process_rests` proved the locomotor is present and
-    /// [`crate::sim::movement::motion_query::is_moving`] answers false, so
+    /// [`Self::reload_unit_ammo_writes`] for a Drive/Ship Unit whose
+    /// `LOCOMOTOR_RESTS` proof (`ground_process_rests`) holds: the locomotor is
+    /// present and its destination and head are clear, so
+    /// [`crate::sim::movement::motion_query::is_moving`] answers false and
     /// only the ammo clock can still trigger a reload write.
-    pub(crate) fn reload_unit_ammo_writes_when_resting(
+    pub(crate) fn reload_unit_ammo_writes_when_locomotor_rests(
         &self,
         object: &crate::rules::object_type::ObjectType,
         now: i32,
