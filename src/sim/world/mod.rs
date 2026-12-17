@@ -5,7 +5,8 @@
 //! systems, and exposes deterministic state hashing for replay/desync checks.
 //!
 //! Responsibility boundaries:
-//! - `command_schedule.rs`: queue admission, due batches, house order and group destinations
+//! - `command_schedule.rs`: queue admission, due batches and house order
+//! - `group_orders.rs`: shared destinations for staged movement orders
 //! - `world_commands.rs`: individual payloads and selection/ownership helpers
 //! - `world_hash.rs` — deterministic state-hash folds
 //! - `world_spawn.rs` — entity spawning from map data and production
@@ -213,6 +214,7 @@ pub use techno_ai::techno_unlimbo_idle_mode;
 pub use techno_ai::{BuildingDelayedFire, DelayedFire};
 pub(crate) use techno_ai::{can_fire_at, weapon_at_index};
 pub mod command_schedule;
+mod group_orders;
 mod planning;
 pub(crate) use planning::PlanningState;
 pub(crate) use planning::planning_record_request;

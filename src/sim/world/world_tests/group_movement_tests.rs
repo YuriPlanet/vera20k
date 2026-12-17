@@ -3,7 +3,7 @@
 //! group-destination spread.
 
 use super::*;
-use crate::sim::world::command_schedule::adjust_staged_megamission_destinations;
+use crate::sim::world::group_orders::adjust_staged_megamission_destinations;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 
 // ===========================================================================
@@ -505,25 +505,9 @@ fn repro_group_move_of_eight_vehicles_to_one_cell() {
     // Same &self read the tick performs, run before any tick mutates state.
     let mut staged = commands.clone();
     adjust_staged_megamission_destinations(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities, &sim.substrate.slave_managers,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.fog,
-        &sim.house_alliances,
-        &*sim.team_script_vm,
-        &sim.houses,
+        sim.entry_reads(&rules),
         sim.map.zone_grid.as_ref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
         &mut staged,
-        &rules,
         None,
     );
     let assigned: Vec<(u64, (u16, u16))> = staged
@@ -697,25 +681,9 @@ fn check_head_on_vehicles(corridor: bool) {
     // the group-destination distributor cannot touch either command.
     let mut staged = commands.clone();
     adjust_staged_megamission_destinations(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities, &sim.substrate.slave_managers,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.fog,
-        &sim.house_alliances,
-        &*sim.team_script_vm,
-        &sim.houses,
+        sim.entry_reads(&rules),
         sim.map.zone_grid.as_ref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
         &mut staged,
-        &rules,
         None,
     );
     println!("--- repro_two_moving_vehicles_pass_through_each_other ---");
@@ -1058,25 +1026,9 @@ fn group_spread(sim: &Simulation, rules: &RuleSet, ids: &[u64]) -> Vec<(u16, u16
         .map(|&id| cmd_envelope(sim, "Americans", 1, move_command(id, (20, 20))))
         .collect::<Vec<_>>();
     adjust_staged_megamission_destinations(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities, &sim.substrate.slave_managers,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.fog,
-        &sim.house_alliances,
-        &*sim.team_script_vm,
-        &sim.houses,
+        sim.entry_reads(rules),
         sim.map.zone_grid.as_ref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
         &mut staged,
-        rules,
         None,
     );
     staged

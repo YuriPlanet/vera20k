@@ -3389,7 +3389,7 @@ fn planned_harvest_for_two_units_keeps_one_shared_waypoint_after_group_spread() 
     use crate::sim::combat::TargetKind;
     use crate::sim::command::{Command, CommandEnvelope, CommandSender};
     use crate::sim::mission::MissionType;
-    use crate::sim::world::command_schedule::adjust_staged_megamission_destinations;
+    use crate::sim::world::group_orders::adjust_staged_megamission_destinations;
 
     let (mut sim, rules, owner) = fixture();
     let mut group: Vec<CommandEnvelope> = [1u64, 2]
@@ -3409,26 +3409,9 @@ fn planned_harvest_for_two_units_keeps_one_shared_waypoint_after_group_spread() 
         })
         .collect();
     adjust_staged_megamission_destinations(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.substrate.slave_managers,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.fog,
-        &sim.house_alliances,
-        &*sim.team_script_vm,
-        &sim.houses,
+        sim.entry_reads(&rules),
         sim.map.zone_grid.as_ref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
         &mut group,
-        &rules,
         None,
     );
     for command in &group {

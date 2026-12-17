@@ -2,7 +2,7 @@
 //! destinations do not form a shared click and stay with their owners.
 
 use super::{CandidateFacts, GroupDestinationMember};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 
 type Cell = (i16, i16);
 
@@ -43,7 +43,7 @@ pub(super) fn align(
     anchor: &GroupDestinationMember,
     members: &[GroupDestinationMember],
     slots: &mut [Cell],
-    sources: &BTreeMap<Cell, Vec<usize>>,
+    has_source: impl Fn(Cell) -> bool,
     duplicates: bool,
     mut facts: impl FnMut(&GroupDestinationMember, Cell) -> CandidateFacts,
 ) {
@@ -57,7 +57,7 @@ pub(super) fn align(
         )
     };
     let mut passable = |cell| {
-        if sources.contains_key(&cell) {
+        if has_source(cell) {
             return true;
         }
         let f = facts(anchor, cell);
@@ -119,7 +119,7 @@ pub(super) fn align(
     {
         let (cx, cy) = axes(center);
         let (sx, sy) = axes(origin);
-        let reach = super::spread_reach(sources.len());
+        let reach = super::spread_reach(members.len());
         let mut rotated = Vec::new();
         for m in members {
             let (a, b) = axes(m.source_cell);

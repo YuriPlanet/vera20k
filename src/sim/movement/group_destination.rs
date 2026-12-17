@@ -63,49 +63,22 @@ impl CandidateFacts {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GroupDestinationAssignment {
-    pub command_index: usize,
-    pub destination: (i16, i16),
+#[derive(Clone, Copy)]
+struct SourceCell {
+    first: usize,
+    shared: bool,
 }
 
-/// Reproduce active retail `0x0064CDA0` for one already-filtered MegaMission run.
-///
-/// `members` must preserve staged-event order.  The callback is invoked at most
-/// six times per independently assigned member and supplies the map/world gates
-/// that this pure mechanism cannot own.
-pub fn distribute_group_destinations<F>(
-    clicked_target: (i16, i16),
-    members: &[GroupDestinationMember],
-    candidate_facts: F,
-) -> Vec<GroupDestinationAssignment>
-where
-    F: FnMut(&GroupDestinationMember, (i16, i16)) -> CandidateFacts,
-{
-    distribute_with_overflow(clicked_target, members, |_| false, candidate_facts)
-}
-
-/// Run the usual spread first. A ground vehicle sharing its last choice
-/// with an earlier driver may then take a free place in the translated
-/// formation. Existing assignments always have first claim.
-pub fn distribute_with_overflow(
-    clicked_target: (i16, i16),
-    members: &[GroupDestinationMember],
-    can_spread: impl Fn(&GroupDestinationMember) -> bool,
-    candidate_facts: impl FnMut(&GroupDestinationMember, (i16, i16)) -> CandidateFacts,
-) -> Vec<GroupDestinationAssignment> {
-    distribute_on_terrain(clicked_target, members, None, can_spread, candidate_facts)
-}
-
-/// Apply the normal spread and validate any proposed bridge landing
-/// against the same individual movement checks before exchanging slots.
+/// Return one destination per member in command order. Earlier assignments
+/// have first claim. Only a vehicle starting alone may seek an overflow slot.
+/// Check proposed bridge landings with the same movement rules.
 pub fn distribute_on_terrain(
     clicked_target: (i16, i16),
     members: &[GroupDestinationMember],
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     can_spread: impl Fn(&GroupDestinationMember) -> bool,
     mut candidate_facts: impl FnMut(&GroupDestinationMember, (i16, i16)) -> CandidateFacts,
-) -> Vec<GroupDestinationAssignment> {
+) -> Vec<(i16, i16)> {
     if members.is_empty() {
         return Vec::new();
     }
@@ -123,48 +96,37 @@ pub fn distribute_on_terrain(
     let anchor_coord = members[anchor_index].coord;
     let anchor_source_cell = members[anchor_index].source_cell;
 
-    let mut sorted_indices = (0..members.len()).collect::<Vec<_>>();
-    sorted_indices.sort_unstable_by_key(|&index| {
-        (
-            distance_3d_leptons(members[index].coord, anchor_coord),
-            index,
-        )
-    });
-    // The native 256-entry stage could pack index after distance*1000.
-    // VERA's larger stage keeps the same ordering as a tuple and indexes the
-    // unchanged same-source-cell rule instead of rescanning every later unit.
-    let mut source_members = BTreeMap::<_, Vec<_>>::new();
-    for (index, member) in members.iter().enumerate() {
-        source_members
-            .entry(member.source_cell)
-            .or_default()
-            .push(index);
+    // Evaluate the geometric distance once. Original order breaks ties.
+    let mut order: Vec<_> = members
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (distance_3d_leptons(m.coord, anchor_coord), i))
+        .collect();
+    order.sort_unstable();
+
+    // Members that started together follow the first in probe order.
+    // Keep only its index, even for a cell holding several infantrymen.
+    let mut sources = BTreeMap::<_, SourceCell>::new();
+    for &(_, first) in &order {
+        sources
+            .entry(members[first].source_cell)
+            .and_modify(|cell| cell.shared = true)
+            .or_insert(SourceCell {
+                first,
+                shared: false,
+            });
     }
 
     let mut destinations = vec![clicked_target; members.len()];
-    let mut assigned = vec![false; members.len()];
-    let mut reserved_cells = BTreeSet::new();
+    let mut reserved_cells = BTreeSet::from([clicked_target]);
     let mut overflow = Vec::new();
-
-    // The first member keeps the clicked cell unprobed and reserves it
-    // (`0x0064D229` falls through for n == 0), then jumps (`0x0064D251`) into
-    // the same-cell scan every member's assignment ends with.
-    let first_index = sorted_indices[0];
-    assigned[first_index] = true;
-    reserved_cells.insert(clicked_target);
-    assign_cell_mates(
-        &source_members[&members[first_index].source_cell],
-        clicked_target,
-        &mut destinations,
-        &mut assigned,
-    );
-
-    for sorted_position in 1..sorted_indices.len() {
-        let member_index = sorted_indices[sorted_position];
-        if assigned[member_index] {
+    for &(_, member_index) in &order[1..] {
+        let member = &members[member_index];
+        let source = sources[&member.source_cell];
+        if source.first != member_index {
+            destinations[member_index] = destinations[source.first];
             continue;
         }
-        let member = &members[member_index];
         let direction = (
             member
                 .navigation_cell
@@ -221,27 +183,13 @@ pub fn distribute_on_terrain(
         }
 
         destinations[member_index] = chosen;
-        assigned[member_index] = true;
-        if !reserved_cells.insert(chosen)
-            && source_members[&member.source_cell].len() == 1
-            && can_spread(member)
-        {
+        if !reserved_cells.insert(chosen) && !source.shared && can_spread(member) {
             overflow.push(member_index);
         }
-        assign_cell_mates(
-            &source_members[&member.source_cell],
-            chosen,
-            &mut destinations,
-            &mut assigned,
-        );
     }
 
-    // Keep an outlying vehicle from moving the destination far away
-    // from the click. For a compact group this covers its full footprint.
-    // Probe each driver's translated cell first. Only the remaining
-    // conflicts need to try neighbouring cells.
     if !overflow.is_empty() {
-        let reach = spread_reach(source_members.len());
+        let reach = spread_reach(sources.len());
         let mut try_place = |index: usize, dx: i32, dy: i32| {
             let member = &members[index];
             let axis = |clicked: i16, from: i16, anchor: i16, step: i32| {
@@ -290,14 +238,13 @@ pub fn distribute_on_terrain(
         }
     }
 
-    if members.len() >= 3 && source_members.len() == members.len() && members.iter().all(can_spread)
-    {
+    if members.len() >= 3 && sources.len() == members.len() && members.iter().all(can_spread) {
         formation_flow::align(
             clicked_target,
             &members[anchor_index],
             members,
             &mut destinations,
-            &source_members,
+            |cell| sources.contains_key(&cell),
             reserved_cells.len() < members.len(),
             &mut candidate_facts,
         );
@@ -319,34 +266,7 @@ pub fn distribute_on_terrain(
         }
     }
 
-    members
-        .iter()
-        .enumerate()
-        .map(|(index, member)| GroupDestinationAssignment {
-            command_index: member.command_index,
-            destination: destinations[index],
-        })
-        .collect()
-}
-
-/// The same-cell scan that ends every member's assignment, the first's
-/// included (`0x0064D76B..0x0064D889`, comparing the source-cell virtual
-/// `vt+0x1B8` at `0x0064D7B9..0x0064D7CA`): each member not yet assigned
-/// whose source cell is this member's takes the same destination unprobed.
-/// This is the native reason grouped infantry can share a cell; there is no
-/// category-based "three infantry" rule here.
-fn assign_cell_mates(
-    cell_mates: &[usize],
-    destination: (i16, i16),
-    destinations: &mut [(i16, i16)],
-    assigned: &mut [bool],
-) {
-    for &index in cell_mates {
-        if !assigned[index] {
-            destinations[index] = destination;
-            assigned[index] = true;
-        }
-    }
+    destinations
 }
 
 fn centroid_3d(members: &[GroupDestinationMember]) -> [i32; 3] {
@@ -414,6 +334,23 @@ fn stored_f32_to_i16(value: NativeF32Bits) -> i16 {
 mod tests {
     use super::*;
 
+    fn distribute_group_destinations(
+        target: (i16, i16),
+        members: &[GroupDestinationMember],
+        facts: impl FnMut(&GroupDestinationMember, (i16, i16)) -> CandidateFacts,
+    ) -> Vec<(i16, i16)> {
+        distribute_on_terrain(target, members, None, |_| false, facts)
+    }
+
+    fn distribute_with_overflow(
+        target: (i16, i16),
+        members: &[GroupDestinationMember],
+        can_spread: impl Fn(&GroupDestinationMember) -> bool,
+        facts: impl FnMut(&GroupDestinationMember, (i16, i16)) -> CandidateFacts,
+    ) -> Vec<(i16, i16)> {
+        distribute_on_terrain(target, members, None, can_spread, facts)
+    }
+
     fn member(command_index: usize, entity_id: u64, cell: (i16, i16)) -> GroupDestinationMember {
         GroupDestinationMember {
             command_index,
@@ -441,9 +378,7 @@ mod tests {
             .map(|i| member(i, i as u64, (20 + (i / 32) as i16, 20 + (i % 32) as i16)))
             .collect();
         let original = distribute_group_destinations((100, 100), &group, |_, _| CLEAR);
-        let occupied = |rows: &[GroupDestinationAssignment]| {
-            rows.iter().map(|m| m.destination).collect::<BTreeSet<_>>()
-        };
+        let occupied = |rows: &[(i16, i16)]| rows.iter().copied().collect::<BTreeSet<_>>();
         let reserved = occupied(&original);
         assert!(reserved.len() < original.len());
         let next = distribute_with_overflow((100, 100), &group, |_| true, |_, _| CLEAR);
@@ -490,7 +425,7 @@ mod tests {
             assert_eq!(original, next);
         }
         let next = distribute_with_overflow((70, 70), &group, |_| true, |_, _| CLEAR);
-        assert_eq!(next[15].destination, next[16].destination);
+        assert_eq!(next[15], next[16]);
     }
 
     #[test]
@@ -517,7 +452,7 @@ mod tests {
         let routes = order(0);
         for (driver, slot) in group.iter().zip(routes) {
             let (x, y) = driver.source_cell;
-            assert_eq!(slot.destination, (y, 40 - x));
+            assert_eq!(slot, (y, 40 - x));
         }
         // No continuous exit left. Keep the ordinary assignments.
         let original = distribute_group_destinations((40, 20), &group, |_, _| CLEAR);
@@ -544,7 +479,7 @@ mod tests {
         let usual = distribute_group_destinations(target, &group, |_, _| CLEAR);
         assert_eq!(routes, usual);
         assert!(routes.iter().all(|slot| {
-            let (x, y) = slot.destination;
+            let &(x, y) = slot;
             x.abs_diff(target.0) <= 1 && y.abs_diff(target.1) <= 1
         }));
     }
@@ -582,7 +517,7 @@ mod tests {
                 ..CLEAR
             },
         );
-        let used: BTreeSet<_> = routes.iter().map(|slot| slot.destination).collect();
+        let used: BTreeSet<_> = routes.into_iter().collect();
         assert_eq!(used.len(), group.len());
         assert!(
             used.iter()
@@ -617,12 +552,8 @@ mod tests {
         // smaller distance, as a distance*1000+index key would allow.
         assert_eq!(first_probe, Some(0));
         assert_eq!(assigned.len(), members.len());
-        assert_eq!(assigned[19_999].destination, (460, 460));
-        assert!(
-            assigned[..19_999]
-                .iter()
-                .all(|entry| entry.destination == (461, 461))
-        );
+        assert_eq!(assigned[19_999], (460, 460));
+        assert!(assigned[..19_999].iter().all(|entry| *entry == (461, 461)));
     }
 
     #[test]
@@ -635,23 +566,7 @@ mod tests {
 
         let assignments = distribute_group_destinations((20, 20), &members, |_, _| CLEAR);
 
-        assert_eq!(
-            assignments,
-            vec![
-                GroupDestinationAssignment {
-                    command_index: 0,
-                    destination: (20, 20),
-                },
-                GroupDestinationAssignment {
-                    command_index: 1,
-                    destination: (21, 20),
-                },
-                GroupDestinationAssignment {
-                    command_index: 2,
-                    destination: (20, 21),
-                },
-            ]
-        );
+        assert_eq!(assignments, vec![(20, 20), (21, 20), (20, 21),]);
     }
 
     #[test]
@@ -668,19 +583,7 @@ mod tests {
         });
 
         assert_eq!(probes, vec![(19, 20), (18, 20)]);
-        assert_eq!(
-            assignments,
-            vec![
-                GroupDestinationAssignment {
-                    command_index: 0,
-                    destination: (20, 20),
-                },
-                GroupDestinationAssignment {
-                    command_index: 1,
-                    destination: (20, 20),
-                },
-            ]
-        );
+        assert_eq!(assignments, vec![(20, 20), (20, 20),]);
     }
 
     #[test]
@@ -694,8 +597,8 @@ mod tests {
         });
 
         assert_eq!(probes, vec![(19, 20)]);
-        assert_eq!(assignments[0].destination, (20, 20));
-        assert_eq!(assignments[1].destination, (20, 20));
+        assert_eq!(assignments[0], (20, 20));
+        assert_eq!(assignments[1], (20, 20));
     }
 
     #[test]
@@ -713,8 +616,8 @@ mod tests {
             CLEAR
         });
 
-        assert_eq!(assignments[1].destination, (21, 20));
-        assert_eq!(assignments[2].destination, (21, 20));
+        assert_eq!(assignments[1], (21, 20));
+        assert_eq!(assignments[2], (21, 20));
         assert!(!evaluated_ids.contains(&12));
     }
 
@@ -739,8 +642,8 @@ mod tests {
             CLEAR
         });
 
-        assert_eq!(assignments[1].destination, (20, 20));
-        assert_eq!(assignments[2].destination, (21, 20));
+        assert_eq!(assignments[1], (20, 20));
+        assert_eq!(assignments[2], (21, 20));
         assert_eq!(evaluated_ids, [12]);
     }
 }
