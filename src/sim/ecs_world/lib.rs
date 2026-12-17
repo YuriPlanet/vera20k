@@ -48,10 +48,14 @@ pub mod sim {
     pub mod airstrike_state;
     pub mod ammo_state;
     pub mod animation_state;
+    pub mod ares_firestorm_state;
+    pub mod ares_garrison_state;
     pub mod ares_tiberium_storage_state;
+    pub mod ares_transports_state;
     pub mod authority_tokens;
     pub mod auto_death_state;
     pub mod bounce;
+    pub mod bounty_state;
     #[cfg(any(test, feature = "test-support"))]
     pub mod bridge_hierarchy_fixture;
     pub mod building_art_admission_state;
@@ -85,13 +89,18 @@ pub mod sim {
     pub mod occupancy_buckets;
     pub mod passenger_state;
     pub mod power_system_state;
+    pub mod powered_by_state;
     pub mod powered_unit_state;
+    pub mod radar_jammer_state;
+    pub mod sensor_lifecycle_state;
     pub mod shield_state;
     pub mod slave_manager_state;
     pub mod spawn_manager_state;
+    pub mod spy_infiltration_state;
     pub mod temporal_state;
     pub mod tesla_charging_state;
     pub mod transport_unload_state;
+    pub mod vehicle_theft_state;
     pub mod visceroid_state;
 
     pub mod anim_class {
@@ -156,6 +165,7 @@ pub mod sim {
     }
 
     pub mod docking {
+        pub mod airfield_reload_state;
         pub mod building_dock_state;
         pub mod bunker_install_state;
         pub mod bunker_link_state;
@@ -297,6 +307,7 @@ pub mod sim {
     }
 
     pub mod game_entity {
+        pub mod attach_effect_state;
         pub mod distributed_fire_state;
         pub mod emp_state;
         pub mod foot_air_state;
@@ -328,6 +339,7 @@ pub mod sim {
     }
 
     pub mod world {
+        pub mod ares_prism_forwarding_state;
         pub mod building_missions_state;
         pub mod construction_state;
         pub mod crash_state;

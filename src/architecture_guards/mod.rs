@@ -3883,13 +3883,13 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "TAction 76 stores the signed +0x90 dword unchanged (0x006DF364)",
         ),
         (
-            "sim/vehicle_theft.rs",
+            "sim/vehicle_theft_state.rs",
             "set_killed_from_owner",
             "Ares copies the new owner's MultiplayPassive into the driver-killed flag \
              (0x100456E8..0x100456F5)",
         ),
         (
-            "sim/vehicle_theft.rs",
+            "sim/vehicle_theft_state.rs",
             "set_vehicle_seek",
             "the Ares vehicle-seek latch (Ext+0xB0), written by its scan and by script actions \
              64/67 (dispatcher 0x1003A110)",
