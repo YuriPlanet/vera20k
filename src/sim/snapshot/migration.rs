@@ -1,5 +1,11 @@
 //! Explicit conversions between audited player-save layouts.
 
+// Until the next commit switches conversion over, only the test that proves the
+// table equal to the hand-written lists uses it.
+#![cfg_attr(not(all(test, tests_sim_snapshot)), allow(dead_code))]
+
+use std::sync::OnceLock;
+
 use super::{
     GameSnapshot, GameSnapshotHeader, GameSnapshotPreamble, SNAPSHOT_ENVELOPE_VERSION,
     SNAPSHOT_PRODUCT_MAGIC, SnapshotError, save_codec, snapshot_layout,
@@ -336,7 +342,7 @@ const PHOBOS_VEINHOLE_WEEDS: u32 = 0xEF6A_D7E4;
 /// The considered-as writer adds the team definitions' recruit map. Every
 /// earlier world has no map, so it converts with no considered types, exactly
 /// as those matches recruited.
-const PHOBOS_TEAM_CONSIDERED_AS: u32 = 0xE803_4946;
+pub(super) const PHOBOS_TEAM_CONSIDERED_AS: u32 = 0xE803_4946;
 const TEAM_CONSIDERED_AS: (&str, &[&str]) = ("TeamScriptVm", &["member_considered_as"]);
 /// The timer-blink-colour writer stores Phobos'
 /// `[AudioVisual] TimerBlinkColorScheme=` in every build. Earlier writers
@@ -379,9 +385,9 @@ const PHOBOS_PRONE_SPEED_AND_KEEP_TARGET: u32 = 0xA77B_E06C;
 const PHOBOS_DEPLOY_DIRECTION: u32 = 0x834E_7BFD;
 // Group arrival and approach orders survive a save between ticks.
 // Earlier path batches have neither kind of order.
-const ASTAR_CORRIDOR: u32 = 0xCC11_C32D;
+pub(super) const ASTAR_CORRIDOR: u32 = 0xCC11_C32D;
 // Older orders retain their arrivals and approach files with no pacing.
-const MOVE_TOGETHER: u32 = 0xBDCF_5E7F;
+pub(super) const MOVE_TOGETHER: u32 = 0xBDCF_5E7F;
 // Only explicitly selected VERA AI seats use the new profile. Older
 // commanders resume on their original plan with no adaptive strategy.
 const ADAPTIVE_COMMANDER: u32 = 0xA4AA_8C96;
@@ -763,6 +769,1324 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
         && snapshot_layout() == KRATOS_AIRCRAFT_ATTITUDE
+}
+
+/// A struct and the fields of it one writer added or dropped, as the save
+/// codec names them.
+type Fields = (&'static str, &'static [&'static str]);
+
+/// The six manager tables every object carried until the manager-store writer
+/// moved them into the envelope.
+const MANAGER_CACHES: Fields = (
+    "GameEntity",
+    &[
+        "miner",
+        "slave_manager",
+        "cloak",
+        "capture_manager",
+        "spawn_manager",
+        "bomb",
+    ],
+);
+
+/// One writer of the save format: a build whose saves this one converts or,
+/// for the newest row, this build itself.
+///
+/// A row says which writers it was built on and what it changed. What an
+/// older save lacks is written down nowhere: it is whatever the writers its
+/// own writer was not built on added. A new writer is one row at the end of
+/// [`WRITERS`], and no older row changes.
+struct Writer {
+    /// The layout id the writer stamps on its saves.
+    layout: u32,
+    /// The writers it was built on, whose every value it also stores: one for
+    /// a writer that followed another, two where branches merged.
+    built_on: &'static [u32],
+    /// The fields it was the first to store.
+    adds: &'static [Fields],
+    /// What an added field reads as in a save without it, where the codec's
+    /// zero bytes would not be the value an older world needs: struct, field,
+    /// encoding.
+    reads_as: &'static [(&'static str, &'static str, &'static [u8])],
+    /// The enum variants it appended, in declaration order. Older tags kept
+    /// their places.
+    adds_variants: &'static [(&'static str, &'static str)],
+    /// The fields it stopped storing. Saves of writers not built on it still
+    /// hold them.
+    drops: &'static [Fields],
+}
+
+impl Writer {
+    /// A writer that changed nothing, for the parts a row leaves out.
+    const BLANK: Self = Self {
+        layout: 0,
+        built_on: &[],
+        adds: &[],
+        reads_as: &[],
+        adds_variants: &[],
+        drops: &[],
+    };
+}
+
+/// Every writer whose saves this build reads, oldest first, ending with the
+/// layout this build writes.
+///
+/// To change the save format, add the new layout id above and one row here,
+/// built on the row that was last. Nothing else in this file names what the
+/// older writers lack.
+const WRITERS: &[Writer] = &[
+    // The oldest saves this build converts.
+    Writer {
+        layout: V0_3_8_AND_0_3_9,
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: V0_4_0,
+        built_on: &[V0_3_8_AND_0_3_9],
+        adds_variants: &[("LocomotorKind", "Mech")],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: ALPHA_SHAPE_LISTENER,
+        built_on: &[V0_4_0],
+        adds: &[("AlphaShape", &["anim_listener"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: ALTERNATE_THEATER_ART,
+        built_on: &[ALPHA_SHAPE_LISTENER],
+        adds: &[("ObjectImageState", &["alternate_theater_art"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: BRIDGE_DECK_AND_FLY_SPIN,
+        built_on: &[ALTERNATE_THEATER_ART],
+        adds: &[
+            ("BridgeCellFacts", &["fixed_deck_level"]),
+            // The pending cell was a bare (x, y) point, the struct's first
+            // field.
+            ("PendingBridgeCell", &["corrected_deck_level"]),
+            ("FlyRuntime", &["spinning", "spin_rate"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: HOUSE_DEGRADES,
+        built_on: &[BRIDGE_DECK_AND_FLY_SPIN],
+        adds: &[("HouseState", &["ares_degrades"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: TS_ICE,
+        built_on: &[HOUSE_DEGRADES],
+        adds: &[
+            ("ScenarioSession", &["ice_growth_timer"]),
+            ("WorldMap", &["ice_cracks"]),
+            ("SinkingState", &["ice"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: TERRAIN_DENT,
+        built_on: &[TS_ICE],
+        adds: &[("WorldMap", &["terrain_dent"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: TS_LIMPETS,
+        built_on: &[TERRAIN_DENT],
+        adds: &[("Seldom", &["limpets"]), ("FootSpeedState", &["limpeted"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: TS_ANIM_SOUNDS,
+        built_on: &[TS_LIMPETS],
+        adds: &[("AnimTypeReferences", &["bounce_sound", "expire_sound"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: KRATOS_FLH,
+        built_on: &[TS_ANIM_SOUNDS],
+        adds: &[
+            ("ProcessedRulesLayers", &["kratos_inputs"]),
+            ("WeaponOffsets", &["crawling", "elite_crawling"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: TS_WEBS,
+        built_on: &[KRATOS_FLH],
+        adds: &[
+            ("InfantryRuntime", &["webbed"]),
+            ("Seldom", &["web"]),
+            ("WarheadAnimReadState", &["web"]),
+            ("InfantrySequenceBank", &["struggle"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: WASM_MODULES,
+        built_on: &[TS_WEBS],
+        adds: &[
+            ("Simulation", &["ext_modules"]),
+            ("TriggerRuntime", &["module"]),
+        ],
+        ..Writer::BLANK
+    },
+    // Three branches left the web writer: the modules, the image swap and the
+    // NPatch key reads. The rows below record each writer that joined them.
+    Writer {
+        layout: ART_IMAGE_SWAP,
+        built_on: &[TS_WEBS],
+        adds: &[("ObjectImageState", &["image_swap"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: MODULES_AND_IMAGE_SWAP,
+        built_on: &[WASM_MODULES, ART_IMAGE_SWAP],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: CONTROL_POINTS,
+        built_on: &[WASM_MODULES],
+        adds: &[
+            ("SavedExtModules", &["projectiles", "motions"]),
+            ("ModifierStore", &["native_rots"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: NPATCH_INPUTS,
+        built_on: &[TS_WEBS],
+        adds: &[
+            // Worlds older than the NPatch switch stored no key reads either:
+            // their rules kept the switch off, which the all-zero empty read
+            // list restores.
+            ("ProcessedRulesLayers", &["npatch_inputs"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: MODULES_SWAP_AND_NPATCH,
+        built_on: &[MODULES_AND_IMAGE_SWAP, NPATCH_INPUTS],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: CONTROL_POINTS_SWAP_AND_NPATCH,
+        built_on: &[CONTROL_POINTS, MODULES_SWAP_AND_NPATCH],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: CLIENT_MESSAGES,
+        built_on: &[CONTROL_POINTS_SWAP_AND_NPATCH],
+        adds: &[("SavedExtModules", &["messages", "automation_allowed"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: HELD_ANIMS,
+        built_on: &[CLIENT_MESSAGES],
+        adds: &[("ActionHeld", &["anims"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: HELD_DOORS,
+        built_on: &[HELD_ANIMS],
+        adds: &[("ActionHeld", &["doors"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: HELD_IMAGES,
+        built_on: &[HELD_DOORS],
+        adds: &[("ActionHeld", &["images"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: DRIVER_POLICY,
+        built_on: &[HELD_IMAGES],
+        adds: &[("HouseState", &["driver_policy"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: SHARED_WARP_OUT,
+        built_on: &[DRIVER_POLICY],
+        adds: &[("GameEntity", &["being_warped_out"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: NPATCH_SETTING,
+        built_on: &[MODULES_SWAP_AND_NPATCH],
+        adds: &[
+            // The launch setting; earlier saves decode it as Auto.
+            ("NPatchInputs", &["setting"]),
+            // The exact PrismSupportModifier, kept beside the native scaled
+            // value; earlier saves held only the native value.
+            ("PrismSupportRules", &["npatch_modifier"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: NPATCH_SETTING_AND_SHARED_WARP_OUT,
+        built_on: &[SHARED_WARP_OUT, NPATCH_SETTING],
+        ..Writer::BLANK
+    },
+    // The RFC 0001 0.3.0 module production writes and each unit's sensor circle
+    // cell.
+    Writer {
+        layout: HOUSE_PRODUCTION_AND_SENSOR_CENTERS,
+        built_on: &[NPATCH_SETTING_AND_SHARED_WARP_OUT],
+        adds: &[
+            ("ActionHeld", &["houses"]),
+            ("ProductionState", &["live_rules"]),
+            ("ModuleTriggers", &["production_grants"]),
+            ("FogState", &["unit_sensor_centers"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: NO_HARVESTER_AUTO_ATTACK,
+        built_on: &[HOUSE_PRODUCTION_AND_SENSOR_CENTERS],
+        adds: &[
+            // VERA's No Harvester Auto-Attack.
+            ("GameOptions", &["no_harvester_auto_attack"]),
+        ],
+        ..Writer::BLANK
+    },
+    // These two writers regrouped fields at the same positional bytes: nothing
+    // to add, and their own ids to convert from.
+    Writer {
+        layout: SPARSE_BUILDING_FACTS,
+        built_on: &[NO_HARVESTER_AUTO_ATTACK],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: WORLD_MAP,
+        built_on: &[SPARSE_BUILDING_FACTS],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: STORM_INSTANCES,
+        built_on: &[WORLD_MAP],
+        adds: &[
+            // VERA's concurrent Lightning Storms.
+            ("LightningStorm", &["more"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: NPATCH_SENSOR_DEPOSIT,
+        built_on: &[STORM_INSTANCES],
+        adds: &[
+            // NPatch #2972's stamped building sensor/disguise deposit.
+            ("FogState", &["npatch_sensor_deposits"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: VERA_AI_PROFILE,
+        built_on: &[NPATCH_SENSOR_DEPOSIT],
+        adds: &[
+            // VERA AI's per-House AI choice.
+            ("HouseState", &["ai_profile"]),
+        ],
+        ..Writer::BLANK
+    },
+    // Appended a variant and no field.
+    Writer {
+        layout: BUNKER_AIR,
+        built_on: &[VERA_AI_PROFILE],
+        adds_variants: &[("WeaponSlot", "BunkerAir")],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: VERA_AI_COMMANDER,
+        built_on: &[BUNKER_AIR],
+        adds: &[
+            // Brutal VERA AI's commander and sim-bench's handicap.
+            ("HouseState", &["vera_commander", "bench_handicap"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: RA2_BUILDING_DROP,
+        built_on: &[BUNKER_AIR],
+        adds: &[("GlobalSoundReferences", &["building_drop"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: COMMANDER_AND_BUILDING_DROP,
+        built_on: &[VERA_AI_COMMANDER, RA2_BUILDING_DROP],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_INPUTS,
+        built_on: &[COMMANDER_AND_BUILDING_DROP],
+        adds: &[
+            // Worlds older than the Phobos switch stored no Phobos key reads
+            // either: their rules kept Phobos off, which the empty read list
+            // restores.
+            ("ProcessedRulesLayers", &["phobos_inputs"]),
+        ],
+        ..Writer::BLANK
+    },
+    // Stores the commander-order bit inside a field every writer has: nothing
+    // to add, but `migrate` takes such an order only from writers built on this
+    // one.
+    Writer {
+        layout: COMMANDER_FACTORY_ORDERS,
+        built_on: &[PHOBOS_INPUTS],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: NPATCH_SIDE_FEATURES,
+        built_on: &[PHOBOS_INPUTS],
+        adds: &[
+            // The side-feature writer's rules fields.
+            (
+                "GeneralBuildingTypes",
+                &[
+                    "side_gate_one",
+                    "side_gate_two",
+                    "overlay_walls",
+                    "playable_countries",
+                ],
+            ),
+            // NPatch's extra-Side reader flag joined the retained rules
+            // registry with the same writer; earlier worlds read no Ares
+            // SideExt under NPatch.
+            ("NativeRulesRegistryState", &["npatch_side_extensions"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: COMMANDER_ORDERS_AND_NPATCH_SIDES,
+        built_on: &[COMMANDER_FACTORY_ORDERS, NPATCH_SIDE_FEATURES],
+        ..Writer::BLANK
+    },
+    // Stores the derelict marker inside a field every writer has: nothing to
+    // add, but `migrate` takes a derelict only from writers built on this one.
+    Writer {
+        layout: DERELICT_POWER_LATCH,
+        built_on: &[COMMANDER_ORDERS_AND_NPATCH_SIDES],
+        ..Writer::BLANK
+    },
+    // The six manager tables moved from every object into the envelope's block.
+    Writer {
+        layout: NPATCH_MANAGER_STORES,
+        built_on: &[COMMANDER_ORDERS_AND_NPATCH_SIDES],
+        drops: &[MANAGER_CACHES],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: DERELICT_MANAGER_STORES,
+        built_on: &[DERELICT_POWER_LATCH, NPATCH_MANAGER_STORES],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: RA2_BASE_DEFENSE,
+        built_on: &[COMMANDER_ORDERS_AND_NPATCH_SIDES],
+        adds: &[
+            // RA2 Mode's derived base defense values.
+            ("ProcessedType", &["ra2_base_defense"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: RA2_BASE_DEFENSE_AND_MANAGER_STORES,
+        built_on: &[RA2_BASE_DEFENSE, DERELICT_MANAGER_STORES],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_AIRSTRIKE_MARKER,
+        built_on: &[RA2_BASE_DEFENSE_AND_MANAGER_STORES],
+        adds: &[
+            // Phobos' single marker owner. Its field sits between the link and
+            // the manager.
+            ("AirstrikeState", &["marker_owner"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_ALTERNATE_FLH,
+        built_on: &[PHOBOS_AIRSTRIKE_MARKER],
+        adds: &[
+            // Phobos' sixth AlternateFLH port, UnitType multi-turret fields and
+            // AlternateFLH ART gates, absent from every world written before PR
+            // #5731.
+            (
+                "WeaponOffsets",
+                &[
+                    "alternate5",
+                    "extra_turret_count",
+                    "extra_turret_offsets",
+                    "burst_per_turret",
+                    "alternate_flh_on_turret",
+                    "alternate_flh_apply_vehicle",
+                ],
+            ),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: RADIATION_SITE_IDS,
+        built_on: &[PHOBOS_ALTERNATE_FLH],
+        adds: &[
+            // Custom radiation stores its identity-keyed site registry and
+            // per-site cell contributions after retail's center-keyed fields.
+            (
+                "RadiationStateWire",
+                &[
+                    "site_cells",
+                    "sites_by_id",
+                    "creation_order_by_id",
+                    "next_site_id",
+                ],
+            ),
+            // The per-site identity; the type, owner and invoker already
+            // existed in the previous layout.
+            ("RadSite", &["id"]),
+            // The same writer compiled Phobos' fallback Houses into every
+            // build: the House a projectile's construction records and the one
+            // a simulated detonation keeps, read only under Phobos once the
+            // firer is gone. Older worlds kept neither, so their projectiles
+            // convert with no fallback, as those matches played.
+            ("Projectile", &["phobos_firer_house"]),
+            ("ProjectilePayload", &["source_house"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: AUTO_DEATH_AND_PASSENGER_DELETION,
+        built_on: &[RADIATION_SITE_IDS],
+        adds: &[
+            // The scenario's limboed AutoDeath object ids; an old save had no
+            // such registrations.
+            ("Simulation", &["auto_death_objects"]),
+            // Phobos `AnimExt::Invoker` and `InvokerHouse` joined every anim
+            // with #5835; no older anim names an invoker.
+            ("AnimObject", &["invoker", "invoker_house"]),
+            // Phobos House limbo counters joined the retained House tracking
+            // with #5835, before the BasePlan every House serializes. RESIDUAL:
+            // the signed counts cannot be rebuilt from the saved objects, so an
+            // object limboed when converted is missing from them, and one
+            // placed before conversion stays counted after its next Limbo and
+            // Unlimbo. Only Phobos reads them.
+            ("HouseTracking", &["phobos_limbo_counts"]),
+            // Phobos's shield, placement history, AutoDeath and
+            // PassengerDeletion state, and the owner-change revert latch,
+            // absent from every world written before #5835.
+            (
+                "Seldom",
+                &[
+                    "shield",
+                    "auto_death_timer",
+                    "should_be_dead",
+                    "passenger_deletion_timer",
+                    "phobos_revert_on_exit_latch",
+                    "phobos_placement",
+                ],
+            ),
+            // The retained DigitalDisplay catalog's ordered Shape history,
+            // which keeps later names for the pointer fallback; older catalogs
+            // held one name.
+            ("DigitalDisplayType", &["shape_history"]),
+        ],
+        reads_as: &[
+            ("Seldom", "auto_death_timer", UNSTARTED_TIMER),
+            ("Seldom", "passenger_deletion_timer", UNSTARTED_TIMER),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_MOVE_TEAM_STATE,
+        built_on: &[AUTO_DEATH_AND_PASSENGER_DELETION],
+        adds: &[
+            // Phobos' house-wide `ForceOnlyTargetHouseEnemyMode` and its
+            // resolved boolean, appended after the legacy HouseState fields.
+            // Older worlds hold no force: both decode as None and false, which
+            // leaves the team-level `OnlyTargetHouseEnemy=` in charge.
+            (
+                "HouseState",
+                &[
+                    "force_only_target_house_enemy_mode",
+                    "force_only_target_house_enemy",
+                ],
+            ),
+            // Phobos' move tuning, appended after the legacy TeamScriptState
+            // fields. Older worlds hold no tuning: both decode as -1.0 and 0,
+            // which asks for the rules' `[General] CloseEnough=` and the
+            // leader-only arrival check.
+            (
+                "TeamScriptState",
+                &["phobos_move_close_enough", "phobos_move_mission_end_mode"],
+            ),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: UPGRADE_CRATE_LIMIT,
+        built_on: &[PHOBOS_MOVE_TEAM_STATE],
+        adds: &[
+            // VERA's Upgrade Crate Limit.
+            ("GameOptions", &["upgrade_crate_limit"]),
+            ("CrateMultipliers", &["levels"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: EXTRA_UPGRADE_CRATES,
+        built_on: &[UPGRADE_CRATE_LIMIT],
+        adds: &[
+            // VERA's Extra Upgrade Crates.
+            ("GameOptions", &["extra_upgrade_crates"]),
+            ("CrateMultipliers", &["extra_levels"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_ATTACH_EFFECT,
+        built_on: &[UPGRADE_CRATE_LIMIT],
+        adds: &[
+            // AttachEffect instances joined `Seldom` after the upgrade crate
+            // writer.
+            ("Seldom", &["phobos_attach_effects"]),
+        ],
+        reads_as: &[("Seldom", "phobos_attach_effects", EMPTY_ATTACH_EFFECT_LIST)],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES,
+        built_on: &[EXTRA_UPGRADE_CRATES, PHOBOS_ATTACH_EFFECT],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_SIDEBAR_COLLAPSE,
+        built_on: &[PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES],
+        adds: &[
+            // The collapsed superweapon-sidebar flag of the local sidebar
+            // envelope; older worlds start expanded.
+            ("SavedSidebarOrder", &["sw_sidebar_expanded"]),
+        ],
+        reads_as: &[("SavedSidebarOrder", "sw_sidebar_expanded", &[1])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: BOT_SEATS,
+        built_on: &[PHOBOS_SIDEBAR_COLLAPSE],
+        adds: &[
+            // Bot seats joined the module claims and slots after the sidebar
+            // writer.
+            ("HouseClaim", &["by_bot", "bot_seat"]),
+            ("SavedSlot", &["name"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_SHIELDS,
+        built_on: &[BOT_SEATS],
+        adds: &[
+            // Phobos shield recovery windows and idle animation selection;
+            // older worlds stored only the timer envelope and convert with no
+            // window, no idle animation and no name.
+            (
+                "ShieldState",
+                &[
+                    "respawn_modifier",
+                    "self_healing_modifier",
+                    "idle_anim",
+                    "idle_anim_name",
+                ],
+            ),
+            // The two warhead-modifier clocks, after the four older timers;
+            // both are absent from older envelopes and read unstarted.
+            (
+                "ShieldTimers",
+                &["self_healing_wh_modifier", "respawn_wh_modifier"],
+            ),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_ORE_SPAWNERS,
+        built_on: &[PHOBOS_SHIELDS],
+        adds: &[("TerrainTypeReadState", &["spawns_tiberium_ext"])],
+        reads_as: &[(
+            "TerrainTypeReadState",
+            "spawns_tiberium_ext",
+            PHOBOS_SPAWNER_CTOR,
+        )],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_PIP_SCALE,
+        built_on: &[PHOBOS_ORE_SPAWNERS],
+        adds: &[("Economy", &["weed_storage"])],
+        reads_as: &[("Economy", "weed_storage", EMPTY_WEED_STORAGE)],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_INSIGNIA,
+        built_on: &[PHOBOS_PIP_SCALE],
+        adds: &[("ProcessedType", &["phobos_insignia"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_JUMPJET_CLIMB,
+        built_on: &[PHOBOS_INSIGNIA],
+        adds: &[("JumpjetFlightParams", &["crash_rot"])],
+        reads_as: &[("JumpjetFlightParams", "crash_rot", NEG_ONE_I32)],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PER_FACTORY_QUEUES,
+        built_on: &[PHOBOS_JUMPJET_CLIMB],
+        adds: &[("ProductionState", &["demand"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_FALLING_DAMAGE,
+        built_on: &[PER_FACTORY_QUEUES],
+        adds: &[("ObjectFallState", &["on_parachuted"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_ORE_GATHERING,
+        built_on: &[PHOBOS_FALLING_DAMAGE],
+        adds: &[("ProcessedType", &["ore_gathering"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_CRATE_IMPROVEMENTS,
+        built_on: &[PHOBOS_ORE_GATHERING],
+        adds: &[(
+            "CrateRules",
+            &[
+                "free_mcv_present",
+                "crate_only_on_land",
+                "unit_crate_vehicle_cap",
+                "free_mcv_credits_threshold",
+            ],
+        )],
+        reads_as: &[
+            ("CrateRules", "unit_crate_vehicle_cap", VEHICLE_CAP_FIFTY),
+            (
+                "CrateRules",
+                "free_mcv_credits_threshold",
+                CREDITS_THRESHOLD_1500,
+            ),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_HEAL_BASE_NO_SCATTER,
+        built_on: &[PHOBOS_CRATE_IMPROVEMENTS],
+        adds: &[("CrateRules", &["heal_base_no_scatter"])],
+        reads_as: &[(
+            "CrateRules",
+            "heal_base_no_scatter",
+            HEAL_BASE_NO_SCATTER_ABSENT,
+        )],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_ALTERNATE_FLH_PORTS,
+        built_on: &[PHOBOS_ORE_GATHERING],
+        adds: &[("WeaponOffsets", &["phobos_alternate_flhs"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE,
+        built_on: &[PHOBOS_HEAL_BASE_NO_SCATTER, PHOBOS_ALTERNATE_FLH_PORTS],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PROJECTILE_PHOBOS_FIELDS,
+        built_on: &[PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE],
+        adds: &[
+            ("ProjectileCollisionPolicy", &["gravity"]),
+            ("ProjectilePayload", &["firepower_multiplier"]),
+        ],
+        reads_as: &[("ProjectilePayload", "firepower_multiplier", ONE_F64)],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_MISSING_CAMEO,
+        built_on: &[PROJECTILE_PHOBOS_FIELDS],
+        adds: &[("NativeRulesRegistryState", &["rules_missing_cameo"])],
+        reads_as: &[(
+            "NativeRulesRegistryState",
+            "rules_missing_cameo",
+            MISSING_CAMEO_DEFAULT,
+        )],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_VEINHOLE_WEEDS,
+        built_on: &[PHOBOS_MISSING_CAMEO],
+        adds: &[
+            ("TerrainObjectState", &["veinhole"]),
+            (
+                "TerrainObjectStore",
+                &["veinhole_cells", "veinhole_centers", "vein_anim_attached"],
+            ),
+            ("AnimRuntime", &["is_veins"]),
+        ],
+        reads_as: &[
+            ("TerrainObjectState", "veinhole", NONE_OPTION),
+            ("TerrainObjectStore", "veinhole_cells", EMPTY_MAP),
+            ("TerrainObjectStore", "veinhole_centers", EMPTY_MAP),
+            ("AnimRuntime", "is_veins", &[0]),
+            ("TerrainObjectStore", "vein_anim_attached", EMPTY_MAP),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_TEAM_CONSIDERED_AS,
+        built_on: &[PHOBOS_VEINHOLE_WEEDS],
+        adds: &[("TeamScriptVm", &["member_considered_as"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_TIMER_BLINK_COLOR,
+        built_on: &[PHOBOS_TEAM_CONSIDERED_AS],
+        adds: &[(
+            "NativeRulesRegistryState",
+            &["rules_timer_blink_color_scheme"],
+        )],
+        reads_as: &[(
+            "NativeRulesRegistryState",
+            "rules_timer_blink_color_scheme",
+            TIMER_BLINK_COLOR_FIVE,
+        )],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_KEEP_TARGET_ON_MOVE,
+        built_on: &[PHOBOS_TIMER_BLINK_COLOR],
+        adds: &[("GameEntity", &["keep_target_on_move"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_PRONE_SPEED_AND_LAND_ONLY,
+        built_on: &[PHOBOS_TIMER_BLINK_COLOR],
+        adds: &[("InfantryArt", &["secondary_fire_sequence_land_only"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_DESTROY_ANIM,
+        built_on: &[PHOBOS_PRONE_SPEED_AND_LAND_ONLY],
+        adds: &[("TechnoTypeReferences", &["destroy_anim_random"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_PRONE_SPEED_AND_KEEP_TARGET,
+        built_on: &[PHOBOS_KEEP_TARGET_ON_MOVE, PHOBOS_DESTROY_ANIM],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_DEPLOY_DIRECTION,
+        built_on: &[PHOBOS_PRONE_SPEED_AND_KEEP_TARGET],
+        adds: &[(
+            "TechnoTypeReferences",
+            &[
+                "deploying_anims",
+                "deploying_anim_keep_unit_visible",
+                "deploying_anim_reverse_for_undeploy",
+                "deploying_anim_use_unit_drawer",
+                "deploying_anim_allow_any_direction",
+                "deploy_dir",
+                "is_simple_deployer_consider_pathfinding",
+                "is_simple_deployer_disallowed_land_types",
+            ],
+        )],
+        reads_as: &[
+            (
+                "TechnoTypeReferences",
+                "deploying_anim_reverse_for_undeploy",
+                &[1],
+            ),
+            (
+                "TechnoTypeReferences",
+                "deploying_anim_use_unit_drawer",
+                &[1],
+            ),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: ASTAR_CORRIDOR,
+        built_on: &[PHOBOS_DEPLOY_DIRECTION],
+        adds: &[("PathBatch", &["arrivals", "files"])],
+        reads_as: &[
+            ("PathBatch", "arrivals", EMPTY_MAP),
+            ("PathBatch", "files", EMPTY_MAP),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: MOVE_TOGETHER,
+        built_on: &[ASTAR_CORRIDOR],
+        adds: &[("PathBatch", &["paced"])],
+        reads_as: &[("PathBatch", "paced", EMPTY_MAP)],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: ADAPTIVE_COMMANDER,
+        built_on: &[MOVE_TOGETHER],
+        adds: &[("ArmyState", &["strategy"])],
+        adds_variants: &[("AiProfile", "Adaptive")],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: AI_BUILDING_QUEUE,
+        built_on: &[ADAPTIVE_COMMANDER],
+        adds: &[(
+            "HouseAiProduction",
+            &["queued_buildings", "queued_buildings_len"],
+        )],
+        ..Writer::BLANK
+    },
+    // Appended variants and no field.
+    Writer {
+        layout: CLASSIFIED_CAMEOS,
+        built_on: &[AI_BUILDING_QUEUE],
+        adds_variants: &[
+            ("SavedCameoId", "ClassifiedObject"),
+            ("Command", "CameoAtFactory"),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_GRINDING_EXTRAS,
+        built_on: &[CLASSIFIED_CAMEOS],
+        adds: &[("BuildingPart", &["grinding_weapon"])],
+        reads_as: &[("BuildingPart", "grinding_weapon", GRINDING_WEAPON_ZERO)],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_TERRAIN_ANIMATION,
+        built_on: &[PHOBOS_GRINDING_EXTRAS],
+        adds: &[
+            ("TerrainTypeReadState", &["phobos_terrain_ext"]),
+            (
+                "TerrainAnimationState",
+                &["animation_length", "has_damaged_frames"],
+            ),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_CHRONO_TELEPORT,
+        built_on: &[PHOBOS_TERRAIN_ANIMATION],
+        adds: &[("Seldom", &["warp_in_extra_delay"])],
+        ..Writer::BLANK
+    },
+    // Appended variants and no field.
+    Writer {
+        layout: PLAN_ORDERS,
+        built_on: &[PHOBOS_CHRONO_TELEPORT],
+        adds_variants: &[
+            ("OrderCommand", "PlanWaypoint"),
+            ("OrderCommand", "PlanConnectCell"),
+            ("OrderCommand", "PlanConnectObject"),
+            ("OrderCommand", "PlanCommit"),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_TERRAIN_OBJECTS,
+        built_on: &[PLAN_ORDERS],
+        adds: &[
+            (
+                "TerrainObjectType",
+                &[
+                    "is_passable",
+                    "can_be_built_on",
+                    "has_crumbling_frames",
+                    "crumbling_sound",
+                ],
+            ),
+            (
+                "TerrainTypeReadState",
+                &["is_passable", "can_be_built_on", "has_crumbling_frames"],
+            ),
+            ("TerrainObjectState", &["crumbling", "passable"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_FACTORY_RESTRICTIONS,
+        built_on: &[PHOBOS_TERRAIN_OBJECTS],
+        adds: &[
+            ("TrackingFacts", &["exclude_from_multiple_factory_bonus"]),
+            ("HouseTracking", &["non_mfb_factories"]),
+            ("RegisteredBuilding", &["plant_restrictions"]),
+            ("HouseBaseState", &["restricted_plants"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: OVERLAY_IDS_ABOVE_A_BYTE,
+        built_on: &[PHOBOS_FACTORY_RESTRICTIONS],
+        adds: &[("OverlayCell", &["overlay_id_high"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: MODULE_ATTACH_ROUTINES,
+        built_on: &[OVERLAY_IDS_ABOVE_A_BYTE],
+        adds: &[("ActionHeld", &["routines"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_TERRAIN_RADAR_COLOR,
+        built_on: &[MODULE_ATTACH_ROUTINES],
+        adds: &[
+            ("TerrainObjectType", &["minimap_color"]),
+            ("TerrainTypeReadState", &["minimap_color"]),
+            ("TerrainObjectState", &["minimap_color"]),
+            ("ResolvedTerrainCell", &["terrain_object_minimap_color"]),
+        ],
+        reads_as: &[
+            ("TerrainObjectType", "minimap_color", NONE_OPTION),
+            ("TerrainTypeReadState", "minimap_color", NONE_OPTION),
+            ("TerrainObjectState", "minimap_color", NONE_OPTION),
+            (
+                "ResolvedTerrainCell",
+                "terrain_object_minimap_color",
+                NONE_OPTION,
+            ),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: VERA_TEAM_COMMAND,
+        built_on: &[PHOBOS_TERRAIN_RADAR_COLOR],
+        adds: &[("CommanderState", &["team"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_DROP_POD,
+        built_on: &[VERA_TEAM_COMMAND],
+        adds: &[
+            ("DropPodFlight", &["start_frame"]),
+            ("ProcessedType", &["phobos_drop_pod"]),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_WEAPON_FIRING,
+        built_on: &[PHOBOS_DROP_POD],
+        adds: &[
+            ("TurretSelection", &["charge_turret_timer"]),
+            (
+                "InfantryMissionLeaf",
+                &["skip_target_change_reset_sequence"],
+            ),
+        ],
+        reads_as: &[
+            ("TurretSelection", "charge_turret_timer", UNSTARTED_TIMER),
+            (
+                "InfantryMissionLeaf",
+                "skip_target_change_reset_sequence",
+                &[0],
+            ),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_FIRING_ANIM,
+        built_on: &[PHOBOS_WEAPON_FIRING],
+        adds: &[("AnimObject", &["firing_anim"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_WARHEAD_ANIM,
+        built_on: &[PHOBOS_FIRING_ANIM],
+        adds: &[
+            ("Seldom", &["wh_anim_remaining_creation_interval"]),
+            ("Simulation", &["warhead_anim_runtime"]),
+        ],
+        reads_as: &[
+            (
+                "Seldom",
+                "wh_anim_remaining_creation_interval",
+                &[0, 0, 0, 0],
+            ),
+            ("Simulation", "warhead_anim_runtime", EMPTY_MAP),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: KRATOS_ANIM_DAMAGE,
+        built_on: &[PHOBOS_WARHEAD_ANIM],
+        adds: &[(
+            "AnimObject",
+            &[
+                "kratos_damage_timer",
+                "kratos_damage_timer_started",
+                "kratos_creator",
+                "kratos_creator_dead",
+            ],
+        )],
+        reads_as: &[("AnimObject", "kratos_damage_timer", UNSTARTED_TIMER)],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_PARASITE,
+        built_on: &[KRATOS_ANIM_DAMAGE],
+        adds: &[
+            ("ProcessedType", &["warhead_parasite"]),
+            // `[CombatDamage] Parasite.DisableParticleSystem` (default false)
+            // and `[AudioVisual] Parasite.GrappleAnim` (outer `None`, stock
+            // SQDG). Older saves convert their all-zero reads back to those
+            // constructor values.
+            (
+                "NativeRulesRegistryState",
+                &[
+                    "rules_parasite_disable_particle_system",
+                    "rules_parasite_grapple_anim",
+                ],
+            ),
+        ],
+        reads_as: &[("ProcessedType", "warhead_parasite", PARASITE_DEFAULT_READ)],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_JUMPJET_OVERRIDES,
+        built_on: &[PHOBOS_PARASITE],
+        adds: &[("ProcessedType", &["warhead_jumpjet"])],
+        reads_as: &[("ProcessedType", "warhead_jumpjet", JUMPJET_DEFAULT_READ)],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_MIND_CONTROL_THREAT_DELAY,
+        built_on: &[PHOBOS_JUMPJET_OVERRIDES],
+        adds: &[("MindControlLink", &["controlled_threat_frame"])],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_ANIM_WEAPON_ATTACH,
+        built_on: &[PHOBOS_MIND_CONTROL_THREAT_DELAY],
+        adds: &[(
+            "AnimObject",
+            &["phobos_firepower_mult", "phobos_attached_position"],
+        )],
+        reads_as: &[
+            (
+                "AnimObject",
+                "phobos_firepower_mult",
+                ANIM_FIREPOWER_MULT_ONE,
+            ),
+            (
+                "AnimObject",
+                "phobos_attached_position",
+                ATTACHED_ANIM_POSITION_DEFAULT,
+            ),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_ANIM_CRATER_DETACHED_REPORT,
+        built_on: &[PHOBOS_MIND_CONTROL_THREAT_DELAY],
+        adds: &[("AnimTypeReferences", &["detached_report"])],
+        reads_as: &[("AnimTypeReferences", "detached_report", NONE_OPTION)],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED,
+        built_on: &[
+            PHOBOS_ANIM_WEAPON_ATTACH,
+            PHOBOS_ANIM_CRATER_DETACHED_REPORT,
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: PHOBOS_SHIELD_TRANSFER_STATE,
+        built_on: &[PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED],
+        adds: &[
+            ("ShieldState", &["attached"]),
+            ("Seldom", &["saved_shield"]),
+        ],
+        reads_as: &[
+            ("ShieldState", "attached", SHIELD_ATTACHED_LEGACY),
+            ("Seldom", "saved_shield", NONE_OPTION),
+        ],
+        ..Writer::BLANK
+    },
+    Writer {
+        layout: KRATOS_AIRCRAFT_ATTITUDE,
+        built_on: &[PHOBOS_SHIELD_TRANSFER_STATE],
+        adds: &[("GameEntity", &["kratos_aircraft_attitude"])],
+        ..Writer::BLANK
+    },
+];
+
+/// The layout this build writes and converts older saves to.
+const TARGET: u32 = WRITERS[WRITERS.len() - 1].layout;
+
+// Refuse a table the derivation cannot trust while the crate compiles: every
+// row has its own id, only the first is built on nothing, and a row is built
+// on rows above it.
+const _: () = {
+    let mut row = 0;
+    while row < WRITERS.len() {
+        let writer = &WRITERS[row];
+        assert!(writer.layout != 0, "a writer needs its layout id");
+        assert!(
+            (row == 0) == writer.built_on.is_empty(),
+            "only the first writer is built on nothing"
+        );
+        let mut above = 0;
+        while above < row {
+            assert!(
+                WRITERS[above].layout != writer.layout,
+                "two writers share a layout id"
+            );
+            above += 1;
+        }
+        let mut parent = 0;
+        while parent < writer.built_on.len() {
+            let mut found = false;
+            let mut above = 0;
+            while above < row {
+                found |= WRITERS[above].layout == writer.built_on[parent];
+                above += 1;
+            }
+            assert!(found, "a writer is built on rows above it");
+            parent += 1;
+        }
+        row += 1;
+    }
+};
+
+/// Where conversion reads a writer's saves differently from what [`WRITERS`]
+/// says. Each entry was a slip in the hand-written lists the table replaced
+/// and is kept so this build converts every save exactly as the last one did.
+/// Removing an entry applies the table's own answer.
+struct Misread {
+    layout: u32,
+    /// Fields read as absent although the writer stored them.
+    lacks: &'static [Fields],
+    /// Variants read as not yet appended although the writer had them.
+    lacks_variants: &'static [(&'static str, &'static str)],
+    /// Fields read as stored although the writer had dropped them.
+    holds: &'static [Fields],
+}
+
+impl Misread {
+    /// Five writers after the manager tables moved were left out of the list
+    /// of writers that had moved them, and out of the list of writers that
+    /// had `WeaponSlot::BunkerAir`. Their saves are read with the tables still
+    /// on every object and no envelope block, which a save holding any object
+    /// cannot survive.
+    const fn before_manager_stores(layout: u32) -> Self {
+        Self {
+            layout,
+            lacks: &[],
+            lacks_variants: &[("WeaponSlot", "BunkerAir")],
+            holds: &[MANAGER_CACHES],
+        }
+    }
+}
+
+const MISREAD: &[Misread] = &[
+    Misread::before_manager_stores(PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES),
+    Misread::before_manager_stores(PHOBOS_SIDEBAR_COLLAPSE),
+    Misread::before_manager_stores(PHOBOS_SHIELDS),
+    Misread::before_manager_stores(PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE),
+    Misread::before_manager_stores(PHOBOS_TIMER_BLINK_COLOR),
+    // The threat-delay writer was listed as lacking the field it added, so a
+    // save of its own holding a mind-control link is read four bytes short.
+    Misread {
+        layout: PHOBOS_MIND_CONTROL_THREAT_DELAY,
+        lacks: &[("MindControlLink", &["controlled_threat_frame"])],
+        lacks_variants: &[],
+        holds: &[],
+    },
+];
+
+/// What one writer's saves lack and still hold, in the codec's terms.
+struct Derived {
+    absent_fields: Vec<Fields>,
+    absent_fills: Vec<(&'static str, &'static str, &'static [u8])>,
+    removed_fields: Vec<Fields>,
+    absent_variants: Vec<(&'static str, &'static str)>,
+}
+
+/// For each row, whether it is the writer at `index` or one that writer was
+/// built on, directly or through others.
+fn built_on(index: usize) -> Vec<bool> {
+    let mut known = vec![false; WRITERS.len()];
+    known[index] = true;
+    // A row names only rows above it, so one pass upward reaches them all.
+    for row in (0..=index).rev() {
+        if known[row] {
+            for parent in WRITERS[row].built_on {
+                let parent = WRITERS[..row]
+                    .iter()
+                    .position(|writer| writer.layout == *parent)
+                    .expect("checked when the table compiled");
+                known[parent] = true;
+            }
+        }
+    }
+    known
+}
+
+fn derive(index: usize) -> Derived {
+    let known = built_on(index);
+    // The writers these saves predate, oldest first: each enum's appended
+    // variants must stay in declaration order.
+    let later = || {
+        WRITERS
+            .iter()
+            .zip(&known)
+            .filter(|&(_, &is_known)| !is_known)
+            .map(|(writer, _)| writer)
+    };
+    let misread = || {
+        MISREAD
+            .iter()
+            .filter(move |misread| misread.layout == WRITERS[index].layout)
+    };
+    Derived {
+        absent_fields: later()
+            .flat_map(|writer| writer.adds)
+            .chain(misread().flat_map(|misread| misread.lacks))
+            .copied()
+            .collect(),
+        absent_fills: later()
+            .flat_map(|writer| writer.reads_as)
+            .copied()
+            .collect(),
+        removed_fields: later()
+            .flat_map(|writer| writer.drops)
+            .chain(misread().flat_map(|misread| misread.holds))
+            .copied()
+            .collect(),
+        absent_variants: misread()
+            .flat_map(|misread| misread.lacks_variants)
+            .chain(later().flat_map(|writer| writer.adds_variants))
+            .copied()
+            .collect(),
+    }
+}
+
+/// What the saves of the writer with layout `source` lack, derived from
+/// [`WRITERS`]. `None` for an unknown layout and for [`TARGET`], whose saves
+/// need no conversion.
+pub(super) fn derived_previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
+    static DERIVED: [OnceLock<Derived>; WRITERS.len()] = [const { OnceLock::new() }; WRITERS.len()];
+    let (_, older) = WRITERS.split_last()?;
+    let index = older.iter().position(|writer| writer.layout == source)?;
+    let derived = DERIVED[index].get_or_init(|| derive(index));
+    Some(save_codec::PreviousLayout {
+        absent_fields: &derived.absent_fields,
+        common_absent_fields: &[],
+        always_absent_fields: &[],
+        absent_fills: &derived.absent_fills,
+        removed_fields: &derived.removed_fields,
+        absent_variants: &derived.absent_variants,
+    })
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -3966,6 +5290,8 @@ fn valid_old_transit(
 
 #[cfg(all(test, tests_sim_snapshot))]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
     use crate::sim::world::Simulation;
 
@@ -7388,5 +8714,233 @@ mod tests {
                 Some(&anim)
             );
         });
+    }
+
+    /// Everything a layout description says a save lacks, as one set.
+    fn lacked(layout: &save_codec::PreviousLayout) -> BTreeSet<(&'static str, &'static str)> {
+        layout
+            .absent_fields
+            .iter()
+            .chain(layout.common_absent_fields)
+            .chain(layout.always_absent_fields)
+            .flat_map(|&(owner, fields)| fields.iter().map(move |&field| (owner, field)))
+            .collect()
+    }
+
+    /// Fields of structs that are saved only inside another field, with that
+    /// field. Where it is absent the codec reads it from its fill bytes with a
+    /// decoder that consults no list, so naming what is inside changes nothing.
+    /// The hand-written lists left these out; the table names them.
+    const SAVED_INSIDE: &[((&str, &str), (&str, &str))] = &[
+        (
+            ("SavedExtModules", "projectiles"),
+            ("Simulation", "ext_modules"),
+        ),
+        (
+            ("SavedExtModules", "motions"),
+            ("Simulation", "ext_modules"),
+        ),
+        (
+            ("SavedExtModules", "messages"),
+            ("Simulation", "ext_modules"),
+        ),
+        (
+            ("SavedExtModules", "automation_allowed"),
+            ("Simulation", "ext_modules"),
+        ),
+        (
+            ("ModifierStore", "native_rots"),
+            ("Simulation", "ext_modules"),
+        ),
+        (
+            ("NPatchInputs", "setting"),
+            ("ProcessedRulesLayers", "npatch_inputs"),
+        ),
+    ];
+
+    #[test]
+    fn the_table_describes_every_older_save_as_the_hand_written_lists_do() {
+        assert_eq!(TARGET, KRATOS_AIRCRAFT_ATTITUDE);
+        for unknown in [TARGET, 0, 0xDEAD_BEEF] {
+            assert!(previous_layout(unknown).is_none());
+            assert!(derived_previous_layout(unknown).is_none());
+        }
+        for writer in &WRITERS[..WRITERS.len() - 1] {
+            let id = writer.layout;
+            let hand = previous_layout(id)
+                .unwrap_or_else(|| panic!("{id:#010x} has no hand-written lists"));
+            let table = derived_previous_layout(id).expect("every older row converts");
+
+            let (hand_lacks, table_lacks) = (lacked(&hand), lacked(&table));
+            let missed: Vec<_> = hand_lacks.difference(&table_lacks).collect();
+            assert!(missed.is_empty(), "{id:#010x}: the table misses {missed:?}");
+            for extra in table_lacks.difference(&hand_lacks) {
+                let holder = SAVED_INSIDE
+                    .iter()
+                    .find(|(field, _)| field == extra)
+                    .map(|&(_, holder)| holder);
+                assert!(
+                    holder.is_some_and(|holder| hand_lacks.contains(&holder)),
+                    "{id:#010x}: the table adds {extra:?}"
+                );
+            }
+
+            // The codec takes the first entry that names an absent field.
+            let fill = |layout: &save_codec::PreviousLayout, owner, field| {
+                layout
+                    .absent_fills
+                    .iter()
+                    .find(|&&(o, f, _)| (o, f) == (owner, field))
+                    .map(|&(_, _, bytes)| bytes)
+            };
+            for &(owner, field) in &hand_lacks {
+                assert_eq!(
+                    fill(&hand, owner, field),
+                    fill(&table, owner, field),
+                    "{id:#010x}: {owner}.{field}"
+                );
+            }
+
+            let removed = |layout: &save_codec::PreviousLayout| -> BTreeSet<_> {
+                layout
+                    .removed_fields
+                    .iter()
+                    .flat_map(|&(owner, fields)| fields.iter().map(move |&field| (owner, field)))
+                    .collect()
+            };
+            assert_eq!(removed(&hand), removed(&table), "{id:#010x}");
+
+            // The codec checks each enum's appended variants on their own, in
+            // list order.
+            let appended = |layout: &save_codec::PreviousLayout, name| -> Vec<_> {
+                layout
+                    .absent_variants
+                    .iter()
+                    .filter(|&&(of, _)| of == name)
+                    .map(|&(_, variant)| variant)
+                    .collect()
+            };
+            let enums: BTreeSet<_> = hand
+                .absent_variants
+                .iter()
+                .chain(table.absent_variants)
+                .map(|&(name, _)| name)
+                .collect();
+            for name in enums {
+                assert_eq!(
+                    appended(&hand, name),
+                    appended(&table, name),
+                    "{id:#010x}: {name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_table_edits_every_frozen_save_as_the_hand_written_lists_do() {
+        crate::test_fixture::on_game_stack(|| {
+            let directory =
+                crate::test_fixture::checkout_root().join("tools/save_compatibility/fixtures");
+            let mut compared = 0;
+            for entry in std::fs::read_dir(directory).unwrap() {
+                let path = entry.unwrap().path();
+                if path.extension().is_none_or(|extension| extension != "sav") {
+                    continue;
+                }
+                let bytes = super::super::storage::decode(&std::fs::read(&path).unwrap()).unwrap();
+                let preamble = GameSnapshot::read_preamble(&bytes).unwrap();
+                let (hand, table) = (
+                    previous_layout(preamble.layout),
+                    derived_previous_layout(preamble.layout),
+                );
+                assert_eq!(hand.is_some(), table.is_some(), "{}", path.display());
+                let (Some(hand), Some(table)) = (hand, table) else {
+                    continue;
+                };
+                let edits = |layout| {
+                    crate::sim::game_entity::clear_legacy_bomb_decode();
+                    crate::sim::game_entity::clear_legacy_miner_decode();
+                    crate::sim::game_entity::clear_legacy_slave_manager_decode();
+                    crate::sim::game_entity::clear_legacy_spawn_manager_decode();
+                    let (mut missing, mut removed) = (Vec::new(), Vec::new());
+                    let (_, rest): (GameSnapshot, _) =
+                        save_codec::deserialize_previous_with_removals(
+                            &bytes,
+                            layout,
+                            &mut missing,
+                            &mut removed,
+                        )
+                        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                    (missing, removed, rest.len())
+                };
+                assert_eq!(edits(hand), edits(table), "{}", path.display());
+                compared += 1;
+            }
+            assert!(compared >= 100, "only {compared} frozen saves compared");
+        });
+    }
+
+    /// Every row and kept misread folded into one number.
+    fn history(writers: &[Writer]) -> u64 {
+        use crate::util::fnv::{FNV1A64_OFFSET_BASIS, fnv1a64_fold_bytes as fold};
+
+        fn text(hash: u64, text: &str) -> u64 {
+            fold(fold(hash, text.as_bytes()), &[0])
+        }
+        fn end(hash: u64) -> u64 {
+            fold(hash, &[0xFF])
+        }
+        fn groups(hash: u64, groups: &[Fields]) -> u64 {
+            end(groups.iter().fold(hash, |hash, &(owner, fields)| {
+                end(fields
+                    .iter()
+                    .fold(text(hash, owner), |hash, field| text(hash, field)))
+            }))
+        }
+        fn variants(hash: u64, variants: &[(&str, &str)]) -> u64 {
+            end(variants
+                .iter()
+                .fold(hash, |hash, &(of, variant)| text(text(hash, of), variant)))
+        }
+
+        let mut hash = FNV1A64_OFFSET_BASIS;
+        for writer in writers {
+            hash = fold(hash, &writer.layout.to_le_bytes());
+            hash = end(writer
+                .built_on
+                .iter()
+                .fold(hash, |hash, on| fold(hash, &on.to_le_bytes())));
+            hash = groups(hash, writer.adds);
+            hash = end(writer
+                .reads_as
+                .iter()
+                .fold(hash, |hash, &(owner, field, bytes)| {
+                    end(fold(text(text(hash, owner), field), bytes))
+                }));
+            hash = variants(hash, writer.adds_variants);
+            hash = groups(hash, writer.drops);
+        }
+        for misread in MISREAD {
+            hash = fold(hash, &misread.layout.to_le_bytes());
+            hash = groups(hash, misread.lacks);
+            hash = variants(hash, misread.lacks_variants);
+            hash = groups(hash, misread.holds);
+        }
+        hash
+    }
+
+    /// The rows checked, field by field and against every frozen save, to say
+    /// what the hand-written lists they replaced said. A row added after them
+    /// leaves this number alone.
+    const CHECKED_WRITERS: usize = 108;
+
+    #[test]
+    fn the_checked_writers_stay_as_they_were_checked() {
+        assert_eq!(
+            history(&WRITERS[..CHECKED_WRITERS]),
+            0x768F_20FC_CD36_2809,
+            "the row of an older writer changed, and with it how every save from before \
+             that writer converts: add a writer at the end of the table instead"
+        );
     }
 }

@@ -20,6 +20,34 @@ pub(super) fn accepts(version: u32, layout: u32) -> bool {
 }
 
 pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, SnapshotError> {
+    let Some(layout) = layout(source) else {
+        return Err(SnapshotError::LayoutMismatch {
+            expected: snapshot_layout(),
+            found: source,
+        });
+    };
+    let (mut snapshot, rest): (GameSnapshot, _) =
+        crate::sim::game_entity::read_early_columns(|| {
+            save_codec::deserialize_previous_with_removals(
+                bytes,
+                layout,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+        })?;
+    if !rest.is_empty() {
+        return Err(save_codec::Error::Custom("trailing bytes in epoch-3 save".into()).into());
+    }
+    snapshot.envelope_version = SNAPSHOT_ENVELOPE_VERSION;
+    snapshot.layout = snapshot_layout();
+    // New type defaults and the newer corridor rules enter the rules digest.
+    // Use the converted-save policy only after the audited layout decoded.
+    snapshot.rules_hash = CONVERTED_RULES_HASH;
+    Ok(snapshot)
+}
+
+/// What a column writer's saves lack, or `None` for any other layout.
+fn layout(source: u32) -> Option<save_codec::PreviousLayout> {
     let mut layout = match source {
         INITIAL_EPOCH_3 => initial_layout(),
         BEFORE_ADAPTIVE => save_codec::PreviousLayout {
@@ -171,12 +199,7 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
             removed_fields: &[],
             absent_variants: &[],
         },
-        _ => {
-            return Err(SnapshotError::LayoutMismatch {
-                expected: snapshot_layout(),
-                found: source,
-            });
-        }
+        _ => return None,
     };
     // Older commanders keep their original profile and have no strategy.
     layout.common_absent_fields = &[
@@ -187,24 +210,7 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
         ("Seldom", &["rearm_timer"]),
     ];
     layout.absent_variants = &[("AiProfile", "Adaptive")];
-    let (mut snapshot, rest): (GameSnapshot, _) =
-        crate::sim::game_entity::read_early_columns(|| {
-            save_codec::deserialize_previous_with_removals(
-                bytes,
-                layout,
-                &mut Vec::new(),
-                &mut Vec::new(),
-            )
-        })?;
-    if !rest.is_empty() {
-        return Err(save_codec::Error::Custom("trailing bytes in epoch-3 save".into()).into());
-    }
-    snapshot.envelope_version = SNAPSHOT_ENVELOPE_VERSION;
-    snapshot.layout = snapshot_layout();
-    // New type defaults and the newer corridor rules enter the rules digest.
-    // Use the converted-save policy only after the audited layout decoded.
-    snapshot.rules_hash = CONVERTED_RULES_HASH;
-    Ok(snapshot)
+    Some(layout)
 }
 
 fn initial_layout() -> save_codec::PreviousLayout {
@@ -321,5 +327,157 @@ fn initial_layout() -> save_codec::PreviousLayout {
         ],
         removed_fields: &[],
         absent_variants: &[],
+    }
+}
+
+/// The values the column format kept elsewhere or not at all, whatever the
+/// released writers of the day stored. The early writer stored the rearm
+/// timer beside the last shot.
+#[cfg(all(test, tests_sim_snapshot))]
+const COLUMN_ONLY: &[(&str, &[&str])] = &[
+    ("HouseState", &["command_driven", "driver_policy"]),
+    ("ChronoWarp", &["warped_out"]),
+    ("Seldom", &["rearm_timer"]),
+];
+
+/// Values later released writers added that the hand-written lists for the
+/// column writers never named, although no column writer stored them. They
+/// stay unnamed so this build reads those saves exactly as the last one did:
+/// a save holding a terrain type, a terrain object or an animation is read as
+/// if it stored them, which it cannot survive.
+#[cfg(all(test, tests_sim_snapshot))]
+const UNLISTED: &[(&str, &[&str])] = &[
+    ("TerrainTypeReadState", &["phobos_terrain_ext"]),
+    (
+        "TerrainAnimationState",
+        &["animation_length", "has_damaged_frames"],
+    ),
+    (
+        "TerrainObjectType",
+        &[
+            "is_passable",
+            "can_be_built_on",
+            "has_crumbling_frames",
+            "crumbling_sound",
+        ],
+    ),
+    (
+        "TerrainTypeReadState",
+        &["is_passable", "can_be_built_on", "has_crumbling_frames"],
+    ),
+    ("TerrainObjectState", &["crumbling", "passable"]),
+    (
+        "AnimObject",
+        &["phobos_firepower_mult", "phobos_attached_position"],
+    ),
+];
+
+/// What a column writer's saves lack, from the released writers' table: all
+/// that the released writer of the same day lacked, and [`COLUMN_ONLY`].
+#[cfg(all(test, tests_sim_snapshot))]
+fn table_layout(source: u32) -> Option<save_codec::PreviousLayout> {
+    use std::sync::OnceLock;
+
+    static LACKS: [OnceLock<Vec<(&str, &[&str])>>; 3] = [const { OnceLock::new() }; 3];
+    let (writer, same_day) = match source {
+        INITIAL_EPOCH_3 => (0, super::migration::PHOBOS_TEAM_CONSIDERED_AS),
+        BEFORE_PACING => (1, super::migration::ASTAR_CORRIDOR),
+        BEFORE_ADAPTIVE => (2, super::migration::MOVE_TOGETHER),
+        _ => return None,
+    };
+    let released = super::migration::derived_previous_layout(same_day)?;
+    let lacks = LACKS[writer].get_or_init(|| {
+        released
+            .absent_fields
+            .iter()
+            .filter(|fields| !UNLISTED.contains(fields))
+            .copied()
+            .collect()
+    });
+    Some(save_codec::PreviousLayout {
+        absent_fields: lacks,
+        common_absent_fields: COLUMN_ONLY,
+        always_absent_fields: &[],
+        absent_fills: released.absent_fills,
+        removed_fields: &[],
+        // The one appended variant these saves have been checked against.
+        absent_variants: &[("AiProfile", "Adaptive")],
+    })
+}
+
+#[cfg(all(test, tests_sim_snapshot))]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    fn lacked(layout: &save_codec::PreviousLayout) -> BTreeSet<(&'static str, &'static str)> {
+        layout
+            .absent_fields
+            .iter()
+            .chain(layout.common_absent_fields)
+            .chain(layout.always_absent_fields)
+            .flat_map(|&(owner, fields)| fields.iter().map(move |&field| (owner, field)))
+            .collect()
+    }
+
+    #[test]
+    fn the_table_describes_the_column_writers_as_the_hand_written_lists_do() {
+        for source in [INITIAL_EPOCH_3, BEFORE_PACING, BEFORE_ADAPTIVE] {
+            let hand = layout(source).expect("a column writer");
+            let table = table_layout(source).expect("a column writer");
+            assert_eq!(lacked(&hand), lacked(&table), "{source:#010x}");
+            // An absent field with no entry reads from zero bytes.
+            for (owner, field) in lacked(&hand) {
+                let fill = |layout: &save_codec::PreviousLayout| {
+                    layout
+                        .absent_fills
+                        .iter()
+                        .find(|&&(o, f, _)| (o, f) == (owner, field))
+                        .map(|&(_, _, bytes)| bytes)
+                };
+                match (fill(&hand), fill(&table)) {
+                    (Some(hand), Some(table)) => assert_eq!(hand, table, "{owner}.{field}"),
+                    (None, Some(table)) => {
+                        assert!(table.iter().all(|&byte| byte == 0), "{owner}.{field}")
+                    }
+                    (hand, None) => assert_eq!(hand, None, "{owner}.{field}"),
+                }
+            }
+            assert_eq!(hand.removed_fields, table.removed_fields);
+            assert_eq!(hand.absent_variants, table.absent_variants);
+        }
+        assert!(layout(0).is_none() && table_layout(0).is_none());
+    }
+
+    #[test]
+    fn the_table_reads_both_frozen_column_saves_as_the_hand_written_lists_do() {
+        crate::test_fixture::on_game_stack(|| {
+            for name in ["m2-epoch3-skirmish", "m2-epoch3-corridor"] {
+                let path = crate::test_fixture::checkout_root()
+                    .join(format!("tools/save_compatibility/fixtures/{name}.sav"));
+                let bytes = super::super::storage::decode(&std::fs::read(path).unwrap()).unwrap();
+                let source = GameSnapshot::read_preamble(&bytes).unwrap().layout;
+                let read = |layout| {
+                    let mut missing = Vec::new();
+                    let (_, rest): (GameSnapshot, _) =
+                        crate::sim::game_entity::read_early_columns(|| {
+                            save_codec::deserialize_previous_with_removals(
+                                &bytes,
+                                layout,
+                                &mut missing,
+                                &mut Vec::new(),
+                            )
+                        })
+                        .unwrap_or_else(|error| panic!("{name}: {error}"));
+                    (missing, rest.len())
+                };
+                assert_eq!(
+                    read(layout(source).expect("a column writer")),
+                    read(table_layout(source).expect("a column writer")),
+                    "{name}"
+                );
+            }
+        });
     }
 }
