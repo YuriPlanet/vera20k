@@ -916,48 +916,85 @@ pub(crate) fn update_anger_nodes(
         .map(|nearest| (nearest, nearest.centre(house)));
     let mut best_score = 0;
     let mut best_distance = i32::MAX;
-    let mut best_house = None;
-    for &candidate_id in houses.order() {
-        if candidate_id == owner {
-            continue;
-        }
-        let score = house
-            .grudge_scores()
-            .get(&candidate_id)
-            .copied()
-            .unwrap_or(0);
-        // A peer wins with more anger than the best, or with as much from
-        // strictly nearer. Without a centre to measure from every distance
-        // is 0, so only more anger wins: a peer without it is passed before
-        // its lookup.
-        let may_tie = best_house.is_some() && score == best_score;
-        if origin.is_none() && score <= best_score {
-            continue;
-        }
-        let Some(candidate) = houses.get(&candidate_id) else {
-            continue;
-        };
-        let distance = match origin {
-            Some((nearest, origin)) => {
-                // Every peer's centre is read, in order: its cell lookup may
-                // stamp the shared Dummy. Only the root of one that cannot
-                // win is skipped.
-                let centre = nearest.centre(candidate);
-                if score <= best_score && !may_tie {
-                    continue;
-                }
-                NearestEnemy::distance_to(centre, origin)
+    let mut best_house: Option<InternedId> = None;
+    let mut fast_decided = false;
+    if origin.is_none() {
+        // Untouched peers are absent from the sparse grudge map and have
+        // score 0, which cannot beat `best_score = 0`. Scan the map once
+        // (sequential BTreeMap order is cheaper than one lookup per house in
+        // registration order). A unique positive maximum that passes the same
+        // gates picks the winner; ties and rejected maxima fall through to
+        // the registration-order scan.
+        let mut max_score = 0;
+        let mut max_id = owner;
+        let mut multiple_maxima = false;
+        for (&candidate_id, &score) in house.grudge_scores() {
+            if candidate_id == owner || score <= 0 {
+                continue;
             }
-            None => 0,
-        };
-        let nearer_tie = may_tie && distance < best_distance;
-        if (score > best_score || nearer_tie)
+            if score > max_score {
+                max_score = score;
+                max_id = candidate_id;
+                multiple_maxima = false;
+            } else if score == max_score {
+                multiple_maxima = true;
+            }
+        }
+        if max_score <= 0 {
+            fast_decided = true;
+        } else if !multiple_maxima
+            && houses.order().contains(&max_id)
+            && let Some(candidate) = houses.get(&max_id)
             && !candidate.is_defeated()
-            && !alliances.is_allied(interner, owner, candidate_id)
+            && !alliances.is_allied(interner, owner, max_id)
         {
-            best_score = score;
-            best_distance = distance;
-            best_house = Some(candidate_id);
+            best_house = Some(max_id);
+            fast_decided = true;
+        }
+    }
+    if !fast_decided {
+        for &candidate_id in houses.order() {
+            if candidate_id == owner {
+                continue;
+            }
+            let score = house
+                .grudge_scores()
+                .get(&candidate_id)
+                .copied()
+                .unwrap_or(0);
+            // A peer wins with more anger than the best, or with as much from
+            // strictly nearer. Without a centre to measure from every distance
+            // is 0, so only more anger wins: a peer without it is passed before
+            // its lookup.
+            let may_tie = best_house.is_some() && score == best_score;
+            if origin.is_none() && score <= best_score {
+                continue;
+            }
+            let Some(candidate) = houses.get(&candidate_id) else {
+                continue;
+            };
+            let distance = match origin {
+                Some((nearest, origin)) => {
+                    // Every peer's centre is read, in order: its cell lookup may
+                    // stamp the shared Dummy. Only the root of one that cannot
+                    // win is skipped.
+                    let centre = nearest.centre(candidate);
+                    if score <= best_score && !may_tie {
+                        continue;
+                    }
+                    NearestEnemy::distance_to(centre, origin)
+                }
+                None => 0,
+            };
+            let nearer_tie = may_tie && distance < best_distance;
+            if (score > best_score || nearer_tie)
+                && !candidate.is_defeated()
+                && !alliances.is_allied(interner, owner, candidate_id)
+            {
+                best_score = score;
+                best_distance = distance;
+                best_house = Some(candidate_id);
+            }
         }
     }
     if let Some(house) = houses.get_mut(&owner) {

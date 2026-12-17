@@ -999,14 +999,18 @@ fn compute_pure_unit(
     // (`0x007366FD`) follow the fire visit. Of what the planned visit
     // writes, only the hull's facing reaches either: readiness asks whether
     // the hull turns (checked with the facing write below).
-    if entity.reload_unit_ammo_writes(obj, now)
-        || queued_mission_commences_after_move(view, mission, stable_id)
-    {
+    let reload_writes = if quiet {
+        entity.reload_unit_ammo_writes_when_resting(obj, now)
+    } else {
+        entity.reload_unit_ammo_writes(obj, now)
+    };
+    if reload_writes || queued_mission_commences_after_move(view, mission, stable_id) {
         return PostTurnPlan::Deferred;
     }
     // `unit_ai_seek_repair` (`unit_repair_seek.rs:212-238`) runs on `frame & 0xF == 0`
-    // for damaged AI units on Guard/AreaGuard.
-    if binary_frame & 0xF == 0 {
+    // for damaged AI units on Guard/AreaGuard. A quiet unit's health is still
+    // full (`quiet_candidate`), so the damaged gate cannot fire.
+    if !quiet && binary_frame & 0xF == 0 {
         let current = mission.current();
         let area_guard = current == MissionId::from_known(MissionType::AreaGuard);
         let guard_or_area = area_guard || current == MissionId::from_known(MissionType::Guard);
