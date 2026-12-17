@@ -3606,6 +3606,50 @@ fn damage_control_usable(
     kratos_bingo(rng, data.chance)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KratosAeDamageAnimRequest {
+    pub anim: String,
+    pub flh: [i32; 3],
+}
+
+fn kratos_anim_type_exists(rules: &RuleSet, name: &str) -> bool {
+    crate::util::native_string::with_ascii_uppercase(name, |canonical| {
+        rules.anim_type_names.contains(canonical)
+            || rules.art().anim_runtime_config(canonical).is_some()
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn kratos_damage_schedule_anim(
+    rules: &RuleSet,
+    anim: &str,
+    flh: [i32; 3],
+    anim_delay: i32,
+    instance: &mut KratosAeInstance,
+    ready_key: &str,
+    tick: i32,
+    requests: &mut Vec<KratosAeDamageAnimRequest>,
+) {
+    if anim.is_empty() || !kratos_anim_type_exists(rules, anim) {
+        return;
+    }
+    let ready = instance
+        .counters
+        .get(ready_key)
+        .copied()
+        .unwrap_or(i32::MIN);
+    if tick < ready {
+        return;
+    }
+    requests.push(KratosAeDamageAnimRequest {
+        anim: anim.to_owned(),
+        flh,
+    });
+    instance
+        .counters
+        .insert(ready_key.to_owned(), tick.saturating_add(anim_delay.max(0)));
+}
+
 fn damage_control_trigger(
     data: &KratosAeDamageControlEntity,
     instance: &mut KratosAeInstance,
@@ -3614,6 +3658,8 @@ fn damage_control_trigger(
     target_id: u64,
     attacker_id: u64,
     source_house: Option<InternedId>,
+    rules: &RuleSet,
+    anims: &mut Vec<KratosAeDamageAnimRequest>,
 ) {
     let frame = tick;
     let last = instance
@@ -3664,6 +3710,16 @@ fn damage_control_trigger(
             ),
         });
     }
+    kratos_damage_schedule_anim(
+        rules,
+        &data.anim,
+        data.anim_flh,
+        data.anim_delay,
+        instance,
+        "damage_control_anim_ready",
+        tick,
+        anims,
+    );
 }
 
 fn damage_control_compare(compare: KratosAeFortitudeCompare, damage: i32, value: i32) -> bool {
@@ -3781,10 +3837,11 @@ pub(crate) fn apply_incoming_damage_reaction(
     ignore_defenses: bool,
     tick: u64,
     gate: KratosAeGate<'_>,
-) -> i32 {
+) -> (i32, Vec<KratosAeDamageAnimRequest>) {
     if !rules.kratos() || damage == 0 || ignore_defenses || entities.get(target_id).is_none() {
-        return damage;
+        return (damage, Vec::new());
     }
+    let mut anims: Vec<KratosAeDamageAnimRequest> = Vec::new();
     let host_elite = entities
         .get(target_id)
         .is_some_and(crate::sim::combat::gattling::is_elite);
@@ -3903,6 +3960,16 @@ pub(crate) fn apply_incoming_damage_reaction(
         {
             instance.ended = true;
         }
+        kratos_damage_schedule_anim(
+            rules,
+            &effect.anim,
+            effect.anim_flh,
+            effect.anim_delay,
+            instance,
+            "damage_reaction_anim_ready",
+            tick,
+            &mut anims,
+        );
         if !effect.triggered_attach_effects.is_empty() {
             pending.push(PendingDamageTrigger {
                 target: target_id,
@@ -4026,6 +4093,8 @@ pub(crate) fn apply_incoming_damage_reaction(
                         target_id,
                         attacker_id,
                         source_house,
+                        rules,
+                        &mut anims,
                     );
                 }
                 put_state(entities, target_id, state);
@@ -4042,7 +4111,7 @@ pub(crate) fn apply_incoming_damage_reaction(
                         gate,
                     );
                 }
-                return 0;
+                return (0, anims);
             }
         }
 
@@ -4094,6 +4163,8 @@ pub(crate) fn apply_incoming_damage_reaction(
                     target_id,
                     attacker_id,
                     source_house,
+                    rules,
+                    &mut anims,
                 );
             }
             if exit {
@@ -4136,6 +4207,8 @@ pub(crate) fn apply_incoming_damage_reaction(
                     target_id,
                     attacker_id,
                     source_house,
+                    rules,
+                    &mut anims,
                 );
                 damage = 0;
                 if data.i_must_regroup_my_forces
@@ -4176,7 +4249,7 @@ pub(crate) fn apply_incoming_damage_reaction(
         }
         damage = 0;
     }
-    damage
+    (damage, anims)
 }
 
 /// Kratos `CounterEffect` / `AmmoEffect` `OnReceiveDamageReal`: consume the
@@ -5631,6 +5704,62 @@ impl Simulation {
             let note = candidate.note_names();
             attack_target.set(Some(target), note);
             recruited += 1;
+        }
+    }
+
+    /// `DamageReactionState::OnReceiveDamage` / `DamageControlEffect::PlayAnim`:
+    /// spawn the configured response animation at the host's `GetCoords` or at
+    /// `AnimFLH` rotated by the body facing, owned by the host.
+    pub(crate) fn play_kratos_damage_reaction_anims(
+        &mut self,
+        host_id: u64,
+        requests: &[KratosAeDamageAnimRequest],
+        rules: &RuleSet,
+    ) {
+        if requests.is_empty() {
+            return;
+        }
+        let frame = self.session.binary_frame();
+        let Some(host_coord) =
+            self.substrate
+                .entities
+                .get_with_status(host_id)
+                .map(|(entity, status)| {
+                    crate::sim::movement::ground_pose::object_get_coords(
+                        entity,
+                        status.on_bridge(),
+                        self.map.resolved_terrain.as_ref(),
+                    )
+                })
+        else {
+            return;
+        };
+        let Some(owner) = self.substrate.entities.get(host_id).map(|e| e.owner()) else {
+            return;
+        };
+        let body_facing = self
+            .substrate
+            .entities
+            .get_mut_with_body_facing(host_id)
+            .map(|(_, body)| body.current(frame))
+            .unwrap_or(0);
+        for request in requests {
+            let coord = if request.flh == [0, 0, 0] {
+                host_coord
+            } else {
+                kratos_flh_world(host_coord, request.flh, body_facing)
+            };
+            let type_id = self.interner.intern(request.anim.as_str());
+            let _ = self.spawn_owned_anim(
+                rules,
+                type_id,
+                coord.into(),
+                0,
+                0,
+                owner,
+                Some(host_id),
+                Some(host_id),
+            );
         }
     }
 

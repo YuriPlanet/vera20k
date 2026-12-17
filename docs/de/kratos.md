@@ -260,9 +260,9 @@ Trefferpunkt-Verbrauch im Schadensempfänger); `Stack` (`Watch`, `WatchMission`,
 `Delay`, `TriggeredTimes`); `Vampire` (Heilung des Angreifers nach echtem Schaden mit
 Chance/Filter/`TriggeredTimes`), `BodySpin` (`Speed`, `SweepPeriod` Rumpf-Drehung),
 `DamageReaction` (`Evasion`/`Reduce`/`Fortitude`/`Prevent` mit Chance, Verzögerung,
-`TriggeredTimes` und ausgelösten AE-Anhängen) und `DamageControl` (prioritätsgeordnete
-Add/Mul-Ausweichen- und Reduce/Fortitude-Segmente, Prevent mit Regroup, Frame-Zähler und
-ausgelöste AE-Anhänge) vor Rüstung/Verses; `Revenge` (`DamageSelfPercent`,
+`TriggeredTimes`, ausgelösten AE-Anhängen und `Anim`/`AnimFLH`/`AnimDelay`-Antwortanimationen) und `DamageControl` (prioritätsgeordnete
+Add/Mul-Ausweichen- und Reduce/Fortitude-Segmente, Prevent mit Regroup, Frame-Zähler,
+ausgelöste AE-Anhänge und `Anim`/`AnimFLH`/`AnimDelay`-Antwortanimationen) vor Rüstung/Verses; `Revenge` (`DamageSelfPercent`,
 `DamageEnemyPercent`, `DamageSourcePercent`, `Realtime`/Todesende, `FromSource`/`ToSource`,
 `ActiveOnce`, Chance-/Warhead-Filter, ausgelöste AE am Racheziel und `WeaponIndex` bzw.
 benutzerdefinierte Waffenliste `Types`, die am Schadensende über einen Follow-up auf das
@@ -320,8 +320,8 @@ Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates wie `AffectW
 `Powered`/`DeactiveWhenCivilian` auf noch nicht angeschlossenen Modulen); bei `ExtraFire`
 sind `PrimaryFLH`/`SecondaryFLH`/`WeaponNFLH`, `OnBody`/`OnTarget`, `UseAlternateFLH`,
 `SimulateBurst`/`RadialFire` sowie die `AttachFire`-Filterdaten nicht angeschlossen; `AutoWeapon`-Scheinziel (`FireToTarget=no`) und `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet`-Zweige; `GiftBox` `InheritPassenger` (wird in Upstream v0.2.4 nur gelesen/serialisiert und als Host-Standardwert genutzt, ohne Laufzeitkonsumenten);
-`AttackBeacon`-AE-Entfernungsdetails nach erschöpftem `TriggeredTimes`; `DamageReaction`/`DamageControl`-Reaktionsanimationen
-und DamageText-UI sind nicht angeschlossen; reflektierter Schaden nutzt den direkten Schadens-Follow-up mit C4-Warhead und
+`AttackBeacon`-AE-Entfernungsdetails nach erschöpftem `TriggeredTimes`; `DamageReaction`/`DamageControl`-DamageText-UI
+ist nicht angeschlossen (die Antwortanimationen über `Anim`/`AnimFLH`/`AnimDelay` laufen jetzt); reflektierter Schaden nutzt den direkten Schadens-Follow-up mit C4-Warhead und
 `ignore_defenses` statt gamemds warheadlosem `TakeDamage(amount, crewed)`. Die meisten
 Schlüssel werden bereits gelesen, aber noch nicht verwendet.
 

@@ -1680,7 +1680,8 @@ fn commit_entity(
             let warhead_id = receiver_warhead
                 .map(|warhead| warhead.id.as_str())
                 .unwrap_or("");
-            let after = crate::sim::kratos_attach_effect::apply_incoming_damage_reaction(
+            let (after, reaction_anims) =
+                crate::sim::kratos_attach_effect::apply_incoming_damage_reaction(
                 &mut world.substrate.entities,
                 &world.interner,
                 &mut world.main_rng,
@@ -1700,6 +1701,9 @@ fn commit_entity(
                     frame: current_tick.min(i32::MAX as u64) as i32,
                 },
             );
+            if !reaction_anims.is_empty() {
+                world.play_kratos_damage_reaction_anims(target_id, &reaction_anims, rules);
+            }
             if after != before {
                 receiver_event.damage = after;
                 caller_damage.write(&mut world.voxel_type_damage, rules, after);

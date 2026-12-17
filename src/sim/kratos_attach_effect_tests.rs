@@ -909,6 +909,49 @@ fn damage_control_reduce_and_fortitude_set_rewrite_damage() {
 }
 
 #[test]
+fn damage_reaction_anim_spawns_and_respects_anim_delay() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AttachEffectTypes=Guard\n[Guard]\nDuration=-1\nDamageReaction.Mode=REDUCE\nDamageReaction.Chance=1\nDamageReaction.ReducePercent=0.5\nDamageReaction.Anim=FLASH\nDamageReaction.AnimDelay=10\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(sim.anims().count(), 0);
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(
+        sim.anims().count(),
+        1,
+        "DamageReaction.Anim spawns when the reaction triggers"
+    );
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(
+        sim.anims().count(),
+        1,
+        "DamageReaction.AnimDelay blocks another response anim on the same tick"
+    );
+}
+
+#[test]
+fn damage_control_anim_uses_anim_flh_relative_to_the_host() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AttachEffectTypes=Soft\n[Soft]\nDuration=-1\nDamageControl.Mode=REDUCE\nDamageControl.Value=30\nDamageControl.Chance=1\nDamageControl.Anim=FLASH\nDamageControl.AnimFLH=100,0,0\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    let spawned = sim
+        .anims()
+        .find_map(|(_, anim)| {
+            (sim.interner().resolve(anim.type_id()) == "FLASH").then_some(anim.world_coord())
+        })
+        .expect("DamageControl.Anim spawned");
+    assert_eq!(
+        [spawned.x, spawned.y, spawned.z],
+        [0, -100, 0],
+        "AnimFLH rotates with the body facing from GetCoords; the owned anim stores host-relative coords"
+    );
+}
+
+#[test]
 fn damage_control_uses_elite_override_and_resets_times_on_rank_change() {
     let (mut sim, rules, firer, target) = scene(
         "",

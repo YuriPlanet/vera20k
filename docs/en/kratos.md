@@ -410,10 +410,11 @@ attach/source-get and remove actions); `Ammo` / `AmmoTrigger` (`Num`/`NumType`/`
 target/source/initial-source removal, `AttachTo`/`AttachFrom`, `Delay`, `TriggeredTimes`);
 `Vampire` (attacker heal from real damage with chance/filter/`TriggeredTimes`),
 `BodySpin` (`Speed`, `SweepPeriod` body-heading sweep), `DamageReaction`
-(`Evasion`/`Reduce`/`Fortitude`/`Prevent` with chance, delay, `TriggeredTimes` and triggered
-attach effects) and `DamageControl` (priority-ranked evasion add/mul and reduce/fortitude
-modifiers, prevent with regroup, per-frame counters and triggered attach effects) before
-armor/verses; `Revenge` (`DamageSelfPercent`, `DamageEnemyPercent`, `DamageSourcePercent`,
+(`Evasion`/`Reduce`/`Fortitude`/`Prevent` with chance, delay, `TriggeredTimes`,
+triggered attach effects and `Anim`/`AnimFLH`/`AnimDelay` response animations) and
+`DamageControl` (priority-ranked evasion add/mul and reduce/fortitude modifiers,
+prevent with regroup, per-frame counters, triggered attach effects and
+`Anim`/`AnimFLH`/`AnimDelay` response animations) before armor/verses; `Revenge` (`DamageSelfPercent`, `DamageEnemyPercent`, `DamageSourcePercent`,
 `Realtime`/death end, `FromSource`/`ToSource`, `ActiveOnce`, chance/warhead filters,
 triggered AE on the revenge target, and `WeaponIndex` / custom weapon list `Types`
 firing at the revenge target through a follow-up at damage end) on real damage; `TurretSpin` (`Speed`/`SweepPeriod`
@@ -479,8 +480,7 @@ attachment and `EffectData` dynamic activation gates such as `AffectWho` and
 `PrimaryFLH`/`SecondaryFLH`/`WeaponNFLH`, `OnBody`/`OnTarget`, `UseAlternateFLH`,
 `SimulateBurst`/`RadialFire` and the `AttachFire` filter data are not wired; `AutoWeapon`
 fake-target (`FireToTarget=no`) and `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet`
-branches; `GiftBox` `InheritPassenger` (upstream v0.2.4 only parses/serializes it and uses it as a Host default, with no runtime consumer); `AttackBeacon` AE-removal details after `TriggeredTimes` is exhausted; `DamageReaction`/`DamageControl` response
-animations/DamageText UI are not wired. Reflected damage uses the
+branches; `GiftBox` `InheritPassenger` (upstream v0.2.4 only parses/serializes it and uses it as a Host default, with no runtime consumer); `AttackBeacon` AE-removal details after `TriggeredTimes` is exhausted; `DamageReaction`/`DamageControl` DamageText UI is not wired (their `Anim`/`AnimFLH`/`AnimDelay` response animations now play). Reflected damage uses the
 direct-damage follow-up path with the C4 warhead and `ignore_defenses` rather than gamemd's
 no-warhead `TakeDamage(amount, crewed)` call. Most of their keys are already parsed into the
 data model but not consumed yet.

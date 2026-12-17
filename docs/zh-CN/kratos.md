@@ -241,8 +241,8 @@ Kratos 的 AttachEffectTypes 没有独立的类型注册表：规则中任意段
 （观察过滤、附着列表、目标/来源/初始来源移除、`AttachTo`/`AttachFrom`、`Delay`、
 `TriggeredTimes`）；`Vampire`（按实际伤害与概率/过滤/次数为攻击者回血）、`BodySpin`
 （`Speed`、`SweepPeriod` 旋转车体朝向）、`DamageReaction`（闪避/减伤/刚毅/免死，含概率、延迟、
-次数与触发附加 AE）和 `DamageControl`（按优先级结算的加算/乘算闪避、减伤/刚毅段、免死与强制剩 1 血，
-含每帧次数与触发附加 AE），在护甲/弹头修正前改写入射伤害；`Revenge`（`DamageSelfPercent`、
+次数与触发附加 AE，并播放 `Anim`/`AnimFLH`/`AnimDelay` 响应动画）和 `DamageControl`（按优先级结算的加算/乘算闪避、减伤/刚毅段、免死与强制剩 1 血，
+含每帧次数、触发附加 AE 与 `Anim`/`AnimFLH`/`AnimDelay` 响应动画），在护甲/弹头修正前改写入射伤害；`Revenge`（`DamageSelfPercent`、
 `DamageEnemyPercent`、`DamageSourcePercent`、`Realtime`/致死触发、`FromSource`/`ToSource`、`ActiveOnce`、
 弹头过滤、对报复目标附加 AE，以及 `WeaponIndex` 与自定义武器列表 `Types` 在伤害结束后以 follow-up 向报复目标开火）在真实伤害阶段生效；`TurretSpin`（`Speed`/`SweepPeriod`
 转动炮塔朝向）和 `Broadcast`（按 `Rate` 对范围内候选附加 `Types`/`GetTypes`，含过滤、
@@ -255,7 +255,7 @@ Kratos 的 AttachEffectTypes 没有独立的类型注册表：规则中任意段
 `PrimaryFLH`/`SecondaryFLH`/`WeaponNFLH` 与 `OnBody`/`OnTarget`、`UseAlternateFLH`、
 `SimulateBurst`/`RadialFire` 及 `AttachFire` 的过滤数据尚未接入；`AutoWeapon` 的假目标（`FireToTarget=no` 朝相对位置开火）与 `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet` 分支；
 `GiftBox` 的 `InheritPassenger`（上游 v0.2.4 仅解析/序列化并在 Host 默认值中使用，没有运行时消费者）；
-`AttackBeacon` 的触发次数用尽后 AE 移除细节；`DamageReaction`/`DamageControl` 的响应动画/伤害文字界面尚未接线；`Revenge` 的反伤走直接伤害 follow-up 且使用 C4 弹头与忽略防御，
+`AttackBeacon` 的触发次数用尽后 AE 移除细节；`DamageReaction`/`DamageControl` 的伤害文字界面尚未接线（响应动画已按 `Anim`/`AnimFLH`/`AnimDelay` 播放）；`Revenge` 的反伤走直接伤害 follow-up 且使用 C4 弹头与忽略防御，
 而非原版无弹头的 `TakeDamage(amount, crewed)`；规则键大多已读入结构但未消费，这些是后续链条。
 
 源码：
