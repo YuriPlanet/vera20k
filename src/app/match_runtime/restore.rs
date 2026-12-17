@@ -499,5 +499,15 @@ pub(crate) fn commit_prepared_load(
         settings: &state.settings,
     };
     crate::app::ui_modules::install(&mut ui_ctx, &mod_key, ui_sources);
+    if from_menu {
+        // Main-menu loads have no in-game State_Machine exit to reconcile a
+        // negative client cursor depth left by the previous scenario.
+        let locked = state.match_state.is_input_locked();
+        state
+            .match_state
+            .input
+            .cursor_visibility_mut()
+            .reconcile_for_loaded_scenario(locked);
+    }
     log::info!("Load: restored simulation from {}", path.display());
 }
