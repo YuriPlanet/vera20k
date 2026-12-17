@@ -95,7 +95,8 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "never looks a cell up: Phase 4b pure Anim evaluation reads only AnimStore, \
          PendingDeleteQueue, and AnimTypeRuntimeConfig, deferring cell/world anims",
     ),
-    ("sim/base/lib.rs", 1, "declares the `parallel` module"),
+    ("sim/base/lib.rs", 1, "re-exports the `parallel` module"),
+    ("sim/execution/lib.rs", 1, "declares the `parallel` module"),
     (
         "sim/combat/greatest_threat.rs",
         1,
@@ -226,11 +227,6 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "sim/pathfinding/zone_map_history.rs",
         2,
         "Reads stored zone, block and component data by index with no fallback cell query.",
-    ),
-    (
-        "sim/state_hasher.rs",
-        3,
-        "never looks a cell up: digests of the items its callers hash",
     ),
     (
         "sim/team_script_vm/parallel_team.rs",

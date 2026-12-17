@@ -92,10 +92,18 @@ pub fn drop_on_pool<T: Send + 'static>(value: T) {
     drop(value);
 }
 
-#[cfg(all(test, tests_sim_base, not(target_arch = "wasm32")))]
+#[cfg(all(test, tests_sim_execution, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use crate::sim::parallel as native;
+
+    #[test]
+    fn serial_drop_releases_the_frame_before_returning() {
+        let frame = std::sync::Arc::new(());
+        let observer = std::sync::Arc::downgrade(&frame);
+        drop_on_pool(frame);
+        assert!(observer.upgrade().is_none());
+    }
 
     #[test]
     fn serial_work_preserves_native_order_and_completion() {
