@@ -31,7 +31,6 @@ use crate::sim::projectile::ProjectileCoord;
 use crate::sim::rng::SimRng;
 use crate::sim::sim_geo::DriveCoord;
 use crate::sim::world::{Simulation, terrain_cell_level};
-use crate::util::native_trig::facing_step_world_xy;
 
 /// Who attached an instance (`AttachEffectScript::pSource`/`pSourceHouse`).
 #[derive(
@@ -1076,6 +1075,7 @@ pub(crate) struct KratosAeAutoWeaponAction {
     weapon_index: i32,
     weapon_name: String,
     target: crate::sim::combat::TargetKind,
+    launch: crate::sim::combat::fire_coord::CustomFireLaunch,
     fire_once: bool,
     rof_ticks: i32,
 }
@@ -1443,12 +1443,11 @@ fn kratos_remove_map(effects: &[String], levels: &[i32]) -> Vec<(String, i32)> {
 
 /// Kratos `GetFLHAbsoluteCoords` for an F/L/H offset from a world coordinate.
 fn kratos_flh_world(origin: DriveCoord, flh: [i32; 3], facing: u16) -> DriveCoord {
-    let forward = facing_step_world_xy([0, 0], facing, flh[0]);
-    let left = facing_step_world_xy([0, 0], facing.wrapping_sub(0x4000), flh[1]);
+    let (dx, dy, dz) = crate::util::native_trig::kratos_flh_world_delta(flh, facing);
     DriveCoord {
-        x: origin.x.wrapping_add(forward[0]).wrapping_add(left[0]),
-        y: origin.y.wrapping_add(forward[1]).wrapping_add(left[1]),
-        z: origin.z.wrapping_add(flh[2]),
+        x: origin.x.wrapping_add(dx),
+        y: origin.y.wrapping_add(dy),
+        z: origin.z.wrapping_add(dz),
     }
 }
 
@@ -2126,6 +2125,19 @@ pub(crate) fn update_entity(
                 // receiver when `ReceiverAttack=no`; otherwise the receiver
                 // either uses its own target (`FireToTarget=yes`) or a fake
                 // target at its `TargetFLH`.
+                let target_flh = if use_elite {
+                    data.elite_target_flh
+                } else {
+                    data.target_flh
+                };
+                let custom_launch = crate::sim::combat::fire_coord::CustomFireLaunch {
+                    flh: if use_elite {
+                        data.elite_fire_flh
+                    } else {
+                        data.fire_flh
+                    },
+                    is_on_target: data.is_on_target,
+                };
                 let mut launch: Option<(u64, crate::sim::combat::TargetKind)> = None;
                 let mut end_effect = false;
                 if data.is_attacker_mark {
@@ -2151,7 +2163,7 @@ pub(crate) fn update_entity(
                         .map(|target| (id, target));
                 } else {
                     let offset = KratosAeOffset {
-                        offset: data.target_flh,
+                        offset: target_flh,
                         is_on_turret: data.is_on_turret,
                         is_on_world: data.is_on_world,
                         ..Default::default()
@@ -2257,6 +2269,7 @@ pub(crate) fn update_entity(
                             weapon_index: weapon_slot,
                             weapon_name: weapon_name.to_owned(),
                             target,
+                            launch: custom_launch,
                             fire_once: data.fire_once,
                             rof_ticks,
                         });
@@ -6752,6 +6765,7 @@ impl Simulation {
                 true,
                 action.attacker_override,
                 action.owner_override,
+                Some(action.launch),
                 rules,
                 Some(rules.overlay_registry()),
                 _effects,
@@ -7321,7 +7335,7 @@ impl Simulation {
                 .unwrap_or(1.0);
         let mut launches: Vec<(String, bool, (u16, u16))> = Vec::new();
         let mut updates: Vec<(usize, Option<i32>, bool)> = Vec::new();
-        // `(instance, weapon, target, weapon index, check_range, rof key, rof ticks)`
+        // `(instance, weapon, target, weapon index, check_range, rof key, launch)`
         let mut extra_fires: Vec<(
             usize,
             String,
@@ -7329,6 +7343,7 @@ impl Simulation {
             i32,
             bool,
             Option<(String, i32)>,
+            crate::sim::combat::fire_coord::CustomFireLaunch,
         )> = Vec::new();
         for (idx, instance) in state.instances.iter().enumerate() {
             if !instance.started || instance.ended {
@@ -7397,6 +7412,14 @@ impl Simulation {
                     } else {
                         (&extra.primary, &extra.secondary, &extra.weapon_x)
                     };
+                    let flh_data = if use_elite {
+                        &extra.elite_flh
+                    } else {
+                        &extra.flh
+                    };
+                    let (flh, is_on_target) = flh_data.select(weapon_count, weapon_index);
+                    let custom_launch =
+                        crate::sim::combat::fire_coord::CustomFireLaunch { flh, is_on_target };
                     let names = if weapon_count > 0 {
                         weapon_x.get(&weapon_index)
                     } else if weapon_index == 0 {
@@ -7439,6 +7462,7 @@ impl Simulation {
                             attach_fire
                                 .check_rof
                                 .then(|| (rof_key, frame_i32.saturating_add(rof_ticks))),
+                            custom_launch,
                         ));
                     }
                 }
@@ -7465,7 +7489,7 @@ impl Simulation {
                 instance.fire_super_reload = reload;
             }
         }
-        for (idx, _, _, _, _, rof) in &extra_fires {
+        for (idx, _, _, _, _, rof, _) in &extra_fires {
             let Some((key, ready)) = rof else {
                 continue;
             };
@@ -7494,7 +7518,7 @@ impl Simulation {
             let _ =
                 self.fire_super_weapon(rules, owner, sw_id, cell, overlay_registry, effects, true);
         }
-        for (_, name, target, weapon_index, check_range, _) in extra_fires {
+        for (_, name, target, weapon_index, check_range, _, launch) in extra_fires {
             let _ = self.fire_custom_weapon_now_with_range(
                 holder,
                 target,
@@ -7503,6 +7527,7 @@ impl Simulation {
                 check_range,
                 None,
                 None,
+                Some(launch),
                 rules,
                 overlay_registry,
                 effects,

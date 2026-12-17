@@ -3271,3 +3271,142 @@ fn extra_fire_weapon_x_uses_the_fired_slot_and_honours_its_rof() {
         "the per-weapon ROF timer blocks a second same-frame extra shot"
     );
 }
+
+fn set_firer_facing(sim: &mut Simulation, firer: u64, facing: u16) {
+    let frame = sim.session.binary_frame();
+    if let Some((entity, body_facing)) = sim.substrate.entities.get_mut_with_body_facing(firer) {
+        body_facing.set(facing, frame);
+        if let Some(barrel) = entity.barrel_facing.as_mut() {
+            barrel.set(facing, frame);
+        }
+    }
+}
+
+fn fired_projectile_origin(
+    sim: &Simulation,
+    name: &str,
+) -> crate::sim::projectile::ProjectileCoord {
+    sim.projectiles
+        .iter()
+        .find_map(|(_, projectile)| {
+            (projectile
+                .payload()
+                .installed_weapon()
+                .map(|id| sim.interner.resolve(id))
+                == Some(name))
+            .then(|| projectile.launch_origin())
+        })
+        .expect("fired projectile")
+}
+
+fn object_coord(sim: &Simulation, id: u64) -> crate::sim::projectile::ProjectileCoord {
+    let (entity, status) = sim.entities().get_with_status(id).expect("object");
+    let coord = crate::sim::movement::ground_pose::object_get_coords(
+        entity,
+        status.on_bridge(),
+        sim.map.resolved_terrain.as_ref(),
+    );
+    crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z)
+}
+
+#[test]
+fn extra_fire_flh_and_on_target_move_the_extra_weapon_launch_point() {
+    let run = |extra: &str| {
+        let rules = override_rules(
+            "AttachEffectTypes=Extra\n",
+            &format!("[Extra]\nDuration=-1\nExtraFire.Primary=ALT\n{extra}"),
+        );
+        let (mut sim, firer, target) = override_scene(&rules);
+        set_firer_facing(&mut sim, firer, 0);
+        let mut effects = FrameEffects::empty();
+        sim.kratos_ae_on_fire_target(
+            firer,
+            0,
+            (20, 20),
+            (21, 20),
+            crate::sim::combat::TargetKind::Entity(target),
+            true,
+            &rules,
+            None,
+            &mut effects,
+        );
+        (
+            fired_projectile_origin(&sim, "ALT"),
+            object_coord(&sim, target),
+        )
+    };
+    let (base, _) = run("");
+    let (flh, _) = run("ExtraFire.PrimaryFLH=64,32,16\n");
+    assert!(
+        (flh.x - base.x + 32).abs() <= 2,
+        "facing 0 rotates PrimaryFLH's left lateral offset: got {}",
+        flh.x - base.x
+    );
+    assert_eq!(
+        (flh.y - base.y, flh.z - base.z),
+        (-64, 16),
+        "facing 0 rotates PrimaryFLH forward and height"
+    );
+    let (on_target, target_coord) =
+        run("ExtraFire.PrimaryFLH=64,32,16\nExtraFire.PrimaryOnTarget=yes\n");
+    assert_eq!(
+        on_target.z - target_coord.z,
+        16,
+        "OnTarget applies the FLH height around the target coordinate"
+    );
+    assert!(
+        (on_target.x - target_coord.x - 64).abs() <= 2
+            && (on_target.y - target_coord.y + 32).abs() <= 2,
+        "OnTarget rotates the FLH around the target by the shooter-to-target direction"
+    );
+}
+
+#[test]
+fn auto_weapon_fire_flh_and_on_target_override_the_launch_point() {
+    let run = |extra: &str| {
+        let rules = override_rules(
+            "AttachEffectTypes=Auto\n",
+            &format!(
+                "[Auto]\nDuration=-1\nAutoWeapon.Types=GUN\nAutoWeapon.FireToTarget=yes\n\
+                 AutoWeapon.FireOnce=yes\n{extra}"
+            ),
+        );
+        let (mut sim, firer, target) = override_scene(&rules);
+        let (entity, attack_target) = sim
+            .substrate
+            .entities
+            .get_mut_with_attack_target(firer)
+            .expect("firer attack target");
+        let note = entity.note_names();
+        attack_target.set(Some(crate::sim::combat::TargetKind::Entity(target)), note);
+        set_firer_facing(&mut sim, firer, 0);
+        sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+        (
+            fired_projectile_origin(&sim, "GUN"),
+            object_coord(&sim, target),
+        )
+    };
+    let (base, _) = run("");
+    let (flh, _) = run("AutoWeapon.FireFLH=64,32,16\n");
+    assert!(
+        (flh.x - base.x + 32).abs() <= 2,
+        "AutoWeapon.FireFLH rotates its left lateral offset: got {}",
+        flh.x - base.x
+    );
+    assert_eq!(
+        (flh.y - base.y, flh.z - base.z),
+        (-64, 16),
+        "AutoWeapon.FireFLH launches through the Kratos AttachFire forward and height offset"
+    );
+    let (on_target, target_coord) = run("AutoWeapon.FireFLH=64,32,16\nAutoWeapon.IsOnTarget=yes\n");
+    assert_eq!(
+        on_target.z - target_coord.z,
+        16,
+        "AutoWeapon.IsOnTarget applies FireFLH around the target"
+    );
+    assert!(
+        (on_target.x - target_coord.x - 64).abs() <= 2
+            && (on_target.y - target_coord.y + 32).abs() <= 2,
+        "AutoWeapon.IsOnTarget rotates the FLH around the target by the shooter-to-target direction"
+    );
+}

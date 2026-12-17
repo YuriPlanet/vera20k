@@ -2777,6 +2777,31 @@ pub(super) fn emit_admitted_fire(
     effects: &mut FrameEffects<'_>,
     apply_override_weapon: bool,
 ) -> Option<u64> {
+    emit_admitted_fire_with_launch(
+        world,
+        rules,
+        shot,
+        binary_frame,
+        out,
+        overlay_registry,
+        effects,
+        apply_override_weapon,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_admitted_fire_with_launch(
+    world: &mut Simulation,
+    rules: &RuleSet,
+    shot: AdmittedFire<'_>,
+    binary_frame: u32,
+    out: &mut CombatEmit,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+    apply_override_weapon: bool,
+    launch_override: Option<super::fire_coord::CustomLaunchOverride>,
+) -> Option<u64> {
     let mut prepared = world.fire_answers.take_parked_prepared(shot.snap.stable_id);
     // Infantry51DF70 clears68D for every direct FireAt caller, including
     // Guard521432 and a launch subsequently refused by Techno6FDD50.
@@ -3161,14 +3186,7 @@ pub(super) fn emit_admitted_fire(
         phobos_firepower: crate::util::native_x87::NativeF64Bits,
         alternate_single_burst: bool,
     }
-    let ShotGeometryHead {
-        fire,
-        launch_source,
-        prism_support_count,
-        base_damage,
-        phobos_firepower,
-        alternate_single_burst,
-    } = if let Some(prep) = prepared.as_deref() {
+    let mut geometry_head = if let Some(prep) = prepared.as_deref() {
         ShotGeometryHead {
             fire: prep.fire,
             launch_source: prep.launch_source,
@@ -3263,6 +3281,28 @@ pub(super) fn emit_admitted_fire(
             alternate_single_burst,
         }
     };
+    if let Some(launch) = launch_override {
+        geometry_head.fire.coord = launch.coord;
+        geometry_head.fire.offset_y = launch.offset_y;
+        geometry_head.launch_source = fireat_launch_source(
+            &world.substrate.entities,
+            &world.substrate.voxel_anims,
+            &world.terrain_objects,
+            world.map.resolved_terrain.as_ref(),
+            rules,
+            snap,
+            &geometry_head.fire,
+            weapon,
+        );
+    }
+    let ShotGeometryHead {
+        fire,
+        launch_source,
+        prism_support_count,
+        base_damage,
+        phobos_firepower,
+        alternate_single_burst,
+    } = geometry_head;
     if weapon.disk_laser {
         world.fire_answers.note_visit_cross_write();
         let disk_id = world.construct_disk_laser();
@@ -5012,6 +5052,9 @@ pub enum FireVisit {
         /// its own house.
         attacker_override: Option<u64>,
         owner_override: Option<crate::sim::intern::InternedId>,
+        /// `AttachFire::FireCustomWeapon` source offset: `None` keeps the
+        /// standard `fire_coordinate` for the selected weapon slot.
+        launch: Option<super::fire_coord::CustomFireLaunch>,
     },
     /// Aircraft Mission_Attack's strike states 4..9 (`0x00417FE0`), whose
     /// shots each commit their own receiver transaction.
@@ -5266,6 +5309,7 @@ pub(crate) fn visit_fire(
             check_range,
             attacker_override,
             owner_override,
+            launch,
         } => {
             let shot = world
                 .substrate
@@ -5323,18 +5367,46 @@ pub(crate) fn visit_fire(
                     if let Some(owner) = owner_override {
                         snap.owner = owner;
                     }
-                    Some(AdmittedFire {
-                        snap,
-                        attacker_override,
-                        obj,
-                        selected,
-                        target_coords: coords,
-                        target_type_ref: type_ref,
-                        is_garrison: false,
-                    })
+                    let launch_override = launch.and_then(|launch| {
+                        let target_coord = ProjectileCoord::new(
+                            i32::from(coords.0) * 256 + coords.2.to_num::<i32>(),
+                            i32::from(coords.1) * 256 + coords.3.to_num::<i32>(),
+                            attack_world_z_leptons(
+                                target,
+                                &world.substrate.entities,
+                                &world.terrain_objects,
+                                world.map.resolved_terrain.as_ref(),
+                            ),
+                        );
+                        let fire_source = super::fire_coord::FireSource::from(&snap);
+                        super::fire_coord::kratos_custom_fire_coordinate(
+                            &world.substrate.entities,
+                            &world.interner,
+                            &world.terrain_objects,
+                            world.map.resolved_terrain.as_ref(),
+                            world.session.binary_frame(),
+                            rules,
+                            &fire_source,
+                            obj,
+                            launch,
+                            Some(target_coord),
+                        )
+                    });
+                    Some((
+                        AdmittedFire {
+                            snap,
+                            attacker_override,
+                            obj,
+                            selected,
+                            target_coords: coords,
+                            target_type_ref: type_ref,
+                            is_garrison: false,
+                        },
+                        launch_override,
+                    ))
                 });
-            if let Some(shot) = shot {
-                emit_admitted_fire(
+            if let Some((shot, launch_override)) = shot {
+                emit_admitted_fire_with_launch(
                     world,
                     rules,
                     shot,
@@ -5343,6 +5415,7 @@ pub(crate) fn visit_fire(
                     overlay_registry,
                     run.effects(),
                     false,
+                    launch_override,
                 );
             }
         }

@@ -53,6 +53,23 @@ pub struct FireCoordinate {
     pub offset_y: i32,
 }
 
+/// Kratos `AttachFire::FireCustomWeapon` source override (`AttachFire.cpp:15`):
+/// the FLH is `ExtraFire.*FLH` / `AutoWeapon.FireFLH`, and `is_on_target`
+/// rotates it around the target coordinate instead of the firing object
+/// (`GetSourcePosOnTarget`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CustomFireLaunch {
+    pub flh: [i32; 3],
+    pub is_on_target: bool,
+}
+
+/// Computed custom launch coordinate and its building `ZAdjust` Y delta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CustomLaunchOverride {
+    pub coord: ProjectileCoord,
+    pub offset_y: i32,
+}
+
 /// The target virtual shared by SpawnLaser6FD210 and CreateElectricBolt6FD460.
 /// Object+A4 is GetCoords; Building4500A0 adds TargetCoordOffset to its
 /// foundation centre. Cell+58 keeps its separate structural-bridge query.
@@ -864,6 +881,107 @@ pub fn firer_art<'r>(rules: &'r RuleSet, obj: &ObjectType) -> Option<&'r ArtEntr
         .art()
         .get(&obj.image)
         .or_else(|| rules.art().get(&obj.id))
+}
+
+/// Kratos `AttachFire::FireCustomWeapon` (`AttachFire.cpp:15`): resolve its
+/// launch coordinate through `GetSourcePos` / `GetSourcePosOnTarget` using
+/// Kratos `GetFLHAbsoluteCoords` (`Helper/FLH.cpp:107`). Returns the coordinate
+/// and the Y delta `Fire_At` applies for a building's `ZAdjust`.
+///
+/// - `OnTarget` rotates the FLH around the target coordinate by the source ->
+///   target direction (`GetSourcePosOnTarget`, no turret offset or matrix).
+/// - A building rotates the FLH by its `PrimaryFacing` with no turret offset.
+/// - Every other Techno uses the locomotor matrix (identity without one),
+///   moves to ART `TurretOffset`, rotates by `TurretFacing - PrimaryFacing`
+///   when `HasTurret`, and applies the FLH. An empty FLH returns the object's
+///   own coord unchanged, as `GetFLHAbsoluteCoords` skips the whole block when
+///   both the FLH and its caller-supplied turret offset are empty.
+pub(crate) fn kratos_custom_fire_coordinate(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    rules: &RuleSet,
+    source: &FireSource,
+    obj: &ObjectType,
+    launch: CustomFireLaunch,
+    target: Option<ProjectileCoord>,
+) -> Option<CustomLaunchOverride> {
+    let base = fire_coordinate_base(
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        binary_frame,
+        rules,
+        source,
+        obj,
+    );
+    if launch.is_on_target {
+        let target = target?;
+        let facing = facing16_between([base.x, base.y], [target.x, target.y]);
+        let (dx, dy, dz) = crate::util::native_trig::kratos_flh_world_delta(launch.flh, facing);
+        let coord = ProjectileCoord::new(
+            target.x.wrapping_add(dx),
+            target.y.wrapping_add(dy),
+            target.z.wrapping_add(dz),
+        );
+        return Some(CustomLaunchOverride {
+            offset_y: coord.y.wrapping_sub(base.y),
+            coord,
+        });
+    }
+    if launch.flh == [0, 0, 0] {
+        return Some(CustomLaunchOverride {
+            coord: ProjectileCoord::new(base.x, base.y, base.z),
+            offset_y: 0,
+        });
+    }
+    let delta = if source.category == EntityCategory::Structure {
+        let facing = base.facings.body;
+        crate::util::native_trig::kratos_flh_world_delta(launch.flh, facing)
+    } else {
+        let has_locomotor = entities
+            .get(source.stable_id)
+            .and_then(|entity| entity.locomotor.as_ref())
+            .is_some();
+        let [forward, lateral, height] = base.art.map_or([0, 0, 0], |art| art.turret_offset);
+        let facings = crate::util::flh_transform::FlhFacings {
+            aim: if obj.has_turret {
+                base.facings.aim
+            } else {
+                base.facings.body
+            },
+            body: base.facings.body,
+            matrix: base.facings.matrix,
+        };
+        let basis = if has_locomotor {
+            base.locomotor_basis
+        } else {
+            crate::util::flh_transform::FlhBasis::Locomotor(Some(glam::Mat4::IDENTITY))
+        };
+        let Some(delta) = crate::util::flh_transform::native_flh_world_delta_xyz(
+            launch.flh[0],
+            launch.flh[1],
+            launch.flh[2],
+            [forward as f32, lateral as f32, height as f32],
+            facings,
+            0,
+            basis,
+        ) else {
+            return None;
+        };
+        delta
+    };
+    Some(CustomLaunchOverride {
+        coord: ProjectileCoord::new(
+            base.x.wrapping_add(delta.0),
+            base.y.wrapping_add(delta.1),
+            base.z.wrapping_add(delta.2),
+        ),
+        offset_y: delta.1,
+    })
 }
 
 /// A building's two fire facings, from `+0x388`'s current facing `current`:

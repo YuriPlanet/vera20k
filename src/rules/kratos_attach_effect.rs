@@ -4009,9 +4009,14 @@ pub struct KratosAeAutoWeapon {
     pub random_weights: Vec<i32>,
     /// `AutoWeapon.FireFLH`: firing offset (for `AttachFire` / fake target).
     pub fire_flh: [i32; 3],
+    /// `AutoWeapon.EliteFireFLH`, used with elite auto-weapon data.
+    pub elite_fire_flh: [i32; 3],
     /// `AutoWeapon.TargetFLH`, replaced by `FireFLH + MoveTo` when
     /// `MoveTo` is non-zero.
     pub target_flh: [i32; 3],
+    /// `AutoWeapon.EliteTargetFLH`, replaced by `EliteFireFLH + EliteMoveTo`.
+    pub elite_target_flh: [i32; 3],
+    pub elite_move_to: [i32; 3],
     pub move_to: [i32; 3],
     pub fire_once: bool,
     pub fire_to_target: bool,
@@ -4040,7 +4045,10 @@ impl Default for KratosAeAutoWeapon {
             random_types_num: 0,
             random_weights: Vec::new(),
             fire_flh: [0; 3],
+            elite_fire_flh: [0; 3],
             target_flh: [0; 3],
+            elite_target_flh: [0; 3],
+            elite_move_to: [0; 3],
             move_to: [0; 3],
             fire_once: false,
             fire_to_target: false,
@@ -4106,6 +4114,19 @@ impl KratosAeAutoWeapon {
                 fire_flh[2].wrapping_add(move_to[2]),
             ];
         }
+        let elite_fire_flh =
+            section.read_coord3(&format!("{elite_title}FireFLH"), self.elite_fire_flh);
+        let mut elite_target_flh =
+            section.read_coord3(&format!("{elite_title}TargetFLH"), self.elite_target_flh);
+        let elite_move_to =
+            section.read_coord3(&format!("{elite_title}MoveTo"), self.elite_move_to);
+        if elite_move_to != [0; 3] {
+            elite_target_flh = [
+                elite_fire_flh[0].wrapping_add(elite_move_to[0]),
+                elite_fire_flh[1].wrapping_add(elite_move_to[1]),
+                elite_fire_flh[2].wrapping_add(elite_move_to[2]),
+            ];
+        }
         Self {
             activation,
             enabled,
@@ -4114,7 +4135,10 @@ impl KratosAeAutoWeapon {
             random_types_num,
             random_weights,
             fire_flh,
+            elite_fire_flh,
             target_flh,
+            elite_target_flh,
+            elite_move_to,
             move_to,
             fire_once: section.read_bool(&format!("{title}FireOnce"), self.fire_once),
             fire_to_target: section.read_bool(&format!("{title}FireToTarget"), self.fire_to_target),
@@ -4150,6 +4174,84 @@ impl KratosAeAutoWeapon {
     }
 }
 
+/// Kratos `ExtraFireFLHData` (`ExtraFireFLHData.h`): FLH keys for the
+/// `ExtraFire` attachment's custom-weapon launch. `OnTarget=yes` rotates the
+/// selected FLH around the target (`AttachFire.cpp:136`).
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeExtraFireFlh {
+    pub enabled: bool,
+    pub primary_flh: [i32; 3],
+    pub primary_on_target: bool,
+    pub secondary_flh: [i32; 3],
+    pub secondary_on_target: bool,
+    /// `WeaponNFLH` keyed by the zero-based weapon slot `N-1`.
+    pub weapon_flh: BTreeMap<i32, [i32; 3]>,
+    /// `WeaponNOnTarget` keyed by the zero-based weapon slot `N-1`.
+    pub weapon_on_target: BTreeMap<i32, bool>,
+}
+
+impl KratosAeExtraFireFlh {
+    fn read(&self, section: &IniSection, title: &str) -> Self {
+        let primary_flh = section.read_coord3(&format!("{title}PrimaryFLH"), self.primary_flh);
+        let secondary_flh =
+            section.read_coord3(&format!("{title}SecondaryFLH"), self.secondary_flh);
+        let mut weapon_flh = BTreeMap::new();
+        let mut weapon_on_target = BTreeMap::new();
+        for index in 1..=128 {
+            let flh = section.read_coord3(&format!("{title}Weapon{index}FLH"), [0; 3]);
+            if flh != [0; 3] {
+                weapon_flh.insert(index - 1, flh);
+            }
+            if section.read_bool(&format!("{title}Weapon{index}OnTarget"), false) {
+                weapon_on_target.insert(index - 1, true);
+            }
+        }
+        let enabled = primary_flh != [0; 3] || secondary_flh != [0; 3] || !weapon_flh.is_empty();
+        Self {
+            enabled,
+            primary_flh,
+            primary_on_target: section
+                .read_bool(&format!("{title}PrimaryOnTarget"), self.primary_on_target),
+            secondary_flh,
+            secondary_on_target: section.read_bool(
+                &format!("{title}SecondaryOnTarget"),
+                self.secondary_on_target,
+            ),
+            weapon_flh,
+            weapon_on_target,
+        }
+    }
+
+    /// Pick `(FLH, IsOnTarget)` for one shot, matching
+    /// `ExtraFireEffect.cpp:90..193`: `WeaponNFLH` only for multi-weapon
+    /// hosts; otherwise primary slot 0 / secondary slot 1.
+    pub fn select(&self, weapon_count: i32, weapon_index: i32) -> ([i32; 3], bool) {
+        if !self.enabled {
+            return ([0; 3], false);
+        }
+        if weapon_count > 0 {
+            if self.weapon_flh.is_empty() {
+                return ([0; 3], false);
+            }
+            return (
+                self.weapon_flh
+                    .get(&weapon_index)
+                    .copied()
+                    .unwrap_or([0; 3]),
+                self.weapon_on_target
+                    .get(&weapon_index)
+                    .copied()
+                    .unwrap_or(false),
+            );
+        }
+        match weapon_index {
+            0 => (self.primary_flh, self.primary_on_target),
+            1 => (self.secondary_flh, self.secondary_on_target),
+            _ => ([0; 3], false),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KratosAeExtraFire {
     pub activation: KratosAeActivation,
@@ -4162,6 +4264,8 @@ pub struct KratosAeExtraFire {
     pub weapon_x: BTreeMap<i32, Vec<String>>,
     /// `ExtraFire.EliteWeaponN` lists keyed by the zero-based weapon slot `N-1`.
     pub elite_weapon_x: BTreeMap<i32, Vec<String>>,
+    pub flh: KratosAeExtraFireFlh,
+    pub elite_flh: KratosAeExtraFireFlh,
 }
 
 impl KratosAeExtraFire {
@@ -4198,6 +4302,8 @@ impl KratosAeExtraFire {
         };
         let weapon_x = read_weapon_x("", &self.weapon_x);
         let elite_weapon_x = read_weapon_x("Elite", &self.elite_weapon_x);
+        let flh = self.flh.read(section, title);
+        let elite_flh = self.elite_flh.read(section, &format!("{title}Elite"));
         let enabled = !primary.is_empty()
             || !secondary.is_empty()
             || !elite_primary.is_empty()
@@ -4216,6 +4322,8 @@ impl KratosAeExtraFire {
             elite_secondary,
             weapon_x,
             elite_weapon_x,
+            flh,
+            elite_flh,
         }
     }
 
