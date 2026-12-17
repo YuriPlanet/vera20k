@@ -5195,6 +5195,118 @@ fn stand_update_placement_remove_keeps_it_out_of_cell_occupancy() {
 }
 
 #[test]
+fn stand_z_offset_orders_ground_ysort_relative_to_master() {
+    for (z_offset, extra, stand_before_master) in [
+        (-5, "", true),
+        (5, "", false),
+        (-5, "Stand.IsTrain=yes\n", false),
+    ] {
+        let rules = stand_motion_rules(
+            &format!("Stand.Offset=0,0,0\nStand.ZOffset={z_offset}\n{extra}"),
+            "",
+            "Locomotor=Drive\n",
+        );
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_4D);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let master = sim
+            .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+            .expect("master");
+        let stand = spawn_test_stand(&mut sim, &rules, master);
+        let order = sim.ground_draw_order(Some(&rules));
+        let master_index = order
+            .iter()
+            .position(|&id| id == master)
+            .expect("master in Ground order");
+        let stand_index = order
+            .iter()
+            .position(|&id| id == stand)
+            .expect("stand in Ground order");
+        if stand_before_master {
+            assert!(
+                stand_index < master_index,
+                "negative ZOffset ({z_offset}, {extra:?}) draws the Stand below its master"
+            );
+        } else {
+            assert!(
+                stand_index > master_index,
+                "positive ZOffset or IsTrain ({z_offset}, {extra:?}) keeps the Stand above its master"
+            );
+        }
+    }
+}
+
+#[test]
+fn stand_air_layer_follows_master_and_orders_by_z_offset() {
+    use crate::sim::world::display_layers::DisplayLayer;
+    for (z_offset, extra, stand_before_master) in [
+        (-5, "", true),
+        (5, "", false),
+        (-5, "Stand.IsTrain=yes\n", false),
+    ] {
+        let rules = stand_motion_rules(
+            &format!("Stand.Offset=0,0,0\nStand.ZOffset={z_offset}\n{extra}"),
+            "",
+            "Locomotor=Drive\n",
+        );
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_4E);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let master = sim
+            .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+            .expect("master");
+        let stand = spawn_test_stand(&mut sim, &rules, master);
+        Simulation::submit_object_display(&mut sim.substrate, master, DisplayLayer::AIR);
+        sim.resubmit_entity_display_with_rules_for_test(stand, &rules);
+        let is_train = extra.contains("Stand.IsTrain=yes");
+        if is_train {
+            assert_eq!(
+                sim.display_layers().layer_of(stand),
+                Some(DisplayLayer::GROUND),
+                "IsTrain Stands keep their own layer"
+            );
+            Simulation::submit_object_display(&mut sim.substrate, stand, DisplayLayer::AIR);
+        } else {
+            assert_eq!(
+                sim.display_layers().layer_of(stand),
+                Some(DisplayLayer::AIR),
+                "a non-train Foot Stand follows its master's layer"
+            );
+            if !stand_before_master {
+                // Resubmit the master after its Stand so submission order
+                // would put it later; ZOffset >= 0 must still keep the Stand above.
+                Simulation::submit_object_display(&mut sim.substrate, master, DisplayLayer::AIR);
+            }
+        }
+        let air_order: Vec<u64> = sim
+            .display_draw_order(Some(&rules))
+            .into_iter()
+            .filter(|(layer, _)| *layer == DisplayLayer::AIR)
+            .map(|(_, id)| id)
+            .collect();
+        let master_index = air_order
+            .iter()
+            .position(|&id| id == master)
+            .expect("master in Air order");
+        let stand_index = air_order
+            .iter()
+            .position(|&id| id == stand)
+            .expect("stand in Air order");
+        if stand_before_master {
+            assert!(
+                stand_index < master_index,
+                "Air Stand with ZOffset {z_offset} ({extra:?}) draws below its master"
+            );
+        } else {
+            assert!(
+                stand_index > master_index,
+                "Air Stand with ZOffset {z_offset} or IsTrain ({extra:?}) draws above its master"
+            );
+        }
+    }
+}
+
+#[test]
 fn stand_building_update_placement_remove_releases_every_foundation_cell() {
     let rules = RuleSet::from_ini_with_fixed_art_for_test(
         &IniFile::from_str(

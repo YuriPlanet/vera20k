@@ -7782,6 +7782,7 @@ impl Simulation {
                             .set_height(stand_on_bridge, 0, terrain, path_grid);
                     }
                 }
+                self.sync_kratos_stand_display_layer(stand_id, action.host, rules);
                 let stand_target = self
                     .substrate
                     .entities

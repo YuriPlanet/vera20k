@@ -65,11 +65,8 @@ pub(crate) fn entity_layer(
         }
     }
     let raw = position_world_coord(&entity.position);
-    let height = crate::sim::movement::air_movement::current_fly_height(
-        entity,
-        status.on_bridge(),
-        terrain,
-    );
+    let height =
+        crate::sim::movement::air_movement::current_fly_height(entity, status.on_bridge(), terrain);
     let mut adjusted_height = height;
     if kind == Some(LocomotorKind::Jumpjet) && !status.on_bridge() {
         // This map lookup precedes the high-flying gate even when +74 is false.
@@ -137,6 +134,151 @@ fn entity_sort_key(
     coord.x.wrapping_add(coord.y).wrapping_add(adjust)
 }
 
+/// Whether a Stand's display layer follows its master's current layer
+/// (`StandLayer::GetLayer` hooks on the Drive/Walk/Mech/Hover/Ship
+/// locomotors). Buildings, `IsTrain` and other locomotors keep their own layer.
+pub(crate) fn stand_follows_master_layer(entity: &GameEntity) -> Option<u64> {
+    if entity.category() == EntityCategory::Structure {
+        return None;
+    }
+    let link = entity.kratos_attach_effects().stand_link.as_ref()?;
+    if link.data.is_train {
+        return None;
+    }
+    let kind = entity
+        .locomotor
+        .as_ref()
+        .map(|locomotor| locomotor.active_kind());
+    matches!(
+        kind,
+        Some(
+            LocomotorKind::Drive
+                | LocomotorKind::Hover
+                | LocomotorKind::Walk
+                | LocomotorKind::Ship
+                | LocomotorKind::Mech
+        )
+    )
+    .then_some(link.master)
+}
+
+/// Kratos `ObjectClass_GetYSort` hook (`0x5F6BF7`): a non-train Stand's
+/// sort key is its master's render coords plus `Stand.ZOffset` on both axes
+/// (`+2 * ZOffset`), plus the master building's max `BuildingAnim[0..0x15].YSort
+/// + 16` when the offset is non-negative. The hook replaces the normal key
+/// rather than adding to it.
+fn stand_sort_key(
+    entity: &GameEntity,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    rules: Option<&RuleSet>,
+) -> Option<i32> {
+    let link = entity.kratos_attach_effects().stand_link.as_ref()?;
+    if link.data.is_train {
+        return None;
+    }
+    let master = entities.get(link.master)?;
+    let mut coord = position_world_coord(&master.position);
+    let master_is_structure = master.category() == EntityCategory::Structure;
+    if master_is_structure {
+        (coord, _) = building_render_order_parts(coord, false, false);
+    }
+    let mut offset = link.data.z_offset;
+    if offset >= 0 && master_is_structure {
+        let mut max_y_sort = 0i32;
+        if let Some(rules) = rules
+            && let Some(object) =
+                interner.object_type_in_category(master.type_ref(), master.category().into(), rules)
+        {
+            let type_name = interner.resolve(master.type_ref());
+            let image_id = rules
+                .art()
+                .resolve_effective_image_id(type_name, &object.image);
+            if let Some(entry) = rules.art().get(&image_id.to_ascii_uppercase()) {
+                for anim in &entry.building_anims {
+                    max_y_sort = max_y_sort.max(anim.y_sort);
+                }
+            }
+            max_y_sort =
+                max_y_sort.max(crate::rules::art_data::building_turret_anim_config(object).y_sort);
+        }
+        offset = offset.wrapping_add(max_y_sort).wrapping_add(16);
+    }
+    Some(
+        coord
+            .x
+            .wrapping_add(coord.y)
+            .wrapping_add(offset)
+            .wrapping_add(offset),
+    )
+}
+
+/// Kratos `DisplayClass_Submit_KeepStandAboveMaster` (`0x4A9768`) for the
+/// Air layer: a non-train Stand with `ZOffset < 0` draws before its master and
+/// one with `ZOffset >= 0` draws after it. VERA orders upper layers by
+/// submission instead of a shared vector, so the same relative placement is
+/// applied when the picture visits the Air members.
+fn order_air_layer_stands(
+    ids: Vec<u64>,
+    entities: &crate::sim::entity_store::EntityStore,
+) -> Vec<u64> {
+    let mut below = Vec::new();
+    let mut upper = Vec::new();
+    for &id in &ids {
+        let Some(entity) = entities.get(id) else {
+            continue;
+        };
+        let Some(link) = entity.kratos_attach_effects().stand_link.as_ref() else {
+            continue;
+        };
+        if link.data.is_train {
+            continue;
+        }
+        if !ids.contains(&link.master) {
+            continue;
+        }
+        if link.data.z_offset < 0 {
+            below.push((id, link.master));
+        } else {
+            upper.push((id, link.master));
+        }
+    }
+    let mut ordered = ids;
+    for (id, master) in below {
+        let Some(pos) = ordered.iter().position(|&member| member == id) else {
+            continue;
+        };
+        let Some(master_pos) = ordered.iter().position(|&member| member == master) else {
+            continue;
+        };
+        if pos > master_pos {
+            ordered.remove(pos);
+            let insert_at = ordered
+                .iter()
+                .position(|&member| member == master)
+                .unwrap_or(ordered.len());
+            ordered.insert(insert_at, id);
+        }
+    }
+    for (id, master) in upper.into_iter().rev() {
+        let Some(pos) = ordered.iter().position(|&member| member == id) else {
+            continue;
+        };
+        let Some(master_pos) = ordered.iter().position(|&member| member == master) else {
+            continue;
+        };
+        if pos < master_pos {
+            ordered.remove(pos);
+            let insert_at = ordered
+                .iter()
+                .position(|&member| member == master)
+                .map_or(ordered.len(), |index| index + 1);
+            ordered.insert(insert_at, id);
+        }
+    }
+    ordered
+}
+
 /// What GetYSort (5F6220's comparison read) reads of a Ground member,
 /// independently of Logic membership.
 struct GroundSortView<'a> {
@@ -152,6 +294,9 @@ impl GroundSortView<'_> {
     /// GetYSort of Ground member `id`.
     fn key(&self, id: u64) -> Option<i32> {
         if let Some(entity) = self.entities.get(id) {
+            if let Some(key) = stand_sort_key(entity, self.entities, self.interner, self.rules) {
+                return Some(key);
+            }
             // Only BuildingClass GetYSort reads type terms.
             let object = (entity.category() == EntityCategory::Structure)
                 .then_some(self.rules)
@@ -490,6 +635,14 @@ fn visit_layer_draws(
         keyed.extend(unshared.iter().copied());
         // Each id appears once, so the order is total.
         keyed.sort_unstable();
+        if layer == DisplayLayer::AIR {
+            let ids =
+                order_air_layer_stands(keyed.into_iter().map(|(_, id)| id).collect(), entities);
+            for id in ids {
+                visit(id, 0);
+            }
+            return;
+        }
         for (_, id) in keyed {
             visit(id, 0);
         }
@@ -525,7 +678,7 @@ fn visit_layer_draws(
 }
 
 impl Simulation {
-    pub(super) fn submit_entity_display(
+    pub(crate) fn submit_entity_display(
         interner: &StringInterner,
         substrate: &mut ObjectSubstrate,
         resolved_terrain: &Option<ResolvedTerrainGrid>,
@@ -533,16 +686,58 @@ impl Simulation {
         rules: &RuleSet,
         terrain: Option<&ResolvedTerrainGrid>,
     ) {
-        let Some((entity, status)) = substrate.entities.get_with_status(id) else {
+        let follow_layer = substrate
+            .entities
+            .get(id)
+            .and_then(stand_follows_master_layer)
+            .and_then(|master| substrate.display.layer_of(master));
+        let layer = match follow_layer {
+            Some(layer) => layer,
+            None => {
+                let Some((entity, status)) = substrate.entities.get_with_status(id) else {
+                    return;
+                };
+                entity_layer(
+                    entity,
+                    status,
+                    terrain.or(resolved_terrain.as_ref()),
+                    Some((rules, interner)),
+                )
+            }
+        };
+        Self::submit_object_display(substrate, id, layer);
+    }
+
+    /// Keep a non-train Stand on the master's current layer when the master
+    /// changes layers (`StandLayer::GetLayer`).
+    pub(crate) fn sync_kratos_stand_display_layer(
+        &mut self,
+        stand_id: u64,
+        master: u64,
+        rules: &RuleSet,
+    ) {
+        if !self
+            .substrate
+            .entities
+            .get(stand_id)
+            .is_some_and(|entity| stand_follows_master_layer(entity).is_some())
+        {
+            return;
+        }
+        let Some(master_layer) = self.substrate.display.layer_of(master) else {
             return;
         };
-        let layer = entity_layer(
-            entity,
-            status,
-            terrain.or(resolved_terrain.as_ref()),
-            Some((rules, interner)),
+        if self.substrate.display.layer_of(stand_id) == Some(master_layer) {
+            return;
+        }
+        Self::submit_entity_display(
+            &self.interner,
+            &mut self.substrate,
+            &self.map.resolved_terrain,
+            stand_id,
+            rules,
+            None,
         );
-        Self::submit_object_display(substrate, id, layer);
     }
 }
 
@@ -555,9 +750,9 @@ pub fn entity_display_layer(
     id: u64,
     rules: &RuleSet,
 ) -> Option<DisplayLayer> {
-    entities.get_with_status(id).map(|(entity, status)| {
-        entity_layer(entity, status, terrain, Some((rules, interner)))
-    })
+    entities
+        .get_with_status(id)
+        .map(|(entity, status)| entity_layer(entity, status, terrain, Some((rules, interner))))
 }
 
 impl Simulation {
@@ -571,6 +766,18 @@ impl Simulation {
             &self.map.resolved_terrain,
             id,
         )
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn resubmit_entity_display_with_rules_for_test(&mut self, id: u64, rules: &RuleSet) {
+        Self::submit_entity_display(
+            &self.interner,
+            &mut self.substrate,
+            &self.map.resolved_terrain,
+            id,
+            rules,
+            None,
+        );
     }
 }
 
@@ -775,7 +982,11 @@ mod tests {
                     EntityCategory::Unit
                 },
             );
-            let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
+            let (entity, status) = sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(1)
+                .unwrap();
             entity.position.set_rx_for_test(10);
             entity.position.set_ry_for_test(10);
             entity.position.set_sub_x_for_test(SimFixed::from_num(128));
@@ -829,7 +1040,12 @@ mod tests {
             );
             let rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
             assert_eq!(
-                entity_layer(entity, *status, Some(&terrain), Some((&rules, &sim.interner))),
+                entity_layer(
+                    entity,
+                    *status,
+                    Some(&terrain),
+                    Some((&rules, &sim.interner))
+                ),
                 DisplayLayer::from_index(row["layer"].as_u64().unwrap() as u8).unwrap(),
                 "{name}"
             );
