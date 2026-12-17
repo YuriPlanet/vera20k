@@ -75,3 +75,5 @@ fn a_decoder_that_loops_runs_out_of_budget() {
     assert!(err.contains("budget"), "{err}");
 }
 
+
+

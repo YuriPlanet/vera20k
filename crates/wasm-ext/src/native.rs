@@ -109,10 +109,23 @@ fn linker(engine: &Engine, world: World) -> Linker<Ctx> {
     linker
 }
 
+/// The module compiled: a decoder to machine code where the process may run it
+/// ([`machine_code_engine`]), else on the engine every module uses.
+fn compile(bytes: &[u8], world: World) -> Result<(&'static Engine, Module), String> {
+    if world == World::Decoder
+        && let Some(engine) = machine_code_engine()
+        && let Ok(module) = Module::new(engine, bytes)
+    {
+        return Ok((engine, module));
+    }
+    let engine = engine();
+    let module = Module::new(engine, bytes).map_err(|e| format!("{e:#}"))?;
+    Ok((engine, module))
+}
+
 impl Runtime for Embedded {
     fn instantiate(bytes: &[u8], ctx: Ctx, world: World) -> Result<Self, String> {
-        let engine = engine();
-        let module = Module::new(engine, bytes).map_err(|e| format!("{e:#}"))?;
+        let (engine, module) = compile(bytes, world)?;
         let mut store = Store::new(engine, ctx);
         let instance = instantiate(&linker(engine, world), &mut store, &module)
             .map_err(|e| format!("{e:#}"))?;
