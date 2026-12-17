@@ -246,14 +246,11 @@ fn immediate_bullet_commits_before_return_with_its_original_sound_order() {
     spawn.payload = ProjectilePayload::new(40, sim.interner.intern("AP"), None, false);
     admit_projectile(
         &mut sim.substrate,
-        &mut sim.terrain_objects,
         &mut sim.lifecycle_outputs,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         sim.map.resolved_terrain.as_ref(),
         &sim.map.shared_cell_dummy,
-        sim.map.smudge_grid.as_ref(),
         sim.session.binary_frame(),
         projectile,
         spawn,

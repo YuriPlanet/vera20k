@@ -48,7 +48,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameChannel;
@@ -145,7 +144,6 @@ pub(crate) fn drop_unit_cargo_crate(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -224,7 +222,6 @@ pub(crate) fn drop_unit_cargo_crate(
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,

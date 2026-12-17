@@ -33,7 +33,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{
     AlphaShapes, FrameChannel, FrameEffects, ObjectSubstrate, SimSoundEvent, Simulation, WorldMap,
@@ -365,7 +364,6 @@ impl Simulation {
                 &mut self.ore_growth_state,
                 &mut self.native_unique_ids,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 object_placement_scope_depth,
@@ -399,7 +397,6 @@ fn kratos_play_warhead_anim(
     ore_growth_state: &mut OreGrowthState,
     native_unique_ids: &mut Option<NativeUniqueIdCursor>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     dirty_cells: &mut DirtyCells,
     alpha_shapes: &mut AlphaShapes,
     object_placement_scope_depth: u32,
@@ -456,7 +453,6 @@ fn kratos_play_warhead_anim(
         lifecycle_test_events,
         sound_events,
         projectiles,
-        waves,
         &mut map.resolved_terrain,
         &map.shared_cell_dummy,
         &mut map.overlay_grid,

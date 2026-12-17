@@ -304,9 +304,7 @@ fn original_particle_constructor_separates_supplied_coordinate_from_owner_target
             &mut sim.native_unique_ids,
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             sim.map.resolved_terrain.as_ref(),
-            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             rules
                 .ps_type_id_by_name(input["system_type"].as_str().unwrap())
@@ -350,9 +348,7 @@ fn birth(rules: &RuleSet, row: &Value) -> (Simulation, Roles, u64) {
         &mut sim.native_unique_ids,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         sim.map.resolved_terrain.as_ref(),
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         rules.ps_type_id_by_name("WeldingSys").unwrap(),
         xyz(&row["supplied_muzzle"]),

@@ -74,7 +74,6 @@ use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
 use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -109,7 +108,6 @@ pub(crate) fn impact(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     effect_anims: &EffectAnims,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
@@ -187,7 +185,6 @@ pub(crate) fn impact(
                 lifecycle_test_events,
                 sounds,
                 projectiles,
-                waves,
                 houses,
                 effect_anims,
                 resolved_terrain,
@@ -231,7 +228,6 @@ pub(crate) fn impact(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         houses,
         effect_anims,
         resolved_terrain,
@@ -262,7 +258,6 @@ fn await_impact_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     effect_anims: &EffectAnims,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
@@ -290,7 +285,6 @@ fn await_impact_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         houses,
         effect_anims,
         resolved_terrain,
@@ -385,7 +379,6 @@ pub(super) fn launch(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -421,7 +414,6 @@ pub(super) fn launch(
             &mut *lifecycle_test_events,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut map.resolved_terrain,
             &map.shared_cell_dummy,
             &mut map.overlay_grid,
@@ -465,7 +457,6 @@ pub(super) fn launch(
             &mut *lifecycle_test_events,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut map.resolved_terrain,
             &map.shared_cell_dummy,
             &mut map.overlay_grid,
@@ -770,7 +761,6 @@ pub(super) fn begin_ares_launch(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -856,7 +846,6 @@ pub(super) fn begin_ares_launch(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             map,
             dirty_cells,
             alpha_shapes,
@@ -928,7 +917,6 @@ fn drop_payload(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
     alpha_shapes: &mut AlphaShapes,
@@ -986,7 +974,6 @@ fn drop_payload(
             &mut *lifecycle_test_events,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut map.resolved_terrain,
             &map.shared_cell_dummy,
             &mut map.overlay_grid,

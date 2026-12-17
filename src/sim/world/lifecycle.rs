@@ -42,11 +42,6 @@ pub(crate) use limbo::raise_factory_building_limbo;
 pub(crate) use limbo::restore_factory_building_limbo;
 pub(crate) use logic_objects::conceal_anim;
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use logic_objects::conceal_particle_system;
-pub(in crate::sim::world) use logic_objects::conceal_spotlight_logic;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use logic_objects::register_live_object;
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) use logic_objects::register_open_topped_passenger;
 pub(crate) use logic_objects::register_projectile;
 pub(in crate::sim::world) use logic_objects::register_spotlight_logic;
@@ -56,9 +51,6 @@ pub(crate) use logic_objects::register_wave;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use logic_objects::reveal_particle_system;
 pub(crate) use logic_objects::reveal_voxel_anim;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use logic_objects::unregister_live_object;
-pub(crate) use logic_objects::unregister_non_entity_object;
 pub(crate) use placement::MarkPut;
 pub(crate) use placement::base_reservation_house_index;
 pub(crate) use placement::begin_mark_entity_put;

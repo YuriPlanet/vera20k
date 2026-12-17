@@ -37,7 +37,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
-use crate::sim::wave::WaveStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{
@@ -1353,7 +1352,6 @@ pub(crate) struct ShieldWorld<'a> {
     pub(crate) lifecycle_test_events: &'a mut LifecycleTestEvents,
     pub(crate) sounds: &'a mut FrameChannel<SimSoundEvent>,
     pub(crate) projectiles: &'a mut ProjectileStore,
-    pub(crate) waves: &'a mut WaveStore,
     pub(crate) resolved_terrain: &'a mut Option<ResolvedTerrainGrid>,
     pub(crate) shared_cell_dummy: &'a SharedCellDummy,
     pub(crate) overlay_grid: &'a mut Option<OverlayGrid>,
@@ -1408,7 +1406,6 @@ impl ShieldWorld<'_> {
             self.lifecycle_test_events,
             self.sounds,
             self.projectiles,
-            self.waves,
             self.resolved_terrain,
             self.shared_cell_dummy,
             self.overlay_grid,
@@ -1435,9 +1432,7 @@ impl ShieldWorld<'_> {
             self.fog,
             self.sounds,
             self.projectiles,
-            self.waves,
             self.expiry_listeners,
-            self.smudge_grid_slot.as_ref(),
             self.alpha_shapes,
             id,
         );

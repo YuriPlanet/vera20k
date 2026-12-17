@@ -81,9 +81,7 @@ impl Simulation {
             &mut self.fog,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.expiry_listeners,
-            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             building_id,
         );
@@ -160,7 +158,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.houses,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,

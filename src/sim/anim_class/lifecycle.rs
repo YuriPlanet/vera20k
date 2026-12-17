@@ -136,9 +136,7 @@ impl Simulation {
             &mut self.fog,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.expiry_listeners,
-            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             id,
         );
@@ -376,14 +374,7 @@ pub fn destroy_anim_with_context(
         id,
         rules,
     );
-    conceal_anim(
-        &mut *substrate,
-        &mut *terrain_objects,
-        &mut *projectiles,
-        &mut *waves,
-        smudge_grid_slot.as_ref(),
-        id,
-    );
+    conceal_anim(substrate, terrain_objects, id);
     // VERA-only: a local anim waits for the drain outside the shared,
     // hashed queue gamemd puts it in.
     if is_local_anim_id(id) {
@@ -402,9 +393,7 @@ pub(crate) fn scalar_delete_anim(
     fog: &mut FogState,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     expiry_listeners: &mut ExpiryListeners,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     id: AnimId,
 ) {
@@ -429,14 +418,7 @@ pub(crate) fn scalar_delete_anim(
     if sound_active {
         sounds.emit(SimSoundEvent::ObjectSoundReleased { owner: id });
     }
-    conceal_anim(
-        &mut *substrate,
-        &mut *terrain_objects,
-        &mut *projectiles,
-        &mut *waves,
-        smudge_grid,
-        id,
-    );
+    conceal_anim(substrate, terrain_objects, id);
     substrate.pending_delete.remove_object(id);
     // Scalar slot deletion451A2C ends its inherited FoggedOut199 flag;
     // the immutable FoggedObject record does not retain this Anim pointer.

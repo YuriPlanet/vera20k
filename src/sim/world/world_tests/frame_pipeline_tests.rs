@@ -282,11 +282,7 @@ fn particle_frame_boundary_fixture(frame_count: u16) -> (Simulation, RuleSet) {
     });
     assert!(reveal_particle_system(
         &mut sim.substrate,
-        &mut sim.terrain_objects,
         &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
         stable_id
     ));
     (sim, rules)

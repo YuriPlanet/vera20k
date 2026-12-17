@@ -23,9 +23,7 @@ use crate::sim::occupancy::CellObjectMember;
 use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
-use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::cell_objects;
@@ -45,9 +43,7 @@ pub(crate) fn initialize_gas_cloud_system(
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     terrain: Option<&ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
 ) -> Option<u64> {
@@ -62,9 +58,7 @@ pub(crate) fn initialize_gas_cloud_system(
         native_unique_ids_slot,
         lifecycle_test_events,
         projectiles,
-        waves,
         terrain,
-        smudge_grid,
         alpha_shapes,
         kind,
         IVec3::new(0xA80, 0xA80, 0),
@@ -95,9 +89,7 @@ pub(crate) fn spawn_gas_particle(
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     terrain: Option<&ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     kind: ParticleTypeId,
     coords: IVec3,
@@ -110,9 +102,7 @@ pub(crate) fn spawn_gas_particle(
         &mut *native_unique_ids_slot,
         &mut *lifecycle_test_events,
         &mut *projectiles,
-        &mut *waves,
         terrain,
-        smudge_grid,
         &mut *alpha_shapes,
         rules,
     )?;

@@ -696,7 +696,6 @@ pub(crate) use lifecycle::object_placement_scope_active;
 pub(crate) use lifecycle::reveal::trace_lifecycle_for_test;
 pub(crate) use lifecycle::shared_owned_by_current_house;
 pub(crate) use lifecycle::techno_discovered_by_viewer;
-pub(crate) use lifecycle::unregister_non_entity_object;
 pub(crate) use lifecycle::update_techno_discovery_from_shroud;
 #[cfg(any(test, feature = "test-support"))]
 pub use move_cell_input::cell_click_destination;

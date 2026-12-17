@@ -389,14 +389,11 @@ fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad_with(npatch: bool
     shot.target = ProjectileTarget::Entity(aircraft);
     admit_projectile(
         &mut sim.substrate,
-        &mut sim.terrain_objects,
         &mut sim.lifecycle_outputs,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         sim.map.resolved_terrain.as_ref(),
         &sim.map.shared_cell_dummy,
-        sim.map.smudge_grid.as_ref(),
         sim.session.binary_frame(),
         77,
         shot,

@@ -108,7 +108,6 @@ fn debris_pieces_construct_between_picks_as_the_original() {
             &sim.receiver_fixture,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.houses,
             &sim.effect_anims,
             &mut sim.map.resolved_terrain,

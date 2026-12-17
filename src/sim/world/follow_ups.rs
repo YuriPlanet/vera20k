@@ -1965,11 +1965,7 @@ impl Simulation {
                 CallFollowUp::OpenToppedLogic { id } => {
                     register_open_topped_passenger(
                         &mut self.substrate,
-                        &mut self.terrain_objects,
                         &mut self.lifecycle_test_events,
-                        &mut self.projectiles,
-                        &mut self.waves,
-                        self.map.smudge_grid.as_ref(),
                         id,
                     );
                 }
@@ -2233,7 +2229,6 @@ impl Simulation {
                             &mut self.lifecycle_test_events,
                             &mut self.sound_events,
                             &mut self.projectiles,
-                            &mut self.waves,
                             &mut self.map,
                             &mut self.dirty_cells,
                             &mut self.alpha_shapes,
@@ -2494,11 +2489,7 @@ impl Simulation {
                     }
                     finish_particle_system_retirement(
                         &mut self.substrate,
-                        &mut self.terrain_objects,
                         &mut self.lifecycle_test_events,
-                        &mut self.projectiles,
-                        &mut self.waves,
-                        &self.map,
                         id,
                         expire,
                     );

@@ -16,7 +16,6 @@ use crate::sim::world::display_layers::DisplayLayer;
 use crate::sim::world::sim_combat_commit::receive_own_health_c4;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
-use crate::sim::world::sim_object_admission::emit_debris_voxel;
 #[cfg(any(test, feature = "test-support"))]
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::{FrameEffects, TickLane};
@@ -347,27 +346,8 @@ fn retail_gastank_natural_dry_expiry_constructs_twlt036_damages_and_retires() {
         i32::from(source.1) * 256 + 128,
         launch_z,
     );
-    { let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); emit_debris_voxel(
-        __tp.substrate,
-        &*__tp.interner,
-        __tp.terrain_objects,
-        __tp.scenario_rng,
-        __tp.native_unique_ids,
-        __tp.lifecycle_test_events,
-        __tp.projectiles,
-        __tp.waves,
-        &*__tp_map.resolved_terrain,
-        __tp_map.smudge_grid.as_ref(),
-        __tp.alpha_shapes,
-        kind_id,
-        kind,
-        None,
-        origin,
-        true,
-        &mut Vec::new(),
-        rules,
-    ) }
-    .unwrap();
+    sim.emit_debris_voxel(kind_id, kind, None, origin, true, &mut Vec::new(), rules)
+        .unwrap();
     let piece_id = sim.voxel_anims().ids()[0];
     let piece = sim.voxel_anims().get(piece_id).unwrap();
     assert_eq!(piece.world_coord(), origin, "Unlimbo7494E9 retains input");

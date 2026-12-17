@@ -1884,7 +1884,6 @@ impl SpawnHost for WorldSpawn<'_, '_> {
             &mut self.sim.lifecycle_test_events,
             &mut self.sim.sound_events,
             &mut self.sim.projectiles,
-            &mut self.sim.waves,
             &mut self.sim.map.resolved_terrain,
             &self.sim.map.shared_cell_dummy,
             &mut self.sim.map.overlay_grid,

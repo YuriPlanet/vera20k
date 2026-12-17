@@ -93,7 +93,6 @@ fn debris_contact_matches_original_tree_damage_gates_radius_and_retirement() {
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.map,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,

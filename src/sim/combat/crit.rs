@@ -71,7 +71,6 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -182,7 +181,6 @@ pub(crate) fn detonate(
                 &mut world.lifecycle_test_events,
                 &mut world.sound_events,
                 &mut world.projectiles,
-                &mut world.waves,
                 &mut world.map.resolved_terrain,
                 &world.map.shared_cell_dummy,
                 &mut world.map.overlay_grid,
@@ -260,7 +258,6 @@ pub(crate) fn detonate(
                 lifecycle_test_events: &mut world.lifecycle_test_events,
                 sounds: &mut world.sound_events,
                 projectiles: &mut world.projectiles,
-                waves: &mut world.waves,
                 resolved_terrain: &mut world.map.resolved_terrain,
                 shared_cell_dummy: &world.map.shared_cell_dummy,
                 overlay_grid: &mut world.map.overlay_grid,
@@ -664,7 +661,6 @@ fn crit_effects(
                     &mut world.lifecycle_test_events,
                     &mut world.sound_events,
                     &mut world.projectiles,
-                    &mut world.waves,
                     &mut world.map.resolved_terrain,
                     &world.map.shared_cell_dummy,
                     &mut world.map.overlay_grid,
@@ -702,7 +698,6 @@ fn crit_effects(
                 &mut world.lifecycle_test_events,
                 &mut world.sound_events,
                 &mut world.projectiles,
-                &mut world.waves,
                 &mut world.map.resolved_terrain,
                 &world.map.shared_cell_dummy,
                 &mut world.map.overlay_grid,
@@ -954,7 +949,6 @@ fn spawn_anim_at_world_coord(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -984,7 +978,6 @@ fn spawn_anim_at_world_coord(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -1011,7 +1004,6 @@ fn spawn_anim_at_coord(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1040,7 +1032,6 @@ fn spawn_anim_at_coord(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,

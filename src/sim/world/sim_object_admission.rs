@@ -28,7 +28,6 @@ use crate::sim::particles::spawn::spawn_particle_system;
 #[cfg(debug_assertions)]
 use crate::sim::production::ProductionState;
 use crate::sim::rng::SimRng;
-use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
@@ -139,14 +138,11 @@ impl Simulation {
     ) -> u64 {
         admit_projectile(
             &mut self.substrate,
-            &mut self.terrain_objects,
             &mut self.lifecycle_outputs,
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
-            &mut self.waves,
             self.map.resolved_terrain.as_ref(),
             &self.map.shared_cell_dummy,
-            self.map.smudge_grid.as_ref(),
             self.session.binary_frame(),
             stable_id,
             spawn,
@@ -156,14 +152,11 @@ impl Simulation {
 
 pub fn admit_projectile(
     substrate: &mut crate::sim::world::ObjectSubstrate,
-    terrain_objects: &mut TerrainObjectStore,
     lifecycle_outputs: &mut FrameChannel<crate::sim::world::LifecycleOutput>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     terrain: Option<&ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
-    smudge_grid: Option<&SmudgeGrid>,
     binary_frame: u32,
     stable_id: u64,
     spawn: crate::sim::projectile::ProjectileSpawn,
@@ -176,11 +169,8 @@ pub fn admit_projectile(
     projectiles.spawn_at(stable_id, binary_frame, spawn, location);
     let registered = register_projectile(
         substrate,
-        terrain_objects,
         lifecycle_test_events,
         projectiles,
-        waves,
-        smudge_grid,
         stable_id,
         spawn.flat,
     );
@@ -273,14 +263,11 @@ impl Simulation {
             let placement = projectile.initial_target_position;
             admit_projectile(
                 &mut self.substrate,
-                &mut self.terrain_objects,
                 &mut self.lifecycle_outputs,
                 &mut self.lifecycle_test_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 self.map.resolved_terrain.as_ref(),
                 &self.map.shared_cell_dummy,
-                self.map.smudge_grid.as_ref(),
                 self.session.binary_frame(),
                 stable_id,
                 projectile,
@@ -338,7 +325,6 @@ impl Simulation {
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
                         &mut self.projectiles,
-                        &mut self.waves,
                         &mut self.map,
                         &mut self.dirty_cells,
                         &self.ares_firestorm,
@@ -374,11 +360,8 @@ impl Simulation {
     pub fn admit_wave(&mut self, stable_id: u64, wave: crate::sim::wave::Wave) -> u64 {
         admit_wave(
             &mut self.substrate,
-            &mut self.terrain_objects,
             &mut self.lifecycle_test_events,
-            &mut self.projectiles,
             &mut self.waves,
-            self.map.smudge_grid.as_ref(),
             stable_id,
             wave,
         )
@@ -387,24 +370,13 @@ impl Simulation {
 
 pub fn admit_wave(
     substrate: &mut crate::sim::world::ObjectSubstrate,
-    terrain_objects: &mut TerrainObjectStore,
     lifecycle_test_events: &mut LifecycleTestEvents,
-    projectiles: &mut ProjectileStore,
     waves: &mut WaveStore,
-    smudge_grid: Option<&SmudgeGrid>,
     stable_id: u64,
     wave: crate::sim::wave::Wave,
 ) -> u64 {
     waves.spawn(stable_id, wave);
-    let registered = register_wave(
-        substrate,
-        terrain_objects,
-        lifecycle_test_events,
-        projectiles,
-        waves,
-        smudge_grid,
-        stable_id,
-    );
+    let registered = register_wave(substrate, lifecycle_test_events, waves, stable_id);
     debug_assert!(registered);
     stable_id
 }
@@ -594,9 +566,7 @@ impl Simulation {
             &mut self.native_unique_ids,
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
-            &mut self.waves,
             &self.map.resolved_terrain,
-            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             type_id,
             voxel_type,
@@ -623,9 +593,7 @@ pub fn emit_debris_voxel(
     native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &Option<ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     type_id: crate::rules::voxel_anim_type::VoxelAnimTypeId,
     voxel_type: &crate::rules::voxel_anim_type::VoxelAnimType,
@@ -663,9 +631,7 @@ pub fn emit_debris_voxel(
             native_unique_ids_slot,
             lifecycle_test_events,
             projectiles,
-            waves,
             resolved_terrain,
-            smudge_grid,
             alpha_shapes,
             std::iter::once(spawn),
             rules,
@@ -685,9 +651,7 @@ pub(crate) fn admit_death_debris(
     native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &Option<ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     spawns: impl IntoIterator<Item = crate::sim::voxel_anim::VoxelDebrisSpawn>,
     rules: &RuleSet,
@@ -695,15 +659,7 @@ pub(crate) fn admit_death_debris(
     for spawn in spawns {
         let stable_id = spawn.object.stable_id();
         substrate.voxel_anims.insert(spawn.object);
-        if reveal_voxel_anim(
-            &mut *substrate,
-            &mut *terrain_objects,
-            &mut *lifecycle_test_events,
-            &mut *projectiles,
-            &mut *waves,
-            smudge_grid,
-            stable_id,
-        ) {
+        if reveal_voxel_anim(substrate, lifecycle_test_events, stable_id) {
             unlimbo_alpha_shape(
                 &substrate.entities,
                 &substrate.anims,
@@ -736,9 +692,7 @@ pub(crate) fn admit_death_debris(
                 native_unique_ids_slot,
                 lifecycle_test_events,
                 projectiles,
-                waves,
                 resolved_terrain.as_ref(),
-                smudge_grid,
                 alpha_shapes,
                 system_type,
                 origin,

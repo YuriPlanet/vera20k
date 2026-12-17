@@ -30,7 +30,6 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
@@ -751,7 +750,6 @@ mod receiver {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -1472,7 +1470,6 @@ mod receiver {
         lifecycle_test_events: &mut LifecycleTestEvents,
         sounds: &mut FrameChannel<SimSoundEvent>,
         projectiles: &mut ProjectileStore,
-        waves: &mut WaveStore,
         resolved_terrain: &mut Option<ResolvedTerrainGrid>,
         shared_cell_dummy: &SharedCellDummy,
         overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
@@ -1525,7 +1522,6 @@ mod receiver {
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -1574,7 +1570,6 @@ mod receiver {
         lifecycle_test_events: &mut LifecycleTestEvents,
         sounds: &mut FrameChannel<SimSoundEvent>,
         projectiles: &mut ProjectileStore,
-        waves: &mut WaveStore,
         resolved_terrain: &mut Option<ResolvedTerrainGrid>,
         shared_cell_dummy: &SharedCellDummy,
         overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
@@ -1632,7 +1627,6 @@ mod receiver {
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,

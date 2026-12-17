@@ -3,11 +3,7 @@
 //! restore of fired objects.
 
 use super::*;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::lifecycle::register_live_object;
 use crate::sim::world::lifecycle::register_terrain_object;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::lifecycle::unregister_live_object;
 use crate::sim::world::sim_object_admission::admit_projectile;
 use crate::sim::world::sim_object_admission::admit_wave;
 
@@ -112,14 +108,11 @@ fn homing_ground_impact_reaches_damage_and_cleanup_through_runtime_frame() {
         let id = sim.substrate.allocate_stable_id();
         admit_projectile(
             &mut sim.substrate,
-            &mut sim.terrain_objects,
             &mut sim.lifecycle_outputs,
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             sim.map.resolved_terrain.as_ref(),
             &sim.map.shared_cell_dummy,
-            sim.map.smudge_grid.as_ref(),
             sim.session.binary_frame(),
             id,
             shot,
@@ -224,14 +217,11 @@ fn homing_mode_one_fuse_snaps_to_cell_location_below_bridge_aim_point() {
     let id = sim.substrate.allocate_stable_id();
     admit_projectile(
         &mut sim.substrate,
-        &mut sim.terrain_objects,
         &mut sim.lifecycle_outputs,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         sim.map.resolved_terrain.as_ref(),
         &sim.map.shared_cell_dummy,
-        sim.map.smudge_grid.as_ref(),
         sim.session.binary_frame(),
         id,
         shot,
@@ -287,39 +277,15 @@ fn gsi_05_02_mixed_fixture() -> (Simulation, [u64; 6]) {
         .attack_target_mut_for_test(entity_id)
         .unwrap()
         .set_for_test(Some(TargetKind::Cell(1, 0)));
-    register_live_object(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        entity_id,
-    );
+    sim.register_live_object(entity_id);
 
     let anim_id = sim.substrate.allocate_stable_id();
     insert_anim(&mut sim, anim_id, false);
-    register_live_object(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        anim_id,
-    );
+    sim.register_live_object(anim_id);
 
     let particle_id = sim.substrate.allocate_stable_id();
     insert_particle_system(&mut sim, particle_id);
-    register_live_object(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        particle_id,
-    );
+    sim.register_live_object(particle_id);
 
     let terrain_id = sim.substrate.allocate_stable_id();
     sim.terrain_objects.insert_constructed(
@@ -336,13 +302,11 @@ fn gsi_05_02_mixed_fixture() -> (Simulation, [u64; 6]) {
     assert!(register_terrain_object(
         &mut sim.substrate,
         &sim.interner,
-        &mut sim.terrain_objects,
+        &sim.terrain_objects,
         &sim.session,
         &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
+        &sim.projectiles,
         sim.map.resolved_terrain.as_ref(),
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         terrain_id,
         crate::rules::ruleset::RuleSet::empty_for_test()
@@ -351,14 +315,11 @@ fn gsi_05_02_mixed_fixture() -> (Simulation, [u64; 6]) {
     let projectile_id = sim.substrate.allocate_stable_id();
     admit_projectile(
         &mut sim.substrate,
-        &mut sim.terrain_objects,
         &mut sim.lifecycle_outputs,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         sim.map.resolved_terrain.as_ref(),
         &sim.map.shared_cell_dummy,
-        sim.map.smudge_grid.as_ref(),
         sim.session.binary_frame(),
         projectile_id,
         gsi_05_02_projectile(entity_id, None),
@@ -367,11 +328,8 @@ fn gsi_05_02_mixed_fixture() -> (Simulation, [u64; 6]) {
     let wave_id = sim.substrate.allocate_stable_id();
     admit_wave(
         &mut sim.substrate,
-        &mut sim.terrain_objects,
         &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
         &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
         wave_id,
         Wave::new_owned(
             3,
@@ -454,53 +412,20 @@ fn substrate_registration_and_removal_dispatch_is_order_identical() {
     // Re-registering an existing member of every family reports success and
     // appends nothing (the membership gate short-circuits before the push).
     for id in mixed {
-        assert!(
-            register_live_object(
-                &mut sim.substrate,
-                &mut sim.terrain_objects,
-                &mut sim.lifecycle_test_events,
-                &mut sim.projectiles,
-                &mut sim.waves,
-                sim.map.smudge_grid.as_ref(),
-                id
-            ),
-            "member re-register {id}"
-        );
+        assert!(sim.register_live_object(id), "member re-register {id}");
     }
     assert_eq!(sim.live_object_order_snapshot(), mixed);
 
     // An id represented nowhere is rejected by both directions and leaves the
     // order untouched.
     let ghost = sim.substrate.allocate_stable_id();
-    assert!(!register_live_object(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        ghost
-    ));
-    assert!(!unregister_live_object(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        ghost
-    ));
+    assert!(!sim.register_live_object(ghost));
+    assert!(!sim.substrate.logic.remove_first(ghost));
     assert_eq!(sim.live_object_order_snapshot(), mixed);
 
     // First-match compacting erase from the middle: relative order of the
     // survivors is preserved, and all objects remain stored.
-    assert!(unregister_live_object(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        wave_id
-    ));
+    assert!(sim.substrate.logic.remove_first(wave_id));
     assert_eq!(
         sim.live_object_order_snapshot(),
         vec![terrain_id, entity_id, anim_id, projectile_id, particle_id]
@@ -511,23 +436,8 @@ fn substrate_registration_and_removal_dispatch_is_order_identical() {
     }
 
     // Removing again fails. A new registration goes at the end.
-    assert!(!unregister_live_object(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        wave_id
-    ));
-    assert!(register_live_object(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        wave_id
-    ));
+    assert!(!sim.substrate.logic.remove_first(wave_id));
+    assert!(sim.register_live_object(wave_id));
     assert_eq!(
         sim.live_object_order_snapshot(),
         vec![
@@ -581,13 +491,11 @@ fn gsi_05_02_lethal_terrain_unregisters_and_inactive_slot_cannot_roundtrip() {
     assert!(register_terrain_object(
         &mut sim.substrate,
         &sim.interner,
-        &mut sim.terrain_objects,
+        &sim.terrain_objects,
         &sim.session,
         &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
+        &sim.projectiles,
         sim.map.resolved_terrain.as_ref(),
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         terrain_id,
         crate::rules::ruleset::RuleSet::empty_for_test()
@@ -686,14 +594,11 @@ fn gsi_05_04_high_flying_source_and_target_become_explicit_null() {
         .set_binary_frame_for_test(control["prepared"]["binary_frame"].as_u64().unwrap() as u32);
     admit_projectile(
         &mut sim.substrate,
-        &mut sim.terrain_objects,
         &mut sim.lifecycle_outputs,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         sim.map.resolved_terrain.as_ref(),
         &sim.map.shared_cell_dummy,
-        sim.map.smudge_grid.as_ref(),
         sim.session.binary_frame(),
         projectile_id,
         spawn,

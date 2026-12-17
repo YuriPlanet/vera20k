@@ -1549,14 +1549,11 @@ mod tests {
         sim.set_next_stable_object_id_for_test(sim.next_stable_object_id().max(101));
         crate::sim::world::sim_object_admission::admit_projectile(
             &mut sim.substrate,
-            &mut sim.terrain_objects,
             &mut sim.lifecycle_outputs,
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             sim.map.resolved_terrain.as_ref(),
             &sim.map.shared_cell_dummy,
-            sim.map.smudge_grid.as_ref(),
             sim.session.binary_frame(),
             100,
             shot,

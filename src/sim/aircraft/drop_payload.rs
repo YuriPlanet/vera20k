@@ -462,7 +462,6 @@ pub(crate) fn spawn_parachuted(
         &mut sim.sound_events,
         &mut sim.lighting_sources,
         &mut sim.projectiles,
-        &mut sim.waves,
         &sim.houses,
         &mut sim.map.resolved_terrain,
         &sim.map.shared_cell_dummy,

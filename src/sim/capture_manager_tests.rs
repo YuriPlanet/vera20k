@@ -535,7 +535,6 @@ fn native_mirage_ring_tail_uses_current_house_or_campaign_control_flags() {
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
             &mut sim.map.overlay_grid,

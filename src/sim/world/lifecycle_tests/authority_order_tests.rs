@@ -3,7 +3,6 @@
 //! drain removes entities and anims together.
 
 use super::*;
-use crate::sim::world::lifecycle::conceal_particle_system;
 #[test]
 fn lifecycle_authority_reveal_mark_failure_keeps_adjusted_coords_alive_limbo() {
     let mut sim = Simulation::new();
@@ -109,14 +108,7 @@ fn particle_registration_is_idempotent_before_and_after_order_restore() {
     assert_eq!(sim.live_object_order_snapshot(), vec![7]);
     sim.object_stores_for_test().debug_assert_membership();
 
-    assert!(conceal_particle_system(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        7
-    ));
+    assert!(sim.substrate.withdraw_non_actor(7));
     assert!(sim.substrate.particle_systems.contains_key(7));
     assert!(!sim.in_logic_vector(7));
     assert!(sim.live_object_order_snapshot().is_empty());

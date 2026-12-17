@@ -38,7 +38,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::DamageNote;
@@ -768,7 +767,6 @@ pub(super) fn apply_tiberium_crate(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -830,7 +828,6 @@ pub(super) fn apply_tiberium_crate(
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,
@@ -881,7 +878,6 @@ pub(super) fn apply_tiberium_crate(
                 sounds,
                 lighting_sources,
                 projectiles,
-                waves,
                 houses,
                 map,
                 dirty_cells,
@@ -1026,7 +1022,6 @@ pub(super) fn apply_explosion_crate(
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.houses,
                 &sim.effect_anims,
                 &mut sim.map.resolved_terrain,
@@ -1079,7 +1074,6 @@ pub(super) fn apply_napalm_crate(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1119,7 +1113,6 @@ pub(super) fn apply_napalm_crate(
             &mut *lifecycle_test_events,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut *resolved_terrain,
             shared_cell_dummy,
             &mut *overlay_grid,

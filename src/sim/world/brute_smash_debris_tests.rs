@@ -691,14 +691,11 @@ fn compare_native_smashing_tail(retired: bool, typed: bool) {
         let id = world.substrate.allocate_stable_id();
         admit_projectile(
             &mut world.substrate,
-            &mut world.terrain_objects,
             &mut world.lifecycle_outputs,
             &mut world.lifecycle_test_events,
             &mut world.projectiles,
-            &mut world.waves,
             world.map.resolved_terrain.as_ref(),
             &world.map.shared_cell_dummy,
-            world.map.smudge_grid.as_ref(),
             world.session.binary_frame(),
             id,
             ProjectileSpawn {

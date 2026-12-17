@@ -32,7 +32,6 @@ use crate::sim::overlay_grid::{OverlayGrid, recalc_overlay_passability};
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{
     AlphaShapes, FrameChannel, ObjectSubstrate, SimSoundEvent, Simulation, WorldMap,
@@ -52,7 +51,6 @@ pub(crate) struct VeinWorld<'a> {
     pub(crate) lifecycle_test_events: &'a mut LifecycleTestEvents,
     pub(crate) sound_events: &'a mut FrameChannel<SimSoundEvent>,
     pub(crate) projectiles: &'a mut ProjectileStore,
-    pub(crate) waves: &'a mut WaveStore,
     pub(crate) map: &'a mut WorldMap,
     pub(crate) dirty_cells: &'a mut DirtyCells,
     pub(crate) alpha_shapes: &'a mut AlphaShapes,
@@ -1593,7 +1591,6 @@ fn spawn_vein_attack(world: &mut VeinWorld<'_>, cell: (u16, u16), rules: &RuleSe
         world.lifecycle_test_events,
         world.sound_events,
         world.projectiles,
-        world.waves,
         &mut world.map.resolved_terrain,
         &world.map.shared_cell_dummy,
         &mut world.map.overlay_grid,
@@ -1635,9 +1632,7 @@ fn spawn_vein_gas(world: &mut VeinWorld<'_>, cell: (u16, u16), rules: &RuleSet) 
         world.native_unique_ids,
         world.lifecycle_test_events,
         world.projectiles,
-        world.waves,
         world.map.resolved_terrain.as_ref(),
-        world.map.smudge_grid.as_ref(),
         world.alpha_shapes,
         kind,
         coords,
@@ -1787,7 +1782,6 @@ mod tests {
             lifecycle_test_events: &mut sim.lifecycle_test_events,
             sound_events: &mut sim.sound_events,
             projectiles: &mut sim.projectiles,
-            waves: &mut sim.waves,
             map: &mut sim.map,
             dirty_cells: &mut sim.dirty_cells,
             alpha_shapes: &mut sim.alpha_shapes,

@@ -19,7 +19,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -396,7 +395,6 @@ pub(super) fn throw_debris_for_death(
     receiver_fixture: &ReceiverFixture,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     effect_anims: &EffectAnims,
     resolved_terrain: &mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
@@ -411,9 +409,7 @@ pub(super) fn throw_debris_for_death(
     origin: glam::IVec3,
     voxel_debris: &mut Vec<crate::sim::voxel_anim::VoxelDebrisSpawn>,
     explosion_effects: &mut Vec<ExplosionEffect>,
-    // `pThis->Transporter != nullptr`: Phobos' `0x702299` replacement returns
-    // `SkipGameCode` at its first line, so a techno still inside a transport
-    // throws no debris and costs no draw.
+    // Phobos skips debris and its random draws for a passenger still inside.
     transported: bool,
 ) {
     use crate::sim::voxel_anim::{DebrisTypeData, throw_death_debris};
@@ -456,7 +452,6 @@ pub(super) fn throw_debris_for_death(
         receiver_fixture,
         sounds: &mut *sounds,
         projectiles: &mut *projectiles,
-        waves: &mut *waves,
         houses: &mut *houses,
         effect_anims,
         resolved_terrain: &mut *resolved_terrain,
@@ -495,7 +490,6 @@ struct DeathDebrisWorldHost<'w, 'r> {
     receiver_fixture: &'w ReceiverFixture,
     sounds: &'w mut FrameChannel<SimSoundEvent>,
     projectiles: &'w mut ProjectileStore,
-    waves: &'w mut WaveStore,
     houses: &'w mut Houses,
     effect_anims: &'w EffectAnims,
     resolved_terrain: &'w mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
@@ -554,7 +548,6 @@ impl crate::sim::voxel_anim::ShpDebrisHost for DeathDebrisWorldHost<'_, '_> {
             self.receiver_fixture,
             &mut *self.sounds,
             &mut *self.projectiles,
-            &mut *self.waves,
             &mut *self.houses,
             self.effect_anims,
             &mut *self.resolved_terrain,
@@ -602,7 +595,6 @@ impl crate::sim::voxel_anim::ShpDebrisHost for DeathDebrisWorldHost<'_, '_> {
             self.receiver_fixture,
             &mut *self.sounds,
             &mut *self.projectiles,
-            &mut *self.waves,
             &mut *self.houses,
             self.effect_anims,
             &mut *self.resolved_terrain,
@@ -642,9 +634,7 @@ impl crate::sim::voxel_anim::VoxelDebrisHost for DeathDebrisWorldHost<'_, '_> {
             &mut *self.native_unique_ids_slot,
             &mut *self.lifecycle_test_events,
             &mut *self.projectiles,
-            &mut *self.waves,
             &*self.resolved_terrain,
-            self.smudge_grid_slot.as_ref(),
             &mut *self.alpha_shapes,
             type_id,
             self.rules.voxel_anim_type(type_id),

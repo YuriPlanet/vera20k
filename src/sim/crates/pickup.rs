@@ -69,7 +69,6 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
@@ -687,7 +686,6 @@ pub(crate) fn pickup_crate(
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             &mut sim.map,
             &mut sim.dirty_cells,
@@ -745,7 +743,6 @@ pub(crate) fn pickup_crate(
                     &mut sim.lifecycle_test_events,
                     &mut sim.sound_events,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &mut sim.map.resolved_terrain,
                     &sim.map.shared_cell_dummy,
                     &mut sim.map.overlay_grid,
@@ -793,7 +790,6 @@ pub(crate) fn pickup_crate(
                         &mut sim.lifecycle_test_events,
                         &mut sim.sound_events,
                         &mut sim.projectiles,
-                        &mut sim.waves,
                         &mut sim.map.resolved_terrain,
                         &sim.map.shared_cell_dummy,
                         &mut sim.map.overlay_grid,
@@ -1052,7 +1048,6 @@ pub(crate) fn pickup_crate(
                     &mut sim.lifecycle_test_events,
                     &mut sim.sound_events,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &mut sim.map.resolved_terrain,
                     &sim.map.shared_cell_dummy,
                     &mut sim.map.overlay_grid,
@@ -1107,7 +1102,6 @@ pub(crate) fn pickup_crate(
                     &mut sim.sound_events,
                     &mut sim.lighting_sources,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &sim.houses,
                     &mut sim.map,
                     &mut sim.dirty_cells,
@@ -1139,7 +1133,6 @@ pub(crate) fn pickup_crate(
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.map.resolved_terrain,
         &sim.map.shared_cell_dummy,
         &mut sim.map.overlay_grid,
@@ -1169,7 +1162,6 @@ fn spawn_pickup_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1222,7 +1214,6 @@ fn spawn_pickup_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,

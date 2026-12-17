@@ -759,7 +759,6 @@ fn name_only_compatibility_and_shared_creators_keep_their_native_type_families()
         &mut runtime.simulation.lifecycle_test_events,
         &mut runtime.simulation.sound_events,
         &mut runtime.simulation.projectiles,
-        &mut runtime.simulation.waves,
         &mut runtime.simulation.map.resolved_terrain,
         &runtime.simulation.map.shared_cell_dummy,
         &mut runtime.simulation.map.overlay_grid,

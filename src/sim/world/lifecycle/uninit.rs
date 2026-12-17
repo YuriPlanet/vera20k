@@ -63,9 +63,7 @@ use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::detach::run_represented_uninit_pre_hook;
 use crate::sim::world::lifecycle::logic_objects::begin_terrain_limbo;
 use crate::sim::world::lifecycle::logic_objects::conceal_anim;
-use crate::sim::world::lifecycle::logic_objects::conceal_particle_system;
 use crate::sim::world::lifecycle::logic_objects::finish_terrain_limbo;
-use crate::sim::world::lifecycle::logic_objects::unregister_logic_object;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::lifecycle::pointer_expiry::notify_anim_pointer_expired;
 #[cfg(any(test, feature = "test-support"))]
@@ -259,14 +257,7 @@ impl Simulation {
         match kind {
             ObjectKind::Spotlight => {
                 self.notify_pointer_expired(stable_id, context);
-                finish_spotlight_retirement(
-                    &mut self.substrate,
-                    &mut self.terrain_objects,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    self.map.smudge_grid.as_ref(),
-                    stable_id,
-                );
+                finish_spotlight_retirement(&mut self.substrate, stable_id);
             }
             ObjectKind::Smudge => {
                 // Whole Smudge6B4A50 delegates to Object5F65F0. Its Mark(0)
@@ -357,11 +348,7 @@ impl Simulation {
             }
             finish_particle_system_retirement(
                 &mut self.substrate,
-                &mut self.terrain_objects,
                 &mut self.lifecycle_test_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &self.map,
                 stable_id,
                 expire,
             );
@@ -406,25 +393,14 @@ pub(crate) fn begin_particle_system_retirement(
 /// Display and Logic; then Alive is cleared and the deletion queued.
 pub(crate) fn finish_particle_system_retirement(
     substrate: &mut ObjectSubstrate,
-    terrain_objects: &mut TerrainObjectStore,
     lifecycle_test_events: &mut LifecycleTestEvents,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
-    map: &WorldMap,
     stable_id: u64,
     expired: bool,
 ) {
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = lifecycle_test_events;
     if expired {
-        conceal_particle_system(
-            substrate,
-            terrain_objects,
-            projectiles,
-            waves,
-            map.smudge_grid.as_ref(),
-            stable_id,
-        );
+        substrate.withdraw_non_actor(stable_id);
     }
     substrate.particle_systems.enter_limbo(stable_id);
     substrate.pending_delete.queue_object(stable_id);
@@ -514,15 +490,7 @@ impl Simulation {
             // BuildingLightClass::ScalarDeletingDestructor @ 0x004370C0.
             if let Some(parent) = spotlight_parent(&self.substrate.spotlights, stable_id) {
                 self.notify_pointer_expired(stable_id, context);
-                finish_spotlight_destruction(
-                    &mut self.substrate,
-                    &mut self.terrain_objects,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    self.map.smudge_grid.as_ref(),
-                    stable_id,
-                    parent,
-                );
+                finish_spotlight_destruction(&mut self.substrate, stable_id, parent);
             }
             return;
         }
@@ -752,14 +720,7 @@ impl Simulation {
             // live Limbo; both callbacks use the same retained-reference
             // owner instead of clearing only its producer after removal.
             self.notify_pointer_expired(stable_id, context.reborrow());
-            conceal_particle_system(
-                &mut self.substrate,
-                &mut self.terrain_objects,
-                &mut self.projectiles,
-                &mut self.waves,
-                self.map.smudge_grid.as_ref(),
-                stable_id,
-            );
+            self.substrate.withdraw_non_actor(stable_id);
         }
         if kind == Some(ObjectKind::Particle) {
             // ParticleDtor62D9A0: its already-limbo check does no work,
@@ -810,8 +771,6 @@ impl Simulation {
                     &self.fog,
                     &self.house_alliances,
                     &mut self.sound_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
                     &self.object_custom_sounds,
                     &self.houses,
                     &mut self.map,
@@ -876,9 +835,7 @@ impl Simulation {
                 &mut self.fog,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.expiry_listeners,
-                self.map.smudge_grid.as_ref(),
                 &mut self.alpha_shapes,
                 stable_id,
             );
@@ -1109,10 +1066,8 @@ impl Simulation {
             &mut self.fog,
             &mut self.lighting_sources,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.object_custom_sounds,
             &mut self.expiry_listeners,
-            self.map.smudge_grid.as_ref(),
             &mut self.ares_tunnels,
             &mut self.alpha_shapes,
             &mut self.trigger_runtime,
@@ -1296,10 +1251,8 @@ fn release_object_registrations(
     fog: &mut FogState,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     object_custom_sounds: &mut std::collections::BTreeMap<u64, SoundReference>,
     expiry_listeners: &mut ExpiryListeners,
-    smudge_grid: Option<&SmudgeGrid>,
     ares_tunnels: &mut AresTunnels,
     alpha_shapes: &mut AlphaShapes,
     triggers: &mut TriggerRuntime,
@@ -1321,14 +1274,7 @@ fn release_object_registrations(
         substrate.release_last_anim_owner_flag(stable_id);
         substrate.release_anim_owner_reference(stable_id);
         substrate.clear_building_anim_reference(stable_id);
-        conceal_anim(
-            &mut *substrate,
-            &mut *terrain_objects,
-            &mut *projectiles,
-            &mut *waves,
-            smudge_grid,
-            stable_id,
-        );
+        conceal_anim(substrate, terrain_objects, stable_id);
     }
     // The native Object field+34 disappears with storage. This is not
     // SetTag(nullptr): the shared Tag owner preserves its native counter.
@@ -1354,14 +1300,7 @@ fn release_object_registrations(
     // cleared it; a rider killed inside an open-topped transport was
     // already in limbo, so Limbo returned at its entry guard
     // (`0x005F4D45`) and this is the only removal.
-    unregister_logic_object(
-        &mut *substrate,
-        &mut *terrain_objects,
-        &mut *projectiles,
-        &mut *waves,
-        smudge_grid,
-        stable_id,
-    );
+    substrate.logic.remove_first(stable_id);
 }
 
 fn remove_finalized_object(
