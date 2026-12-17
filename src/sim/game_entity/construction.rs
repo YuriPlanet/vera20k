@@ -73,7 +73,7 @@ impl GameEntity {
             module_modifiers: None,
             door: crate::sim::door::DoorClass::at_frame(construction_frame),
             names_unread: NamesUnread::default(),
-            _kratos_aircraft_attitude: None,
+            _kratos_aircraft_attitude: Default::default(),
             // A new object holds every rare state at its default. Its
             // paralysis clock is zeroed rather than anchored at this frame:
             // a zero-length clock has no time left, whatever its anchor.
