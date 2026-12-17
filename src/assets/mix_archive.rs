@@ -447,7 +447,7 @@ impl MixArchive {
     /// `MixFileSystem__Resolve_First` @ `0x005B4430` (`0x005B44CB..0x005B44FB`)
     /// probes the midpoint of a signed-ID sorted index and stops at equality.
     /// The midpoint rule also decides which entry a repeated ID selects.
-    fn entry_by_id(&self, id: i32) -> Option<&MixEntry> {
+    pub(super) fn entry_by_id(&self, id: i32) -> Option<&MixEntry> {
         let mut entries = self.entries.as_slice();
         loop {
             let mid = entries.len() / 2;
