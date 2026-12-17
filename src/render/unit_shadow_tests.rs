@@ -74,7 +74,7 @@ fn sample_indices(
     key: &UnitSpriteKey,
 ) -> Vec<u8> {
     let entry = atlas.get(key).unwrap();
-    let texture = &atlas.pages[entry.page].texture;
+    let texture = &atlas.pages[entry.page];
     let origin = [
         (entry.uv_origin[0] * texture.width as f32).round() as u32,
         (entry.uv_origin[1] * texture.height as f32).round() as u32,

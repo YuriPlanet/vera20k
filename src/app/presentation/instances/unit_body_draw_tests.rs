@@ -514,7 +514,7 @@ fn retail_spy_plane_flight_counter_reaches_both_physical_hva_frames_on_gpu() {
                 })
                 .unwrap();
             atlas.upload(&gpu.device, &gpu.queue, &atlas_batch);
-            let texture = atlas.page_texture(entry.page).unwrap();
+            let texture = atlas.pages().get(entry.page).unwrap();
             if source_frames.len() < 2 {
                 let indices = gpu.read_uint_texels(
                     &texture.view,

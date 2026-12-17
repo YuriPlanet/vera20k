@@ -159,12 +159,6 @@ impl UnitSpriteEntry {
     }
 }
 
-/// One texture page in the unit atlas.
-pub struct UnitAtlasPage {
-    /// Packed palette-index texture for this page.
-    pub texture: BatchTexture,
-}
-
 /// Observation of resident palette-index textures, including unused page space.
 /// This excludes CPU caches, pose/slope caches, other atlases and driver overhead.
 /// The default is the receipt of an atlas never built: no sprites and no pages.
@@ -196,7 +190,7 @@ pub struct UnitAtlasPageStatistics {
 /// pictures they draw live behind a `RefCell` until [`Self::upload`].
 pub struct UnitAtlas {
     /// Texture pages, created by [`Self::upload`] as first-use draws open them.
-    pages: Vec<UnitAtlasPage>,
+    pages: Vec<BatchTexture>,
     /// The pictures drawn so far, where they sit, and the keys still to draw.
     /// Draw visitors share the atlas until upload.
     resident: RefCell<Resident>,
@@ -508,7 +502,7 @@ impl UnitAtlas {
             .unwrap_or_default()
         {
             let texture = batch.create_blank_unit_atlas_texture(device, width, height);
-            self.pages.push(UnitAtlasPage { texture });
+            self.pages.push(texture);
         }
         let mut clear = Vec::new();
         for PendingTexels { index, write } in resident.uploads.drain(..) {
@@ -525,7 +519,7 @@ impl UnitAtlas {
                 AtlasWrite::Place { .. } => &picture.pixels,
                 AtlasWrite::Shadow(mask) => mask,
             };
-            atlas_growth::write_texels(queue, page.texture.view.texture(), origin, size, 1, native);
+            atlas_growth::write_texels(queue, page.view.texture(), origin, size, 1, native);
             let hd_texels = match &write {
                 AtlasWrite::Place { hd: Some(hd) } => hd,
                 AtlasWrite::Place { hd: None } => continue,
@@ -567,7 +561,7 @@ impl UnitAtlas {
                         view_formats: &[],
                     })
                     .create_view(&Default::default());
-                batch.bind_unit_atlas_hd(device, &mut page.texture, &view);
+                batch.bind_unit_atlas_hd(device, page, &view);
                 *slot = Some(view);
             }
             let Some(view) = slot.as_ref() else {
@@ -597,7 +591,7 @@ impl UnitAtlas {
         for page in &self.pages {
             // wgpu 27 exposes the original descriptor through TextureView's
             // texture handle. Do not estimate from sprite sizes or roster keys.
-            let texture = page.texture.view.texture();
+            let texture = page.view.texture();
             let extent = texture.size();
             anyhow::ensure!(
                 texture.format() == wgpu::TextureFormat::R8Uint
@@ -636,19 +630,9 @@ impl UnitAtlas {
         })
     }
 
-    /// Number of texture pages in the atlas.
-    pub fn page_count(&self) -> usize {
-        self.pages.len()
-    }
-
-    /// Get one atlas page.
-    pub fn page(&self, page: usize) -> Option<&UnitAtlasPage> {
-        self.pages.get(page)
-    }
-
-    /// Get the texture for one atlas page.
-    pub fn page_texture(&self, page: usize) -> Option<&BatchTexture> {
-        self.page(page).map(|atlas_page| &atlas_page.texture)
+    /// Uploaded textures in page index order. Only the atlas can replace a page.
+    pub fn pages(&self) -> &[BatchTexture] {
+        &self.pages
     }
 
     /// An atlas with no model admitted and no picture drawn, whose pages and
@@ -2250,7 +2234,7 @@ mod tests;
 #[cfg(any(test, feature = "test-support"))]
 impl UnitAtlas {
     /// An atlas holding these pages, with no picture on them.
-    pub fn from_test_pages(pages: Vec<UnitAtlasPage>) -> Self {
+    pub fn from_test_pages(pages: Vec<BatchTexture>) -> Self {
         let atlas = Self {
             pages,
             ..Self::new(8192)
@@ -2258,7 +2242,7 @@ impl UnitAtlas {
         atlas.resident.borrow_mut().page_sizes = atlas
             .pages
             .iter()
-            .map(|page| [page.texture.width, page.texture.height])
+            .map(|page| [page.width, page.height])
             .collect();
         atlas
     }

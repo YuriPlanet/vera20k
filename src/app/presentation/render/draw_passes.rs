@@ -1827,12 +1827,12 @@ fn fogged_sources(
         .map_or(batch.default_zshape_bind_group(), |z| &z.bind_group);
     let pages = runs.iter().filter_map(|run| match run.target {
         ObjectTexture::ShpPage(page) | ObjectTexture::SpriteAtlasEdit(page, _) => {
-            presentation.atlases().sprite_atlas()?.page(page)
+            presentation.atlases().sprite_atlas()?.pages().get(page)
         }
         _ => None,
     });
     std::iter::once(zshape)
-        .chain(pages.map(|page| &page.texture.bind_group))
+        .chain(pages.map(|page| &page.bind_group))
         .cloned()
         .collect()
 }

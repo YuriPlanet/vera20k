@@ -217,7 +217,7 @@ fn raster(
             let texture = match piece.target {
                 ObjectTexture::UnitAtlasPage(page) => match_presentation
                     .atlases().unit_atlas()
-                    .and_then(|atlas| atlas.page_texture(page)),
+                    .and_then(|atlas| atlas.pages().get(page)),
                 ObjectTexture::UnitPosePage(page) => pose.page_texture(page),
                 _ => None,
             }
