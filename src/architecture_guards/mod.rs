@@ -1663,6 +1663,8 @@ struct WorldFn {
     /// `rel:name`, or `rel:Type::name` in an impl block: the key the pins use.
     key: String,
     name: String,
+    /// Where its `fn` starts in the file's [`SourceFile::production`].
+    at: usize,
     /// A method of `Simulation` (its own `impl` or a trait impl for it).
     sim_method: bool,
     /// A method of a struct that holds the world (`HostName`).
@@ -2209,6 +2211,7 @@ fn world_fns(files: &[SourceFile]) -> Vec<WorldFn> {
                     None => format!("{}:{}", file.rel, item.name),
                 },
                 name: item.name.to_string(),
+                at,
                 sim_method: in_sim && receiver,
                 host_key: host.as_ref().map(|(ty, _, rel)| format!("{rel}:{ty}")),
                 host: host.map(|(ty, _, _)| ty),
@@ -4716,3 +4719,6 @@ mod client_layers;
 
 // Deterministic ECS hot-column ownership and narrow-component parallel phase guards.
 mod ecs_ownership;
+
+// A ratchet that keeps combat and damage code on the owners it uses.
+mod combat_world;
