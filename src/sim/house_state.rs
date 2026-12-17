@@ -3058,6 +3058,16 @@ impl HouseState {
         self.spatial_threat_generation = self.spatial_threat_generation.wrapping_add(1);
     }
 
+    /// [`Self::adjust_spatial_threat`] with the per-cell kernel shared across
+    /// all receiver Houses of one publication.
+    pub(crate) fn adjust_spatial_threat_with_kernel(
+        &mut self,
+        kernel: &crate::sim::house_threat::ThreatAdjustKernel,
+    ) {
+        self.spatial_threat.apply_kernel(kernel);
+        self.spatial_threat_generation = self.spatial_threat_generation.wrapping_add(1);
+    }
+
     pub fn clear_spatial_threat(&mut self) {
         self.spatial_threat.clear();
         self.spatial_threat_generation = self.spatial_threat_generation.wrapping_add(1);
