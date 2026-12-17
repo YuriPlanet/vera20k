@@ -4964,3 +4964,129 @@ fn stand_death_weapon_owner_is_redirected_to_its_trainable_master() {
         "the death weapon bullet is owned by the trainable master"
     );
 }
+
+#[test]
+fn stand_guard_command_forwards_area_guard_on_the_stands_own_cell() {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::command::Command;
+    let rules = stand_experience_rules("", "");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_44);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let master = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("master");
+    let stand = spawn_test_stand(&mut sim, &rules, master);
+    let stand_cell = {
+        let stand = sim.entities().get(stand).unwrap();
+        TargetKind::Cell(stand.position.rx(), stand.position.ry())
+    };
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Guard {
+            entity_id: master,
+            target: Some(TargetKind::Cell(30, 30)),
+        },
+        Some(&rules),
+    ));
+    assert_eq!(
+        sim.entities().get(master).unwrap().archive_target(),
+        Some(TargetKind::Cell(30, 30)),
+        "the master guards its clicked cell"
+    );
+    assert_eq!(
+        sim.entities().get(stand).unwrap().archive_target(),
+        Some(stand_cell),
+        "the Stand receives Area Guard on its own GetCellAgain cell"
+    );
+}
+
+#[test]
+fn stand_stop_command_forwards_idle_to_its_stands() {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::command::Command;
+    let rules = stand_experience_rules("", "");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_45);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let master = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("master");
+    let stand = spawn_test_stand(&mut sim, &rules, master);
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Guard {
+            entity_id: master,
+            target: Some(TargetKind::Cell(30, 30)),
+        },
+        Some(&rules),
+    ));
+    assert!(
+        sim.entities()
+            .get(stand)
+            .unwrap()
+            .navigation
+            .nav_com()
+            .is_some(),
+        "the forwarded Guard gives the Stand a destination"
+    );
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Stop { entity_id: master },
+        Some(&rules),
+    ));
+    assert!(
+        sim.entities()
+            .get(master)
+            .unwrap()
+            .navigation
+            .nav_com()
+            .is_none(),
+        "the master stops"
+    );
+    assert!(
+        sim.entities()
+            .get(stand)
+            .unwrap()
+            .navigation
+            .nav_com()
+            .is_none(),
+        "the Stand receives IDLE from the master's Stop"
+    );
+}
+
+#[test]
+fn stand_order_forwarding_skips_a_selected_stand() {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::command::Command;
+    let rules = stand_experience_rules("Stand.VirtualUnit=no\n", "");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_46);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let master = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("master");
+    let stand = spawn_test_stand(&mut sim, &rules, master);
+    assert!(try_select_stand(&mut sim, &rules, stand));
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Guard {
+            entity_id: master,
+            target: Some(TargetKind::Cell(30, 30)),
+        },
+        Some(&rules),
+    ));
+    assert_eq!(
+        sim.entities().get(stand).unwrap().archive_target(),
+        None,
+        "an explicitly selected Stand keeps its own orders"
+    );
+    assert!(
+        sim.entities()
+            .get(stand)
+            .unwrap()
+            .navigation
+            .nav_com()
+            .is_none()
+    );
+}

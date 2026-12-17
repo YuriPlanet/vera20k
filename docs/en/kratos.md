@@ -479,7 +479,7 @@ source house from `Stand.Type`, placed at the `Stand.Offset` FLH offset rotated 
 syncs `ForceAttackMaster`, `AttackSource`, `SameTarget`/`SameLoseTarget`, `Targeting` LAND/AIR
 gates and `MobileFire` stop/guard missions, splits incoming damage or repair by
 `DamageFromMaster`/`DamageToMaster` (`AllowShareRepair`), zeroes incoming damage on
-an `Immune` stand, and reads warhead `IgnoreStandShareDamage` to skip sharing, debits one round from the master and restarts its reload clock on a `UseMasterAmmo` stand shot, refuses selection of a `VirtualUnit` stand, redirects selection to the master with `SelectToMaster`, redirects a stand kill's experience to the trainable master by `ExperienceToMaster` (skipping the stand's own native award), and redirects that award and the death weapon's bullet ownership to the living spawn owner under `ExperienceToSpawnOwner` when the master is spawned, attaches `AttachEffects`/`AttachEffectsFromMaster`/
+an `Immune` stand, and reads warhead `IgnoreStandShareDamage` to skip sharing, debits one round from the master and restarts its reload clock on a `UseMasterAmmo` stand shot, refuses selection of a `VirtualUnit` stand, redirects selection to the master with `SelectToMaster`, redirects a stand kill's experience to the trainable master by `ExperienceToMaster` (skipping the stand's own native award), and redirects that award and the death weapon's bullet ownership to the living spawn owner under `ExperienceToSpawnOwner` when the master is spawned; the master's `Guard`/`Stop` commands are forwarded to living, unselected, same-owner stands (`Guard` issues AreaGuard on the stand's own current cell, `Stop` issues IDLE); attaches `AttachEffects`/`AttachEffectsFromMaster`/
 `AttachEffectsFromSource`/`AttachEffectsFromSpawnOwner`, removes the stand on effect end or
 pause, and explodes or disappears on host death per `ExplodesWithMaster`; `Stand.Offset` shares
 the `IsOnWorld`/`IsOnTurret` rotation rules).
@@ -490,7 +490,7 @@ runtime consumers are not wired (`ECM`, `Info`, `Pump`,
 attachment and `EffectData` dynamic activation gates such as `AffectWho` and
 `Powered`/`DeactiveWhenCivilian` on modules still waiting to be wired); `Stand` still lacks
 `ZOffset`/`SameTilter`/`SameMoving`/`StickOnFloor`/`IsTrain`/`Cabin*`/
-`SamePassengers`/`ExplodesWithRocket` and command forwarding, and
+`SamePassengers`/`ExplodesWithRocket`, and
 upstream's per-frame `UpdatePlacement(Remove)` stand non-occupancy behavior; `AttachFire.SimulateBurst` is wired, but Kratos `TrajectoryData.ReverseVelocity` (which sets the initial `FlipY` sign) is not parsed yet, so the initial mirror is always `+1`; `GiftBox` `InheritPassenger` (upstream v0.2.4 only parses/serializes it and uses it as a Host default, with no runtime consumer); `DamageReaction`/`DamageControl` DamageText UI is not wired (their `Anim`/`AnimFLH`/`AnimDelay` response animations now play). Reflected damage uses the
 direct-damage follow-up path with the C4 warhead and `ignore_defenses` rather than gamemd's
 no-warhead `TakeDamage(amount, crewed)` call. Most of their keys are already parsed into the
