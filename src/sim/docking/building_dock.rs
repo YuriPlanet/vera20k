@@ -1190,6 +1190,8 @@ fn break_depot_contact(
 pub(crate) struct PendingEntry(Option<u64>);
 
 impl PendingEntry {
+    pub(crate) const EMPTY: Self = Self(None);
+
     /// The Techno waited for.
     pub(crate) const fn get(self) -> Option<u64> {
         self.0

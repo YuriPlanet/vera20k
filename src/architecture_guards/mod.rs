@@ -3435,7 +3435,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ("sim/anim_class/store.rs", "get_mut", ANIM_OBJECT),
         ("sim/anim_class/store.rs", "values_mut", ANIM_OBJECT),
         (
-            "sim/game_entity.rs",
+            "sim/game_entity/attachments.rs",
             "damage_fires_mut",
             "DamageFires' fields are private to the `sim::anim_class` module, whose parts are \
              separate files: `pub(super)` reaches only that module, so the handout opens \
@@ -3518,6 +3518,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
         ),
         ("util/sparse.rs", "deref_mut", SPARSE),
+        ("util/sparse.rs", "stored_mut", SPARSE),
         (
             "util/sync.rs",
             "get_mut",

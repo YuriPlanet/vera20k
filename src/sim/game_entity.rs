@@ -35,6 +35,7 @@ mod construction;
 pub(in crate::sim) use construction::ActorInit;
 
 mod attach_effect;
+mod attachments;
 mod distributed_fire;
 mod emp;
 mod foot_air;
@@ -389,19 +390,12 @@ pub struct GameEntity {
     names_unread: NamesUnread,
 }
 
-/// The parasite record of an object nothing has linked: no class, no eater,
-/// no launch lock and a zeroed paralysis clock.
-static UNLINKED_PARASITE: FootParasite = FootParasite::UNLINKED;
-
-/// The flight attitude of an object that has never pitched.
-static LEVEL_FLIGHT: FlightAttitude = FlightAttitude::LEVEL;
-
 /// Optional controllers, links and rare states. An object that has none of
 /// them needs only a null pointer, including after a save is loaded, and
 /// reads each one's default through [`GameEntity`]'s accessors. Each field
 /// retains its own writer, and a writer that leaves a default unchanged
 /// allocates nothing. The snapshot adapter emits the historical field order.
-#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Attachments {
     /// Techno+504 and Ares held sparkle. One private counter owner; stock
     /// constructor remains zero and only the Ares EMP producer writes it.
@@ -489,384 +483,6 @@ struct Attachments {
     /// present only when an explicit body-rocking producer activates it.
     #[serde(default)]
     rocking: Option<Box<RockingState>>,
-}
-
-impl GameEntity {
-    /// Whether this entity carries any out-of-line [`Attachments`] storage.
-    /// When `false`, every attachment-backed state (sinking, invulnerability,
-    /// parasite, berserk, cloak, passenger role, lift, temporal, gattling, EMP,
-    /// fall, spawn manager) is guaranteed to hold its default value.
-    #[inline]
-    pub(crate) const fn has_attachments(&self) -> bool {
-        self.attachments.is_some()
-    }
-
-    #[inline]
-    fn attachments(&self) -> &Attachments {
-        static EMPTY: std::sync::LazyLock<Attachments> =
-            std::sync::LazyLock::new(Attachments::default);
-        self.attachments.as_deref().unwrap_or_else(|| &EMPTY)
-    }
-
-    #[inline]
-    fn attachments_mut(&mut self) -> &mut Attachments {
-        self.attachments.get_or_insert_default()
-    }
-}
-
-/// The rare states kept in [`Attachments`]. A reader gets the default
-/// without allocating when the object has no attachments. `*_mut` creates
-/// the storage for a writer that may leave a value other than the default;
-/// `*_if_stored_mut` lends it only once it exists, for a writer that leaves
-/// the default unchanged (a clear, a stop or a count-down).
-impl GameEntity {
-    /// The parasite fields ([`parasite`](crate::sim::combat::parasite)).
-    #[inline]
-    pub fn parasite(&self) -> &FootParasite {
-        match self.attachments.as_deref() {
-            Some(fields) => &fields.parasite,
-            None => &UNLINKED_PARASITE,
-        }
-    }
-
-    #[inline]
-    pub fn parasite_mut(&mut self) -> &mut FootParasite {
-        &mut self.attachments_mut().parasite
-    }
-
-    #[inline]
-    pub fn parasite_if_stored_mut(&mut self) -> Option<&mut FootParasite> {
-        self.attachments.as_deref_mut().map(|fields| &mut fields.parasite)
-    }
-
-    /// The class this object owns as a parasite, if any. An object without
-    /// attachments owns none, so this never allocates.
-    #[inline]
-    pub fn parasite_class_mut(&mut self) -> Option<&mut ParasiteState> {
-        self.parasite_if_stored_mut()?.class_mut()
-    }
-
-    /// The curtain state ([`is_invulnerable`]).
-    ///
-    /// [`is_invulnerable`]: crate::sim::superweapon::invulnerability::is_invulnerable
-    #[inline]
-    pub fn invulnerability(&self) -> Option<&InvulnerabilityState> {
-        self.attachments.as_deref()?.invulnerability.as_ref()
-    }
-
-    #[inline]
-    pub fn invulnerability_mut(&mut self) -> Option<&mut InvulnerabilityState> {
-        self.attachments.as_deref_mut()?.invulnerability.as_mut()
-    }
-
-    /// Install or remove the curtain state. Removing it from an object
-    /// without attachments allocates nothing.
-    pub fn set_invulnerability(&mut self, state: Option<InvulnerabilityState>) {
-        if state.is_some() || self.attachments.is_some() {
-            self.attachments_mut().invulnerability = state;
-        }
-    }
-
-    /// The curtain slot itself, for a writer that installs a state in it.
-    pub(crate) fn invulnerability_slot_mut(&mut self) -> &mut Option<InvulnerabilityState> {
-        &mut self.attachments_mut().invulnerability
-    }
-
-    /// The berserk status and countdown.
-    #[inline]
-    pub fn berserk(&self) -> BerserkState {
-        self.attachments
-            .as_deref()
-            .map_or(BerserkState::CALM, |fields| fields.berserk)
-    }
-
-    #[inline]
-    pub fn berserk_mut(&mut self) -> &mut BerserkState {
-        &mut self.attachments_mut().berserk
-    }
-
-    #[inline]
-    pub fn berserk_if_stored_mut(&mut self) -> Option<&mut BerserkState> {
-        self.attachments.as_deref_mut().map(|fields| &mut fields.berserk)
-    }
-
-    /// The approach pitch.
-    #[inline]
-    pub(crate) fn flight_attitude(&self) -> &FlightAttitude {
-        match self.attachments.as_deref() {
-            Some(fields) => &fields.flight_attitude,
-            None => &LEVEL_FLIGHT,
-        }
-    }
-
-    #[inline]
-    pub(crate) fn flight_attitude_mut(&mut self) -> &mut FlightAttitude {
-        &mut self.attachments_mut().flight_attitude
-    }
-
-    #[inline]
-    pub(crate) fn flight_attitude_if_stored_mut(&mut self) -> Option<&mut FlightAttitude> {
-        self.attachments
-            .as_deref_mut()
-            .map(|fields| &mut fields.flight_attitude)
-    }
-
-    /// The sinking lifetime and its sound edge.
-    #[inline]
-    pub fn sinking(&self) -> SinkingState {
-        self.attachments
-            .as_deref()
-            .map_or(SinkingState::AFLOAT, |fields| fields.sinking)
-    }
-
-    #[inline]
-    pub fn sinking_mut(&mut self) -> &mut SinkingState {
-        &mut self.attachments_mut().sinking
-    }
-
-    #[inline]
-    pub fn sinking_if_stored_mut(&mut self) -> Option<&mut SinkingState> {
-        self.attachments.as_deref_mut().map(|fields| &mut fields.sinking)
-    }
-
-    /// The object-level fall state.
-    #[inline]
-    fn fall(&self) -> &ObjectFallState {
-        match self.attachments.as_deref() {
-            Some(fields) => &*fields.fall,
-            None => ObjectFallState::sparse_default(),
-        }
-    }
-
-    #[inline]
-    fn fall_mut(&mut self) -> &mut ObjectFallState {
-        &mut *self.attachments_mut().fall
-    }
-
-    /// The Magnetron lift's latches and links.
-    #[inline]
-    pub fn lift(&self) -> &LocomotorLift {
-        match self.attachments.as_deref() {
-            Some(fields) => &*fields.lift,
-            None => LocomotorLift::sparse_default(),
-        }
-    }
-
-    #[inline]
-    pub fn lift_is_stored(&self) -> bool {
-        self.attachments
-            .as_deref()
-            .is_some_and(|fields| fields.lift.is_stored())
-    }
-
-    #[inline]
-    pub fn lift_mut(&mut self) -> &mut LocomotorLift {
-        &mut *self.attachments_mut().lift
-    }
-
-    #[inline]
-    pub fn lift_if_stored_mut(&mut self) -> Option<&mut LocomotorLift> {
-        let fields = self.attachments.as_deref_mut()?;
-        if fields.lift.is_stored() {
-            Some(&mut *fields.lift)
-        } else {
-            None
-        }
-    }
-
-    /// The Gattling stage, value and report latch.
-    #[inline]
-    pub fn gattling(&self) -> &GattlingState {
-        match self.attachments.as_deref() {
-            Some(fields) => &*fields.gattling,
-            None => GattlingState::sparse_default(),
-        }
-    }
-
-    #[inline]
-    pub fn gattling_is_stored(&self) -> bool {
-        self.attachments
-            .as_deref()
-            .is_some_and(|fields| fields.gattling.is_stored())
-    }
-
-    #[inline]
-    pub fn gattling_mut(&mut self) -> &mut GattlingState {
-        &mut *self.attachments_mut().gattling
-    }
-
-    #[inline]
-    pub fn gattling_if_stored_mut(&mut self) -> Option<&mut GattlingState> {
-        let fields = self.attachments.as_deref_mut()?;
-        if fields.gattling.is_stored() {
-            Some(&mut *fields.gattling)
-        } else {
-            None
-        }
-    }
-
-    /// Store the Gattling state, in place once it has storage. The default
-    /// stores nothing, and frees any storage the state had.
-    pub fn set_gattling(&mut self, state: GattlingState) {
-        let default = state == *GattlingState::sparse_default();
-        if !default && let Some(stored) = self.gattling_if_stored_mut() {
-            *stored = state;
-        } else if self.attachments.is_some() || !default {
-            self.attachments_mut().gattling = Sparse::from_value(state);
-        }
-    }
-
-    /// The retained tunnel state, while the object is in a tunnel.
-    #[inline]
-    pub fn low_bridge_tube_state(&self) -> Option<&LowBridgeTubeMovementState> {
-        self.attachments.as_deref()?.low_bridge_tube_state.as_deref()
-    }
-
-    #[inline]
-    pub fn low_bridge_tube_state_mut(&mut self) -> Option<&mut LowBridgeTubeMovementState> {
-        self.attachments
-            .as_deref_mut()?
-            .low_bridge_tube_state
-            .as_deref_mut()
-    }
-
-    /// Enter or leave a tunnel. Leaving one without attachments allocates
-    /// nothing.
-    pub fn set_low_bridge_tube_state(&mut self, state: Option<LowBridgeTubeMovementState>) {
-        match state {
-            Some(state) => {
-                self.attachments_mut().low_bridge_tube_state = Some(Box::new(state));
-            }
-            None => {
-                self.take_low_bridge_tube_state();
-            }
-        }
-    }
-
-    pub fn take_low_bridge_tube_state(&mut self) -> Option<LowBridgeTubeMovementState> {
-        self.attachments
-            .as_deref_mut()?
-            .low_bridge_tube_state
-            .take()
-            .map(|state| *state)
-    }
-
-    /// The chrono weapon's link and the erase chain aimed at this object.
-    #[inline]
-    pub fn temporal(&self) -> &TemporalState {
-        match self.attachments.as_deref() {
-            Some(fields) => &*fields.temporal,
-            None => TemporalState::sparse_default(),
-        }
-    }
-
-    #[inline]
-    pub fn temporal_is_stored(&self) -> bool {
-        self.attachments
-            .as_deref()
-            .is_some_and(|fields| fields.temporal.is_stored())
-    }
-
-    #[inline]
-    pub fn temporal_mut(&mut self) -> &mut TemporalState {
-        &mut *self.attachments_mut().temporal
-    }
-
-    #[inline]
-    pub fn temporal_if_stored_mut(&mut self) -> Option<&mut TemporalState> {
-        let fields = self.attachments.as_deref_mut()?;
-        if fields.temporal.is_stored() {
-            Some(&mut *fields.temporal)
-        } else {
-            None
-        }
-    }
-
-    /// Store the temporal state. The default stores nothing, and frees any
-    /// storage the state had.
-    pub fn set_temporal(&mut self, state: TemporalState) {
-        if self.attachments.is_some() || state != *TemporalState::sparse_default() {
-            self.attachments_mut().temporal = Sparse::from_value(state);
-        }
-    }
-
-    /// The damage-fire transition cache and its animation slots.
-    #[inline]
-    pub(crate) fn damage_fires(&self) -> &DamageFires {
-        match self.attachments.as_deref() {
-            Some(fields) => &*fields.damage_fires,
-            None => DamageFires::sparse_default(),
-        }
-    }
-
-    #[inline]
-    pub(crate) fn damage_fires_is_stored(&self) -> bool {
-        self.attachments
-            .as_deref()
-            .is_some_and(|fields| fields.damage_fires.is_stored())
-    }
-
-    #[inline]
-    pub(crate) fn damage_fires_mut(&mut self) -> &mut DamageFires {
-        &mut *self.attachments_mut().damage_fires
-    }
-
-    /// The body-rocking state, once a producer has created it.
-    #[inline]
-    pub fn rocking(&self) -> Option<&RockingState> {
-        self.attachments.as_deref()?.rocking.as_deref()
-    }
-
-    /// The body-rocking state, created at its native zero on the first
-    /// producer's write.
-    #[inline]
-    pub(crate) fn rocking_mut(&mut self) -> &mut RockingState {
-        self.attachments_mut()
-            .rocking
-            .get_or_insert_with(Box::default)
-    }
-
-    #[inline]
-    pub fn rocking_if_stored_mut(&mut self) -> Option<&mut RockingState> {
-        self.attachments.as_deref_mut()?.rocking.as_deref_mut()
-    }
-
-    /// Install or remove the body-rocking state. Removing it from an object
-    /// without attachments allocates nothing.
-    pub fn set_rocking(&mut self, state: Option<RockingState>) {
-        match state {
-            Some(state) => self.attachments_mut().rocking = Some(Box::new(state)),
-            None => {
-                self.take_rocking();
-            }
-        }
-    }
-
-    pub fn take_rocking(&mut self) -> Option<RockingState> {
-        self.attachments
-            .as_deref_mut()?
-            .rocking
-            .take()
-            .map(|state| *state)
-    }
-
-    /// Lend the rocking slot to a writer that may create the state. The slot
-    /// is taken out and put back, so a writer that declines leaves an object
-    /// without attachments as it was.
-    pub(crate) fn with_rocking_slot<R>(
-        &mut self,
-        write: impl FnOnce(&mut Option<Box<RockingState>>) -> R,
-    ) -> R {
-        let mut slot = self
-            .attachments
-            .as_deref_mut()
-            .and_then(|fields| fields.rocking.take());
-        let result = write(&mut slot);
-        if slot.is_some() || self.attachments.is_some() {
-            self.attachments_mut().rocking = slot;
-        }
-        result
-    }
 }
 
 /// The `BuildingClass` state. A [`Sparse`] in [`GameEntity::building`] holds
@@ -2874,8 +2490,8 @@ impl GameEntity {
     pub(crate) fn attached_anim_expired(&mut self, animation: u64) {
         self.expire_behind_anim(animation);
         self.drain.expire_anim(animation);
-        if self.seldom.mind_control.is_stored() {
-            self.seldom.mind_control.anim_pointer_expired(animation);
+        if let Some(control) = self.seldom.mind_control.stored_mut() {
+            control.anim_pointer_expired(animation);
         }
         self.expire_deploy_anim(animation);
         self.parachute_animation_expired(animation);
@@ -3484,10 +3100,11 @@ impl GameEntity {
     pub(crate) fn take_phobos_attach_effects(
         &mut self,
     ) -> crate::sim::attach_effect::AttachEffectList {
-        if !self.seldom.phobos_attach_effects.is_stored() {
-            return crate::sim::attach_effect::AttachEffectList::default();
-        }
-        std::mem::take(&mut self.seldom.phobos_attach_effects.list)
+        self.seldom
+            .phobos_attach_effects
+            .stored_mut()
+            .map(|state| std::mem::take(&mut state.list))
+            .unwrap_or_default()
     }
 
     /// Put the instance list back after a pass, releasing the sparse allocation

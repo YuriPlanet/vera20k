@@ -610,17 +610,13 @@ mod tests {
         entity.set_gattling(GattlingState::default());
         entity.set_temporal(TemporalState::default());
         entity.with_rocking_slot(|slot| assert!(slot.is_none()));
-        assert!(entity.take_rocking().is_none());
-        assert!(entity.take_low_bridge_tube_state().is_none());
         assert!(entity.parasite_if_stored_mut().is_none());
         assert!(entity.parasite_class_mut().is_none());
         assert!(entity.invulnerability_mut().is_none());
         assert!(entity.berserk_if_stored_mut().is_none());
         assert!(entity.flight_attitude_if_stored_mut().is_none());
-        assert!(entity.sinking_if_stored_mut().is_none());
         assert!(entity.lift_if_stored_mut().is_none());
         assert!(entity.gattling_if_stored_mut().is_none());
-        assert!(entity.low_bridge_tube_state_mut().is_none());
         assert!(entity.temporal_if_stored_mut().is_none());
         assert!(entity.rocking_if_stored_mut().is_none());
         assert!(entity.attachments.is_none());
@@ -633,7 +629,7 @@ mod tests {
         assert_eq!(*entity.flight_attitude(), FlightAttitude::LEVEL);
         assert_eq!(entity.sinking(), SinkingState::AFLOAT);
         assert!(!entity.is_falling_down() && !entity.was_dropped_as_bomb());
-        assert!(!entity.lift_is_stored() && entity.lift().target().is_none());
+        assert!(!entity.attachments().lift.is_stored() && entity.lift().target().is_none());
         assert!(!entity.gattling_is_stored());
         assert_eq!(*entity.gattling(), GattlingState::default());
         assert!(entity.low_bridge_tube_state().is_none());
@@ -757,7 +753,10 @@ mod tests {
             assert_eq!(*entity.flight_attitude(), FlightAttitude::LEVEL, "{label}: flight level");
             assert_eq!(entity.sinking(), SinkingState::AFLOAT, "{label}: afloat");
             assert!(!entity.is_falling_down(), "{label}: not falling");
-            assert!(!entity.lift_is_stored(), "{label}: lift unstored");
+            assert!(
+                !entity.attachments().lift.is_stored(),
+                "{label}: lift unstored"
+            );
             assert!(!entity.gattling_is_stored(), "{label}: gattling unstored");
             assert!(entity.low_bridge_tube_state().is_none(), "{label}: tube none");
             assert!(!entity.temporal_is_stored(), "{label}: temporal unstored");
