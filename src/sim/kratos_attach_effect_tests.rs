@@ -3928,13 +3928,17 @@ fn radial_fire_rules() -> RuleSet {
         "[Countries]\n0=Americans\n1=Russians\n\
          [General]\nGravity=6\n\
          [VehicleTypes]\n0=FIRER\n1=TARGET\n2=RADIALUNIT\n3=RADIALZUNIT\n\
-         4=SIMBURSTUNIT\n\
+         4=SIMBURSTUNIT\n5=SIMDELAYUNIT\n6=SIMALTUNIT\n7=SIMPAIRUNIT\n\
          [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=PLAIN\n\
          [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n\
          [RADIALUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=RADIAL\n\
          [RADIALZUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=RADIALZ\n\
          [SIMBURSTUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=SIMBURST\n\
+         [SIMDELAYUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=SIMDELAY\n\
+         [SIMALTUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=SIMALT\n\
+         [SIMPAIRUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=SIMPAIR\n\
          [WeaponTypes]\n0=PLAIN\n1=RADIAL\n2=RADIALZ\n3=SIMBURST\n\
+         4=SIMDELAY\n5=SIMALT\n6=SIMPAIR\n\
          [PLAIN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\nBurst=3\n\
          Projectile=Shell\nSpeed=100\n\
          [RADIAL]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\nBurst=3\n\
@@ -3947,6 +3951,18 @@ fn radial_fire_rules() -> RuleSet {
          Projectile=Shell\nSpeed=100\n\
          AttachFire.SimulateBurst=yes\nAttachFire.SimulateBurstDelay=5\n\
          AttachFire.SimulateBurstMode=2\n\
+         [SIMDELAY]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\nBurst=3\n\
+         Projectile=Shell\nSpeed=100\n\
+         AttachFire.SimulateBurst=yes\nAttachFire.SimulateBurstDelay=5\n\
+         AttachFire.RadialFire=yes\nAttachFire.RadialAngle=90\nAttachFire.RadialZ=no\n\
+         [SIMALT]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\nBurst=3\n\
+         Projectile=Shell\nSpeed=100\n\
+         AttachFire.SimulateBurst=yes\nAttachFire.SimulateBurstDelay=1\n\
+         AttachFire.SimulateBurstMode=1\n\
+         [SIMPAIR]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\nBurst=2\n\
+         Projectile=Shell\nSpeed=100\n\
+         AttachFire.SimulateBurst=yes\nAttachFire.SimulateBurstDelay=2\n\
+         AttachFire.SimulateBurstMode=3\n\
          [Shell]\nROT=0\n\
          [Warheads]\n0=WH\n\
          [WH]\nCellSpread=0\n{OVERRIDE_VERSES}"
@@ -4082,6 +4098,190 @@ fn attach_fire_custom_burst_launches_every_shot_and_radial_fire_fans_them() {
     assert!(
         radial.iter().all(|velocity| velocity[2] == 0.0),
         "RadialZ=no keeps every shot in the horizontal plane"
+    );
+}
+
+fn custom_weapon_origins(sim: &Simulation, weapon: &str) -> Vec<(i32, i32)> {
+    sim.projectiles
+        .iter()
+        .filter_map(|(_, projectile)| {
+            (projectile
+                .payload()
+                .installed_weapon()
+                .map(|id| sim.interner.resolve(id))
+                == Some(weapon))
+            .then(|| {
+                let origin = projectile.launch_origin();
+                (origin.x, origin.y)
+            })
+        })
+        .collect()
+}
+
+fn radial_launch() -> crate::sim::combat::fire_coord::CustomFireLaunch {
+    crate::sim::combat::fire_coord::CustomFireLaunch {
+        flh: [0, 100, 0],
+        is_on_target: false,
+        on_body: true,
+        source_pos: None,
+    }
+}
+
+#[test]
+fn attach_fire_simulate_burst_releases_one_radial_shot_per_delay() {
+    let rules = radial_fire_rules();
+    let (mut sim, firer, target) = radial_scene(&rules, 0x5A_AA_63);
+    assert!(sim.fire_custom_weapon_now(
+        firer,
+        crate::sim::combat::TargetKind::Entity(target),
+        "SIMDELAY",
+        0,
+        &rules,
+        None,
+        &mut FrameEffects::empty(),
+    ));
+    let after_first = custom_weapon_velocities(&sim, "SIMDELAY");
+    assert_eq!(after_first.len(), 1);
+    assert!(after_first[0][0] < 0.0, "index 0 is the left fan shot");
+
+    for _ in 0..4 {
+        sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    }
+    assert_eq!(
+        custom_weapon_velocities(&sim, "SIMDELAY").len(),
+        1,
+        "shots wait SimulateBurstDelay=5 updates"
+    );
+    sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    let after_second = custom_weapon_velocities(&sim, "SIMDELAY");
+    assert_eq!(after_second.len(), 2);
+    assert!(
+        after_second[1][0].abs() < 1.0 && after_second[1][1] < 0.0,
+        "index 1 is the centred fan shot: {after_second:?}"
+    );
+
+    for _ in 0..4 {
+        sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    }
+    assert_eq!(custom_weapon_velocities(&sim, "SIMDELAY").len(), 2);
+    sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    let all = custom_weapon_velocities(&sim, "SIMDELAY");
+    assert_eq!(all.len(), 3);
+    assert!(all[2][0] > 0.0, "index 2 is the right fan shot");
+    assert!(
+        sim.substrate
+            .entities
+            .get(firer)
+            .unwrap()
+            .kratos_attach_effects()
+            .simulate_bursts
+            .is_empty()
+    );
+}
+
+#[test]
+fn attach_fire_simulate_burst_modes_mirror_the_flh_y() {
+    let rules = radial_fire_rules();
+    let launch = radial_launch();
+    let (mut sim, firer, target) = radial_scene(&rules, 0x5A_AA_64);
+    assert!(sim.fire_custom_weapon_now_with_range(
+        firer,
+        crate::sim::combat::TargetKind::Entity(target),
+        "SIMALT",
+        0,
+        true,
+        None,
+        None,
+        Some(launch),
+        &rules,
+        None,
+        &mut FrameEffects::empty(),
+    ));
+    let first = custom_weapon_origins(&sim, "SIMALT");
+    assert_eq!(first.len(), 1);
+    sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    let second = custom_weapon_origins(&sim, "SIMALT");
+    assert_eq!(second.len(), 2);
+    assert_ne!(second[1], first[0], "mode 1 flips the FLH on the next shot");
+    sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    let third = custom_weapon_origins(&sim, "SIMALT");
+    assert_eq!(third.len(), 3);
+    assert_eq!(third[2], first[0], "mode 1 flips back on the third shot");
+
+    let (mut sim, firer, target) = radial_scene(&rules, 0x5A_AA_65);
+    assert!(sim.fire_custom_weapon_now_with_range(
+        firer,
+        crate::sim::combat::TargetKind::Entity(target),
+        "SIMBURST",
+        0,
+        true,
+        None,
+        None,
+        Some(launch),
+        &rules,
+        None,
+        &mut FrameEffects::empty(),
+    ));
+    let first = custom_weapon_origins(&sim, "SIMBURST");
+    assert_eq!(first.len(), 1);
+    for _ in 0..5 {
+        sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    }
+    let second = custom_weapon_origins(&sim, "SIMBURST");
+    assert_eq!(second.len(), 2);
+    assert_eq!(
+        second[1], first[0],
+        "mode 2 keeps the first half on the same side"
+    );
+    for _ in 0..5 {
+        sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    }
+    let third = custom_weapon_origins(&sim, "SIMBURST");
+    assert_eq!(third.len(), 3);
+    assert_ne!(
+        third[2], first[0],
+        "mode 2 mirrors the second half of the burst"
+    );
+}
+
+#[test]
+fn attach_fire_simulate_burst_mode3_fires_mirrored_pairs_on_each_step() {
+    let rules = radial_fire_rules();
+    let (mut sim, firer, target) = radial_scene(&rules, 0x5A_AA_66);
+    assert!(sim.fire_custom_weapon_now_with_range(
+        firer,
+        crate::sim::combat::TargetKind::Entity(target),
+        "SIMPAIR",
+        0,
+        true,
+        None,
+        None,
+        Some(radial_launch()),
+        &rules,
+        None,
+        &mut FrameEffects::empty(),
+    ));
+    let first = custom_weapon_origins(&sim, "SIMPAIR");
+    assert_eq!(first.len(), 2, "mode 3 fires both sides immediately");
+    assert_ne!(first[0], first[1]);
+    sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    assert_eq!(custom_weapon_origins(&sim, "SIMPAIR").len(), 2);
+    sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    let second = custom_weapon_origins(&sim, "SIMPAIR");
+    assert_eq!(second.len(), 4, "mode 3 fires another mirrored pair");
+    let mut first_pair = vec![first[0], first[1]];
+    let mut second_pair = vec![second[2], second[3]];
+    first_pair.sort();
+    second_pair.sort();
+    assert_eq!(first_pair, second_pair);
+    assert!(
+        sim.substrate
+            .entities
+            .get(firer)
+            .unwrap()
+            .kratos_attach_effects()
+            .simulate_bursts
+            .is_empty()
     );
 }
 

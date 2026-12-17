@@ -1994,6 +1994,122 @@ impl Simulation {
                 return false;
             }
         }
+        let attach_fire = &weapon.kratos_attach_effect.attach_fire;
+        let burst = weapon.burst.max(1);
+        if rules.kratos() && burst > 1 && attach_fire.simulate_burst {
+            let mode = attach_fire.simulate_burst_mode;
+            let delay = attach_fire.simulate_burst_delay.max(0);
+            if mode == 3 {
+                self.commit_custom_weapon_shot(
+                    id,
+                    target,
+                    weapon_name,
+                    weapon_index,
+                    check_range,
+                    attacker_override,
+                    owner_override,
+                    launch,
+                    Some(crate::sim::combat::world_fire::KratosCustomBurstShot {
+                        index: 0,
+                        flip_y: -1,
+                    }),
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                );
+                self.commit_custom_weapon_shot(
+                    id,
+                    target,
+                    weapon_name,
+                    weapon_index,
+                    check_range,
+                    attacker_override,
+                    owner_override,
+                    launch,
+                    Some(crate::sim::combat::world_fire::KratosCustomBurstShot {
+                        index: 0,
+                        flip_y: 1,
+                    }),
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                );
+            } else {
+                self.commit_custom_weapon_shot(
+                    id,
+                    target,
+                    weapon_name,
+                    weapon_index,
+                    check_range,
+                    attacker_override,
+                    owner_override,
+                    launch,
+                    Some(crate::sim::combat::world_fire::KratosCustomBurstShot {
+                        index: 0,
+                        flip_y: 1,
+                    }),
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                );
+            }
+            let mut entry = crate::sim::kratos_attach_effect::KratosAeSimulateBurst {
+                target,
+                attacker_override,
+                owner_override,
+                weapon: weapon_name.to_owned(),
+                weapon_index,
+                check_range,
+                launch,
+                burst,
+                index: 0,
+                flip_y: 1,
+                delay,
+                remaining: delay,
+                mode,
+            };
+            entry.advance();
+            if entry.index < burst
+                && let Some(entity) = self.substrate.entities.get_mut(id)
+            {
+                let mut state = entity.take_kratos_attach_effects();
+                state.simulate_bursts.push(entry);
+                entity.set_kratos_attach_effects(state);
+            }
+            return true;
+        }
+        self.commit_custom_weapon_shot(
+            id,
+            target,
+            weapon_name,
+            weapon_index,
+            check_range,
+            attacker_override,
+            owner_override,
+            launch,
+            None,
+            rules,
+            overlay_registry,
+            frame_effects,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn commit_custom_weapon_shot(
+        &mut self,
+        id: u64,
+        target: TargetKind,
+        weapon_name: &str,
+        weapon_index: i32,
+        check_range: bool,
+        attacker_override: Option<u64>,
+        owner_override: Option<crate::sim::intern::InternedId>,
+        launch: Option<crate::sim::combat::fire_coord::CustomFireLaunch>,
+        kratos_shot: Option<crate::sim::combat::world_fire::KratosCustomBurstShot>,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
         let weapon_id = self
             .interner
             .get(weapon_name)
@@ -2008,6 +2124,7 @@ impl Simulation {
                 attacker_override,
                 owner_override,
                 launch,
+                kratos_shot,
             },
             rules,
             overlay_registry,

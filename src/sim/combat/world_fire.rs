@@ -2798,10 +2798,20 @@ pub(super) fn emit_admitted_fire(
 #[derive(Clone, Copy)]
 struct KratosCustomBurst {
     count: i32,
+    start: i32,
+    end: i32,
     radial: bool,
     radial_angle: i32,
     radial_z: bool,
     facing: u16,
+}
+
+/// One-shot override for a queued `AttachFire::SimulateBurst` release: the
+/// absolute burst index for `RadialFire` and the FLH Y mirror sign.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KratosCustomBurstShot {
+    pub index: i32,
+    pub flip_y: i32,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3719,9 +3729,13 @@ fn emit_admitted_fire_with_launch(
                 payload
             };
             let burst_count = kratos_burst.map_or(1, |burst| burst.count.max(1));
+            let start_index = kratos_burst.map_or(0, |burst| burst.start.clamp(0, burst_count - 1));
+            let end_index =
+                kratos_burst.map_or(1, |burst| burst.end.clamp(start_index + 1, burst_count));
             let mut launched_any = false;
-            for burst_index in 0..burst_count {
-                let (bullet_id, native_unique_id) = if burst_index == 0 {
+            for burst_index in start_index..end_index {
+                let first_shot = burst_index == start_index;
+                let (bullet_id, native_unique_id) = if first_shot {
                     (bullet_id, native_unique_id)
                 } else {
                     (
@@ -3768,7 +3782,7 @@ fn emit_admitted_fire_with_launch(
                     bullet_id,
                     bullet,
                 };
-                if burst_index == 0 {
+                if first_shot {
                     let plan = super::fire_plan::fire_plan_ask(
                         &world.trigger_runtime,
                         &world.interner,
@@ -5102,6 +5116,8 @@ pub enum FireVisit {
         /// `AttachFire::FireCustomWeapon` source offset: `None` keeps the
         /// standard `fire_coordinate` for the selected weapon slot.
         launch: Option<super::fire_coord::CustomFireLaunch>,
+        /// Set for one queued `AttachFire::SimulateBurst` release.
+        kratos_shot: Option<KratosCustomBurstShot>,
     },
     /// Aircraft Mission_Attack's strike states 4..9 (`0x00417FE0`), whose
     /// shots each commit their own receiver transaction.
@@ -5357,7 +5373,15 @@ pub(crate) fn visit_fire(
             attacker_override,
             owner_override,
             launch,
+            kratos_shot,
         } => {
+            let mut launch = launch;
+            let simulate_index = kratos_shot.map(|shot| {
+                if let Some(launch) = launch.as_mut() {
+                    launch.flh[1] = launch.flh[1].wrapping_mul(shot.flip_y);
+                }
+                shot.index
+            });
             let shot = world
                 .substrate
                 .entities
@@ -5441,14 +5465,14 @@ pub(crate) fn visit_fire(
                     });
                     let attach_fire = &weapon.kratos_attach_effect.attach_fire;
                     let burst = weapon.burst.max(1);
-                    let kratos_burst = (burst > 1 && !attach_fire.simulate_burst).then(|| {
+                    let needs_burst =
+                        simulate_index.is_some() || (burst > 1 && !attach_fire.simulate_burst);
+                    let kratos_burst = needs_burst.then(|| {
                         let frame = world.session.binary_frame();
                         let body_facing = snap.hull_facing.current(frame);
                         let facing = if launch.is_some_and(|launch| launch.is_on_target) {
-                            let bx =
-                                i32::from(snap.pos_rx) * 256 + snap.sub_x.to_num::<i32>();
-                            let by =
-                                i32::from(snap.pos_ry) * 256 + snap.sub_y.to_num::<i32>();
+                            let bx = i32::from(snap.pos_rx) * 256 + snap.sub_x.to_num::<i32>();
+                            let by = i32::from(snap.pos_ry) * 256 + snap.sub_y.to_num::<i32>();
                             let tx = i32::from(coords.0) * 256 + coords.2.to_num::<i32>();
                             let ty = i32::from(coords.1) * 256 + coords.3.to_num::<i32>();
                             crate::util::direction_tables::facing16_between([bx, by], [tx, ty])
@@ -5459,8 +5483,14 @@ pub(crate) fn visit_fire(
                         } else {
                             body_facing
                         };
+                        let (start, end) = match simulate_index {
+                            Some(index) => (index, index + 1),
+                            None => (0, burst),
+                        };
                         KratosCustomBurst {
                             count: burst,
+                            start,
+                            end,
                             radial: attach_fire.radial_fire,
                             radial_angle: attach_fire.radial_angle,
                             radial_z: attach_fire.radial_z,

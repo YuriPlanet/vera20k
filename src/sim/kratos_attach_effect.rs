@@ -203,6 +203,51 @@ pub struct KratosAeDelayTimer {
     pub remaining: i32,
 }
 
+/// One queued `AttachFire::SimulateBurst` job (`AttachFire.cpp:57..76`,
+/// `AttachFire.h:122..250`): custom weapon shots released one at a time on
+/// `SimulateBurstDelay` with the mode-driven `FlipY` sequence.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeSimulateBurst {
+    pub target: crate::sim::combat::TargetKind,
+    #[serde(default)]
+    pub attacker_override: Option<u64>,
+    #[serde(default)]
+    pub owner_override: Option<InternedId>,
+    pub weapon: String,
+    pub weapon_index: i32,
+    pub check_range: bool,
+    #[serde(default)]
+    pub launch: Option<crate::sim::combat::fire_coord::CustomFireLaunch>,
+    pub burst: i32,
+    pub index: i32,
+    pub flip_y: i32,
+    #[serde(default)]
+    pub delay: i32,
+    #[serde(default)]
+    pub remaining: i32,
+    #[serde(default)]
+    pub mode: i32,
+}
+
+impl KratosAeSimulateBurst {
+    /// `SimulateBurst::CountOne`: advances `Index` and updates `FlipY` for
+    /// modes 1 (alternate sides) and 2 (left half then right half).
+    pub(crate) fn advance(&mut self) {
+        self.index += 1;
+        match self.mode {
+            1 => self.flip_y = -self.flip_y,
+            2 => {
+                self.flip_y = if (self.index as f32) < (self.burst as f32 / 2.0) {
+                    1
+                } else {
+                    -1
+                };
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The folded Kratos AttachEffect status cache of one object.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KratosAeStats {
@@ -314,6 +359,8 @@ pub struct KratosAeState {
     /// recruits this object; the next `OnFire` clears its target.
     #[serde(default)]
     pub attack_beacon_recruited: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub simulate_bursts: Vec<KratosAeSimulateBurst>,
     pub stats: KratosAeStats,
 }
 
@@ -329,6 +376,7 @@ impl Default for KratosAeState {
             turret_spin_time: 0,
             turret_spin_flip: false,
             attack_beacon_recruited: false,
+            simulate_bursts: Vec::new(),
             stats: KratosAeStats::IDENTITY,
         }
     }
@@ -340,6 +388,7 @@ impl KratosAeState {
             && self.delay_timers.is_empty()
             && !self.initial_attach_done
             && !self.attack_beacon_recruited
+            && self.simulate_bursts.is_empty()
     }
 
     pub fn mark_names(&self, types: &[KratosAeType]) -> Vec<String> {
@@ -5383,6 +5432,177 @@ pub(crate) fn kratos_attach_fire_allows_target(
 /// `Simulation` entry points used by the combat and update call sites. Each
 /// splits the `Simulation` borrow to hand its sub-owners to the free functions.
 impl Simulation {
+    /// Kratos `AttachFire::OnUpdate` (`AttachFire.cpp:269..310`): release
+    /// queued `SimulateBurst` custom-weapon shots on their delay timer,
+    /// validating the surviving attacker/target/range/AA before each shot.
+    fn update_kratos_simulate_bursts(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) {
+        let has_queue = self
+            .substrate
+            .entities
+            .get(id)
+            .is_some_and(|entity| !entity.kratos_attach_effects().simulate_bursts.is_empty());
+        if !has_queue {
+            return;
+        }
+        let shooter_alive = kratos_entity_alive(&self.substrate.entities, id)
+            && self
+                .substrate
+                .entities
+                .get_with_status(id)
+                .is_some_and(|(_, status)| status.is_object_alive() && !status.in_limbo());
+        let queue = {
+            let Some(entity) = self.substrate.entities.get_mut(id) else {
+                return;
+            };
+            let mut state = entity.take_kratos_attach_effects();
+            let queue = std::mem::take(&mut state.simulate_bursts);
+            entity.set_kratos_attach_effects(state);
+            queue
+        };
+        if !shooter_alive {
+            return;
+        }
+        let mut survivors = Vec::new();
+        for mut entry in queue {
+            if entry.index >= entry.burst {
+                continue;
+            }
+            if entry.remaining > 0 {
+                entry.remaining -= 1;
+            }
+            if entry.remaining > 0 {
+                survivors.push(entry);
+                continue;
+            }
+            entry.remaining = entry.delay.max(0);
+            if !self.kratos_simulate_burst_entry_valid(id, &entry, rules) {
+                continue;
+            }
+            if entry.mode == 3 {
+                let _ = self.commit_custom_weapon_shot(
+                    id,
+                    entry.target,
+                    entry.weapon.as_str(),
+                    entry.weapon_index,
+                    entry.check_range,
+                    entry.attacker_override,
+                    entry.owner_override,
+                    entry.launch,
+                    Some(crate::sim::combat::world_fire::KratosCustomBurstShot {
+                        index: entry.index,
+                        flip_y: -entry.flip_y,
+                    }),
+                    rules,
+                    Some(rules.overlay_registry()),
+                    effects,
+                );
+            }
+            let _ = self.commit_custom_weapon_shot(
+                id,
+                entry.target,
+                entry.weapon.as_str(),
+                entry.weapon_index,
+                entry.check_range,
+                entry.attacker_override,
+                entry.owner_override,
+                entry.launch,
+                Some(crate::sim::combat::world_fire::KratosCustomBurstShot {
+                    index: entry.index,
+                    flip_y: entry.flip_y,
+                }),
+                rules,
+                Some(rules.overlay_registry()),
+                effects,
+            );
+            entry.advance();
+            if entry.index < entry.burst {
+                survivors.push(entry);
+            }
+        }
+        if !survivors.is_empty() && kratos_entity_alive(&self.substrate.entities, id) {
+            if let Some(entity) = self.substrate.entities.get_mut(id) {
+                let mut state = entity.take_kratos_attach_effects();
+                state.simulate_bursts.extend(survivors);
+                entity.set_kratos_attach_effects(state);
+            }
+        }
+    }
+
+    fn kratos_simulate_burst_entry_valid(
+        &self,
+        id: u64,
+        entry: &KratosAeSimulateBurst,
+        rules: &RuleSet,
+    ) -> bool {
+        if entry
+            .attacker_override
+            .is_some_and(|attacker| !kratos_entity_alive(&self.substrate.entities, attacker))
+        {
+            return false;
+        }
+        if let crate::sim::combat::TargetKind::Entity(target) = entry.target {
+            if !self.terrain_objects.objects().contains_key(&target) {
+                let Some(entity) = self.substrate.entities.get(target) else {
+                    return false;
+                };
+                if !kratos_entity_alive(&self.substrate.entities, target)
+                    || entity.is_falling_down()
+                {
+                    return false;
+                }
+            }
+        }
+        let Some(weapon) = rules.weapon(&entry.weapon) else {
+            return false;
+        };
+        let target_in_air = kratos_attach_fire_target_in_air(
+            &self.substrate.entities,
+            self.map.resolved_terrain.as_ref(),
+            &entry.target,
+        );
+        let projectile = rules.weapon_projectile(weapon);
+        if target_in_air
+            && weapon.kratos_attach_effect.attach_fire.check_aa
+            && !projectile.is_some_and(|projectile| projectile.aa)
+        {
+            return false;
+        }
+        if entry.check_range {
+            let air_range_bonus = if target_in_air {
+                self.substrate
+                    .entities
+                    .get(id)
+                    .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
+                    .and_then(|object| object.air_range_bonus)
+                    .map_or(0, |cells| (i64::from(cells.to_bits()) * 256) >> 16)
+            } else {
+                0
+            };
+            let max_range = i64::from(weapon.range_leptons) + air_range_bonus;
+            let in_range = crate::sim::combat::object_distance_to(
+                id,
+                &entry.target,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                &self.projectiles,
+                self.map.resolved_terrain.as_ref(),
+            )
+            .is_some_and(|distance| {
+                i64::from(distance) <= max_range
+                    && i64::from(distance) >= i64::from(weapon.minimum_range_leptons)
+            });
+            if !in_range {
+                return false;
+            }
+        }
+        true
+    }
+
     pub(crate) fn update_kratos_attach_effects(
         &mut self,
         id: u64,
@@ -5392,6 +5612,7 @@ impl Simulation {
         if !rules.kratos() {
             return;
         }
+        self.update_kratos_simulate_bursts(id, rules, effects);
         let frame = self.session.binary_frame();
         let host_cloaked = self.substrate.cloaks.is_cloaked_or_changing(id);
         let host_power_off = self.substrate.entities.get(id).is_some_and(|entity| {

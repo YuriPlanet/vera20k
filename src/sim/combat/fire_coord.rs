@@ -57,7 +57,7 @@ pub struct FireCoordinate {
 /// the FLH is `ExtraFire.*FLH` / `AutoWeapon.FireFLH`, and `is_on_target`
 /// rotates it around the target coordinate instead of the firing object
 /// (`GetSourcePosOnTarget`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CustomFireLaunch {
     pub flh: [i32; 3],
     pub is_on_target: bool,
