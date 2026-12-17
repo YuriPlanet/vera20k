@@ -4,17 +4,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
 use crate::sim::timer::CdTimer;
 
-/// Permanent instance stealth granted by CellClass::PickupCrate @0048294F.
-/// HasStealthAbility @0070C5A0 reads the same Techno+3D2 byte that the
-/// Unit/Infantry constructors seed from Cloakable= (@007355B4/@00517D86).
-/// Types are immutable for a scenario; retain only the permanent instance
-/// delta from that constructor seed. Keep it separate from cloak progress:
-/// receiving it starts no timer
-/// or transition, and leaving/re-entering the map cannot remove it.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct StealthAbility {
-    granted: bool,
-}
+pub(crate) use vera20k_sim_world::sim::cloak_disguise_state::StealthAbility;
 
 /// Whether the constructor seeds `Techno+0x3D2` from the type's `Cloakable=`
 /// (`type_seed` of [`StealthAbility::active`]): the Unit and Infantry
@@ -32,24 +22,6 @@ pub(crate) fn type_seeds_stealth(
     use crate::map::entities::EntityCategory;
     object.cloakable
         && (matches!(category, EntityCategory::Unit | EntityCategory::Infantry) || ares)
-}
-
-impl StealthAbility {
-    /// The permanent capability: the type's seed or a crate's grant. An Ares
-    /// attached-effect cloak is held in the object's Ares part, so ask
-    /// [`GameEntity::cloak_ability_active`](crate::sim::game_entity::GameEntity::cloak_ability_active)
-    /// where the object is at hand.
-    pub(crate) fn active(self, type_seed: bool) -> bool {
-        type_seed || self.granted
-    }
-
-    pub(crate) fn grant(&mut self) {
-        self.granted = true;
-    }
-
-    pub(crate) fn granted(self) -> bool {
-        self.granted
-    }
 }
 
 /// The cloak progress stage's timer (`TechnoClass+0x22C`/`+0x234`) and its

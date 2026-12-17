@@ -62,7 +62,6 @@
 //! Load reconstructs the external handle and retains the saved latch: an
 //! interrupted rotation stays silent until its idle visit re-arms the latch.
 
-pub(crate) use vera20k_sim_world::sim::world::turret_rotate_state::TurretRotateLatch;
 use super::{FrameEffects, SimSoundEvent, Simulation};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -77,6 +76,8 @@ use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::client_world;
+
+pub(crate) use vera20k_sim_world::sim::world::turret_rotate_state::TurretRotateLatch;
 
 /// The loop-handle owner of a techno's turret rotation sound
 /// (`TechnoClass+0x488`). A tag bit keeps it apart from the object's own sound

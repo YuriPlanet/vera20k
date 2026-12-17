@@ -9,10 +9,10 @@
 /// limbo, active objects that are temporarily off-cell, and dead-limbo objects
 /// that remain resolvable until the pending-delete drain.
 ///
-/// Only `world::lifecycle` writes IsAlive and InLimbo: its Reveal, Limbo and
-/// UnInit, through [`Self::enter_limbo`], [`Self::leave_limbo`] and
-/// [`Self::clear_alive`]. The
-/// ObjectClass constructor sets both (`0x005F392A`, `0x005F3930`).
+/// `world::lifecycle` writes InLimbo and IsAlive: its Reveal, Limbo, UnInit
+/// and building detach. PostMortem and a sinking ship restore IsAlive
+/// ([`Self::restore_alive`]), and the ObjectClass constructor sets both
+/// (`0x005F392A`, `0x005F3930`, [`Self::reset_constructed`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ObjectLifecycle {
     /// `ObjectClass+0x90`, IsAlive. UnInit clears it (`0x005F6625`).
@@ -65,34 +65,27 @@ impl ObjectLifecycle {
         true
     }
 
-    /// Mark DOWN's store of `+0x74` (`0x005F58F7`) for
-    /// `world::lifecycle::placement`, which has admitted it itself.
-    pub fn mark_cell(&mut self) {
-        self.cell_marked = true;
-    }
-
-    /// Mark UP's clear of `+0x74` (`0x005F5913`) for
-    /// `world::lifecycle::placement`, which has admitted it itself.
-    pub fn unmark_cell(&mut self) {
-        self.cell_marked = false;
-    }
-
-    /// Limbo's store of InLimbo (`0x005F4E9E`). Only `world::lifecycle`
-    /// calls it.
+    /// Limbo's store of InLimbo (`0x005F4E9E`), and Reveal's return to limbo
+    /// when its Mark fails, in `world::lifecycle`.
     pub fn enter_limbo(&mut self) {
         self.in_limbo = true;
     }
 
-    /// Unlimbo's clear of InLimbo (`0x005F4F4E`), which Reveal also makes.
-    /// Only `world::lifecycle` calls it.
+    /// Unlimbo's clear of InLimbo (`0x005F4F4E`), which Reveal also makes,
+    /// in `world::lifecycle`.
     pub fn leave_limbo(&mut self) {
         self.in_limbo = false;
     }
 
-    /// UnInit's clear of IsAlive (`0x005F6625`). Only `world::lifecycle`
-    /// writes it.
+    /// UnInit's clear of IsAlive (`0x005F6625`), in `world::lifecycle`.
     pub fn clear_alive(&mut self) {
         self.object_alive = false;
+    }
+
+    /// Replace InLimbo, answering the old byte: a building detach raises it
+    /// around its callbacks and puts it back (`world::lifecycle::limbo`).
+    pub fn replace_in_limbo(&mut self, in_limbo: bool) -> bool {
+        std::mem::replace(&mut self.in_limbo, in_limbo)
     }
 
     /// Replace `+0x74` without Mark's callbacks, answering the old value.

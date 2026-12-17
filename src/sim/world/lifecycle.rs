@@ -12,7 +12,6 @@
 //! (Detach_All and Stun), `pointer_expiry` and `uninit` (UnInit and pending
 //! delete).
 
-pub use vera20k_sim_world::sim::world::lifecycle_state::{ObjectLifecycle, TerminalLifetime};
 #[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
@@ -31,6 +30,9 @@ use super::{
     FrameAdvanceError, SimSoundEvent, display_layers, techno_ai_cloak, techno_unlimbo_idle_mode,
 };
 use super::{FrameEffects, Simulation};
+
+pub use vera20k_sim_world::sim::world::lifecycle_state::{ObjectLifecycle, TerminalLifetime};
+
 pub(crate) use discovery::discover_techno;
 pub(crate) use discovery::install_watcher;
 pub(crate) use discovery::leave_player_discovery;

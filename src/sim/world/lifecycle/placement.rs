@@ -625,7 +625,7 @@ fn begin_building_put(
     if status.cell_marked() {
         return None;
     }
-    status.lifecycle_mut().mark_cell();
+    status.lifecycle_mut().replace_cell_marked(true);
     let foundation = entity.seldom.type_facts.foundation().to_owned();
     let (width, height) = foundation.dimensions();
     Some(BuildingPut {
@@ -1007,7 +1007,7 @@ pub(crate) fn unmark_entity_remove(
     if !status.cell_marked() {
         return false;
     }
-    status.lifecycle_mut().unmark_cell();
+    status.lifecycle_mut().replace_cell_marked(false);
     let cells = entity_occupancy_cells(entity);
     let layer = cell_list_layer_for_entity(
         entity,

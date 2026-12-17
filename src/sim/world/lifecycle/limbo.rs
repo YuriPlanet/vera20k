@@ -82,10 +82,7 @@ pub(crate) fn raise_factory_building_limbo(
     stable_id: u64,
 ) -> Option<bool> {
     let status = entities.status_mut(stable_id)?;
-    let lifecycle = status.lifecycle_mut();
-    let prior = lifecycle.in_limbo();
-    lifecycle.enter_limbo();
-    Some(prior)
+    Some(status.lifecycle_mut().replace_in_limbo(true))
 }
 
 /// The end of [`raise_factory_building_limbo`]: the building, if
@@ -98,12 +95,7 @@ pub(crate) fn restore_factory_building_limbo(
     if let Some(prior) = prior
         && let Some(status) = entities.status_mut(stable_id)
     {
-        let lifecycle = status.lifecycle_mut();
-        if prior {
-            lifecycle.enter_limbo();
-        } else {
-            lifecycle.leave_limbo();
-        }
+        status.lifecycle_mut().replace_in_limbo(prior);
     }
 }
 

@@ -59,8 +59,8 @@ fn turret_anim_defaults_keep_the_stock_single_frame() {
     assert_eq!(object.turret_anim_idle_rate, 1);
     assert_eq!(object.turret_anim_firing_rate, 1);
     let mut art = BuildingArt::default();
-    assert_eq!(art.turret_anim.frame(7, false, object), 7);
-    assert_eq!(art.turret_anim.frame(7, true, object), 7);
+    assert_eq!(art.turret_anim_mut_for_test().frame(7, false, object), 7);
+    assert_eq!(art.turret_anim_mut_for_test().frame(7, true, object), 7);
 }
 
 #[test]
@@ -78,27 +78,28 @@ fn turret_anim_state_uses_block_order_and_per_block_rates() {
     let mut art = BuildingArt::default();
 
     // High-power idle: 2 frames per facing, rate 2; shape 7 selects 14/15.
-    assert_eq!(art.turret_anim.frame(7, false, object), 14);
-    assert_eq!(art.turret_anim.frame(7, false, object), 14);
-    assert_eq!(art.turret_anim.frame(7, false, object), 15);
-    assert_eq!(art.turret_anim.frame(7, false, object), 15);
+    assert_eq!(art.turret_anim_mut_for_test().frame(7, false, object), 14);
+    assert_eq!(art.turret_anim_mut_for_test().frame(7, false, object), 14);
+    assert_eq!(art.turret_anim_mut_for_test().frame(7, false, object), 15);
+    assert_eq!(art.turret_anim_mut_for_test().frame(7, false, object), 15);
 
     // Low-power idle starts after the idle block: 32*2 + 7*3 = 85.
-    assert_eq!(art.turret_anim.frame(7, true, object), 85);
+    assert_eq!(art.turret_anim_mut_for_test().frame(7, true, object), 85);
 
     // High-power firing starts after idle + low-power idle:
     // 32*2 + 32*3 + 7*4 = 188; rate 3 holds it there for three calls.
     assert!(art.begin_turret_anim_firing(false, object));
     assert!(!art.begin_turret_anim_firing(false, object));
-    assert_eq!(art.turret_anim.frame(7, false, object), 188);
-    assert_eq!(art.turret_anim.frame(7, false, object), 188);
-    assert_eq!(art.turret_anim.frame(7, false, object), 188);
-    assert_eq!(art.turret_anim.frame(7, false, object), 189);
+    assert_eq!(art.turret_anim_mut_for_test().frame(7, false, object), 188);
+    assert_eq!(art.turret_anim_mut_for_test().frame(7, false, object), 188);
+    assert_eq!(art.turret_anim_mut_for_test().frame(7, false, object), 188);
+    assert_eq!(art.turret_anim_mut_for_test().frame(7, false, object), 189);
 
     // Low-power firing is last: 32*(2+3+4) + 7*5 = 323.
-    art.turret_anim = TurretAnimState::default();
+    *art.turret_anim_mut_for_test() =
+        vera20k_sim_world::sim::building_art_state::TurretAnimState::default();
     assert!(art.begin_turret_anim_firing(true, object));
-    assert_eq!(art.turret_anim.frame(7, true, object), 323);
+    assert_eq!(art.turret_anim_mut_for_test().frame(7, true, object), 323);
 }
 
 #[test]
@@ -127,12 +128,12 @@ fn turret_anim_firing_returns_to_the_idle_block_after_its_last_frame() {
 
     // The firing block starts after the three-frame idle block:
     // 32*3 + 7*2 = 110, then its second frame is 111.
-    assert_eq!(art.turret_anim.frame(7, false, object), 110);
-    assert_eq!(art.turret_anim.frame(7, false, object), 111);
+    assert_eq!(art.turret_anim_mut_for_test().frame(7, false, object), 110);
+    assert_eq!(art.turret_anim_mut_for_test().frame(7, false, object), 111);
 
     // Its last frame clears the block; the next visit is idle frame 0:
     // 7*3 = 21.
-    assert_eq!(art.turret_anim.frame(7, false, object), 21);
+    assert_eq!(art.turret_anim_mut_for_test().frame(7, false, object), 21);
 }
 
 #[test]
@@ -144,7 +145,7 @@ fn turret_anim_zero_low_power_idle_uses_the_idle_block() {
     );
     let object = building.object("B").unwrap();
     let mut art = BuildingArt::default();
-    assert_eq!(art.turret_anim.frame(7, true, object), 14);
+    assert_eq!(art.turret_anim_mut_for_test().frame(7, true, object), 14);
 }
 
 /// Regression for C6: Phobos `TurretAnim.*` presentation frames advance on

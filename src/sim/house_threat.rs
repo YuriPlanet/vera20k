@@ -8,7 +8,6 @@
 //! Executed signed indices and wrapped nine-slot arithmetic:
 //! tools/spatial_oracle/astar_threat_inputs.json, spatial controls.
 
-pub(crate) use vera20k_sim_world::sim::house_threat_state::SpatialThreat;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -21,6 +20,8 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::cell_grid;
+
+pub(crate) use vera20k_sim_world::sim::house_threat_state::SpatialThreat;
 
 // One coarse cell covers four map cells; retain the native one-cell border.
 // Large maps use the same kernel with a larger map-selected plane.

@@ -20,10 +20,6 @@
 //! the original gate with CanAcquireTarget, which [`tests`] compares through
 //! the production gate.
 
-pub use vera20k_sim_world::sim::world::passive_scan_state::PassiveScan;
-pub(crate) use vera20k_sim_world::sim::world::passive_scan_state::{
-    PASSIVE_SCAN_CONSTRUCTION_DELAY_FRAMES,
-};
 use super::ObjectAiCtx;
 use super::scan_batch::ScanCall;
 use crate::map::entities::EntityCategory;
@@ -64,9 +60,13 @@ use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::techno_ai::scan_batch::take_batched_scan;
 use crate::sim::world::world_spawn::entity_object_type;
 
+pub(crate) use vera20k_sim_world::sim::world::passive_scan_state::PASSIVE_SCAN_CONSTRUCTION_DELAY_FRAMES;
+pub use vera20k_sim_world::sim::world::passive_scan_state::PassiveScan;
+
 /// Committed mission id of Area Guard (`+0xAC == 0xB`, `0x0070983A`).
 const AREA_GUARD_MISSION: i32 = 0xB;
 
+/// What `Retaliate_And_Scan` asks of its object, in the order it asks.
 pub(super) trait ScanHost {
     /// A weapon GetWeapon (vt+0x3F8) returned.
     type Weapon: Copy;

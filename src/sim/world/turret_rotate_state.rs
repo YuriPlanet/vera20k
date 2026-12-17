@@ -9,7 +9,7 @@
 /// the external handle. `TechnoClass::Unlimbo`'s type-derived initialization
 /// arms it (the block that copies type fields to the instance), as do the
 /// constructor (`0x006F30D6`, [`Self::default`]) and the `TechnoClass::Limbo`
-/// sound cleanup (reference/Steam `0x006F6C5B`). Only this module writes it,
+/// sound cleanup (reference/Steam `0x006F6C5B`). Only `world::turret_rotate_sound` writes it,
 /// for a `Turret=yes` building.
 ///
 /// Folded into `world_hash` only while unarmed: the latch retains control

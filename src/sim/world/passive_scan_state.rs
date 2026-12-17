@@ -3,7 +3,6 @@
 
 use crate::sim::mission::MissionTimer;
 
-/// What `Retaliate_And_Scan` asks of its object, in the order it asks.
 /// Frames the passive target-scan timer is armed for at object construction:
 /// the Techno constructor anchors it at the current frame (`0x006F2C33`) and
 /// writes 45 as its duration (`0x006F2C39`), so a freshly built object waits

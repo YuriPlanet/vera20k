@@ -1,7 +1,6 @@
 //! A Techno's playfield membership (`TechnoClass+0x3D5`): the record and the
 //! writers that compute it from the map's playfield.
 
-pub(crate) use vera20k_sim_world::sim::world::playfield_membership_state::PlayfieldMembership;
 #[cfg(all(test, tests_sim_world_p_s))]
 use super::Simulation;
 use super::UninitContext;
@@ -9,6 +8,8 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
+
+pub(crate) use vera20k_sim_world::sim::world::playfield_membership_state::PlayfieldMembership;
 
 /// FootAI4DA63B..670, after Techno/radiation and before Process: an
 /// unadmitted BalloonHover Foot enters when its physical Cell is inside.

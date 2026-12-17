@@ -1,7 +1,6 @@
 //! Animation and move sounds read a single sample of the finished step.
 //! A loop follows body-frame changes too, including a stationary idle cycle.
 
-pub use vera20k_sim_world::sim::world::move_sound_state::MoveSoundState;
 use super::{SimSoundEvent, Simulation};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -16,6 +15,8 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+
+pub use vera20k_sim_world::sim::world::move_sound_state::MoveSoundState;
 
 /// Pure parallel classification of one Foot's post-Process move-sound step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,7 +94,8 @@ impl PostMovePlan {
                 .wrapping_add(u32::from(body_frame_due))
                 != before
         });
-        let (move_sound, active) = plan_move_sound(state, entity, object, moving || advanced, rules);
+        let (move_sound, active) =
+            plan_move_sound(state, entity, object, moving || advanced, rules);
         (
             Self {
                 body_frame_due,
@@ -239,7 +241,8 @@ impl MoveSoundPlan {
                     sound_id: rules.sound_name(&sounds[index]),
                     world,
                 });
-                *entities.move_sound_mut(stable_id).expect("live mover") = MoveSoundState::started();
+                *entities.move_sound_mut(stable_id).expect("live mover") =
+                    MoveSoundState::started();
             }
         }
     }

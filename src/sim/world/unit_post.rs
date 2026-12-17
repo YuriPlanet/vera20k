@@ -1,13 +1,14 @@
 //! Hull and turret turns after firing. Both immediate and parallel
 //! updates evaluate one copy and commit only the fields that changed.
 
-pub(crate) use vera20k_sim_world::sim::world::unit_post_state::{
-    PureFacingWrite, TurretRotationLatch,
-};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
+
+pub(crate) use vera20k_sim_world::sim::world::unit_post_state::{
+    PureFacingWrite, TurretRotationLatch,
+};
 
 /// Immediate turns use the same facing write as a group of workers.
 pub(crate) fn apply_unit_facing(

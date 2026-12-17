@@ -56,7 +56,8 @@ use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF64Bits;
 use crate::util::native_x87::NativeX87Error;
 
-pub type AnimId = u64;
+pub use vera20k_sim_world::sim::anim_class::AnimId;
+
 
 mod ai;
 mod bounce;

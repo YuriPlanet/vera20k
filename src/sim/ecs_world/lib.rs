@@ -46,24 +46,32 @@ pub mod sim {
     #[cfg(any(test, feature = "test-support"))]
     pub mod ai_team_oracle_fixture;
     pub mod animation_state;
+    pub mod ares_tiberium_storage_state;
     pub mod authority_tokens;
     pub mod bounce;
     #[cfg(any(test, feature = "test-support"))]
     pub mod bridge_hierarchy_fixture;
+    pub mod building_art_state;
     pub mod building_construction;
     pub mod cell_kernel_math;
     pub mod cell_neighbors_state;
+    pub mod cloak_disguise_state;
     pub mod command;
     pub mod command_queue;
     pub mod components;
     pub mod credit_income_state;
     pub mod flashing_state;
     pub mod house_threat_state;
+    pub mod infantry_state;
     pub mod limpet_state;
+    pub mod occupancy_buckets;
 
     pub mod anim_class {
         pub mod runtime_state;
         pub mod world_coord;
+
+        /// An animation's stable id.
+        pub type AnimId = u64;
 
         pub use runtime_state::{
             AnimDisplayState, AnimDrawRuntime, AnimRemap, AnimRuntime, COMBAT_EXPLOSION_DRAW_FLAGS,
@@ -115,6 +123,10 @@ pub mod sim {
         pub use state::{
             CRATE_SLOT_CAPACITY, CrateAuthority, CrateSlot, CrateSlotUpdates, crate_timer_words,
         };
+    }
+
+    pub mod docking {
+        pub mod bunker_link_state;
     }
 
     pub mod radio {
@@ -224,6 +236,7 @@ pub mod sim {
 
     pub mod superweapon {
         pub mod airstrike_tint;
+        pub mod invulnerability_state;
         pub mod state;
 
         pub use state::{
@@ -237,6 +250,7 @@ pub mod sim {
     }
 
     pub mod world {
+        pub mod crash_state;
         pub mod frame_channel;
         pub mod lifecycle_state;
         pub mod move_sound_state;

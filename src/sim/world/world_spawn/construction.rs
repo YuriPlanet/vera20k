@@ -4,7 +4,6 @@
 //! callers share one constructor. Child allocation still belongs to the parent
 //! store transaction in world_spawn, after these manager descriptors exist.
 
-pub(crate) use vera20k_sim_world::sim::world::mover_facts_state::MoverFacts;
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::object_type::ObjectType;
@@ -25,6 +24,8 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::sim_house_ownership::owner_is_human;
+
+pub(crate) use vera20k_sim_world::sim::world::mover_facts_state::MoverFacts;
 
 /// Grants the type projection its write to the actor's retained house-count inputs.
 pub(in crate::sim) struct TypeProjectionWrite(());

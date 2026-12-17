@@ -275,9 +275,9 @@ fn retail_drone_firing_counter_and_frames_match_original() {
 fn test_advance_loop_wraps_to_zero() {
     let def = test_def(0, 3, 1, 1, LoopMode::Loop);
     let mut anim: Animation = Animation::new(SequenceKind::Walk);
-    anim.frame_index = 2; // Last frame
+    anim.set_frame_index_for_test(2); // Last frame
     advance_animation(&mut anim, &def, &GameOptions::default());
-    assert_eq!(anim.frame_index, 0, "Should wrap to frame 0");
+    assert_eq!(anim.frame_index(), 0, "Should wrap to frame 0");
 }
 
 /// Production rules and ART readers establish the action records; the class
@@ -482,11 +482,11 @@ fn mirage_voxel_unit_shp_layout_does_not_create_a_second_stand_walk_clock() {
         assert!(sim.substrate.entities.get(id).unwrap().is_voxel());
         sim.substrate.entities.set_animation_for_test(
             id,
-            Some(Animation {
-                sequence,
-                frame_index: 3,
-                elapsed_frames: 2,
-                finished: false,
+            Some({
+                let mut animation = Animation::new(sequence);
+                animation.set_frame_index_for_test(3);
+                animation.set_elapsed_frames_for_test(2);
+                animation
             }),
         );
         for now in [0, 4, 100] {
@@ -506,9 +506,9 @@ fn mirage_voxel_unit_shp_layout_does_not_create_a_second_stand_walk_clock() {
                 .unwrap();
             assert_eq!(
                 (
-                    animation.sequence,
-                    animation.frame_index,
-                    animation.elapsed_frames
+                    animation.sequence(),
+                    animation.frame_index(),
+                    animation.elapsed_frames()
                 ),
                 (sequence, 3, 2)
             );

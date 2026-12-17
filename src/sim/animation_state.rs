@@ -1,6 +1,9 @@
 //! The Foot body-animation counter and the Unit firing and death counters,
 //! which `animation` advances.
 
+use crate::rules::animation_sequence::SequenceKind;
+use crate::rules::animation_sequence::{LoopMode, SequenceDef};
+
 /// `FootClass+0x538`, the persistent body-animation counter. Unit SHP and
 /// Unit/Aircraft voxel drawing reduce it against the selected model's frame count.
 /// MoveSound also consumes its delta; this is serialized and hashed state. It
@@ -59,7 +62,7 @@ impl UnitFiringCounter {
 
     /// Seed the countdown from the art's signed-byte `FiringFrames=`: a
     /// positive count starts it at `2 * FiringFrames - 1`; otherwise it
-    /// stays as it is. Only `animation::commit_unit_firing_counter` calls it.
+    /// stays as it is. `animation::commit_unit_firing_counter` calls it.
     pub fn seed(&mut self, firing_frames: i8) {
         if firing_frames > 0 {
             self.value = i32::from(firing_frames) * 2 - 1;
@@ -129,4 +132,165 @@ impl UnitDeathCounter {
     pub fn set_for_test(&mut self, value: i32) {
         self.value = value;
     }
+}
+
+/// Per-entity animation state component.
+///
+/// The entity store holds one optional clock per row. Living actors advance
+/// at frame end and dying actors advance during their scheduled turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Animation {
+    /// Currently playing sequence.
+    sequence: SequenceKind,
+    /// Current frame within the sequence (0 to frame_count - 1).
+    /// Infantry draws from its private native Stage and Doing instead.
+    frame_index: u16,
+    /// Reached native frames accumulated since the last image advance.
+    elapsed_frames: u16,
+    /// True if a HoldLast sequence has reached its final frame.
+    finished: bool,
+}
+
+impl Animation {
+    /// Create a new Animation starting at frame 0 of the given sequence.
+    pub fn new(sequence: SequenceKind) -> Self {
+        Self {
+            sequence,
+            frame_index: 0,
+            elapsed_frames: 0,
+            finished: false,
+        }
+    }
+
+    /// The playing sequence.
+    pub fn sequence(&self) -> SequenceKind {
+        self.sequence
+    }
+
+    /// The frame within the sequence.
+    pub fn frame_index(&self) -> u16 {
+        self.frame_index
+    }
+
+    /// Reached native frames since the last image advance.
+    pub fn elapsed_frames(&self) -> u16 {
+        self.elapsed_frames
+    }
+
+    /// A HoldLast sequence reached its last frame.
+    pub fn finished(&self) -> bool {
+        self.finished
+    }
+
+    /// Switch to a different sequence, resetting frame and timing.
+    /// No-op if already playing the requested sequence.
+    pub fn switch_to(&mut self, sequence: SequenceKind) {
+        if self.sequence != sequence {
+            self.sequence = sequence;
+            self.frame_index = 0;
+            self.elapsed_frames = 0;
+            self.finished = false;
+        }
+    }
+
+    /// Install a fixture's sequence.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_sequence_for_test(&mut self, sequence: SequenceKind) {
+        self.sequence = sequence;
+    }
+
+    /// Install a fixture's frame.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_frame_index_for_test(&mut self, frame_index: u16) {
+        self.frame_index = frame_index;
+    }
+
+    /// Install a fixture's elapsed frames.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_elapsed_frames_for_test(&mut self, elapsed_frames: u16) {
+        self.elapsed_frames = elapsed_frames;
+    }
+
+    /// Install a fixture's HoldLast end.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_finished_for_test(&mut self, finished: bool) {
+        self.finished = finished;
+    }
+}
+
+/// Advance the persistent Foot body counter at FootClass's post-Process
+/// point for the current absolute binary frame.
+///
+/// `due` is `foot_body_frame_due` for this entity, this frame and this
+/// state: the counter advances once when the frame is due and changes
+/// nothing otherwise. The caller owns the predicate, so one frame asks it
+/// once and the counter keeps its native dword wrap.
+///
+/// The same Foot entry is reached by Unit73647B, Infantry51BC9F and
+/// Aircraft414DA3. Only the HoverAttack arm asks for a Unit; the ordinary
+/// moving/idle/DeployToLand arms serve every Foot. Original concrete-class
+/// controls: tools/spatial_oracle/unit_simple_deploy.json.
+pub fn tick_foot_body_frame_counter(counter: &mut BodyFrameCounter, due: bool) {
+    if due {
+        counter.advance();
+    }
+}
+
+/// `InfantryClass::DoType_Sequencer @ 0x00520AE0` (`0x00520CEB..0x00520D16`):
+/// a completed action's facing hint turns the body before the next or default
+/// action, through `FacingClass::UpdateFacing` (`FacingClass::snap`).
+/// Takes the body facing, which the cascade borrows beside its animation.
+pub fn snap_completion_facing(
+    body_facing: &mut crate::sim::movement::FacingClass,
+    facing: u8,
+    binary_frame: u32,
+) {
+    body_facing.snap(u16::from(facing) << 8, binary_frame);
+}
+
+/// Advance a single animation by one reached native gameplay frame.
+///
+/// Returns `Some(SequenceKind)` if the sequence completed with a `TransitionTo`
+/// loop mode, indicating the caller should switch to that sequence. Otherwise None.
+pub fn advance_animation(
+    anim: &mut Animation,
+    def: &SequenceDef,
+    game_options: &crate::sim::game_options::GameOptions,
+) -> Option<SequenceKind> {
+    let frame_delay = if def.normalized {
+        game_options.normalized_anim_delay(def.frame_delay)
+    } else {
+        def.frame_delay
+    };
+    if anim.finished || frame_delay == 0 || def.frame_count == 0 {
+        return None;
+    }
+
+    anim.elapsed_frames = anim.elapsed_frames.saturating_add(1);
+
+    while anim.elapsed_frames >= frame_delay {
+        anim.elapsed_frames -= frame_delay;
+        anim.frame_index += 1;
+
+        if anim.frame_index >= def.frame_count {
+            match def.loop_mode {
+                LoopMode::Loop => {
+                    anim.frame_index = 0;
+                }
+                LoopMode::HoldLast => {
+                    anim.frame_index = def.frame_count.saturating_sub(1);
+                    anim.finished = true;
+                    anim.elapsed_frames = 0;
+                    return None;
+                }
+                LoopMode::TransitionTo(next) => {
+                    anim.frame_index = 0;
+                    anim.elapsed_frames = 0;
+                    return Some(next);
+                }
+            }
+        }
+    }
+
+    None
 }
