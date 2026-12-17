@@ -310,40 +310,49 @@ impl Simulation {
             terrain.or(resolved_terrain.as_ref()),
             Some((rules, interner)),
         );
-        Self::submit_entity_display_layer(
-            interner,
-            substrate,
-            terrain.or(resolved_terrain.as_ref()),
-            id,
-            layer,
-            rules,
-        );
+        Self::submit_entity_display_layer(substrate, id, layer);
     }
 
-    /// Submit an entity's already-resolved display layer and, while Phobos
-    /// plays, resubmit its attached anims. Both the ordinary entity display
-    /// path and the parachute landing path use this one owner so
-    /// `Layer.UseObjectLayer=` follows their parent on every layer change.
+    /// Submit an entity's already-resolved display layer.
     pub(crate) fn submit_entity_display_layer(
-        interner: &StringInterner,
         substrate: &mut ObjectSubstrate,
-        terrain: Option<&ResolvedTerrainGrid>,
         id: u64,
         layer: DisplayLayer,
-        rules: &RuleSet,
     ) {
         Self::submit_object_display(substrate, id, layer);
-        if rules.phobos() {
-            // Phobos TechnoExt::UpdateAttachedAnimLayers (hooked after the
-            // native DisplayClass::Submit at the Jumpjet and Fly locomotion
-            // call sites): resubmit attached anims so
-            // Layer.UseObjectLayer= follows a parent that changed layer.
-            let attached = substrate.anims.attached_anim_ids(id);
-            for anim_id in attached {
-                crate::sim::anim_class::submit_anim_display(
-                    substrate, interner, terrain, anim_id, rules,
-                );
-            }
+    }
+
+    /// Phobos's Jumpjet/Fly `DisplayClass::Submit` wrappers call
+    /// `TechnoExt::UpdateAttachedAnimLayers` after the native submit, and that
+    /// owner returns immediately unless `HasParachute` (Object+84) is set.
+    /// Resubmit attached anims only at those two call sites, never from an
+    /// ordinary entity display submission.
+    pub(crate) fn submit_entity_display_with_attached_anim_layers(
+        interner: &StringInterner,
+        substrate: &mut ObjectSubstrate,
+        resolved_terrain: &Option<ResolvedTerrainGrid>,
+        id: u64,
+        rules: &RuleSet,
+    ) {
+        Self::submit_entity_display(interner, substrate, resolved_terrain, id, rules, None);
+        if !rules.phobos() {
+            return;
+        }
+        let Some((entity, _)) = substrate.entities.get_with_status(id) else {
+            return;
+        };
+        if !entity.is_parachuted() {
+            return;
+        }
+        let attached = substrate.anims.attached_anim_ids(id);
+        for anim_id in attached {
+            crate::sim::anim_class::submit_anim_display(
+                substrate,
+                interner,
+                resolved_terrain.as_ref(),
+                anim_id,
+                rules,
+            );
         }
     }
 }
@@ -396,6 +405,24 @@ pub fn resubmit_entity_display_for_test(
 }
 
 impl Simulation {
+    /// Test entry to the Jumpjet `DisplayClass::Submit` wrapper callsite.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn complete_jumpjet_display_process_for_test(
+        &mut self,
+        id: u64,
+        before: DisplayLayer,
+        rules: &RuleSet,
+    ) {
+        Self::complete_jumpjet_display_process(
+            &self.interner,
+            &mut self.substrate,
+            &self.map.resolved_terrain,
+            id,
+            before,
+            rules,
+        );
+    }
+
     /// Jumpjet54AECB/54AED1 captures the live query before Process.54B16F
     /// checks alive, then54B17F compares the new answer with that capture,
     /// not Object+94. Fly has different explicit resubmission sites and must
@@ -419,7 +446,13 @@ impl Simulation {
                 Some((rules, interner)),
             ) != before
         {
-            Self::submit_entity_display(interner, substrate, resolved_terrain, id, rules, None);
+            Self::submit_entity_display_with_attached_anim_layers(
+                interner,
+                substrate,
+                resolved_terrain,
+                id,
+                rules,
+            );
         }
     }
 }

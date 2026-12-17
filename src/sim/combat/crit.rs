@@ -190,6 +190,7 @@ pub(crate) fn detonate(
                 rules,
                 name,
                 impact,
+                source_id,
                 house,
             );
         }
@@ -670,6 +671,7 @@ fn crit_effects(
                     rules,
                     name,
                     anim_coord,
+                    source_id,
                     owner_house,
                     Some(&world.houses),
                 );
@@ -708,6 +710,7 @@ fn crit_effects(
                 rules,
                 name,
                 anim_coord,
+                source_id,
                 owner_house,
                 Some(&world.houses),
             );
@@ -960,6 +963,7 @@ fn spawn_anim_at_world_coord(
     rules: &RuleSet,
     name: &str,
     coord: ProjectileCoord,
+    source_id: u64,
     owner_house: Option<InternedId>,
 ) {
     let world_coord = crate::sim::anim_class::AnimWorldCoord {
@@ -989,6 +993,7 @@ fn spawn_anim_at_world_coord(
         rules,
         name,
         world_coord,
+        source_id,
         owner_house,
         None,
     );
@@ -1016,6 +1021,7 @@ fn spawn_anim_at_coord(
     rules: &RuleSet,
     name: &str,
     coord: crate::sim::anim_class::AnimWorldCoord,
+    source_id: u64,
     owner_house: Option<InternedId>,
     houses: Option<&crate::sim::houses::Houses>,
 ) {
@@ -1050,6 +1056,15 @@ fn spawn_anim_at_coord(
         Ok(anim) => {
             if let Some(house) = owner_house {
                 substrate.set_anim_owner_house(anim, house);
+            }
+            // Phobos `WarheadTypeExt::ApplyCrit` sets the critical animation's
+            // invoker after the owner house: `SetInvoker(pOwner, pHouse)`.
+            // `SetInvoker` retains `pHouse` even when the invoker is null.
+            if rules.phobos() {
+                let invoker = (source_id != crate::sim::combat::RAD_NO_ATTACKER
+                    && substrate.entities.contains(source_id))
+                .then_some(source_id);
+                substrate.set_anim_invoker(anim, invoker, owner_house);
             }
         }
         Err(error) => log::debug!("crit animation [{name}] did not construct: {error}"),

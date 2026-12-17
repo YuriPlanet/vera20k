@@ -69,10 +69,15 @@ inherits the global value. Both globals default to `no`.
 
 When damage is credited to the invoker, an animation started by a warhead's
 `AnimList`/`SplashList` uses the firing unit as invoker, `DestroyAnim` uses the
-destroyed unit, and critical-hit animations keep their attacking unit. Damage
-is still applied to the same targets and houses as before; the invoker mainly
-selects the damage's source side, effects and firepower multiplier. If the
-invoker has died or no longer exists (including a saved pointer to a Techno
+destroyed unit, and critical-hit animations (`Crit.AnimList`,
+`Crit.AnimOnAffectedTargets` and `Crit.ActiveChanceAnims`) use the attacking
+unit as invoker and cache its house as `InvokerHouse` (even when the source id
+is null). The invoker house participates in target eligibility — for example
+`AffectsAllies=no` and Ares house checks compare against it — and in damage
+attribution, so an invoker whose house differs from the animation's owner can
+hit a different set of targets. For `Weapon=`, the synthetic detonation keeps
+that cached invoker house even if the live invoker changes house or dies. If
+the invoker has died or no longer exists (including a saved pointer to a Techno
 missing from the loaded entity table), its original house still settles the
 damage and applies Phobos warhead effects; the stale invoker pointer is
 cleared while the cached house remains. The invoker falls back to a living
@@ -108,10 +113,13 @@ Detaching resets the position mode to `default`. Without Phobos the mode stays
   flying unit); an animation attached to terrain stays on the ground layer.
 - `no` — the animation type's own `Layer=` value.
 
-Unattached animations keep the animation type's `Layer=`. The layer is
-refreshed when the owner's display is submitted again, including the ordinary,
-Jumpjet/Fly and parachute landing paths, so an attached animation follows the
-owner's layer changes.
+Unattached animations keep the animation type's `Layer=`. With Phobos on, the
+layer is refreshed only by the Jumpjet and Fly `DisplayClass::Submit` wrappers,
+and only while the owner has `HasParachute` (`Object+84`) set; a `Next=` or
+firing-animation type switch that changes `Layer.UseObjectLayer` resubmits the
+animation's layer. Ordinary display submissions — including parachute landing
+in `ObjectClass::AI` — do not refresh attached animation layers, matching
+Phobos `UpdateAttachedAnimLayers`.
 
 ## Saves
 

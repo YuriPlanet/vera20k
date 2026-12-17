@@ -168,6 +168,22 @@ impl AnimStore {
         self.insert(object)
     }
 
+    /// Move an unattached shared anim into the local list so a test can
+    /// exercise the `is_local_anim_id` gates (which skip the shared
+    /// pending-delete pre-gate) without changing shared save/hash state.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn make_local_for_test(&mut self, id: AnimId) -> Option<AnimId> {
+        if is_local_anim_id(id) {
+            return self.local.contains_key(&id).then_some(id);
+        }
+        let mut anim = self.remove(id)?;
+        let local = self.allocate_local_id();
+        anim.stable_id = local;
+        debug_assert!(anim.owner_entity.is_none());
+        self.insert(anim);
+        Some(local)
+    }
+
     pub(crate) fn remove(&mut self, id: AnimId) -> Option<AnimObject> {
         if is_local_anim_id(id) {
             let removed = self.local.remove(&id);

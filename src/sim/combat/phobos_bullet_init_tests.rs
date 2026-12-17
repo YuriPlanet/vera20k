@@ -76,6 +76,55 @@ fn a_dead_source_still_reaches_its_retained_house() {
 }
 
 #[test]
+fn mixed_phobos_and_kratos_switches_share_the_explicit_source_house_resolver() {
+    let mixed =
+        RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\nKratos=yes\n")).unwrap();
+    assert!(mixed.phobos() && mixed.kratos(), "both switches are active");
+    let (mut world, _stock, source, _bullet, warhead) = scene();
+    let americans = world.interner.intern("Americans");
+    let russians = world.interner.intern("Russians");
+    world
+        .substrate
+        .entities
+        .get_mut(source)
+        .unwrap()
+        .set_owner_for_test(russians);
+    let detonation_with =
+        |payload: ProjectilePayload| crate::sim::projectile::ProjectileDetonation {
+            projectile_id: 777,
+            source_id: source,
+            target: ProjectileTarget::None,
+            impact: crate::sim::projectile::ProjectileCoord::new(0, 0, 0),
+            payload,
+            reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
+        };
+    let cached =
+        ProjectilePayload::new(10, warhead, None, false).with_source_house(Some(americans));
+    assert_eq!(
+        super::detonation_source_house(
+            &world.substrate.entities,
+            &world.projectiles,
+            &detonation_with(cached),
+            &mixed,
+        ),
+        Some(americans),
+        "Phobos's cached house wins while the live source now belongs to Russia"
+    );
+    let explicit_null =
+        ProjectilePayload::new(10, warhead, None, false).with_kratos_source_house(None);
+    assert_eq!(
+        super::detonation_source_house(
+            &world.substrate.entities,
+            &world.projectiles,
+            &detonation_with(explicit_null),
+            &mixed,
+        ),
+        None,
+        "Kratos's explicit null still overrides the live source when both run"
+    );
+}
+
+#[test]
 fn reconstruct_without_a_live_owner_keeps_the_saved_house() {
     let (mut world, rules, source, bullet, _) = scene();
     let americans = world.interner.intern("Americans");

@@ -3990,17 +3990,16 @@ fn emit_detonation_receivers<'r>(
         // 100536E0 raises the ripple first, whatever happens to the target.
         world.ares_apply_ripples([coordinate.x, coordinate.y, coordinate.z], warhead);
         // Parent100536E0 captures OwnerHouse before EMP/tag callbacks. Phobos
-        // substitutes `FirerHouse` only in its own `WarheadTypeExt::Detonate`.
-        let source_house = world
-            .substrate
-            .entities
-            .get(detonation.source_id)
-            .map(|source| source.owner())
-            .or_else(|| {
-                (detonation.projectile_id == 0 && rules.phobos())
-                    .then(|| detonation.payload.source_house())
-                    .flatten()
-            });
+        // substitutes `FirerHouse` only in its own `WarheadTypeExt::Detonate`;
+        // the shared resolver honours the explicit Phobos/Kratos house and
+        // keeps `projectile_id == 0` out of the decision: synthetic animation
+        // weapon detonations carry the AnimId here.
+        let source_house = detonation_source_house(
+            &world.substrate.entities,
+            &world.projectiles,
+            detonation,
+            rules,
+        );
         let weapon = detonation
             .payload
             .installed_weapon()

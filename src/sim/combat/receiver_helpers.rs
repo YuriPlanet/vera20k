@@ -79,6 +79,19 @@ pub(super) fn detonation_source_house(
     detonation: &ProjectileDetonation,
     rules: &RuleSet,
 ) -> Option<InternedId> {
+    // Phobos `AnimClass::AI` picks the cached `InvokerHouse` before the
+    // invoker's current owner (`Hooks.cpp:108-120`) and hands it to the
+    // synthetic bullet as `FirerHouse`. Honour that explicit house before
+    // consulting the live source object. Kratos's `SetSourceHouse` likewise
+    // overrides the status source house, including an explicit null.
+    if rules.phobos()
+        && let Some(house) = detonation.payload.source_house()
+    {
+        return Some(house);
+    }
+    if rules.kratos() && detonation.payload.kratos_source_house_explicit() {
+        return detonation.payload.source_house();
+    }
     let retain_firer_house = rules.phobos() || rules.kratos();
     entities
         .get(detonation.source_id)

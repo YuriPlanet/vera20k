@@ -504,6 +504,131 @@ fn crit_affected_target_anims_keep_the_ordinary_damage_animation() {
     );
 }
 
+/// `Crit.AnimOnAffectedTargets` spawns the crit animation with the firer as
+/// its Phobos Invoker, so `Damage.DealtByInvoker` and
+/// `Damage.ApplyFirepowerMult` reach the firer's rank multiplier. A null
+/// source id still leaves the resolved house in `InvokerHouse`.
+#[test]
+fn crit_anim_on_affected_targets_keeps_the_phobos_invoker_and_house() {
+    use crate::rules::art_data::ArtRegistry;
+    use crate::sim::world::FrameEffects;
+
+    let rules_ini = IniFile::from_str(
+        "[General]\nPhobos=yes\nVeteranCombat=2\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FIRER\n1=TARGET\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=0\nRange=5\nROF=20\nWarhead=WH\n\
+         [Warheads]\n0=WH\n1=AWH\n\
+         [WH]\nCrit.Chance=1.0\nCrit.AnimList=CRITANIM\nCrit.AnimOnAffectedTargets=yes\n\
+         AffectsAllies=no\nCellSpread=0\nPercentAtMax=1\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [AWH]\nAffectsAllies=no\nCellSpread=0\nPercentAtMax=1\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Animations]\n0=CRITANIM\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\nVeteranAbilities=FIREPOWER\n\
+         [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n",
+    );
+    let art_ini = IniFile::from_str(
+        "[CRITANIM]\nDamage=10\nDamage.Delay=1\nDamage.DealtByInvoker=yes\n\
+         Damage.ApplyFirepowerMult=yes\nWarhead=AWH\nRate=100\nLoopCount=-1\n",
+    );
+    let build = || {
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).unwrap();
+        assert!(rules.phobos());
+        let mut art = ArtRegistry::from_ini(&art_ini);
+        art.bind_anim_frame_count_for_test("CRITANIM", 8);
+        rules.install_art_fixture(art);
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_1E);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let firer = sim
+            .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+            .expect("firer");
+        let target = sim
+            .spawn_object("TARGET", "Russians", 22, 20, 0, &rules)
+            .expect("target");
+        sim.substrate
+            .entities
+            .get_mut(firer)
+            .unwrap()
+            .veterancy
+            .set_veteran();
+        (sim, rules, firer, target)
+    };
+
+    let (mut sim, rules, firer, target) = build();
+    let firer_house = sim.entities().get(firer).unwrap().owner();
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    let anim = sim
+        .anims()
+        .find(|(_, anim)| sim.interner.resolve(anim.type_id()) == "CRITANIM")
+        .map(|(id, _)| *id)
+        .expect("crit animation spawned");
+    assert_eq!(
+        sim.anim(anim).unwrap().invoker(),
+        Some(firer),
+        "ApplyCrit stores the source as the Phobos Invoker"
+    );
+    assert_eq!(
+        sim.anim(anim).unwrap().invoker_house(),
+        Some(firer_house),
+        "InvokerHouse is the source house"
+    );
+    let baseline = health(&sim, target);
+    assert_eq!(
+        baseline, 499,
+        "the Crit.AnimOnAffectedTargets no-warhead path floors its 0 extra damage to 1"
+    );
+    sim.session_mut_for_test().set_binary_frame_for_test(100);
+    let mut effects = FrameEffects::empty();
+    // First visit clears the animation's first-AI guard; the next one is its
+    // first damage frame.
+    sim.visit_anim(anim, &rules, None, &mut effects).unwrap();
+    sim.visit_anim(anim, &rules, None, &mut effects).unwrap();
+    assert_eq!(
+        health(&sim, target),
+        baseline - 20,
+        "10 damage times the invoker's veteran FIREPOWER 2"
+    );
+
+    let (mut sim, rules, firer, target) = build();
+    let house = sim.entities().get(firer).unwrap().owner();
+    let warhead = rules.warhead("WH").expect("warhead");
+    let warhead_ref = sim.interner.intern("WH");
+    let impact = detonation(&mut sim, "WH", firer, target, 0).impact;
+    let mut run = ReceiverRun::default();
+    let mut effects = super::effects::DeathEffects::default();
+    super::crit::detonate(
+        &mut sim,
+        &mut run,
+        &rules,
+        None,
+        warhead,
+        warhead_ref,
+        crate::sim::combat::RAD_NO_ATTACKER,
+        Some(house),
+        impact,
+        Some(target),
+        Some(&[]),
+        &mut effects,
+    );
+    run.finish();
+    let anim = sim
+        .anims()
+        .find(|(_, anim)| sim.interner.resolve(anim.type_id()) == "CRITANIM")
+        .map(|(id, _)| *id)
+        .expect("crit animation with null invoker spawned");
+    assert_eq!(
+        sim.anim(anim).unwrap().invoker(),
+        None,
+        "RAD_NO_ATTACKER has no Techno invoker"
+    );
+    assert_eq!(
+        sim.anim(anim).unwrap().invoker_house(),
+        Some(house),
+        "SetInvoker keeps the resolved house even when the invoker is null"
+    );
+}
+
 /// `Crit.Warhead` is read with `Read<true>`: a warhead only the key names is
 /// still allocated and detonates.
 #[test]

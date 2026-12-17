@@ -447,6 +447,16 @@ impl Simulation {
                     config_handle = handle;
                     config = rules.art().anim_config(config_handle);
                 }
+                // A firing-anim type switch changes the type's Layer and
+                // Layer.UseObjectLayer answer; resubmit so the display list
+                // carries the new layer instead of the firing type's old one.
+                super::submit_anim_display(
+                    &mut self.substrate,
+                    &self.interner,
+                    self.map.resolved_terrain.as_ref(),
+                    id,
+                    rules,
+                );
             }
             let Some(reread) = self.anim(id).map(AnimGates::of) else {
                 return Ok(false);
@@ -1479,21 +1489,6 @@ impl Simulation {
             )
             .bridge_state_changed,
         )
-    }
-
-    /// Focused test view of the damage step's resume point: `(bridge state
-    /// changed, skips 0x42464C ObjectAlive check)`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn anim_frame_damage_disposition_for_test(
-        &mut self,
-        id: AnimId,
-        config: &AnimTypeRuntimeConfig,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> (bool, bool) {
-        let step = self.anim_frame_damage(id, config, rules, overlay_registry, effects);
-        (step.bridge_state_changed, step.skip_object_alive_check)
     }
 }
 
@@ -2718,6 +2713,9 @@ pub(super) fn switch_anim_type(
         overlay_registry,
         houses,
     );
+    // `Next=` replaces the anim's Type, so its Layer and UseObjectLayer answer
+    // may change; resubmit the display entry for the new type.
+    super::submit_anim_display(substrate, &*interner, resolved_terrain.as_ref(), id, rules);
 }
 
 /// The damage step's gate (`AnimClass::AI 0x00424513..0x00424532`): the

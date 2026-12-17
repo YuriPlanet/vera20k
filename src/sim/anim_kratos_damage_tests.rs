@@ -562,22 +562,65 @@ fn phobos_scene(
     frames: i32,
     warhead_props: &str,
 ) -> PhobosScene {
+    phobos_scene_with_loop_count(anim_props, combat_damage, rate, frames, warhead_props, -1)
+}
+
+fn phobos_scene_with_loop_count(
+    anim_props: &str,
+    combat_damage: &str,
+    rate: i32,
+    frames: i32,
+    warhead_props: &str,
+    loop_count: i32,
+) -> PhobosScene {
+    phobos_scene_full(
+        anim_props,
+        combat_damage,
+        rate,
+        frames,
+        warhead_props,
+        loop_count,
+        "",
+        "AffectsAllies=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        999,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn phobos_scene_full(
+    anim_props: &str,
+    combat_damage: &str,
+    rate: i32,
+    frames: i32,
+    warhead_props: &str,
+    loop_count: i32,
+    general_extra: &str,
+    wzap_warhead_props: &str,
+    wzap_damage: i32,
+) -> PhobosScene {
+    let wzap_defaults = if wzap_warhead_props.contains("CellSpread=") {
+        ""
+    } else {
+        "CellSpread=0\nPercentAtMax=1\n"
+    };
     let rules_ini = IniFile::from_str(&format!(
-        "[General]\nPhobos=yes\n\
+        "[General]\nPhobos=yes\n{general_extra}\
          [CombatDamage]\n{combat_damage}\
          [Countries]\n0=Americans\n1=Russians\n\
          [VehicleTypes]\n0=FIRER\n1=TARGET\n\
          [WeaponTypes]\n0=WZAP\n\
-         [WZAP]\nDamage=999\nROF=10\nRange=5\nProjectile=INVISIBLE\nWarhead=WZAPWH\n\
+         [WZAP]\nDamage={wzap_damage}\nROF=10\nRange=5\nProjectile=INVISIBLE\nWarhead=WZAPWH\n\
          [Warheads]\n0=KRATWH\n1=WZAPWH\n2=WANIM\n\
          [KRATWH]\nCellSpread=0\nPercentAtMax=1\n{warhead_props}\
-         [WZAPWH]\nCellSpread=0\nPercentAtMax=1\nAffectsAllies=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [WZAPWH]\n{wzap_defaults}{wzap_warhead_props}\
          [WANIM]\nCellSpread=0\nPercentAtMax=1\nAffectsAllies=yes\nVerses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\n\
          [Animations]\n0=KRAT\n\
          [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=WZAP\n\
          [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n"
     ));
-    let art_ini = IniFile::from_str(&format!("[KRAT]\nRate={rate}\nLoopCount=-1\n{anim_props}"));
+    let art_ini = IniFile::from_str(&format!(
+        "[KRAT]\nRate={rate}\nLoopCount={loop_count}\n{anim_props}"
+    ));
     let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).unwrap();
     assert!(rules.phobos(), "Phobos=yes enables the Phobos rules mode");
     let mut art = ArtRegistry::from_ini(&art_ini);
@@ -991,43 +1034,79 @@ fn phobos_anim_weapon_detonates_immediately_and_unknown_weapon_is_a_no_op() {
 }
 
 #[test]
-fn phobos_damage_returns_skip_damage_then_continue() {
-    let mut scene = phobos_scene(
-        "Damage=10\nDamage.Delay=3\nWarhead=KRATWH\n",
-        "",
-        900,
-        8,
-        "",
-    );
-    let anim = phobos_spawn_anim_owned_by(&mut scene, true);
-    let config = scene
-        .rules
-        .art()
-        .anim_runtime_config("KRAT")
-        .expect("KRAT runtime config")
-        .clone();
-    let mut effects = FrameEffects::empty();
-    let (_, skip) = scene.sim.anim_frame_damage_disposition_for_test(
-        anim,
-        &config,
-        &scene.rules,
-        None,
-        &mut effects,
-    );
-    assert!(skip, "delay-not-reached uses Phobos SkipDamage (0x42465D)");
-    assert_eq!(phobos_target_health(&scene), 500);
-    let (_, skip) = scene.sim.anim_frame_damage_disposition_for_test(
-        anim,
-        &config,
-        &scene.rules,
-        None,
-        &mut effects,
-    );
-    assert!(
-        !skip,
-        "a frame that applies damage uses Phobos Continue (0x42464C)"
-    );
-    assert_eq!(phobos_target_health(&scene), 490);
+fn phobos_skip_damage_bypasses_pending_delete_while_continue_stops() {
+    let warhead_props =
+        "AffectsAllies=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
+    for continue_path in [false, true] {
+        let mut scene = phobos_scene_with_loop_count(
+            "Damage=10\nDamage.Delay=3\nWarhead=KRATWH\n",
+            "",
+            900,
+            8,
+            warhead_props,
+            1,
+        );
+        let anim = phobos_spawn_free_anim(&mut scene);
+        let target_house = scene
+            .sim
+            .entities()
+            .get(scene.target)
+            .expect("target")
+            .owner();
+        scene.sim.substrate.set_anim_owner_house(anim, target_house);
+        let local = scene
+            .sim
+            .substrate
+            .anims
+            .make_local_for_test(anim)
+            .expect("free anim moves to the local list");
+        scene.sim.substrate.display.remove(anim);
+        scene.sim.substrate.pending_delete.queue_object(local);
+        if continue_path {
+            // The starting accumulator is 1.0, so one delay-not-reached visit
+            // (SkipDamage) leaves it at 2.0 with the frame still in range; the
+            // next visit deals damage and returns Continue.
+            phobos_visit_at(&mut scene, local, 1000);
+            assert_eq!(
+                scene.sim.anim(local).unwrap().runtime().current_frame,
+                1,
+                "first post-spawn visit advances one frame"
+            );
+            assert_eq!(phobos_target_health(&scene), 500);
+            assert!(!scene.sim.substrate.anims.local_delete_queued(local));
+            assert!(scene.sim.substrate.pending_delete.contains_object(&local));
+            scene
+                .sim
+                .substrate
+                .anims
+                .get_mut(local)
+                .expect("local anim")
+                .runtime_mut_for_test()
+                .current_frame = 7;
+            phobos_visit_at(&mut scene, local, 2000);
+            assert_eq!(phobos_target_health(&scene), 490);
+            assert!(
+                !scene.sim.substrate.anims.local_delete_queued(local),
+                "Continue's 0x42464C ObjectAlive check returns before boundary"
+            );
+            assert!(scene.sim.substrate.anims.get(local).is_some());
+        } else {
+            scene
+                .sim
+                .substrate
+                .anims
+                .get_mut(local)
+                .expect("local anim")
+                .runtime_mut_for_test()
+                .current_frame = 7;
+            phobos_visit_at(&mut scene, local, 1000);
+            assert_eq!(phobos_target_health(&scene), 500);
+            assert!(
+                scene.sim.substrate.anims.local_delete_queued(local),
+                "SkipDamage 0x42465D bypasses the alive check and reaches boundary"
+            );
+        }
+    }
 }
 
 #[test]
@@ -1110,8 +1189,9 @@ fn phobos_dealt_by_invoker_uses_invoker_house_and_survives_a_dead_invoker() {
     assert_eq!(
         phobos_target_health(&scene),
         490,
-        "after the invoker dies, pInvoker falls back to the living owner object; \
-         the stock AffectsAllies gate then sees that object's house"
+        "after the invoker dies, pInvoker falls back to the living owner object \
+         (the target), so the area self-damage exclusion keeps the target out; \
+         the cached InvokerHouse still survives invoker death"
     );
     let visit = visits
         .last()
@@ -1192,5 +1272,176 @@ fn phobos_dealt_by_invoker_uses_invoker_house_and_survives_a_dead_invoker() {
         visit["no_source"].as_bool(),
         Some(true),
         "DealtByInvoker off ignores the stored invoker and settles through the anim owner"
+    );
+}
+
+#[test]
+fn phobos_weapon_path_keeps_cached_invoker_house_when_live_invoker_changes_or_dies() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let no_allies =
+        "AffectsAllies=no\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
+    let anim_props = "Damage=10\nDamage.Delay=2\nWeapon=WZAP\nWarhead=WANIM\n";
+
+    // The invoker is alive but has changed house after the anim cached its
+    // InvokerHouse. The synthetic Weapon= bullet carries the cached house in
+    // its payload, and the Phobos-shaped Ares CanTargetHouse gate must prefer
+    // it over the live source: a false same-owner reading would let
+    // AffectsOwner=no skip the Russian target.
+    let mut scene = phobos_scene_full(
+        anim_props,
+        "AnimDamage.DealtByInvoker=yes\n",
+        900,
+        8,
+        no_allies,
+        -1,
+        "Ares=yes\n",
+        "AffectsOwner=no\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        999,
+    );
+    let anim = phobos_spawn_anim_owned_by(&mut scene, true);
+    let firer_house = scene.sim.entities().get(scene.firer).unwrap().owner();
+    let target_house = scene.sim.entities().get(scene.target).unwrap().owner();
+    scene
+        .sim
+        .substrate
+        .set_anim_invoker(anim, Some(scene.firer), Some(firer_house));
+    scene
+        .sim
+        .substrate
+        .entities
+        .get_mut(scene.firer)
+        .unwrap()
+        .set_owner_for_test(target_house);
+    phobos_visit_at(&mut scene, anim, 1);
+    assert_eq!(
+        phobos_target_health(&scene),
+        490,
+        "cached InvokerHouse defeats the live invoker's later Russian owner"
+    );
+
+    // The invoker and its owner object are gone; the synthetic bullet has no
+    // source object, but the cached InvokerHouse still settles the damage.
+    let mut scene = phobos_scene_full(
+        anim_props,
+        "AnimDamage.DealtByInvoker=yes\n",
+        900,
+        8,
+        no_allies,
+        -1,
+        "",
+        no_allies,
+        999,
+    );
+    let anim = phobos_spawn_free_anim(&mut scene);
+    let firer_house = scene.sim.entities().get(scene.firer).unwrap().owner();
+    scene
+        .sim
+        .substrate
+        .set_anim_invoker(anim, Some(scene.firer), Some(firer_house));
+    assert!(
+        scene
+            .sim
+            .entities_mut_for_test()
+            .remove(scene.firer)
+            .is_some()
+    );
+    let (_, visits) = crate::sim::combat::receiver_fixture::trace_area_visits(|| {
+        phobos_visit_at(&mut scene, anim, 1);
+    });
+    assert_eq!(
+        phobos_target_health(&scene),
+        490,
+        "dead invoker still settles through the cached InvokerHouse"
+    );
+    let visit = visits.last().expect("weapon detonation reaches DamageArea");
+    assert_eq!(visit["damage"].as_i64(), Some(10));
+    assert_eq!(visit["no_source"].as_bool(), Some(true));
+    assert_eq!(visit["no_source_house"].as_bool(), Some(false));
+
+    // DealtByInvoker=no ignores the stored invoker house for the weapon path.
+    // With Ares on and AffectsOwner=no, the synthetic bullet must resolve the
+    // animation owner's Russian house (same owner as the target) and skip;
+    // the cached American InvokerHouse would otherwise allow the damage.
+    let mut off = phobos_scene_full(
+        anim_props,
+        "",
+        900,
+        8,
+        no_allies,
+        -1,
+        "Ares=yes\n",
+        "AffectsOwner=no\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        999,
+    );
+    let anim = phobos_spawn_anim_owned_by(&mut off, true);
+    let firer_house = off.sim.entities().get(off.firer).unwrap().owner();
+    off.sim
+        .substrate
+        .set_anim_invoker(anim, Some(off.firer), Some(firer_house));
+    phobos_visit_at(&mut off, anim, 1);
+    assert_eq!(
+        phobos_target_health(&off),
+        500,
+        "DealtByInvoker=no leaves Weapon= on the anim owner's house"
+    );
+}
+
+#[test]
+fn phobos_weapon_detonation_uses_cached_house_for_ares_callback_with_anim_projectile_id() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let no_allies =
+        "AffectsAllies=no\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
+    let weapon_warhead = "CellSpread=1\nPercentAtMax=1\nAffectsAllies=no\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\nIronCurtain.Duration=100\n";
+    // Ares, Kratos and Phobos are all switched on. Kratos's anim-damage
+    // takeover is disabled so the Phobos AnimClass::AI damage hook runs and
+    // emits its synthetic Weapon= detonation; the Ares warhead callback must
+    // still see the cached American InvokerHouse even though projectile_id is
+    // the AnimId and the live invoker changed house.
+    let mut scene = phobos_scene_full(
+        "Damage=10\nDamage.Delay=2\nWeapon=WZAP\nWarhead=WANIM\n",
+        "AnimDamage.DealtByInvoker=yes\nAllowAnimDamageTakeOverByKratos=no\n",
+        900,
+        8,
+        no_allies,
+        -1,
+        "Ares=yes\nKratos=yes\n",
+        weapon_warhead,
+        0,
+    );
+    assert!(
+        scene.rules.phobos() && scene.rules.ares() && scene.rules.kratos(),
+        "the hybrid switches are all active in the production RuleSet"
+    );
+    let ares_warhead = scene
+        .rules
+        .warhead("WZAPWH")
+        .and_then(|warhead| warhead.ares_rules())
+        .expect("Ares warhead extension is read");
+    assert_eq!(
+        ares_warhead.combat().iron_curtain().0,
+        100,
+        "Ares IronCurtain.Duration reaches the production warhead"
+    );
+    let anim = phobos_spawn_anim_owned_by(&mut scene, true);
+    let firer_house = scene.sim.entities().get(scene.firer).unwrap().owner();
+    let target_house = scene.sim.entities().get(scene.target).unwrap().owner();
+    scene
+        .sim
+        .substrate
+        .set_anim_invoker(anim, Some(scene.firer), Some(firer_house));
+    scene
+        .sim
+        .substrate
+        .entities
+        .get_mut(scene.firer)
+        .unwrap()
+        .set_owner_for_test(target_house);
+    phobos_visit_at(&mut scene, anim, 1);
+    let frame = scene.sim.session.binary_frame();
+    let victim = scene.sim.entities().get(scene.target).unwrap();
+    assert!(
+        crate::sim::superweapon::invulnerability::is_invulnerable(victim.invulnerability(), frame),
+        "Ares callback must see the cached American house even though the synthetic \
+         detonation's projectile_id is the AnimId and the live invoker changed house"
     );
 }

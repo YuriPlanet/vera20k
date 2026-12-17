@@ -1150,7 +1150,8 @@ fn phobos_attached_anim_position_default_center_ground_and_detach() {
             phobos_attach_scene(&format!("AttachedAnimPosition={text}\n"), true);
         let terrain = crate::map::resolved_terrain::test_retail_clear_grid(64, 64);
         sim.install_resolved_terrain_for_new_map(terrain);
-        // Give the unit's cell a raised floor so ground pinning is observable.
+        // Give the unit's cell a raised floor (level 4 = 4 * 104 leptons) so
+        // ground pinning differs from the owner's elevated coordinate.
         sim.map
             .resolved_terrain
             .as_mut()
@@ -1158,6 +1159,12 @@ fn phobos_attached_anim_position_default_center_ground_and_detach() {
             .cell_mut_for_test(12, 12)
             .unwrap()
             .level = 4;
+        sim.substrate
+            .entities
+            .get_mut(owner)
+            .unwrap()
+            .position
+            .set_exact_z_leptons_for_test(Some(500));
         let anim = phobos_spawn_attached_anim(&mut sim, &rules, owner, type_id, coord);
         let (owner_entity, status) = sim.substrate.entities.get_with_status(owner).unwrap();
         let owner_coord = crate::sim::movement::ground_pose::object_get_coords(
@@ -1165,10 +1172,9 @@ fn phobos_attached_anim_position_default_center_ground_and_detach() {
             status.on_bridge(),
             sim.map.resolved_terrain.as_ref(),
         );
-        let expected_ground = crate::sim::anim_class::object::phobos_attached_ground_z(
-            sim.map.resolved_terrain.as_ref(),
-            owner_coord.x,
-            owner_coord.y,
+        assert_eq!(
+            owner_coord.z, 500,
+            "owner coordinate keeps its exact height"
         );
         let world = anim_world_coords(
             sim.anim(anim).unwrap(),
@@ -1182,11 +1188,14 @@ fn phobos_attached_anim_position_default_center_ground_and_detach() {
         );
         assert_eq!(world.x, owner_coord.x);
         assert_eq!(world.y, owner_coord.y);
-        if expected == AttachedAnimPosition::Ground {
-            assert_eq!(world.z, expected_ground);
+        // Independent expected values: Center keeps the owner's 500-lepton
+        // height, while Ground pins to the level-4 floor (4 * 104 = 416).
+        let expected_z = if expected == AttachedAnimPosition::Ground {
+            4 * 104
         } else {
-            assert_eq!(world.z, owner_coord.z);
-        }
+            500
+        };
+        assert_eq!(world.z, expected_z);
         // Detaching converts the attached coordinate to the absolute visual
         // center and resets the cached position.
         assert!(set_anim_owner_object(
@@ -1208,9 +1217,7 @@ fn phobos_attached_anim_position_default_center_ground_and_detach() {
             sim.map.resolved_terrain.as_ref(),
         );
         assert_eq!((detached.x, detached.y), (owner_coord.x, owner_coord.y));
-        if expected == AttachedAnimPosition::Ground {
-            assert_eq!(world.z, detached.z);
-        }
+        assert_eq!(detached.z, expected_z);
     }
 
     // Phobos off ignores AttachedAnimPosition=center.
@@ -1231,6 +1238,116 @@ fn phobos_attached_anim_position_default_center_ground_and_detach() {
             )
             .x
     );
+}
+
+#[test]
+fn phobos_attached_anim_position_building_and_terrain_use_owner_coords_and_floor() {
+    let coord = AnimWorldCoord {
+        x: 2816,
+        y: 2944,
+        z: 500,
+    };
+    for is_ground in [false, true] {
+        let text = if is_ground { "ground" } else { "center" };
+
+        // BuildingClass::GetCoords is the foundation center: a 4x4 at cell
+        // (12,12) has its logical origin at the cell center (3200,3200) and
+        // its center at 3200 + 384 = 3584 (cell 14 boundary). Its own floor at
+        // cell (12,12) is level 4 (416), while cell (14,14) is level 6 (624),
+        // so Center and Ground have independent Z expectations.
+        let mut rules = runtime_rules(
+            &format!("[A]\nLayer=Top\nAttachedAnimPosition={text}\n"),
+            &[("A", 8)],
+        );
+        rules.set_phobos_for_test(true);
+        let mut sim = Simulation::with_seed(0);
+        let house = sim.interner.intern("HOUSE");
+        let building_type = sim.interner.intern("BLD");
+        let building = sim.substrate.allocate_stable_id();
+        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
+            building,
+            12,
+            12,
+            0,
+            0,
+            house,
+            Health::new(100),
+            building_type,
+            EntityCategory::Structure,
+            0,
+            5,
+            false,
+        );
+        entity
+            .seldom
+            .type_facts
+            .set_foundation_for_test("4x4".to_string().into());
+        sim.substrate.entities.insert_pair((entity, hot));
+        let terrain = crate::map::resolved_terrain::test_retail_clear_grid(64, 64);
+        sim.install_resolved_terrain_for_new_map(terrain);
+        {
+            let grid = sim.map.resolved_terrain.as_mut().unwrap();
+            grid.cell_mut_for_test(12, 12).unwrap().level = 4;
+            grid.cell_mut_for_test(14, 14).unwrap().level = 6;
+        }
+        resubmit_entity_display_for_test(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.map.resolved_terrain,
+            building,
+        );
+        let type_id = sim.interner.intern("A");
+        let anim = phobos_spawn_attached_anim(&mut sim, &rules, building, type_id, coord);
+        let world = anim_world_coords(
+            sim.anim(anim).unwrap(),
+            &sim.substrate.entities,
+            sim.map.resolved_terrain.as_ref(),
+        );
+        assert_eq!((world.x, world.y), (3584, 3584), "building {text}");
+        assert_eq!(
+            world.z,
+            if is_ground { 6 * 104 } else { 4 * 104 },
+            "building {text}"
+        );
+
+        // TerrainObjectState::for_test centers a tree at cell (12,12) with
+        // its constructor Z=0; raising the cell to level 4 afterwards leaves
+        // Center at 0 and pins Ground to the level-4 floor (416).
+        let mut rules = runtime_rules(
+            &format!("[A]\nLayer=Top\nAttachedAnimPosition={text}\n"),
+            &[("A", 8)],
+        );
+        rules.set_phobos_for_test(true);
+        let mut sim = Simulation::with_seed(0);
+        let terrain = crate::map::resolved_terrain::test_retail_clear_grid(64, 64);
+        sim.install_resolved_terrain_for_new_map(terrain);
+        let tree_type = sim.interner.intern("TREE");
+        let tree = sim.substrate.allocate_stable_id();
+        sim.terrain_objects.insert_constructed(
+            crate::sim::terrain_object::TerrainObjectState::for_test(tree, tree_type, 12, 12),
+            false,
+        );
+        sim.map
+            .resolved_terrain
+            .as_mut()
+            .unwrap()
+            .cell_mut_for_test(12, 12)
+            .unwrap()
+            .level = 4;
+        let type_id = sim.interner.intern("A");
+        let anim = phobos_spawn_attached_anim(&mut sim, &rules, tree, type_id, coord);
+        let world = anim_world_coords(
+            sim.anim(anim).unwrap(),
+            &sim.substrate.entities,
+            sim.map.resolved_terrain.as_ref(),
+        );
+        assert_eq!((world.x, world.y), (3200, 3200), "terrain {text}");
+        assert_eq!(
+            world.z,
+            if is_ground { 4 * 104 } else { 0 },
+            "terrain {text}"
+        );
+    }
 }
 
 #[test]
@@ -1266,7 +1383,7 @@ fn phobos_layer_use_object_layer_selects_owner_type_or_ground_layer() {
 }
 
 #[test]
-fn phobos_parachute_landing_refreshes_attached_anim_layer() {
+fn phobos_attached_anim_layers_refresh_only_at_has_parachute_wrapper_submit() {
     use crate::rules::locomotor_type::LocomotorKind;
     use crate::sim::movement::locomotor::LocomotorState;
     use crate::sim::world::display_layers::DisplayLayer;
@@ -1312,9 +1429,8 @@ fn phobos_parachute_landing_refreshes_attached_anim_layer() {
         anim,
         &rules,
     );
-    let before = sim.substrate.display.layer_of(anim);
     assert_eq!(
-        before,
+        sim.substrate.display.layer_of(anim),
         Some(DisplayLayer::TOP),
         "the Fly owner starts airborne"
     );
@@ -1325,10 +1441,281 @@ fn phobos_parachute_landing_refreshes_attached_anim_layer() {
         Some(DisplayLayer::GROUND),
         "the owner has landed"
     );
+    // Landing is an ObjectClass::AI path, not a Phobos Jumpjet/Fly
+    // DisplayClass::Submit wrapper call site; ordinary display submission
+    // leaves the attached anim's layer alone.
+    assert_eq!(
+        sim.substrate.display.layer_of(anim),
+        Some(DisplayLayer::TOP),
+        "ordinary landing/display submit must not refresh attached anims"
+    );
+    sim.resubmit_entity_display_for_test(owner);
+    assert_eq!(
+        sim.substrate.display.layer_of(anim),
+        Some(DisplayLayer::TOP),
+        "ordinary resubmit does not refresh attached anim layers"
+    );
+
+    // The Jumpjet/Fly DisplayClass::Submit wrappers refresh attached layers
+    // only while Object+84 HasParachute is set.
+    sim.complete_jumpjet_display_process_for_test(owner, DisplayLayer::AIR, &rules);
     assert_eq!(
         sim.substrate.display.layer_of(anim),
         Some(DisplayLayer::GROUND),
-        "parachute landing resubmits attached anims through Layer.UseObjectLayer"
+        "Fly submit with HasParachute refreshes Layer.UseObjectLayer"
+    );
+
+    // Put the owner back on the airborne layer and clear HasParachute; the
+    // submit helper must leave the stale attached layer untouched.
+    sim.substrate
+        .entities
+        .get_mut(owner)
+        .unwrap()
+        .position
+        .set_exact_z_leptons_for_test(Some(2000));
+    sim.resubmit_entity_display_for_test(owner);
+    assert_eq!(
+        sim.substrate.display.layer_of(owner),
+        Some(DisplayLayer::TOP)
+    );
+    sim.substrate
+        .entities
+        .get_mut(owner)
+        .unwrap()
+        .set_attached_anim_flag(false);
+    sim.complete_jumpjet_display_process_for_test(owner, DisplayLayer::GROUND, &rules);
+    assert_eq!(
+        sim.substrate.display.layer_of(anim),
+        Some(DisplayLayer::GROUND),
+        "without HasParachute the wrapper refreshes nothing"
+    );
+
+    // With Phobos off the same callsite never refreshes attached anims.
+    let (mut off, off_rules, off_owner, off_type) = phobos_attach_scene(
+        "Layer.UseObjectLayer=yes\nAttachedAnimPosition=ground\n",
+        false,
+    );
+    let terrain = crate::map::resolved_terrain::test_retail_clear_grid(64, 64);
+    off.install_resolved_terrain_for_new_map(terrain);
+    let off_anim = phobos_spawn_attached_anim(&mut off, &off_rules, off_owner, off_type, coord);
+    crate::sim::anim_class::submit_anim_display(
+        &mut off.substrate,
+        &off.interner,
+        off.map.resolved_terrain.as_ref(),
+        off_anim,
+        &off_rules,
+    );
+    let stale = off.substrate.display.layer_of(off_anim);
+    Simulation::submit_entity_display_with_attached_anim_layers(
+        &off.interner,
+        &mut off.substrate,
+        &off.map.resolved_terrain,
+        off_owner,
+        &off_rules,
+    );
+    assert_eq!(
+        off.substrate.display.layer_of(off_anim),
+        stale,
+        "Phobos off keeps the stock submit path"
+    );
+}
+
+fn visit_anim_at(sim: &mut Simulation, rules: &RuleSet, id: AnimId, frame: u32) {
+    sim.session_mut_for_test().set_binary_frame_for_test(frame);
+    let mut effects = crate::sim::world::FrameEffects::default();
+    sim.visit_anim(id, rules, None, &mut effects).unwrap();
+}
+
+#[test]
+fn phobos_next_and_firing_anim_type_switches_resubmit_use_object_layer_display() {
+    use crate::rules::art_data::ArtRegistry;
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::locomotor_type::LocomotorKind;
+    use crate::sim::movement::locomotor::LocomotorState;
+    use crate::sim::world::display_layers::DisplayLayer;
+    let coord = AnimWorldCoord {
+        x: 2816,
+        y: 2944,
+        z: 0,
+    };
+
+    // Next= switch: A is Layer Top, B uses the owner's AIR layer.
+    let art = IniFile::from_str(
+        "[A]\nLayer.UseObjectLayer=no\nLayer=Top\nNext=B\nRate=100\nLoopCount=1\n\
+         [B]\nLayer.UseObjectLayer=yes\nRate=100\nLoopCount=-1\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[General]\nPhobos=yes\n[Animations]\n0=A\n1=B\n\
+             [VehicleTypes]\n0=UNIT\n[UNIT]\nStrength=100\n",
+        ),
+        &art,
+    )
+    .unwrap();
+    rules.set_phobos_for_test(true);
+    let mut art_registry = ArtRegistry::from_ini(&art);
+    art_registry.bind_anim_frame_count_for_test("A", 8);
+    art_registry.bind_anim_frame_count_for_test("B", 8);
+    rules.install_art_fixture(art_registry);
+    let mut sim = Simulation::with_seed(0);
+    let house = sim.interner.intern("HOUSE");
+    let unit = sim.interner.intern("UNIT");
+    let owner = sim.substrate.allocate_stable_id();
+    sim.substrate
+        .entities
+        .insert_pair(GameEntity::new_at_frame_zero_for_test(
+            owner,
+            12,
+            12,
+            0,
+            0,
+            house,
+            Health::new(100),
+            unit,
+            EntityCategory::Unit,
+            0,
+            5,
+            false,
+        ));
+    sim.substrate.entities.get_mut(owner).unwrap().locomotor =
+        Some(LocomotorState::for_test_kind(LocomotorKind::Rocket));
+    resubmit_entity_display_for_test(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.map.resolved_terrain,
+        owner,
+    );
+    assert_eq!(
+        sim.substrate.display.layer_of(owner),
+        Some(DisplayLayer::AIR),
+        "Rocket owner is on AIR"
+    );
+    let type_a = sim.interner.intern("A");
+    let anim = phobos_spawn_attached_anim(&mut sim, &rules, owner, type_a, coord);
+    assert_eq!(
+        sim.substrate.display.layer_of(anim),
+        Some(DisplayLayer::TOP)
+    );
+    let mut switched = false;
+    for step in 1..=20 {
+        visit_anim_at(&mut sim, &rules, anim, step * 1000);
+        let anim = sim.anim(anim).expect("anim survives Next");
+        if sim.interner.resolve(anim.type_id) == "B" {
+            switched = true;
+            break;
+        }
+    }
+    assert!(switched, "Next= switches the type");
+    assert_eq!(
+        sim.substrate.display.layer_of(anim),
+        Some(DisplayLayer::AIR),
+        "Next= switch resubmits the display layer for Layer.UseObjectLayer"
+    );
+
+    // Firing-anim type switch: the weapon has two facing buckets, A Top and B
+    // UseObjectLayer=yes.
+    let art = IniFile::from_str(
+        "[A]\nLayer.UseObjectLayer=no\nLayer=Top\nRate=100\nLoopCount=-1\n\
+         [B]\nLayer.UseObjectLayer=yes\nRate=100\nLoopCount=-1\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[General]\nPhobos=yes\n[Animations]\n0=A\n1=B\n\
+             [WeaponTypes]\n0=W\n[W]\nAnim=A,A,B,A,A,A,A,A\nDamage=0\nROF=10\nRange=5\n\
+             [VehicleTypes]\n0=UNIT\n[UNIT]\nStrength=100\nPrimary=W\n",
+        ),
+        &art,
+    )
+    .unwrap();
+    rules.set_phobos_for_test(true);
+    let mut art_registry = ArtRegistry::from_ini(&art);
+    art_registry.bind_anim_frame_count_for_test("A", 8);
+    art_registry.bind_anim_frame_count_for_test("B", 8);
+    rules.install_art_fixture(art_registry);
+    let expected_anim = vec![
+        "A".to_string(),
+        "A".to_string(),
+        "B".to_string(),
+        "A".to_string(),
+        "A".to_string(),
+        "A".to_string(),
+        "A".to_string(),
+        "A".to_string(),
+    ];
+    assert_eq!(rules.weapon("W").expect("W weapon").anim, expected_anim);
+    let mut sim = Simulation::with_seed(0);
+    let house = sim.interner.intern("HOUSE");
+    let unit = sim.interner.intern("UNIT");
+    let owner = sim.substrate.allocate_stable_id();
+    sim.substrate
+        .entities
+        .insert_pair(GameEntity::new_at_frame_zero_for_test(
+            owner,
+            12,
+            12,
+            0,
+            0,
+            house,
+            Health::new(100),
+            unit,
+            EntityCategory::Unit,
+            0,
+            5,
+            false,
+        ));
+    resubmit_entity_display_for_test(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.map.resolved_terrain,
+        owner,
+    );
+    assert_eq!(
+        sim.substrate.display.layer_of(owner),
+        Some(DisplayLayer::GROUND)
+    );
+    let type_a = sim.interner.intern("A");
+    let anim = phobos_spawn_attached_anim(&mut sim, &rules, owner, type_a, coord);
+    let weapon = sim.interner.intern("W");
+    sim.substrate
+        .anims
+        .get_mut(anim)
+        .unwrap()
+        .track_firing_anim(weapon, 0, 0);
+    assert_eq!(
+        sim.substrate.display.layer_of(anim),
+        Some(DisplayLayer::TOP)
+    );
+    sim.substrate
+        .entities
+        .body_facing_mut_for_test(owner)
+        .unwrap()
+        .set(0x2000, 100);
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get_with_hot(owner)
+            .unwrap()
+            .1
+            .body_facing()
+            .current(100),
+        0x2000,
+        "owner facing changed"
+    );
+    assert_eq!(sim.anim(anim).unwrap().owner_entity, Some(owner));
+    assert_eq!(
+        sim.interner.weapon_type(weapon, &rules).unwrap().anim,
+        expected_anim
+    );
+    visit_anim_at(&mut sim, &rules, anim, 100);
+    assert_eq!(
+        sim.interner.resolve(sim.anim(anim).unwrap().type_id),
+        "B",
+        "facing change selects the second weapon.Anim bucket"
+    );
+    assert_eq!(
+        sim.substrate.display.layer_of(anim),
+        Some(DisplayLayer::GROUND),
+        "firing-anim type switch resubmits Layer.UseObjectLayer"
     );
 }
 
