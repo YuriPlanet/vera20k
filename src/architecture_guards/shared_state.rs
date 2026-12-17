@@ -275,15 +275,15 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "never looks a cell up: re-reads the ids an object record names",
     ),
     (
-        "sim/world/mod.rs",
+        "sim/world/presentation.rs",
         1,
-        "never looks a cell up: syncs the presentation copy's parts side by side",
+        "The caller forks the shared cell before workers copy stores or drop the previous frame. \
+         No task looks up a cell.",
     ),
     (
-        "sim/world/sim_construction.rs",
-        4,
-        "the workers sync and clone the presentation stores and drop the old copy without \
-         looking up a cell. The new copy then forks its Dummy",
+        "sim/world/substrate.rs",
+        1,
+        "Workers copy draw records and synchronize occupancy by index without looking up a cell.",
     ),
     (
         "sim/world/world_hash.rs",
@@ -291,6 +291,12 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "Navigation reads only stored zone rows and the graph. The part, House, fog and \
          entity workers and retained-Dummy scans read coordinates and fixed cell indices. \
          The calling thread hashes the shared dummy itself.",
+    ),
+    (
+        "sim/world/world_map.rs",
+        1,
+        "The copy synchronizes changed grid storage by index and forks the terrain's own fallback \
+         cell without querying or stamping the live one.",
     ),
     (
         "util/logging.rs",

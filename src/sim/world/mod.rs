@@ -606,6 +606,7 @@ pub(crate) enum HouseAiActivationOrderTestEvent {
     DefeatProcessed,
 }
 
+mod presentation;
 pub mod sim_combat_commit;
 pub mod sim_construction;
 mod sim_events;
@@ -2076,126 +2077,6 @@ mod airstrike_aircraft;
 
 #[cfg(all(test, tests_sim_world_a_b))]
 mod building_occupant_storage_tests;
-
-/// The parts of the world its presentation copy takes only where they changed
-/// ([`Simulation::presentation_copy`]).
-#[derive(Default)]
-struct SyncedWorld {
-    terrain: Option<ResolvedTerrainGrid>,
-    overlays: Option<crate::sim::overlay_grid::OverlayGrid>,
-    smudges: Option<crate::sim::smudge_grid::SmudgeGrid>,
-    terrain_objects: crate::sim::terrain_object::TerrainObjectStore,
-    interner: crate::sim::intern::StringInterner,
-    occupancy: OccupancyGrid,
-    raw_cell_occupation: crate::sim::occupancy::RawCellOccupationGrid,
-    hidden_occupation: crate::sim::occupancy::HiddenOccupationGrid,
-    air_slots: crate::sim::occupancy::AirSlotGrid,
-}
-
-impl SyncedWorld {
-    fn take(
-        occupancy: &mut OccupancyGrid,
-        raw_occupation: &mut crate::sim::occupancy::RawCellOccupationGrid,
-        hidden_occupation: &mut crate::sim::occupancy::HiddenOccupationGrid,
-        air_slots: &mut crate::sim::occupancy::AirSlotGrid,
-        interner: &mut StringInterner,
-        terrain_objects: &mut crate::sim::terrain_object::TerrainObjectStore,
-        resolved_terrain: &mut Option<ResolvedTerrainGrid>,
-        overlay_grid: &mut Option<OverlayGrid>,
-        smudge_grid_slot: &mut Option<crate::sim::smudge_grid::SmudgeGrid>,
-    ) -> Self {
-        Self {
-            terrain: resolved_terrain.take(),
-            overlays: overlay_grid.take(),
-            smudges: smudge_grid_slot.take(),
-            terrain_objects: std::mem::take(&mut *terrain_objects),
-            interner: std::mem::take(&mut *interner),
-            occupancy: std::mem::take(&mut *occupancy),
-            raw_cell_occupation: std::mem::take(&mut *raw_occupation),
-            hidden_occupation: std::mem::take(&mut *hidden_occupation),
-            air_slots: std::mem::take(&mut *air_slots),
-        }
-    }
-
-    fn put(
-        self,
-        occupancy: &mut OccupancyGrid,
-        raw_occupation: &mut crate::sim::occupancy::RawCellOccupationGrid,
-        hidden_occupation: &mut crate::sim::occupancy::HiddenOccupationGrid,
-        air_slots: &mut crate::sim::occupancy::AirSlotGrid,
-        interner: &mut StringInterner,
-        terrain_objects: &mut crate::sim::terrain_object::TerrainObjectStore,
-        resolved_terrain: &mut Option<ResolvedTerrainGrid>,
-        overlay_grid: &mut Option<OverlayGrid>,
-        smudge_grid_slot: &mut Option<crate::sim::smudge_grid::SmudgeGrid>,
-    ) {
-        *resolved_terrain = self.terrain;
-        *overlay_grid = self.overlays;
-        *smudge_grid_slot = self.smudges;
-        *terrain_objects = self.terrain_objects;
-        *interner = self.interner;
-        *occupancy = self.occupancy;
-        *raw_occupation = self.raw_cell_occupation;
-        *hidden_occupation = self.hidden_occupation;
-        *air_slots = self.air_slots;
-    }
-
-    /// Bring `mirror` up to these parts; an absent part leaves none.
-    fn sync_into(&mut self, mirror: &mut Self) {
-        fn sync_option<T: Clone>(
-            own: &mut Option<T>,
-            copy: &mut Option<T>,
-            sync: impl FnOnce(&mut T, &mut T),
-        ) {
-            match own {
-                // A first copy starts whole; the sync then marks it as the
-                // one later syncs bring up to date.
-                Some(own) => sync(own, copy.get_or_insert_with(|| own.clone())),
-                None => *copy = None,
-            }
-        }
-        // The parts share nothing, so they sync side by side.
-        let Self {
-            terrain,
-            overlays,
-            smudges,
-            terrain_objects,
-            interner,
-            occupancy,
-            raw_cell_occupation,
-            hidden_occupation,
-            air_slots,
-        } = self;
-        use crate::sim::parallel::alongside;
-        alongside(
-            || sync_option(terrain, &mut mirror.terrain, ResolvedTerrainGrid::sync_into),
-            || {
-                alongside(
-                    || occupancy.sync_into(&mut mirror.occupancy),
-                    || {
-                        alongside(
-                            || {
-                                raw_cell_occupation.sync_into(&mut mirror.raw_cell_occupation);
-                                hidden_occupation.sync_into(&mut mirror.hidden_occupation);
-                                air_slots.sync_into(&mut mirror.air_slots);
-                            },
-                            || {
-                                sync_option(overlays, &mut mirror.overlays, |own, copy| {
-                                    own.sync_into(copy)
-                                });
-                                sync_option(smudges, &mut mirror.smudges, |own, copy| {
-                                    own.sync_into(copy)
-                                });
-                                terrain_objects.sync_into(&mut mirror.terrain_objects);
-                                interner.sync_into(&mut mirror.interner);
-                            },
-                        )
-                    },
-                )
-            },
-        );
-    }
-}
 
 impl Simulation {
     /// Plug in the drivers of the crates above (`vera20k_core::sim_drivers()`):

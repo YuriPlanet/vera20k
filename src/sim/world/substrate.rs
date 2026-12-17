@@ -224,6 +224,77 @@ impl ObjectSubstrate {
     }
 }
 
+/// Incremental occupancy belongs to the last picture. Targeting and
+/// placement indexes are only used by the live simulation.
+#[derive(Default)]
+pub(super) struct PictureCells {
+    occupancy: OccupancyGrid,
+    raw: RawCellOccupationGrid,
+    hidden: HiddenOccupationGrid,
+    air: AirSlotGrid,
+}
+
+impl ObjectSubstrate {
+    pub(super) fn take_picture_cells(&mut self) -> PictureCells {
+        use std::mem::take;
+        PictureCells {
+            occupancy: take(&mut self.occupancy),
+            raw: take(&mut self.raw_cell_occupation),
+            hidden: take(&mut self.hidden_occupation),
+            air: take(&mut self.air_slots),
+        }
+    }
+
+    pub(super) fn presentation_copy(&mut self, mut cells: PictureCells) -> Self {
+        use crate::sim::parallel::alongside;
+        let sync = || {
+            alongside(
+                || self.occupancy.sync_into(&mut cells.occupancy),
+                || {
+                    self.raw_cell_occupation.sync_into(&mut cells.raw);
+                    self.hidden_occupation.sync_into(&mut cells.hidden);
+                    self.air_slots.sync_into(&mut cells.air);
+                },
+            );
+        };
+        let draw = || {
+            (
+                self.display.clone(),
+                self.voxel_anims.clone(),
+                self.spotlights.clone(),
+                self.particle_systems.clone(),
+                self.pending_delete.clone(),
+            )
+        };
+        let ((), (anims, (display, voxel_anims, spotlights, particle_systems, pending_delete))) =
+            alongside(sync, || alongside(|| self.anims.clone(), draw));
+        Self {
+            next_stable_object_id: self.next_stable_object_id,
+            next_air_tracker_order: self.next_air_tracker_order,
+            logic: Default::default(),
+            display,
+            occupancy: cells.occupancy,
+            raw_cell_occupation: cells.raw,
+            hidden_occupation: cells.hidden,
+            air_slots: cells.air,
+            base_reservations: Default::default(),
+            entities: EntityStore::detached(),
+            spawn_managers: self.spawn_managers.clone(),
+            slave_managers: self.slave_managers.clone(),
+            miners: self.miners.clone(),
+            phobos_limbo_control: self.phobos_limbo_control.clone(),
+            anims,
+            discovery_follow_ups: self.discovery_follow_ups.clone(),
+            call_follow_ups: self.call_follow_ups.clone(),
+            voxel_anims,
+            spotlights,
+            particle_systems,
+            pending_delete,
+            ares_temporal_factory_refresh: self.ares_temporal_factory_refresh.clone(),
+        }
+    }
+}
+
 impl ObjectSubstrate {
     /// Fresh substrate for a new world. Counters start at 1 (0 is a reserved
     /// sentinel), matching the pre-consolidation `Simulation::new` initializers.
