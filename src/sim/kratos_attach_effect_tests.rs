@@ -2414,6 +2414,71 @@ fn auto_weapon_attacker_mark_swaps_the_shooter_for_each_receiver_attack_mode() {
 }
 
 #[test]
+fn auto_weapon_receiver_own_bullet_and_spawn_owner_override_the_attacking_house() {
+    for (receiver_own_bullet, attack_from_spawn_owner) in
+        [(true, false), (false, false), (true, true)]
+    {
+        let rules = override_rules(
+            "",
+            &format!(
+                "\n[Auto]\nDuration=-1\nAutoWeapon.Types=GUN\n\
+                 AutoWeapon.IsAttackerMark=yes\nAutoWeapon.ReceiverAttack=yes\n\
+                 AutoWeapon.ReceiverOwnBullet={}\n\
+                 AutoWeapon.AttackFromSpawnOwner={}\nAutoWeapon.FireOnce=yes\n",
+                if receiver_own_bullet { "yes" } else { "no" },
+                if attack_from_spawn_owner { "yes" } else { "no" },
+            ),
+        );
+        let (mut sim, firer, target) = override_scene(&rules);
+        let firer_house = sim.entities().get(firer).expect("firer").owner();
+        let target_house = sim.entities().get(target).expect("target").owner();
+        if attack_from_spawn_owner {
+            sim.entities_mut_for_test()
+                .get_mut(target)
+                .expect("target")
+                .seldom
+                .spawn_owner_id
+                .set_for_test(Some(firer));
+        }
+        let attached = sim.kratos_ae_attach_one(
+            target,
+            "Auto",
+            crate::sim::kratos_attach_effect::KratosAeAttachContext {
+                source_entity: Some(firer),
+                source_house: Some(firer_house),
+                ..Default::default()
+            },
+            &rules,
+        );
+        assert!(matches!(
+            attached,
+            crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+                | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+        ));
+        sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+        let projectile = sim
+            .projectiles
+            .iter()
+            .next()
+            .map(|(_, projectile)| projectile)
+            .expect("AutoWeapon fired GUN");
+        let expected = if attack_from_spawn_owner {
+            firer_house
+        } else if receiver_own_bullet {
+            target_house
+        } else {
+            firer_house
+        };
+        assert_eq!(
+            projectile.phobos_firer_house(),
+            Some(expected),
+            "receiver_own_bullet={receiver_own_bullet}, \
+             attack_from_spawn_owner={attack_from_spawn_owner} must set the attacking house"
+        );
+    }
+}
+
+#[test]
 fn fire_super_elite_data_launches_the_elite_super() {
     let rules = RuleSet::from_ini(&IniFile::from_str(
         "[Countries]\n0=Americans\n1=Russians\n\

@@ -133,6 +133,7 @@ fn live_shot<'r>(
             target.unwrap(),
             None,
         ),
+        attacker_override: None,
         obj,
         selected,
         target_coords,

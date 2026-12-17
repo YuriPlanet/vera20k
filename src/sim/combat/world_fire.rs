@@ -1214,6 +1214,7 @@ fn admit_attacker_fire<'r>(
     }
     Some(AdmittedFire {
         snap: *snap,
+        attacker_override: None,
         obj,
         selected,
         target_coords,
@@ -1518,6 +1519,9 @@ fn uncloak_to_fire(
 /// without repeating admission for every FireAt call.
 pub(super) struct AdmittedFire<'a> {
     pub(super) snap: AttackerSnapshot,
+    /// `AttachFire::FireCustomWeapon`'s `pAttacker`: the bullet's Construct
+    /// owner when it differs from `snap.stable_id` (the firing object).
+    pub(super) attacker_override: Option<u64>,
     pub(super) obj: &'a ObjectType,
     pub(super) selected: combat_weapon::SelectedWeapon<'a>,
     pub(super) target_coords: (u16, u16, SimFixed, SimFixed),
@@ -2783,6 +2787,7 @@ pub(super) fn emit_admitted_fire(
     }
     let AdmittedFire {
         mut snap,
+        attacker_override,
         obj,
         mut selected,
         target_coords: (target_rx, target_ry, target_sub_x, target_sub_y),
@@ -2847,7 +2852,7 @@ pub(super) fn emit_admitted_fire(
         let detonations = crate::sim::attach_effect::apply_weapon_attach_effects(
             target,
             weapon,
-            Some(snap.stable_id),
+            Some(attacker_override.unwrap_or(snap.stable_id)),
             Some(snap.owner),
             Some(warhead_ref),
             rules,
@@ -3660,7 +3665,7 @@ pub(super) fn emit_admitted_fire(
             };
             let bullet = super::FiredBullet {
                 native_unique_id,
-                source_id: snap.stable_id,
+                source_id: attacker_override.unwrap_or(snap.stable_id),
                 target,
                 target_position: frozen_target_position,
                 payload,
@@ -5001,6 +5006,12 @@ pub enum FireVisit {
         weapon: crate::sim::intern::InternedId,
         weapon_index: i32,
         check_range: bool,
+        /// `AttachFire::FireCustomWeapon` takes the firing object and the
+        /// attacking object/house separately (`AutoWeapon.ReceiverOwnBullet`
+        /// and `AttackFromSpawnOwner`); `None` keeps the firing object and
+        /// its own house.
+        attacker_override: Option<u64>,
+        owner_override: Option<crate::sim::intern::InternedId>,
     },
     /// Aircraft Mission_Attack's strike states 4..9 (`0x00417FE0`), whose
     /// shots each commit their own receiver transaction.
@@ -5226,6 +5237,7 @@ pub(crate) fn visit_fire(
                             target,
                             None,
                         ),
+                        attacker_override: None,
                         obj,
                         selected,
                         target_coords: coords,
@@ -5252,6 +5264,8 @@ pub(crate) fn visit_fire(
             weapon: weapon_id,
             weapon_index,
             check_range,
+            attacker_override,
+            owner_override,
         } => {
             let shot = world
                 .substrate
@@ -5299,14 +5313,19 @@ pub(crate) fn visit_fire(
                             })?,
                         TargetKind::Cell(..) => actor.type_ref(),
                     };
+                    let mut snap = build_attacker_snapshot(
+                        actor,
+                        world.substrate.entities.body_facing_at(slot),
+                        world.substrate.entities.mission_at(slot),
+                        target,
+                        None,
+                    );
+                    if let Some(owner) = owner_override {
+                        snap.owner = owner;
+                    }
                     Some(AdmittedFire {
-                        snap: build_attacker_snapshot(
-                            actor,
-                            world.substrate.entities.body_facing_at(slot),
-                            world.substrate.entities.mission_at(slot),
-                            target,
-                            None,
-                        ),
+                        snap,
+                        attacker_override,
                         obj,
                         selected,
                         target_coords: coords,

@@ -1066,6 +1066,12 @@ pub(crate) struct KratosAeAutoWeaponAction {
     /// `pShooter`: the receiver normally, or its source for an attacker mark
     /// with `ReceiverAttack=no`.
     shooter: u64,
+    /// `pAttacker`: the bullet's Construct owner (`ReceiverOwnBullet` and
+    /// `AttackFromSpawnOwner`); `None` uses `shooter`.
+    attacker_override: Option<u64>,
+    /// `pAttackingHouse` override from `ReceiverOwnBullet` or
+    /// `AttackFromSpawnOwner`; the projectile still spawns at `shooter`.
+    owner_override: Option<crate::sim::intern::InternedId>,
     instance: usize,
     weapon_index: i32,
     weapon_name: String,
@@ -2164,6 +2170,45 @@ pub(crate) fn update_entity(
                     state.instances[idx].ended = true;
                 }
                 if let Some((shooter, target)) = launch {
+                    // `AutoWeaponEffect::OnUpdate` separates the shooter from
+                    // the attacking house: `ReceiverOwnBullet` picks the
+                    // receiver (`yes`) or AE source (`no`), then
+                    // `AttackFromSpawnOwner` replaces that attacker with its
+                    // spawn owner when present.
+                    let host_owner = entities.get(id).map(|entity| entity.owner());
+                    let mut attacker_entity = if data.receiver_own_bullet {
+                        Some(id)
+                    } else {
+                        state.instances[idx].source.entity
+                    };
+                    let mut attacking_owner = if data.receiver_own_bullet {
+                        host_owner
+                    } else {
+                        state.instances[idx]
+                            .source
+                            .house
+                            .or_else(|| {
+                                attacker_entity
+                                    .and_then(|entity_id| entities.get(entity_id))
+                                    .map(|entity| entity.owner())
+                            })
+                            .or_else(|| entities.get(shooter).map(|entity| entity.owner()))
+                    };
+                    if data.attack_from_spawn_owner
+                        && let Some(spawn_id) = attacker_entity
+                            .and_then(|entity_id| entities.get(entity_id))
+                            .and_then(|entity| entity.seldom.spawn_owner_id.owner())
+                        && let Some(spawn_owner) = entities.get(spawn_id)
+                    {
+                        attacker_entity = Some(spawn_id);
+                        attacking_owner = Some(spawn_owner.owner());
+                    }
+                    let attacker_override = attacker_entity.filter(|attacker| *attacker != shooter);
+                    let owner_override = attacking_owner.filter(|owner| {
+                        entities
+                            .get(shooter)
+                            .is_some_and(|entity| entity.owner() != *owner)
+                    });
                     let frame_i32 = frame.min(i32::MAX as u32) as i32;
                     let rof_multiplier = state.stats.rof.max(0.0)
                         * entities
@@ -2206,6 +2251,8 @@ pub(crate) fn update_entity(
                         actions.auto_weapon.push(KratosAeAutoWeaponAction {
                             holder: id,
                             shooter,
+                            attacker_override,
+                            owner_override,
                             instance: idx,
                             weapon_index: weapon_slot,
                             weapon_name: weapon_name.to_owned(),
@@ -6697,11 +6744,14 @@ impl Simulation {
             self.apply_kratos_attack_beacon_action(action, rules);
         }
         for action in actions.auto_weapon {
-            let fired = self.fire_custom_weapon_now(
+            let fired = self.fire_custom_weapon_now_with_range(
                 action.shooter,
                 action.target,
                 action.weapon_name.as_str(),
                 action.weapon_index,
+                true,
+                action.attacker_override,
+                action.owner_override,
                 rules,
                 Some(rules.overlay_registry()),
                 _effects,
@@ -7451,6 +7501,8 @@ impl Simulation {
                 &name,
                 weapon_index,
                 check_range,
+                None,
+                None,
                 rules,
                 overlay_registry,
                 effects,
