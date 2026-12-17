@@ -208,7 +208,6 @@ fn shp_body_in_view(
             })
             .collect(),
     );
-    let zshape_skips = std::cell::RefCell::default();
     let colors =
         crate::map::houses::HouseColorMap::from([(owner_name.to_owned(), HouseColorIndex(0))]);
     let mut draws = PlannedObjects::default();
@@ -221,7 +220,6 @@ fn shp_body_in_view(
             atlas: Some(&atlas),
             overlay_atlas: None,
             unit_atlas: None,
-            zshape_skips: &zshape_skips,
             depth_tested_images: None,
             camera,
             render_size: [800, 600],

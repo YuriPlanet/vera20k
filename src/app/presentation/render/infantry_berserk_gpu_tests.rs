@@ -590,7 +590,6 @@ fn render_original_body_pixels(
             assert_eq!(gradient, int(&body["gradient"]) as u32);
             let mut objects = PlannedObjects::default();
             if production {
-                let zshape_skips = std::cell::RefCell::default();
                 build_shp_instances_from_inputs(
                     &ShpInputs {
                         motion: None,
@@ -600,7 +599,6 @@ fn render_original_body_pixels(
                         atlas: Some(&atlas),
                         overlay_atlas: None,
                         unit_atlas: None,
-                        zshape_skips: &zshape_skips,
                         depth_tested_images: None,
                         camera: view.camera_pos,
                         render_size: size,

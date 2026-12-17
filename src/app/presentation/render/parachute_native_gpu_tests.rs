@@ -220,7 +220,6 @@ impl Scene {
             false,
         );
         let order = NativeDisplayOrder::from_world(&sim, None);
-        let zshape_skips = std::cell::RefCell::default();
         let mut parents = PlannedObjects::default();
         build_shp_instances_from_inputs(
             &ShpInputs {
@@ -231,7 +230,6 @@ impl Scene {
                 atlas: Some(atlas),
                 overlay_atlas: None,
                 unit_atlas: None,
-                zshape_skips: &zshape_skips,
                 depth_tested_images: None,
                 camera: vera_camera(),
                 render_size: SIZE,

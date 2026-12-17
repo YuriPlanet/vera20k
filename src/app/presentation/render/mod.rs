@@ -482,9 +482,9 @@ pub fn render_game<S>(
     // The skip table the bodies just built name, before any of this picture's
     // command buffers (`PassSubmission` submits inside the draw passes).
     state
-        .match_state
-        .match_presentation
-        .zshape_skips_mut()
+        .renderer
+        .unit_frame
+        .zshape_skips()
         .upload(&state.renderer.batch_renderer, state.renderer.gpu.queue());
     for layer in &mut world.object_layers {
         object_extras::defer_health_to_frame(layer, world_camera.camera_pos, z);

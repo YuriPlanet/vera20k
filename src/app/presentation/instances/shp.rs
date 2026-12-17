@@ -61,9 +61,6 @@ pub(crate) struct ShpInputs<'a> {
     pub atlas: Option<&'a crate::render::sprite_atlas::SpriteAtlas>,
     pub overlay_atlas: Option<&'a crate::render::overlay_atlas::OverlayAtlas>,
     pub unit_atlas: Option<&'a crate::render::unit_atlas::UnitAtlas>,
-    /// The skip table the left-edge building bodies of this picture fill
-    /// (`MatchPresentationState::zshape_skips`).
-    pub zshape_skips: &'a std::cell::RefCell<crate::render::zshape_skips::ZShapeSkips>,
     /// Renders a building gun's depth-tested image; None draws the atlas's.
     pub depth_tested_images: Option<crate::render::unit_atlas::UnitImages<'a>>,
     pub camera: [f32; 2],
@@ -142,7 +139,6 @@ pub(crate) fn shp_inputs<'a>(
         atlas: presentation.atlases().sprite_atlas(),
         overlay_atlas: presentation.atlases().overlay_atlas(),
         unit_atlas,
-        zshape_skips: presentation.zshape_skips_cell(),
         depth_tested_images: unit_atlas
             .zip(process_assets.manager())
             .map(|(atlas, assets)| atlas.images(assets, rules)),
@@ -1180,10 +1176,8 @@ pub(crate) fn shp_visitor<'a>(
                     input.building_viewport.camera[0],
                     instance.position[0],
                 );
-                instance.draw_state.fx_params[3] = input
-                    .zshape_skips
-                    .borrow_mut()
-                    .slot(atlas, &body_key, entry, skip);
+                instance.draw_state.fx_params[3] =
+                    caches.zshape_skips().slot(atlas, &body_key, entry, skip);
             }
             (ObjectTexture::ShpPage(entry.page as usize), instance)
         });

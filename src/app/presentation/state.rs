@@ -88,10 +88,6 @@ pub struct MatchPresentationState {
     /// A `RefCell`: the unit visitor writes it while the Display-order
     /// visitors share the match (`build_world_instances`).
     sinking_waterlines: std::cell::RefCell<crate::render::sinking::SinkingWaterlines>,
-    /// The skip table of the building bodies the view's left edge cuts in
-    /// this picture, and the frames it decoded for them. A `RefCell`: the
-    /// building and fogged-object visitors fill it over the shared match.
-    zshape_skips: std::cell::RefCell<crate::render::zshape_skips::ZShapeSkips>,
     /// PALETTE.PAL as `ensure_surface_palette` parsed it; a world install empties it.
     surface_palette: Option<crate::assets::pal_file::Palette>,
     /// Ares DisplayCredits labels, admitted at the tick boundary and stepped on render.
@@ -136,7 +132,6 @@ impl MatchPresentationState {
             beacons: Default::default(),
             dialog_ui: Default::default(),
             sinking_waterlines: Default::default(),
-            zshape_skips: Default::default(),
             surface_palette: Default::default(),
             flying_credits: Default::default(),
             detail: Default::default(),
@@ -283,18 +278,6 @@ impl MatchPresentationState {
             .unit_draw(id, sinking, raster_bottom)
     }
 
-    pub(crate) fn zshape_skips_mut(
-        &self,
-    ) -> std::cell::RefMut<'_, crate::render::zshape_skips::ZShapeSkips> {
-        self.zshape_skips.borrow_mut()
-    }
-
-    pub(crate) fn zshape_skips_cell(
-        &self,
-    ) -> &std::cell::RefCell<crate::render::zshape_skips::ZShapeSkips> {
-        &self.zshape_skips
-    }
-
     pub(crate) fn flying_credits(&self) -> &super::flying_credits::FlyingCredits {
         &self.flying_credits
     }
@@ -428,7 +411,6 @@ impl MatchPresentationState {
         }
         self.super_timers.reset_for_load();
         self.surface_palette = None;
-        self.zshape_skips.get_mut().forget_frames();
         self.placement_preview_art.reset();
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {
@@ -437,24 +419,21 @@ impl MatchPresentationState {
     }
 
     /// Install incoming world GPU atlases atomically, resetting growth/check
-    /// and cached surface palette/z-shape skips.
+    /// and the cached surface palette.
     pub fn install_world_atlases(&mut self, install: WorldAtlasInstall) {
         self.atlases.install_world_atlases(install);
         self.surface_palette = None;
-        self.zshape_skips.get_mut().forget_frames();
     }
 
     /// Free outgoing map/entity GPU atlases before loading a new match.
     pub fn drop_outgoing_map_atlases(&mut self) {
         self.atlases.drop_world_map_atlases();
-        self.zshape_skips.get_mut().forget_frames();
     }
 
     /// Drop every GPU resource held outside `RendererState` on device loss.
     pub fn drop_device_art(&mut self) {
         self.atlases.drop_device_art();
         self.radar.drop_device_art();
-        self.zshape_skips.get_mut().forget_frames();
         self.placement_preview_art.reset();
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {

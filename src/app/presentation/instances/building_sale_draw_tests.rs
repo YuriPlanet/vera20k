@@ -297,7 +297,6 @@ fn gate_piece(
     use crate::map::lighting::CellLightGrid;
     use crate::render::batch::DepthAxis;
     let lighting = CellLightGrid::new();
-    let zshape_skips = std::cell::RefCell::default();
     let presented = crate::app::presentation::frame::PresentationFrame::capture(
         runtime,
         &Default::default(),
@@ -311,7 +310,6 @@ fn gate_piece(
         atlas: Some(atlas),
         overlay_atlas: None,
         unit_atlas: None,
-        zshape_skips: &zshape_skips,
         depth_tested_images: None,
         camera: [-1000.0, -1000.0],
         render_size: [5000, 5000],

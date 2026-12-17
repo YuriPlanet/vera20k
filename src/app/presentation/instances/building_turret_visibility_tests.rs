@@ -111,7 +111,6 @@ impl Patriot {
 
     fn turret_drawn(&self) -> bool {
         let lighting = CellLightGrid::new();
-        let zshape_skips = std::cell::RefCell::default();
         let colors = HouseColorMap::default();
         let frame = crate::app::presentation::frame::PresentationFrame::capture(
             &self.runtime,
@@ -126,7 +125,6 @@ impl Patriot {
             atlas: Some(&self.shp),
             overlay_atlas: None,
             unit_atlas: Some(&self.voxel),
-            zshape_skips: &zshape_skips,
             depth_tested_images: None,
             camera: [-1000.0; 2],
             render_size: [5000; 2],

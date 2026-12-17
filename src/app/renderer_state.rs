@@ -11,6 +11,7 @@ use crate::render::gpu::GpuContext;
 use crate::render::model_draw::ModelFrame;
 use crate::render::unit_pose_cache::VxlPoseFrameCache;
 use crate::render::voxel_image_cache::VoxelImageCache;
+use crate::render::zshape_skips::ZShapeSkips;
 use crate::ui::game_screen::GameScreen;
 
 pub struct RendererState {
@@ -134,6 +135,8 @@ pub struct UnitFrameCaches {
     /// All voxel draws, including bullets and shadows, use the same depth map,
     /// image records, pool cursor and UseBuffer flag in display order.
     images: VoxelImageCache,
+    /// Building bodies and fog snapshots share the picture's skip table.
+    zshape_skips: ZShapeSkips,
     /// VERA-only, experimental: this frame's declared models
     /// (`render::model_draw`), untouched while no type declares one.
     models: ModelFrame,
@@ -153,6 +156,10 @@ impl UnitFrameCaches {
         self.poses
             .release_dropped(images.generation(), || images.stale_pages().collect());
         self.poses.begin_frame();
+    }
+
+    pub fn zshape_skips(&mut self) -> &mut ZShapeSkips {
+        &mut self.zshape_skips
     }
 
     pub fn models_mut(&mut self) -> &mut ModelFrame {
@@ -202,6 +209,7 @@ impl UnitFrameCaches {
     pub fn reset_world_art(&mut self) {
         self.poses = Default::default();
         self.models = Default::default();
+        self.zshape_skips.forget_frames();
     }
 
     pub fn start_scenario(&mut self, rules: &crate::rules::ruleset::RuleSet) {

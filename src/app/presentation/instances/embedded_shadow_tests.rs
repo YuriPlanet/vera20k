@@ -396,7 +396,6 @@ fn stock_turreted_shp_pieces_lit(
         atlas: Some(&atlas),
         overlay_atlas: None,
         unit_atlas: None,
-        zshape_skips: &Default::default(),
         depth_tested_images: None,
         camera,
         render_size: [800, 600],
