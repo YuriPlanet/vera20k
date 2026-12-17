@@ -829,10 +829,8 @@ def _building(value: Any, label: str) -> int:
 def _animation_runtime(value: Any, label: str) -> None:
     runtime = require_object(value, label)
     booleans = ('first_ai_guard', 'constructor_reverse', 'inactive', 'paused')
-    # Older sealed runtimes predate this additive projection. Preserve their
-    # omission rather than inventing a false Temporal-pause observation.
-    if 'temporal_paused' in runtime:
-        booleans += ('temporal_paused',)
+    # A missing flag in an older capture must remain distinct from False.
+    booleans += tuple(key for key in ('temporal_paused', 'is_veins') if key in runtime)
     require_exact_keys(runtime, ('current_frame', 'frame_step', 'delay_remaining', 'rate_reload',
                                  'frame_timer', 'loop_remaining', *booleans), label)
     for key in ('current_frame', 'frame_step'):
