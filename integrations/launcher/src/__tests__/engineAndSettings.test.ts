@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EngineExitEvent, ProbeResult } from '../backend/tauriBridge';
 import { launcherViewportScale, syncLauncherViewport } from '../ui/dom';
-import { buildDiscordRoomInviteText, buildDiscordSeedInviteText, buildDiscordWatchInviteText, computeDiscordPresence, parseDeepLinkUrl } from '../features/invites';
+import { buildDiscordRoomInviteText, buildDiscordSeedInviteText, buildDiscordWatchInviteText, computeDiscordPresence, findDeepLinkInText, parseDeepLinkUrl } from '../features/invites';
 import {
   assertNoDuplicateIds, flushAsync, mocks, mountFreshDom, resetLauncherState, sampleProbe,
   type LauncherTestApp,
@@ -576,6 +576,8 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
       lang: 'en',
     });
     expect(roomInvite).toContain('vera20k://join/Friday%20Night%204v4');
+    // Discord does not linkify vera20k://, so the invite says how to open it, before the link.
+    expect(roomInvite).toMatch(/paste it into the VERA20k launcher \(Ctrl\+K\):\n🔗 vera20k:\/\/join\//);
     expect(parseDeepLinkUrl('vera20k://join/Friday%20Night%204v4?key=pass123')).toEqual({
       kind: 'join',
       roomName: 'Friday Night 4v4',
@@ -611,6 +613,24 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
     expect(parseDeepLinkUrl('https://evil.example/join/room')).toBeNull();
     expect(parseDeepLinkUrl('vera20k://seed/INVALID')).toBeNull();
 
+    // 1b. A whole invite message pasted from Discord still yields its link,
+    // also when a single-line input drops the newlines or the link is in backticks.
+    const quoteInvite = buildDiscordRoomInviteText({
+      roomName: "POCTlK's_game",
+      mapName: '4_heck_freezes_over_ore_in_mid.map',
+      playersCount: 1,
+      maxPlayers: 30,
+      format: '15v15',
+      lang: 'en',
+    });
+    const expectedJoin = { kind: 'join', roomName: "POCTlK's_game", password: null };
+    expect(findDeepLinkInText(quoteInvite)).toMatchObject(expectedJoin);
+    expect(findDeepLinkInText(quoteInvite.replace(/\n/g, ''))).toMatchObject(expectedJoin);
+    expect(findDeepLinkInText("Join: `vera20k://join/POCTlK's_game` please")).toMatchObject(expectedJoin);
+    expect(findDeepLinkInText(seedInvite)).toMatchObject({ kind: 'seed', shareCode: 'VR1-8P-SNW-4242' });
+    expect(findDeepLinkInText('no link here')).toBeNull();
+    expect(findDeepLinkInText('vera20k://exec/calc.exe')).toBeNull();
+
     // 2. Seed deep link opens Random Map modal pre-filled with VR1 code
     await app.handleDeepLinkAction({
       kind: 'seed',
@@ -642,6 +662,15 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
     cmdInp.dispatchEvent(new Event('input'));
     cmdInp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     expect(document.querySelector<HTMLInputElement>('#modal-root #rm-code')?.value).toBe('VR1-4P-TMP-7777');
+    app.closeModal();
+
+    // 4b. Pasting a whole seed invite message into Command Palette works the same way
+    app.openCommandPalette();
+    const cmdInp2 = document.querySelector<HTMLInputElement>('#modal-root #cmd-inp')!;
+    cmdInp2.value = buildDiscordSeedInviteText({ label: 'Tmp', shareCode: 'VR1-4P-TMP-8888', lang: 'en' }).replace(/\n/g, '');
+    cmdInp2.dispatchEvent(new Event('input'));
+    cmdInp2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(document.querySelector<HTMLInputElement>('#modal-root #rm-code')?.value).toBe('VR1-4P-TMP-8888');
     app.closeModal();
 
     // 5. Room Studio Copy Discord Invite button copies formatted invite link

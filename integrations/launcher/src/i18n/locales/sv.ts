@@ -943,6 +943,7 @@ export const SV_LOCALE: ExtraLocaleBundle = {
     'Open Campaign': 'Öppna kampanj',
     'Open GitHub Releases': 'Öppna GitHub Releases',
     'Open Invite Link (vera20k://join | watch | seed)': 'Öppna inbjudningslänk (vera20k://join | watch | seed)',
+    '📋 Copy the link and paste it into the VERA20k launcher (Ctrl+K):': '📋 Kopiera länken och klistra in den i VERA20k-startprogrammet (Ctrl+K):',
     'Open Lobbies Browser': 'Öppna lobbybläddraren',
     'Open Logs Folder': 'Öppna loggmappen',
     'Open Maps Folder': 'Öppna kartmappen',

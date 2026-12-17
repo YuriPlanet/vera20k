@@ -943,6 +943,7 @@ export const KO_LOCALE: ExtraLocaleBundle = {
     'Open Campaign': '캠페인 열기',
     'Open GitHub Releases': 'GitHub 릴리스 열기',
     'Open Invite Link (vera20k://join | watch | seed)': '초대 링크 열기 (vera20k://join | watch | seed)',
+    '📋 Copy the link and paste it into the VERA20k launcher (Ctrl+K):': '📋 링크를 복사해 VERA20k 런처에 붙여넣으세요 (Ctrl+K):',
     'Open Lobbies Browser': '열린 로비 브라우저',
     'Open Logs Folder': '로그 폴더 열기',
     'Open Maps Folder': '맵 폴더 열기',

@@ -943,6 +943,7 @@ export const AR_LOCALE: ExtraLocaleBundle = {
     'Open Campaign': 'فتح الحملة',
     'Open GitHub Releases': 'فتح إصدارات GitHub',
     'Open Invite Link (vera20k://join | watch | seed)': 'فتح رابط دعوة (vera20k://join | watch | seed)',
+    '📋 Copy the link and paste it into the VERA20k launcher (Ctrl+K):': '📋 انسخ الرابط والصقه في مشغّل VERA20k (Ctrl+K):',
     'Open Lobbies Browser': 'متصفح الردهات المفتوحة',
     'Open Logs Folder': 'فتح مجلد السجلات',
     'Open Maps Folder': 'فتح مجلد الخرائط',

@@ -943,6 +943,7 @@ export const ZH_TW_LOCALE: ExtraLocaleBundle = {
     'Open Campaign': '開啟戰役',
     'Open GitHub Releases': '開啟 GitHub 釋出頁面',
     'Open Invite Link (vera20k://join | watch | seed)': '開啟邀請連結 (vera20k://join | watch | seed)',
+    '📋 Copy the link and paste it into the VERA20k launcher (Ctrl+K):': '📋 複製連結並貼到 VERA20k 啟動器 (Ctrl+K)：',
     'Open Lobbies Browser': '瀏覽開放大廳',
     'Open Logs Folder': '開啟日誌資料夾',
     'Open Maps Folder': '開啟地圖資料夾',
