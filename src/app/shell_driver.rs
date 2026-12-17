@@ -15,9 +15,6 @@ use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_chrome::ShellSlideKind;
 use crate::app::frontend::shell_layout::{self, ShellLayout};
 use crate::app::frontend::shell_transition;
-
-/// What a family dialog's teardown leads to once its slide-out has run.
-pub(crate) type ShellExitThen = Box<dyn FnOnce(&mut AppState)>;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::precedence::ScreenPage;
 use crate::app::input::state::MatchInputState;
@@ -50,6 +47,9 @@ use crate::ui::shell::page::PageCue;
 use crate::util::time::{Duration, Instant};
 use winit::event::KeyEvent;
 use winit::keyboard::{KeyCode, PhysicalKey};
+
+mod exit;
+pub(crate) use exit::ShellExitThen;
 
 /// The continuation owned by fullscreen movie playback: what the movie player
 /// hands back when the clip ends.
@@ -266,7 +266,7 @@ impl App {
             Some(CampaignScoreAction::CampaignEndContinue) => Self::leave_shell_dialog(
                 state,
                 ShellSlideKind::CampaignEnd,
-                crate::app::online_driver::coop_campaign_end_continue,
+                crate::app::online_driver::coop_return_to_shell,
             ),
             None => {}
         }
@@ -1374,9 +1374,13 @@ impl App {
             }
             Purpose::CampaignReplay(retry) => Self::answer_campaign_replay(state, retry, answer),
             Purpose::CampaignVictory(victory) => Self::advance_campaign_victory(state, *victory),
-            Purpose::AuthoredCampaignResult(choice) => {
-                crate::app::online_driver::stage_result_answer(state, choice, answer)
-            }
+            Purpose::AuthoredCampaignResult(index) => crate::app::online_driver::stage_result_event(
+                state,
+                crate::app::match_runtime::stage_result::StageEvent::Answered {
+                    index,
+                    response: answer,
+                },
+            ),
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             Purpose::UpdateOffer(_) => crate::app::updater::answer_offer(
                 &state.platform,
@@ -1693,14 +1697,6 @@ impl App {
         }
     }
 
-    pub(super) fn leave_shell_dialog(
-        state: &mut AppState,
-        kind: ShellSlideKind,
-        then: impl FnOnce(&mut AppState) + 'static,
-    ) {
-        Self::begin_leaving_shell_dialog(state, kind, false, Box::new(then));
-    }
-
     pub(super) fn leave_network_setup_dialog(
         state: &mut AppState,
         dialog: crate::ui::multiplayer_setup::SetupDialog,
@@ -1808,11 +1804,10 @@ impl App {
                 );
             }
         };
-        Self::begin_leaving_shell_dialog(
+        Self::leave_shell_dialog(
             state,
             from,
-            false,
-            Box::new(move |state| {
+            move |state| {
                 let crate::app::loading::pump::ReplayLaunch {
                     from,
                     replay,
@@ -1858,84 +1853,8 @@ impl App {
                     .match_diagnostics
                     .begin_playback(replay, None, sha256);
                 super::loading::pump::begin_loading(state, loading);
-            }),
+            },
         );
-    }
-
-    pub(super) fn leave_shell_dialog_for_network_start(
-        state: &mut AppState,
-        dialog: crate::ui::multiplayer_setup::SetupDialog,
-        agreed_seed: u32,
-    ) {
-        Self::begin_leaving_shell_dialog(
-            state,
-            ShellSlideKind::NetworkSetup(dialog),
-            true,
-            Box::new(move |state| crate::app::online_driver::setup::commit_start(state, agreed_seed)),
-        );
-    }
-
-    fn begin_leaving_shell_dialog(
-        state: &mut AppState,
-        kind: ShellSlideKind,
-        network_start: bool,
-        then: ShellExitThen,
-    ) {
-        use crate::app::frontend::shell_transition::{ShellExitStart, begin_shell_exit};
-        let (shell_exit, ctx) = state.frontend.split_shell_exit();
-        match begin_shell_exit(
-            &state.renderer.gpu,
-            &state.shell_art,
-            &ctx,
-            shell_exit,
-            &state.movie_player,
-            &state.movies,
-            &state.shell_layout,
-            &state.match_state.session,
-            state.match_state.session_mode(),
-            kind,
-            network_start,
-            then,
-        ) {
-            ShellExitStart::Sliding => {
-                play_ui_sounds(
-                    crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        ),
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
-                    ),
-                    state.process_assets.audio_catalog(),
-                    &mut state.audio.sfx_player,
-                    UiSound::GuiMoveOut.into(),
-                );
-            }
-            ShellExitStart::Immediate(then) => then(state),
-            ShellExitStart::AlreadyLeaving => {}
-        }
-    }
-
-    pub(super) fn drive_shell_exit(state: &mut AppState) {
-        let hidden_online_start =
-            Self::online_start_runs_while_hidden(&state.platform, &state.match_state);
-        let (shell_exit, ctx) = state.frontend.split_shell_exit();
-        if let Some(then) = crate::app::frontend::shell_transition::advance_shell_exit(
-            &state.shell_art,
-            &ctx,
-            shell_exit,
-            &state.movie_player,
-            &state.movies,
-            &state.shell_layout,
-            &state.match_state.session,
-            state.match_state.session_mode(),
-            &mut state.audio.sfx_player,
-            hidden_online_start,
-            Instant::now(),
-        ) {
-            then(state);
-        }
     }
 
     pub(super) fn handle_single_player_shell_action(

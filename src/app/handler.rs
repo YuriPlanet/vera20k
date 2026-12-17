@@ -28,7 +28,9 @@ use super::{
 use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
+use crate::app::input::coop_score::CoopScoreInput;
 use crate::app::maps::Maps;
+use crate::app::shell_saved_games::SavedGameInput;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::pause_menu::InGameMenuState;
 use crate::ui::shell::controller::DialogController;
@@ -640,7 +642,7 @@ impl App {
                         pressed,
                     ),
                 };
-                Self::apply_saved_game_input(state, results);
+                Self::saved_game_input(state, SavedGameInput::Results(results));
             }
             ScreenPage::Wol if left => match down {
                 None => Self::handle_wol_mouse_move(state),
@@ -658,48 +660,13 @@ impl App {
                     Self::handle_shell_message_box_mouse(state, down == Some(true));
                 }
             }
-            ScreenPage::CoopScore => match edge {
-                None => {
-                    let mut sounds = UiSounds::default();
-                    let rules = crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        ),
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
-                    );
-                    crate::app::input::coop_score::cursor_moved(
-                        &state.renderer,
-                        &state.frontend.scores,
-                        &state.frontend.multiplayer_shell_runtime,
-                        &mut state.dialogs,
-                        &state.shell_layout,
-                        &state.match_state.session,
-                        &state.match_state.sim_runtime,
-                        &state.match_state.input,
-                        rules,
-                        &state.strings,
-                        &mut sounds,
-                    );
-                    play_ui_sounds(
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        state.process_assets.audio_catalog(),
-                        &mut state.audio.sfx_player,
-                        sounds,
-                    );
-                }
-                Some((button, edge)) => {
-                    crate::app::online_driver::coop_score_mouse(state, button, edge.is_pressed())
-                }
-            },
+            ScreenPage::CoopScore => crate::app::online_driver::coop_score_input(
+                state,
+                match edge {
+                    None => CoopScoreInput::Move,
+                    Some((button, edge)) => CoopScoreInput::Button(button, edge.is_pressed()),
+                },
+            ),
             ScreenPage::CampaignScore if left => Self::handle_campaign_score_mouse(state, down),
             ScreenPage::Score if left => Self::handle_score_shell_mouse(state, down),
             ScreenPage::Skirmish if left => skirmish(state),
@@ -956,15 +923,14 @@ impl App {
                 return;
             }
             InputLayer::Page(ModalPage::Keyboard) => {
-                use crate::app::menus_driver;
-                match input {
-                    Input::Key(event) => menus_driver::keyboard_key(state, event),
-                    Input::Move => menus_driver::keyboard_cursor_moved(state),
-                    Input::Button(button, edge) => {
-                        menus_driver::keyboard_mouse(state, button, edge.is_pressed())
-                    }
-                    Input::Wheel(lines) => menus_driver::keyboard_wheel(state, lines),
-                }
+                use crate::app::input::keyboard::KeyboardInput;
+                let input = match input {
+                    Input::Key(event) => KeyboardInput::Key(event),
+                    Input::Move => KeyboardInput::Move,
+                    Input::Button(button, edge) => KeyboardInput::Button(button, edge.is_pressed()),
+                    Input::Wheel(lines) => KeyboardInput::Wheel(lines),
+                };
+                crate::app::menus_driver::keyboard_input(state, input);
                 return;
             }
             // The open box takes the input; the update offer's change list
@@ -1341,7 +1307,10 @@ impl App {
             return true;
         }
         if state.frontend.main_menu.keyboard_dialog().is_some() {
-            crate::app::menus_driver::keyboard_cancel(state);
+            crate::app::menus_driver::keyboard_input(
+                state,
+                crate::app::input::keyboard::KeyboardInput::Cancel,
+            );
             return true;
         }
         if state.frontend.mods.name_dialog().is_some() {
@@ -1615,16 +1584,22 @@ impl App {
                 match state.saved_games.browser() {
                     Some(browser) if browser.prompt.is_some() => {
                         use crate::ui::shell::saved_file_input::BrowserInputResult;
-                        Self::apply_saved_game_input(
+                        Self::saved_game_input(
                             state,
-                            vec![BrowserInputResult::PromptAnswer(false)],
+                            SavedGameInput::Results(vec![BrowserInputResult::PromptAnswer(false)]),
                         );
                         state.platform.window.request_redraw();
                     }
                     Some(browser) if browser.is_naming_conversion() => {
-                        Self::saved_game_key(state, Some(KeyCode::Escape), None);
+                        Self::saved_game_input(
+                            state,
+                            SavedGameInput::Key {
+                                code: Some(KeyCode::Escape),
+                                text: None,
+                            },
+                        );
                     }
-                    _ => Self::close_saved_game_browser(state),
+                    _ => Self::saved_game_input(state, SavedGameInput::Close),
                 }
             }
             ScreenPage::Skirmish => Self::handle_skirmish_back(state),
@@ -1724,10 +1699,9 @@ impl App {
             // The co-op result page's sidebar-bottom Quit is what BACK means
             // there: Continue readies the next round, which is a forward
             // action, not a back.
-            ScreenPage::CoopScore => crate::app::online_driver::coop_apply_action(
-                state,
-                crate::ui::coop_score_shell::CoopScoreAction::Quit,
-            ),
+            ScreenPage::CoopScore => {
+                crate::app::online_driver::coop_score_input(state, CoopScoreInput::Back)
+            }
             // A result with no native score page leaves as its menu does.
             ScreenPage::ResultCard => Self::leave_mission_result_screen(state),
             // `android_back_consumes` admits only the pages above.
@@ -1900,7 +1874,12 @@ impl App {
                 }
                 return;
             }
-            ScreenPage::CoopScore => return crate::app::online_driver::coop_score_key(state, event),
+            ScreenPage::CoopScore => {
+                return crate::app::online_driver::coop_score_input(
+                    state,
+                    CoopScoreInput::Key(event),
+                );
+            }
             ScreenPage::Campaign if state.process_assets.client_campaigns().is_some() => {
                 if pressed
                     && let PhysicalKey::Code(code) = event.physical_key
@@ -2264,7 +2243,13 @@ impl App {
             // the in-game dialog alike.
             ScreenPage::LoadSavedGame | ScreenPage::InGameShell(InGameMenuState::SavedGame(_)) => {
                 if pressed {
-                    Self::saved_game_key(state, Some(code), event.text.as_deref());
+                    Self::saved_game_input(
+                        state,
+                        SavedGameInput::Key {
+                            code: Some(code),
+                            text: event.text.as_deref(),
+                        },
+                    );
                 }
                 return;
             }

@@ -51,6 +51,7 @@ use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
 #[cfg(not(target_os = "android"))]
 use crate::app::maps::Maps;
+use crate::app::shell_saved_games::SavedGameInput;
 use crate::ui::shell::geom::RectPx;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::Ime;
@@ -1070,7 +1071,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
         // The saved-game loop takes the key on the menu's page and in the
         // in-game dialog alike.
         GuiScreen::LoadSavedGame | GuiScreen::InGameSavedGame => {
-            crate::app::App::saved_game_key(state, code, text)
+            crate::app::App::saved_game_input(state, SavedGameInput::Key { code, text })
         }
         GuiScreen::ModName => {
             let on_mods_page = crate::app::input::precedence::route_page(
@@ -1451,18 +1452,27 @@ fn commit(state: &mut AppState, text: &str) {
                         .map_or(0, |browser| browser.edit().units.len()),
                     _ => 0,
                 };
-                crate::app::App::saved_game_key(state, Some(winit::keyboard::KeyCode::End), None);
+                let key = |code: winit::keyboard::KeyCode| SavedGameInput::Key {
+                    code: Some(code),
+                    text: None,
+                };
+                crate::app::App::saved_game_input(state, key(winit::keyboard::KeyCode::End));
                 for _ in 0..clear_len {
-                    crate::app::App::saved_game_key(
+                    crate::app::App::saved_game_input(
                         state,
-                        Some(winit::keyboard::KeyCode::Backspace),
-                        None,
+                        key(winit::keyboard::KeyCode::Backspace),
                     );
                 }
             }
             #[cfg(not(target_os = "horizon"))]
             let _ = target;
-            crate::app::App::saved_game_key(state, None, Some(text));
+            crate::app::App::saved_game_input(
+                state,
+                SavedGameInput::Key {
+                    code: None,
+                    text: Some(text),
+                },
+            );
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::PlayProfiles) => {

@@ -16,6 +16,7 @@ use crate::app::diagnostics::shell_capture::host::{
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::shell_transition::{hold_shell_exit_for_capture, shell_exit_kind_wave};
 use crate::app::frontend::state::FrontendState;
+use crate::app::input::keyboard::KeyboardInput;
 use crate::app::loading::pump::{
     LoadingScreen, NextLoadingFrame, loading_campaign_startup, loading_map_source,
     network_loading_presentation, next_native_loading_frame,
@@ -343,7 +344,10 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::ApplySavedGameInput(results) => {
-                App::apply_saved_game_input(state, results);
+                App::saved_game_input(
+                    state,
+                    crate::app::shell_saved_games::SavedGameInput::Results(results),
+                );
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::ApplySkirmishLeave(leave) => {
@@ -709,11 +713,14 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::KeyboardCursorMoved => {
-                crate::app::menus_driver::keyboard_cursor_moved(state);
+                crate::app::menus_driver::keyboard_input(state, KeyboardInput::Move);
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::KeyboardMouse { button, pressed } => {
-                crate::app::menus_driver::keyboard_mouse(state, button, pressed);
+                crate::app::menus_driver::keyboard_input(
+                    state,
+                    KeyboardInput::Button(button, pressed),
+                );
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::SaveGame {
@@ -740,11 +747,23 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::CoopScoreMouse { button, pressed } => {
-                crate::app::online_driver::coop_score_mouse(state, button, pressed);
+                crate::app::online_driver::coop_score_input(
+                    state,
+                    crate::app::input::coop_score::CoopScoreInput::Button(button, pressed),
+                );
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::CoopServiceEvent(event) => {
-                crate::app::online_driver::coop_service_event(state, *event)?;
+                let difficulty = state
+                    .frontend
+                    .multiplayer_shell_runtime
+                    .cooperative_difficulty();
+                let step = state
+                    .match_state
+                    .session
+                    .cooperative_round_event(*event, difficulty)?;
+                crate::app::online_driver::coop_round_step(state, step);
+                state.platform.window.request_redraw();
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::LanApplyStep(step) => {

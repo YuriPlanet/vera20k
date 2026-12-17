@@ -872,7 +872,12 @@ impl App {
         }
         crate::app::lan_service_driver::poll(state, scenario_now_ms);
         crate::app::match_runtime::narrative_driver::service(state, scenario_now_ms);
-        crate::app::online_driver::stage_result_poll(state, scenario_now_ms);
+        crate::app::online_driver::stage_result_event(
+            state,
+            crate::app::match_runtime::stage_result::StageEvent::Poll {
+                now_ms: scenario_now_ms,
+            },
+        );
         Self::poll_external_launch_progress(
             &mut state.external_launch,
             state.frontend.chrome.screen(),
@@ -2664,7 +2669,6 @@ impl App {
                 &state.process_assets,
             );
         }
-        Self::update_saved_game_browser(state, false);
         // Input routes to these same pages (`input::precedence`).
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
@@ -2673,6 +2677,16 @@ impl App {
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
+        );
+        crate::app::shell_saved_games::update_in_game_browser(
+            &state.platform,
+            &state.renderer,
+            state.frontend.chrome.screen(),
+            &state.match_state.sim_runtime,
+            &state.match_state.match_presentation,
+            &mut state.match_state.menus,
+            rules,
+            &state.settings,
         );
         let (page, screen_page) = crate::app::input::precedence::presented(
             &state.platform,

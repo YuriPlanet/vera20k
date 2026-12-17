@@ -10,7 +10,8 @@ pub(super) fn poll(state: &mut AppState, now: u32) -> bool {
     {
         return false;
     }
-    crate::app::online_driver::coop_poll_start_deadline(state, now);
+    let step = state.match_state.session.poll_cooperative_round_start(now);
+    crate::app::online_driver::coop_round_step(state, step);
     if state.match_state.session.cooperative_round().is_none() {
         return false;
     }
@@ -31,8 +32,20 @@ pub(super) fn poll(state: &mut AppState, now: u32) -> bool {
         );
         match decoded {
             Ok(Some(event)) => {
-                if let Err(error) = crate::app::online_driver::coop_service_event(state, event) {
-                    log::debug!("Ignored co-op round packet: {error:#}");
+                let difficulty = state
+                    .frontend
+                    .multiplayer_shell_runtime
+                    .cooperative_difficulty();
+                match state
+                    .match_state
+                    .session
+                    .cooperative_round_event(event, difficulty)
+                {
+                    Ok(step) => {
+                        crate::app::online_driver::coop_round_step(state, step);
+                        state.platform.window.request_redraw();
+                    }
+                    Err(error) => log::debug!("Ignored co-op round packet: {error:#}"),
                 }
             }
             Ok(None) => {}

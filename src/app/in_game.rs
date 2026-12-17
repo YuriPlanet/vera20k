@@ -1555,7 +1555,10 @@ impl App {
                 crate::app::online_driver::coop_open_result(state, victory)
             }
             ScenarioExitDestination::AuthoredCampaignResult(outcome) => {
-                crate::app::online_driver::stage_result_open(state, outcome)
+                crate::app::online_driver::stage_result_event(
+                    state,
+                    crate::app::match_runtime::stage_result::StageEvent::Finished(outcome),
+                )
             }
             ScenarioExitDestination::MainMenu => {
                 Self::return_to_main_menu(state);
