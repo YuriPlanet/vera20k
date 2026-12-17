@@ -1,7 +1,5 @@
 //! Evidence-bounded cloak and disguise runtime producers.
 
-use std::collections::BTreeMap;
-
 use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
 use crate::sim::timer::CdTimer;
@@ -599,119 +597,43 @@ impl CloakRuntime {
     }
 }
 
-/// World-owned entity→CloakRuntime records. The entity's cloak box is a
-/// derived read/save cache; this table is the only gameplay writer.
-#[derive(Debug, Clone, Default)]
-pub struct CloakStore {
-    records: BTreeMap<u64, CloakRuntime>,
-}
-
-impl CloakStore {
-    pub(crate) fn records(&self) -> &BTreeMap<u64, CloakRuntime> {
-        &self.records
-    }
-
-    pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, CloakRuntime>) {
-        self.records = records;
-    }
-}
-
-impl ObjectSubstrate {
+impl EntityStore {
     pub(crate) fn cloak(&self, id: u64) -> Option<&CloakRuntime> {
-        self.cloaks
-            .records
-            .get(&id)
-            .or_else(|| self.entities.get(id)?.cloak())
+        self.get(id)?.cloak()
     }
 
+    /// Keep a read-only tick from waking an actor. A changed cloak goes
+    /// through the same entity mutation boundary as other attachments.
     pub(crate) fn update_cloak<T>(
         &mut self,
         id: u64,
         update: impl FnOnce(&mut CloakRuntime) -> T,
     ) -> Option<T> {
-        if !self.cloaks.records.contains_key(&id) {
-            self.import_cloak_cache(id);
-        }
-        let result = update(self.cloaks.records.get_mut(&id)?);
-        let cloak = *self.cloaks.records.get(&id)?;
-        if self.entities.get(id).and_then(|entity| entity.cloak()) == Some(&cloak) {
-            return Some(result);
-        }
-        if let Some(entity) = self.entities.get_mut(id) {
-            if let Some(cached) = entity.cloak_mut() {
-                *cached = cloak;
-            } else {
-                entity.install_cloak(Some(Box::new(cloak)));
-            }
+        let old = *self.cloak(id)?;
+        let mut next = old;
+        let result = update(&mut next);
+        if next != old {
+            *self.get_mut(id)?.cloak_mut()? = next;
         }
         Some(result)
     }
 
     pub(crate) fn install_cloak_record(&mut self, id: u64, cloak: CloakRuntime) {
-        let Some(entity) = self.entities.get_mut(id) else {
-            return;
-        };
-        self.cloaks.records.insert(id, cloak);
-        entity.install_cloak(Some(Box::new(cloak)));
+        if let Some(entity) = self.get_mut(id) {
+            entity.install_cloak(Some(Box::new(cloak)));
+        }
     }
 
     pub(crate) fn install_cloak_state(&mut self, id: u64, current_frame: i32, fully_cloaked: bool) {
-        let Some(mut cloak) = self.cloak(id).copied() else {
-            let mut cloak = CloakRuntime::new(current_frame);
-            if fully_cloaked {
-                cloak.establish_unlimbo_fully_cloaked();
-            }
-            self.install_cloak_record(id, cloak);
-            return;
+        let mut cloak = match self.cloak(id) {
+            Some(_) if !fully_cloaked => return,
+            Some(&cloak) => cloak,
+            None => CloakRuntime::new(current_frame),
         };
         if fully_cloaked {
             cloak.establish_unlimbo_fully_cloaked();
-            self.install_cloak_record(id, cloak);
         }
-    }
-
-    pub(crate) fn install_cloak_if_absent(&mut self, id: u64, current_frame: i32) {
-        if self.cloak(id).is_some() {
-            return;
-        }
-        self.install_cloak_record(id, CloakRuntime::new(current_frame));
-    }
-
-    pub(crate) fn import_cloak_cache(&mut self, id: u64) {
-        if let Some(cloak) = self
-            .entities
-            .get(id)
-            .and_then(|entity| entity.cloak())
-            .copied()
-        {
-            self.cloaks.records.insert(id, cloak);
-        }
-    }
-
-    pub(crate) fn remove_cloak(&mut self, id: u64) {
-        self.cloaks.records.remove(&id);
-        if let Some(entity) = self.entities.get_mut(id) {
-            entity.install_cloak(None);
-        }
-    }
-
-    #[cfg(debug_assertions)]
-    pub(crate) fn debug_assert_cloaks(&self) {
-        for (id, entity) in self.entities.iter_sorted() {
-            debug_assert_eq!(
-                entity.cloak().copied(),
-                self.cloaks.records.get(&id).copied(),
-                "cloak cache differs from its authoritative record"
-            );
-        }
-        debug_assert_eq!(
-            self.cloaks.records.len(),
-            self.entities
-                .iter_sorted()
-                .filter(|(_, entity)| entity.cloak().is_some())
-                .count(),
-            "cloak table contains a missing entity"
-        );
+        self.install_cloak_record(id, cloak);
     }
 }
 
@@ -1527,7 +1449,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cloak_table_owns_writes_and_clears_the_entity_cache() {
+    fn the_entity_and_store_borrow_the_same_cloak_through_updates_and_removal() {
         let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
         let id = sim
             .construct_object_limbo_at_height(
@@ -1542,23 +1464,26 @@ mod tests {
             )
             .unwrap();
         sim.substrate
+            .entities
             .install_cloak_record(id, CloakRuntime::new(10));
-        sim.substrate.update_cloak(id, |cloak| {
+        sim.substrate.entities.update_cloak(id, |cloak| {
             cloak.set_state_for_test(2);
             cloak.set_depth_for_test(7);
         });
-        let cached = sim
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity.cloak())
-            .expect("derived cache");
-        assert_eq!(cached.state(), 2);
-        assert_eq!(cached.depth(), 7);
-        assert_eq!(sim.substrate.cloak(id), Some(cached));
+        let visible = sim.substrate.entities.get(id).unwrap().cloak().unwrap();
+        assert_eq!(visible.state(), 2);
+        assert_eq!(visible.depth(), 7);
+        assert!(std::ptr::eq(
+            sim.substrate.entities.cloak(id).unwrap(),
+            visible
+        ));
 
-        sim.substrate.remove_cloak(id);
-        assert!(sim.substrate.cloak(id).is_none());
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .install_cloak(None);
+        assert!(sim.substrate.entities.cloak(id).is_none());
         assert!(
             sim.substrate
                 .entities
@@ -1583,12 +1508,12 @@ mod tests {
                 &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
-        assert!(sim.substrate.cloak(id).is_none());
+        assert!(sim.substrate.entities.cloak(id).is_none());
 
-        sim.substrate.install_cloak_state(id, 10, true);
+        sim.substrate.entities.install_cloak_state(id, 10, true);
 
         assert_eq!(
-            sim.substrate.cloak(id).map(|cloak| cloak.state()),
+            sim.substrate.entities.cloak(id).map(|cloak| cloak.state()),
             Some(2),
             "UnitClass::Unlimbo establishes state 2 on a new runtime"
         );

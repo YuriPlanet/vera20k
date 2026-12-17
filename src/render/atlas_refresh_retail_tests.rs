@@ -201,7 +201,7 @@ fn retail_atlas_refresh_costs() {
         "initial sprite atlas: {:.0} ms, {} sprites on {} pages",
         ms(started.elapsed()),
         sprites.sprite_count(),
-        sprites.page_count()
+        sprites.pages().len()
     );
 
     let max_texture_dimension_2d = device.limits().max_texture_dimension_2d;
@@ -347,14 +347,14 @@ fn retail_atlas_refresh_costs() {
             ms(this_thread),
             ms(published),
             sprites.sprite_count(),
-            sprites.page_count(),
+            sprites.pages().len(),
             units.sprite_count(),
-            units.page_count()
+            units.pages().len()
         );
         started
     };
     let mut growth = EntityAtlasGrowth::default();
-    let resident_pages = sprites.page_count();
+    let resident_pages = sprites.pages().len();
     let before = sprites.sprite_count();
     let (mut sprites, mut units) = (Some(sprites), Some(units));
     assert!(grow(
@@ -366,7 +366,7 @@ fn retail_atlas_refresh_costs() {
     ));
     let grown_sprites = sprites.as_ref().unwrap();
     assert!(grown_sprites.sprite_count() > before);
-    let growth_pages = grown_sprites.page_count() - resident_pages;
+    let growth_pages = grown_sprites.pages().len() - resident_pages;
     assert!(growth_pages <= 1, "one growth page holds one refresh");
     assert_eq!(
         covers(sim, grown_sprites, units.as_ref().unwrap()),
@@ -558,8 +558,7 @@ fn retail_atlas_refresh_costs() {
     admit(sim, &mut loaded_units);
     let loaded_units = loaded_units.expect("map-load unit atlas of the grown world");
     assert!(
-        units.admitted_keys() == loaded_units.admitted_keys(),
+        units.same_model_frames(&loaded_units),
         "the admissions hold the keys a map load of the same world admits"
     );
-    assert_eq!(units.frame_counts, loaded_units.frame_counts);
 }

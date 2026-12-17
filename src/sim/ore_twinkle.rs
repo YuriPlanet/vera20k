@@ -17,9 +17,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::particles::gas::initialize_gas_cloud_system;
 use crate::sim::projectile::ProjectileStore;
-use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
@@ -87,9 +85,7 @@ impl Simulation {
             &mut self.post_load_particle_system_constructed,
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
-            &mut self.waves,
             self.map.resolved_terrain.as_ref(),
-            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             rules,
         )
@@ -108,9 +104,7 @@ pub fn construct_post_load_particle_system_id(
     post_load_particle_system_constructed: &mut crate::sim::ore_twinkle::PostLoadGasCloud,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     terrain: Option<&ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
 ) -> bool {
@@ -129,9 +123,7 @@ pub fn construct_post_load_particle_system_id(
         native_unique_ids_slot,
         lifecycle_test_events,
         projectiles,
-        waves,
         terrain,
-        smudge_grid,
         alpha_shapes,
         rules,
     )
@@ -191,9 +183,7 @@ impl Simulation {
                 &mut self.post_load_particle_system_constructed,
                 &mut self.lifecycle_test_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 self.map.resolved_terrain.as_ref(),
-                self.map.smudge_grid.as_ref(),
                 &mut self.alpha_shapes,
                 rules,
             ),

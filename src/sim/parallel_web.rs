@@ -3,6 +3,11 @@ pub fn map<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<
     items.iter().map(work).collect()
 }
 
+/// Give each worker exclusive access to an item. Collect in input order.
+pub fn map_mut<T: Send, R: Send>(items: &mut [T], work: impl Fn(&mut T) -> R + Sync) -> Vec<R> {
+    items.iter_mut().map(&work).collect()
+}
+
 /// Reuse both columns and fill them in the same order.
 pub fn map_pairs<T: Sync, A: Send, B: Send>(
     items: &[T],
@@ -94,10 +99,18 @@ pub const fn pool_threads() -> usize {
     1
 }
 
-#[cfg(all(test, tests_sim_base, not(target_arch = "wasm32")))]
+#[cfg(all(test, tests_sim_execution, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use crate::sim::parallel as native;
+
+    #[test]
+    fn serial_drop_releases_the_frame_before_returning() {
+        let frame = std::sync::Arc::new(());
+        let observer = std::sync::Arc::downgrade(&frame);
+        drop_on_pool(frame);
+        assert!(observer.upgrade().is_none());
+    }
 
     #[test]
     fn serial_work_preserves_native_order_and_completion() {
@@ -169,6 +182,15 @@ mod tests {
             native::filter_map_indices(17, |x| (x % 3 == 0).then_some(x * 2))
         );
         let (mut serial, mut pooled) = (input, input);
+        let update = |x: &mut i32| {
+            *x *= 3;
+            *x - 1
+        };
+        assert_eq!(
+            map_mut(&mut serial, update),
+            native::map_mut(&mut pooled, update)
+        );
+        assert_eq!(serial, pooled);
         for_each_mut(&mut serial, |x| *x += 1);
         native::for_each_mut(&mut pooled, |x| *x += 1);
         assert_eq!(serial, pooled);

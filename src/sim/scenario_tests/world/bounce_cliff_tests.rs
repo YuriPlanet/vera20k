@@ -5,7 +5,6 @@ use crate::sim::world::bounce_terrain::test_fixture::{fixture, fixture_rules};
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::sim::bounce::{BounceOutcome, BounceState};
 use crate::sim::world::sim_combat_commit::receive_own_health_c4;
-use crate::sim::world::sim_object_admission::emit_debris_voxel;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 use serde_json::Value;
 
@@ -193,18 +192,7 @@ fn native_physical_hills_tyre_constructor_flight_and_host_retirement() {
     let kind = rules.voxel_anim_type_id_by_name("TIRE").unwrap();
     let origin = &native["input"]["source_coord"];
     let (_, draws) = crate::sim::rng::trace_draws(|| {
-        { let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); emit_debris_voxel(
-            __tp.substrate,
-            &*__tp.interner,
-            __tp.terrain_objects,
-            __tp.scenario_rng,
-            __tp.native_unique_ids,
-            __tp.lifecycle_test_events,
-            __tp.projectiles,
-            __tp.waves,
-            &*__tp_map.resolved_terrain,
-            __tp_map.smudge_grid.as_ref(),
-            __tp.alpha_shapes,
+        sim.emit_debris_voxel(
             kind,
             rules.voxel_anim_type(kind),
             None,
@@ -216,7 +204,7 @@ fn native_physical_hills_tyre_constructor_flight_and_host_retirement() {
             true,
             &mut Vec::new(),
             rules,
-        ) }
+        )
         .unwrap();
     });
     let raw: Vec<_> = draws.iter().map(|draw| draw["value"].clone()).collect();

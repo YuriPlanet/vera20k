@@ -137,7 +137,7 @@ pub fn slope_matrix(slope: u8) -> Option<[NativeF32Bits; 12]> {
 /// Unlike a normalized/shortest-path SLERP, this uses the initialized original
 /// quaternions unchanged and does not normalize the result. Native controls:
 /// `tools/native_slope.py --blend` / `tools/native_slope_blend.json`.
-pub(crate) fn blend_matrix(
+pub(super) fn blend_matrix(
     from: u8,
     to: u8,
     phase: NativeF64Bits,
@@ -211,7 +211,7 @@ fn quaternion_slerp(
     Ok(result)
 }
 
-#[cfg(all(test, tests_map))]
+#[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
 

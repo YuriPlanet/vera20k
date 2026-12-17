@@ -1347,6 +1347,7 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     // once loading begins and the install replaces them, so free them before
     // this load builds its own.
     state.match_state.match_presentation.drop_outgoing_map_atlases();
+    state.renderer.unit_frame.zshape_skips().forget_frames();
     // Release any bind groups the kept terrain layer holds on those outgoing
     // atlases and their HD twins so GPU memory actually frees before the new
     // match allocates its own.

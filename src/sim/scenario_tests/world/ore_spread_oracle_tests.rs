@@ -67,6 +67,43 @@ fn world(
     (sim, rules, registry)
 }
 
+fn tick_growth(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    registry: &crate::rules::overlay_types::OverlayTypeRegistry,
+) {
+    let playfield_bounds = sim.playfield_bounds();
+    let playfield_size_height = sim.playfield_size_height();
+    let object_placement_scope_depth = sim.object_placement_scope_depth();
+    let parts = sim.test_parts_owners_mut();
+    tick_ore_growth_rungs(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        parts.substrate,
+        parts.interner,
+        parts.terrain_objects,
+        parts.ore_growth_config,
+        parts.ore_growth_state,
+        parts.session,
+        parts.debug_tools,
+        parts.scenario_rng,
+        parts.native_unique_ids,
+        parts.load_objects,
+        parts.lifecycle_test_events,
+        parts.sound_events,
+        parts.lighting_sources,
+        parts.projectiles,
+        parts.houses,
+        parts.map,
+        parts.dirty_cells,
+        parts.alpha_shapes,
+        rules,
+        Some(registry),
+    )
+    .unwrap();
+}
+
 #[test]
 fn ore_rung_publishes_native_cell_attributes_before_live_object_turns() {
     let corpus = corpus();
@@ -80,33 +117,7 @@ fn ore_rung_publishes_native_cell_attributes_before_live_object_turns() {
     let name = row["input"]["name"].as_str().unwrap();
     sim.test_parts_mut().session
         .set_binary_frame_for_test(row["input"]["frame"].as_i64().unwrap() as u32);
-    { let __h_0_playfield_bounds = sim.playfield_bounds(); let __h_0_playfield_size_height = sim.playfield_size_height(); let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth(); let __tp = sim.test_parts_owners_mut(); tick_ore_growth_rungs(
-        __h_0_playfield_bounds,
-        __h_0_playfield_size_height,
-        __h_0_object_placement_scope_depth,
-        __tp.substrate,
-        __tp.interner,
-        __tp.terrain_objects,
-        &*__tp.ore_growth_config,
-        __tp.ore_growth_state,
-        &*__tp.session,
-        &*__tp.debug_tools,
-        __tp.scenario_rng,
-        __tp.native_unique_ids,
-        __tp.load_objects,
-        __tp.lifecycle_test_events,
-        __tp.sound_events,
-        __tp.lighting_sources,
-        __tp.projectiles,
-        __tp.waves,
-        &*__tp.houses,
-        __tp.map,
-        __tp.dirty_cells,
-        __tp.alpha_shapes,
-        &rules,
-        Some(&registry),
-    ) }
-    .unwrap();
+    tick_growth(&mut sim, &rules, &registry);
     compare_overlay_state(&sim, &row["steps"][0]["state"], name);
     compare_dummy(
         sim.test_parts().map.resolved_terrain.as_ref().unwrap(),
@@ -337,33 +348,7 @@ fn ore_rung_spreads_no_ore_under_a_landed_aircraft() {
                 "the aircraft stands landed on the cell"
             );
         }
-        { let __h_0_playfield_bounds = sim.playfield_bounds(); let __h_0_playfield_size_height = sim.playfield_size_height(); let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth(); let __tp = sim.test_parts_owners_mut(); tick_ore_growth_rungs(
-            __h_0_playfield_bounds,
-            __h_0_playfield_size_height,
-            __h_0_object_placement_scope_depth,
-            __tp.substrate,
-            __tp.interner,
-            __tp.terrain_objects,
-            &*__tp.ore_growth_config,
-            __tp.ore_growth_state,
-            &*__tp.session,
-            &*__tp.debug_tools,
-            __tp.scenario_rng,
-            __tp.native_unique_ids,
-            __tp.load_objects,
-            __tp.lifecycle_test_events,
-            __tp.sound_events,
-            __tp.lighting_sources,
-            __tp.projectiles,
-            __tp.waves,
-            &*__tp.houses,
-            __tp.map,
-            __tp.dirty_cells,
-            __tp.alpha_shapes,
-            &rules,
-            Some(&registry),
-        ) }
-        .unwrap();
+        tick_growth(&mut sim, &rules, &registry);
         sim.test_parts().map
             .overlay_grid
             .as_ref()

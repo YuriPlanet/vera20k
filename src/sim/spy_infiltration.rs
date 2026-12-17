@@ -64,7 +64,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::owner_is_human;
-use crate::sim::world::reset_shroud_for_owner;
+use crate::sim::world::shroud_refresh::house_maps;
 use crate::util::native_x87::NativeF32Bits;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -276,26 +276,25 @@ pub(crate) fn infiltrate_building(
             .get(&owner)
             .is_some_and(|house| house.spy_sat_active());
         if !owner_spy_sat {
-            reset_shroud_for_owner(
+            house_maps(
                 playfield_bounds,
                 playfield_size_height,
                 object_placement_scope_depth,
-                &mut *substrate,
+                substrate,
                 interner,
                 session,
-                &mut *fog,
+                fog,
                 alliances,
-                &mut *houses,
+                houses,
                 reveal_viewers,
                 path_grid_slot,
                 resolved_terrain,
-                &mut *native_allocated_cell_cursor_slot,
-                &mut *dirty_cells,
-                &mut *power_states,
+                native_allocated_cell_cursor_slot,
+                dirty_cells,
+                power_states,
                 triggers,
-                owner,
-                rules,
-            );
+            )
+            .set_explored(owner, false, rules);
         }
         InfiltrationEffect::Radar { owner_spy_sat }
     } else if object.power > 0 {
@@ -451,26 +450,25 @@ pub(crate) fn ares_infiltrated_by(
     };
     if spy.reset_radar {
         if !spy_sat(&*houses_owner) {
-            reset_shroud_for_owner(
+            house_maps(
                 playfield_bounds,
                 playfield_size_height,
                 object_placement_scope_depth,
-                &mut *substrate,
+                substrate,
                 interner,
                 session,
-                &mut *fog,
+                fog,
                 alliances,
-                &mut *houses_owner,
+                houses_owner,
                 reveal_viewers,
                 path_grid_slot,
                 resolved_terrain,
-                &mut *native_allocated_cell_cursor_slot,
-                &mut *dirty_cells,
-                &mut *power_states,
+                native_allocated_cell_cursor_slot,
+                dirty_cells,
+                power_states,
                 triggers,
-                owner,
-                rules,
-            );
+            )
+            .set_explored(owner, false, rules);
         }
         arms.radar_reset = Some(spy_sat(&*houses_owner));
     }

@@ -743,7 +743,6 @@ impl Simulation {
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.map.resolved_terrain,
                 &sim.map.shared_cell_dummy,
                 &mut sim.map.overlay_grid,
@@ -864,7 +863,6 @@ impl Simulation {
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.map.resolved_terrain,
                 &sim.map.shared_cell_dummy,
                 &mut sim.map.overlay_grid,
@@ -2535,7 +2533,6 @@ impl Simulation {
         end_turn_streams(&mut self.scenario_rng, self.turn_streams);
         walked?;
         mark_resting_after_pass(
-            &self.substrate.logic,
             &self.substrate.hidden_occupation,
             &mut self.substrate.entities,
             &self.substrate.spawn_managers,
@@ -3244,7 +3241,6 @@ impl Simulation {
                     &mut sim.lifecycle_test_events,
                     &mut sim.sound_events,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &mut sim.map.resolved_terrain,
                     &sim.map.shared_cell_dummy,
                     &mut sim.map.overlay_grid,
@@ -3522,7 +3518,6 @@ impl Simulation {
                     &mut sim.lifecycle_test_events,
                     &mut sim.sound_events,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &mut sim.houses,
                     &mut sim.map.resolved_terrain,
                     &sim.map.shared_cell_dummy,

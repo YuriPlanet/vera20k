@@ -15,6 +15,7 @@ use crate::assets::hva_file::HvaFile;
 use crate::rules::art_data;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
+use crate::rules::voxel_asset_catalog::{LoadedVoxelModel, VoxelModels, VoxelPart};
 
 /// Which part of a multi-part voxel model an entity/atlas entry represents.
 ///
@@ -284,73 +285,77 @@ pub fn seed_layers_for(
     type_id: &str,
     rules: Option<&RuleSet>,
 ) -> Vec<(VxlLayer, i32)> {
-    let Some(model) = super::voxel_asset_catalog::load_voxel_model(asset_manager, type_id, rules)
-    else {
+    let mut source = VoxelModels::new(asset_manager, rules);
+    frame_layers(
+        source.resolve(type_id).as_deref(),
+        asset_manager,
+        type_id,
+        rules,
+    )
+    .into_iter()
+    .map(|(layer, gun, _)| (layer, gun))
+    .collect()
+}
+
+/// Report every physically present layer with the animation length of the
+/// part that will actually be drawn. Gun shadows share their gun's count.
+pub fn frame_layers(
+    model: Option<&LoadedVoxelModel>,
+    assets: &AssetManager,
+    type_id: &str,
+    rules: Option<&RuleSet>,
+) -> Vec<(VxlLayer, i32, u32)> {
+    let Some(model) = model else {
         return Vec::new();
     };
-    let building = rules
-        .and_then(|rules| rules.object(type_id))
-        .is_some_and(|object| object.category == ObjectCategory::Building);
-    if building {
-        let mut layers = Vec::new();
-        if model.auxiliary().is_some() {
-            layers.push((VxlLayer::Turret, 0));
-        }
-        if model.barrel().is_some() {
-            layers.push((VxlLayer::Barrel, 0));
-        }
-        return layers;
-    }
-    if !draws_turret_parts(type_id, rules, 0) {
-        return model
-            .main()
-            .map_or_else(Vec::new, |_| vec![(VxlLayer::Composite, 0)]);
-    }
+    let object = rules.and_then(|rules| rules.object(type_id));
+    let building = object.is_some_and(|o| o.category == ObjectCategory::Building);
     let mut layers = Vec::new();
-    if model.main().is_some() {
-        layers.push((VxlLayer::Body, 0));
+    if !building {
+        if !object_draws_turret_parts(object, 0) {
+            if let Some(body) = model.main() {
+                let frames = if object.is_some() {
+                    part_frames(body)
+                } else {
+                    // A standalone image can use a separate art override.
+                    detect_hva_frame_count(assets, type_id, VxlLayer::Composite, 0, rules)
+                };
+                layers.push((VxlLayer::Composite, 0, frames));
+            }
+            return layers;
+        }
+        if let Some(body) = model.main() {
+            layers.push((VxlLayer::Body, 0, part_frames(body)));
+        }
     }
-    // Phobos `TurretShadow=`: the turret and barrel stencils are baked beside
-    // the body shadow, keyed like their opaque layers. Only ground vehicles
-    // draw them, so only they pay for the extra atlas sprites.
-    let turret_shadow = rules.is_some_and(|rules| {
-        rules.phobos_turret_shadow(type_id)
-            && rules
-                .object(type_id)
-                .is_some_and(|object| object.category == ObjectCategory::Vehicle)
-    });
-    let count = indexed_turret_count(type_id, rules);
-    if count > 0 {
-        for i in 0..model.indexed_count() {
-            let (t, b) = model.indexed_parts(i);
-            if t.is_some() {
-                layers.push((VxlLayer::Turret, i as i32));
-                if turret_shadow {
-                    layers.push((VxlLayer::TurretShadow, i as i32));
+    let shadow = !building && rules.is_some_and(|rules| rules.phobos_turret_shadow(type_id));
+    let mut guns = |gun, turret: Option<&VoxelPart>, barrel: Option<&VoxelPart>| {
+        for (piece, layer, stencil) in [
+            (turret, VxlLayer::Turret, VxlLayer::TurretShadow),
+            (barrel, VxlLayer::Barrel, VxlLayer::BarrelShadow),
+        ] {
+            if let Some(piece) = piece {
+                let count = part_frames(piece);
+                layers.push((layer, gun, count));
+                if shadow {
+                    layers.push((stencil, gun, count));
                 }
             }
-            if b.is_some() {
-                layers.push((VxlLayer::Barrel, i as i32));
-                if turret_shadow {
-                    layers.push((VxlLayer::BarrelShadow, i as i32));
-                }
-            }
+        }
+    };
+    if !building && indexed_turret_count(type_id, rules) > 0 {
+        for index in 0..model.indexed_count() {
+            let (turret, barrel) = model.indexed_parts(index);
+            guns(index as i32, turret, barrel);
         }
     } else {
-        if model.auxiliary().is_some() {
-            layers.push((VxlLayer::Turret, 0));
-            if turret_shadow {
-                layers.push((VxlLayer::TurretShadow, 0));
-            }
-        }
-        if model.barrel().is_some() {
-            layers.push((VxlLayer::Barrel, 0));
-            if turret_shadow {
-                layers.push((VxlLayer::BarrelShadow, 0));
-            }
-        }
+        guns(0, model.auxiliary(), model.barrel());
     }
     layers
+}
+
+fn part_frames(part: &VoxelPart) -> u32 {
+    part.hva().map_or(1, |hva| hva.frame_count.max(1))
 }
 
 /// Detect the HVA animation frame count for a given (type_id, layer) combo.
@@ -368,9 +373,8 @@ pub fn detect_hva_frame_count(
         return 1;
     }
     if rules.and_then(|rules| rules.object(type_id)).is_some() {
-        let Some(model) =
-            super::voxel_asset_catalog::load_voxel_model(asset_manager, type_id, rules)
-        else {
+        let mut source = VoxelModels::new(asset_manager, rules);
+        let Some(model) = source.resolve(type_id) else {
             return 1;
         };
         let indexed = indexed_turret_count(type_id, rules) > 0;
@@ -386,9 +390,7 @@ pub fn detect_hva_frame_count(
             VxlLayer::Barrel | VxlLayer::BarrelShadow => model.barrel(),
             VxlLayer::Shadow => None,
         };
-        return part
-            .and_then(|part| part.hva())
-            .map_or(1, |hva| hva.frame_count.max(1));
+        return part.map_or(1, part_frames);
     }
     let hva_name: String = if let Some((turret, barrel)) = building_voxel_names(type_id, rules) {
         let image = match layer {

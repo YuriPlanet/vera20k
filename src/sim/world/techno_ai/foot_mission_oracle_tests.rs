@@ -35,8 +35,6 @@ use crate::sim::occupancy::CellListInsertion;
 use crate::sim::rng::SimRng;
 use crate::sim::world::display_layers::DisplayLayer;
 use crate::sim::world::infantry_death::begin_infantry_death_sequence;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::util::fixed_math::SimFixed;
 
@@ -602,7 +600,7 @@ impl SuppliedFootFixture {
             }
             supplied_poses.insert(id, pose);
             let hostile = pointer == &setup["candidate"] || extra.is_some();
-            let (mut entity, mut hot) = GameEntity::new_at_frame_with_hot_for_test(
+            let (mut entity, mut hot) = GameEntity::new_at_frame_for_test(
                 id,
                 (placed[0] / 256) as u16,
                 (placed[1] / 256) as u16,
@@ -910,14 +908,7 @@ impl SuppliedFootFixture {
             );
             Simulation::submit_object_display(&mut sim.substrate, id, DisplayLayer::GROUND);
         }
-        set_logic_order_for_test(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
-            logic,
-        );
+        sim.set_logic_order_for_test(logic);
         // The original row writes pose/layer controls AFTER Unlimbo. They do
         // not reinsert Display or relocate the native Cell lists. In
         // particular a NullCoord archive keeps its original Display slot.

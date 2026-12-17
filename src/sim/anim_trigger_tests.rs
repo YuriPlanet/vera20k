@@ -215,7 +215,11 @@ pub(in crate::sim) fn assert_state(sim: &Simulation, id: AnimId, expected: &Valu
         "anim_count": sim.anims().count(),
     });
     assert_eq!(&actual, expected, "{context}");
-    assert_eq!(anim.in_logic_vector, !retired, "{context} Logic membership");
+    assert_eq!(
+        sim.in_logic_vector(id),
+        !retired,
+        "{context} Logic membership"
+    );
     assert_eq!(
         sim.display_layers().layer_of(id).is_some(),
         !retired,
@@ -291,7 +295,6 @@ fn retail_trigger_anim_and_retained_no_effects_next_match_original_until_cleanup
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.houses,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
@@ -302,7 +305,7 @@ fn retail_trigger_anim_and_retained_no_effects_next_match_original_until_cleanup
             &rules,
             row["read"]["value"].as_i64().unwrap() as i32,
             row["read"]["waypoint"].as_i64().unwrap() as i32,
-            None,
+            None
         ));
         let id = *sim.anims().next().unwrap().0;
         let label = row["input"]["name"].as_str().unwrap();
@@ -378,7 +381,6 @@ fn constructor_zero_z_adjust_uses_type_and_nonzero_overrides_match_original() {
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
             &mut sim.map.overlay_grid,
@@ -490,7 +492,6 @@ fn a_network_drop_zone_flare_reveals_for_every_human_whoever_is_local() {
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
             &mut sim.map.overlay_grid,

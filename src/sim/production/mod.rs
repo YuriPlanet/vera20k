@@ -16,6 +16,7 @@
 mod can_build;
 mod factory_ai;
 mod factory_lifecycle;
+mod factory_restore;
 mod factory_world;
 use vera20k_sim_production::sim::production::{
     demand, live_rules, production_types, routing, scheduler,
@@ -59,14 +60,15 @@ pub use self::factory_lifecycle::enqueue_by_type;
 pub(crate) use self::factory_lifecycle::enqueue_selected;
 pub(crate) use self::factory_lifecycle::production_selection;
 pub(crate) use self::factory_lifecycle::settle_abandoned;
-pub use self::factory_lifecycle::{FactoryRestoreError, ready_building_entity_for_owner};
+pub use self::factory_lifecycle::ready_building_entity_for_owner;
 pub use self::factory_lifecycle::ProductionCancellation;
 #[cfg(any(test, feature = "test-support"))]
 pub use self::factory_lifecycle::cancel_production_for_owner;
 pub(crate) use self::factory_lifecycle::{
     finish_factory_queue_abandon, finish_house_abandon_note,
 };
-pub use self::factory_lifecycle::{suspend_production, validate_restored_factory_state};
+pub use self::factory_lifecycle::suspend_production;
+pub use self::factory_restore::FactoryRestoreError;
 pub use self::live_rules::{LiveProductionRules, LiveWrite};
 pub use self::per_factory::{
     cancel_demand, factories_able_to_take, next_taker, next_taker_from_available,

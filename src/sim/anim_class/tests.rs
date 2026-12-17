@@ -24,7 +24,6 @@ use crate::sim::anim_class::store::present_effect_anims;
 use crate::sim::combat::Health;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::native_identity::next_native_runtime_id;
-use crate::sim::world::rebuild_logic_membership;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::resubmit_entity_display_for_test;
 use crate::sim::world::retain_process_state_for_load;
@@ -83,7 +82,6 @@ fn hide_if_no_ore_threshold_moves_the_value_cut_off() {
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
             &mut sim.map.overlay_grid,
@@ -171,7 +169,6 @@ fn damage_fire_references_follow_original_owner_then_anim_expiry() {
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
             &mut sim.map.overlay_grid,
@@ -203,7 +200,11 @@ fn damage_fire_references_follow_original_owner_then_anim_expiry() {
             .unwrap()
             .damage_fires_mut()
             .anim_ids[slot] = Some(id);
-        sim.substrate.anims.get_mut(id).unwrap().damage_fire_slot = Some((building_id, slot as u8));
+        sim.substrate
+            .anims
+            .get_mut(id)
+            .unwrap()
+            .enter_damage_fire_slot(building_id, slot as u8);
         sim.detach_all_pointer_expired(
             building_id,
             &rules,
@@ -351,7 +352,7 @@ fn building_uninit_expires_attached_fires_then_limbo_uninits_them_and_survives_s
         assert_eq!(anim.world_coord, *coord);
         assert_eq!(anim.owner_entity, None);
         assert!(anim.runtime.inactive);
-        assert_eq!(anim.damage_fire_slot, None);
+        assert_eq!(anim.damage_fire_slot(), None);
         assert!(sim.substrate.pending_delete.contains_object(id));
         assert_eq!(sim.substrate.display.layer_of(*id), None);
         assert!(sim.sound_events.iter().any(|event| matches!(event,
@@ -436,7 +437,6 @@ fn animation_display_owner_histories_match_native_and_survive_save() {
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
             &mut sim.map.overlay_grid,
@@ -817,7 +817,6 @@ fn a_ground_presentation_anim_sorts_among_the_ground_members() {
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &sim.houses,
         &sim.effect_anims,
         &mut sim.map.resolved_terrain,
@@ -849,7 +848,6 @@ fn a_ground_presentation_anim_sorts_among_the_ground_members() {
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &sim.houses,
         &sim.effect_anims,
         &mut sim.map.resolved_terrain,
@@ -884,7 +882,6 @@ fn a_ground_presentation_anim_sorts_among_the_ground_members() {
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.houses,
         &sim.effect_anims,
         &mut sim.map.resolved_terrain,
@@ -935,7 +932,6 @@ fn gsi_13_04_draw_and_terrain_attachment_state_roundtrip_and_hash() {
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.map.resolved_terrain,
         &sim.map.shared_cell_dummy,
         &mut sim.map.overlay_grid,
@@ -983,7 +979,6 @@ fn anim_store_saves_as_before_and_notes_every_hand_out() {
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.map.resolved_terrain,
         &sim.map.shared_cell_dummy,
         &mut sim.map.overlay_grid,
@@ -1014,17 +1009,22 @@ fn anim_store_saves_as_before_and_notes_every_hand_out() {
     );
 
     // Nothing has been derived from a fresh store yet.
-    let keys = AnimTouchReader::ExpiryListeners;
-    assert_eq!(store.take_touched(keys), Touched::All);
+    assert_eq!(store.take_touched(), Touched::All);
     assert!(store.get(id).is_some());
-    assert_eq!(store.take_touched(keys), Touched::Ids(Vec::new()));
+    assert_eq!(store.take_touched(), Touched::Ids(Vec::new()));
     store.get_mut(id).unwrap().z_adjust += 1;
     let removed = store.remove(id).unwrap();
     store.insert(removed);
-    assert_eq!(store.take_touched(keys), Touched::Ids(vec![id]));
-    assert_eq!(store.clone().take_touched(keys), Touched::All);
-    let _ = store.values_mut().count();
-    assert_eq!(store.take_touched(keys), Touched::All);
+    assert_eq!(store.take_touched(), Touched::Ids(vec![id]));
+    assert_eq!(store.clone().take_touched(), Touched::All);
+    store.restore_building_links([(id, (7, 0))]);
+    assert_eq!(store.get(id).unwrap().building_slot(), Some((7, 0)));
+    assert_eq!(store.take_touched(), Touched::All);
+    assert_eq!(store.take_looks(), Touched::All);
+    store.restore_building_links([]);
+    assert_eq!(store.get(id).unwrap().building_slot(), None);
+    assert_eq!(store.take_touched(), Touched::All);
+    assert_eq!(store.take_looks(), Touched::All);
 }
 
 /// `AnimClass::AnimClass @ 0x00421EA0`'s `RandomRate=` pick and `Bouncer=`
@@ -1149,7 +1149,6 @@ fn bouncer_launch_matches_the_original() {
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.map.resolved_terrain,
                 &sim.map.shared_cell_dummy,
                 &mut sim.map.overlay_grid,
@@ -1234,7 +1233,6 @@ fn bouncer_launch_int_min_axes_match_the_original() {
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.map.resolved_terrain,
                 &sim.map.shared_cell_dummy,
                 &mut sim.map.overlay_grid,
@@ -1359,7 +1357,6 @@ fn destroy_releases_report_before_optional_stop_sound_once() {
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.map.resolved_terrain,
         &sim.map.shared_cell_dummy,
         &mut sim.map.overlay_grid,
@@ -1443,7 +1440,7 @@ fn destroy_releases_report_before_optional_stop_sound_once() {
     // The retained physical identity cannot be revealed before the drain.
     assert!(!sim.anim(id).unwrap().runtime.inactive);
     assert_eq!(sim.substrate.pending_delete.object_ids(), vec![id]);
-    assert!(!sim.anim(id).unwrap().in_logic_vector);
+    assert!(sim.anim(id).is_some() && !sim.in_logic_vector(id));
     assert_eq!(sim.display_layers().layer_of(id), None);
     assert!(!sim.reveal_anim(id, &rules, true));
     sim.process_pending_delete();
@@ -1495,29 +1492,24 @@ fn anim_store_slots_scheduler_and_hash_roundtrip() {
     let bytes = crate::util::save_codec::serialize(&sim).expect("serialize sim with AnimStore");
     let mut restored: Simulation =
         crate::util::save_codec::deserialize(&bytes).expect("deserialize AnimStore");
-    rebuild_logic_membership(
-        &mut restored.substrate,
-        &mut restored.terrain_objects,
-        &mut restored.projectiles,
-        &mut restored.waves,
-        restored.map.smudge_grid.as_ref(),
-    );
+    restored.restore_after_snapshot_load().unwrap();
     assert_eq!(restored.live_object_order_snapshot(), expected_order);
     assert_eq!(restored.state_hash(), expected_hash);
     assert!(restored.sound_events.is_empty());
-    assert_eq!(
-        restored
-            .substrate
-            .entities
+    let fires = |sim: &Simulation| {
+        sim.entities()
             .get(building_id)
             .unwrap()
             .damage_fires()
-            .anim_ids,
-        sim.substrate
-            .entities
-            .get(building_id)
-            .unwrap()
-            .damage_fires()
-            .anim_ids,
-    );
+            .anim_ids
+    };
+    let ids = fires(&restored);
+    assert_eq!(ids, fires(&sim));
+    assert!(ids.iter().any(Option::is_some));
+    for (slot, id) in ids.into_iter().enumerate() {
+        let Some(id) = id else { continue };
+        let anim = restored.anim(id).unwrap();
+        assert_eq!(anim.damage_fire_slot(), Some((building_id, slot as u8)));
+        assert_eq!(anim.building_slot(), None);
+    }
 }

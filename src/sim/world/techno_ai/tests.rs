@@ -27,9 +27,6 @@ use crate::sim::world::sim_construction::resolve_rule_animation_lists;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_frame_upkeep::prepare_unit_voice_visits;
 use crate::sim::world::sim_frame_upkeep::record_unit_voice_visit;
-use crate::sim::world::sim_navigation_rebuild::rebuild_logic_membership;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 
 /// Build a test entity of a specific category (`test_default` makes a Unit).
 fn entity_of(id: u64, category: EntityCategory) -> GameEntity {
@@ -965,22 +962,14 @@ fn insert_interned_walker(
     );
     e.mission_leaf = crate::sim::mission::leaf::MissionLeafState::infantry_raw_for_test(0, -1);
     entities.insert_with_hot_for_test(e, e_hot);
-    register_in_logic(logic, entities, id);
+    logic
+        .try_push_for_test(id, ObjectKind::Entity)
+        .expect("logic slot");
 }
 
 /// The post-movement checkpoint walks the logic scheduler, not the entity
 /// store, so a fixture entity has to be a scheduler member or the walk skips
 /// it and every assertion passes vacuously.
-fn register_in_logic(logic: &mut LogicVector, entities: &mut EntityStore, id: u64) {
-    logic.try_push(id, ObjectKind::Entity).expect("logic slot");
-    entities
-        .get_mut(id)
-        .expect("fixture entity")
-        .seldom
-        .in_logic_vector
-        .set_for_test(true);
-}
-
 #[test]
 fn host_promotes_before_the_shared_native_mission_counter() {
     // Original Unit736473 Commence -> Foot/Techno ->6FA64E increments C4.
@@ -1133,14 +1122,7 @@ fn save_load_round_trip_trusts_serialized_mission() {
             fixture.ai_counter = 9;
         },
     );
-    set_logic_order_for_test(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        vec![1],
-    );
+    sim.set_logic_order_for_test(vec![1]);
     // Native in-scenario load resets Scenario RNG; isolate MissionCom
     // persistence by comparing against that same post-load baseline.
     sim.scenario_rng = crate::sim::rng::SimRng::new(0);
@@ -1148,13 +1130,7 @@ fn save_load_round_trip_trusts_serialized_mission() {
 
     let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
     let mut restored = GameSnapshot::load(&bytes).expect("load").sim;
-    rebuild_logic_membership(
-        &mut restored.substrate,
-        &mut restored.terrain_objects,
-        &mut restored.projectiles,
-        &mut restored.waves,
-        restored.map.smudge_grid.as_ref(),
-    ); // the real post-deserialize step
+    restored.bind_turn_kinds(); // the real post-deserialize step
     assert_eq!(
         restored.state_hash(),
         hash_before,

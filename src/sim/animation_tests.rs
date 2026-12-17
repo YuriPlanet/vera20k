@@ -388,7 +388,12 @@ fn assert_infantry_pose(
         Some(kind)
     );
     assert!(
-        actor.animation.is_none(),
+        sim.substrate
+            .entities
+            .hot_of(id)
+            .unwrap()
+            .animation()
+            .is_none(),
         "Infantry has no writable presentation clock"
     );
 }
@@ -485,18 +490,20 @@ fn mirage_voxel_unit_shp_layout_does_not_create_a_second_stand_walk_clock() {
             }),
         );
         for now in [0, 4, 100] {
-            assert!(
-                tick_animations(
-                    &mut sim.substrate.entities,
-                    rules.animation_sequences(),
-                    &sim.session.game_options(),
-                    &sim.interner,
-                    now,
-                )
-                .is_empty()
+            tick_non_dying_animations(
+                &mut sim.substrate.entities,
+                &rules,
+                sim.session.game_options(),
+                &sim.interner,
+                now,
             );
-            let actor = sim.substrate.entities.get(id).unwrap();
-            let animation = actor.animation.as_ref().unwrap();
+            let animation = sim
+                .substrate
+                .entities
+                .hot_of(id)
+                .unwrap()
+                .animation()
+                .unwrap();
             assert_eq!(
                 (
                     animation.sequence,

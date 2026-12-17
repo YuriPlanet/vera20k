@@ -239,12 +239,10 @@ impl Simulation {
             let registered = crate::sim::world::lifecycle::logic_objects::reveal_anim(
                 &mut self.substrate,
                 &self.interner,
-                &mut self.terrain_objects,
+                &self.terrain_objects,
                 &mut self.lifecycle_test_events,
-                &mut self.projectiles,
-                &mut self.waves,
+                &self.projectiles,
                 self.map.resolved_terrain.as_ref(),
-                self.map.smudge_grid.as_ref(),
                 &mut self.alpha_shapes,
                 stable_id,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
@@ -257,11 +255,7 @@ impl Simulation {
         if self.substrate.particle_systems.contains_key(stable_id) {
             let registered = crate::sim::world::lifecycle::logic_objects::reveal_particle_system(
                 &mut self.substrate,
-                &mut self.terrain_objects,
                 &mut self.lifecycle_test_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                self.map.smudge_grid.as_ref(),
                 stable_id,
             );
             return RevealOutcome::Revealed {
@@ -536,7 +530,6 @@ impl Simulation {
                 lifecycle_test_events: &mut self.lifecycle_test_events,
                 sound_events: &mut self.sound_events,
                 projectiles: &mut self.projectiles,
-                waves: &mut self.waves,
                 map: &mut self.map,
                 dirty_cells: &mut self.dirty_cells,
                 alpha_shapes: &mut self.alpha_shapes,
@@ -690,15 +683,11 @@ impl Simulation {
             construct_spotlight(
                 &mut self.substrate,
                 &self.interner,
-                &mut self.terrain_objects,
                 self.object_placement_scope.depth(),
                 &mut self.native_unique_ids,
                 &mut self.lifecycle_test_events,
-                &mut self.projectiles,
-                &mut self.waves,
                 self.map.resolved_terrain.as_ref(),
                 &self.map.shared_cell_dummy,
-                self.map.smudge_grid.as_ref(),
                 self.session.binary_frame(),
                 stable_id,
                 context.rules(),
@@ -1167,9 +1156,7 @@ impl Simulation {
                     &mut self.native_unique_ids,
                     &mut self.lifecycle_test_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &self.map.resolved_terrain,
-                    self.map.smudge_grid.as_ref(),
                     &mut self.alpha_shapes,
                     stable_id,
                     context.rules(),
@@ -1182,15 +1169,11 @@ impl Simulation {
                 construct_spotlight(
                     &mut self.substrate,
                     &self.interner,
-                    &mut self.terrain_objects,
                     self.object_placement_scope.depth(),
                     &mut self.native_unique_ids,
                     &mut self.lifecycle_test_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
                     self.map.resolved_terrain.as_ref(),
                     &self.map.shared_cell_dummy,
-                    self.map.smudge_grid.as_ref(),
                     self.session.binary_frame(),
                     stable_id,
                     context.rules(),
@@ -1254,12 +1237,9 @@ impl Simulation {
             if request.logic_eligible {
                 logic_registered = register_logic_object(
                     &mut self.substrate,
-                    &mut self.terrain_objects,
                     &mut self.lifecycle_test_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    self.map.smudge_grid.as_ref(),
                     stable_id,
+                    crate::sim::world::ObjectKind::Entity,
                 );
             }
             // Unlimbo's AlphaShapeClass block follows the Logic registration.

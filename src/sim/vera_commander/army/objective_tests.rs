@@ -227,7 +227,7 @@ fn next_gen_switches_off_bait_but_keeps_an_equally_good_target() {
         contacts.iter(),
     );
     assert_eq!(state.orders[&1].target, 12);
-    assert!(orders.groups.is_empty(), "keep the existing order");
+    assert!(orders.groups().is_empty(), "keep the existing order");
 }
 
 #[test]
@@ -276,7 +276,7 @@ fn next_gen_ends_a_pursuit_when_the_leader_waits_for_the_column() {
         assert_eq!(state.step, (20, 10));
         assert!(
             orders
-                .groups
+                .groups()
                 .iter()
                 .flatten()
                 .any(|e| matches!(e.payload, Command::Stop { entity_id: 1 }))
@@ -316,7 +316,7 @@ fn next_gen_siege_choppers_ignore_shielded_targets_and_share_fire() {
         &mut Vec::new(),
     );
     assert!(
-        orders.groups.is_empty(),
+        orders.groups().is_empty(),
         "a shield alone cannot trigger deployment"
     );
     view.own[0].deployed = true;
@@ -406,7 +406,7 @@ fn next_gen_does_not_split_a_losing_fight_for_an_unfinished_building() {
         ),
         None
     );
-    assert!(orders.groups.is_empty());
+    assert!(orders.groups().is_empty());
     assert!(group.iter().all(|u| !orders.held(u.id)));
 }
 

@@ -1,7 +1,6 @@
-//! GPU-independent original locomotor body pose and shared tilt support.
-//! Rendering and TechnoGetFLH6F3B9B consume the same raw native matrix.
-//! Its translation is whole native voxels; no render TurretOffset /8 scale
-//! or camera projection belongs in this owner.
+//! Shared voxel-space transforms for the renderer, muzzle offsets and
+//! ground contact. Offsets here are whole voxels in model coordinates.
+
 use crate::util::native_affine as affine;
 use glam::{Mat4, Vec3, Vec4};
 
@@ -55,14 +54,10 @@ pub fn crash_fly_locomotor_matrix(step: u8, [sideways, forwards]: [f32; 2]) -> M
     affine::rotate_y(frame, sin, cos)
 }
 
-/// Drive4B0033..4B0117 / Jumpjet54DD48..54DE53 / Ship69F790..69F827 support offsets,
-/// `[x, y, z]` in whole voxels
-/// (`0x0054DD48..0x0054DE53`), as the original evaluates them: the table sine
-/// and cosine stored as binary32, `Math::ftol` truncation, and the signs of
-/// the pitch and roll. `half_sizes` are `TechnoTypeClass+0x360` and `+0x368`
-/// ([`crate::rules::voxel_asset_catalog::voxel_tilt_half_sizes`]); `angles` are the roll and pitch
-/// (`TechnoClass+0x328`, `+0x32C`).
-pub(crate) fn voxel_tilt_offsets(
+/// Keep the tilted body's rim against the ground. The model supplies
+/// half-sizes along Y then X. Store the table sine and cosine as binary32
+/// and truncate each offset toward zero in whole voxels.
+fn voxel_tilt_offsets(
     trig: &crate::util::retail_trig::TrigTable,
     [roll, pitch]: [f32; 2],
     [half_y, half_x]: [f32; 2],
@@ -169,15 +164,8 @@ pub fn ground_locomotor_matrix(
     product(product(product(lift, slope), facing), frame)
 }
 
-/// `TunnelLocomotionClass::Draw_Matrix @ 0x00729B40`'s dig arm: the facing
-/// matrix of `LocomotionClass::Draw_Matrix @ 0x0055A730` (`0x00729DC2`),
-/// then a bare `Matrix_rotate_y_axis @ 0x005AF080` by the dig angle
-/// (`0x00729E02..0x00729E16`). That arm never reads the cell slope and never
-/// applies the Drive/Ship support offsets [`voxel_tilt_frame`] adds: the body
-/// pivots about its own origin so it sinks into the ground, rather than being
-/// lifted onto it. Angles come from the same per-State table
-/// [`crate::sim::movement::tunnel_movement::TunnelRuntime::draw_tilt`] keeps
-/// (State 3 is `+pi/2` at `0x00729C70`, State 5 `-pi/2` at `0x00729C85`).
+/// Digging rotates the body about its own origin. There is no slope
+/// rotation or support offset, so the nose can sink into the ground.
 pub fn tunnel_locomotor_matrix(facing_step: u8, angle: f32) -> Mat4 {
     let (sin, cos) = voxel_table_rotation(angle);
     affine::rotate_y(voxel_body_facing(facing_step), sin, cos)
@@ -187,8 +175,8 @@ pub fn tunnel_locomotor_matrix(facing_step: u8, angle: f32) -> Mat4 {
 /// Native initialization/executable controls: tools/native_slope.py.
 pub fn compute_slope_rotation(slope_type: u8) -> Mat4 {
     slope_matrix_to_mat4(
-        crate::map::voxel_slope::slope_matrix(slope_type).unwrap_or_else(|| {
-            crate::map::voxel_slope::slope_matrix(0).expect("slope 0 heads the slope table")
+        super::voxel_slope::slope_matrix(slope_type).unwrap_or_else(|| {
+            super::voxel_slope::slope_matrix(0).expect("slope 0 heads the slope table")
         }),
     )
 }
@@ -216,7 +204,7 @@ pub fn compute_slope_blend_rotation(blend: VxlSlopeBlend) -> Mat4 {
     )
     .expect("finite slope fraction");
     slope_matrix_to_mat4(
-        crate::map::voxel_slope::blend_matrix(
+        super::voxel_slope::blend_matrix(
             if blend.from_slope <= 20 {
                 blend.from_slope
             } else {

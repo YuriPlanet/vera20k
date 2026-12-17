@@ -15,7 +15,6 @@ use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
 use crate::render::gpu::GpuContext;
 use crate::render::interface_picture::PictureSizes;
 use crate::sim::production::{BuildingPlacementCell, BuildingPlacementPreview};
-use crate::sim::selection::SelectionState;
 
 /// Drag rectangle color — white.
 /// RESIDUAL: `Tactical::DrawBandBoxRect @ 0x006DA180` draws colour 15 of the
@@ -1093,85 +1092,32 @@ impl SelectionOverlay {
         instances
     }
 
-    /// Build sprite instances for the selection drag rectangle outline.
-    ///
-    /// Returns 4 thin line instances forming the rectangle. Positions are in
-    /// screen-space with camera offset added (the shader subtracts camera_pos).
-    pub fn build_drag_rect(
-        &self,
-        selection: &SelectionState,
+    /// Four edges in world pixels. The sprite pass subtracts the camera.
+    pub fn drag_edges(
+        (left, top, right, bottom): (f32, f32, f32, f32),
         camera_x: f32,
         camera_y: f32,
-    ) -> Vec<SpriteInstance> {
-        self.build_drag_rect_from(selection.drag_rect(), camera_x, camera_y)
-    }
-
-    pub fn build_drag_rect_from(
-        &self,
-        drag_rect: Option<(f32, f32, f32, f32)>,
-        camera_x: f32,
-        camera_y: f32,
-    ) -> Vec<SpriteInstance> {
-        let (min_x, min_y, max_x, max_y) = match drag_rect {
-            Some(r) => r,
-            None => return Vec::new(),
-        };
-
-        let rect_w: f32 = max_x - min_x;
-        let rect_h: f32 = max_y - min_y;
-        let t: f32 = DRAG_RECT_THICKNESS;
-
-        // Offset by camera so screen-space coords survive the shader's
-        // camera_pos subtraction.
-        let ox: f32 = camera_x;
-        let oy: f32 = camera_y;
-
-        vec![
-            // Top edge.
-            SpriteInstance {
-                position: [ox + min_x, oy + min_y],
-                size: [rect_w, t],
-                uv_origin: [0.0, 0.0],
-                uv_size: [1.0, 1.0],
-                depth: DRAG_RECT_DEPTH,
-                tint: [1.0, 1.0, 1.0],
-                alpha: 1.0,
-                ..Default::default()
-            },
-            // Bottom edge.
-            SpriteInstance {
-                position: [ox + min_x, oy + max_y - t],
-                size: [rect_w, t],
-                uv_origin: [0.0, 0.0],
-                uv_size: [1.0, 1.0],
-                depth: DRAG_RECT_DEPTH,
-                tint: [1.0, 1.0, 1.0],
-                alpha: 1.0,
-                ..Default::default()
-            },
-            // Left edge.
-            SpriteInstance {
-                position: [ox + min_x, oy + min_y],
-                size: [t, rect_h],
-                uv_origin: [0.0, 0.0],
-                uv_size: [1.0, 1.0],
-                depth: DRAG_RECT_DEPTH,
-                tint: [1.0, 1.0, 1.0],
-                alpha: 1.0,
-                ..Default::default()
-            },
-            // Right edge.
-            SpriteInstance {
-                position: [ox + max_x - t, oy + min_y],
-                size: [t, rect_h],
-                uv_origin: [0.0, 0.0],
-                uv_size: [1.0, 1.0],
-                depth: DRAG_RECT_DEPTH,
-                tint: [1.0, 1.0, 1.0],
-                alpha: 1.0,
-                ..Default::default()
-            },
+    ) -> [SpriteInstance; 4] {
+        let w = right - left;
+        let h = bottom - top;
+        let t = DRAG_RECT_THICKNESS;
+        let x = camera_x + left;
+        let y = camera_y + top;
+        [
+            ([x, y], [w, t]),
+            ([x, camera_y + bottom - t], [w, t]),
+            ([x, y], [t, h]),
+            ([camera_x + right - t, y], [t, h]),
         ]
+        .map(|(position, size)| SpriteInstance {
+            position,
+            size,
+            uv_size: [1.0; 2],
+            depth: DRAG_RECT_DEPTH,
+            tint: [1.0; 3],
+            alpha: 1.0,
+            ..Default::default()
+        })
     }
 
     /// Get the drag rect texture for drawing the selection box.
@@ -1382,6 +1328,27 @@ mod tests {
         assert_eq!(placement_cell_alpha(draws[1].autofill, 1.0), 0.25);
         assert_eq!(placement_cell_alpha(draws[0].autofill, 0.5), 0.5);
         assert_eq!(placement_cell_alpha(draws[1].autofill, 0.5), 0.25);
+    }
+
+    #[test]
+    fn drag_edges_cover_the_same_pixels_as_the_pointer_rectangle() {
+        let edges = SelectionOverlay::drag_edges((10., 4., 30., 10.), -7.5, 6.25);
+        assert_eq!(
+            edges.map(|e| (e.position, e.size)),
+            [
+                ([2.5, 10.25], [20., 1.]),
+                ([2.5, 15.25], [20., 1.]),
+                ([2.5, 10.25], [1., 6.]),
+                ([21.5, 10.25], [1., 6.]),
+            ]
+        );
+        for edge in edges {
+            assert_eq!(edge.uv_origin, [0.; 2]);
+            assert_eq!(edge.uv_size, [1.; 2]);
+            assert_eq!(edge.depth, DRAG_RECT_DEPTH);
+            assert_eq!(edge.tint, [1.; 3]);
+            assert_eq!(edge.alpha, 1.);
+        }
     }
 
     #[test]

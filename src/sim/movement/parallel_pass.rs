@@ -2498,7 +2498,7 @@ fn compute_track_fresh_accept(
     progress.select_fresh(turn_index);
     progress.accept_fresh();
     let handoff_coord =
-        super::track_host::track_handoff_coord(family, &progress, accepted_head, current.z);
+        super::track_process::track_handoff_coord(family, &progress, accepted_head, current.z);
     let handoff_plane = if let Some(handoff) = handoff_coord {
         if handoff.x < 0 || handoff.y < 0 {
             return MovePlan::Deferred;
@@ -2944,7 +2944,7 @@ fn apply_pure_one(
                 entity.position = new_pos;
                 super::movement_bridge::apply_bridge_layer_state(
                     &mut entity.locomotor,
-                    hot.status_mut().on_bridge_mut(),
+                    hot.on_bridge_mut(),
                     bridge_update,
                 );
                 entity.seldom.sub_cell.hold(new_sub_cell);
@@ -3416,7 +3416,7 @@ fn apply_pure_one(
                     let sub_cell = if let Some(c) = crossing {
                         super::movement_bridge::apply_bridge_layer_state(
                             &mut entity.locomotor,
-                            hot.status_mut().on_bridge_mut(),
+                            hot.on_bridge_mut(),
                             c.bridge_update,
                         );
                         entity.sub_cell()

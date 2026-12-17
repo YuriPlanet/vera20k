@@ -50,7 +50,6 @@ use crate::render::picture_stream::{Shelf, tile_extent};
 
 #[cfg(picture_budget)]
 use {
-    super::SpriteAtlasPage,
     crate::render::batch::{BatchRenderer, BatchTexture},
     crate::render::picture_atlas::{PageSprite, PictureBytes, PicturePage},
     crate::render::picture_zoom::PictureHdPage,
@@ -472,7 +471,7 @@ struct Resident {
 /// RGBA pages, its entries and its picture frames' places.
 #[cfg(picture_budget)]
 pub(super) struct AtlasParts<'a> {
-    pub pages: &'a mut Vec<SpriteAtlasPage>,
+    pub pages: &'a mut Vec<BatchTexture>,
     pub picture_pages: &'a mut HashSet<usize>,
     pub entries: &'a mut HashMap<ShpSpriteKey, ShpSpriteEntry>,
     pub frames: &'a mut HashMap<PictureFrameId, Option<PictureFramePlace>>,
@@ -1116,9 +1115,7 @@ impl PictureBudget {
         // (`sprite_source.wgsl`).
         let texture =
             PictureHdPage::empty_with(gpu.device, 2, 1, false).texture(gpu.device, gpu.batch);
-        atlas.pages.push(SpriteAtlasPage {
-            texture: texture.clone(),
-        });
+        atlas.pages.push(texture.clone());
         atlas.picture_pages.insert(index);
         self.blank_texture = Some(texture);
         self.blank = Some(byte);
@@ -1150,7 +1147,7 @@ impl PictureBudget {
             {
                 *textures = None;
             }
-            atlas.pages[atlas_page].texture = blank_texture.clone();
+            atlas.pages[atlas_page] = blank_texture.clone();
         }
         let (page, at) = placement.place?;
         if placement.created {
@@ -1159,12 +1156,12 @@ impl PictureBudget {
             let pool_page = self.pool.pages[page].as_mut()?;
             let atlas_page = match pool_page.atlas_page {
                 Some(atlas_page) => {
-                    atlas.pages[atlas_page].texture = texture;
+                    atlas.pages[atlas_page] = texture;
                     atlas_page
                 }
                 None => {
                     let atlas_page = atlas.pages.len();
-                    atlas.pages.push(SpriteAtlasPage { texture });
+                    atlas.pages.push(texture);
                     atlas.picture_pages.insert(atlas_page);
                     pool_page.atlas_page = Some(atlas_page);
                     atlas_page

@@ -489,7 +489,6 @@ fn make_infantry_entity(id: u64, type_ref: &str, rx: u16, ry: u16, hp: i32) -> T
     e.mission_leaf =
         crate::sim::mission::leaf::MissionLeafState::for_entity_category(EntityCategory::Infantry);
     e.set_is_voxel_for_test(false);
-    e.animation = None;
     e.infantry = Some(crate::sim::infantry::InfantryRuntime::new());
     e
 }

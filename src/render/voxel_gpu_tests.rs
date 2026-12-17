@@ -238,7 +238,7 @@ fn retail_stencils_match_the_cpu_raster() {
         for velocity in [[1, 0, 0], [3, -2, 1], [-1, 4, -3], [0, -5, 2], [2, 2, -4]] {
             let [x, y, z] = velocity;
             let matrix = vxl_raster::projectile_voxel_matrix(
-                crate::sim::projectile::ProjectileVelocity::new(x, y, z),
+                crate::sim::projectile::ProjectileVelocity::new(x, y, z).native(),
             )
             .unwrap();
             let image = vxl_raster::shadow::matrix_image(part.vxl(), matrix, 0, 1.0).unwrap();
@@ -274,7 +274,7 @@ fn retail_stencils_match_the_cpu_raster() {
     let model = VoxelPart::load(&files, "MULTI", false).unwrap();
     let vpl = VplFile::from_bytes(&decode("vpl")).unwrap();
     let matrix = vxl_raster::projectile_voxel_matrix(
-        crate::sim::projectile::ProjectileVelocity::new(3, -2, 1),
+        crate::sim::projectile::ProjectileVelocity::new(3, -2, 1).native(),
     )
     .unwrap();
     let (body, shadow) = crate::render::unit_atlas::UnitModel::render_tumble(

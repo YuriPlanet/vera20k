@@ -21,6 +21,7 @@ path = "lib.rs"
 
 [package.metadata.test-groups]
 util = ["util"]
+util-random = ["util::native_random", "rng_continuation"]
 
 [features]
 # Browser builds; vera20k-core forwards its own features of the same names.
@@ -35,6 +36,7 @@ test-support = []
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
 tests-util = []
+tests-util-random = []
 
 [dependencies]
 glam = { workspace = true }

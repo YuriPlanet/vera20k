@@ -184,18 +184,8 @@ impl Simulation {
         }
         let pending = self.auto_death_objects.take_for_sweep();
         for &id in &pending {
-            // `!IsInLogic && IsAlive`: `Object+0x98` is the object's own
-            // membership byte, which `ObjectClass::Conceal`
-            // (`sim::world::lifecycle`) clears, and the visit itself may kill
-            // the object.
-            let visitable =
-                self.substrate
-                    .entities
-                    .get_with_status(id)
-                    .is_some_and(|(entity, status)| {
-                        status.is_object_alive() && !entity.seldom.in_logic_vector.is_member()
-                    });
-            if visitable {
+            // A previous visit may have retired or admitted this object.
+            if !self.in_logic_vector(id) && self.substrate.entities.is_object_alive(id) {
                 self.check_auto_death(id, rules);
                 self.apply_call_follow_ups(rules, effects);
             }

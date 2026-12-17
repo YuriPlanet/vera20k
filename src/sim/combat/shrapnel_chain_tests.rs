@@ -213,7 +213,7 @@ fn retail_comet_selects_a_terrain_head_and_copies_its_bounce_beam() {
     let tree = &scene.world.terrain_objects.objects()[&tree_id];
     let tree_coord = tree.world_coord();
     let tree_health = tree.health();
-    assert!(tree.is_live() && !tree.in_logic_vector());
+    assert!(tree.is_live() && !scene.world.in_logic_vector(tree.stable_id()));
     assert_eq!(tree_health, 200, "retail TREE01 uses TreeStrength");
     assert_eq!(
         scene
@@ -371,7 +371,10 @@ fn terrain_bullet_expiry_matches_original_live_observer() {
             assert_eq!(bullet.target(), target);
             assert_eq!(tree.is_live(), expected["tree_alive"] == true);
             assert_eq!(!tree.is_live(), expected["tree_limbo"] == true);
-            assert_eq!(tree.in_logic_vector(), expected["tree_in_logic"] == true);
+            assert_eq!(
+                scene.world.in_logic_vector(tree.stable_id()),
+                expected["tree_in_logic"] == true
+            );
             assert_eq!(
                 scene.world.terrain_objects.cell_index().get(&(10, 20)) == Some(&tree_id),
                 expected["tree_is_ground_head"] == true
@@ -910,7 +913,7 @@ fn spawn_shrapnel_matches_the_original(ares_way: bool) {
                 "{name}"
             );
             assert!(
-                actual.in_logic_vector(),
+                world.in_logic_vector(actual.id()),
                 "{name}: original child is registered"
             );
             assert!(!actual.on_bridge(), "{name}");

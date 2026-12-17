@@ -68,11 +68,8 @@ fn wave_pointer_expiry_target_survives_dying_then_uninit_starts_decay_tail() {
     );
     admit_wave(
         &mut sim.substrate,
-        &mut sim.terrain_objects,
         &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
         &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
         wave_id,
         wave,
     );
@@ -167,11 +164,8 @@ fn wave_pointer_expiry_ignores_unrelated_object_and_preserves_owner_link() {
     let wave_id = sim.substrate.allocate_stable_id();
     admit_wave(
         &mut sim.substrate,
-        &mut sim.terrain_objects,
         &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
         &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
         wave_id,
         Wave::new_owned(
             0,
@@ -220,11 +214,8 @@ fn terminal_type_zero_wave_with_empty_recorded_vector_has_no_damage_area_tail() 
     wave.set_fade_out_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
     admit_wave(
         &mut sim.substrate,
-        &mut sim.terrain_objects,
         &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
         &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
         wave_id,
         wave,
     );
@@ -327,11 +318,8 @@ fn wave_elite_ambient_damage_carries_within_cell_and_resets_on_next_cell() {
     ]);
     admit_wave(
         &mut sim.substrate,
-        &mut sim.terrain_objects,
         &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
         &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
         wave_id,
         wave,
     );
@@ -468,11 +456,8 @@ fn wave_shared_damage_passes_a_unit_inside_its_war_factory() {
     wave.replace_recorded_cells(vec![WaveRecordedCell::real(4, 5)]);
     admit_wave(
         &mut sim.substrate,
-        &mut sim.terrain_objects,
         &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
         &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
         wave_id,
         wave,
     );
@@ -573,11 +558,8 @@ fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll_with(fix: boo
     wave.replace_recorded_cells(vec![WaveRecordedCell::real(4, 1)]);
     admit_wave(
         &mut sim.substrate,
-        &mut sim.terrain_objects,
         &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
         &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
         wave_id,
         wave,
     );
@@ -678,11 +660,8 @@ fn wave_destroyed_wall_detaches_its_attacker_with(fix: bool) {
     wave.replace_recorded_cells(vec![WaveRecordedCell::real(4, 1)]);
     admit_wave(
         &mut sim.substrate,
-        &mut sim.terrain_objects,
         &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
         &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
         wave_id,
         wave,
     );
@@ -801,11 +780,8 @@ fn assert_direct_fatal_death_weapon_starts_crater(bridge: bool) {
         wave.replace_recorded_cells(vec![WaveRecordedCell::real(4, 5)]);
         admit_wave(
             &mut sim.substrate,
-            &mut sim.terrain_objects,
             &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
             &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
             wave_id,
             wave,
         );
@@ -910,11 +886,8 @@ fn wave_ambient_damage_warhead_and_ignore_target_follow_the_phobos_keys() {
         ]);
         admit_wave(
             &mut sim.substrate,
-            &mut sim.terrain_objects,
             &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
             &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
             wave_id,
             wave,
         );
@@ -1051,11 +1024,8 @@ fn wave_ignore_target_skips_terrain_receiver() {
         ]);
         admit_wave(
             &mut sim.substrate,
-            &mut sim.terrain_objects,
             &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
             &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
             wave_id,
             wave,
         );

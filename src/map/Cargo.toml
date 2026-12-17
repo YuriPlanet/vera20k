@@ -22,7 +22,10 @@ path = "lib.rs"
 # Test groups: the module path prefixes each one owns; the longest prefix
 # decides. `python -m tools.group_tests check` holds the test modules to it.
 [package.metadata.test-groups]
-map = ["map", "retail_battle_fixture", "skirmish_modes", "rng_continuation"]
+map = ["map", "retail_battle_fixture", "skirmish_modes"]
+
+[package.metadata.test-groups-follow]
+map = ["vera20k-util:util-random"]
 
 [features]
 # Browser builds: the archive reads hand out owned bytes there.

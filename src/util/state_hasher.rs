@@ -2,13 +2,9 @@
 //! rules, layer-stack and map identities that replays and saves compare, plus
 //! the bulk-write helpers that keep hashing a 20,000-unit world cheap.
 //!
-//! [`StateHasher`] names the rules, layer-stack and map identities; it lives
-//! in `util/` because `rules` hashes its own identities with it
-//! (`IniFile::content_hash`, the processed registry, `Ruleset`'s
-//! simulation-config hash) and `rules` may not depend on `sim`. The
-//! rayon-backed batch digest over it stays in `sim::state_hasher`, which owns
-//! the worker pool. [`FrameHasher`] digests the simulation state every
-//! checked frame.
+//! [`StateHasher`] names the rules, layer stack and map. [`FrameHasher`] digests
+//! the simulation state every checked frame. Both are independent of the
+//! simulation and its worker pool.
 
 use std::hash::{Hash, Hasher};
 

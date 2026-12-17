@@ -439,7 +439,7 @@ mod tests {
             if wood {
                 assert_eq!(tree.health(), 0);
                 assert_eq!(tree.lifecycle(), TerrainObjectLifecycle::Destroyed);
-                assert!(!tree.in_logic_vector());
+                assert!(!sim.in_logic_vector(tree.stable_id()));
                 assert!(
                     members(&sim.substrate.occupancy, &sim.terrain_objects, 4, 4)
                         .next()

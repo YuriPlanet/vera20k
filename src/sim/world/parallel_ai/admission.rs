@@ -215,7 +215,9 @@ impl Batch {
                 PreMovePlan::SteadyFoot(visit) => {
                     if visit.newly_steady {
                         entities.publish_resting_marks_at_slot(
-                            visit.slot, ids[index], None, true, false, false,
+                            visit.slot,
+                            ids[index],
+                            crate::sim::entity_store::RestDecision::STEADY,
                         );
                     }
                 }

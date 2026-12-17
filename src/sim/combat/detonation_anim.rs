@@ -1215,7 +1215,6 @@ mod phobos_enhancement_tests {
             sounds: &mut world.sound_events,
             projectiles: &mut world.projectiles,
             warhead_anim_runtime: &mut world.warhead_anim_runtime,
-            waves: &mut world.waves,
             houses: &mut world.houses,
             effect_anims: &world.effect_anims,
             resolved_terrain: &mut world.map.resolved_terrain,

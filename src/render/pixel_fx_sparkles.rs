@@ -239,12 +239,8 @@ fn sparkle_cells(
 /// All read-only state the sparkle pass needs. Borrowed for the duration of
 /// the build call; nothing escapes the function.
 pub struct SparkleInput<'a> {
-    /// The wall clock in milliseconds (`timeGetTime`, `0x006D7896`).
-    pub wall_ms: u32,
-    /// The pass's two opening gates: the published frame rate is not below
-    /// `Game__GetMinFrameRate @ 0x0055AF60`, and `[Options] DetailLevel` is
-    /// not 0. If false, build returns an empty Vec and leaves the clock.
-    pub enable_extra_animations: bool,
+    /// Presentation time. A disabled pass does not advance the clock.
+    pub now_ms: u32,
     /// Local player's interned house ID, whose map the gate reads (L19). None
     /// when no map is loaded or no owner can be resolved — gate then fails.
     pub local_owner_id: Option<InternedId>,
@@ -256,16 +252,10 @@ pub struct SparkleInput<'a> {
     pub overlay_registry: &'a crate::rules::overlay_types::OverlayTypeRegistry,
     pub occupancy: &'a OccupancyGrid,
     pub fog: &'a FogState,
-    pub camera_x: f32,
-    pub camera_y: f32,
-    pub viewport_w: f32,
-    pub viewport_h: f32,
+    pub camera: [f32; 2],
+    pub viewport: [f32; 2],
     /// The map's `Size=` width and height (`MapClass+0xF4`, `+0xF8`).
     pub map_size: (i32, i32),
-    /// White-texel UV coords; for `SelectionOverlay::white_texture()` which
-    /// is a 1×1 texture, this is the full (0,0) → (1,1) rect.
-    pub white_uv_origin: [f32; 2],
-    pub white_uv_size: [f32; 2],
 }
 
 /// Run the 6-gate check (subset of gamemd's 9-condition gate per report §4).
@@ -274,13 +264,13 @@ pub struct SparkleInput<'a> {
 ///   - "surface lock succeeds" — wgpu doesn't lock surfaces; always succeeds.
 ///   - "viewport clip" — handled by depth/scissor, not a per-cell check.
 ///
-/// Returns (is_ore, params) when the cell qualifies; None otherwise.
+/// A qualifying cell supplies both the terrain height and the pulse parameters.
 fn gate_cell(
     rx: u16,
     ry: u16,
     input: &SparkleInput<'_>,
     cells: &NativeCellQuery<'_>,
-) -> Option<(bool, &'static SparkleParams)> {
+) -> Option<(u8, &'static SparkleParams)> {
     let cell = input.resolved_terrain.cell(rx, ry)?;
     let has_ore = ore_value_nonzero(rx, ry, input);
     // L17: `CMP dword ptr [ESI + 0xEC], 0x2` @ 0x006D7A6C, the cell's
@@ -314,7 +304,7 @@ fn gate_cell(
     }
 
     let params: &'static SparkleParams = if has_ore { &ORE } else { &WATER };
-    Some((has_ore, params))
+    Some((cell.level, params))
 }
 
 /// Lookup the cell's tiberium-ore flag via the overlay grid + registry.
@@ -345,7 +335,7 @@ fn compute_sparkle_for_cell(
     cells: &NativeCellQuery<'_>,
     fx: &mut PixelFxCells,
 ) -> Option<SpriteInstance> {
-    let (_is_ore, params) = gate_cell(rx, ry, input, cells)?;
+    let (level, params) = gate_cell(rx, ry, input, cells)?;
     let PixelFxCells {
         cells: fx_cells,
         rand,
@@ -373,13 +363,13 @@ fn compute_sparkle_for_cell(
     // returns the NW corner of the cell's bounding diamond; shift by half a
     // tile to land on the centre. Elevation is taken from the resolved terrain
     // cell.
-    let cell = input.resolved_terrain.cell(rx, ry)?;
-    let (sx_nw, sy_nw) = iso_to_screen(rx, ry, cell.level);
+    let (sx_nw, sy_nw) = iso_to_screen(rx, ry, level);
     let x = sx_nw + TILE_WIDTH / 2.0 + sparkle.offset[0] as f32;
     let y = sy_nw + TILE_HEIGHT / 2.0 + sparkle.offset[1] as f32;
     // Only a pixel inside the tactical rectangle advances and draws.
-    if !(input.camera_x..input.camera_x + input.viewport_w).contains(&x)
-        || !(input.camera_y..input.camera_y + input.viewport_h).contains(&y)
+    let [left, top] = input.camera;
+    if !(left..left + input.viewport[0]).contains(&x)
+        || !(top..top + input.viewport[1]).contains(&y)
     {
         return None;
     }
@@ -390,8 +380,7 @@ fn compute_sparkle_for_cell(
     Some(SpriteInstance {
         position: [x, y],
         size: [1.0, 1.0],
-        uv_origin: input.white_uv_origin,
-        uv_size: input.white_uv_size,
+        uv_size: [1.0; 2],
         depth: SPARKLE_DEPTH,
         tint: sparkle.current.map(channel),
         alpha: 1.0,
@@ -399,31 +388,17 @@ fn compute_sparkle_for_cell(
     })
 }
 
-/// Build one SpriteInstance per qualifying water/ore cell in the viewport.
-///
-/// Returns an empty Vec if `enable_extra_animations` is off — checked up-front
-/// so the viewport iteration is skipped entirely (zero work). (L22)
-///
-/// The cells come from gamemd's own walk, [`sparkle_cells`].
-pub fn build_sparkle_instances(
-    input: &SparkleInput<'_>,
-    fx: &mut PixelFxCells,
-) -> Vec<SpriteInstance> {
-    if !input.enable_extra_animations {
-        return Vec::new();
+impl PixelFxCells {
+    /// Advance visible cells once in draw order. A long pause spends at
+    /// most one second of each timer. The query owns its dummy cell.
+    pub fn draw(&mut self, input: &SparkleInput<'_>) -> Vec<SpriteInstance> {
+        let delta_ms = input.now_ms.wrapping_sub(self.last_ms).min(1000);
+        self.last_ms = input.now_ms;
+        let cells = NativeCellQuery::isolated(input.resolved_terrain);
+        sparkle_cells(input.camera, input.viewport, input.map_size)
+            .filter_map(|(rx, ry)| compute_sparkle_for_cell(rx, ry, delta_ms, input, &cells, self))
+            .collect()
     }
-    // `0x006D7896..0x006D78B7`: the time since the last pass, at most 1 s.
-    let delta_ms = input.wall_ms.wrapping_sub(fx.last_ms).min(1000);
-    fx.last_ms = input.wall_ms;
-    // The draw's own query: a miss stamps its dummy, not the simulation's.
-    let cells = NativeCellQuery::isolated(input.resolved_terrain);
-    sparkle_cells(
-        [input.camera_x, input.camera_y],
-        [input.viewport_w, input.viewport_h],
-        input.map_size,
-    )
-    .filter_map(|(rx, ry)| compute_sparkle_for_cell(rx, ry, delta_ms, input, &cells, fx))
-    .collect()
 }
 
 #[cfg(all(test, tests_render_a_r))]
@@ -474,8 +449,7 @@ mod tests {
         fog.reveal_all_for_owner(owner);
         assert!(!fog.is_cell_visible(owner, 20, 12));
         let mut input = SparkleInput {
-            wall_ms: 0,
-            enable_extra_animations: true,
+            now_ms: 0,
             local_owner_id: Some(owner),
             sandbox_full_visibility: false,
             resolved_terrain: &terrain,
@@ -483,21 +457,17 @@ mod tests {
             overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry::empty(),
             occupancy: &OccupancyGrid::default(),
             fog: &fog,
-            camera_x: 0.0,
-            camera_y: 300.0,
-            viewport_w: 800.0,
-            viewport_h: 600.0,
+            camera: [0.0, 300.0],
+            viewport: [800.0, 600.0],
             map_size: (16, 16),
-            white_uv_origin: [0.0; 2],
-            white_uv_size: [1.0; 2],
         };
         // Passes 16 ms apart: the cell waits up to 4095 ms, drawing nothing,
         // then pulses.
         let mut fx = PixelFxCells::default();
         let passes: Vec<_> = (1..=400)
             .map(|pass| {
-                input.wall_ms = pass * 16;
-                build_sparkle_instances(&input, &mut fx)
+                input.now_ms = pass * 16;
+                fx.draw(&input)
             })
             .collect();
         assert!(passes[0].is_empty(), "the first pass falls in the wait");

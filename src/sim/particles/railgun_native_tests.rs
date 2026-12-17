@@ -7,8 +7,6 @@ use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::rng::SimRng;
 use crate::sim::world::intern_rule_type_ids;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::set_logic_order_for_test;
 use crate::sim::world::{LifecycleOutput, Simulation};
 use glam::IVec3;
 use serde_json::{Value, json};
@@ -59,14 +57,7 @@ fn railgun_system_matches_native_lay_laser_and_particles_to_expiry() {
         ));
         intern_rule_type_ids(&mut sim.interner, rules);
         sim.resolve_type_handles(rules);
-        set_logic_order_for_test(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
-            Vec::new(),
-        );
+        sim.set_logic_order_for_test(Vec::new());
         sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
         sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(case["initial_scenario_rng"].as_str().unwrap());
@@ -78,9 +69,7 @@ fn railgun_system_matches_native_lay_laser_and_particles_to_expiry() {
             &mut sim.native_unique_ids,
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             sim.map.resolved_terrain.as_ref(),
-            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             type_id,
             xyz(&case["source"]),
@@ -106,7 +95,7 @@ fn railgun_system_matches_native_lay_laser_and_particles_to_expiry() {
             let system = sim
                 .particle_systems()
                 .get(id)
-                .filter(|system| system.in_logic_vector());
+                .filter(|_| sim.in_logic_vector(id));
             assert_eq!(
                 system.map_or(-1, |system| system.particles().len() as i64),
                 case["live_counts"][visit as usize - 1].as_i64().unwrap(),

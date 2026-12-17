@@ -315,8 +315,12 @@ fn mid_fan_snapshot_retains_counter_hash_and_continued_shots() {
     // C4/CC is represented by arm_timer. Compare against that native load
     // result, then apply the same documented reset to the reference history.
     let loaded_frame = scene.world.session.binary_frame() as i32;
-    for (id, before) in scene.world.projectiles.iter_mut() {
-        let after = restored.world.projectiles.get(*id).unwrap();
+    assert_eq!(
+        scene.world.projectiles.len(),
+        restored.world.projectiles.len()
+    );
+    for (id, after) in restored.world.projectiles.iter() {
+        let before = scene.world.projectiles.get_mut(*id).unwrap();
         assert_eq!(after.arm_timer().start_frame(), loaded_frame);
         assert_eq!(after.arm_timer().duration(), 0);
         before.arm_timer_mut_for_test().start(loaded_frame, 0);

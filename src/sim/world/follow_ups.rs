@@ -1553,11 +1553,7 @@ impl Simulation {
                     if let Some(partners) = self.planning.begin_select_expansion(id, planning_mode)
                     {
                         for member in partners {
-                            let selected = self
-                                .substrate
-                                .entities
-                                .get(member)
-                                .is_some_and(|entity| entity.seldom.selection.is_selected());
+                            let selected = self.substrate.entities.is_selected(member);
                             if !selected {
                                 super::techno_select(
                                     &mut self.substrate.entities,
@@ -1965,11 +1961,7 @@ impl Simulation {
                 CallFollowUp::OpenToppedLogic { id } => {
                     register_open_topped_passenger(
                         &mut self.substrate,
-                        &mut self.terrain_objects,
                         &mut self.lifecycle_test_events,
-                        &mut self.projectiles,
-                        &mut self.waves,
-                        self.map.smudge_grid.as_ref(),
                         id,
                     );
                 }
@@ -2233,7 +2225,6 @@ impl Simulation {
                             &mut self.lifecycle_test_events,
                             &mut self.sound_events,
                             &mut self.projectiles,
-                            &mut self.waves,
                             &mut self.map,
                             &mut self.dirty_cells,
                             &mut self.alpha_shapes,
@@ -2494,11 +2485,7 @@ impl Simulation {
                     }
                     finish_particle_system_retirement(
                         &mut self.substrate,
-                        &mut self.terrain_objects,
                         &mut self.lifecycle_test_events,
-                        &mut self.projectiles,
-                        &mut self.waves,
-                        &self.map,
                         id,
                         expire,
                     );

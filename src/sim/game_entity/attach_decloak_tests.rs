@@ -52,11 +52,12 @@ fn attached_force_decloak_reverses_cloaking_but_not_visible_or_flag_off_targets(
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let (mut sim, rules, target, source) = scene();
     sim.substrate
+        .entities
         .update_cloak(target, |cloak| cloak.set_state_for_test(0));
     let visible = cloak(&sim, target);
     hit(&mut sim, &rules, target, source, "FORCE");
     assert_eq!(cloak(&sim, target), visible);
-    sim.substrate.update_cloak(target, |cloak| {
+    sim.substrate.entities.update_cloak(target, |cloak| {
         cloak.start_cloaking(100, 3, true);
     });
     let cloaking = cloak(&sim, target);

@@ -11,12 +11,10 @@ use std::collections::BTreeMap;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
 
-use crate::util::lookup_hash::LookupMap;
-
 const PAGE_BITS: u32 = 6;
 const PAGE_LEN: usize = 1 << PAGE_BITS;
 /// Bound the directory to 2 MiB on a 64-bit host, even for sparse saves.
-/// Larger IDs use the same sparse lookup as the original index.
+/// Keep larger IDs in key order so a save needs no scratch list or sort.
 const PAGE_LIMIT: u64 = 1 << 18;
 
 #[derive(Debug, Clone)]
@@ -28,7 +26,7 @@ struct Page<T> {
 #[derive(Debug, Clone)]
 pub struct PagedIndex<T> {
     pages: Vec<Option<Box<Page<T>>>>,
-    sparse: LookupMap<u64, T>,
+    sparse: BTreeMap<u64, T>,
     len: usize,
 }
 
@@ -36,7 +34,7 @@ impl<T> Default for PagedIndex<T> {
     fn default() -> Self {
         Self {
             pages: Vec::new(),
-            sparse: LookupMap::default(),
+            sparse: BTreeMap::default(),
             len: 0,
         }
     }
@@ -69,7 +67,7 @@ impl<T> PagedIndex<T> {
     }
 
     #[inline]
-    pub(crate) fn update<R>(&mut self, id: u64, update: impl FnOnce(&mut T) -> R) -> Option<R> {
+    pub fn update<R>(&mut self, id: u64, update: impl FnOnce(&mut T) -> R) -> Option<R> {
         let page = id >> PAGE_BITS;
         let item = if page >= PAGE_LIMIT {
             self.sparse.get_mut(&id)?
@@ -130,7 +128,7 @@ impl<T> PagedIndex<T> {
     }
 
     /// Visit live IDs in numeric order. Sparse IDs follow the directory.
-    pub(crate) fn ordered(&self) -> impl Iterator<Item = (u64, &T)> {
+    pub fn ordered(&self) -> impl Iterator<Item = (u64, &T)> {
         let pages = self
             .pages
             .iter()
@@ -145,9 +143,7 @@ impl<T> PagedIndex<T> {
                         Some(((start + offset) as u64, value.as_ref()?))
                     })
             });
-        let mut high: Vec<_> = self.sparse.iter().map(|(&id, value)| (id, value)).collect();
-        high.sort_unstable_by_key(|&(id, _)| id);
-        pages.chain(high)
+        pages.chain(self.sparse.iter().map(|(&id, value)| (id, value)))
     }
 }
 
@@ -171,7 +167,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for PagedIndex<T> {
     }
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test, tests_sim_storage))]
 mod tests {
     use super::*;
 

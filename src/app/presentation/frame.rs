@@ -18,6 +18,9 @@
 //! results that depend on the world, the committed binary frame and the
 //! local player, never on the camera, the cursor or render caches.
 
+mod records;
+
+use super::frame_cache::FrameOptions;
 use crate::app::presentation::instances::TetherDraw;
 use crate::app::presentation::render::draw_plan_lowering::NativeDisplayOrder;
 use crate::app::presentation::render_pose::RenderPose;
@@ -31,7 +34,7 @@ use crate::sim::world::Simulation;
 
 /// What capturing a record reads beside its object.
 pub(crate) struct Capture<'a> {
-    pub(crate) runtime: &'a SimRuntime,
+    pub(super) rules: &'a crate::rules::ruleset::RuleSet,
     pub(crate) sim: &'a Simulation,
     pub(crate) binary_frame: u32,
     /// The local player drawing reads the frame for, by name and id.
@@ -52,21 +55,7 @@ pub(crate) struct Capture<'a> {
     /// The object types the local sidebar asks
     /// ([`crate::app::sidebar_projection::SidebarTypes`]).
     pub(crate) sidebar_types: &'a crate::app::sidebar_projection::SidebarTypes,
-    /// Whether VERA's Convenience Help is on, so the observer's and its
-    /// allies' objects capture their status rows (`HudFacts::capture`).
-    pub(crate) status_rows: bool,
-    /// The client modules' local looks of objects (`Decoration` `Tint`,
-    /// `HideAnchor`), by object.
-    pub(crate) local_looks: &'a LocalLooks,
-    /// Whether the match has status templates, which read the amounts
-    /// ([`StatusFacts`]).
-    pub(crate) status_amounts: bool,
-    /// Whether Planning Mode is active, so [`SceneFrame`] captures the local
-    /// player's planning draw graph (`render::planning_lines`).
-    pub(crate) capture_planning: bool,
-    /// Where buildings on high terrain are placed
-    /// ([`PresentationFrame::high_terrain_lift`]).
-    pub(crate) high_terrain: HighTerrainLift,
+    pub(super) options: &'a FrameOptions,
     /// The capture's isolated query of the live map: a miss stamps its own
     /// dummy, not the simulation's.
     pub(crate) cells: Option<crate::map::resolved_terrain::NativeCellQuery<'a>>,
@@ -76,17 +65,13 @@ pub(crate) struct Capture<'a> {
 }
 
 impl Capture<'_> {
-    pub(crate) fn rules(&self) -> &crate::rules::ruleset::RuleSet {
-        &self.runtime.resources.rules
-    }
-
     pub(crate) fn object_type(
         &self,
         entity: &GameEntity,
     ) -> Option<&crate::rules::object_type::ObjectType> {
         self.sim
             .interner()
-            .object_type(entity.type_ref(), self.rules())
+            .object_type(entity.type_ref(), self.rules)
     }
 }
 
@@ -155,7 +140,7 @@ pub struct ObjectRecord {
     pub(crate) rocking: Option<()>,
     pub(crate) mission: Mission,
     pub(crate) tethered: bool,
-    pub(crate) selection: crate::sim::world::Selection,
+    pub(crate) selected: bool,
     /// The answers of `GameEntity`'s own queries.
     answers: Answers,
     /// [`RenderPose::read`] at the committed binary frame.
@@ -251,8 +236,7 @@ impl ObjectDetails {
         // attack line of a `TargetLaser=` Unit, selected or not, are drawn
         // (`target_lines`, `target_laser_draws`).
         let draws_action_line = psychically_detected
-            || (entity.seldom.selection.is_selected()
-                && entity.category() != EntityCategory::Structure)
+            || (hot.is_selected() && entity.category() != EntityCategory::Structure)
             || (entity.category() == EntityCategory::Unit
                 && hot.attack_target().target().is_some()
                 && object.is_some_and(|object| object.target_laser));
@@ -270,7 +254,7 @@ impl ObjectDetails {
             details.motion = Some(motion);
         }
         if entity.category() == EntityCategory::Aircraft
-            && let Some(id) = sim.carryall_drawn_cargo(entity.stable_id(), at.rules())
+            && let Some(id) = sim.carryall_drawn_cargo(entity.stable_id(), at.rules)
         {
             details.drawn_cargo = Some(id);
         }
@@ -283,7 +267,7 @@ impl ObjectDetails {
             details.construction_control = control;
         }
         if let Some(state) = entity.shield()
-            && let Some(ty) = at.rules().shield_type(state.type_name())
+            && let Some(ty) = at.rules.shield_type(state.type_name())
         {
             details.shield = Some(Shield {
                 name: state.type_name().into(),
@@ -336,7 +320,7 @@ impl ObjectDetails {
                 entity,
                 hot.status().on_bridge(),
                 sim,
-                Some(at.rules()),
+                Some(at.rules),
                 at.cells.as_ref(),
             )
         {
@@ -366,18 +350,18 @@ impl ObjectDetails {
             details.image = Some(image);
         }
         // A disguise that looks like terrain has no anchor for a decoration.
-        if let Some(&look) = at.local_looks.get(&entity.stable_id())
+        if let Some(&look) = at.options.local_looks.get(&entity.stable_id())
             && look != LocalLook::default()
             && !seen.disguise_hides_house
             && (!seen.disguised_to_observer
                 || sim
-                    .forced_disguise_type(entity.stable_id(), at.rules())
-                    .and_then(|kind| sim.interner().object_type(kind, at.rules()))
+                    .forced_disguise_type(entity.stable_id(), at.rules)
+                    .and_then(|kind| sim.interner().object_type(kind, at.rules))
                     .is_some())
         {
             details.local_look = look;
         }
-        if at.status_amounts {
+        if at.options.status_amounts {
             details.status = Some(StatusFacts::capture(entity, at));
         }
         let weapon = entity.current_weapon_number();
@@ -513,7 +497,7 @@ impl Motion {
                 let rocket = locomotor.rocket_runtime()?;
                 let name = at.sim.interner().resolve(entity.type_ref());
                 Some(Self::Rocket {
-                    key_bits: rocket.draw_key_bits(at.rules().rocket_block(name).0),
+                    key_bits: rocket.draw_key_bits(at.rules.rocket_block(name).0),
                 })
             }
             LocomotorKind::Tunnel => Some(Self::Tunnel(*locomotor.tunnel_runtime()?)),
@@ -569,8 +553,8 @@ impl AirstrikeDesignation {
             return None;
         }
         Some(Self {
-            coords: at.sim.airstrike_designation_coordinates(id, at.rules())?,
-            color: at.sim.airstrike_line_color(id, at.rules()),
+            coords: at.sim.airstrike_designation_coordinates(id, at.rules)?,
+            color: at.sim.airstrike_line_color(id, at.rules),
         })
     }
 }
@@ -612,7 +596,7 @@ impl StructureArt {
         if entity.category() != EntityCategory::Structure {
             return None;
         }
-        let rules = at.rules();
+        let rules = at.rules;
         let object = at.object_type(entity)?;
         let art = rules
             .art()
@@ -688,14 +672,14 @@ impl Place {
         // on; a converted old Structure keeps its native Techno+294 link. A
         // nonnull link itself is the native marker, not a manager-target query.
         let airstrike_owner = if entity.category() == EntityCategory::Structure {
-            if at.rules().phobos() {
+            if at.rules.phobos() {
                 entity
                     .airstrike_marker()
                     .or_else(|| entity.airstrike_owner())
             } else {
                 entity.airstrike_owner()
             }
-        } else if at.rules().phobos() {
+        } else if at.rules.phobos() {
             entity.airstrike_marker()
         } else {
             None
@@ -711,7 +695,7 @@ impl Place {
             landing_base: crate::sim::movement::air_movement::aircraft_landing_base(
                 entity,
                 sim.entities(),
-                Some((at.rules(), sim.interner())),
+                Some((at.rules, sim.interner())),
             ),
             hover_draw_slope: if locomotor == Some(LocomotorKind::Hover) {
                 crate::sim::movement::hover::hover_draw_slope(
@@ -747,11 +731,10 @@ impl Place {
             // Phobos marks any Techno; a Structure keeps the vanilla marker.
             airstrike_tint_active: airstrike_owner.is_some(),
             // Read only by the DeactivateDim lighting, which runs when Ares plays.
-            ares_operated: at.rules().ares()
-                && sim.ares_is_operated(entity.stable_id(), at.rules()),
+            ares_operated: at.rules.ares() && sim.ares_is_operated(entity.stable_id(), at.rules),
             airstrike_laser_target_color: airstrike_owner
-                .map_or(at.rules().general.laser_target_color, |owner| {
-                    sim.airstrike_laser_target_color_for_owner(owner, at.rules())
+                .map_or(at.rules.general.laser_target_color, |owner| {
+                    sim.airstrike_laser_target_color_for_owner(owner, at.rules)
                 }),
         }
     }
@@ -781,7 +764,7 @@ impl Seen {
         object: Option<&crate::rules::object_type::ObjectType>,
     ) -> Self {
         let sim = at.sim;
-        let rules = at.rules();
+        let rules = at.rules;
         let owner = entity.owner();
         let observer = at
             .owners
@@ -855,7 +838,7 @@ impl ObjectRecord {
             status.on_bridge(),
             hot.ion_blast_lift_pixels(),
             at.binary_frame,
-            at.high_terrain,
+            at.options.high_terrain_lift,
         );
         let answers = Answers::of(
             entity,
@@ -917,14 +900,14 @@ impl ObjectRecord {
             // The frame owns what it draws: the simulation moves on before
             // the frame reaches the screen. Only a Structure holds art.
             building_art: entity.building_art.clone(),
-            animation: entity.animation,
+            animation: hot.animation(),
             miner: at.sim.miner(entity.stable_id()).map(|miner| Miner {
                 harvesting_at_rest: miner.harvesting()
                     && !crate::sim::movement::motion_query::is_moving_now(
                         entity,
                         hot.body_facing(),
                         crate::sim::movement::SpeedRules::new(
-                            at.rules(),
+                            at.rules,
                             at.sim.interner(),
                             at.sim.houses(),
                         ),
@@ -940,7 +923,7 @@ impl ObjectRecord {
             rocking: entity.rocking().map(|_| ()),
             mission: Mission::of(&hot.mission()),
             tethered: entity.is_tethered(),
-            selection: entity.seldom.selection,
+            selected: hot.is_selected(),
             answers,
             place,
             seen,
@@ -949,12 +932,12 @@ impl ObjectRecord {
             radar: crate::render::radar::RadarFacts::capture(
                 entity,
                 at.sim.interner(),
-                at.rules(),
+                at.rules,
                 at.cells.as_ref(),
                 at.binary_frame,
             ),
             pose,
-            shp_body_facing: if at.rules().ares() {
+            shp_body_facing: if at.rules.ares() {
                 hot.body_facing().current_ares(at.binary_frame)
             } else {
                 primary_facing
@@ -1232,7 +1215,7 @@ impl crate::render::snapshot::SnapshotObject for ObjectRecord {
 impl crate::render::snapshot::SnapshotObjects for PresentationFrame {
     type Object = ObjectRecord;
     fn radar_order(&self) -> &[u64] {
-        &self.radar_order
+        &self.storage.radar
     }
     fn object(&self, id: u64) -> Option<&ObjectRecord> {
         PresentationFrame::object(self, id)
@@ -1317,129 +1300,10 @@ impl SpawnManager {
     }
 }
 
-/// A draw can find and cull an object without bringing its pose,
-/// appearance or status into cache. The workers write these entries in
-/// the same order as the records.
-#[derive(Clone, Copy, Debug, Default)]
-struct RecordBounds {
-    id: u64,
-    span: crate::app::presentation::display_members::ScreenSpan,
-    structure: bool,
-    line_source: bool,
-    /// Keyboard digit, or outside 0..10 for an ungrouped record.
-    digit: u8,
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    upgraded: bool,
-}
-
-#[derive(Debug, Default)]
-struct SlotIndex {
-    entries: Vec<RecordBounds>,
-    structures: Vec<usize>,
-    line_sources: Vec<usize>,
-    control_groups: [Vec<u64>; 10],
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    upgraded: Vec<usize>,
-    base: u64,
-    shift: u32,
-    starts: Vec<u32>,
-}
-
-impl SlotIndex {
-    /// Each bucket covers slightly more than the mean distance between
-    /// adjacent ids. Empty ranges cost one index even for sparse saves.
-    fn of(entries: Vec<RecordBounds>) -> Self {
-        let (Some(first), Some(last)) = (entries.first(), entries.last()) else {
-            return Self::default();
-        };
-        debug_assert!(entries.is_sorted_by(|a, b| a.id < b.id));
-        let base = first.id;
-        let width = last.id - base;
-        let gap = width / entries.len() as u64;
-        let shift = (u64::BITS - gap.leading_zeros()).min(u64::BITS - 1);
-        let mut starts = Vec::with_capacity((width >> shift) as usize + 2);
-        let mut structures = Vec::new();
-        let mut line_sources = Vec::new();
-        let mut control_groups: [Vec<u64>; 10] = Default::default();
-        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-        let mut upgraded = Vec::new();
-        for (slot, entry) in entries.iter().enumerate() {
-            let bucket = ((entry.id - base) >> shift) as usize;
-            starts.resize(bucket + 1, slot as u32);
-            if let Some(group) = control_groups.get_mut(usize::from(entry.digit)) {
-                group.push(entry.id);
-            }
-            if entry.structure {
-                structures.push(slot);
-            }
-            if entry.line_source {
-                line_sources.push(slot);
-            }
-            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-            if entry.upgraded {
-                upgraded.push(slot);
-            }
-        }
-        starts.push(entries.len() as u32);
-        Self {
-            entries,
-            structures,
-            line_sources,
-            control_groups,
-            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-            upgraded,
-            base,
-            shift,
-            starts,
-        }
-    }
-
-    fn slot(&self, id: u64) -> Option<usize> {
-        let bucket = usize::try_from(id.checked_sub(self.base)? >> self.shift).ok()?;
-        let start = *self.starts.get(bucket)? as usize;
-        let end = *self.starts.get(bucket + 1)? as usize;
-        let at = self.entries[start..end]
-            .binary_search_by_key(&id, |entry| entry.id)
-            .ok()?;
-        Some(start + at)
-    }
-}
-
-#[derive(Debug)]
-struct Records {
-    objects: Vec<ObjectRecord>,
-    index: SlotIndex,
-}
-
-impl Records {
-    fn capture(at: &Capture<'_>, previous: (Vec<ObjectRecord>, Vec<RecordBounds>)) -> Self {
-        let digit = at.sim.projected_control_digit();
-        let (objects, entries) = at.sim.entities().par_map(previous, |id, entity, hot| {
-            let record = ObjectRecord::capture(entity, hot, at);
-            let entry = RecordBounds {
-                id,
-                span: crate::app::presentation::display_members::screen_span_of(&record),
-                digit: digit(entity).unwrap_or(u8::MAX),
-                structure: record.category() == EntityCategory::Structure,
-                line_source: record.may_draw_a_line(),
-                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-                upgraded: record.details.is_stored()
-                    && record.details.upgrades != [0; crate::sim::crates::UPGRADE_KINDS],
-            };
-            (record, entry)
-        });
-        let index = SlotIndex::of(entries);
-        Self { objects, index }
-    }
-}
-
 /// Every stored object's record, for one world state and local player.
 #[derive(Debug)]
 pub struct PresentationFrame {
-    records: Records,
-    /// Radar resolves overlapping contacts in turn order. Keep the IDs
-    /// from this same picture even when the live simulation has advanced.
-    radar_order: Vec<u64>,
+    storage: FrameStorage,
     /// Only the actor selected for a motion trace needs its drive path and speed.
     pub(super) traced: Option<(u64, crate::app::match_diagnostics::ActorMotionObservation)>,
     /// The Display members of the world this frame was captured from, filed
@@ -1447,19 +1311,8 @@ pub struct PresentationFrame {
     /// (`SimHost::lend`), or by the first draw.
     display_members:
         crate::util::sync::OnceLock<crate::app::presentation::display_members::DisplayMembers>,
-    /// The Display order of the world this frame was captured from, sorted
-    /// beside its records: Ground sorts by the objects, which the world copy
-    /// a lent tick's draws read leaves out.
-    display_order: NativeDisplayOrder,
-    /// Every anim's absolute coordinate (`Simulation::anim_absolute_coord`),
-    /// which an attached anim takes from its owner object.
-    anim_coords: crate::util::lookup_hash::LookupMap<u64, crate::sim::anim_class::AnimWorldCoord>,
-    /// The local command house's build-area provider cells. The presentation
-    /// copy has no entities, so the placement outline reads these retained
-    /// cells rather than the copy's empty entity store.
-    build_area_provider_cells: Vec<(u16, u16)>,
-    /// The player [`Self::build_area_provider_cells`] was resolved for.
-    build_area_provider_owner: Option<InternedId>,
+    /// The cells captured for the local placement outline, with their owner.
+    build_area: Option<BuildArea>,
     /// What the scene's other drawers read of the world's objects
     /// (`frame_scene`).
     pub(crate) scene: crate::app::presentation::frame_scene::SceneFrame,
@@ -1472,26 +1325,46 @@ pub struct PresentationFrame {
 
 /// Only the last reader can return these buffers. All entries are
 /// replaced on capture, including those for removed actors and effects.
-#[derive(Default)]
-pub(crate) struct FrameStorage {
-    objects: (Vec<ObjectRecord>, Vec<RecordBounds>),
-    display: NativeDisplayOrder,
+#[derive(Debug, Default)]
+pub(super) struct FrameStorage {
+    records: records::Records,
+    /// Radar resolves overlapping contacts in the captured turn order.
     radar: Vec<u64>,
+    /// Ground sort and attached animations require the original live objects.
+    display: NativeDisplayOrder,
+    anim_coords: crate::util::lookup_hash::LookupMap<u64, crate::sim::anim_class::AnimWorldCoord>,
+}
+
+#[derive(Debug)]
+struct BuildArea {
+    owner: InternedId,
+    cells: Vec<(u16, u16)>,
+}
+
+impl BuildArea {
+    fn capture(at: &Capture<'_>) -> Option<Self> {
+        if !at.options.capture_build_area {
+            return None;
+        }
+        // Placement follows the command house under custom control grants.
+        let owner = at
+            .sim
+            .control_projection()
+            .local_command_house()
+            .or_else(|| at.sim.session().current_house())?;
+        Some(Self {
+            owner,
+            cells: at.sim.build_area_provider_cells(at.rules, owner),
+        })
+    }
 }
 
 impl PresentationFrame {
-    pub(crate) fn retire(self: std::sync::Arc<Self>) -> FrameStorage {
+    pub(super) fn retire(self: std::sync::Arc<Self>) -> FrameStorage {
         let Some(mut frame) = std::sync::Arc::into_inner(self) else {
             return FrameStorage::default();
         };
-        let storage = FrameStorage {
-            objects: (
-                std::mem::take(&mut frame.records.objects),
-                std::mem::take(&mut frame.records.index.entries),
-            ),
-            display: std::mem::take(&mut frame.display_order),
-            radar: std::mem::take(&mut frame.radar_order),
-        };
+        let storage = std::mem::take(&mut frame.storage);
         crate::sim::parallel::drop_on_pool(frame);
         storage
     }
@@ -1502,31 +1375,20 @@ impl PresentationFrame {
         sidebar_types: &crate::app::sidebar_projection::SidebarTypes,
         status_rows: bool,
     ) -> Self {
-        Self::capture_with_looks(
-            FrameStorage::default(),
-            runtime,
-            sidebar_types,
+        let options = FrameOptions {
             status_rows,
-            &LocalLooks::new(),
-            false,
-            true,
-            HighTerrainLift::Native,
-        )
+            capture_planning: true,
+            ..FrameOptions::new(HighTerrainLift::Native)
+        };
+        Self::capture_into(FrameStorage::default(), runtime, sidebar_types, &options)
     }
 
-    /// The records of `runtime`'s objects, as its local player (the
-    /// scenario's current house) sees them, with the sidebar's answers for
-    /// `sidebar_types` and the client modules' local looks of objects. Its
-    /// buildings on high terrain are placed as `high_terrain` says.
-    pub(crate) fn capture_with_looks(
+    /// Build a complete picture before sharing it with any readers.
+    pub(super) fn capture_into(
         previous: FrameStorage,
         runtime: &SimRuntime,
         sidebar_types: &crate::app::sidebar_projection::SidebarTypes,
-        status_rows: bool,
-        local_looks: &LocalLooks,
-        status_amounts: bool,
-        capture_planning: bool,
-        high_terrain: HighTerrainLift,
+        options: &FrameOptions,
     ) -> Self {
         let sim = &runtime.simulation;
         let observer_id = sim.session().current_house();
@@ -1536,7 +1398,7 @@ impl PresentationFrame {
         let observer_fog_of_war =
             player_viewer_id.is_some_and(|viewer| sim.effective_fog_of_war(Some(viewer)));
         let at = Capture {
-            runtime,
+            rules: &runtime.resources.rules,
             sim,
             binary_frame: sim.session().binary_frame(),
             observer,
@@ -1561,11 +1423,7 @@ impl PresentationFrame {
                 })
                 .collect(),
             sidebar_types,
-            status_rows,
-            local_looks,
-            status_amounts,
-            capture_planning,
-            high_terrain,
+            options,
             cells: sim
                 .resolved_terrain()
                 .map(crate::map::resolved_terrain::NativeCellQuery::isolated),
@@ -1577,19 +1435,22 @@ impl PresentationFrame {
             }),
         };
         let FrameStorage {
-            objects,
+            records,
             display,
             mut radar,
+            mut anim_coords,
         } = previous;
-        let sort = || display.capture(sim, Some(at.rules()));
+        let sort = || display.capture(sim, Some(at.rules));
         let ((display_order, records), (anim_coords, radar_order, scene)) =
             crate::sim::parallel::alongside(
-                || crate::sim::parallel::alongside(sort, || Records::capture(&at, objects)),
+                || crate::sim::parallel::alongside(sort, || records.capture(&at)),
                 || {
                     radar.clear();
                     radar.extend_from_slice(sim.logic_order());
+                    anim_coords.clear();
+                    anim_coords.extend(sim.anim_absolute_coords());
                     (
-                        sim.anim_absolute_coords().collect(),
+                        anim_coords,
                         radar,
                         crate::app::presentation::frame_scene::SceneFrame::capture(&at),
                     )
@@ -1597,39 +1458,25 @@ impl PresentationFrame {
             );
         let psychic_detection = at.psychic.is_some();
         Self {
-            traced: None,
-            records,
+            traced: options.traced_actor.and_then(|id| {
+                let actor = sim.entities().get(id)?;
+                Some((
+                    id,
+                    crate::app::match_diagnostics::ActorMotionObservation::read(sim, actor),
+                ))
+            }),
+            storage: FrameStorage {
+                records,
+                display: display_order,
+                radar: radar_order,
+                anim_coords,
+            },
             display_members: Default::default(),
-            display_order,
-            anim_coords,
-            radar_order,
-            build_area_provider_cells: Vec::new(),
-            build_area_provider_owner: None,
+            build_area: BuildArea::capture(&at),
             scene,
             psychic_detection,
-            high_terrain,
+            high_terrain: options.high_terrain_lift,
         }
-    }
-
-    pub fn object(&self, id: u64) -> Option<&ObjectRecord> {
-        self.records
-            .index
-            .slot(id)
-            .and_then(|slot| self.record_at(slot))
-    }
-
-    /// Record `id`'s slot and screen span, without reading the record.
-    pub(crate) fn slot_and_span(
-        &self,
-        id: u64,
-    ) -> Option<(usize, crate::app::presentation::display_members::ScreenSpan)> {
-        let slot = self.records.index.slot(id)?;
-        Some((slot, self.records.index.entries[slot].span))
-    }
-
-    /// The record in `slot` ([`Self::slot_and_span`]).
-    pub(crate) fn record_at(&self, slot: usize) -> Option<&ObjectRecord> {
-        self.records.objects.get(slot)
     }
 
     /// The Display members of `sim`, filed once for this frame's draws.
@@ -1646,7 +1493,7 @@ impl PresentationFrame {
     /// The draw order of the world this frame was captured from, for every
     /// draw of it.
     pub(crate) fn display_order(&self) -> &NativeDisplayOrder {
-        &self.display_order
+        &self.storage.display
     }
 
     /// Where this frame placed its buildings on high terrain (`[graphics]
@@ -1658,36 +1505,16 @@ impl PresentationFrame {
 
     /// `Simulation::anim_absolute_coord` of anim `id`.
     pub(crate) fn anim_coord(&self, id: u64) -> Option<crate::sim::anim_class::AnimWorldCoord> {
-        self.anim_coords.get(&id).copied()
-    }
-
-    /// Each control group's members at capture, with the queued assignments
-    /// (`Simulation::projected_control_groups`).
-    pub(crate) fn control_groups(&self) -> &[Vec<u64>; 10] {
-        &self.records.index.control_groups
-    }
-
-    /// Only armed placement needs the extra provider walk. Capture before the
-    /// world is lent, while its occupancy and live entities still agree.
-    pub(super) fn capture_build_area(&mut self, runtime: &SimRuntime) {
-        let sim = &runtime.simulation;
-        // Placement follows the command house under custom control grants.
-        let owner = sim
-            .control_projection()
-            .local_command_house()
-            .or_else(|| sim.session().current_house());
-        self.build_area_provider_owner = owner;
-        self.build_area_provider_cells = owner.map_or_else(Vec::new, |owner| {
-            sim.build_area_provider_cells(&runtime.resources.rules, owner)
-        });
+        self.storage.anim_coords.get(&id).copied()
     }
 
     /// Build-area provider cells captured for `owner`, or an empty slice when
     /// this frame was captured for another local player.
     pub(crate) fn build_area_provider_cells(&self, owner: InternedId) -> &[(u16, u16)] {
-        (self.build_area_provider_owner == Some(owner))
-            .then_some(self.build_area_provider_cells.as_slice())
-            .unwrap_or(&[])
+        self.build_area
+            .as_ref()
+            .filter(|area| area.owner == owner)
+            .map_or(&[], |area| area.cells.as_slice())
     }
 
     /// Whether `object` stands for its own sound handles
@@ -1698,45 +1525,6 @@ impl PresentationFrame {
             || self.scene.ui.terrain_object_stands(object),
             |record| !record.in_limbo(),
         )
-    }
-
-    pub(crate) fn contains(&self, id: u64) -> bool {
-        self.object(id).is_some()
-    }
-
-    /// Every record, in stable-id order.
-    pub fn objects(&self) -> impl ExactSizeIterator<Item = &ObjectRecord> {
-        self.records.objects.iter()
-    }
-
-    /// Every building's record, in stable-id order: the [`Self::objects`]
-    /// whose category is Structure, found without reading the others.
-    pub fn structures(&self) -> impl ExactSizeIterator<Item = &ObjectRecord> {
-        self.records
-            .index
-            .structures
-            .iter()
-            .map(|&slot| &self.records.objects[slot])
-    }
-
-    /// Every unit with upgrade symbols, including those outside the camera.
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    pub(crate) fn upgraded(&self) -> impl ExactSizeIterator<Item = &ObjectRecord> {
-        self.records
-            .index
-            .upgraded
-            .iter()
-            .map(|&slot| &self.records.objects[slot])
-    }
-
-    /// The records that can draw a tactical line, in stable-id order: the
-    /// [`Self::objects`] the line passes visit, without reading the others.
-    pub(crate) fn line_sources(&self) -> impl ExactSizeIterator<Item = &ObjectRecord> {
-        self.records
-            .index
-            .line_sources
-            .iter()
-            .map(|&slot| &self.records.objects[slot])
     }
 }
 
@@ -1749,7 +1537,7 @@ impl ObjectRecord {
     /// object with none of these draws nothing there; each line's own tests
     /// still decide for the others.
     fn may_draw_a_line(&self) -> bool {
-        self.selection.is_selected()
+        self.selected
             || self.capture_manager.is_some()
             || self.hud.controller().is_some()
             || self.airstrike_designation().is_some()

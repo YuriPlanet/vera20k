@@ -161,7 +161,6 @@ fn scene(rules: &RuleSet, input: &Value) -> (Simulation, AnimId) {
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.map.resolved_terrain,
         &sim.map.shared_cell_dummy,
         &mut sim.map.overlay_grid,
@@ -418,7 +417,7 @@ fn admission_reads_wall_flag_and_raw_plane_without_reserving_a_cell() {
 
 fn anim_hash(anim: &AnimObject) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    anim.hash_before_display(&mut hasher);
+    anim.hash_state(true, &mut hasher);
     hasher.finish()
 }
 
@@ -437,9 +436,7 @@ fn runner_destination_progress_and_fall_survive_serde_and_affect_world_hash() {
         .expect("runner owns retained state");
     assert!(retained.destination.is_some() && retained.fall.falling());
     let encoded = serde_json::to_vec(&before).unwrap();
-    let mut restored: AnimObject = serde_json::from_slice(&encoded).unwrap();
-    // Normal load reconstructs this skipped cache from the LogicVector.
-    restored.set_in_logic_vector_for_test(before.in_logic_vector);
+    let restored: AnimObject = serde_json::from_slice(&encoded).unwrap();
     assert_eq!(restored.flaming_guy, before.flaming_guy);
     assert_eq!(anim_hash(&restored), anim_hash(&before));
     for mutation in 0..4 {

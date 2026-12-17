@@ -773,7 +773,7 @@ fn assert_fired_bullet(
         "{name}: warhead identity"
     );
     assert_eq!(
-        bullet.in_logic_vector(),
+        fixture.sim.in_logic_vector(bullet.id()),
         expected["logic_registered"] != 0,
         "{name}: Bullet Logic flag"
     );

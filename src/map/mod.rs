@@ -56,10 +56,8 @@ pub mod triggers;
 pub mod tube_facts;
 pub mod tubes;
 pub mod variable_names;
-pub mod voxel_slope;
 pub mod waypoints;
 pub mod zone_build;
-// Future modules — uncomment as implemented:
-// pub mod cell;
 
-pub mod voxel_pose;
+// Keep the map API for callers that previously read slope matrices here.
+pub use crate::util::{voxel_pose, voxel_slope};

@@ -118,9 +118,54 @@ pub fn clip_blit_rects(
         .then_some((destination, source))
 }
 
+/// Client-local battlefield rectangle in world pixels. Its origin includes
+/// the tactical viewport inset. Culling uses inclusive padded boundaries.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LocalTacticalView {
+    corner: [f32; 2],
+    size: [f32; 2],
+}
+
+impl LocalTacticalView {
+    pub fn from_corner_size(corner: [f32; 2], size: [f32; 2]) -> Self {
+        Self { corner, size }
+    }
+
+    pub fn from_camera(camera: [f32; 2], origin: [f32; 2], size: [f32; 2]) -> Self {
+        Self::from_corner_size([camera[0] + origin[0], camera[1] + origin[1]], size)
+    }
+
+    /// The camera is in world pixels, the viewport in frame pixels.
+    pub fn from_viewport(camera: [f32; 2], viewport: [u32; 4], zoom: f32) -> Self {
+        let [x, y, w, h] = viewport.map(|value| value as f32 / zoom);
+        Self::from_camera(camera, [x, y], [w, h])
+    }
+
+    pub fn corner_and_size(self) -> ([f32; 2], [f32; 2]) {
+        (self.corner, self.size)
+    }
+
+    pub fn contains_world_point(self, point: impl Into<[f32; 2]>) -> bool {
+        let [x, y] = point.into();
+        let x = x - self.corner[0];
+        let y = y - self.corner[1];
+        x >= -360.0 && x <= self.size[0] + 360.0 && y >= -180.0 && y <= self.size[1] + 180.0
+    }
+}
+
 #[cfg(all(test, tests_util))]
 mod tests {
-    use super::{clip_blit_rects, union_native_draw_bounds};
+    use super::{LocalTacticalView, clip_blit_rects, union_native_draw_bounds};
+
+    #[test]
+    fn padded_tactical_edges_apply_after_zoom_and_inset() {
+        let v = LocalTacticalView::from_viewport([-12.0, 41.5], [30, 45, 1200, 750], 1.5);
+        assert_eq!(v.corner_and_size(), ([8.0, 71.5], [800.0, 500.0]));
+        assert!(v.contains_world_point([-352.0, -108.5]));
+        assert!(v.contains_world_point((1168.0, 751.5)));
+        assert!(!v.contains_world_point([-352.25, 71.5]));
+        assert!(!v.contains_world_point([8.0, 751.75]));
+    }
 
     #[test]
     fn native_draw_union_matches_executed_cached_blit_block() {

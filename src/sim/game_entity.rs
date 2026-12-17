@@ -1,24 +1,12 @@
-//! Unified entity struct replacing hecs ECS components.
+//! Identity, spatial state and sparse attachments of a live actor.
 //!
-//! All 31 former ECS components are fields on `GameEntity`. Always-present
-//! data is stored directly; optional/conditional components use `Option<T>`.
-//! Zero-size markers (Selected, Repairing, VoxelModel/SpriteModel) become bools.
-//!
-//! ## Why plain structs?
-//! - Deterministic iteration (sorted by stable_id) without per-query sorting
-//! - Direct field access (`entity.position`) instead of `world.get::<&Position>(e)`
-//! - No two-phase snapshot patterns needed for simple mutations
-//! - Simpler borrow checker interactions than ECS archetype queries
-//!
-//! ## Dependency rules
-//! - Part of sim/ — depends on map/ (EntityCategory), sim/components, sim/locomotor,
-//!   sim/combat (TarCom), sim/animation, sim/miner, and special movement modules.
-//! - sim/ NEVER depends on render/, ui/, audio/, net/.
+//! The entity store pairs each actor with its per-frame component columns.
+//! Construction produces both parts together. The wire view owns save order
+//! independently of the in-memory layout.
 
 use crate::map::entities::EntityCategory;
 use crate::sim::ammo::TechnoAmmo;
 use crate::sim::anim_class::DamageFires;
-use crate::sim::animation::Animation;
 use crate::sim::cloak_disguise::{CloakRuntime, DisguiseRuntime, StealthAbility};
 use crate::sim::combat::base_defense_response::BaseDefenseResponseState;
 use crate::sim::combat::gattling::GattlingState;
@@ -40,7 +28,14 @@ use crate::sim::temporal::TemporalState;
 use crate::sim::world::SinkingState;
 use crate::util::sparse::{Sparse, SparseDefault};
 
+#[cfg(any(test, feature = "test-support"))]
+mod fixtures;
+
+mod construction;
+pub(in crate::sim) use construction::ActorInit;
+
 mod attach_effect;
+mod attachments;
 mod distributed_fire;
 mod emp;
 mod foot_air;
@@ -55,12 +50,8 @@ mod legacy_miner_wire;
 mod legacy_slave_wire;
 mod legacy_spawn_wire;
 
-/// The manager records that still have an entity read/save cache (capture
-/// and cloak) belong to world-owned stores now. A current save omits them and
-/// restores them from `manager_stores`; an old save still carries them, so
-/// the historical codec reads and writes them. The slave manager (#5486), the
-/// miner and the spawn manager (#5485) dropped their caches and use
-/// [`legacy_slave_wire`], [`legacy_miner_wire`] and [`legacy_spawn_wire`].
+/// Current saves group cloaking and mind-control state with the other
+/// manager tables. Historical saves stored them in the entity stream.
 mod legacy_manager_cache {
     use std::marker::PhantomData;
 
@@ -148,14 +139,6 @@ pub struct GeneratedTechnoInit {
     pub cell: (u16, u16),
     pub techno_ctor_random_word: u16,
     pub native_unique_id: i32,
-}
-
-/// The two evidence-backed ways a live Techno obtains its persistent
-/// constructor word. Only `FreshScenario` is allowed to advance Scenario RNG.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TechnoConstructorInit {
-    FreshScenario,
-    PreconsumedGenerated(GeneratedTechnoInit),
 }
 
 /// One object's +214 and network-game local group slot, read together when a
@@ -352,6 +335,9 @@ pub struct GameEntity {
     /// The Floating Disc drain link pair ([`credit_income`](crate::sim::credit_income)).
     #[serde(default)]
     pub drain: Sparse<crate::sim::credit_income::Drain>,
+    /// Rebuilt from the module store, absent on unmodified actors.
+    #[serde(skip)]
+    module_modifiers: Option<Box<crate::sim::ext_modules::modifiers::ModifierTerms>>,
     /// Category-specific bytes read by Mission readiness and Aircraft policy.
     /// Placed in the 8-byte group because the boxed Building variant has
     /// pointer alignment.
@@ -362,6 +348,10 @@ pub struct GameEntity {
     /// from, and the rank last announced. `combat::veterancy` owns it.
     #[serde(default)]
     pub veterancy: crate::sim::combat::veterancy::Veterancy,
+    /// Checked each turn for active doors. The snapshot already has
+    /// its own door field in the actor record.
+    #[serde(skip)]
+    door: crate::sim::door::DoorClass,
     /// The turret heading (the secondary facing), a [`FacingClass`] that
     /// moves only through its own methods. VERA keeps one for a `Turret=yes`
     /// unit and every aircraft: construction installs it
@@ -376,8 +366,6 @@ pub struct GameEntity {
     pub(crate) infantry: Option<crate::sim::infantry::InfantryRuntime>,
 
     // Two-byte fields.
-    /// Infantry sprite animation state (sequence + frame + timing).
-    pub animation: Option<Animation>,
     /// The crash latch and its sound edge, a [`CrashLatch`] that
     /// `world::crash` owns.
     #[serde(default)]
@@ -409,19 +397,12 @@ pub struct GameEntity {
     names_unread: NamesUnread,
 }
 
-/// The parasite record of an object nothing has linked: no class, no eater,
-/// no launch lock and a zeroed paralysis clock.
-static UNLINKED_PARASITE: FootParasite = FootParasite::UNLINKED;
-
-/// The flight attitude of an object that has never pitched.
-static LEVEL_FLIGHT: FlightAttitude = FlightAttitude::LEVEL;
-
 /// Optional controllers, links and rare states. An object that has none of
 /// them needs only a null pointer, including after a save is loaded, and
 /// reads each one's default through [`GameEntity`]'s accessors. Each field
 /// retains its own writer, and a writer that leaves a default unchanged
 /// allocates nothing. The snapshot adapter emits the historical field order.
-#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Attachments {
     /// Techno+504 and Ares held sparkle. One private counter owner; stock
     /// constructor remains zero and only the Ares EMP producer writes it.
@@ -446,12 +427,10 @@ struct Attachments {
     ///
     /// [`PendingEntry`]: crate::sim::docking::building_dock::PendingEntry
     pending_entry: crate::sim::docking::building_dock::PendingEntry,
-    /// Derived read cache for the cloak runtime owned by `sim::cloak_disguise`.
-    /// Persisted in the snapshot envelope's manager tables, never on the entity wire.
+    /// Per-entity cloak, serialized in the snapshot manager block.
     #[serde(skip)]
     cloak: Option<Box<CloakRuntime>>,
-    /// Derived read cache for the reversible mind-control manager.
-    /// `ObjectSubstrate::capture_managers` owns the authoritative record.
+    /// Per-controller mind control, serialized in the same block.
     #[serde(skip)]
     capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
     /// The parasite fields: the class a dog, drone or squid owns, the eater
@@ -511,384 +490,6 @@ struct Attachments {
     /// present only when an explicit body-rocking producer activates it.
     #[serde(default)]
     rocking: Option<Box<RockingState>>,
-}
-
-impl GameEntity {
-    /// Whether this entity carries any out-of-line [`Attachments`] storage.
-    /// When `false`, every attachment-backed state (sinking, invulnerability,
-    /// parasite, berserk, cloak, passenger role, lift, temporal, gattling, EMP,
-    /// fall, spawn manager) is guaranteed to hold its default value.
-    #[inline]
-    pub(crate) const fn has_attachments(&self) -> bool {
-        self.attachments.is_some()
-    }
-
-    #[inline]
-    fn attachments(&self) -> &Attachments {
-        static EMPTY: std::sync::LazyLock<Attachments> =
-            std::sync::LazyLock::new(Attachments::default);
-        self.attachments.as_deref().unwrap_or_else(|| &EMPTY)
-    }
-
-    #[inline]
-    fn attachments_mut(&mut self) -> &mut Attachments {
-        self.attachments.get_or_insert_default()
-    }
-}
-
-/// The rare states kept in [`Attachments`]. A reader gets the default
-/// without allocating when the object has no attachments. `*_mut` creates
-/// the storage for a writer that may leave a value other than the default;
-/// `*_if_stored_mut` lends it only once it exists, for a writer that leaves
-/// the default unchanged (a clear, a stop or a count-down).
-impl GameEntity {
-    /// The parasite fields ([`parasite`](crate::sim::combat::parasite)).
-    #[inline]
-    pub fn parasite(&self) -> &FootParasite {
-        match self.attachments.as_deref() {
-            Some(fields) => &fields.parasite,
-            None => &UNLINKED_PARASITE,
-        }
-    }
-
-    #[inline]
-    pub fn parasite_mut(&mut self) -> &mut FootParasite {
-        &mut self.attachments_mut().parasite
-    }
-
-    #[inline]
-    pub fn parasite_if_stored_mut(&mut self) -> Option<&mut FootParasite> {
-        self.attachments.as_deref_mut().map(|fields| &mut fields.parasite)
-    }
-
-    /// The class this object owns as a parasite, if any. An object without
-    /// attachments owns none, so this never allocates.
-    #[inline]
-    pub fn parasite_class_mut(&mut self) -> Option<&mut ParasiteState> {
-        self.parasite_if_stored_mut()?.class_mut()
-    }
-
-    /// The curtain state ([`is_invulnerable`]).
-    ///
-    /// [`is_invulnerable`]: crate::sim::superweapon::invulnerability::is_invulnerable
-    #[inline]
-    pub fn invulnerability(&self) -> Option<&InvulnerabilityState> {
-        self.attachments.as_deref()?.invulnerability.as_ref()
-    }
-
-    #[inline]
-    pub fn invulnerability_mut(&mut self) -> Option<&mut InvulnerabilityState> {
-        self.attachments.as_deref_mut()?.invulnerability.as_mut()
-    }
-
-    /// Install or remove the curtain state. Removing it from an object
-    /// without attachments allocates nothing.
-    pub fn set_invulnerability(&mut self, state: Option<InvulnerabilityState>) {
-        if state.is_some() || self.attachments.is_some() {
-            self.attachments_mut().invulnerability = state;
-        }
-    }
-
-    /// The curtain slot itself, for a writer that installs a state in it.
-    pub(crate) fn invulnerability_slot_mut(&mut self) -> &mut Option<InvulnerabilityState> {
-        &mut self.attachments_mut().invulnerability
-    }
-
-    /// The berserk status and countdown.
-    #[inline]
-    pub fn berserk(&self) -> BerserkState {
-        self.attachments
-            .as_deref()
-            .map_or(BerserkState::CALM, |fields| fields.berserk)
-    }
-
-    #[inline]
-    pub fn berserk_mut(&mut self) -> &mut BerserkState {
-        &mut self.attachments_mut().berserk
-    }
-
-    #[inline]
-    pub fn berserk_if_stored_mut(&mut self) -> Option<&mut BerserkState> {
-        self.attachments.as_deref_mut().map(|fields| &mut fields.berserk)
-    }
-
-    /// The approach pitch.
-    #[inline]
-    pub(crate) fn flight_attitude(&self) -> &FlightAttitude {
-        match self.attachments.as_deref() {
-            Some(fields) => &fields.flight_attitude,
-            None => &LEVEL_FLIGHT,
-        }
-    }
-
-    #[inline]
-    pub(crate) fn flight_attitude_mut(&mut self) -> &mut FlightAttitude {
-        &mut self.attachments_mut().flight_attitude
-    }
-
-    #[inline]
-    pub(crate) fn flight_attitude_if_stored_mut(&mut self) -> Option<&mut FlightAttitude> {
-        self.attachments
-            .as_deref_mut()
-            .map(|fields| &mut fields.flight_attitude)
-    }
-
-    /// The sinking lifetime and its sound edge.
-    #[inline]
-    pub fn sinking(&self) -> SinkingState {
-        self.attachments
-            .as_deref()
-            .map_or(SinkingState::AFLOAT, |fields| fields.sinking)
-    }
-
-    #[inline]
-    pub fn sinking_mut(&mut self) -> &mut SinkingState {
-        &mut self.attachments_mut().sinking
-    }
-
-    #[inline]
-    pub fn sinking_if_stored_mut(&mut self) -> Option<&mut SinkingState> {
-        self.attachments.as_deref_mut().map(|fields| &mut fields.sinking)
-    }
-
-    /// The object-level fall state.
-    #[inline]
-    fn fall(&self) -> &ObjectFallState {
-        match self.attachments.as_deref() {
-            Some(fields) => &*fields.fall,
-            None => ObjectFallState::sparse_default(),
-        }
-    }
-
-    #[inline]
-    fn fall_mut(&mut self) -> &mut ObjectFallState {
-        &mut *self.attachments_mut().fall
-    }
-
-    /// The Magnetron lift's latches and links.
-    #[inline]
-    pub fn lift(&self) -> &LocomotorLift {
-        match self.attachments.as_deref() {
-            Some(fields) => &*fields.lift,
-            None => LocomotorLift::sparse_default(),
-        }
-    }
-
-    #[inline]
-    pub fn lift_is_stored(&self) -> bool {
-        self.attachments
-            .as_deref()
-            .is_some_and(|fields| fields.lift.is_stored())
-    }
-
-    #[inline]
-    pub fn lift_mut(&mut self) -> &mut LocomotorLift {
-        &mut *self.attachments_mut().lift
-    }
-
-    #[inline]
-    pub fn lift_if_stored_mut(&mut self) -> Option<&mut LocomotorLift> {
-        let fields = self.attachments.as_deref_mut()?;
-        if fields.lift.is_stored() {
-            Some(&mut *fields.lift)
-        } else {
-            None
-        }
-    }
-
-    /// The Gattling stage, value and report latch.
-    #[inline]
-    pub fn gattling(&self) -> &GattlingState {
-        match self.attachments.as_deref() {
-            Some(fields) => &*fields.gattling,
-            None => GattlingState::sparse_default(),
-        }
-    }
-
-    #[inline]
-    pub fn gattling_is_stored(&self) -> bool {
-        self.attachments
-            .as_deref()
-            .is_some_and(|fields| fields.gattling.is_stored())
-    }
-
-    #[inline]
-    pub fn gattling_mut(&mut self) -> &mut GattlingState {
-        &mut *self.attachments_mut().gattling
-    }
-
-    #[inline]
-    pub fn gattling_if_stored_mut(&mut self) -> Option<&mut GattlingState> {
-        let fields = self.attachments.as_deref_mut()?;
-        if fields.gattling.is_stored() {
-            Some(&mut *fields.gattling)
-        } else {
-            None
-        }
-    }
-
-    /// Store the Gattling state, in place once it has storage. The default
-    /// stores nothing, and frees any storage the state had.
-    pub fn set_gattling(&mut self, state: GattlingState) {
-        let default = state == *GattlingState::sparse_default();
-        if !default && let Some(stored) = self.gattling_if_stored_mut() {
-            *stored = state;
-        } else if self.attachments.is_some() || !default {
-            self.attachments_mut().gattling = Sparse::from_value(state);
-        }
-    }
-
-    /// The retained tunnel state, while the object is in a tunnel.
-    #[inline]
-    pub fn low_bridge_tube_state(&self) -> Option<&LowBridgeTubeMovementState> {
-        self.attachments.as_deref()?.low_bridge_tube_state.as_deref()
-    }
-
-    #[inline]
-    pub fn low_bridge_tube_state_mut(&mut self) -> Option<&mut LowBridgeTubeMovementState> {
-        self.attachments
-            .as_deref_mut()?
-            .low_bridge_tube_state
-            .as_deref_mut()
-    }
-
-    /// Enter or leave a tunnel. Leaving one without attachments allocates
-    /// nothing.
-    pub fn set_low_bridge_tube_state(&mut self, state: Option<LowBridgeTubeMovementState>) {
-        match state {
-            Some(state) => {
-                self.attachments_mut().low_bridge_tube_state = Some(Box::new(state));
-            }
-            None => {
-                self.take_low_bridge_tube_state();
-            }
-        }
-    }
-
-    pub fn take_low_bridge_tube_state(&mut self) -> Option<LowBridgeTubeMovementState> {
-        self.attachments
-            .as_deref_mut()?
-            .low_bridge_tube_state
-            .take()
-            .map(|state| *state)
-    }
-
-    /// The chrono weapon's link and the erase chain aimed at this object.
-    #[inline]
-    pub fn temporal(&self) -> &TemporalState {
-        match self.attachments.as_deref() {
-            Some(fields) => &*fields.temporal,
-            None => TemporalState::sparse_default(),
-        }
-    }
-
-    #[inline]
-    pub fn temporal_is_stored(&self) -> bool {
-        self.attachments
-            .as_deref()
-            .is_some_and(|fields| fields.temporal.is_stored())
-    }
-
-    #[inline]
-    pub fn temporal_mut(&mut self) -> &mut TemporalState {
-        &mut *self.attachments_mut().temporal
-    }
-
-    #[inline]
-    pub fn temporal_if_stored_mut(&mut self) -> Option<&mut TemporalState> {
-        let fields = self.attachments.as_deref_mut()?;
-        if fields.temporal.is_stored() {
-            Some(&mut *fields.temporal)
-        } else {
-            None
-        }
-    }
-
-    /// Store the temporal state. The default stores nothing, and frees any
-    /// storage the state had.
-    pub fn set_temporal(&mut self, state: TemporalState) {
-        if self.attachments.is_some() || state != *TemporalState::sparse_default() {
-            self.attachments_mut().temporal = Sparse::from_value(state);
-        }
-    }
-
-    /// The damage-fire transition cache and its animation slots.
-    #[inline]
-    pub(crate) fn damage_fires(&self) -> &DamageFires {
-        match self.attachments.as_deref() {
-            Some(fields) => &*fields.damage_fires,
-            None => DamageFires::sparse_default(),
-        }
-    }
-
-    #[inline]
-    pub(crate) fn damage_fires_is_stored(&self) -> bool {
-        self.attachments
-            .as_deref()
-            .is_some_and(|fields| fields.damage_fires.is_stored())
-    }
-
-    #[inline]
-    pub(crate) fn damage_fires_mut(&mut self) -> &mut DamageFires {
-        &mut *self.attachments_mut().damage_fires
-    }
-
-    /// The body-rocking state, once a producer has created it.
-    #[inline]
-    pub fn rocking(&self) -> Option<&RockingState> {
-        self.attachments.as_deref()?.rocking.as_deref()
-    }
-
-    /// The body-rocking state, created at its native zero on the first
-    /// producer's write.
-    #[inline]
-    pub(crate) fn rocking_mut(&mut self) -> &mut RockingState {
-        self.attachments_mut()
-            .rocking
-            .get_or_insert_with(Box::default)
-    }
-
-    #[inline]
-    pub fn rocking_if_stored_mut(&mut self) -> Option<&mut RockingState> {
-        self.attachments.as_deref_mut()?.rocking.as_deref_mut()
-    }
-
-    /// Install or remove the body-rocking state. Removing it from an object
-    /// without attachments allocates nothing.
-    pub fn set_rocking(&mut self, state: Option<RockingState>) {
-        match state {
-            Some(state) => self.attachments_mut().rocking = Some(Box::new(state)),
-            None => {
-                self.take_rocking();
-            }
-        }
-    }
-
-    pub fn take_rocking(&mut self) -> Option<RockingState> {
-        self.attachments
-            .as_deref_mut()?
-            .rocking
-            .take()
-            .map(|state| *state)
-    }
-
-    /// Lend the rocking slot to a writer that may create the state. The slot
-    /// is taken out and put back, so a writer that declines leaves an object
-    /// without attachments as it was.
-    pub(crate) fn with_rocking_slot<R>(
-        &mut self,
-        write: impl FnOnce(&mut Option<Box<RockingState>>) -> R,
-    ) -> R {
-        let mut slot = self
-            .attachments
-            .as_deref_mut()
-            .and_then(|fields| fields.rocking.take());
-        let result = write(&mut slot);
-        if slot.is_some() || self.attachments.is_some() {
-            self.attachments_mut().rocking = slot;
-        }
-        result
-    }
 }
 
 /// The `BuildingClass` state. A [`Sparse`] in [`GameEntity::building`] holds
@@ -1068,10 +669,6 @@ pub struct Seldom {
     #[cfg(feature = "debug-tools")]
     #[serde(skip)]
     pub(crate) debug_log: Option<crate::sim::debug_event_log::DebugEventLog>,
-    /// Shared Techno+350 door, serialized in its historical `"GameEntity"`
-    /// wire slot via [`wire::GameEntityWireRef`]/[`wire::GameEntityWire`].
-    #[serde(skip)]
-    door: crate::sim::door::DoorClass,
     /// AbstractClass+10, assigned by the concrete constructor after the base
     /// Techno Scenario word (Unit735454 / Building43BA15). May wrap or duplicate;
     /// stable handles remain the reference and storage authority.
@@ -1092,10 +689,6 @@ pub struct Seldom {
     /// an object carries an effect. Saves serialize only the instance list.
     #[serde(default)]
     phobos_attach_effects: Sparse<PhobosAttachEffectState>,
-    /// Derived stats and counts rebuilt by the Wasm modifier store; `None`
-    /// without modifiers. Not saved or hashed.
-    #[serde(skip)]
-    module_modifiers: Option<Box<crate::sim::ext_modules::modifiers::ModifierTerms>>,
     /// Phobos ShieldClass state: shield points and their recovery timers.
     /// Boxed: few objects have a shield, and a box saves as its contents.
     #[serde(default)]
@@ -1218,18 +811,9 @@ pub struct Seldom {
     /// Independent of the retained sight-admission latch and stored footprint.
     pub(crate) sight_refresh_timers: crate::sim::vision::SightRefreshTimers,
     // --- Bool markers (were zero-size ECS components) ---
-    /// IsSelected (`ObjectClass+0x83`), a [`Selection`] that the Select and
-    /// Deselect owners (`world::world_commands`) write.
-    ///
-    /// [`Selection`]: crate::sim::world::Selection
-    pub selection: crate::sim::world::Selection,
-    /// IsInLogic (`ObjectClass+0x98`), a [`LogicMembership`] that
-    /// `world::logic_vector` owns. Not saved: a load rebuilds it from the saved
-    /// vector order.
-    ///
-    /// [`LogicMembership`]: crate::sim::world::LogicMembership
-    #[serde(skip)]
-    pub in_logic_vector: crate::sim::world::LogicMembership,
+    /// The serialized position of the selection column.
+    #[serde(rename = "selection")]
+    wire_selection: save_order::SelectionSlot,
     /// Techno `+0x3D4`, a [`MissionOnly`] that `sim::aircraft` owns.
     ///
     /// [`MissionOnly`]: crate::sim::aircraft::MissionOnly
@@ -1881,7 +1465,7 @@ impl GameEntity {
     pub(in crate::sim) fn stamp_scoring_flags(
         &mut self,
         _: crate::sim::world::TypeProjectionWrite,
-        object: Option<&crate::rules::object_type::ObjectType>,
+        object: &crate::rules::object_type::ObjectType,
         rules: &crate::rules::ruleset::RuleSet,
     ) {
         self.seldom.tracking_facts =
@@ -1891,13 +1475,6 @@ impl GameEntity {
         {
             self.seldom.ares.factory_plant_multiplier = Some(multiplier);
         }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(in crate::sim) fn tracking_facts_mut_for_test(
-        &mut self,
-    ) -> &mut crate::sim::house_tracking::TrackingFacts {
-        &mut self.seldom.tracking_facts
     }
 
     /// The infantry house-total latches (`Techno+0x438/+0x439`). Only
@@ -1931,16 +1508,6 @@ impl GameEntity {
 
     pub(crate) fn existing_disguise_mut(&mut self) -> Option<&mut DisguiseRuntime> {
         self.seldom.disguise.as_mut()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn disguise_mut_for_test(&mut self) -> &mut DisguiseRuntime {
-        self.disguise_mut(0)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn existing_disguise_for_test(&mut self) -> &mut DisguiseRuntime {
-        self.existing_disguise_mut().expect("constructed disguise")
     }
 
     /// The shared signed Techno ammo, including negative/unlimited counts.
@@ -2116,26 +1683,9 @@ impl GameEntity {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn install_ammo_for_test(&mut self, ammo: Option<TechnoAmmo>) {
-        let _ = self.note_names();
-        self.seldom.ammo = ammo;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn chrono_warp_delay_for_test(&self) -> i32 {
-        self.chrono_warp_delay()
-    }
-
     /// Techno+0x284, the Chronosphere warp-in's frames.
     pub(crate) fn chrono_warp_delay(&self) -> i32 {
         self.seldom.chrono_warp_delay.get()
-    }
-
-    /// A fixture's delay.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_chrono_warp_delay(&mut self, frames: i32) {
-        self.seldom.chrono_warp_delay.store(frames);
     }
 }
 
@@ -2197,53 +1747,43 @@ impl GameEntity {
 
     /// The building door's phase.
     pub fn door_phase(&self) -> crate::sim::door::DoorPhase {
-        self.seldom.door.phase()
+        self.door.phase()
     }
 
     pub(crate) fn door_draw_progress(&self, frame: u32) -> f64 {
-        self.seldom.door.draw_progress(frame)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn door_timer_fields(&self) -> (i32, i32, i32) {
-        self.seldom.door.timer_fields()
+        self.door.draw_progress(frame)
     }
 
     pub fn open_door(&mut self, ticks: u32, frame: u32) {
-        self.seldom.door.open(ticks, frame);
+        self.door.open(ticks, frame);
     }
 
     pub(crate) fn close_door(&mut self, ticks: u32, frame: u32) {
-        self.seldom.door.close(ticks, frame);
+        self.door.close(ticks, frame);
     }
 
     pub(crate) fn reverse_door(&mut self, frame: u32) {
-        self.seldom.door.reverse(frame);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn advance_door_for_test(&mut self, frame: u32) {
-        self.advance_door(frame)
+        self.door.reverse(frame);
     }
 
     pub(crate) fn advance_door(&mut self, frame: u32) {
-        self.seldom.door.advance(frame);
+        self.door.advance(frame);
     }
 
     /// Whether the door stands open or closed: [`Self::door_advances`] is
     /// false at every frame.
     pub(crate) fn door_rests(&self) -> bool {
-        self.seldom.door.rests()
+        self.door.rests()
     }
 
     /// Whether [`Self::advance_door`] changes the door at `frame`.
     pub(crate) fn door_advances(&self, frame: u32) -> bool {
-        self.seldom.door.advances(frame)
+        self.door.advances(frame)
     }
 
     pub(crate) fn hash_door_state(&self, hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
-        self.seldom.door.hash(hasher);
+        self.door.hash(hasher);
     }
 
     /// Gate open check: mission owns Open, door owns stable-open phase.
@@ -2270,25 +1810,6 @@ impl GameEntity {
         if let Some(fields) = self.attachments.as_mut() {
             fields.pending_entry.expire(expired);
         }
-    }
-
-    /// A fixture's pending entry.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_pending_entry(&mut self, target: Option<u64>) {
-        match target {
-            Some(building) => {
-                let note = self.note_names();
-                self.install_pending_entry(building, note);
-            }
-            None => self.clear_pending_entry(),
-        }
-    }
-
-    /// The frame this entity was constructed at, used by [`EntityStore::insert`]
-    /// when seeding default SoA hot columns for fixture-constructed entities.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(in crate::sim) fn construction_frame_hint(&self) -> u32 {
-        self.seldom.radar_combat_flash.start_frame().max(0) as u32
     }
 
     /// Read native Doing and shared +F8 for SHP drawing, including actions
@@ -2341,16 +1862,6 @@ impl GameEntity {
         self.building.building_upgrades.power_down(removed_turret)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_building_upgrades_for_test(
-        &mut self,
-        count: i8,
-        types: [Option<InternedId>; 3],
-    ) {
-        self.building.building_upgrades =
-            crate::sim::building_upgrades::BuildingUpgrades::fixture(count, types);
-    }
-
     /// Invalidate the one live Foot path head. Native callers write
     /// Foot+5E0=-1; retained suffix/reference words and the destination
     /// remain intact.
@@ -2363,15 +1874,6 @@ impl GameEntity {
     /// in-cell offset carries the spot (`0x00481180`).
     pub(crate) fn sub_cell(&self) -> Option<u8> {
         self.seldom.sub_cell.get()
-    }
-
-    /// A fixture's spot: held, or released for `None`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_sub_cell_for_test(&mut self, sub_cell: Option<u8>) {
-        match sub_cell {
-            Some(spot) => self.seldom.sub_cell.hold(spot),
-            None => self.seldom.sub_cell.release(),
-        }
     }
 
     /// `TechnoClass::ArchiveTarget` (`Techno+0x218`): the base-defence
@@ -2496,16 +1998,6 @@ impl GameEntity {
             .interval_allows(interval)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn warhead_anim_interval_allows_for_test(&mut self, interval: i32) -> bool {
-        self.warhead_anim_interval_allows(interval)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn warhead_anim_interval_remaining_for_test(&self) -> i32 {
-        self.seldom.wh_anim_remaining_creation_interval.remaining()
-    }
-
     /// Constructor House identity, preserved across ownership transfers and load.
     pub fn initial_owner(&self) -> InternedId {
         self.seldom.initial_owner
@@ -2602,19 +2094,6 @@ impl GameEntity {
         &self.attachments().passenger_role
     }
 
-    /// Install a complete constructor or saved role supplied by a fixture.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_passenger_role_for_test(&mut self, role: PassengerRole) {
-        let _ = self.note_names();
-        *self.attachments_mut().passenger_role = role;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn passenger_role_mut_for_test(&mut self) -> &mut PassengerRole {
-        let _ = self.note_names();
-        &mut self.attachments_mut().passenger_role
-    }
-
     /// The role's own operations (`sim::passenger`) keep its invariants; the
     /// paired garrison and cargo admissions live on that owner. The role
     /// names its carrier, riders and occupants, so the entity is noted for
@@ -2622,30 +2101,6 @@ impl GameEntity {
     pub(crate) fn passenger_role_mut(&mut self) -> &mut PassengerRole {
         let _ = self.note_names();
         &mut self.attachments_mut().passenger_role
-    }
-
-    /// Fixtures install an old-layout bomb into the compatibility map the
-    /// historical writer emits; the live world never calls this.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn seed_legacy_bomb_for_test(&self, bomb: crate::sim::bomb::Bomb) {
-        legacy_bomb_wire::seed(self.stable_id, bomb);
-    }
-
-    /// Fixtures install an old-layout slave manager into the same compatibility
-    /// map; the historical writer and the converter read it back.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn seed_legacy_slave_for_test(
-        &self,
-        manager: crate::sim::slave_manager::SlaveManager,
-    ) {
-        legacy_slave_wire::seed(self.stable_id, manager);
-    }
-
-    /// Fixtures install an old-layout miner into the compatibility map the
-    /// historical writer emits; the live world never calls this.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn seed_legacy_miner_for_test(&self, miner: crate::sim::miner::Miner) {
-        legacy_miner_wire::seed(self.stable_id, miner);
     }
 
     /// The reversible mind-control manager owned by this controller, if any.
@@ -2668,14 +2123,6 @@ impl GameEntity {
         self.attachments_mut().capture_manager = Some(manager);
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_capture_manager_for_test(
-        &mut self,
-        manager: Box<crate::sim::capture_manager::CaptureManagerState>,
-    ) {
-        self.install_capture_manager(manager);
-    }
-
     pub(crate) fn clear_capture_manager(&mut self) {
         let _ = self.note_names();
         if let Some(fields) = self.attachments.as_mut() {
@@ -2683,23 +2130,12 @@ impl GameEntity {
         }
     }
 
-    /// Fixtures install an old-layout spawn manager into the same compatibility
-    /// map; the historical writer and the converter read it back.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn seed_legacy_spawn_for_test(
-        &self,
-        manager: crate::sim::spawn_manager::SpawnManagerState,
-    ) {
-        legacy_spawn_wire::seed(self.stable_id, manager);
-    }
-
     /// The cloak runtime owned by this entity, if any.
     pub fn cloak(&self) -> Option<&CloakRuntime> {
         self.attachments.as_ref()?.cloak.as_deref()
     }
 
-    /// The cache the owning `CloakStore` mirrors into; cloak state names no
-    /// object, so this does not touch the pointer-expiry note.
+    /// Cloak state contains no object references.
     pub(crate) fn cloak_mut(&mut self) -> Option<&mut CloakRuntime> {
         self.attachments.as_mut()?.cloak.as_deref_mut()
     }
@@ -2711,39 +2147,9 @@ impl GameEntity {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn take_cloak_for_test(&mut self) -> Option<Box<CloakRuntime>> {
-        let _ = self.note_names();
-        self.attachments.as_mut()?.cloak.take()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_cloak_for_test(&mut self, cloak: Option<Box<CloakRuntime>>) {
-        self.install_cloak(cloak);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn cloak_mut_for_test(&mut self) -> Option<&mut CloakRuntime> {
-        let _ = self.note_names();
-        self.attachments.as_mut()?.cloak.as_deref_mut()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn cloak_or_insert_for_test(&mut self, current_frame: i32) -> &mut CloakRuntime {
-        let _ = self.note_names();
-        self.attachments_mut().cloak
-            .get_or_insert_with(|| Box::new(CloakRuntime::new(current_frame)))
-    }
-
     /// A VXL/HVA model (true) or an SHP sprite.
     pub const fn is_voxel(&self) -> bool {
         self.is_voxel
-    }
-
-    /// Install a fixture's model kind.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_is_voxel_for_test(&mut self, is_voxel: bool) {
-        self.is_voxel = is_voxel;
     }
 
     /// The concrete class, fixed at construction.
@@ -2837,51 +2243,6 @@ impl GameEntity {
     }
 }
 
-/// Fixture setup for the identity a constructor or decoder establishes.
-#[cfg(any(test, feature = "test-support"))]
-impl GameEntity {
-    pub fn set_object_group_for_test(&mut self, group: i32) {
-        self.assign_object_group(group);
-    }
-
-    pub fn set_stable_id_for_test(&mut self, stable_id: u64) {
-        self.stable_id = stable_id;
-    }
-
-    /// Supply the building crew producer's retained marker in a UI fixture.
-    pub fn mark_nominal_survivor_for_test(&mut self) {
-        self.mark_nominal_survivor();
-    }
-
-    pub fn set_native_unique_id_for_test(&mut self, native_unique_id: i32) {
-        self.seldom.native_unique_id = native_unique_id;
-    }
-
-    pub(crate) fn set_techno_ctor_random_word_for_test(&mut self, word: u16) {
-        self.seldom.techno_ctor_random_word = word;
-    }
-
-    /// Before insertion only: supply the constructor and current House
-    /// together. A stored entity changes only its current owner through
-    /// [`EntityStore::change_owner`](crate::sim::entity_store::EntityStore::change_owner),
-    /// which keeps the store's owner column.
-    pub fn set_owner_for_test(&mut self, owner: InternedId) {
-        self.owner = owner;
-        self.seldom.initial_owner = owner;
-    }
-
-    pub fn set_type_ref_for_test(&mut self, type_ref: InternedId) {
-        self.type_ref = type_ref;
-    }
-
-    /// Changes only the class tag. A fixture that needs another class's
-    /// private state (a Building's body, an Infantry's runtime) constructs it
-    /// with [`Self::test_default_of_category`] instead.
-    pub fn set_category_for_test(&mut self, category: EntityCategory) {
-        self.category = category;
-    }
-}
-
 impl GameEntity {
     /// Foot `+0x688`; see [`RetargetAfterStop`].
     ///
@@ -2900,12 +2261,6 @@ impl GameEntity {
     /// an EMP cannon's Missile mission aims it.
     pub(crate) fn set_barrel_elevation(&mut self, desired: u16, frame: u32) {
         self.seldom.barrel_elevation.set(desired, frame);
-    }
-
-    /// Install a fixture's barrel elevation.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_barrel_elevation_for_test(&mut self, facing: crate::sim::movement::FacingClass) {
-        self.seldom.barrel_elevation = facing;
     }
 
     /// Whether the barrel elevation still holds its constructor value, which
@@ -2975,11 +2330,6 @@ impl GameEntity {
         })
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn is_useless_for_test(&self) -> bool {
-        self.is_useless()
-    }
-
     /// The native Techno+3D0 useless latch read by Repair depots.
     pub(crate) fn is_useless(&self) -> bool {
         self.seldom.useless
@@ -3007,290 +2357,6 @@ impl GameEntity {
     #[inline]
     pub fn passive_acquire_mission(mission: MissionCom) -> MissionType {
         mission.known_current()
-    }
-
-    /// Construct after the owning world funnel has resolved the explicit
-    /// `TechnoConstructorInit` capability. Kept inside `sim` so ordinary app,
-    /// render, and diagnostic code cannot silently invent the native word.
-    pub(in crate::sim) fn new_at_frame_from_constructor_word(
-        stable_id: u64,
-        native_unique_id: i32,
-        rx: u16,
-        ry: u16,
-        z: u8,
-        facing: u8,
-        owner: InternedId,
-        health: Health,
-        type_ref: InternedId,
-        category: EntityCategory,
-        veterancy: u16,
-        vision_range: u16,
-        is_voxel: bool,
-        construction_frame: u32,
-        techno_ctor_random_word: u16,
-    ) -> (Self, crate::sim::entity_store::HotRow) {
-        // Infantry spawn at sub-cell 2 (top of diamond) instead of cell center
-        // so they don't overlap with other units at the same position.
-        let (init_sub_x, init_sub_y) = if category == EntityCategory::Infantry {
-            crate::util::lepton::subcell_lepton_offset(Some(2))
-        } else {
-            (
-                crate::util::lepton::CELL_CENTER_LEPTON,
-                crate::util::lepton::CELL_CENTER_LEPTON,
-            )
-        };
-        let hot = crate::sim::entity_store::HotRow::constructed_with_facing(
-            construction_frame,
-            health.current(),
-            facing,
-        );
-        let entity = Self {
-            stable_id,
-            position: Position::new(rx, ry, z, None, init_sub_x, init_sub_y),
-            owner,
-            type_ref,
-            category,
-            veterancy: crate::sim::combat::veterancy::Veterancy::new(veterancy),
-            is_voxel,
-            locomotor: None,
-            navigation: NavigationState::at_frame(construction_frame),
-            foot_speed: crate::sim::components::FootSpeedState::default(),
-            keep_target_on_move: false,
-            barrel_facing: None,
-            building: {
-                let mut building = Sparse::<BuildingPart>::default();
-                if category == EntityCategory::Structure {
-                    building.building_body = Some(Default::default());
-                }
-                building
-            },
-            building_art: Default::default(),
-            unit_delivery_no_base: false,
-            animation: None,
-            stealth_ability: StealthAbility::default(),
-            crash: crate::sim::world::CrashLatch::default(),
-            bunker: Default::default(),
-            infantry: if category == EntityCategory::Infantry {
-                Some(crate::sim::infantry::InfantryRuntime::new())
-            } else {
-                None
-            },
-            mission_leaf: MissionLeafState::constructed(category, construction_frame as i32),
-            drain: Sparse::default(),
-            names_unread: NamesUnread::default(),
-            // A new object holds every rare state at its default. Its
-            // paralysis clock is zeroed rather than anchored at this frame:
-            // a zero-length clock has no time left, whatever its anchor.
-            attachments: None,
-            seldom: Box::new(Seldom {
-                tracking_facts: Default::default(),
-                house_tracking_latches: Default::default(),
-                phobos_placement: Default::default(),
-                wh_anim_remaining_creation_interval: Default::default(),
-                #[cfg(feature = "debug-tools")]
-                debug_log: None,
-                door: crate::sim::door::DoorClass::at_frame(construction_frame),
-                native_unique_id,
-                useless: false,
-                production_start_price: 0,
-                ares: Sparse::default(),
-                phobos_attach_effects: Sparse::default(),
-                module_modifiers: None,
-                techno_ctor_random_word,
-                object_group: -1,
-                local_control_group: None,
-                discovery: Default::default(),
-                suppress_deploy_voice: Default::default(),
-                wire_rearm: Default::default(),
-                barrel_elevation: crate::sim::movement::FacingClass::new(0, BARREL_ELEVATION_ROT),
-                unit_follower: None,
-                is_unit_follower: false,
-                initial_owner: owner,
-                type_facts: crate::sim::world::TypeFacts::new(category),
-                crate_multipliers: Sparse::default(),
-                sight: crate::sim::vision::SightFacts::new(vision_range),
-                sight_refresh_timers: crate::sim::vision::SightRefreshTimers::at_construction(
-                    construction_frame,
-                ),
-                selection: Default::default(),
-                in_logic_vector: Default::default(),
-                mission_only: Default::default(),
-                on_carryall: Default::default(),
-                removal_facts: Default::default(),
-                kill_record: Default::default(),
-                distributed_fire: Sparse::default(),
-                patrol_post: Default::default(),
-                drop_credit: Default::default(),
-                setter_force_reassign: Default::default(),
-                chrono_warp_delay: Default::default(),
-                warp_in_extra_delay: Default::default(),
-                turret_selection: gunner::TurretSelection::constructed(),
-                radio_contacts: Sparse::default(),
-                tether: TetherSlot::default(),
-                ai_sell_repair: Default::default(),
-                radar_combat_flash: crate::sim::timer::CdTimer::started(
-                    construction_frame as i32,
-                    0,
-                ),
-                weapon_burst: Default::default(),
-                tesla_charger: Default::default(),
-                runtime_bridge_transition: Default::default(),
-                slave: SlaveSlot::default(),
-                mega_mission: Default::default(),
-                disguise: Some(DisguiseRuntime::new(construction_frame)),
-                spawn_owner_id: Default::default(),
-                airstrike: Sparse::default(),
-                mind_control: Default::default(),
-                building_entry: Default::default(),
-                ammo: None,
-                ammo_reload_timer: crate::sim::timer::CdTimer::started(
-                    construction_frame as i32,
-                    0,
-                ),
-                // Infantry get sub-cell 2 (first distinct position) at spawn so
-                // they don't all pile up at cell center when multiple are created.
-                sub_cell: crate::sim::movement::foot_mark::InfantrySpot::new(
-                    if category == EntityCategory::Infantry {
-                        Some(2)
-                    } else {
-                        None
-                    },
-                ),
-                crushable_facts: Default::default(),
-                native_crush_immunity: Default::default(),
-                display_type_override: Default::default(),
-                capture_infantry_type_index: crate::sim::world::CapturedInfantryType::constructed(),
-                idle_wander: Default::default(),
-                nominal_survivor: false,
-                deploy_attachment: Default::default(),
-                mcv_deploy_pending: Default::default(),
-                foot_retarget_after_stop: Default::default(),
-                suspended_attack_target: Default::default(),
-                base_defense_response: BaseDefenseResponseState::default(),
-                spark_particle_system: ParticleSystemSlot::default(),
-                fire_particle_system: ParticleSystemSlot::default(),
-                railgun_particle_system: ParticleSystemSlot::default(),
-                damage_smoke_system_id: Sparse::default(),
-                transport_unload_keep_count: Default::default(),
-                limpets: Default::default(),
-                web: Default::default(),
-                shield: None,
-                auto_death_timer: Default::default(),
-                should_be_dead: Default::default(),
-                passenger_deletion_timer: Default::default(),
-                phobos_revert_on_exit_latch: Default::default(),
-            }),
-        };
-        (entity, hot)
-    }
-
-    /// Explicit zero-word constructor returning both cold entity and initial
-    /// hot SoA row (for tests that need a non-zero initial facing).
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn new_at_frame_with_hot_for_test(
-        stable_id: u64,
-        rx: u16,
-        ry: u16,
-        z: u8,
-        facing: u8,
-        owner: InternedId,
-        health: Health,
-        type_ref: InternedId,
-        category: EntityCategory,
-        veterancy: u16,
-        vision_range: u16,
-        is_voxel: bool,
-        construction_frame: u32,
-    ) -> (Self, crate::sim::entity_store::HotRow) {
-        Self::new_at_frame_from_constructor_word(
-            stable_id,
-            0,
-            rx,
-            ry,
-            z,
-            facing,
-            owner,
-            health,
-            type_ref,
-            category,
-            veterancy,
-            vision_range,
-            is_voxel,
-            construction_frame,
-            0,
-        )
-    }
-
-    /// Explicit zero-word constructor for tests that exercise construction
-    /// frame anchoring without participating in gameplay RNG ownership.
-    /// Returns `(GameEntity, HotRow)` so custom health and facing are preserved
-    /// in the dense SoA columns.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn new_at_frame_for_test(
-        stable_id: u64,
-        rx: u16,
-        ry: u16,
-        z: u8,
-        facing: u8,
-        owner: InternedId,
-        health: Health,
-        type_ref: InternedId,
-        category: EntityCategory,
-        veterancy: u16,
-        vision_range: u16,
-        is_voxel: bool,
-        construction_frame: u32,
-    ) -> (Self, crate::sim::entity_store::HotRow) {
-        Self::new_at_frame_with_hot_for_test(
-            stable_id,
-            rx,
-            ry,
-            z,
-            facing,
-            owner,
-            health,
-            type_ref,
-            category,
-            veterancy,
-            vision_range,
-            is_voxel,
-            construction_frame,
-        )
-    }
-
-    /// Explicit frame-zero constructor for tests that do not exercise
-    /// construction-time Mission timer anchoring. Returns `(GameEntity, HotRow)`
-    /// so custom health and facing are preserved in the dense SoA columns.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn new_at_frame_zero_for_test(
-        stable_id: u64,
-        rx: u16,
-        ry: u16,
-        z: u8,
-        facing: u8,
-        owner: InternedId,
-        health: Health,
-        type_ref: InternedId,
-        category: EntityCategory,
-        veterancy: u16,
-        vision_range: u16,
-        is_voxel: bool,
-    ) -> (Self, crate::sim::entity_store::HotRow) {
-        Self::new_at_frame_for_test(
-            stable_id,
-            rx,
-            ry,
-            z,
-            facing,
-            owner,
-            health,
-            type_ref,
-            category,
-            veterancy,
-            vision_range,
-            is_voxel,
-            0,
-        )
     }
 
     /// ObjectClass `+0x8D` IsFallingDown. `ObjectClass::Paradrop`
@@ -3414,8 +2480,8 @@ impl GameEntity {
     pub(crate) fn attached_anim_expired(&mut self, animation: u64) {
         self.expire_behind_anim(animation);
         self.drain.expire_anim(animation);
-        if self.seldom.mind_control.is_stored() {
-            self.seldom.mind_control.anim_pointer_expired(animation);
+        if let Some(control) = self.seldom.mind_control.stored_mut() {
+            control.anim_pointer_expired(animation);
         }
         self.expire_deploy_anim(animation);
         self.parachute_animation_expired(animation);
@@ -3496,17 +2562,6 @@ impl GameEntity {
             .advance_rate(parachute_cap, free_fall_cap, ares_form);
     }
 
-    /// Put a fixture into a fall where it is, with a FallRate of 0.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_falling_down_for_test(&mut self, falling: bool) {
-        self.fall_mut().set_falling_for_test(falling);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_fall_rate_for_test(&mut self, rate: i32) {
-        self.fall_mut().set_rate_for_test(rate);
-    }
-
     /// Mark a live RadioClass-style contact with another entity.
     ///
     /// First-null slot insert: idempotent, and full slots deny without evicting
@@ -3544,42 +2599,6 @@ impl GameEntity {
         )
     }
 
-    /// Create a minimal entity for testing. Fills sensible defaults for most fields.
-    #[cfg(any(test, feature = "test-support"))]
-    /// Create a minimal test entity with the given owner and type_ref strings.
-    /// Uses a shared test interner via `test_intern()` for consistent IDs.
-    pub fn test_default(stable_id: u64, type_ref: &str, owner: &str, rx: u16, ry: u16) -> Self {
-        Self::test_default_of_category(stable_id, type_ref, owner, rx, ry, EntityCategory::Unit)
-    }
-
-    /// Construct the requested class before its private class state is installed.
-    /// Tests must not turn a Unit into a Building by changing only `category`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn test_default_of_category(
-        stable_id: u64,
-        type_ref: &str,
-        owner: &str,
-        rx: u16,
-        ry: u16,
-        category: EntityCategory,
-    ) -> Self {
-        Self::new_at_frame_zero_for_test(
-            stable_id,
-            rx,
-            ry,
-            0, // z = ground level
-            0, // facing = north
-            crate::sim::intern::test_intern(owner),
-            Health::new(100),
-            crate::sim::intern::test_intern(type_ref),
-            category,
-            0, // veterancy = rookie
-            5, // vision_range = 5 cells
-            true,
-        )
-        .0
-    }
-
     #[inline]
     pub fn is_tethered(&self) -> bool {
         self.seldom.tether.partner().is_some()
@@ -3595,11 +2614,6 @@ impl GameEntity {
 
     pub(crate) fn forget_tether(&mut self, expired: u64) {
         self.seldom.tether.inner.forget(expired);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_tether_for_test(&mut self, partner: Option<u64>) {
-        self.seldom.tether.inner.set_for_test(partner);
     }
 
     #[inline]
@@ -3625,11 +2639,6 @@ impl GameEntity {
 
     pub(crate) fn take_slave_cargo(&mut self) -> Vec<crate::sim::miner::CargoBale> {
         self.seldom.slave.inner.take_cargo()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_slave_for_test(&mut self, link: crate::sim::slave_manager::SlaveLink) {
-        *self.seldom.slave.inner = link;
     }
 
     #[inline]
@@ -3681,14 +2690,14 @@ impl GameEntity {
     pub(crate) fn module_terms(
         &self,
     ) -> Option<&crate::sim::ext_modules::modifiers::ModifierTerms> {
-        self.seldom.module_modifiers.as_deref()
+        self.module_modifiers.as_deref()
     }
 
-    pub(crate) fn refresh_module_modifiers(
+    pub(in crate::sim) fn install_module_terms(
         &mut self,
-        store: &crate::sim::ext_modules::modifiers::ModifierStore,
+        terms: Option<Box<crate::sim::ext_modules::modifiers::ModifierTerms>>,
     ) {
-        self.seldom.module_modifiers = store.terms_for(self.stable_id());
+        self.module_modifiers = terms;
     }
 
     /// The particle systems GetROF and FireAt test (`+0x304`, `+0x308`,
@@ -3758,23 +2767,11 @@ impl GameEntity {
                 .is_some_and(|leaf| (27..=30).contains(&leaf.doing()))
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn native_crush_immunity_for_test(&self) -> u8 {
-        self.native_crush_immunity()
-    }
-
     /// Techno `+0x2A4`; see [`CrushImmunity`].
     ///
     /// [`CrushImmunity`]: crate::sim::deploy::CrushImmunity
     pub(crate) fn native_crush_immunity(&self) -> u8 {
         self.seldom.native_crush_immunity.get()
-    }
-
-    /// A fixture infantryman's raw crush-immunity byte.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_infantry_deploy_crush_immunity(&mut self, raw: u8) {
-        assert_eq!(self.category, EntityCategory::Infantry);
-        self.seldom.native_crush_immunity = crate::sim::deploy::CrushImmunity::from_raw(raw);
     }
 
     /// Native Building+534 is0, independent of mission status and ready byte.
@@ -3783,14 +2780,6 @@ impl GameEntity {
             .building_body
             .as_ref()
             .is_some_and(|body| body.state() == 0)
-    }
-
-    /// The building's construction body for tests.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn building_body_mut_for_test(
-        &mut self,
-    ) -> Option<&mut crate::sim::building_construction::BuildingBody> {
-        self.building.building_body.as_mut()
     }
 
     /// Native Building+534 is Active (2), Begin_Mode's working body mode
@@ -3966,10 +2955,11 @@ mod lifecycle_tests {
     fn lifecycle_authority_state_axes_are_independent() {
         use crate::sim::world::ObjectLifecycle;
 
-        let mut e = GameEntity::test_default(1, "E1", "Americans", 3, 3);
+        let e = GameEntity::test_default(1, "E1", "Americans", 3, 3);
         let mut status = HotStatus::default();
+        let mut order = crate::sim::world::LogicVector::new();
         assert_eq!(status.lifecycle(), ObjectLifecycle::default());
-        assert!(!e.seldom.in_logic_vector.is_member());
+        assert!(!order.contains(e.stable_id()));
         assert!(!e.seldom.removal_facts.dirty_rect_eligible());
         assert!(!e.seldom.kill_record.is_recorded());
 
@@ -3984,7 +2974,11 @@ mod lifecycle_tests {
             status
                 .lifecycle_mut_for_test()
                 .set_cell_marked_for_test(bits & 0b00_0100 != 0);
-            e.seldom.in_logic_vector.set_for_test(bits & 0b00_1000 != 0);
+            order.set_order_for_test(if bits & 0b00_1000 != 0 {
+                vec![e.stable_id()]
+            } else {
+                vec![]
+            });
             status
                 .death_mut_for_test()
                 .set_dying_for_test(bits & 0b01_0000 != 0);
@@ -3994,7 +2988,7 @@ mod lifecycle_tests {
             assert_eq!(status.is_object_alive(), bits & 0b00_0001 != 0);
             assert_eq!(status.in_limbo(), bits & 0b00_0010 != 0);
             assert_eq!(status.cell_marked(), bits & 0b00_0100 != 0);
-            assert_eq!(e.seldom.in_logic_vector.is_member(), bits & 0b00_1000 != 0);
+            assert_eq!(order.contains(e.stable_id()), bits & 0b00_1000 != 0);
             assert_eq!(status.is_dying(), bits & 0b01_0000 != 0);
             assert_eq!(health.is_alive(), bits & 0b10_0000 != 0);
             assert_eq!(
@@ -4101,10 +3095,11 @@ impl GameEntity {
     pub(crate) fn take_phobos_attach_effects(
         &mut self,
     ) -> crate::sim::attach_effect::AttachEffectList {
-        if !self.seldom.phobos_attach_effects.is_stored() {
-            return crate::sim::attach_effect::AttachEffectList::default();
-        }
-        std::mem::take(&mut self.seldom.phobos_attach_effects.list)
+        self.seldom
+            .phobos_attach_effects
+            .stored_mut()
+            .map(|state| std::mem::take(&mut state.list))
+            .unwrap_or_default()
     }
 
     /// Put the instance list back after a pass, releasing the sparse allocation
@@ -4202,172 +3197,5 @@ impl GameEntity {
     #[inline]
     pub(crate) fn phobos_disable_weapons(&self) -> bool {
         self.seldom.phobos_attach_effects.stats.disable_weapons
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl GameEntity {
-    /// The infantry state (fear, prone) a fixture reads.
-    pub fn infantry_for_test(&self) -> Option<crate::sim::infantry::InfantryRuntime> {
-        self.infantry
-    }
-
-    /// The infantry state a fixture stages.
-    pub fn infantry_mut_for_test(&mut self) -> Option<&mut crate::sim::infantry::InfantryRuntime> {
-        self.infantry.as_mut()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_infantry_for_test(
-        &mut self,
-        infantry: Option<crate::sim::infantry::InfantryRuntime>,
-    ) {
-        self.infantry = infantry;
-    }
-
-    /// The scenario line's two recruitment bytes, as the authored object's
-    /// construction stores them.
-    pub fn author_recruitable_for_test(&mut self, recruitable_a: bool, recruitable_b: bool) {
-        self.seldom
-            .base_defense_response
-            .author_recruitable(recruitable_a, recruitable_b)
-    }
-
-    /// The spotlight this carrier keeps, if any.
-    pub fn building_light_for_test(&self) -> Option<u64> {
-        self.building.building_light.light()
-    }
-
-    /// [`Self::firepower_multiplier`] for a fixture's assertion.
-    pub fn firepower_multiplier_for_test(&self) -> crate::util::native_x87::NativeF64Bits {
-        self.firepower_multiplier()
-    }
-}
-
-/// Reads and writes of the object's rarely used state, for tests above this
-/// crate.
-#[cfg(any(test, feature = "test-support"))]
-impl GameEntity {
-    pub fn weapon_burst_for_test(&self) -> crate::sim::combat::burst::WeaponBurst {
-        self.seldom.weapon_burst
-    }
-
-    pub fn set_weapon_burst_for_test(
-        &mut self,
-        burst: crate::sim::combat::burst::WeaponBurst,
-    ) {
-        self.seldom.weapon_burst = burst;
-    }
-
-    pub fn tesla_charger_for_test(&self) -> crate::sim::tesla_charging::TeslaCharger {
-        self.seldom.tesla_charger
-    }
-
-    /// The House credited with killing this object.
-    pub fn killer_for_test(&self) -> Option<crate::sim::intern::InternedId> {
-        self.seldom.kill_record.killer()
-    }
-
-    pub fn should_enter_occupiable_for_test(&self) -> bool {
-        self.seldom.building_entry.should_enter_occupiable()
-    }
-
-    pub fn base_defense_cooldown_for_test(&self) -> crate::sim::timer::CdTimer {
-        self.seldom.base_defense_response.cooldown()
-    }
-
-    pub fn set_base_defense_recruitable_for_test(&mut self, a: bool, b: bool) {
-        self.seldom
-            .base_defense_response
-            .set_recruitable_a_for_test(a);
-        self.seldom
-            .base_defense_response
-            .set_recruitable_b_for_test(b);
-    }
-
-    pub fn set_base_defense_cooldown_for_test(&mut self, cooldown: crate::sim::timer::CdTimer) {
-        self.seldom
-            .base_defense_response
-            .set_cooldown_for_test(cooldown);
-    }
-
-    pub fn set_crushable_for_test(&mut self, crushable: bool) {
-        self.seldom
-            .crushable_facts
-            .set_crushable_for_test(crushable);
-    }
-
-    /// The flight attitude's approach toward `angle` (`Fly4CE2E5`).
-    pub fn approach_flight_attitude_for_test(
-        &mut self,
-        distance: i32,
-        slowdown: i32,
-        angle: crate::util::fixed_math::SimFixed,
-    ) {
-        self.flight_attitude_mut().approach(distance, slowdown, angle);
-    }
-
-    pub fn install_infantry_for_test(
-        &mut self,
-        infantry: Option<crate::sim::infantry::InfantryRuntime>,
-    ) {
-        self.infantry = infantry;
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl BuildingPart {
-    pub fn pending_c4_detonation_for_test(&self) -> crate::sim::c4_plant::C4Detonation {
-        self.pending_c4_detonation
-    }
-
-    pub fn building_powered_center_for_test(&self) -> crate::sim::powered_unit::PoweredCenter {
-        self.building_powered_center
-    }
-
-    /// A closed gate, as a gate building's construction leaves it.
-    pub fn install_gate_for_test(&mut self) {
-        self.building_gate = Some(Default::default());
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl Seldom {
-    pub fn drop_credit_for_test(&self) -> &crate::sim::locomotor_lift::DropCredit {
-        &self.drop_credit
-    }
-
-    pub fn drop_credit_mut_for_test(&mut self) -> &mut crate::sim::locomotor_lift::DropCredit {
-        &mut self.drop_credit
-    }
-
-    pub fn sight_refresh_timers_for_test(&self) -> &crate::sim::vision::SightRefreshTimers {
-        &self.sight_refresh_timers
-    }
-
-    pub fn sight_refresh_timers_mut_for_test(
-        &mut self,
-    ) -> &mut crate::sim::vision::SightRefreshTimers {
-        &mut self.sight_refresh_timers
-    }
-
-    pub fn ai_sell_repair_for_test(&self) -> &crate::sim::production::AiSellRepair {
-        &self.ai_sell_repair
-    }
-
-    pub fn weapon_burst_for_test(&self) -> &crate::sim::combat::burst::WeaponBurst {
-        &self.weapon_burst
-    }
-
-    pub fn weapon_burst_mut_for_test(&mut self) -> &mut crate::sim::combat::burst::WeaponBurst {
-        &mut self.weapon_burst
-    }
-
-    pub fn sight_for_test(&self) -> &crate::sim::vision::SightFacts {
-        &self.sight
-    }
-
-    pub fn sight_mut_for_test(&mut self) -> &mut crate::sim::vision::SightFacts {
-        &mut self.sight
     }
 }

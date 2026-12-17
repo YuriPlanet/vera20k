@@ -62,7 +62,6 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::LoadObjectLifecycle;
@@ -865,7 +864,6 @@ pub(crate) fn ares_destroy_refinery_storage(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -918,7 +916,6 @@ pub(crate) fn ares_destroy_refinery_storage(
         sounds,
         lighting_sources,
         projectiles,
-        waves,
         &*houses,
         map,
         dirty_cells,
@@ -967,7 +964,6 @@ fn ares_refinery_spill_cells(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     world_map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -1016,7 +1012,6 @@ fn ares_refinery_spill_cells(
                     sounds,
                     lighting_sources,
                     projectiles,
-                    waves,
                     houses,
                     world_map,
                     dirty_cells,

@@ -24,7 +24,6 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{AlphaShapes, FrameChannel, ObjectSubstrate, SimSoundEvent};
 use crate::util::native_x87::NativeF64Bits;
@@ -63,7 +62,6 @@ pub(super) struct FireAnimWorld<'a> {
     pub lifecycle_test_events: &'a mut LifecycleTestEvents,
     pub sounds: &'a mut FrameChannel<SimSoundEvent>,
     pub projectiles: &'a mut ProjectileStore,
-    pub waves: &'a mut WaveStore,
     pub resolved_terrain: &'a mut Option<ResolvedTerrainGrid>,
     pub shared_cell_dummy: &'a SharedCellDummy,
     pub overlay_grid: &'a mut Option<OverlayGrid>,
@@ -275,7 +273,6 @@ fn spawn_group(
             world.lifecycle_test_events,
             world.sounds,
             world.projectiles,
-            world.waves,
             world.resolved_terrain,
             world.shared_cell_dummy,
             world.overlay_grid,

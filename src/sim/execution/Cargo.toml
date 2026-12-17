@@ -1,0 +1,47 @@
+[package]
+name = "vera20k-sim-execution"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Deterministic random streams and ordered parallel work for VERA20k"
+publish = false
+build = "../../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+[package.metadata.test-groups]
+sim-execution = ["sim"]
+
+[package.metadata.test-groups-follow]
+sim-execution = ["vera20k-util:util-random"]
+
+[features]
+wasm = ["vera20k-util/wasm"]
+wasm-threads = ["wasm", "vera20k-util/wasm-threads", "dep:rayon"]
+test-support = ["vera20k-util/test-support", "dep:serde_json"]
+test-focus = []
+tests-sim-execution = []
+
+[dependencies]
+log = { workspace = true }
+vera20k-util = { path = "../../util" }
+serde = { workspace = true }
+serde_json = { workspace = true, optional = true }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+rayon = "1.11"
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+rayon = { version = "1.11", optional = true, features = ["web_spin_lock"] }
+
+[dev-dependencies]
+vera20k-util = { path = "../../util", features = ["test-support"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+[lints]
+workspace = true

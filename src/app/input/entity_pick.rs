@@ -1994,7 +1994,7 @@ mod tests {
         category: EntityCategory,
         selected: bool,
     ) -> (GameEntity, crate::sim::entity_store::HotRow) {
-        let (mut entity, mut hot) = GameEntity::new_at_frame_with_hot_for_test(
+        let (entity, mut hot) = GameEntity::new_at_frame_for_test(
             id,
             rx,
             ry,
@@ -2015,7 +2015,7 @@ mod tests {
         hot.status_mut_for_test()
             .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
-        entity.seldom.selection.set_selected_for_test(selected);
+        hot.set_selected_for_test(selected);
         (entity, hot)
     }
 

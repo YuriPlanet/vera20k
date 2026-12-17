@@ -995,7 +995,7 @@ impl TriggerRuntime {
     }
 
     /// VERA-only match-checksum terms
-    /// ([`Simulation::compute_multiplayer_frame_checksum`]): each set
+    /// ([`Simulation::multiplayer_frame_checksum`]): each set
     /// Scenario global, then each set local (high bit set), then each live
     /// trigger in registration order with what `TriggerClass::ComputeCRC @
     /// 0x00726790` folds (type, Destroyed `+0x30`, Enabled, the timer's

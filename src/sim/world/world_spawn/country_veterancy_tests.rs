@@ -76,7 +76,7 @@ fn country_and_spy_starting_veterancy_follow_original_class_gates() {
             &mut sim.substrate.spawn_managers,
             &mut actor,
             &mut hot,
-            Some(object),
+            object,
             &rules,
             construction::ComponentOrigin::Runtime,
         );
@@ -213,7 +213,7 @@ fn ares_country_building_rank_matches_native_init_manager_hook() {
             &mut sim.substrate.spawn_managers,
             &mut actor,
             &mut hot,
-            rules.object("MATCH"),
+            rules.object("MATCH").unwrap(),
             &rules,
             construction::ComponentOrigin::Runtime,
         );

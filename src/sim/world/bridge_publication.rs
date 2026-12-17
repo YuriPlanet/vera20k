@@ -316,7 +316,6 @@ impl BridgePublicationHost for LivePublication<'_> {
             &mut self.sim.lifecycle_test_events,
             &mut self.sim.sound_events,
             &mut self.sim.projectiles,
-            &mut self.sim.waves,
             &mut self.sim.houses,
             &mut self.sim.map,
             &self.sim.bridge_explosions,

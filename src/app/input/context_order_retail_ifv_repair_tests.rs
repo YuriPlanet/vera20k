@@ -335,7 +335,7 @@ pub fn ordinary_welding_children(rules: &RuleSet) -> OrdinaryWeldingScene {
         system.target_ref(),
         Some(crate::sim::combat::TargetKind::Entity(tank))
     );
-    assert!(system.in_logic_vector());
+    assert!(sim.in_logic_vector(system.stable_id()));
     assert!(
         sim.display_layers()
             .ordered_ids()

@@ -94,10 +94,6 @@ pub struct ParticleSystem {
     /// AbstractClass+10, independent of the Rust handle. Original630100 calls
     /// Object5F6250 -> Abstract410410 to checksum it;630090 ->410320 saves it.
     native_unique_id: i32,
-    /// LogicClass active-vector membership. The serialized vector is
-    /// authoritative across load, so this object-local guard is rebuilt.
-    #[serde(skip)]
-    in_logic_vector: bool,
     type_id: ParticleSystemTypeId,
     #[serde(with = "ivec3_serde")]
     coords: IVec3,
@@ -564,11 +560,6 @@ impl ParticleSystem {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn set_in_logic_vector_for_test(&mut self, value: bool) {
-        self.in_logic_vector = value;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
     pub fn set_lifetime_for_test(&mut self, value: i32) {
         self.lifetime = value;
     }
@@ -618,13 +609,6 @@ impl ParticleSystem {
         &mut self.particles
     }
 
-    /// LogicClass membership: RegisterObject sets it (`0x0055BAC6`),
-    /// UnregisterObject clears it (`0x0055BB27`). Only the logic vector's
-    /// owner writes it, and a load rebuilds it from the saved vector.
-    pub(crate) fn mark_logic_membership(&mut self, member: bool) {
-        self.in_logic_vector = member;
-    }
-
     /// `0x006301F0`, which the refinery smoke calls right after each
     /// constructor (`0x004599CD`): the system lives `lifetime` frames.
     pub(crate) fn override_lifetime(&mut self, lifetime: i32) {
@@ -650,10 +634,6 @@ impl ParticleSystem {
     /// A presentation system's place in submission order (`presentation_order`).
     pub const fn presentation_order(&self) -> u64 {
         self.presentation_order
-    }
-
-    pub const fn in_logic_vector(&self) -> bool {
-        self.in_logic_vector
     }
 
     pub const fn type_id(&self) -> ParticleSystemTypeId {
@@ -827,7 +807,6 @@ impl ParticleSystem {
         Self {
             stable_id,
             native_unique_id: 0,
-            in_logic_vector: false,
             type_id,
             coords,
             offset: IVec3::ZERO,
@@ -967,7 +946,7 @@ pub struct ParticleSystemStore {
 /// simulation reads them, so they may differ between games.
 #[derive(Debug, Clone)]
 struct PresentedSystems {
-    systems: crate::util::dense_id_map::DenseIdMap<ParticleSystem>,
+    systems: vera20k_sim_storage::sim::dense_id_map::DenseIdMap<ParticleSystem>,
     /// The id the next presentation system or particle takes.
     next_id: u64,
     /// The unique id (AbstractClass+10) the next one takes: a particle's
@@ -1124,11 +1103,6 @@ impl ParticleSystemStore {
         self.systems.iter()
     }
 
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&u64, &mut ParticleSystem)> + '_ {
-        self.links = Default::default();
-        self.systems.iter_mut()
-    }
-
     /// Bodies eligible for an existing AIR Display entry. A detached live
     /// Particle remains allocated and drawable until its own Limbo/UnInit;
     /// dead queued bodies retain identity but contribute no drawing body.
@@ -1183,11 +1157,6 @@ impl ParticleSystemStore {
             .systems
             .iter()
             .map(|(&id, system)| (id, system))
-    }
-
-    /// [`Self::presented_systems`], to change.
-    pub(crate) fn presented_systems_mut(&mut self) -> impl Iterator<Item = &mut ParticleSystem> {
-        self.presented.systems.values_mut()
     }
 
     /// The presentation systems' particles as each one's id and place, as
@@ -1606,7 +1575,8 @@ mod tests {
     fn external_links_follow_system_edits_removal_and_restore_without_indexing_children() {
         use crate::sim::combat::TargetKind;
         let mut store = ParticleSystemStore::default();
-        for id in [63, 7, 42] {
+        let ids = [63, 7, 42];
+        for id in ids {
             let mut sys = fake_system(id);
             sys.owner_entity = Some(2);
             sys.target_ref = Some(TargetKind::Entity(2));
@@ -1641,9 +1611,11 @@ mod tests {
         assert_eq!(listeners(&mut store, 2), [7, 63]);
         store.insert(fake_system(7));
         assert_eq!(listeners(&mut store, 2), [63]);
-        for (_, system) in store.iter_mut() {
-            system.owner_entity = Some(5);
+        for id in ids {
+            store.get_mut(id).unwrap().owner_entity = Some(5);
         }
+        assert_eq!(listeners(&mut store, 2), [63], "the target still names 2");
+        assert!(listeners(&mut store, 3).is_empty());
         assert_eq!(listeners(&mut store, 5), [7, 42, 63]);
         let mut copy = store.clone();
         assert_eq!(listeners(&mut copy, 5), [7, 42, 63]);
@@ -1705,11 +1677,9 @@ mod tests {
                 &mut sim.native_unique_ids,
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &sim.effect_anims,
                 sim.map.resolved_terrain.as_ref(),
                 &sim.map.shared_cell_dummy,
-                sim.map.smudge_grid.as_ref(),
                 &mut sim.alpha_shapes,
                 rules.ps_type_id_by_name(name).unwrap(),
                 IVec3::new(0x880, 0x880, 0),
@@ -1794,11 +1764,9 @@ mod tests {
                 &mut sim.native_unique_ids,
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &sim.effect_anims,
                 sim.map.resolved_terrain.as_ref(),
                 &sim.map.shared_cell_dummy,
-                sim.map.smudge_grid.as_ref(),
                 &mut sim.alpha_shapes,
                 rules.ps_type_id_by_name(name).unwrap(),
                 IVec3::new(0x880, 0x880, 0),
@@ -1881,9 +1849,7 @@ mod tests {
             &mut sim.native_unique_ids,
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             sim.map.resolved_terrain.as_ref(),
-            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             &rules,
         )
@@ -1907,7 +1873,6 @@ mod tests {
     fn serde_roundtrip_preserves_authoritative_system_state() {
         let mut store = ParticleSystemStore::new();
         let mut system = fake_system(23);
-        system.in_logic_vector = true;
         system.coords = IVec3::new(-17, 29, 43);
         system.target_coords = IVec3::new(101, -202, 303);
         system.particles.push({
@@ -1936,7 +1901,6 @@ mod tests {
         let restored = restored.get(23).expect("system survives roundtrip");
 
         assert_eq!(restored.coords, IVec3::new(-17, 29, 43));
-        assert!(!restored.in_logic_vector);
         assert_eq!(restored.target_coords, IVec3::new(101, -202, 303));
         assert_eq!(restored.particles.len(), 1);
         assert_eq!(restored.particles[0].origin, IVec3::new(7, 8, 9));

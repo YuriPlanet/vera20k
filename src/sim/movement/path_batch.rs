@@ -1277,6 +1277,7 @@ fn prepare_path_turn(
         {
             movement_pass_cache.blocker_plane(
                 entities,
+                Some(frame),
                 grid,
                 Some(terrain),
                 terrain_objects,

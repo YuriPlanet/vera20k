@@ -94,31 +94,8 @@ fn debris_pieces_construct_between_picks_as_the_original() {
         );
         let mut voxels = Vec::new();
         let mut effects = Vec::new();
-        throw_debris_for_death(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.lifecycle_test_events,
-            &sim.receiver_fixture,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.houses,
-            &sim.effect_anims,
-            &mut sim.map.resolved_terrain,
-            &sim.map.shared_cell_dummy,
-            &mut sim.map.overlay_grid,
-            &mut sim.map.smudge_grid,
-            &mut sim.dirty_cells,
-            &mut sim.alpha_shapes,
+        sim.death_animations(&rules).throw_debris_for_death(
             &object_type,
-            &rules,
             owner,
             glam::IVec3::new(at(0), at(1), at(2)),
             &mut voxels,

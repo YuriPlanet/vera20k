@@ -15,17 +15,14 @@ use glam::{Mat3, Mat4, Vec3, Vec4};
 use crate::assets::hva_file::HvaFile;
 use crate::assets::vpl_file::VplFile;
 use crate::assets::vxl_file::{VxlFile, VxlLimb};
-#[cfg(any(test, feature = "test-support"))]
-use crate::map::voxel_pose::voxel_tilt_applies;
-use crate::map::voxel_pose::{
+use crate::render::vxl_normals;
+use crate::util::native_affine as affine;
+use crate::util::native_x87::NativeF64Bits;
+use crate::util::voxel_pose::{
     VxlSlopeBlend, compute_slope_blend_rotation, compute_slope_rotation,
     crash_fly_locomotor_matrix as voxel_crash_locomotor_matrix, ground_locomotor_matrix,
     normal_fly_locomotor_matrix, voxel_body_facing, voxel_tilt_frame,
 };
-use crate::render::vxl_normals;
-#[cfg(any(test, feature = "test-support"))]
-use crate::rules::voxel_asset_catalog::voxel_tilt_half_sizes;
-use crate::util::native_affine as affine;
 
 #[path = "vxl_native.rs"]
 mod native;
@@ -60,16 +57,21 @@ pub type DepthMap = [u8; 65536];
 /// reuses those same 5 bits as its draw-cache key, so there is no finer sub-facing
 /// anywhere in the voxel pipeline: a rendered voxel is always exactly 1 of 32.
 pub const VOXEL_FACING_STEPS: u32 = 32;
+pub const UNIT_FACING_STEP: u8 = (256 / VOXEL_FACING_STEPS) as u8;
 
-/// Quantize an 8-bit facing to the voxel renderer's 5-bit facing step (0–31).
-///
-/// The original computes this from the 16-bit facing as
-/// `((facing16 >> 10) + 1 >> 1) & 0x1F`. An 8-bit facing is the high byte of that
-/// 16-bit value, so the shift reduces to `facing8 >> 2` and the `+1 >> 1` is a
-/// round-half-up to the nearest of 32 steps (the boundary sits at facing 4, i.e.
-/// exactly half of one 11.25° step).
+/// Round an eight-bit facing with the same rule as a full direction word.
 pub fn voxel_facing_step(facing: u8) -> u8 {
-    ((((u32::from(facing) >> 2) + 1) >> 1) & (VOXEL_FACING_STEPS - 1)) as u8
+    voxel_facing_step_u16(u16::from(facing) << 8)
+}
+
+/// A model's cache key stores the rounded facing as a byte.
+pub fn canonical_unit_facing(facing: u8) -> u8 {
+    voxel_facing_step(facing) * UNIT_FACING_STEP
+}
+
+/// Keep the entire direction word until rounding the gun's facing.
+pub fn canonical_turret_facing(facing: u16) -> u8 {
+    voxel_facing_step_u16(facing) * UNIT_FACING_STEP
 }
 
 /// Quantize a 16-bit facing to the voxel renderer's 5-bit facing step (0–31).
@@ -223,7 +225,7 @@ fn voxel_rocket_locomotor_matrix(step: u8, pitch: f32) -> Mat4 {
 /// `LocomotionClass::Draw_Matrix @ 0x0055A730` between a lift and a shifted,
 /// rolled and pitched frame, `T_z * F * (T_xy * R_x(roll) * R_y(pitch))`, each
 /// product `MatrixMultiply @ 0x005AF980` in the native order. The offsets are
-/// the whole voxels [`crate::map::voxel_pose::voxel_tilt_offsets`] keeps the tilted body's rim on;
+/// the whole voxels [`voxel_tilt_frame`] keeps the tilted body's rim on;
 /// the in-place rotations share the native table/float-store owners.
 fn voxel_jumpjet_tilt_locomotor_matrix(step: u8, angles: [f32; 2], half_sizes: [f32; 2]) -> Mat4 {
     let (lift, frame) = voxel_tilt_frame(angles, half_sizes);
@@ -241,7 +243,7 @@ pub struct GroundPose {
     /// `TunnelLocomotionClass::Draw_Matrix @ 0x00729B40` rotates the facing
     /// matrix by Y alone, with none of the Drive/Ship support offsets. The
     /// body therefore pivots at its own origin and sinks, which is why the
-    /// tunnel arm cannot share [`crate::map::voxel_pose::ground_locomotor_matrix`].
+    /// tunnel arm cannot share [`crate::util::voxel_pose::ground_locomotor_matrix`].
     pub tunnel_tilt: Option<f32>,
     pub body_facing: u8,
     pub slope_blend: Option<VxlSlopeBlend>,
@@ -259,7 +261,7 @@ pub fn ground_unit_pose_matrices(
     barrel_pitch: i8,
 ) -> [Mat4; 3] {
     let body = match pose.tunnel_tilt {
-        Some(angle) => crate::map::voxel_pose::tunnel_locomotor_matrix(
+        Some(angle) => crate::util::voxel_pose::tunnel_locomotor_matrix(
             voxel_facing_step(pose.body_facing),
             angle,
         ),
@@ -305,7 +307,7 @@ pub enum BodyTilt {
     FlyNormal { pitch: f32, roll: f32 },
     /// `JumpjetLocomotionClass` Draw_Matrix's `TiltCrashJumpjet=` arm
     /// (`0x0054DCC0`): roll and pitch in radians, and the main voxel's half
-    /// sizes ([`crate::rules::voxel_asset_catalog::voxel_tilt_half_sizes`]).
+    /// sizes in model coordinates.
     Jumpjet {
         angles: [f32; 2],
         half_sizes: [f32; 2],
@@ -342,11 +344,9 @@ impl VxlLighting {
 /// standard voxel camera. Preserve represented velocity, including tiny XY
 /// components: a nominally vertical Kirov launch can face the opposite way.
 /// Numeric witnesses: tools/voxel_oracle/bullet_fixtures.json.
-fn projectile_voxel_angles(
-    velocity: crate::sim::projectile::ProjectileVelocity,
-) -> Option<[u16; 2]> {
+fn projectile_voxel_angles(velocity: [NativeF64Bits; 3]) -> Option<[u16; 2]> {
     use crate::util::native_x87::X87Chop53 as Fpu;
-    let [x, y, z] = velocity.native().map(Fpu::load_f64);
+    let [x, y, z] = velocity.map(Fpu::load_f64);
     let (x, y, z) = (x.ok()?, y.ok()?, z.ok()?);
     let atan = |y, x| {
         Some(crate::util::direction_tables::native_atan2_f32(
@@ -364,9 +364,7 @@ fn projectile_voxel_angles(
     Some([heading, pitch])
 }
 
-pub fn projectile_voxel_matrix(
-    velocity: crate::sim::projectile::ProjectileVelocity,
-) -> Option<Mat4> {
+pub fn projectile_voxel_matrix(velocity: [NativeF64Bits; 3]) -> Option<Mat4> {
     let [heading, pitch] = projectile_voxel_angles(velocity)?;
     let heading = voxel_facing_step_u16(heading);
     let pitch = voxel_facing_step_u16(pitch) as i8 - 8;
@@ -631,7 +629,7 @@ pub fn building_gun_draw_matrices(
     ]
 }
 
-#[cfg(all(test, tests_render_s_z))]
+#[cfg(all(test, tests_render_voxel))]
 #[path = "vxl_building_tests.rs"]
 mod building_tests;
 
@@ -1143,24 +1141,7 @@ pub const SHADOW_STENCIL_INDEX: u8 = 1;
 /// renderer's model-space lighting vector (see `vxl_normals`).
 const SHADOW_LIGHT_OFFSET_PX: f32 = 3.0;
 
-/// Ground shadow stencil. The ordinary flat single-section route follows
-/// original 753F90/754510/756860 corner, 8.8 column and crop ownership.
-/// Its first composed-body mask is applied by UnitAtlas before presentation.
-/// Other geometry retains the approximate occupied-column fallback below.
-/// Final destination darkening is separate: the current voxel fragment uses
-/// a linear-alpha approximation to native packed RGB565 half, not exact half.
-#[cfg(test)]
-pub fn render_vxl_shadow(
-    vxl: &VxlFile,
-    hva: Option<&HvaFile>,
-    params: &VxlRenderParams,
-) -> VxlSprite {
-    if let Some(sprite) = shadow::render(vxl, hva, params, 0, false) {
-        return sprite;
-    }
-    render_legacy_vxl_shadow(vxl, hva, params)
-}
-
+/// Occupied-column shadow for models without encoded spans.
 pub fn render_legacy_vxl_shadow(
     vxl: &VxlFile,
     hva: Option<&HvaFile>,
@@ -1346,7 +1327,7 @@ pub fn render_vxl(
 }
 
 /// A voxel image rasterized on the CPU, or one for the GPU raster
-/// ([`crate::render::voxel_gpu`]) to draw where it lands.
+/// to draw where it lands.
 pub enum VoxelImage<'a> {
     Cpu(VxlSprite),
     /// An ordinary draw: the VXL, what a CPU raster of it needs, and the
@@ -1605,10 +1586,24 @@ pub fn hva_to_mat4(raw: &[f32; 12], limb_scale: f32) -> Mat4 {
     )
 }
 
-#[cfg(all(test, tests_render_s_z))]
+#[cfg(all(test, tests_render_voxel))]
 mod tests {
     use super::*;
     use crate::assets::vxl_file::{VxlLimb, VxlVoxel};
+
+    #[test]
+    fn cache_facings_round_and_wrap_at_all_heading_boundaries() {
+        for facing in 0..=u16::MAX {
+            let nearest = ((u32::from(facing) + 1024) / 2048) % 32;
+            assert_eq!(canonical_turret_facing(facing), (nearest * 8) as u8);
+            if facing & 255 == 0 {
+                assert_eq!(
+                    canonical_unit_facing((facing >> 8) as u8),
+                    (nearest * 8) as u8
+                );
+            }
+        }
+    }
 
     #[test]
     fn prepared_lighting_matches_native_all_flat_facings() {
@@ -1807,8 +1802,7 @@ mod tests {
                 let facing = sample["facing"].as_u64().unwrap() as u16;
                 let pitch = f32::from_bits(sample["current_pitch"].as_u64().unwrap() as u32);
                 // Presentation keys the body by the facing's high byte.
-                let facing_byte =
-                    crate::render::unit_atlas::canonical_unit_facing((facing >> 8) as u8);
+                let facing_byte = canonical_unit_facing((facing >> 8) as u8);
                 let step = voxel_facing_step(facing_byte);
                 assert_eq!(step, voxel_facing_step_u16(facing), "{name}: {facing:#06X}");
                 let case = format!(
@@ -1926,7 +1920,7 @@ mod tests {
                 .map(|hex| f32::from_bits(u32::from_str_radix(hex.as_str().unwrap(), 16).unwrap()))
                 .collect();
             let step = voxel_facing_step_u16(input["facing"].as_u64().unwrap() as u16);
-            let tilt = input["tilt"] == 1 && voxel_tilt_applies(angles);
+            let tilt = input["tilt"] == 1 && crate::util::voxel_pose::voxel_tilt_applies(angles);
             assert_eq!(row["output"]["key"] == u32::MAX, tilt, "{name}: the arm");
             let expected = if tilt {
                 tilted += 1;
@@ -1999,7 +1993,3 @@ mod tests {
         assert_eq!(crashing, 24);
     }
 }
-
-#[cfg(any(test, feature = "test-support"))]
-#[path = "ship_pose_tests.rs"]
-pub mod ship_pose_tests;

@@ -55,7 +55,6 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
@@ -527,7 +526,6 @@ pub(crate) fn attach_parachute_anim(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
@@ -600,7 +598,6 @@ pub(crate) fn attach_parachute_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -1026,7 +1023,6 @@ mod canopy_tests {
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
@@ -1052,7 +1048,6 @@ mod canopy_tests {
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
@@ -1105,7 +1100,6 @@ mod canopy_tests {
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
@@ -1160,7 +1154,6 @@ mod canopy_tests {
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
@@ -1267,7 +1260,6 @@ mod canopy_tests {
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
@@ -1343,7 +1335,6 @@ mod canopy_tests {
                 &mut sim.sound_events,
                 &mut sim.lighting_sources,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &sim.houses,
                 &mut sim.map.resolved_terrain,
                 &sim.map.shared_cell_dummy,
@@ -1381,7 +1372,6 @@ mod canopy_tests {
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
@@ -1433,7 +1423,6 @@ mod canopy_tests {
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
@@ -1482,7 +1471,6 @@ mod canopy_tests {
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,

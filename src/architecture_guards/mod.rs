@@ -3433,9 +3433,8 @@ fn mutable_handouts_and_setters_are_owner_operations() {
              entries, and fixtures reach it through art_entry_mut_for_test",
         ),
         ("sim/anim_class/store.rs", "get_mut", ANIM_OBJECT),
-        ("sim/anim_class/store.rs", "values_mut", ANIM_OBJECT),
         (
-            "sim/game_entity.rs",
+            "sim/game_entity/attachments.rs",
             "damage_fires_mut",
             "DamageFires' fields are private to the `sim::anim_class` module, whose parts are \
              separate files: `pub(super)` reaches only that module, so the handout opens \
@@ -3483,7 +3482,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ("util/synced.rs", "iter_mut", SHARED),
         ("util/synced.rs", "index_mut", SHARED),
         (
-            "util/dense_id_map.rs",
+            "sim/storage/dense_id_map.rs",
             "live_chunks_mut",
             "generic dense ascending-ID container. Disjoint chunks stay with the owning animation store",
         ),
@@ -3503,21 +3502,22 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "module-private reusable worker page slice filled in parallel and drained within one Phase 1 pass",
         ),
         (
-            "util/dense_id_map.rs",
+            "sim/storage/dense_id_map.rs",
             "get_mut",
             "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
         ),
         (
-            "util/dense_id_map.rs",
+            "sim/storage/dense_id_map.rs",
             "iter_mut",
             "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
         ),
         (
-            "util/dense_id_map.rs",
+            "sim/storage/dense_id_map.rs",
             "values_mut",
             "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
         ),
         ("util/sparse.rs", "deref_mut", SPARSE),
+        ("util/sparse.rs", "stored_mut", SPARSE),
         (
             "util/sync.rs",
             "get_mut",

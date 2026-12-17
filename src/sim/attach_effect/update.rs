@@ -409,7 +409,7 @@ fn phobos_discard_facts(
     let mission = hot.mission().current().known();
     let harvesting = is_foot
         && (miners.get(id).is_some_and(|miner| miner.is_harvesting())
-            || entity.animation.as_ref().is_some_and(|animation| {
+            || hot.animation().is_some_and(|animation| {
                 animation.sequence() == crate::rules::animation_sequence::SequenceKind::Shovel
             }));
     let mission_harvest_on_tiberium = mission
@@ -1499,7 +1499,6 @@ fn maintain_phobos_attach_effect_anim(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,

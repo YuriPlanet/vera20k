@@ -71,7 +71,6 @@ fn scene() -> (Simulation, RuleSet) {
                 __tp.lifecycle_test_events,
                 __tp.sound_events,
                 __tp.projectiles,
-                __tp.waves,
                 __tp_map.resolved_terrain,
                 &*__tp_map.shared_cell_dummy,
                 __tp_map.overlay_grid,

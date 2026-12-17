@@ -548,7 +548,7 @@ class TestPrFastPlan(unittest.TestCase):
         )
 
     def test_real_repo_map_change_also_runs_the_map_tests_that_need_the_engine(self):
-        for path in ('src/map/rmg/options.rs', 'src/skirmish_modes.rs', 'src/rng_continuation.rs'):
+        for path in ('src/map/rmg/options.rs', 'src/skirmish_modes.rs'):
             with self.subTest(path=path):
                 plan = pr_fast_plan.plan_for_files(REPO_ROOT, [path])
                 self.assertEqual(
@@ -556,9 +556,29 @@ class TestPrFastPlan(unittest.TestCase):
                     {'vera20k-map': ('map',), 'vera20k-headless': ('map-in-core',)},
                 )
 
+    def test_random_cursor_changes_cover_both_producer_and_consumer(self):
+        for path in ('src/rng_continuation.rs', 'src/util/native_random.rs'):
+            with self.subTest(path=path):
+                plan = pr_fast_plan.plan_for_files(REPO_ROOT, [path])
+                self.assertEqual(
+                    {run.package: run.groups for run in plan.crate_runs},
+                    {
+                        'vera20k-util': ('util-random',),
+                        'vera20k-map': ('map',),
+                        'vera20k-headless': ('map-in-core',),
+                        'vera20k-sim-execution': ('sim-execution',),
+                    },
+                )
+
     def test_real_repo_split_engine_crates_route_edits_to_their_own_crate(self):
         cases = (
-            ('src/sim/rng.rs', {'vera20k-sim-base': ('sim-base',)}),
+            ('src/render/vxl_raster.rs', {'vera20k-render-voxel': ('render-voxel',)}),
+            ('src/render/vxl_shadow_tests.rs', {'vera20k-render-voxel': ('render-voxel',)}),
+            ('src/render/vxl_native.rs', {'vera20k-render-voxel': ('render-voxel',)}),
+            ('src/sim/rng.rs', {'vera20k-sim-execution': ('sim-execution',)}),
+            ('src/sim/parallel.rs', {'vera20k-sim-execution': ('sim-execution',)}),
+            ('src/sim/parallel/tests.rs', {'vera20k-sim-execution': ('sim-execution',)}),
+            ('src/sim/rng/tests.rs', {'vera20k-sim-execution': ('sim-execution',)}),
             ('src/sim/base/sim_geo.rs', {'vera20k-sim-base': ('sim-base',)}),
             (
                 'src/sim/pathfinding/core.rs',

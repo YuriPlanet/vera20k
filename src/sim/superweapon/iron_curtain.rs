@@ -79,7 +79,6 @@ use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::cell_grid::{live_successor, native_cells_3x3, selected_cell_list};
 use crate::sim::superweapon::invulnerability::{InvulnKind, techno_iron_curtain};
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameChannel;
@@ -158,7 +157,6 @@ pub(crate) fn launch(
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.map,
         &mut sim.dirty_cells,
         &sim.super_weapons,
@@ -201,7 +199,6 @@ pub(super) fn begin_launch(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
     super_weapons: &SuperWeapons,
@@ -228,7 +225,6 @@ pub(super) fn begin_launch(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         &mut map.resolved_terrain,
         &map.shared_cell_dummy,
         &mut map.overlay_grid,
@@ -360,7 +356,6 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.map,
             &mut self.dirty_cells,
             &mut self.alpha_shapes,
@@ -392,7 +387,6 @@ pub(crate) fn trigger_iron_curtain_at_waypoint(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
     alpha_shapes: &mut AlphaShapes,
@@ -426,7 +420,6 @@ pub(crate) fn trigger_iron_curtain_at_waypoint(
         &mut *lifecycle_test_events,
         &mut *sounds,
         &mut *projectiles,
-        &mut *waves,
         &mut map.resolved_terrain,
         &map.shared_cell_dummy,
         &mut map.overlay_grid,

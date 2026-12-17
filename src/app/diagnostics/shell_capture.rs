@@ -3261,7 +3261,7 @@ impl ShellCaptureSession {
         &mut self,
         platform: &PlatformState,
         config: &crate::app::config::Config,
-        renderer: &RendererState,
+        renderer: &mut RendererState,
         shell_art: &ShellArt,
         frontend: &ShellFrontendView<'_>,
         dialogs: &DialogController,

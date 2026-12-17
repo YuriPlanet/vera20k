@@ -179,7 +179,7 @@ impl Simulation {
         // Fast path for plain presentation local animations (muzzle flashes,
         // impact puffs, trails) that have no world-affecting hooks.
         if is_presentation
-            && super::store::is_local_anim_id(id)
+            && super::is_local_anim_id(id)
             && !(rules.ares() && !config.alpha_image.is_empty())
             && !config.is_flaming_guy
             && !gates.firing_anim_tracked
@@ -500,8 +500,7 @@ impl Simulation {
                 config.trailer_seperation,
                 rules.ares(),
             )
-            && (super::store::is_local_anim_id(id)
-                || !self.substrate.pending_delete.contains_object(&id))
+            && (super::is_local_anim_id(id) || !self.substrate.pending_delete.contains_object(&id))
             && rules.art().anim_runtime_config(trailer_name).is_some()
         {
             // The trailer spawns at GetCoords after the body moved the anim.
@@ -561,7 +560,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -681,7 +679,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -713,8 +710,7 @@ impl Simulation {
         }
         // AnimAI4243AE..4243B6 checks Object+90 after first-AI/delay.
         // FlamingGuyAI can retire this receiver before the ordinary tail.
-        if !super::store::is_local_anim_id(id) && self.substrate.pending_delete.contains_object(&id)
-        {
+        if !super::is_local_anim_id(id) && self.substrate.pending_delete.contains_object(&id) {
             return Ok(false);
         }
         // Phobos `AnimExt::VeinAttackAI` (hook 0x4243BC): an `IsVeins=`
@@ -867,7 +863,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -1516,7 +1511,6 @@ pub(super) fn anim_start(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1592,7 +1586,6 @@ pub(super) fn anim_start(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -1684,7 +1677,6 @@ pub(super) fn begin_chain_reaction<'r>(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
     alpha_shapes: &mut AlphaShapes,
@@ -1803,7 +1795,6 @@ pub(super) fn begin_chain_reaction<'r>(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             &mut map.resolved_terrain,
             &map.shared_cell_dummy,
             &mut map.overlay_grid,
@@ -1921,7 +1912,6 @@ fn anim_middle(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1951,10 +1941,8 @@ fn anim_middle(
                 native_unique_ids_slot,
                 lifecycle_test_events,
                 projectiles,
-                waves,
                 resolved_terrain.as_ref(),
                 shared_cell_dummy,
-                smudge_grid_slot.as_ref(),
                 alpha_shapes,
                 id,
                 kind,
@@ -1971,9 +1959,7 @@ fn anim_middle(
                     native_unique_ids_slot,
                     lifecycle_test_events,
                     projectiles,
-                    waves,
                     resolved_terrain.as_ref(),
-                    smudge_grid_slot.as_ref(),
                     alpha_shapes,
                     kind,
                     glam::IVec3::new(coord.x, coord.y, coord.z),
@@ -2044,7 +2030,6 @@ fn anim_middle(
                 lifecycle_test_events,
                 sounds,
                 projectiles,
-                waves,
                 resolved_terrain,
                 shared_cell_dummy,
                 overlay_grid,
@@ -2126,10 +2111,8 @@ fn ares_spawn_particles_around(
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     terrain: Option<&ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     id: AnimId,
     kind: crate::rules::particle_type::ParticleTypeId,
@@ -2191,9 +2174,7 @@ fn ares_spawn_particles_around(
             native_unique_ids_slot,
             lifecycle_test_events,
             projectiles,
-            waves,
             terrain,
-            smudge_grid,
             alpha_shapes,
             kind,
             glam::IVec3::new(x, y, z),
@@ -2337,7 +2318,6 @@ pub(super) fn switch_anim_type(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,

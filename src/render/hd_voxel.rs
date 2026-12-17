@@ -29,12 +29,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use smol_str::SmolStr;
 
-use super::batch::BatchRenderer;
+use super::batch::{BatchRenderer, BatchTexture};
 use super::picture_atlas::{
     GamePictureFrames, HdSource, PICTURE_HOUSE, PictureBytes, PictureFile, PictureFrameId,
 };
 use super::picture_stream::PictureStream;
-use super::sprite_atlas::{ShpPaletteContext, ShpSpriteEntry, ShpSpriteKey, SpriteAtlasPage};
+use super::sprite_atlas::{ShpPaletteContext, ShpSpriteEntry, ShpSpriteKey};
 use crate::assets::mix_archive::SharedBytes;
 use crate::assets::picture_file::PictureHeader;
 use crate::rules::house_colors::HouseColorIndex;
@@ -279,7 +279,7 @@ impl HdVoxels {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
-        pages: &mut Vec<SpriteAtlasPage>,
+        pages: &mut Vec<BatchTexture>,
         picture_pages: &mut HashSet<usize>,
         on: bool,
         vxl: impl Fn(&str) -> Option<SharedBytes>,

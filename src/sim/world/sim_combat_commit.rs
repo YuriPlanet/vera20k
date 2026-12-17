@@ -42,7 +42,6 @@ use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::particles::spawn::maintain_damage_smoke_after_receive;
 use crate::sim::power_system::PowerStates;
-use crate::sim::projectile::ProjectileStore;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::vision::FogState;
 use crate::sim::wave::ActiveWaveLinks;
@@ -140,11 +139,9 @@ impl Simulation {
                     &mut self.native_unique_ids,
                     &mut self.lifecycle_test_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &self.effect_anims,
                     &self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
-                    self.map.smudge_grid.as_ref(),
                     &mut self.alpha_shapes,
                     stable_id,
                     state,
@@ -283,7 +280,6 @@ impl Simulation {
                         &mut self.sound_events,
                         &mut self.lighting_sources,
                         &mut self.projectiles,
-                        &mut self.waves,
                         &self.houses,
                         &mut self.map,
                         &mut self.dirty_cells,
@@ -496,7 +492,6 @@ pub(crate) fn commit_fired_wave(
     fog: &FogState,
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
-    projectiles: &mut ProjectileStore,
     waves: &mut WaveStore,
     active_wave_links: &mut ActiveWaveLinks,
     houses: &Houses,
@@ -535,7 +530,6 @@ pub(crate) fn commit_fired_wave(
             fog,
             alliances,
             lifecycle_test_events,
-            projectiles,
             waves,
             active_wave_links,
             houses,
@@ -635,7 +629,6 @@ pub(super) fn admit_fired_wave(
     fog: &FogState,
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
-    projectiles: &mut ProjectileStore,
     waves: &mut WaveStore,
     active_wave_links: &mut ActiveWaveLinks,
     houses: &Houses,
@@ -686,11 +679,8 @@ pub(super) fn admit_fired_wave(
     let terminal = wave.initialize(context, map.resolved_terrain.as_ref());
     admit_wave(
         &mut *substrate,
-        &mut *terrain_objects,
         &mut *lifecycle_test_events,
-        &mut *projectiles,
         &mut *waves,
-        map.smudge_grid.as_ref(),
         stable_id,
         wave,
     );
@@ -723,7 +713,6 @@ impl Simulation {
             &self.fog,
             &self.house_alliances,
             &mut self.lifecycle_test_events,
-            &mut self.projectiles,
             &mut self.waves,
             &mut self.active_wave_links,
             &self.houses,
@@ -753,7 +742,6 @@ impl Simulation {
             &self.fog,
             &self.house_alliances,
             &mut self.lifecycle_test_events,
-            &mut self.projectiles,
             &mut self.waves,
             &mut self.active_wave_links,
             &self.houses,

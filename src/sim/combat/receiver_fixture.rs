@@ -1003,13 +1003,7 @@ pub(crate) fn tick_combat_with_fog_and_main_rng_with_terrain_area(
             result.projectile_spawns.extend(
                 admitted
                     .into_iter()
-                    .filter(|&(id, inviso, _)| {
-                        !inviso
-                            || world
-                                .projectiles
-                                .get(id)
-                                .is_some_and(|projectile| projectile.in_logic_vector())
-                    })
+                    .filter(|&(id, inviso, _)| !inviso || world.in_logic_vector(id))
                     .map(|(_, _, spawn)| spawn),
             );
             if let Some(radiation) = radiation {

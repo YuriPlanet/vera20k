@@ -57,7 +57,7 @@ fn unit_z_adjust_in_runtime_on_bridge(
     world_z: Option<i32>,
 ) -> i32 {
     with_record_on_bridge(runtime, entity, on_bridge, |world, record| {
-        super::unit_z_adjust_in(
+        super::unit_z_adjust(
             world,
             record,
             unloading_body,
@@ -363,19 +363,21 @@ fn interpolated_voxel_split_waits_for_the_displayed_bridge_cell() {
     let record = frame.object(id).unwrap();
     // The leading part of this step is adjacent to the bridge. Its trailing
     // part is one cell farther away and keeps the ordinary blit.
+    let world = super::DepthWorld {
+        runtime: host.presentation(),
+        frame: Some(&frame),
+    };
     assert!(super::unit_bridge_split(
-        &host,
-        Some(&frame),
+        world,
         record,
         true,
-        [edge + 1, y, 0]
+        Some([edge + 1, y, 0])
     ));
     assert!(!super::unit_bridge_split(
-        &host,
-        Some(&frame),
+        world,
         record,
         true,
-        [edge - 1, y, 0]
+        Some([edge - 1, y, 0])
     ));
 }
 
