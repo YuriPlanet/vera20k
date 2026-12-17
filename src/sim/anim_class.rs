@@ -57,7 +57,7 @@ use crate::util::native_x87::NativeF64Bits;
 use crate::util::native_x87::NativeX87Error;
 
 pub use vera20k_sim_world::sim::anim_class::AnimId;
-
+use vera20k_sim_world::sim::anim_class::{DAMAGE_FIRE_SLOT_COUNT, TRAILER_DRAW_FLAGS};
 
 mod ai;
 mod bounce;
@@ -131,9 +131,6 @@ mod animated_tiberium_tests;
 pub use vera20k_sim_world::sim::anim_class::{
     AnimWorldCoord, COMBAT_EXPLOSION_DRAW_FLAGS, COMBAT_EXPLOSION_Z_ADJUST,
 };
-
-const TRAILER_DRAW_FLAGS: u32 = 0x600;
-const DAMAGE_FIRE_SLOT_COUNT: usize = 8;
 
 /// `AnimClass_Update` @ 0x00423f37: landing consumes two inclusive rolls.
 pub(crate) fn bounce_spawn_count(

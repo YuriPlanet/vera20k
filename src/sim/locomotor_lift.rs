@@ -88,6 +88,7 @@ use crate::sim::world::object_deselect;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 pub use vera20k_sim_world::sim::locomotor_lift_state::DropCredit;
+pub use vera20k_sim_world::sim::locomotor_lift_state::LocomotorLift;
 
 /// Magnetron shot admission compares signed Bullet strength to the current
 /// Type's binary64 Size with FILD/FCOMP (`0x004696BD`): only greater passes.
@@ -110,107 +111,6 @@ pub enum LocomotorShotTarget {
     Object(u64),
     Cell,
     None,
-}
-
-/// The Magnetron lift on both ends. On the held Foot: the swap latch
-/// (`Foot+0x6AD`, constructor `0x004D3414` zero), the end latch (`+0x6AE`,
-/// constructor `0x004D341A` zero) and its holder (`Techno+0x2B0`
-/// LocomotorSource, `0x00710318`). On the Magnetron: what it holds aloft
-/// (`Techno+0x2AC` LocomotorTarget, `0x00710307`).
-///
-/// `TechnoClass::ImbueLocomotor @ 0x00710000` raises the swap latch
-/// (`0x00710352`) and links both ends; the release, Foot's null destination
-/// and pointer expiry in this module unlink them. A release on the ground
-/// (`0x0070FFBB`), Foot's null destination with a holder (`0x004D9538`) and
-/// every Jumpjet touchdown (`0x0054C9FE`, [`Self::allow_end`]) raise the end
-/// latch; Jumpjet `Is_Ok_To_End @ 0x0054DB00` reads it and only Jumpjet
-/// `End_Piggyback @ 0x0054DA50` clears both latches ([`Self::end`]). The swap
-/// latch is independent of MCV Unit+68C and the infantry deploy animation.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct LocomotorLift {
-    #[serde(default)]
-    swap_active: bool,
-    #[serde(default)]
-    may_end: bool,
-    #[serde(default)]
-    target: Option<u64>,
-    #[serde(default)]
-    source: Option<u64>,
-}
-
-const DEFAULT_LOCOMOTOR_LIFT: LocomotorLift = LocomotorLift {
-    swap_active: false,
-    may_end: false,
-    target: None,
-    source: None,
-};
-
-impl crate::util::sparse::SparseDefault for LocomotorLift {
-    fn sparse_default() -> &'static Self {
-        &DEFAULT_LOCOMOTOR_LIFT
-    }
-}
-
-impl LocomotorLift {
-    /// `+0x6AD`: a Magnetron lifted this object.
-    pub const fn swap_active(self) -> bool {
-        self.swap_active
-    }
-
-    /// `+0x6AE`: the lift may end.
-    pub const fn may_end(self) -> bool {
-        self.may_end
-    }
-
-    /// `+0x2AC`: the object this Magnetron holds aloft.
-    pub const fn target(self) -> Option<u64> {
-        self.target
-    }
-
-    /// `+0x2B0`: the Magnetron holding this object.
-    pub const fn source(self) -> Option<u64> {
-        self.source
-    }
-
-    /// A Jumpjet touchdown's write (`0x0054C9FE`).
-    pub(crate) fn allow_end(&mut self) {
-        self.may_end = true;
-    }
-
-    /// Jumpjet `End_Piggyback`'s clear of both latches. Answers whether
-    /// either was set, that is whether a lift ended.
-    pub(crate) fn end(&mut self) -> bool {
-        let lifted = self.swap_active || self.may_end;
-        self.swap_active = false;
-        self.may_end = false;
-        lifted
-    }
-
-    /// Install a fixture's swap latch.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_swap_active_for_test(&mut self, swap_active: bool) {
-        self.swap_active = swap_active;
-    }
-
-    /// Install a fixture's end latch.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_may_end_for_test(&mut self, may_end: bool) {
-        self.may_end = may_end;
-    }
-
-    /// Install a fixture's held object.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_target_for_test(&mut self, target: Option<u64>) {
-        crate::sim::game_entity::NameNote::fixture();
-        self.target = target;
-    }
-
-    /// Install a fixture's holder.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_source_for_test(&mut self, source: Option<u64>) {
-        crate::sim::game_entity::NameNote::fixture();
-        self.source = source;
-    }
 }
 
 impl Simulation {
@@ -577,10 +477,10 @@ impl Simulation {
         // The holder and the held object are names the pointer-expiry
         // index reads.
         let _ = entity.note_names();
-        entity.lift_mut().source = Some(firer);
+        entity.lift_mut().lift_by(firer);
         if let Some(firer) = self.substrate.entities.get_mut(firer) {
             let _ = firer.note_names();
-            firer.lift_mut().target = Some(target);
+            firer.lift_mut().hold(target);
         }
         if let Err(error) = self.assign_destination_represented(
             target,
@@ -612,7 +512,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get_mut(target) else {
             return;
         };
-        entity.lift_mut().swap_active = true;
+        entity.lift_mut().start_swap();
         let building_contact = entity.seldom.radio_contacts.slot(0).is_some_and(|contact| {
             self.substrate
                 .entities
@@ -731,7 +631,7 @@ impl Simulation {
         if let Some(entity) = self.substrate.entities.get_mut(held)
             && let Some(lift) = entity.lift_if_stored_mut()
         {
-            lift.source = None;
+            lift.drop_holder();
         }
         match held_height {
             Some(height) if height > 0 => {
@@ -749,7 +649,7 @@ impl Simulation {
                 self.assign_null_destination(held, rules);
                 self.apply_call_follow_ups(rules, effects);
                 if let Some(entity) = self.substrate.entities.get_mut(held) {
-                    entity.lift_mut().may_end = true;
+                    entity.lift_mut().allow_end();
                 }
                 self.assign_null_destination(held, rules);
                 self.apply_call_follow_ups(rules, effects);
@@ -759,7 +659,7 @@ impl Simulation {
         if let Some(firer) = self.substrate.entities.get_mut(firer)
             && let Some(lift) = firer.lift_if_stored_mut()
         {
-            lift.target = None;
+            lift.drop_target();
         }
         if clear_target {
             let _ = self.assign_target_represented(firer, None, rules, effects);
@@ -810,12 +710,12 @@ impl Simulation {
                 if let Some(held) = self.substrate.entities.get_mut(held)
                     && let Some(lift) = held.lift_if_stored_mut()
                 {
-                    lift.source = None;
+                    lift.drop_holder();
                 }
                 if let Some(entity) = self.substrate.entities.get_mut(listener)
                     && let Some(lift) = entity.lift_if_stored_mut()
                 {
-                    lift.target = None;
+                    lift.drop_target();
                 }
             }
         }
@@ -836,12 +736,12 @@ impl Simulation {
                 if let Some(holder) = self.substrate.entities.get_mut(holder)
                     && let Some(lift) = holder.lift_if_stored_mut()
                 {
-                    lift.target = None;
+                    lift.drop_target();
                 }
                 if let Some(entity) = self.substrate.entities.get_mut(listener)
                     && let Some(lift) = entity.lift_if_stored_mut()
                 {
-                    lift.source = None;
+                    lift.drop_holder();
                 }
             }
         }
@@ -1155,12 +1055,12 @@ impl crate::sim::world::ObjectSubstrate {
         if let Some(holder) = self.entities.get_mut(holder)
             && let Some(lift) = holder.lift_if_stored_mut()
         {
-            lift.target = None;
+            lift.drop_target();
         }
         let entity = self.entities.get_mut(id).expect("same lifted object");
         let lift = entity.lift_mut();
-        lift.source = None;
-        lift.may_end = true;
+        lift.drop_holder();
+        lift.allow_end();
     }
 }
 

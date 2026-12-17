@@ -11,6 +11,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::{LocomotorState, MovementLayer};
 use crate::sim::occupancy::CellListInsertion;
+use crate::sim::timer::CdTimer;
 use crate::sim::world::Simulation;
 use crate::sim::world::rng_state;
 use crate::util::fixed_math::SimFixed;

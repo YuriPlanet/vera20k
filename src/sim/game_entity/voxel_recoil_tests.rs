@@ -40,12 +40,12 @@ fn config(native: &Value, name: &str) -> RecoilConfig {
 
 fn assert_part(part: &Recoil, native: &Value, context: &str) {
     assert_eq!(
-        part.state,
+        part.state(),
         native["state"].as_i64().unwrap() as i32,
         "state {context}"
     );
     assert_eq!(
-        part.left,
+        part.left(),
         native["left"].as_i64().unwrap() as i32,
         "countdown {context}"
     );
@@ -55,10 +55,10 @@ fn assert_part(part: &Recoil, native: &Value, context: &str) {
         .iter()
         .map(|v| v.as_i64().unwrap() as i32)
         .collect();
-    assert_eq!(part.control.parameters().as_slice(), expected);
+    assert_eq!(part.control().parameters().as_slice(), expected);
     // Rendering only. Original0E7F chops stock8/3 at each f32 store; Rust
     // rounds to nearest. Pin the observed bound without emulating x87.
-    for (actual, key) in [(part.step, "step_bits"), (part.travel, "travel_bits")] {
+    for (actual, key) in [(part.step(), "step_bits"), (part.travel(), "travel_bits")] {
         let expected = f32::from_bits(native[key].as_u64().unwrap() as u32);
         // Deliberate rapid refires accumulate another invisible float delta.
         let tolerance = if context.starts_with("refire ") {
@@ -94,7 +94,7 @@ fn recoil_original_histories_cover_fire_hold_recovery_and_refire() {
                 }
             }
             if let Some(recoil) = &entity.attachments().voxel_recoil {
-                for (part, expected) in recoil.parts.iter().zip(expected.as_array().unwrap()) {
+                for (part, expected) in recoil.parts().iter().zip(expected.as_array().unwrap()) {
                     assert_part(part, expected, &format!("{name} update{frame}"));
                 }
             } else {
@@ -128,7 +128,7 @@ fn recoil_original_fireat_gates() {
                 entity.update_voxel_recoil();
             }
             if let Some(recoil) = &entity.attachments().voxel_recoil {
-                for (part, expected) in recoil.parts.iter().zip(row[phase].as_array().unwrap()) {
+                for (part, expected) in recoil.parts().iter().zip(row[phase].as_array().unwrap()) {
                     assert_part(part, expected, phase);
                 }
             } else {

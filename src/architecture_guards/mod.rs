@@ -831,7 +831,8 @@ fn engine_per_client_reads_have_pinned_callers() {
         (
             "owned_by_current_house",
             &[
-                ("sim/cloak_disguise.rs", 13),
+                ("sim/cloak_disguise.rs", 2),
+                ("sim/cloak_disguise_state.rs", 11),
                 ("sim/combat/greatest_threat.rs", 1),
                 ("sim/game_entity.rs", 3),
                 ("sim/miner/ore_scan.rs", 1),
@@ -3817,12 +3818,12 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "the zone grid's derived bridge redirect table, rebuilt at zone build and bridge repair",
         ),
         (
-            "sim/rocking/mod.rs",
+            "sim/rocking/rocking_state.rs",
             "set_vel_sideways_native",
             "Techno+330, written by CaptureManager (0x00471C78)",
         ),
         (
-            "sim/rocking/mod.rs",
+            "sim/rocking/rocking_state.rs",
             "set_vel_forwards_native",
             "Techno+334, replaced by Drive (0x004B19F7)",
         ),

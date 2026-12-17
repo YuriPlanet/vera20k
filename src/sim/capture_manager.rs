@@ -72,7 +72,6 @@
 
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameEffects;
-use serde::{Deserialize, Serialize};
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -137,46 +136,12 @@ use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 pub use vera20k_sim_world::sim::capture_manager_state::MindControlLink;
+pub use vera20k_sim_world::sim::capture_manager_state::{CaptureManagerState, ControlNode};
 
-/// The manager constructor's overload check countdown (`+0x4C = 30`).
-const OVERLOAD_FIRST_CHECK_FRAMES: i32 = 30;
 /// `AnimClass(type, coord, 0, 1, 0x600, 0, 0)` at `0x00471F1D`.
 const RING_ANIM_DRAW_FLAGS: u32 = 0x600;
 /// A building victim's ring ZAdjust (`anim+0x100 = -1024`, `0x00471F66`).
 pub(crate) const BUILDING_RING_Z_ADJUST: i32 = -1024;
-
-/// One `ControlNode` (`operator new(0x14)`): the victim and the house it had
-/// before the capture.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ControlNode {
-    /// `+0x0` the controlled Techno.
-    victim: u64,
-    /// `+0x4` its house before the capture; FreeUnit restores it.
-    original_owner: InternedId,
-    /// Node+8/+10: capture471E3A..471E57 starts the Rules+310 countdown.
-    line_timer: crate::sim::timer::CdTimer,
-}
-
-/// Retained `CaptureManagerClass` fields; the owner (`+0x48`) is the entity
-/// storing this value.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct CaptureManagerState {
-    /// `+0x3C` weapon 0's signed `Damage=`: the link limit.
-    max_control: i32,
-    /// `+0x40` `InfiniteMindControl=`: no capacity gate; only such a manager
-    /// overloads.
-    infinite: bool,
-    /// `+0x24` the ControlNode vector, in native order.
-    nodes: Vec<ControlNode>,
-    /// `+0x41` the overload voice played this overload episode.
-    overload_sound_played: bool,
-    /// `+0x4C` frames until the next overload check.
-    overload_countdown: i32,
-    /// `+0x44` positive countdown selecting the active overload pip.
-    /// Constructors `0x00471832` / `0x004718EA` initialize it to zero.
-    /// This is distinct from TechnoClass's hull-flash countdown.
-    overload_pip_countdown: i32,
-}
 
 impl EntityStore {
     pub(crate) fn capture_manager(&self, controller: u64) -> Option<&CaptureManagerState> {
@@ -190,189 +155,6 @@ impl EntityStore {
     ) -> Option<T> {
         let actor = self.get_mut_if(controller, |actor| actor.capture_manager().is_some())?;
         actor.capture_manager_mut().map(update)
-    }
-}
-
-impl CaptureManagerState {
-    /// CaptureManagerClass::Load 0x47282E..0x472841 restores the two node
-    /// references and starts a zero-length line timer at the load frame.
-    pub(crate) fn restart_timers_after_load(&mut self, frame: i32) {
-        for node in &mut self.nodes {
-            node.line_timer.start(frame, 0);
-        }
-    }
-
-    fn constructed(max_control: i32, infinite: bool) -> Self {
-        Self {
-            max_control,
-            infinite,
-            nodes: Vec::new(),
-            overload_sound_played: false,
-            overload_countdown: OVERLOAD_FIRST_CHECK_FRAMES,
-            overload_pip_countdown: 0,
-        }
-    }
-
-    /// `IsFull @ 0x004722A0`: a finite manager at its limit. Gates
-    /// `ShouldRetaliate` (`0x0070882F`) and `CanAcquireTarget` (`0x00709230`).
-    /// Phobos replaces the native count with `GetControlledCount`: the sum of
-    /// `MindControlSize=` when `MindControl.IgnoreSize=` is false.
-    pub fn is_full(&self, effective_count: i32) -> bool {
-        !self.infinite && effective_count >= self.max_control
-    }
-
-    /// `HasAny @ 0x004722C0`.
-    pub(crate) fn has_any(&self) -> bool {
-        !self.nodes.is_empty()
-    }
-
-    /// The raw `ControlNodes` count. Phobos' `GetControlledCount` (`0x004722D0`)
-    /// replacement lives in [`Simulation::capture_effective_count`], which
-    /// sums `MindControlSize=` when `MindControl.IgnoreSize=` is false.
-    pub fn count(&self) -> i32 {
-        i32::try_from(self.nodes.len()).unwrap_or(i32::MAX)
-    }
-
-    /// `+0x3C MaxControlNodes`, the native display maximum.
-    pub fn max_control(&self) -> i32 {
-        self.max_control
-    }
-
-    /// `IsOverloading @ 0x004726C0`: no extra pip unless an infinite
-    /// manager exceeds its retained capacity. The returned bool is the
-    /// native out-parameter (`+0x44 > 0`), which selects the active frame.
-    /// The base strip's maximum comes from the current type's weapon;
-    /// this method owns only the manager's overload decision. Phobos'
-    /// `GetControlledCount` replacement supplies `effective_count`.
-    pub fn overload_pip_state(&self, effective_count: i32) -> Option<bool> {
-        (self.infinite && effective_count > self.max_control)
-            .then_some(self.overload_pip_countdown > 0)
-    }
-
-    /// Phobos `GetControlledTotalSize`: the sum of the live nodes'
-    /// `MindControlSize=`. A missing victim contributes 0, like a null node.
-    #[cfg(feature = "phobos")]
-    pub(crate) fn controlled_total_size(&self, mut size_of: impl FnMut(u64) -> i32) -> i32 {
-        self.nodes.iter().fold(0_i32, |total, node| {
-            total.wrapping_add(size_of(node.victim))
-        })
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn victims_for_test(&self) -> impl DoubleEndedIterator<Item = u64> + '_ {
-        self.victims()
-    }
-
-    /// The controlled objects, in node order.
-    pub(crate) fn victims(&self) -> impl DoubleEndedIterator<Item = u64> + '_ {
-        self.nodes.iter().map(|node| node.victim)
-    }
-
-    /// `GetOriginalOwner @ 0x004722F0`: reverse node scan, `None` (native
-    /// null) without a node. Read through `TechnoClass 0x0070F820` by the
-    /// HouseClass defeat blow-up (`house_defeat`); FreeUnit reads its node
-    /// directly.
-    pub(crate) fn original_owner(&self, victim: u64) -> Option<InternedId> {
-        self.nodes
-            .iter()
-            .rev()
-            .find(|node| node.victim == victim)
-            .map(|node| node.original_owner)
-    }
-
-    /// The rewrite half of `SetOriginalOwnerToCivilian @ 0x00472330`: every
-    /// node controlling `victim` (reverse scan, all matches) now returns it
-    /// to `house`. The caller found the Civilian-side house.
-    pub(crate) fn set_original_owner(&mut self, victim: u64, house: InternedId) {
-        for node in self.nodes.iter_mut().rev() {
-            if node.victim == victim {
-                node.original_owner = house;
-            }
-        }
-    }
-
-    /// Phobos `TransferMindControlOnDeploy` (`Hooks.DeploysInto.cpp:21..100`)
-    /// moves the controller's link from the deploying Techno to the object it
-    /// becomes. Keep the node's position, original owner and line timer: the
-    /// deploy replacement is one continuous control, not a fresh capture.
-    /// `saved` restores a node that Limbo's pointer-expiry sweep already
-    /// dropped before the new object existed.
-    pub(crate) fn retarget_victim(
-        &mut self,
-        from: u64,
-        to: u64,
-        saved: Option<(InternedId, crate::sim::timer::CdTimer)>,
-    ) -> bool {
-        let mut found = false;
-        for node in self.nodes.iter_mut() {
-            if node.victim == from {
-                node.victim = to;
-                found = true;
-            }
-        }
-        if !found && let Some((original_owner, line_timer)) = saved {
-            self.nodes.push(ControlNode {
-                victim: to,
-                original_owner,
-                line_timer,
-            });
-            found = true;
-        }
-        found
-    }
-
-    /// The node `victim` holds, for a conversion that crosses Limbo.
-    pub(crate) fn victim_node(
-        &self,
-        victim: u64,
-    ) -> Option<(InternedId, crate::sim::timer::CdTimer)> {
-        self.nodes
-            .iter()
-            .find(|node| node.victim == victim)
-            .map(|node| (node.original_owner, node.line_timer))
-    }
-
-    /// `RemoveNode @ 0x00471F90`, the pointer-expiry listener: a dead
-    /// victim's node goes silently. It compares the [`Self::victims`], which
-    /// the pointer-expiry index reaches the owner by.
-    pub(crate) fn pointer_expired(&mut self, stable_id: u64) {
-        self.nodes.retain(|node| node.victim != stable_id);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_victims_for_test(max_control: i32, infinite: bool, victims: &[u64]) -> Self {
-        crate::sim::game_entity::NameNote::fixture();
-        let mut state = Self::constructed(max_control, infinite);
-        state.nodes = victims
-            .iter()
-            .map(|&victim| ControlNode {
-                victim,
-                original_owner: InternedId::default(),
-                line_timer: Default::default(),
-            })
-            .collect();
-        state
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn reverse_nodes_for_test(&mut self) {
-        self.nodes.reverse();
-    }
-
-    /// A manager holding these `(victim, original owner)` nodes in order.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_nodes_for_test(nodes: &[(u64, InternedId)]) -> Self {
-        crate::sim::game_entity::NameNote::fixture();
-        let mut state = Self::constructed(3, false);
-        state.nodes = nodes
-            .iter()
-            .map(|&(victim, original_owner)| ControlNode {
-                victim,
-                original_owner,
-                line_timer: Default::default(),
-            })
-            .collect();
-        state
     }
 }
 
@@ -556,15 +338,15 @@ fn capture_link_coordinates_inner(
     // Rendering queries isolate the canonical fallback CellClass.
     effective_shared_cell_dummy(terrain, shared_cell_dummy).detached(|| {
         manager
-            .nodes
+            .nodes()
             .iter()
             .enumerate()
             .rev()
             .filter_map(|(index, node)| {
-                let victim = entities.get(node.victim)?;
+                let victim = entities.get(node.victim())?;
                 if !selected
-                    && !entities.is_selected(node.victim)
-                    && node.line_timer.remaining(binary_frame as i32) <= 0
+                    && !entities.is_selected(node.victim())
+                    && node.line_timer().remaining(binary_frame as i32) <= 0
                 {
                     return None;
                 }
@@ -591,7 +373,7 @@ fn capture_link_coordinates_inner(
                 )
                 .coord;
                 Some(CaptureLinkCoordinates {
-                    victim: node.victim,
+                    victim: node.victim(),
                     from: crate::sim::components::DriveCoord {
                         x: from.x,
                         y: from.y,
@@ -737,10 +519,10 @@ impl CaptureControllerFacts {
         let total_size = 0;
         Some(Self {
             owner: controller.owner(),
-            max_control: manager.max_control,
+            max_control: manager.max_control(),
             count: manager.count(),
             total_size,
-            infinite: manager.infinite,
+            infinite: manager.infinite(),
             ignore_size,
             release_victim,
         })
@@ -1338,7 +1120,7 @@ impl Simulation {
                 .entities
                 .get(controller_id)
                 .and_then(|controller| controller.capture_manager())
-                .filter(|manager| manager.max_control == 1)
+                .filter(|manager| manager.max_control() == 1)
                 .map(|manager| manager.victims().rev().collect())
                 .unwrap_or_default();
             for victim in released {
@@ -1380,17 +1162,17 @@ impl Simulation {
             // A node's victim is a name the pointer-expiry index reads.
             let _ = controller.note_names();
         }
-        let node = ControlNode {
-            victim: target_id,
+        let node = ControlNode::new(
+            target_id,
             original_owner,
-            line_timer: crate::sim::timer::CdTimer::started(
+            crate::sim::timer::CdTimer::started(
                 self.session.binary_frame() as i32,
                 rules.mind_control.attack_line_frames,
             ),
-        };
+        );
         self.substrate
             .entities
-            .update_capture_manager(controller_id, |manager| manager.nodes.push(node));
+            .update_capture_manager(controller_id, |manager| manager.enlist(node));
         let threat_frame = (rules.phobos() && threat_delay > 0)
             .then(|| (self.session.binary_frame() as i32).wrapping_add(threat_delay));
         if let Some(target) = self.substrate.entities.get_mut(target_id) {
@@ -2241,18 +2023,18 @@ impl Simulation {
             // A node's victim is a name the pointer-expiry index reads.
             let _ = controller.note_names();
         }
-        let node = ControlNode {
-            victim: target_id,
+        let node = ControlNode::new(
+            target_id,
             original_owner,
-            line_timer: crate::sim::timer::CdTimer::started(
+            crate::sim::timer::CdTimer::started(
                 self.session.binary_frame() as i32,
                 rules.mind_control.attack_line_frames,
             ),
-        };
+        );
         if self
             .substrate
             .entities
-            .update_capture_manager(controller_id, |manager| manager.nodes.push(node))
+            .update_capture_manager(controller_id, |manager| manager.enlist(node))
             .is_some()
             && let Some(target) = self.substrate.entities.get_mut(target_id)
         {
@@ -2331,12 +2113,12 @@ impl Simulation {
             return false;
         };
         let matches: Vec<(usize, InternedId)> = manager
-            .nodes
+            .nodes()
             .iter()
             .enumerate()
             .rev()
-            .filter(|(_, node)| node.victim == victim_id)
-            .map(|(index, node)| (index, node.original_owner))
+            .filter(|(_, node)| node.victim() == victim_id)
+            .map(|(index, node)| (index, node.original_owner()))
             .collect();
         let controller_owner = self
             .substrate
@@ -2368,13 +2150,7 @@ impl Simulation {
                 self.substrate
                     .entities
                     .update_capture_manager(controller_id, |manager| {
-                        if manager
-                            .nodes
-                            .get(index)
-                            .is_some_and(|node| node.victim == victim_id)
-                        {
-                            manager.nodes.remove(index);
-                        }
+                        manager.release_node_of(index, victim_id);
                     });
                 continue;
             }
@@ -2494,9 +2270,7 @@ impl Simulation {
             self.substrate
                 .entities
                 .update_capture_manager(controller_id, |manager| {
-                    if index < manager.nodes.len() {
-                        manager.nodes.remove(index);
-                    }
+                    manager.release_node_at(index);
                 });
         }
         true
@@ -2984,7 +2758,7 @@ pub(crate) fn capture_overload_hit(
         .entities
         .get(controller_id)
         .and_then(|controller| controller.capture_manager())
-        .map(|manager| manager.infinite)?;
+        .map(|manager| manager.infinite())?;
     if !infinite {
         return None;
     }
@@ -2998,41 +2772,7 @@ pub(crate) fn capture_overload_hit(
     let (damage, sound_played, index) = substrate
         .entities
         .update_capture_manager(controller_id, |manager| {
-            // `0x00471A64..0x00471A6C`: this precedes the overload-check
-            // countdown's early return, so the pip also expires on quiet visits.
-            if manager.overload_pip_countdown > 0 {
-                manager.overload_pip_countdown -= 1;
-            }
-            if manager.overload_countdown > 0 {
-                manager.overload_countdown -= 1;
-                return None;
-            }
-            // `0x00471A82..0x00471AB1` reads `OverloadCount[0]` unguarded; stock
-            // authors the table.
-            let Some(&first) = table.overload_count.first() else {
-                return None;
-            };
-            let count = effective_count.unwrap_or_else(|| manager.count());
-            let mut index = 0;
-            if count > first {
-                while index + 1 < table.overload_count.len() {
-                    index += 1;
-                    if count <= table.overload_count[index] {
-                        break;
-                    }
-                }
-            }
-            manager.overload_countdown = table.overload_frames.get(index).copied().unwrap_or(0);
-            let damage = table.overload_damage.get(index).copied().unwrap_or(0);
-            if damage <= 0 {
-                // `0x00471C83`: leaving overload re-arms the voice.
-                manager.overload_sound_played = false;
-                return None;
-            }
-            // `0x00471ADF`: store ten before ReceiveDamage, including a fatal
-            // receiver. Non-damaging rows leave the earlier decrement intact.
-            manager.overload_pip_countdown = 10;
-            Some((damage, manager.overload_sound_played, index))
+            manager.overload_tick(table, effective_count)
         })
         .flatten()?;
     // 0x00471B04: `ReceiveDamage(&damage, 0, C4Warhead, NULL, 0, 0, NULL)`.
@@ -3092,7 +2832,7 @@ pub(crate) fn capture_overload_aftermath(
         substrate
             .entities
             .update_capture_manager(controller_id, |manager| {
-                manager.overload_sound_played = true;
+                manager.play_overload_voice();
             });
     }
     // 0x00471B48..0x00471C23: five `DefaultSparkSystem=` systems, each at

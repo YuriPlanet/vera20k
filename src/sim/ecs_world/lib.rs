@@ -77,21 +77,25 @@ pub mod sim {
     pub mod gate_runtime_state;
     pub mod house_threat_state;
     pub mod house_tracking_state;
+    pub mod hunter_seeker_state;
     pub mod infantry_state;
     pub mod limpet_state;
     pub mod locomotor_lift_state;
     pub mod mcv_deploy_state;
     pub mod occupancy_buckets;
+    pub mod passenger_state;
     pub mod power_system_state;
     pub mod powered_unit_state;
     pub mod shield_state;
     pub mod slave_manager_state;
     pub mod spawn_manager_state;
+    pub mod temporal_state;
     pub mod tesla_charging_state;
     pub mod transport_unload_state;
     pub mod visceroid_state;
 
     pub mod anim_class {
+        pub mod damage_fire_state;
         pub mod runtime_state;
         pub mod world_coord;
 
@@ -100,7 +104,7 @@ pub mod sim {
 
         pub use runtime_state::{
             AnimDisplayState, AnimDrawRuntime, AnimRemap, AnimRuntime, COMBAT_EXPLOSION_DRAW_FLAGS,
-            COMBAT_EXPLOSION_Z_ADJUST,
+            COMBAT_EXPLOSION_Z_ADJUST, DAMAGE_FIRE_SLOT_COUNT, TRAILER_DRAW_FLAGS,
         };
         pub use world_coord::AnimWorldCoord;
     }
@@ -152,6 +156,7 @@ pub mod sim {
     }
 
     pub mod docking {
+        pub mod building_dock_state;
         pub mod bunker_install_state;
         pub mod bunker_link_state;
     }
@@ -293,8 +298,11 @@ pub mod sim {
 
     pub mod game_entity {
         pub mod distributed_fire_state;
+        pub mod emp_state;
+        pub mod foot_air_state;
         pub mod gunner_state;
         pub mod simple_deploy_state;
+        pub mod voxel_recoil_state;
     }
 
     pub mod miner {
@@ -315,6 +323,10 @@ pub mod sim {
         pub mod tiberium_state;
     }
 
+    pub mod rocking {
+        pub mod rocking_state;
+    }
+
     pub mod world {
         pub mod building_missions_state;
         pub mod construction_state;
@@ -331,6 +343,7 @@ pub mod sim {
         pub mod per_cell_profile;
         pub mod playfield_membership_state;
         pub mod selection_voice_state;
+        pub mod sinking_state;
         pub mod sound_target;
         pub mod turret_rotate_state;
         pub mod unit_post_state;

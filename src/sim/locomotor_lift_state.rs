@@ -98,3 +98,129 @@ impl crate::util::sparse::SparseDefault for DropCredit {
         &DEFAULT
     }
 }
+
+/// The Magnetron lift on both ends. On the held Foot: the swap latch
+/// (`Foot+0x6AD`, constructor `0x004D3414` zero), the end latch (`+0x6AE`,
+/// constructor `0x004D341A` zero) and its holder (`Techno+0x2B0`
+/// LocomotorSource, `0x00710318`). On the Magnetron: what it holds aloft
+/// (`Techno+0x2AC` LocomotorTarget, `0x00710307`).
+///
+/// `TechnoClass::ImbueLocomotor @ 0x00710000` raises the swap latch
+/// (`0x00710352`) and links both ends; the release, Foot's null destination
+/// and pointer expiry in this module unlink them. A release on the ground
+/// (`0x0070FFBB`), Foot's null destination with a holder (`0x004D9538`) and
+/// every Jumpjet touchdown (`0x0054C9FE`, [`Self::allow_end`]) raise the end
+/// latch; Jumpjet `Is_Ok_To_End @ 0x0054DB00` reads it and only Jumpjet
+/// `End_Piggyback @ 0x0054DA50` clears both latches ([`Self::end`]). The swap
+/// latch is independent of MCV Unit+68C and the infantry deploy animation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LocomotorLift {
+    #[serde(default)]
+    swap_active: bool,
+    #[serde(default)]
+    may_end: bool,
+    #[serde(default)]
+    target: Option<u64>,
+    #[serde(default)]
+    source: Option<u64>,
+}
+
+pub const DEFAULT_LOCOMOTOR_LIFT: LocomotorLift = LocomotorLift {
+    swap_active: false,
+    may_end: false,
+    target: None,
+    source: None,
+};
+
+impl crate::util::sparse::SparseDefault for LocomotorLift {
+    fn sparse_default() -> &'static Self {
+        &DEFAULT_LOCOMOTOR_LIFT
+    }
+}
+
+impl LocomotorLift {
+    /// A Magnetron's beam lifts this object (`+0x2B0`).
+    pub fn lift_by(&mut self, holder: u64) {
+        self.source = Some(holder);
+    }
+
+    /// The Magnetron holds `target` aloft (`+0x2AC`).
+    pub fn hold(&mut self, target: u64) {
+        self.target = Some(target);
+    }
+
+    /// The lift swaps the object's locomotor (`+0x6AD`).
+    pub fn start_swap(&mut self) {
+        self.swap_active = true;
+    }
+
+    /// The holder lets go of this object.
+    pub fn drop_holder(&mut self) {
+        self.source = None;
+    }
+
+    /// The Magnetron lets go of its target.
+    pub fn drop_target(&mut self) {
+        self.target = None;
+    }
+
+    /// `+0x6AD`: a Magnetron lifted this object.
+    pub const fn swap_active(self) -> bool {
+        self.swap_active
+    }
+
+    /// `+0x6AE`: the lift may end.
+    pub const fn may_end(self) -> bool {
+        self.may_end
+    }
+
+    /// `+0x2AC`: the object this Magnetron holds aloft.
+    pub const fn target(self) -> Option<u64> {
+        self.target
+    }
+
+    /// `+0x2B0`: the Magnetron holding this object.
+    pub const fn source(self) -> Option<u64> {
+        self.source
+    }
+
+    /// A Jumpjet touchdown's write (`0x0054C9FE`).
+    pub fn allow_end(&mut self) {
+        self.may_end = true;
+    }
+
+    /// Jumpjet `End_Piggyback`'s clear of both latches. Answers whether
+    /// either was set, that is whether a lift ended.
+    pub fn end(&mut self) -> bool {
+        let lifted = self.swap_active || self.may_end;
+        self.swap_active = false;
+        self.may_end = false;
+        lifted
+    }
+
+    /// Install a fixture's swap latch.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_swap_active_for_test(&mut self, swap_active: bool) {
+        self.swap_active = swap_active;
+    }
+
+    /// Install a fixture's end latch.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_may_end_for_test(&mut self, may_end: bool) {
+        self.may_end = may_end;
+    }
+
+    /// Install a fixture's held object.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_target_for_test(&mut self, target: Option<u64>) {
+        crate::sim::authority_tokens::NameNote::fixture();
+        self.target = target;
+    }
+
+    /// Install a fixture's holder.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_source_for_test(&mut self, source: Option<u64>) {
+        crate::sim::authority_tokens::NameNote::fixture();
+        self.source = source;
+    }
+}
