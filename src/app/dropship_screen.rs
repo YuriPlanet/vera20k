@@ -304,12 +304,11 @@ impl RemasteredLayout {
             f32,
             f32,
         ) = match n {
-            // The cameo rectangles are the art above the retail cameo's
-            // baked-in name band (top three quarters of its 60x48 canvas),
-            // leaving room for one clean name label underneath.
-            0 | 1 => (236.0, 0.0, 110.0, 98.0, 96.0, 58.0, 18.0),
-            2 => (236.0, 16.0, 104.0, 98.0, 96.0, 58.0, 18.0),
-            _ => (174.0, 6.0, 94.0, 72.0, 64.0, 38.0, 8.0),
+            // Retail cameos include their own name band, so show the whole
+            // 60x48 picture without drawing another label on the card.
+            0 | 1 => (236.0, 0.0, 110.0, 98.0, 96.0, 77.0, 18.0),
+            2 => (236.0, 16.0, 104.0, 98.0, 96.0, 77.0, 18.0),
+            _ => (174.0, 6.0, 94.0, 72.0, 64.0, 51.0, 8.0),
         };
         let mut groups = Vec::with_capacity(n);
         let mut slots = Vec::with_capacity(n * 5);
@@ -345,7 +344,7 @@ impl RemasteredLayout {
             let cx = 762.0 + col * 116.0;
             let cy = 88.0 + row * 128.0;
             catalog_cards.push(r(cx, cy, 108.0, 118.0));
-            catalog_images.push(r(cx + 6.0, cy + 6.0, 96.0, 58.0));
+            catalog_images.push(r(cx + 6.0, cy + 6.0, 96.0, 77.0));
         }
         Self {
             scale,
@@ -2671,176 +2670,15 @@ fn neo_text_centered(
     neo_text_weighted(out, renderer, value, x, y, scale, tint, weight);
 }
 
-fn loadout_unit_name(
-    strings: &crate::app::strings::Strings,
-    rules: &crate::rules::ruleset::RuleSet,
-    ty: &LoadoutType,
-) -> String {
-    ty.object(rules)
-        .map(|object| {
-            object
-                .ui_name
-                .as_deref()
-                .and_then(|key| strings.table().and_then(|table| table.get(key)))
-                .map(str::to_owned)
-                .or_else(|| object.name.clone())
-                .unwrap_or_else(|| object.id.clone())
-        })
-        .unwrap_or_else(|| ty.id.clone())
-}
-
-/// The rows above the name band Westwood baked into every retail cameo:
-/// the top three quarters of the 60x48 canvas (the name fills rows 36-47).
-const CAMEO_ART_FRACTION: f32 = 0.75;
-
-/// The art part of `entry` (its visible crop clipped to the rows above the
-/// baked-in name band): atlas UV origin, UV size and native pixel aspect.
-/// `None` when the entry has no usable pixels; callers then draw the whole
-/// cameo so an unusual picture is never lost.
-fn cameo_art_uv(
+/// Preserve every pixel of the retail cameo, including its built-in name band.
+fn cameo_full_uv(
     entry: &crate::render::sidebar_cameo_atlas::SidebarCameoEntry,
 ) -> Option<([f32; 2], [f32; 2], f32)> {
-    let [canvas_w, canvas_h] = entry.canvas_size;
-    let [crop_x, crop_y] = entry.crop_origin;
-    let [pixel_w, pixel_h] = entry.pixel_size;
-    let [uv_x, uv_y] = entry.uv_origin;
-    let [uv_w, uv_h] = entry.uv_size;
-    if canvas_w <= 0.0 || canvas_h <= 0.0 || pixel_w <= 0.0 || pixel_h <= 0.0 {
+    let [width, height] = entry.pixel_size;
+    if width <= 0.0 || height <= 0.0 {
         return None;
     }
-    let left = crop_x.max(0.0).min(canvas_w);
-    let top = crop_y.max(0.0).min(canvas_h);
-    let right = (crop_x + pixel_w).max(0.0).min(canvas_w);
-    let bottom = (crop_y + pixel_h).max(0.0).min(canvas_h);
-    if right <= left || bottom <= top {
-        return None;
-    }
-    // Keep only rows above the baked-in name band. A crop that lives wholly
-    // inside the band is shown as it is rather than as an empty rectangle.
-    let band_top = canvas_h * CAMEO_ART_FRACTION;
-    let art_bottom = if top < band_top {
-        bottom.min(band_top)
-    } else {
-        bottom
-    };
-    if art_bottom <= top {
-        return None;
-    }
-    let sx = uv_w / pixel_w;
-    let sy = uv_h / pixel_h;
-    let u0 = uv_x + (left - crop_x) * sx;
-    let v0 = uv_y + (top - crop_y) * sy;
-    let u1 = uv_x + (right - crop_x) * sx;
-    let v1 = uv_y + (art_bottom - crop_y) * sy;
-    Some((
-        [u0, v0],
-        [u1 - u0, v1 - v0],
-        (right - left) / (art_bottom - top),
-    ))
-}
-
-/// Words of `label` split at a word boundary into two lines, choosing the
-/// most even split (smallest widest line). `None` for a single word.
-fn two_line_split(
-    renderer: &crate::app::renderer_state::RendererState,
-    words: &[&str],
-    weight: TextWeight,
-) -> Option<(String, String)> {
-    if words.len() < 2 {
-        return None;
-    }
-    let mut best: Option<(i32, String, String)> = None;
-    for cut in 1..words.len() {
-        let first = words[..cut].join(" ");
-        let second = words[cut..].join(" ");
-        let widest = (renderer.bit_font.text_width_weighted(&first, weight) as i32)
-            .max(renderer.bit_font.text_width_weighted(&second, weight) as i32);
-        if best
-            .as_ref()
-            .is_none_or(|(current, _, _)| widest < *current)
-        {
-            best = Some((widest, first, second));
-        }
-    }
-    best.map(|(_, first, second)| (first, second))
-}
-
-/// Draw one card label inside `top .. top + max_height`, centred on
-/// `center_x`: a single line at `base` when it fits, otherwise two centred
-/// lines at `base`, shrinking only when the best two-line split is still too
-/// wide or tall. Long names stay legible instead of being squeezed onto one
-/// line, and nothing is drawn twice.
-#[allow(clippy::too_many_arguments)]
-fn neo_card_label(
-    out: &mut Vec<SpriteInstance>,
-    renderer: &crate::app::renderer_state::RendererState,
-    label: &str,
-    center_x: i32,
-    top: i32,
-    base: f32,
-    max_width: i32,
-    max_height: i32,
-    tint: [f32; 3],
-    weight: TextWeight,
-) {
-    let cell = renderer.bit_font.cell_height();
-    let words: Vec<&str> = label.split_whitespace().collect();
-    if words.is_empty() {
-        return;
-    }
-    let natural = renderer.bit_font.text_width_weighted(label, weight) as f32;
-    let single_scale = neo_fit_scale(renderer, label, base, max_width, weight);
-    let mut use_two = false;
-    let mut two_scale = 0.0;
-    let mut split: Option<(String, String)> = None;
-    if natural * base > max_width as f32
-        && let Some((first, second)) = two_line_split(renderer, &words, weight)
-    {
-        let widest = renderer
-            .bit_font
-            .text_width_weighted(&first, weight)
-            .max(renderer.bit_font.text_width_weighted(&second, weight))
-            as f32;
-        let by_width = max_width as f32 / widest.max(1.0);
-        let by_height = max_height as f32 / (2.0 * cell).max(1.0);
-        let scale = base.min(by_width).min(by_height).max(0.1);
-        // Prefer the wrap when it is at least as large as a squeezed single
-        // line, or when the single line would have to be shrunk to fit.
-        if scale >= single_scale || scale >= base * 0.95 {
-            use_two = true;
-            two_scale = scale;
-            split = Some((first, second));
-        }
-    }
-    if use_two && let Some((first, second)) = split {
-        let line_h = cell * two_scale;
-        let block_h = line_h * 2.0;
-        let y = top + ((max_height as f32 - block_h) / 2.0).max(0.0).round() as i32;
-        neo_text_centered(out, renderer, &first, center_x, y, two_scale, tint, weight);
-        neo_text_centered(
-            out,
-            renderer,
-            &second,
-            center_x,
-            y + line_h.round() as i32,
-            two_scale,
-            tint,
-            weight,
-        );
-    } else {
-        let height = cell * single_scale;
-        let y = top + ((max_height as f32 - height) / 2.0).max(0.0).round() as i32;
-        neo_text_centered(
-            out,
-            renderer,
-            label,
-            center_x,
-            y,
-            single_scale,
-            tint,
-            weight,
-        );
-    }
+    Some((entry.uv_origin, entry.uv_size, width / height))
 }
 
 /// A small neutral "art missing" mark for a card whose cameo did not load.
@@ -2877,10 +2715,8 @@ fn neo_picture(
     u: f32,
 ) {
     if let Some(entry) = atlas.and_then(|atlas| atlas.cameo(&ty.id, false)) {
-        // Draw only the cameo art above the retail name band: Remastered
-        // prints its own single clean label beneath the picture. The art
-        // keeps its native proportions inside `rect` instead of stretching.
-        if let Some((uv_origin, uv_size, aspect)) = cameo_art_uv(entry) {
+        // Keep the whole cameo and its native proportions inside the card.
+        if let Some((uv_origin, uv_size, aspect)) = cameo_full_uv(entry) {
             let rect_aspect = rect[2] as f32 / rect[3].max(1) as f32;
             let (w, h) = if aspect > rect_aspect {
                 (rect[2] as f32, rect[2] as f32 / aspect)
@@ -3273,24 +3109,6 @@ fn render_remastered(
                 if fixed { 0.48 } else { 1.0 },
                 u,
             );
-            let label = loadout_unit_name(strings, rules.expect("dropship rules loaded"), &ty)
-                .to_uppercase();
-            let max_w = card[2] - ((12.0 * u).round() as i32).max(10);
-            let base = if n <= 2 { 1.0 * u } else { 0.92 * u };
-            let label_top = image[1] + image[3] + ((3.0 * u).round() as i32).max(2);
-            let label_bottom = card[1] + card[3] - ((3.0 * u).round() as i32).max(2);
-            neo_card_label(
-                &mut texts,
-                renderer,
-                &label,
-                card[0] + card[2] / 2,
-                label_top,
-                base,
-                max_w,
-                (label_bottom - label_top).max(1),
-                if fixed { NEO_MUTED } else { NEO_TEXT },
-                TextWeight::Bold,
-            );
         } else {
             neo_empty_marker(&mut solids, *image, u);
         }
@@ -3469,25 +3287,7 @@ fn render_remastered(
             if dim { 0.48 } else { 1.0 },
             u,
         );
-        let label =
-            loadout_unit_name(strings, rules.expect("dropship rules loaded"), ty).to_uppercase();
-        let max_w = card[2] - ((10.0 * u).round() as i32).max(10);
-        let base = 0.95 * u;
-        let label_top = image[1] + image[3] + ((4.0 * u).round() as i32).max(2);
-        let tick_y = card[1] + card[3] - (7.0 * u).round() as i32;
-        let label_bottom = tick_y - ((3.0 * u).round() as i32).max(2);
-        neo_card_label(
-            &mut texts,
-            renderer,
-            &label,
-            card[0] + card[2] / 2,
-            label_top,
-            base,
-            max_w,
-            (label_bottom - label_top).max(1),
-            if dim { NEO_MUTED } else { NEO_TEXT },
-            TextWeight::Bold,
-        );
+
         filled(
             &mut solids,
             [
@@ -4743,7 +4543,7 @@ mod tests {
     }
 
     #[test]
-    fn remastered_cards_drop_the_baked_name_band_and_keep_label_room() {
+    fn remastered_cards_show_complete_cameos_inside_their_bounds() {
         use crate::render::sidebar_cameo_atlas::SidebarCameoEntry;
         let entry = SidebarCameoEntry {
             uv_origin: [0.25, 0.5],
@@ -4752,40 +4552,23 @@ mod tests {
             canvas_size: [60.0, 48.0],
             crop_origin: [0.0, 0.0],
         };
-        let (origin, size, aspect) = cameo_art_uv(&entry).expect("art above the name band");
-        assert_eq!(origin, [0.25, 0.5]);
-        assert!((size[0] - 0.25).abs() < 1e-6);
-        // Rows 0..35 of 48: the bottom quarter (rows 36..47, where retail
-        // cameos bake their name) is left out.
-        assert!((size[1] - 0.375).abs() < 1e-6);
-        assert!((aspect - 60.0 / 36.0).abs() < 1e-5);
-        // A crop starting below row 0 still maps its visible art rows.
-        let offset = SidebarCameoEntry {
-            uv_origin: [0.25, 0.625],
-            uv_size: [0.25, 0.375],
-            pixel_size: [60.0, 36.0],
-            canvas_size: [60.0, 48.0],
-            crop_origin: [0.0, 12.0],
-        };
-        let (origin, size, aspect) = cameo_art_uv(&offset).expect("visible art rows");
-        assert!((origin[1] - 0.625).abs() < 1e-6);
-        assert!((size[1] - 0.25).abs() < 1e-6);
-        assert!((aspect - 60.0 / 24.0).abs() < 1e-5);
-        // Label space between the shorter picture and the card bottom (or
-        // tick) leaves room for two lines at the label's base size.
+        let (origin, size, aspect) = cameo_full_uv(&entry).expect("complete cameo");
+        assert_eq!(origin, entry.uv_origin);
+        assert_eq!(size, entry.uv_size);
+        assert!((aspect - 60.0 / 48.0).abs() < 1e-5);
         let l = RemasteredLayout::new([1024, 768], 2);
-        assert_eq!(l.catalog_images[0], [768, 94, 96, 58]);
-        assert_eq!(l.slot_images[0], [54, 119, 96, 58]);
-        let card = l.catalog_cards[0];
-        let image = l.catalog_images[0];
-        let label_top = image[1] + image[3] + 4;
-        let tick_y = card[1] + card[3] - 7;
-        assert!(tick_y - 3 - label_top >= 2 * 17);
-        for (card, image) in l.slots.iter().zip(&l.slot_images).take(10) {
-            assert!(image[1] + image[3] + 3 < card[1] + card[3]);
+        assert_eq!(l.catalog_images[0], [768, 94, 96, 77]);
+        assert_eq!(l.slot_images[0], [54, 119, 96, 77]);
+        for (card, image) in l
+            .catalog_cards
+            .iter()
+            .zip(&l.catalog_images)
+            .chain(l.slots.iter().zip(&l.slot_images))
+        {
             assert!(image[0] >= card[0] && image[0] + image[2] <= card[0] + card[2]);
+            assert!(image[1] >= card[1] && image[1] + image[3] <= card[1] + card[3]);
         }
         let three = RemasteredLayout::new([1024, 768], 3);
-        assert_eq!(three.slot_images[0][2..], [64, 38]);
+        assert_eq!(three.slot_images[0][2..], [64, 51]);
     }
 }
