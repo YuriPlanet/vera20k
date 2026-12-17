@@ -186,6 +186,18 @@ impl WalkRuntime {
     pub fn stop_movement_animation(&mut self) {
         self.animation_moving = false;
     }
+
+    /// Kratos `StandEffect::UpdateStateTechno` (`StandEffect.cpp:525`) writes
+    /// Walk's Is_Really_Moving_Now (+0x36) directly to fake a moving Stand.
+    pub fn write_animation_moving(&mut self, moving: bool) {
+        self.animation_moving = moving;
+    }
+
+    /// Kratos `StandEffect::UpdateStateTechno` (`StandEffect.cpp:531`) writes
+    /// Mech's IsMoving (+0x34) directly to fake a moving Stand.
+    pub fn write_moving(&mut self, moving: bool) {
+        self.moving = moving;
+    }
 }
 
 /// Class-local state that travels with the locomotor object.

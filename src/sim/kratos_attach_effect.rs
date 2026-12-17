@@ -120,6 +120,16 @@ pub struct KratosAeInstance {
     /// Object created by this instance's `Stand` module (`StandEffect::pStand`).
     #[serde(default)]
     pub stand_id: Option<u64>,
+    /// `StandEffect::_isMoving`: the Stand's last UpdateLocation mark changed.
+    #[serde(default)]
+    pub stand_is_moving: bool,
+    /// `StandEffect::_walkRateTimer` frames left before the next forced body
+    /// animation frame (`<= 0` is expired, matching CDTimerClass).
+    #[serde(default)]
+    pub stand_walk_timer: i32,
+    /// `StandEffect::_lastLocationMark.Location` from the previous update.
+    #[serde(default)]
+    pub stand_last_location: [i32; 3],
 }
 
 fn default_minus_one() -> i32 {
@@ -159,6 +169,9 @@ impl KratosAeInstance {
             gift_delay: 0,
             gift_opened: false,
             stand_id: None,
+            stand_is_moving: false,
+            stand_walk_timer: 0,
+            stand_last_location: [0; 3],
         }
     }
 
@@ -347,6 +360,10 @@ pub struct KratosAeStandLink {
     /// `TechnoStatus::MyMasterIsSpawned`: captured when the Stand spawns.
     #[serde(default)]
     pub master_is_spawned: bool,
+    /// `TechnoStatus::StandIsMoving`: the Kratos SHP Unit draw hook
+    /// (`UnitExtHook.cpp:434`, `0x73C69D`) treats it as a moving body.
+    #[serde(default)]
+    pub stand_is_moving: bool,
     pub data: crate::rules::kratos_attach_effect::KratosAeStand,
 }
 
@@ -7639,6 +7656,24 @@ impl Simulation {
                 ) else {
                     return;
                 };
+                // Kratos `StandEffect::UpdateLocation` (`StandEffect.cpp:571`):
+                // the mark moved when its non-empty world coordinate differs
+                // from the previous frame's; `_walkRateTimer` (a CDTimerClass)
+                // ticks once per logic frame regardless of the master's motion.
+                let coord_xyz = [coord.x, coord.y, coord.z];
+                if let Some(entity) = self.substrate.entities.get_mut(action.host) {
+                    let mut state = entity.take_kratos_attach_effects();
+                    if let Some(instance) = state.instances.get_mut(action.instance) {
+                        if coord_xyz != [0, 0, 0] && !instance.stand_is_moving {
+                            instance.stand_is_moving = instance.stand_last_location != coord_xyz;
+                        }
+                        instance.stand_last_location = coord_xyz;
+                        if instance.stand_walk_timer > 0 {
+                            instance.stand_walk_timer -= 1;
+                        }
+                    }
+                    entity.set_kratos_attach_effects(state);
+                }
                 let Some(host_owner) = self
                     .substrate
                     .entities
@@ -8031,6 +8066,127 @@ impl Simulation {
                     let note = entity.note_names();
                     attack_target.set(target, note);
                 }
+                // Kratos `StandEffect::UpdateStateTechno` (`StandEffect.cpp:483..559`):
+                // a Drive/Walk/Mech Foot Stand follows a moving master's facing,
+                // advances its WalkRate body-animation counter, and mirrors
+                // StandIsMoving plus the Walk/Mech animation bytes. Stopping the
+                // master clears those bytes and the location-change latch.
+                if (action.data.is_train || action.data.same_moving) && stand_is_foot {
+                    let stand_loco_kind = self
+                        .substrate
+                        .entities
+                        .get(stand_id)
+                        .and_then(|entity| entity.locomotor.as_ref())
+                        .map(|loco| loco.active_kind());
+                    let supported = matches!(
+                        stand_loco_kind,
+                        Some(
+                            crate::rules::locomotor_type::LocomotorKind::Drive
+                                | crate::rules::locomotor_type::LocomotorKind::Walk
+                                | crate::rules::locomotor_type::LocomotorKind::Mech
+                        )
+                    );
+                    if supported {
+                        let (location_moving, mut walk_timer) = self
+                            .substrate
+                            .entities
+                            .get(action.host)
+                            .and_then(|entity| {
+                                entity
+                                    .kratos_attach_effects()
+                                    .instances
+                                    .get(action.instance)
+                            })
+                            .map(|instance| (instance.stand_is_moving, instance.stand_walk_timer))
+                            .unwrap_or((false, 0));
+                        let clear_location_moving = !host_is_moving;
+                        if host_is_moving && !host_going_down && location_moving {
+                            if !action.data.is_train
+                                && let Some(master_facing) = self
+                                    .substrate
+                                    .entities
+                                    .get_mut_with_body_facing(action.host)
+                                    .map(|(_, body)| body.current(frame))
+                                && let Some((_, body)) =
+                                    self.substrate.entities.get_mut_with_body_facing(stand_id)
+                            {
+                                body.snap(master_facing, frame);
+                            }
+                            if walk_timer <= 0 {
+                                let walk_rate = self
+                                    .substrate
+                                    .entities
+                                    .get(stand_id)
+                                    .and_then(|entity| {
+                                        self.interner.object_type(entity.type_ref(), rules)
+                                    })
+                                    .map(|object| object.walk_rate)
+                                    .unwrap_or(0);
+                                if let Some(counter) =
+                                    self.substrate.entities.body_frame_counter_mut(stand_id)
+                                {
+                                    crate::sim::animation::tick_foot_body_frame_counter(
+                                        counter, true,
+                                    );
+                                }
+                                walk_timer = walk_rate.max(0);
+                            }
+                            if let Some(entity) = self.substrate.entities.get_mut(stand_id) {
+                                match stand_loco_kind {
+                                    Some(crate::rules::locomotor_type::LocomotorKind::Walk) => {
+                                        if let Some(loco) = entity.locomotor.as_mut() {
+                                            loco.write_walk_animation_moving(true);
+                                        }
+                                    }
+                                    Some(crate::rules::locomotor_type::LocomotorKind::Mech) => {
+                                        if let Some(loco) = entity.locomotor.as_mut() {
+                                            loco.write_mech_moving(true);
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                                let mut state = entity.take_kratos_attach_effects();
+                                if let Some(link) = state.stand_link.as_mut() {
+                                    link.stand_is_moving = true;
+                                }
+                                entity.set_kratos_attach_effects(state);
+                            }
+                        } else if clear_location_moving {
+                            if location_moving {
+                                if let Some(entity) = self.substrate.entities.get_mut(stand_id) {
+                                    match stand_loco_kind {
+                                        Some(crate::rules::locomotor_type::LocomotorKind::Walk) => {
+                                            if let Some(loco) = entity.locomotor.as_mut() {
+                                                loco.write_walk_animation_moving(false);
+                                            }
+                                        }
+                                        Some(crate::rules::locomotor_type::LocomotorKind::Mech) => {
+                                            if let Some(loco) = entity.locomotor.as_mut() {
+                                                loco.write_mech_moving(false);
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                    let mut state = entity.take_kratos_attach_effects();
+                                    if let Some(link) = state.stand_link.as_mut() {
+                                        link.stand_is_moving = false;
+                                    }
+                                    entity.set_kratos_attach_effects(state);
+                                }
+                            }
+                        }
+                        if let Some(entity) = self.substrate.entities.get_mut(action.host) {
+                            let mut state = entity.take_kratos_attach_effects();
+                            if let Some(instance) = state.instances.get_mut(action.instance) {
+                                instance.stand_walk_timer = walk_timer;
+                                if clear_location_moving {
+                                    instance.stand_is_moving = false;
+                                }
+                            }
+                            entity.set_kratos_attach_effects(state);
+                        }
+                    }
+                }
             }
         }
     }
@@ -8103,6 +8259,7 @@ impl Simulation {
             state.stand_link = Some(KratosAeStandLink {
                 master: action.host,
                 master_is_spawned,
+                stand_is_moving: false,
                 data: action.data.clone(),
             });
             entity.set_kratos_attach_effects(state);

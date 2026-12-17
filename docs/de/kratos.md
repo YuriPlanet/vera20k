@@ -335,7 +335,12 @@ gedrehte Host-Neigung und löscht die Eigenwinkelgeschwindigkeiten des Stands,
 `Stand.StickOnFloor` setzt einen Nicht-Jumpjet-Stand auf den Boden seiner eigenen Zelle,
 solange der Host am Boden ist, `Stand.RemoveAtSinking` entfernt den Stand beim Sinken des
 Hosts, und ein sinkender oder abstürzender Host leert das Ziel des Stands und versetzt ihn
-in Sleep; Nicht-Gebäude-Stände führen `UpdatePlacement(Remove)` beim Erzeugen und jedem Sync aus, um die Zellbelegungslisten zu verlassen (keine Zellbelegung, Blockierung oder zellbasierte Zielerfassung/Splash), und `Stand.SamePassengers` bleibt wie der auskommentierte Upstream-Block ohne Wirkung; `Stand.Offset` nutzt dieselben `IsOnWorld`/`IsOnTurret`-
+in Sleep; `SameMoving` (denselben Ast nimmt auch `IsTrain`) richtet die Fahrzeugausrichtung
+eines Nicht-Zug-Stands an der aktuellen Ausrichtung des bewegten Hosts aus, sobald sich
+dessen Ankerposition geändert hat, erhöht alle `WalkRate` Frames dessen
+Körperanimationszähler, setzt `StandIsMoving` sowie das Walk-`IsReallyMoving`- bzw.
+Mech-`IsMoving`-Byte und löscht diese Flags beim Anhalten des Hosts; die SHP-Fahrzeugzeichnung
+liest `StandIsMoving` und umgeht damit die Bewegungsprüfung; Nicht-Gebäude-Stände führen `UpdatePlacement(Remove)` beim Erzeugen und jedem Sync aus, um die Zellbelegungslisten zu verlassen (keine Zellbelegung, Blockierung oder zellbasierte Zielerfassung/Splash), und `Stand.SamePassengers` bleibt wie der auskommentierte Upstream-Block ohne Wirkung; `Stand.Offset` nutzt dieselben `IsOnWorld`/`IsOnTurret`-
 Drehungsregeln).
 
 Residuen: Die übrigen Effekt-/Statusmodule werden in `KratosAeType` gelesen, ihre
@@ -343,7 +348,7 @@ Laufzeitkonsumenten sind aber noch nicht angeschlossen (`ECM`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, die Immunitätspartikel für „gleiche Seite wie Schütze",
 Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates wie `AffectWho` sowie
 `Powered`/`DeactiveWhenCivilian` auf noch nicht angeschlossenen Modulen); `Stand` fehlen noch
-`ZOffset`/`SameMoving`/`IsTrain`/`Cabin*` sowie das mehrzellige Fundament-`UpdatePlacement(Remove)` von
+`ZOffset`/`IsTrain`/`Cabin*` sowie das mehrzellige Fundament-`UpdatePlacement(Remove)` von
 Gebäude-Ständen; `AttachFire.SimulateBurst` ist angeschlossen, aber Kratos' `TrajectoryData.ReverseVelocity` (legt das anfängliche `FlipY`-Vorzeichen fest) wird noch nicht gelesen, daher ist die Anfangsspiegelung stets `+1`; `GiftBox` `InheritPassenger` (wird in Upstream v0.2.4 nur gelesen/serialisiert und als Host-Standardwert genutzt, ohne Laufzeitkonsumenten);
 `DamageReaction`/`DamageControl`-DamageText-UI
 ist nicht angeschlossen (die Antwortanimationen über `Anim`/`AnimFLH`/`AnimDelay` laufen jetzt); reflektierter Schaden nutzt den direkten Schadens-Follow-up mit C4-Warhead und

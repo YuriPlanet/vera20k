@@ -4822,6 +4822,10 @@ fn stand_virtual_unit_no_makes_the_stand_selectable() {
 }
 
 fn stand_experience_rules(stand_extra: &str, master_extra: &str) -> RuleSet {
+    stand_motion_rules(stand_extra, master_extra, "")
+}
+
+fn stand_motion_rules(stand_extra: &str, master_extra: &str, gift_extra: &str) -> RuleSet {
     let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "[Countries]\n0=Americans\n1=Russians\n\
          [VehicleTypes]\n0=FIRER\n1=TARGET\n2=GIFT\n\
@@ -4829,7 +4833,7 @@ fn stand_experience_rules(stand_extra: &str, master_extra: &str) -> RuleSet {
          [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
          [Warheads]\n0=WH\n\
          [WH]\nCellSpread=0\n\
-         [GIFT]\nStrength=100\nArmor=none\nSpeed=6\nTrainable=yes\nCost=1000\nPrimary=GUN\n\
+         [GIFT]\nStrength=100\nArmor=none\nSpeed=6\nTrainable=yes\nCost=1000\nPrimary=GUN\n{gift_extra}\
          [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nTrainable=yes\nCost=1000\n\
          [TARGET]\nStrength=500\nArmor=none\nSpeed=6\nTrainable=yes\nCost=1000\n{master_extra}\
          [StandTest]\nDuration=-1\nStand.Type=GIFT\n{stand_extra}"
@@ -5481,4 +5485,208 @@ fn stand_rocket_explosion_without_explode_keys_removes_peacefully() {
         sim.entities(),
         stand
     ));
+}
+
+#[test]
+fn stand_same_moving_advances_counter_snaps_facing_and_clears_on_stop() {
+    let rules = stand_motion_rules(
+        "Stand.SameMoving=yes\nStand.Offset=0,0,0\n",
+        "",
+        "Locomotor=Drive\nWalkRate=3\n",
+    );
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_4E);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let master = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("master");
+    let stand = spawn_test_stand(&mut sim, &rules, master);
+    let frame = sim.session.binary_frame();
+    let east = 0x2000;
+    if let Some((_, body)) = sim.substrate.entities.get_mut_with_body_facing(master) {
+        body.snap(east, frame);
+    }
+    if let Some((_, body)) = sim.substrate.entities.get_mut_with_body_facing(stand) {
+        body.snap(0, frame);
+    }
+    let move_id =
+        crate::sim::mission::MissionId::from_known(crate::rules::mission_data::MissionType::Move);
+    let guard_id =
+        crate::sim::mission::MissionId::from_known(crate::rules::mission_data::MissionType::Guard);
+    sim.substrate
+        .entities
+        .mission_mut_for_test(master)
+        .unwrap()
+        .set_current_for_test(move_id, 0);
+    let shift_master = |sim: &mut crate::sim::world::Simulation, master: u64| {
+        let host = crate::sim::movement::ground_pose::position_world_coord(
+            &sim.entities().get(master).unwrap().position,
+        );
+        if let Some(entity) = sim.entities_mut_for_test().get_mut(master) {
+            entity
+                .position
+                .put_location(crate::sim::sim_geo::DriveCoord {
+                    x: host.x + 256,
+                    y: host.y,
+                    z: host.z,
+                });
+        }
+    };
+    shift_master(&mut sim, master);
+    sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        sim.entities().body_facing(stand).unwrap().current(frame),
+        east,
+        "SameMoving snaps a non-train stand's body facing to the master's current facing"
+    );
+    assert_eq!(
+        sim.entities().body_frame_counter(stand).unwrap().get(),
+        1,
+        "the first moving sync advances WalkedFramesSoFar once"
+    );
+    assert!(
+        sim.entities()
+            .get(stand)
+            .unwrap()
+            .kratos_attach_effects()
+            .stand_link
+            .as_ref()
+            .unwrap()
+            .stand_is_moving
+    );
+    // Staying on the same anchor while the master still has Move does not advance.
+    sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        sim.entities().body_frame_counter(stand).unwrap().get(),
+        1,
+        "a stationary anchor does not keep advancing the Stand's body frames"
+    );
+    // WalkRate=3: the timer expires on the third moving frame.
+    shift_master(&mut sim, master);
+    sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+    assert_eq!(sim.entities().body_frame_counter(stand).unwrap().get(), 1);
+    shift_master(&mut sim, master);
+    sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        sim.entities().body_frame_counter(stand).unwrap().get(),
+        2,
+        "the body counter advances again after WalkRate frames"
+    );
+    // The master stops: StandIsMoving and the location latch clear.
+    sim.substrate
+        .entities
+        .mission_mut_for_test(master)
+        .unwrap()
+        .set_current_for_test(guard_id, 0);
+    sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+    assert!(
+        !sim.entities()
+            .get(stand)
+            .unwrap()
+            .kratos_attach_effects()
+            .stand_link
+            .as_ref()
+            .unwrap()
+            .stand_is_moving,
+        "stopping the master clears StandIsMoving"
+    );
+    let counter_after_stop = sim.entities().body_frame_counter(stand).unwrap().get();
+    sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        sim.entities().body_frame_counter(stand).unwrap().get(),
+        counter_after_stop,
+        "a stopped master no longer advances the Stand's body frames"
+    );
+}
+
+#[test]
+fn stand_same_moving_writes_walk_and_mech_animation_bytes() {
+    for (locomotor, is_walk) in [("Walk", true), ("Mech", false)] {
+        let rules = stand_motion_rules(
+            "Stand.SameMoving=yes\nStand.Offset=0,0,0\n",
+            "",
+            &format!("Locomotor={locomotor}\nWalkRate=100\n"),
+        );
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_4F);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let master = sim
+            .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+            .expect("master");
+        let stand = spawn_test_stand(&mut sim, &rules, master);
+        sim.substrate
+            .entities
+            .mission_mut_for_test(master)
+            .unwrap()
+            .set_current_for_test(
+                crate::sim::mission::MissionId::from_known(
+                    crate::rules::mission_data::MissionType::Move,
+                ),
+                0,
+            );
+        let host = crate::sim::movement::ground_pose::position_world_coord(
+            &sim.entities().get(master).unwrap().position,
+        );
+        if let Some(entity) = sim.entities_mut_for_test().get_mut(master) {
+            entity
+                .position
+                .put_location(crate::sim::sim_geo::DriveCoord {
+                    x: host.x + 256,
+                    y: host.y,
+                    z: host.z,
+                });
+        }
+        sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+        let loco = sim
+            .entities()
+            .get(stand)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap();
+        if is_walk {
+            assert_eq!(
+                loco.active_kind(),
+                crate::rules::locomotor_type::LocomotorKind::Walk
+            );
+            assert_eq!(
+                loco.walk_animation_moving(),
+                Some(true),
+                "SameMoving sets Walk's Is_Really_Moving_Now"
+            );
+        } else {
+            assert_eq!(
+                loco.active_kind(),
+                crate::rules::locomotor_type::LocomotorKind::Mech
+            );
+            assert_eq!(
+                loco.walk_is_moving(),
+                Some(true),
+                "SameMoving sets Mech's IsMoving"
+            );
+        }
+        sim.substrate
+            .entities
+            .mission_mut_for_test(master)
+            .unwrap()
+            .set_current_for_test(
+                crate::sim::mission::MissionId::from_known(
+                    crate::rules::mission_data::MissionType::Guard,
+                ),
+                0,
+            );
+        sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+        let loco = sim
+            .entities()
+            .get(stand)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap();
+        if is_walk {
+            assert_eq!(loco.walk_animation_moving(), Some(false));
+        } else {
+            assert_eq!(loco.walk_is_moving(), Some(false));
+        }
+    }
 }

@@ -476,6 +476,9 @@ pub(crate) struct Place {
     pub(crate) hover_draw_slope: u8,
     /// `sim::movement::motion_query::is_moving`.
     pub(crate) moving: Option<bool>,
+    /// Kratos `TechnoStatus::StandIsMoving`: the SHP Unit draw hook
+    /// (`0x73C69D`) skips the locomotor `Is_Moving` gate for this Stand.
+    pub(crate) stand_is_moving: bool,
     /// `object_world_z_leptons` without the map: its exact Z, else its
     /// stored level's.
     pub(crate) world_z_leptons_off_map: i32,
@@ -690,6 +693,11 @@ impl Place {
                 0
             },
             moving: crate::sim::movement::motion_query::is_moving(entity),
+            stand_is_moving: entity
+                .kratos_attach_effects()
+                .stand_link
+                .as_ref()
+                .is_some_and(|link| link.stand_is_moving),
             world_z_leptons_off_map: crate::sim::movement::ground_pose::object_world_z_leptons(
                 entity,
                 status.on_bridge(),
