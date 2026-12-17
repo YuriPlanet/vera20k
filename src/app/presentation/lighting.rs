@@ -558,7 +558,7 @@ pub(crate) fn attach_effect_tint(
     let mut seen_types: Vec<usize> = Vec::new();
     let mut cumulative_tints: Vec<(usize, [u8; 3], f64)> = Vec::new();
     for instance in list.instances() {
-        let Some(effect) = effects.get(instance.type_index) else {
+        let Some(effect) = effects.get(instance.type_index()) else {
             continue;
         };
         if !instance.is_active(instance.is_self_owned()) || !effect.has_tint() {
@@ -574,10 +574,10 @@ pub(crate) fn attach_effect_tint(
             continue;
         }
         if !effect.tint_cumulative {
-            if seen_types.contains(&instance.type_index) {
+            if seen_types.contains(&instance.type_index()) {
                 continue;
             }
-            seen_types.push(instance.type_index);
+            seen_types.push(instance.type_index());
             word |= effect.tint_color.map_or(0, rgb565_word);
             intensity += instance_intensity;
             continue;
@@ -589,7 +589,7 @@ pub(crate) fn attach_effect_tint(
         };
         if let Some(entry) = cumulative_tints
             .iter_mut()
-            .find(|entry| entry.0 == instance.type_index)
+            .find(|entry| entry.0 == instance.type_index())
         {
             entry.1 = [
                 entry.1[0].saturating_add(color[0]),
@@ -598,7 +598,7 @@ pub(crate) fn attach_effect_tint(
             ];
             entry.2 += effect.tint_intensity;
         } else {
-            cumulative_tints.push((instance.type_index, color, effect.tint_intensity));
+            cumulative_tints.push((instance.type_index(), color, effect.tint_intensity));
         }
     }
     for (_, color, intensity_sum) in cumulative_tints {

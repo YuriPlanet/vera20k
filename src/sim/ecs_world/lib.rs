@@ -52,6 +52,7 @@ pub mod sim {
     pub mod ares_garrison_state;
     pub mod ares_tiberium_storage_state;
     pub mod ares_transports_state;
+    pub mod attach_effect_state;
     pub mod authority_tokens;
     pub mod auto_death_state;
     pub mod bomb_state;
@@ -121,6 +122,7 @@ pub mod sim {
 
     pub mod combat {
         pub mod burst;
+        pub mod combat_state;
         pub mod damage_event;
         pub mod gattling_state;
         pub mod health_state;
@@ -337,6 +339,11 @@ pub mod sim {
 
     pub mod rocking {
         pub mod rocking_state;
+    }
+
+    pub mod attach_effect {
+        pub mod stats_state;
+        pub mod update_state;
     }
 
     pub mod world {
