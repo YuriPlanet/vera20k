@@ -106,6 +106,8 @@ pub mod snapshot;
 pub mod sprite_atlas;
 // Browser build only: what the sprite atlas renders up front; host tests
 // compile it for its own tests.
+#[cfg(any(test, feature = "test-support"))]
+pub mod ship_pose_tests;
 #[cfg(any(
     test,
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")

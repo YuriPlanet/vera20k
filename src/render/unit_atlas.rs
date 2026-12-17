@@ -43,13 +43,6 @@ use crate::rules::voxel_asset_catalog::{LoadedVoxelModel, VoxelModels};
 /// Edge of a page. One byte per texel makes it 16 MB, room for the pictures
 /// a usual match draws; a page opens when the last one is full.
 const PAGE_SIZE: u32 = 4096;
-/// Body/composite facing quantization step: 8 = 32 buckets (11.25° per bucket).
-///
-/// This is not an atlas-size compromise — it is the renderer's real resolution. The
-/// original quantizes facing to 5 bits before building the voxel rotation matrix, so
-/// only 32 distinct body orientations exist. Baking finer buckets would store up to 8
-/// byte-identical copies of every sprite.
-const UNIT_FACING_STEP: u8 = 8;
 // Private atlas companion, never a native HVA frame. It preserves the existing
 // geometry when a prepared native shadow's runtime caller is unsupported.
 pub const LEGACY_SHADOW_FRAME: u32 = u32::MAX;
@@ -1423,7 +1416,11 @@ impl UnitModel {
             shadow: rules.and_then(|rules| ShadowModel::for_type(rules, type_id)),
             use_buffer,
             light: rules.map_or_else(crate::render::vxl_normals::VxlLight::default, |rules| {
-                crate::render::vxl_normals::VxlLight::for_visuals(rules.phobos_visuals)
+                let visuals = &rules.phobos_visuals;
+                crate::render::vxl_normals::VxlLight::from_settings(
+                    visuals.voxel_light_source,
+                    visuals.use_fixed_voxel_lighting,
+                )
             }),
         })
     }
@@ -2244,26 +2241,8 @@ fn pad_layer_to_union_bounds(layer: &VxlSprite, all_layers: &[&VxlSprite]) -> Vx
     }
 }
 
-/// Canonicalize body/composite facing to one of 32 orientations.
-///
-/// Rounds to the nearest of the renderer's 32 facing steps rather than truncating,
-/// because that is what the voxel rotation matrix does. Truncating would bias every
-/// unit's rendered heading by up to half a step against its simulated one.
-pub fn canonical_unit_facing(facing: u8) -> u8 {
-    vxl_raster::voxel_facing_step(facing) * UNIT_FACING_STEP
-}
+pub use vxl_raster::{canonical_turret_facing, canonical_unit_facing};
 
-/// Canonicalize turret/barrel facing to one of 32 orientations.
-/// Accepts 16-bit DirStruct, converts to 8-bit for sprite frame selection.
-/// This is the single u16→u8 conversion point for turret rendering.
-///
-/// Quantizes straight off the 16-bit facing — the form the original uses — so the
-/// rounding is not applied to an already-truncated byte.
-pub fn canonical_turret_facing(facing_u16: u16) -> u8 {
-    vxl_raster::voxel_facing_step_u16(facing_u16) * UNIT_FACING_STEP
-}
-
-// Tests extracted to unit_atlas_tests.rs to stay under 600 lines.
 #[cfg(all(test, tests_render_s_z))]
 #[path = "unit_atlas_tests.rs"]
 mod tests;

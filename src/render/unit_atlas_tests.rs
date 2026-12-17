@@ -671,7 +671,7 @@ fn tumble_selects_one_physical_section_for_body_and_shadow() {
     let model = UnitModel::load(&assets, "MULTI", None).unwrap();
     let vpl = VplFile::from_bytes(&decode("vpl")).unwrap();
     let matrix = vxl_raster::projectile_voxel_matrix(
-        crate::sim::projectile::ProjectileVelocity::new(3, -2, 1),
+        crate::sim::projectile::ProjectileVelocity::new(3, -2, 1).native(),
     )
     .unwrap();
     let (body, shadow) = UnitModel::render_tumble(

@@ -286,7 +286,7 @@ fn sinking_waterline_clip_anchors_bottom_seeded_z_against_occluders() {
 fn squid_rolled_destroyer_pose_upload_and_replay_match_native_hull_pixels() {
     assert_ground_pose_upload_and_replay(
         "DEST",
-        crate::render::vxl_raster::ship_pose_tests::native_ship_corpus(),
+        crate::render::ship_pose_tests::native_ship_corpus(),
         2,
         false,
     );
@@ -299,7 +299,7 @@ fn squid_rolled_destroyer_pose_upload_and_replay_match_native_hull_pixels() {
 fn drone_rocked_tank_pose_upload_and_replay_match_native_part_pixels() {
     assert_ground_pose_upload_and_replay(
         "MTNK",
-        crate::render::vxl_raster::ship_pose_tests::native_drive_corpus(),
+        crate::render::ship_pose_tests::native_drive_corpus(),
         6,
         false,
     );
@@ -312,7 +312,7 @@ fn drone_rocked_tank_pose_upload_and_replay_match_native_part_pixels() {
 fn drone_ground_pose_overflow_pages_preserve_native_parts_on_both_replay_routes() {
     assert_ground_pose_upload_and_replay(
         "MTNK",
-        crate::render::vxl_raster::ship_pose_tests::native_drive_corpus(),
+        crate::render::ship_pose_tests::native_drive_corpus(),
         6,
         true,
     );
@@ -325,9 +325,9 @@ fn assert_ground_pose_upload_and_replay(
     overflow: bool,
 ) {
     use crate::render::palette_light::PaletteLight;
+    use crate::render::ship_pose_tests::native_ground_part;
     use crate::render::unit_atlas::{PoseTilt, VxlLayer};
     use crate::render::unit_pose_cache::VxlPoseFrameCache;
-    use crate::render::vxl_raster::ship_pose_tests::native_ground_part;
     let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
     };

@@ -322,7 +322,8 @@ pub(crate) fn projectile_draw_instance_for_frame(
         // palette arms. Its retained LoadVoxelAssets5F8110 pair supplies
         // frame0, diffuse lighting, type Color and no owner/cell lighting.
         let image = kind.voxel_image_load()?;
-        let matrix = crate::render::vxl_raster::projectile_voxel_matrix(projectile.velocity())?;
+        let matrix =
+            crate::render::vxl_raster::projectile_voxel_matrix(projectile.velocity().native())?;
         let (target, entry) = render_voxel(image, matrix)?;
         let runtime_scheme = u32::try_from(kind.color_scheme()).ok()?;
         let remap_row = runtime_scheme / 2 + 1;

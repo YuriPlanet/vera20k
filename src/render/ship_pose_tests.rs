@@ -1,8 +1,15 @@
 //! Ship69F670 numeric controls and physical model/pose-page integration.
 //! Native corpus assertions are added with the original harness output;
 //! ordinary per-part integration is independent of a final-frame golden.
-use super::*;
+use crate::assets::vpl_file::VplFile;
+use crate::assets::vxl_file::VxlFile;
 use crate::render::unit_atlas::{PoseTilt, UnitModel, UnitSpriteKey, VxlLayer};
+use crate::render::vxl_raster::{
+    GroundPose, ground_unit_pose_matrices, voxel_facing_step, voxel_facing_step_u16,
+};
+use crate::rules::voxel_asset_catalog::voxel_tilt_half_sizes;
+use crate::util::voxel_pose::{VxlSlopeBlend, ground_locomotor_matrix, voxel_tilt_applies};
+use glam::Mat4;
 
 #[test]
 fn physical_destroyer_pose_uses_loaded_hull_and_omits_unregistered_guns() {

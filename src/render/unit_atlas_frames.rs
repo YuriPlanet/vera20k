@@ -1,10 +1,10 @@
 //! Sprite admission for a voxel model. A range describes one layer of
 //! one gun or body. Keys are tested only when a picture is first requested.
 use super::{
-    AssetManager, GROUNDED_SHADOW_FRAME_FLAG, RuleSet, ShadowModel, UNIT_FACING_STEP,
-    UnitAtlasDemand, UnitSpriteKey, VxlLayer, building_voxel_names, unit_atlas_variants,
-    vxl_raster,
+    AssetManager, GROUNDED_SHADOW_FRAME_FLAG, RuleSet, ShadowModel, UnitAtlasDemand, UnitSpriteKey,
+    VxlLayer, building_voxel_names, unit_atlas_variants, vxl_raster,
 };
+use crate::render::vxl_raster::UNIT_FACING_STEP;
 use crate::rules::voxel_asset_catalog::LoadedVoxelModel;
 use crate::rules::voxel_frame_catalog::frame_layers;
 use smol_str::SmolStr;

@@ -1301,11 +1301,11 @@ mod tests {
             return;
         };
         let down = crate::render::vxl_raster::projectile_voxel_matrix(
-            crate::sim::projectile::ProjectileVelocity::new(0, 0, -1),
+            crate::sim::projectile::ProjectileVelocity::new(0, 0, -1).native(),
         )
         .unwrap();
         let east = crate::render::vxl_raster::projectile_voxel_matrix(
-            crate::sim::projectile::ProjectileVelocity::new(1, 0, 0),
+            crate::sim::projectile::ProjectileVelocity::new(1, 0, 0).native(),
         )
         .unwrap();
         let mut cache = VxlPoseFrameCache::default();

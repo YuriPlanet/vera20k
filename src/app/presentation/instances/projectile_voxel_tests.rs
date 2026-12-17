@@ -189,7 +189,7 @@ fn stock_submarine_attack_has_a_visible_flat_voxel_torpedo(elite: bool) {
         .unwrap();
     let mut cache = crate::render::unit_pose_cache::VxlPoseFrameCache::default();
     let before_draw = sim.state_hash();
-    let matrix = crate::render::vxl_raster::projectile_voxel_matrix(bullet.velocity())
+    let matrix = crate::render::vxl_raster::projectile_voxel_matrix(bullet.velocity().native())
         .expect("actual launched velocity provides the native voxel pose");
     cache.begin_frame();
     assert_eq!(cache.fill_test_page().page, 0);
