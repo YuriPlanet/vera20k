@@ -2437,10 +2437,20 @@ fn auto_weapon_default_fake_target_fires_without_a_host_target() {
             .is_none(),
         "precondition: the host has no target"
     );
+    let host_coord = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(firer).expect("firer").position,
+    );
     sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
     assert!(
         !sim.projectiles.is_empty(),
         "AutoWeapon launches its weapon toward TargetFLH"
+    );
+    let projectile = sim.projectiles.iter().next().expect("projectile").1;
+    let target = projectile.launch_target();
+    assert_eq!(
+        (target.x, target.y),
+        (host_coord.x + 32, host_coord.y),
+        "TargetFLH aims at the exact sub-cell hidden target, not the cell centre"
     );
     assert!(
         sim.entities()
@@ -2450,6 +2460,36 @@ fn auto_weapon_default_fake_target_fires_without_a_host_target() {
             .instances
             .is_empty(),
         "FireOnce consumes the AutoWeapon effect"
+    );
+}
+
+#[test]
+fn auto_weapon_fake_target_range_uses_the_exact_point() {
+    let rules = override_rules(
+        "AttachEffectTypes=Auto\n",
+        "[Auto]\nDuration=-1\nAutoWeapon.Types=GUN\nAutoWeapon.FireOnce=yes\n\
+         AutoWeapon.TargetFLH=1290,0,0\n",
+    );
+    let (mut sim, firer, _target) = override_scene(&rules);
+    let host_coord = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(firer).expect("firer").position,
+    );
+    let point = [host_coord.x + 1290, host_coord.y, host_coord.z];
+    let distance = crate::sim::combat::object_distance_to_point(
+        firer,
+        point,
+        sim.entities(),
+        &sim.terrain_objects,
+        &sim.projectiles,
+        sim.map.resolved_terrain.as_ref(),
+    );
+    assert_eq!(rules.weapon("GUN").expect("GUN").range_leptons, 1280);
+    assert!(distance.is_some_and(|distance| distance > 1280));
+    sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    assert!(
+        sim.projectiles.is_empty(),
+        "a 5-cell round to the cell centre is in range, but the exact TargetFLH \
+         point is out of range"
     );
 }
 
@@ -4193,6 +4233,7 @@ fn attach_fire_simulate_burst_modes_mirror_the_flh_y() {
         None,
         None,
         Some(launch),
+        None,
         &rules,
         None,
         &mut FrameEffects::empty(),
@@ -4218,6 +4259,7 @@ fn attach_fire_simulate_burst_modes_mirror_the_flh_y() {
         None,
         None,
         Some(launch),
+        None,
         &rules,
         None,
         &mut FrameEffects::empty(),
@@ -4257,6 +4299,7 @@ fn attach_fire_simulate_burst_mode3_fires_mirrored_pairs_on_each_step() {
         None,
         None,
         Some(radial_launch()),
+        None,
         &rules,
         None,
         &mut FrameEffects::empty(),

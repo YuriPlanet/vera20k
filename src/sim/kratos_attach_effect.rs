@@ -210,6 +210,8 @@ pub struct KratosAeDelayTimer {
 pub struct KratosAeSimulateBurst {
     pub target: crate::sim::combat::TargetKind,
     #[serde(default)]
+    pub target_point: Option<[i32; 3]>,
+    #[serde(default)]
     pub attacker_override: Option<u64>,
     #[serde(default)]
     pub owner_override: Option<InternedId>,
@@ -1136,6 +1138,7 @@ pub(crate) struct KratosAeAutoWeaponAction {
     weapon_index: i32,
     weapon_name: String,
     target: crate::sim::combat::TargetKind,
+    target_point: Option<[i32; 3]>,
     launch: crate::sim::combat::fire_coord::CustomFireLaunch,
     fire_once: bool,
     rof_ticks: i32,
@@ -2203,6 +2206,7 @@ pub(crate) fn update_entity(
                         .then_some(state.instances[idx].warhead_location),
                 };
                 let mut launch: Option<(u64, crate::sim::combat::TargetKind)> = None;
+                let mut launch_point = None;
                 let mut end_effect = false;
                 if data.is_attacker_mark {
                     match state.instances[idx]
@@ -2240,6 +2244,7 @@ pub(crate) fn update_entity(
                         let ry = crate::util::lepton::lepton_to_cell(coord.y)
                             .clamp(0, i32::from(u16::MAX)) as u16;
                         launch = Some((id, crate::sim::combat::TargetKind::Cell(rx, ry)));
+                        launch_point = Some([coord.x, coord.y, coord.z]);
                     }
                 }
                 if end_effect {
@@ -2333,6 +2338,7 @@ pub(crate) fn update_entity(
                             weapon_index: weapon_slot,
                             weapon_name: weapon_name.to_owned(),
                             target,
+                            target_point: launch_point,
                             launch: custom_launch,
                             fire_once: data.fire_once,
                             rof_ticks,
@@ -5493,6 +5499,7 @@ impl Simulation {
                     entry.attacker_override,
                     entry.owner_override,
                     entry.launch,
+                    entry.target_point,
                     Some(crate::sim::combat::world_fire::KratosCustomBurstShot {
                         index: entry.index,
                         flip_y: -entry.flip_y,
@@ -5511,6 +5518,7 @@ impl Simulation {
                 entry.attacker_override,
                 entry.owner_override,
                 entry.launch,
+                entry.target_point,
                 Some(crate::sim::combat::world_fire::KratosCustomBurstShot {
                     index: entry.index,
                     flip_y: entry.flip_y,
@@ -5584,15 +5592,25 @@ impl Simulation {
                 0
             };
             let max_range = i64::from(weapon.range_leptons) + air_range_bonus;
-            let in_range = crate::sim::combat::object_distance_to(
-                id,
-                &entry.target,
-                &self.substrate.entities,
-                &self.terrain_objects,
-                &self.projectiles,
-                self.map.resolved_terrain.as_ref(),
-            )
-            .is_some_and(|distance| {
+            let distance = match entry.target_point {
+                Some(point) => crate::sim::combat::object_distance_to_point(
+                    id,
+                    point,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    &self.projectiles,
+                    self.map.resolved_terrain.as_ref(),
+                ),
+                None => crate::sim::combat::object_distance_to(
+                    id,
+                    &entry.target,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    &self.projectiles,
+                    self.map.resolved_terrain.as_ref(),
+                ),
+            };
+            let in_range = distance.is_some_and(|distance| {
                 i64::from(distance) <= max_range
                     && i64::from(distance) >= i64::from(weapon.minimum_range_leptons)
             });
@@ -7177,6 +7195,7 @@ impl Simulation {
                 action.attacker_override,
                 action.owner_override,
                 Some(action.launch),
+                action.target_point,
                 rules,
                 Some(rules.overlay_registry()),
                 _effects,
@@ -7989,6 +8008,7 @@ impl Simulation {
                 None,
                 None,
                 Some(launch),
+                None,
                 rules,
                 overlay_registry,
                 effects,

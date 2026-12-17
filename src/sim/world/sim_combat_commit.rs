@@ -1902,6 +1902,7 @@ impl Simulation {
             None,
             None,
             None,
+            None,
             rules,
             overlay_registry,
             frame_effects,
@@ -1919,6 +1920,7 @@ impl Simulation {
         attacker_override: Option<u64>,
         owner_override: Option<crate::sim::intern::InternedId>,
         launch: Option<crate::sim::combat::fire_coord::CustomFireLaunch>,
+        target_point: Option<[i32; 3]>,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
@@ -1978,15 +1980,25 @@ impl Simulation {
                 0
             };
             let max_range = i64::from(weapon.range_leptons) + air_range_bonus;
-            let in_range = crate::sim::combat::object_distance_to(
-                id,
-                &target,
-                &self.substrate.entities,
-                &self.terrain_objects,
-                &self.projectiles,
-                self.map.resolved_terrain.as_ref(),
-            )
-            .is_some_and(|distance| {
+            let distance = match target_point {
+                Some(point) => crate::sim::combat::object_distance_to_point(
+                    id,
+                    point,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    &self.projectiles,
+                    self.map.resolved_terrain.as_ref(),
+                ),
+                None => crate::sim::combat::object_distance_to(
+                    id,
+                    &target,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    &self.projectiles,
+                    self.map.resolved_terrain.as_ref(),
+                ),
+            };
+            let in_range = distance.is_some_and(|distance| {
                 i64::from(distance) <= max_range
                     && i64::from(distance) >= i64::from(weapon.minimum_range_leptons)
             });
@@ -2009,6 +2021,7 @@ impl Simulation {
                     attacker_override,
                     owner_override,
                     launch,
+                    target_point,
                     Some(crate::sim::combat::world_fire::KratosCustomBurstShot {
                         index: 0,
                         flip_y: -1,
@@ -2026,6 +2039,7 @@ impl Simulation {
                     attacker_override,
                     owner_override,
                     launch,
+                    target_point,
                     Some(crate::sim::combat::world_fire::KratosCustomBurstShot {
                         index: 0,
                         flip_y: 1,
@@ -2044,6 +2058,7 @@ impl Simulation {
                     attacker_override,
                     owner_override,
                     launch,
+                    target_point,
                     Some(crate::sim::combat::world_fire::KratosCustomBurstShot {
                         index: 0,
                         flip_y: 1,
@@ -2055,6 +2070,7 @@ impl Simulation {
             }
             let mut entry = crate::sim::kratos_attach_effect::KratosAeSimulateBurst {
                 target,
+                target_point,
                 attacker_override,
                 owner_override,
                 weapon: weapon_name.to_owned(),
@@ -2087,6 +2103,7 @@ impl Simulation {
             attacker_override,
             owner_override,
             launch,
+            target_point,
             None,
             rules,
             overlay_registry,
@@ -2105,6 +2122,7 @@ impl Simulation {
         attacker_override: Option<u64>,
         owner_override: Option<crate::sim::intern::InternedId>,
         launch: Option<crate::sim::combat::fire_coord::CustomFireLaunch>,
+        target_point: Option<[i32; 3]>,
         kratos_shot: Option<crate::sim::combat::world_fire::KratosCustomBurstShot>,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
@@ -2118,6 +2136,7 @@ impl Simulation {
             crate::sim::combat::world_fire::FireVisit::CustomWeapon {
                 id,
                 target,
+                target_point,
                 weapon: weapon_id,
                 weapon_index,
                 check_range,

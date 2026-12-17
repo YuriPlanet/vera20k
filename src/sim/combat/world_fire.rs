@@ -5104,6 +5104,9 @@ pub enum FireVisit {
     CustomWeapon {
         id: u64,
         target: TargetKind,
+        /// Exact world point target for Kratos `AutoWeapon`'s hidden overlay
+        /// target (`TargetFLH`); `None` uses `target`'s resolved coords.
+        target_point: Option<[i32; 3]>,
         weapon: crate::sim::intern::InternedId,
         weapon_index: i32,
         check_range: bool,
@@ -5367,6 +5370,7 @@ pub(crate) fn visit_fire(
         FireVisit::CustomWeapon {
             id,
             target,
+            target_point,
             weapon: weapon_id,
             weapon_index,
             check_range,
@@ -5393,26 +5397,61 @@ pub(crate) fn visit_fire(
                     let selected =
                         combat_weapon::selected_weapon_from_type(rules, weapon_index, weapon)?;
                     if check_range {
-                        let distance = crate::sim::combat::attack_target::object_distance_to(
-                            id,
-                            &target,
-                            &world.substrate.entities,
-                            &world.terrain_objects,
-                            &world.projectiles,
-                            world.map.resolved_terrain.as_ref(),
-                        )?;
+                        let distance = match target_point {
+                            Some(point) => crate::sim::combat::object_distance_to_point(
+                                id,
+                                point,
+                                &world.substrate.entities,
+                                &world.terrain_objects,
+                                &world.projectiles,
+                                world.map.resolved_terrain.as_ref(),
+                            ),
+                            None => crate::sim::combat::object_distance_to(
+                                id,
+                                &target,
+                                &world.substrate.entities,
+                                &world.terrain_objects,
+                                &world.projectiles,
+                                world.map.resolved_terrain.as_ref(),
+                            ),
+                        }?;
                         if distance > weapon.range_leptons
                             || distance < weapon.minimum_range_leptons
                         {
                             return None;
                         }
                     }
-                    let coords = resolve_target_coords(
-                        &target,
-                        &world.substrate.entities,
-                        &world.terrain_objects,
-                        world.map.resolved_terrain.as_ref(),
-                    )?;
+                    let coords = match target_point {
+                        Some(point) => {
+                            let rx = point[0].div_euclid(256);
+                            let ry = point[1].div_euclid(256);
+                            let sx = point[0].rem_euclid(256);
+                            let sy = point[1].rem_euclid(256);
+                            (
+                                rx.clamp(0, i32::from(u16::MAX)) as u16,
+                                ry.clamp(0, i32::from(u16::MAX)) as u16,
+                                SimFixed::from_num(sx),
+                                SimFixed::from_num(sy),
+                            )
+                        }
+                        None => resolve_target_coords(
+                            &target,
+                            &world.substrate.entities,
+                            &world.terrain_objects,
+                            world.map.resolved_terrain.as_ref(),
+                        )?,
+                    };
+                    let target_z = target_point.map_or_else(
+                        || {
+                            attack_world_z_leptons(
+                                target,
+                                &world.substrate.entities,
+                                &world.terrain_objects,
+                                world.map.resolved_terrain.as_ref(),
+                            )
+                        },
+                        |point| point[2],
+                    );
                     let type_ref = match target {
                         TargetKind::Entity(target) => world
                             .substrate
@@ -5442,12 +5481,7 @@ pub(crate) fn visit_fire(
                         let target_coord = ProjectileCoord::new(
                             i32::from(coords.0) * 256 + coords.2.to_num::<i32>(),
                             i32::from(coords.1) * 256 + coords.3.to_num::<i32>(),
-                            attack_world_z_leptons(
-                                target,
-                                &world.substrate.entities,
-                                &world.terrain_objects,
-                                world.map.resolved_terrain.as_ref(),
-                            ),
+                            target_z,
                         );
                         let fire_source = super::fire_coord::FireSource::from(&snap);
                         super::fire_coord::kratos_custom_fire_coordinate(
