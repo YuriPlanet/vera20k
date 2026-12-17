@@ -13,6 +13,7 @@ mod backend;
 use backend::*;
 
 use crate::client_host::{self, for_each_client_import};
+use crate::decoder_host::{self, for_each_decoder_import};
 use crate::host::{self, Ctx, Guest, for_each_import};
 use crate::instrument::METER;
 use crate::module::{Arg, Runtime, TrapKind, World};
@@ -101,6 +102,9 @@ fn linker(engine: &Engine, world: World) -> Linker<Ctx> {
         World::Client => {
             for_each_client_import!(wrap);
         }
+        World::Decoder => {
+            for_each_decoder_import!(wrap);
+        }
     }
     linker
 }
@@ -142,6 +146,29 @@ impl Runtime for Embedded {
                 .instance
                 .get_typed_func::<(f32, f32), ()>(&mut self.store, name)
                 .and_then(|f| f.call(&mut self.store, (a, b))),
+            [Arg::I32(a)] => self
+                .instance
+                .get_typed_func::<i32, ()>(&mut self.store, name)
+                .and_then(|f| f.call(&mut self.store, a)),
+            _ => return Err(TrapKind::Other),
+        };
+        result.map_err(|e| trap_kind(&e))
+    }
+
+    fn call_i32(&mut self, name: &str, args: &[Arg]) -> Result<i32, TrapKind> {
+        let result = match *args {
+            [Arg::I32(a)] => self
+                .instance
+                .get_typed_func::<i32, i32>(&mut self.store, name)
+                .and_then(|f| f.call(&mut self.store, a)),
+            [Arg::I32(a), Arg::I32(b)] => self
+                .instance
+                .get_typed_func::<(i32, i32), i32>(&mut self.store, name)
+                .and_then(|f| f.call(&mut self.store, (a, b))),
+            [Arg::I32(a), Arg::I64(b), Arg::I32(c), Arg::I32(d), Arg::I32(e)] => self
+                .instance
+                .get_typed_func::<(i32, i64, i32, i32, i32), i32>(&mut self.store, name)
+                .and_then(|f| f.call(&mut self.store, (a, b, c, d, e))),
             _ => return Err(TrapKind::Other),
         };
         result.map_err(|e| trap_kind(&e))
