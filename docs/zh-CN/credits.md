@@ -168,8 +168,12 @@ GitHub 用户名标注每个链条对应的合并 PR 作者：
   [335956233](https://space.bilibili.com/335956233) 的视频。VERA 自行实现
   分配、距离与命令策略，没有使用对方的二进制或源码。
 - **半透明迷雾**：VERA 自有的客户端图形选项
-  （`[graphics] translucent_fog=true`，默认关闭以保持原版外观）。地形在
+  （VERA.INI 的 `[VERA] TranslucentFog=yes`，默认关闭以保持原版外观）。地形在
   迷雾中仍然可见，但未看见的敌方单位、敌方子弹和围墙会被隐藏。
+- **迷雾隐藏物体**：VERA 自有的客户端图形选项（VERA.INI 的
+  `[VERA] FogHidesObjects=yes`，默认关闭以复刻原版恒假的
+  `MapClass::IsLocationFogged`）。开启战争迷雾时，它保留原版迷雾外观，
+  同时隐藏当前视野外的敌方物体、弹丸、围墙与雷达点。
 - **步兵寻路步骤显示**：`dev-overlays` 开发构建中的
   诊断叠层（`Ctrl+Shift+O`），绘制选中移动单位的剩余路径格子与步数标签。
   思路参考 Bilibili UP 主

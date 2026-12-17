@@ -1728,7 +1728,7 @@ impl FogState {
     /// through the FoggedObject destructor and Cell140 bit400000 at 0x486C25.
     ///
     /// VERA-only: clearing the stamp keeps `IsAllFogged` (0x00457A10) false for
-    /// the thawed buildings. `translucent_fog_conceals` reads it to build the
+    /// the thawed buildings. `fog_conceals` reads it to build the
     /// tactical draw plan, and `FogCell` reads it to admit a later freeze, so a
     /// stamp left behind would hide the live picture the reveal just restored
     /// and stop the returning fog from ever freezing the building again.

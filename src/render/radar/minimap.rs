@@ -287,8 +287,8 @@ pub struct MinimapRenderer {
     /// Last relation-colours generation painted, so a toggle while paused still
     /// forces a minimap repaint (see `MatchPresentationState::relation_color_generation`).
     last_relation_color_generation: u64,
-    /// Last `conceal_unseen` flag painted, so toggling translucent fog while
-    /// paused refreshes enemy radar dots immediately.
+    /// Last `conceal_unseen` flag painted, so toggling a fog object option
+    /// while paused refreshes enemy radar dots immediately.
     last_conceal_unseen: bool,
     /// The drained simulation radar marks this minimap has not uploaded yet.
     radar_terrain_backlog: RadarTerrainBacklog,

@@ -11,10 +11,10 @@ use crate::app::PlatformState;
 pub use crate::app::match_runtime::tactical_queries::tactical_entity_encounter_order;
 #[cfg(test)]
 use crate::app::match_runtime::tactical_queries::{
-    object_shown_to_local_owner, translucent_fog_conceals,
+    object_shown_to_local_owner, fog_conceals,
 };
 pub(crate) use crate::app::match_runtime::tactical_queries::{
-    cell_revealed, translucent_fog_conceals_cell,
+    cell_revealed, fog_conceals_cell,
 };
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::frame::ObjectRecord;
@@ -591,16 +591,17 @@ pub(crate) fn apply_shape_z_adjust(depth: f32, z_adjust_px: i32, world_height: f
     (depth + z_adjust_px as f32 / world_height.max(1.0)).clamp(0.001, 0.999)
 }
 
-/// The local house VERA's translucent fog conceals other houses' unseen
-/// objects from, or `None` under the retail fog or full visibility. The draw
+/// The local house VERA's fog object concealment hides other houses' unseen
+/// objects from, or `None` under the retail fog or full visibility. Enabled
+/// by either `[VERA] TranslucentFog` or `[VERA] FogHidesObjects`; the draw
 /// plan and the tactical pickers both read it, so whatever the fog takes out
 /// of the plan no pick finds.
-pub(crate) fn translucent_fog_viewer(
+pub(crate) fn fog_concealment_viewer(
     config: &crate::app::config::Config,
     match_state: PresentationMatch<'_>,
     sim: &crate::sim::world::Simulation,
 ) -> Option<InternedId> {
-    crate::app::match_runtime::tactical_queries::translucent_fog_viewer_for(
+    crate::app::match_runtime::tactical_queries::fog_concealment_viewer_for(
         config,
         match_state.sandbox_full_visibility(),
         match_state.local_player_owner(),
@@ -619,8 +620,9 @@ pub(crate) fn effective_fog_of_war(
 
 /// Enemy weapon projectiles and their trails are hidden under the same rule.
 /// A bullet without a live source object is treated as hostile, so a stray
-/// tracer cannot outline an unseen firing position.
-pub(crate) fn translucent_fog_conceals_bullet(
+/// tracer cannot outline an unseen firing position. Shared by
+/// `TranslucentFog` and `FogHidesObjects`.
+pub(crate) fn fog_conceals_bullet(
     sim: &crate::sim::world::Simulation,
     frame: &crate::app::presentation::frame::PresentationFrame,
     bullet: &crate::sim::projectile::Projectile,
@@ -641,7 +643,7 @@ pub(crate) fn translucent_fog_conceals_bullet(
         return false;
     }
     let cell = lepton_cell(coord[0], coord[1]);
-    translucent_fog_conceals_cell(
+    fog_conceals_cell(
         viewer,
         Some(sim.fog()),
         cell.0,
@@ -1131,10 +1133,41 @@ mod tests {
         );
     }
 
-    /// VERA's translucent fog removes the A buffer's concealment, so the draw
-    /// plan relies on this gate: terrain stays visible but enemy objects are
-    /// withheld over unexplored ground; under FogOfWar they also need current
-    /// sight. Allies always draw. Standard YR keeps explored enemies visible.
+    #[test]
+    fn fog_hides_objects_enables_the_shared_fog_viewer_without_translucent_shroud() {
+        let dir = std::env::temp_dir().join(format!("vera20k-fog-hides-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("VERA.INI"),
+            b"[Paths]\nGameDir=\"retail\"\n[VERA]\nFogHidesObjects=Yes\n",
+        )
+        .unwrap();
+        let game = crate::util::config::GameConfig::load_in(&dir, &dir).unwrap();
+        let config = crate::app::config::Config::new(Some(game));
+        assert!(config.fog_conceals_objects());
+        assert!(!config.translucent_fog_enabled());
+
+        let mut sim = crate::sim::world::Simulation::new();
+        let viewer = sim.intern("Americans");
+        let query = |sandbox_full_visibility| {
+            crate::app::match_runtime::tactical_queries::fog_concealment_viewer_for(
+                &config,
+                sandbox_full_visibility,
+                Some("Americans"),
+                &sim,
+            )
+        };
+        assert_eq!(query(false), Some(viewer));
+        assert_eq!(query(true), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// VERA's fog object concealment (TranslucentFog or FogHidesObjects) makes
+    /// the draw plan rely on this gate: terrain is not touched here, but enemy
+    /// objects are withheld over unexplored ground; under FogOfWar they also
+    /// need current sight. Allies always draw. Standard YR keeps explored
+    /// enemies visible; FogHidesObjects hides them without lifting the shroud.
     #[test]
     fn translucent_fog_withholds_only_unseen_enemies() {
         use crate::sim::combat::Health;
@@ -1179,7 +1212,7 @@ mod tests {
         assert!(conceal(&fog, &enemy_entity, "Soviet", false));
         assert!(conceal(&fog, &enemy_entity, "Soviet", true));
         assert!(!conceal(&fog, &own_entity, viewer_name, false));
-        assert!(translucent_fog_conceals_cell(
+        assert!(fog_conceals_cell(
             Some(viewer),
             Some(&fog),
             3,
@@ -1196,7 +1229,7 @@ mod tests {
         assert!(!explored.is_cell_visible(viewer, 3, 3));
         assert!(!conceal(&explored, &enemy_entity, "Soviet", false));
         assert!(conceal(&explored, &enemy_entity, "Soviet", true));
-        assert!(!translucent_fog_conceals_cell(
+        assert!(!fog_conceals_cell(
             Some(viewer),
             Some(&explored),
             3,
@@ -1204,7 +1237,7 @@ mod tests {
             false,
             None
         ));
-        assert!(translucent_fog_conceals_cell(
+        assert!(fog_conceals_cell(
             Some(viewer),
             Some(&explored),
             3,
@@ -1260,7 +1293,7 @@ mod tests {
         *sim.fog_mut_for_test() = fog;
         let position = Position::new(3, 3, 0, None, Default::default(), Default::default());
         let hidden = |sim: &crate::sim::world::Simulation, id| {
-            translucent_fog_conceals(sim, viewer, id, &position, enemy)
+            fog_conceals(sim, viewer, id, &position, enemy)
         };
         assert_eq!([hidden(&sim, building), hidden(&sim, unit)], [false, true]);
 
@@ -1306,14 +1339,14 @@ mod tests {
                 false,
             ),
         );
-        assert!(!translucent_fog_conceals(
+        assert!(!fog_conceals(
             &sim,
             viewer,
             own_building,
             &position,
             viewer,
         ));
-        assert!(!translucent_fog_conceals(
+        assert!(!fog_conceals(
             &sim,
             viewer,
             allied_building,
@@ -1351,10 +1384,10 @@ mod tests {
         sim.fog_mut_for_test().set_ground_bits_for_test(viewer, 7, 7, 0x08);
         sim.fog_mut_for_test()
             .set_cell_object_fogged_for_test(viewer, (7, 7), false);
-        assert!(!translucent_fog_conceals(&sim, viewer, big_id, &big_pos, enemy));
+        assert!(!fog_conceals(&sim, viewer, big_id, &big_pos, enemy));
         sim.fog_mut_for_test()
             .set_cell_object_fogged_for_test(viewer, (7, 7), true);
-        assert!(translucent_fog_conceals(&sim, viewer, big_id, &big_pos, enemy));
+        assert!(fog_conceals(&sim, viewer, big_id, &big_pos, enemy));
 
         // A defeated local house (or seated lobby observer) drops FogOfWar
         // concealment while keeping ground shroud, matching shroud_buffer.
@@ -1399,7 +1432,7 @@ mod tests {
         // two shroud cells, only the second of which is lit.
         let hidden = |x, y, level| {
             let position = Position::new(x, y, level, None, Default::default(), Default::default());
-            translucent_fog_conceals(&sim, viewer, 0, &position, enemy)
+            fog_conceals(&sim, viewer, 0, &position, enemy)
         };
         assert_eq!(
             [hidden(11, 11, 10), hidden(6, 6, 10), hidden(10, 10, 9)],
@@ -1444,7 +1477,7 @@ mod tests {
     #[test]
     fn a_map_reveal_shows_remote_mobiles_to_translucent_fog_draw_pick_and_radar() {
         use crate::app::match_runtime::tactical_queries::{
-            translucent_fog_conceals_entity, translucent_fog_conceals_hostile_entity,
+            fog_conceals_entity, fog_conceals_hostile_entity,
         };
         use crate::render::radar::visibility::{
             RadarRegistrationVisibilityFacts, build_radar_object_update,
@@ -1476,9 +1509,9 @@ mod tests {
         let check = |sim: &Simulation, hidden| {
             let entity = sim.entities().get(unit).unwrap();
             assert!(!sim.fog().is_cell_visible(viewer, 12, 12));
-            assert_eq!(translucent_fog_conceals_entity(sim, viewer, entity), hidden);
+            assert_eq!(fog_conceals_entity(sim, viewer, entity), hidden);
             assert_eq!(
-                translucent_fog_conceals_hostile_entity(sim, viewer, entity, true),
+                fog_conceals_hostile_entity(sim, viewer, entity, true),
                 hidden
             );
             let radar = build_radar_object_update(

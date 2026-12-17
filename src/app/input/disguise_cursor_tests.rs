@@ -82,7 +82,7 @@ fn cursor(
         sim,
         rules: Some(rules),
         painted_anchors: None,
-        translucent_viewer: None,
+        fog_viewer: None,
         high_terrain: crate::render::locomotor_visual::HighTerrainLift::Native,
     };
     let (x, y) = source.screen_position(sim.entities().get(target).unwrap());

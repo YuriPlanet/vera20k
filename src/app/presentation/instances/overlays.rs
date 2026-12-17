@@ -1214,10 +1214,10 @@ fn build_cell_overlay_bodies(input: &CellOverlayInputs<'_>, bodies: &mut Vec<sup
         }
         let overlay_registry = input.registry;
         let overlay_flags = overlay_registry.and_then(|reg| reg.flags(live_overlay_id));
-        // Walls are owned objects, not scenery: translucent fog keeps terrain,
-        // ore and trees visible but must not expose unseen wall lines.
+        // Walls are owned objects, not scenery: fog object concealment keeps
+        // terrain, ore and trees visible but must not expose unseen wall lines.
         if overlay_flags.is_some_and(|flags| flags.wall)
-            && super::helpers::translucent_fog_conceals_cell(
+            && super::helpers::fog_conceals_cell(
                 input.viewer,
                 input.fog,
                 entry.rx,
@@ -1515,7 +1515,7 @@ pub(crate) fn build_overlay_instances(
             (
                 local_house,
                 local_house.filter(|_| {
-                    config.translucent_fog_enabled() && !match_state.sandbox_full_visibility()
+                    config.fog_conceals_objects() && !match_state.sandbox_full_visibility()
                 }),
                 Some(sim.fog()),
                 super::helpers::effective_fog_of_war(sim, local_house),

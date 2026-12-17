@@ -22,7 +22,7 @@ fn view<'a>(sim: &'a Simulation, rules: &'a RuleSet) -> PresentedWorld<'a> {
         sim,
         rules: Some(rules),
         painted_anchors: None,
-        translucent_viewer: None,
+        fog_viewer: None,
         high_terrain: HighTerrainLift::Native,
     }
 }

@@ -333,7 +333,7 @@ pub fn render_game<S>(
     );
 
     let local_owner = preferred_local_owner_name(state.match_state.sim_runtime);
-    let translucent_fog = state.config.translucent_fog_enabled();
+    let fog_conceals_objects = state.config.fog_conceals_objects();
     let sandbox = state.match_state.sandbox_full_visibility();
     // Effective viewport in world pixels — zoom shrinks what's visible.
     let z = state.match_state.input.zoom_level();
@@ -861,10 +861,10 @@ pub fn render_game<S>(
     // its brightness is not a separate visibility decision.
     let effect_hidden = |x: i32, y: i32| {
         let (rx, ry) = crate::app::presentation::instances::lepton_cell(x, y);
-        translucent_fog
+        fog_conceals_objects
             && !sandbox
             && sim.is_some_and(|sim| {
-                crate::app::presentation::instances::translucent_fog_conceals_cell(
+                crate::app::presentation::instances::fog_conceals_cell(
                     viewer,
                     Some(sim.fog()),
                     rx,
@@ -903,7 +903,7 @@ pub fn render_game<S>(
         line_trails.composite(
             |id| Some(sim?.projectiles().get(id)?.position()),
             |owner, coord| {
-                if !translucent_fog || sandbox {
+                if !fog_conceals_objects || sandbox {
                     return true;
                 }
                 let Some(sim) = sim else {
@@ -913,7 +913,7 @@ pub fn render_game<S>(
                     owner.and_then(|id| sim.projectiles().get(id)),
                     trail_frame.as_deref(),
                 ) {
-                    return !crate::app::presentation::instances::translucent_fog_conceals_bullet(
+                    return !crate::app::presentation::instances::fog_conceals_bullet(
                         sim,
                         frame,
                         bullet,

@@ -351,6 +351,7 @@ impl Migration {
                 ("profile", "name") => ("VERA", "PlayerName"),
                 ("graphics", "extra_animations") => ("VERA", "ExtraAnimations"),
                 ("graphics", "translucent_fog") => ("VERA", "TranslucentFog"),
+                ("graphics", "fog_hides_objects") => ("VERA", "FogHidesObjects"),
                 ("graphics", "high_terrain_building_lift") => ("VERA", "HighTerrainBuildingLift"),
                 ("gameplay", "input_delay_ticks") => ("VERA", "InputDelayTicks"),
                 ("gameplay", "pause_on_focus_loss") => ("VERA", "PauseOnFocusLoss"),

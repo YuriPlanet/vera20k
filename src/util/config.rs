@@ -375,10 +375,22 @@ pub struct GraphicsConfig {
     /// VERA presentation option: show terrain through translucent fog while
     /// concealing unseen enemy objects. Off by default for the retail look.
     pub translucent_fog: bool,
+    /// VERA presentation option: hide enemy objects the local player cannot
+    /// currently see under FogOfWar without changing the shroud's appearance.
+    /// Off by default to keep gamemd's `MapClass::IsLocationFogged` stub.
+    pub fog_hides_objects: bool,
     /// VERA presentation option: draw buildings on terrain level 15 and up at
     /// their tile row (`locomotor_visual::building_terrain_correction`). Off
     /// by default: the original game draws them 1-2 px lower.
     pub high_terrain_building_lift: bool,
+}
+
+impl GraphicsConfig {
+    /// Whether either client fog option hides unseen enemy objects. Only
+    /// `translucent_fog` also changes the shroud's appearance.
+    pub fn conceals_objects(&self) -> bool {
+        self.translucent_fog || self.fog_hides_objects
+    }
 }
 
 impl Default for GraphicsConfig {
@@ -386,6 +398,7 @@ impl Default for GraphicsConfig {
         Self {
             extra_animations: true,
             translucent_fog: false,
+            fog_hides_objects: false,
             high_terrain_building_lift: false,
         }
     }
@@ -477,6 +490,10 @@ impl GameConfig {
             (
                 "VERA20K_TRANSLUCENT_FOG",
                 &mut config.graphics.translucent_fog,
+            ),
+            (
+                "VERA20K_FOG_HIDES_OBJECTS",
+                &mut config.graphics.fog_hides_objects,
             ),
             (
                 "VERA20K_HIGH_TERRAIN_BUILDING_LIFT",
@@ -889,6 +906,20 @@ mod tests {
             GameConfig::load_in(&fixture.0.join("launch"), &fixture.0.join("app")).unwrap();
         assert_eq!(config.paths.ra2_dir, fixture.0.join("app"));
         assert_eq!(config.paths.settings_dir(), fixture.0.join("launch"));
+        assert!(!config.graphics.translucent_fog);
+        assert!(!config.graphics.fog_hides_objects);
+    }
+
+    #[test]
+    fn fog_hides_objects_conceals_without_enabling_translucent_fog() {
+        let mut graphics = GraphicsConfig::default();
+        assert!(!graphics.conceals_objects());
+        graphics.fog_hides_objects = true;
+        assert!(graphics.conceals_objects());
+        assert!(!graphics.translucent_fog);
+        graphics.fog_hides_objects = false;
+        graphics.translucent_fog = true;
+        assert!(graphics.conceals_objects());
     }
 
     #[test]
@@ -897,13 +928,14 @@ mod tests {
         let launch = f.0.join("launch");
         let file = launch.join("vera.ini");
         std::fs::write(f.0.join("app/VERA.INI"), b"[Paths]\nGameDir=app-copy\n").unwrap();
-        let original = b"[MultiPlayer]\nHandle=Jos\xe9\n[paths]\ngamEdir=game\nMod=Winter War\n[VERA]\nTranslucentFog=Yes ; test\nInputDelayTicks=2\n[INI]\nProfile=custom\nRules=test.ini\nArt=art.ini\nAI=AI.ini\n";
+        let original = b"[MultiPlayer]\nHandle=Jos\xe9\n[paths]\ngamEdir=game\nMod=Winter War\n[VERA]\nTranslucentFog=Yes ; test\nFogHidesObjects=Yes\nInputDelayTicks=2\n[INI]\nProfile=custom\nRules=test.ini\nArt=art.ini\nAI=AI.ini\n";
         std::fs::write(&file, original).unwrap();
         let config = f.load().unwrap();
         assert_eq!(config.paths.ra2_dir, launch.join("game"));
         assert_eq!(config.paths.mod_name(), Some("Winter War"));
         assert_eq!(config.gameplay.input_delay_ticks, 2);
         assert!(config.graphics.translucent_fog);
+        assert!(config.graphics.fog_hides_objects);
         assert_eq!(config.ini.rules.as_deref(), Some("test.ini"));
         let game = launch.join(r#"C:\Red Alert 2\尤里; Mod"#);
         select_game_folder(&launch, &game).unwrap();
@@ -930,11 +962,12 @@ mod tests {
             b"[VERA]\nPauseOnFocusLoss=no\n[Audio]\nSoundVolume=0.1\n",
         )
         .unwrap();
-        std::fs::write(&old,"[paths]\nra2_dir='retail'\nsettings_dir='player'\nmod='冬天'\n[profile]\nname=\"Commander\"\n[gameplay]\ninput_delay_ticks=1_0\npause_on_focus_loss=true\n[ini]\ntheater_suffix='xx'\n[graphics]\ntranslucent_fog=true\n").unwrap();
+        std::fs::write(&old,"[paths]\nra2_dir='retail'\nsettings_dir='player'\nmod='冬天'\n[profile]\nname=\"Commander\"\n[gameplay]\ninput_delay_ticks=1_0\npause_on_focus_loss=true\n[ini]\ntheater_suffix='xx'\n[graphics]\ntranslucent_fog=true\nfog_hides_objects=true\n").unwrap();
         let config = f.portable().unwrap();
         assert_eq!(config.paths.settings_dir(), root.join("player"));
         assert!(!config.gameplay.pause_on_focus_loss);
         assert!(config.graphics.translucent_fog);
+        assert!(config.graphics.fog_hides_objects);
         assert_eq!(config.gameplay.input_delay_ticks, 10);
         assert_eq!(config.ini.theater_suffix.as_deref(), Some("xx"));
         assert_eq!(config.profile.player_name(), Some("Commander"));
@@ -943,6 +976,7 @@ mod tests {
         config.paths.commit_migration().unwrap();
         let bytes = std::fs::read(&profile).unwrap();
         assert!(bytes.windows(15).any(|s| s == b"SoundVolume=0.1"));
+        assert!(bytes.windows(19).any(|s| s == b"FogHidesObjects=yes"));
         assert!(!needs_import(&bytes));
         std::fs::write(&old, "broken").unwrap();
         assert_eq!(f.portable().unwrap().paths.ra2_dir, root.join("retail"));
@@ -1639,6 +1673,7 @@ mod tests {
             "[VERA]\nInputDelayTicks=-1",
             "[INI]\nProfile=custom",
             "[VERA]\nTranslucentFog=maybe",
+            "[VERA]\nFogHidesObjects=maybe",
         ] {
             std::fs::write(&path, bad).unwrap();
             assert!(
