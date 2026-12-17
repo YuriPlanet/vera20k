@@ -11,7 +11,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::cell_rect::{CellRef, get_cellclass_fallback};
 use crate::sim::combat::TargetKind;
 use crate::sim::projectile::ProjectileCoord;
-use crate::sim::touch_log::{TouchLogs, Touched};
+use crate::sim::touch_log::{TouchLog, Touched};
 use crate::util::native_coord::interpolate as interpolate_axes;
 use crate::util::native_x87::{
     NativeF32Bits, NativeF64Bits, X87Chop53, X87Ordering, X87Value, adjust_for_z_standard,
@@ -839,7 +839,7 @@ pub struct WaveStore {
     /// the pointer-expiry listener index. Transient: never saved, compared or
     /// hashed.
     #[serde(skip)]
-    touched: TouchLogs<1>,
+    touched: TouchLog,
 }
 
 impl std::hash::Hash for Wave {
@@ -914,7 +914,7 @@ impl WaveStore {
 
     /// Take the touch log, leaving it empty.
     pub(crate) fn take_touched(&mut self) -> Touched {
-        self.touched.take(0)
+        self.touched.take()
     }
 
     /// gamemd-derived: `WaveClass::PointerExpired @ 0x0075F610` clears only

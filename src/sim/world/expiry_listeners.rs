@@ -23,7 +23,7 @@ use std::collections::hash_map::Entry;
 
 use super::Simulation;
 use super::substrate::ObjectKind;
-use crate::sim::anim_class::{AnimStore, AnimTouchReader, is_local_anim_id};
+use crate::sim::anim_class::{AnimStore, is_local_anim_id};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::particles::ParticleSystemStore;
 use crate::sim::projectile::ProjectileStore;
@@ -268,7 +268,7 @@ impl ExpiryListeners {
         // A full scan visits shared anims. The touch log also names local
         // anims, including VERA's presentation anims, which keep their owner
         // link until UnInit. Use the same membership for incremental updates.
-        let mut touched = anims.take_touched(AnimTouchReader::ExpiryListeners);
+        let mut touched = anims.take_touched();
         if let Touched::Ids(ids) = &mut touched {
             ids.retain(|&id| !is_local_anim_id(id));
         }

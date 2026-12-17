@@ -1624,14 +1624,8 @@ mod tests {
             .0;
 
         // Drain touch logs and snapshot hand_outs before any client-local UI ops.
-        let _ = sim
-            .substrate
-            .entities
-            .take_touched(crate::sim::entity_store::TouchReader::BlockerPlane);
-        let _ = sim
-            .substrate
-            .entities
-            .take_touched(crate::sim::entity_store::TouchReader::ExpiryListeners);
+        let _ = sim.substrate.entities.take_blocker_sources(false);
+        let _ = sim.substrate.entities.take_expiry_touches_for_test();
         let hand_outs_before = sim.substrate.entities.hand_outs();
 
         // Selecting a steady+quiet unit via Command::Select must not wake it,
@@ -1747,13 +1741,13 @@ mod tests {
         assert!(matches!(
             sim.substrate
                 .entities
-                .take_touched(crate::sim::entity_store::TouchReader::BlockerPlane),
+                .take_blocker_sources(false),
             crate::sim::touch_log::Touched::Ids(ref list) if list.is_empty()
         ));
         assert!(matches!(
             sim.substrate
                 .entities
-                .take_touched(crate::sim::entity_store::TouchReader::ExpiryListeners),
+                .take_expiry_touches_for_test(),
             crate::sim::touch_log::Touched::Ids(ref list) if list.is_empty()
         ));
     }

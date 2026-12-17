@@ -9,13 +9,13 @@ use smallvec::SmallVec;
 use super::follow_ups::AnimFollowUp;
 use super::{AnimId, AnimObject, AnimRemap, AnimWorldCoord};
 use crate::sim::intern::InternedId;
-use crate::sim::touch_log::{TouchLogs, Touched};
+use crate::sim::touch_log::{TouchLog, Touched};
 use crate::util::lookup_hash::{LookupMap, LookupSet};
 use vera20k_sim_order::sim::{LOCAL_ANIM_ID_BASE, is_local_anim_id};
 use vera20k_sim_storage::sim::dense_id_map::DenseIdMap;
 
 /// Animation objects by id. Every `&mut AnimObject` goes through the store,
-/// which notes it in a touch log for each [`AnimTouchReader`].
+/// which records it for the pointer-expiry index.
 pub struct AnimStore {
     anims: DenseIdMap<AnimObject>,
     /// VERA-only: how many stored anims name each owner at `+0xCC`
@@ -27,12 +27,12 @@ pub struct AnimStore {
     owner_counts: LookupMap<u64, u32>,
     /// Which anims may have changed since each reader last took its log
     /// ([`Self::take_touched`]). Transient: never saved, compared or hashed.
-    touched: TouchLogs<{ AnimTouchReader::COUNT }>,
+    touched: TouchLog,
     /// Which anims may draw differently since the presentation last took the
     /// log ([`Self::take_looks`]): stored, or given a new colour remap or, by
     /// [`Self::note_look`], a new type. The simulation never reads it; never
     /// saved, compared or hashed.
-    looks: TouchLogs<1>,
+    looks: TouchLog,
     /// The local anims, which only this game runs and draws: a LAN or online
     /// MoveFlash, which `FootClass::ClickedAction_Cell` moves out of
     /// AnimClass::Array (`0x00A8E9A8`) into its own list (`0x00A83E00`,
@@ -69,18 +69,6 @@ pub struct AnimStore {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EffectAnims {
     presentation: bool,
-}
-
-/// A product derived from the anims that re-derives from the touch log.
-/// Each reads its own log, so one reader's take leaves the others' intact.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum AnimTouchReader {
-    /// The pointer-expiry broadcast's listener index.
-    ExpiryListeners = 0,
-}
-
-impl AnimTouchReader {
-    const COUNT: usize = 1;
 }
 
 impl AnimStore {
@@ -316,8 +304,8 @@ impl AnimStore {
         Self {
             anims,
             owner_counts,
-            touched: TouchLogs::everything(),
-            looks: TouchLogs::everything(),
+            touched: TouchLog::default(),
+            looks: TouchLog::default(),
             local: DenseIdMap::new(),
             presented_owners: LookupMap::default(),
             next_local: LOCAL_ANIM_ID_BASE,
@@ -543,14 +531,14 @@ impl AnimStore {
         self.anims.nth_key(index)
     }
 
-    /// Take `reader`'s touch log, leaving it empty.
-    pub(crate) fn take_touched(&mut self, reader: AnimTouchReader) -> Touched {
-        self.touched.take(reader as usize)
+    /// Take the pointer-expiry log, leaving it empty.
+    pub(crate) fn take_touched(&mut self) -> Touched {
+        self.touched.take()
     }
 
     /// Take the look log, leaving it empty.
     pub(crate) fn take_looks(&mut self) -> Touched {
-        self.looks.take(0)
+        self.looks.take()
     }
 
     /// Note that an in-place write gave `id` a new type.

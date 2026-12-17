@@ -683,7 +683,7 @@ pub struct TerrainObjectStore {
     #[serde(default)]
     vein_anim_attached: BTreeSet<(u16, u16)>,
     #[serde(skip)]
-    touched: crate::sim::touch_log::TouchLogs<1>,
+    touched: crate::sim::touch_log::TouchLog,
     /// Derived movement-cache invalidation; membership changes count even
     /// when a surviving cell head has the same occupation mask.
     #[serde(skip)]
@@ -704,7 +704,7 @@ impl Default for TerrainObjectStore {
             veinhole_centers: BTreeMap::new(),
             veinhole_centers_dirty: false,
             vein_anim_attached: BTreeSet::new(),
-            touched: crate::sim::touch_log::TouchLogs::default(),
+            touched: crate::sim::touch_log::TouchLog::default(),
             membership_epoch: 0,
         }
     }
@@ -981,7 +981,7 @@ impl TerrainObjectStore {
     }
 
     pub(crate) fn take_touched(&mut self) -> crate::sim::touch_log::Touched {
-        self.touched.take(0)
+        self.touched.take()
     }
 
     pub(crate) fn membership_epoch(&self) -> u64 {

@@ -5,7 +5,7 @@
 //! Turn-local edits. Each operation applies the actor's clock, movement
 //! or presentation change together with the required wake and dirty marks.
 
-use super::{EntitySlot, EntityStore, TouchReader};
+use super::{EntitySlot, EntityStore};
 use crate::map::entities::EntityCategory;
 
 impl EntityStore {
@@ -288,14 +288,7 @@ impl EntityStore {
             return;
         };
         let idx = slot.index();
-        let broad = self.cols.classes.live(idx) != EntityCategory::Structure;
-        self.touched.note_reader_kind_at(
-            TouchReader::BlockerPlane as usize,
-            stable_id,
-            idx,
-            broad,
-            self.cols.slots.len(),
-        );
+        self.note_blocker_source(stable_id, idx);
         self.cols.rest.wake_preserving_steady(idx);
         self.cols
             .hot

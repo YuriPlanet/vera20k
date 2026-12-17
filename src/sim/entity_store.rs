@@ -66,7 +66,7 @@ pub use views::ChecksumColumns;
 use crate::map::entities::EntityCategory;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
-use crate::sim::touch_log::{TouchLogs, Touched};
+use crate::sim::touch_log::{TouchLog, Touched};
 
 pub(crate) use vera20k_sim_world::sim::authority_tokens::{
     AirMembershipAuthority, AnimHolderAuthority, OwnerChangeAuthority, UnreadNamesAuthority,
@@ -89,14 +89,14 @@ pub struct EntityStore {
     #[cfg(any(test, feature = "test-support"))]
     lookups: [std::sync::atomic::AtomicU64; 2],
     /// Which entities may have changed since each reader last took its log
-    /// ([`Self::take_touched`]). Every route to a `&mut GameEntity` goes
+    /// ([`Self::take_blocker_sources`], [`Self::take_unread_names`]). Every route to a `&mut GameEntity` goes
     /// through the store, so an entity missing from a log has not changed,
     /// but for the mission AI counter and a building's tint sample, which
     /// change every frame and no reader derives from
     /// ([`Self::count_mission_ai_visit`], [`Self::capture_building_tint_sample`]),
     /// and the name note the pointer-expiry index alone reads and forgets
     /// ([`Self::take_unread_names`]).
-    touched: TouchLogs<{ TouchReader::COUNT }>,
+    touched: EntityChanges,
     /// Entry queries cache by slot. Their invalidations use the same domain.
     blocker_changes: blocker_changes::BlockerChanges,
     /// Which entities may draw differently since the presentation last took
@@ -104,7 +104,7 @@ pub struct EntityStore {
     /// disguise. [`Self::insert`] and [`Self::change_owner`] note it, and the
     /// in-place type and disguise writers call [`Self::note_look`]. The
     /// simulation never reads it; never saved, compared or hashed.
-    looks: TouchLogs<1>,
+    looks: TouchLog,
     /// The empty stand-in of a presentation copy of the world
     /// ([`Self::detached`]), whose objects are in the presentation frame
     /// instead. Debug builds refuse reads of it.
@@ -145,19 +145,38 @@ struct Columns {
     hot: components::HotComponents,
 }
 
-/// A product derived from the entities that re-derives from the touch log.
-/// Each reads its own log, so one reader's take leaves the others' intact.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum TouchReader {
-    /// The movement pass's kept blocker plane.
-    BlockerPlane = 0,
-    /// The pointer-expiry broadcast's listener index, which re-reads only
-    /// the noted entities among those logged ([`EntityStore::take_unread_names`]).
-    ExpiryListeners = 1,
+/// Only the entity store decides which mutations affect each reader.
+/// A building-only plane still needs unclassified inserts and removals.
+#[derive(Debug, Default)]
+struct EntityChanges {
+    blockers: TouchLog,
+    expiry: TouchLog,
+    buildings_only: bool,
+    #[cfg(any(test, feature = "test-support"))]
+    hand_outs: u64,
 }
 
-impl TouchReader {
-    const COUNT: usize = 2;
+impl EntityChanges {
+    #[inline]
+    fn record_access(&mut self) {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.hand_outs += 1;
+        }
+    }
+
+    fn note_all(&mut self) {
+        self.record_access();
+        self.blockers.note_all();
+        self.expiry.note_all();
+    }
+
+    #[inline]
+    fn note(&mut self, id: u64, stored: usize) {
+        self.record_access();
+        self.blockers.note(id, stored);
+        self.expiry.note(id, stored);
+    }
 }
 
 impl Clone for EntityStore {
@@ -222,47 +241,38 @@ impl EntityStore {
         Some(item)
     }
 
-    /// Take `reader`'s touch log, leaving it empty.
-    pub(crate) fn take_touched(&mut self, reader: TouchReader) -> Touched {
-        self.touched.take(reader as usize)
+    /// The current plane chooses the sources for the next update. Switching
+    /// overlay mode always rebuilds the plane before it consumes a narrower log.
+    pub(crate) fn take_blocker_sources(&mut self, buildings_only: bool) -> Touched {
+        self.touched.buildings_only = buildings_only;
+        self.touched.blockers.take()
     }
 
-    /// Whether `reader`'s touch log keeps only buildings' hand-outs from now
-    /// on ([`TouchLogs::set_narrow`]): the blocker plane's, while only
-    /// buildings are its sources. A store hands out most objects through
-    /// [`Self::get_mut`], [`Self::get_mut_if`] and [`walks::EntryMut::into_mut`],
-    /// which say which are buildings; any other hand-out is noted in every log.
-    pub(crate) fn narrow_touched(&mut self, reader: TouchReader, narrow: bool) {
-        self.touched.set_narrow(reader as usize, narrow);
-    }
-
-    /// Note the hand-out of `stable_id`, stored in `slot`, in the touch logs,
-    /// where every object but a building is broad ([`Self::narrow_touched`]).
-    /// Repeated hand-outs from one slot name it once until the log's reader
-    /// takes it.
     #[inline]
     fn note_hand_out(&mut self, stable_id: u64, slot: usize) {
-        self.blocker_changes.mark(slot);
-        let broad = self.cols.classes.live(slot) != EntityCategory::Structure;
+        self.note_hand_out_without_expiry(stable_id, slot);
         self.touched
-            .note_kind_at(stable_id, slot, broad, self.cols.slots.len());
+            .expiry
+            .note_at(stable_id, slot, self.cols.slots.len());
     }
 
-    /// Note a mutable write to `stable_id` at `slot` for every touch reader
-    /// except `TouchReader::ExpiryListeners`. Callers MUST guarantee no
-    /// pointer-expiry id (`GameEntity::note_names` / `names_unread`) is written.
+    /// The caller guarantees that the write cannot change a reference
+    /// tracked by the pointer-expiry index.
     #[inline]
     fn note_hand_out_without_expiry(&mut self, stable_id: u64, slot: usize) {
-        let broad = self.cols.classes.live(slot) != EntityCategory::Structure;
-        let stored = self.cols.slots.len();
-        self.touched.note_reader_kind_at(
-            TouchReader::BlockerPlane as usize,
-            stable_id,
-            slot,
-            broad,
-            stored,
-        );
+        self.note_blocker_source(stable_id, slot);
         self.blocker_changes.mark(slot);
+    }
+
+    #[inline]
+    fn note_blocker_source(&mut self, id: u64, slot: usize) {
+        self.touched.record_access();
+        if !self.touched.buildings_only || self.cols.classes.live(slot) == EntityCategory::Structure
+        {
+            self.touched
+                .blockers
+                .note_at(id, slot, self.cols.slots.len());
+        }
     }
 
     /// The hot column changed a fact used by movement entry queries.
@@ -288,7 +298,7 @@ impl EntityStore {
     /// forgetting the transient note neither wakes an object nor notes it in
     /// the logs or the lookup counts.
     pub(crate) fn take_unread_names(&mut self) -> Touched {
-        let logged = self.touched.take(TouchReader::ExpiryListeners as usize);
+        let logged = self.touched.expiry.take();
         let cols = &mut self.cols;
         match logged {
             Touched::All => {
@@ -332,7 +342,7 @@ impl EntityStore {
 
     /// Take the look log, leaving it empty.
     pub(crate) fn take_looks(&mut self) -> Touched {
-        self.looks.take(0)
+        self.looks.take()
     }
 
     /// Note that an in-place write changed how `stable_id` draws: its type
@@ -388,7 +398,7 @@ impl EntityStore {
     /// How many mutable hand-outs the store has made (test builds only).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn hand_outs(&self) -> u64 {
-        self.touched.hand_outs()
+        self.touched.hand_outs
     }
 
     /// How many lookups by id the store has answered, and how many of them

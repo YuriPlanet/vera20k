@@ -1,6 +1,6 @@
 //! Tests for the entity store: its walks, columns, sleep and pass stamps.
 
-use super::{EntitySlot, EntityStore, HotRow, TouchReader};
+use super::{EntitySlot, EntityStore, HotRow};
 use crate::map::entities::EntityCategory;
 use crate::sim::estimated_health::EstimatedHealth;
 use crate::sim::game_entity::{GameEntity, GameEntityWireRef};
@@ -458,8 +458,8 @@ fn logged(store: &mut EntityStore) -> [BTreeSet<u64>; 3] {
         Touched::All => panic!("a log of ids"),
     };
     [
-        set(store.take_touched(TouchReader::BlockerPlane)),
-        set(store.take_touched(TouchReader::ExpiryListeners)),
+        set(store.take_blocker_sources(false)),
+        set(store.take_expiry_touches_for_test()),
         set(store.take_looks()),
     ]
 }
@@ -766,29 +766,29 @@ fn generational_slots_reject_removal_replacement_compaction_and_reuse() {
 #[test]
 fn touch_logs_name_each_handed_out_id_once_per_take() {
     let mut store = store_of(1..=8);
-    store.take_touched(TouchReader::BlockerPlane);
-    store.take_touched(TouchReader::ExpiryListeners);
+    store.take_blocker_sources(false);
+    store.take_expiry_touches_for_test();
     for id in [3, 5, 3, 3, 8, 5, 3] {
         store.get_mut(id);
     }
     assert_eq!(
-        store.take_touched(TouchReader::ExpiryListeners),
+        store.take_expiry_touches_for_test(),
         Touched::Ids(vec![3, 5, 8])
     );
     assert_eq!(
-        store.take_touched(TouchReader::BlockerPlane),
+        store.take_blocker_sources(false),
         Touched::Ids(vec![3, 5, 8])
     );
     for id in [5, 3, 5] {
         store.get_mut(id);
     }
     assert_eq!(
-        store.take_touched(TouchReader::ExpiryListeners),
+        store.take_expiry_touches_for_test(),
         Touched::Ids(vec![5, 3])
     );
 
     let mut store = store_of(1..=300);
-    store.take_touched(TouchReader::ExpiryListeners);
+    store.take_expiry_touches_for_test();
     let mut written = BTreeSet::new();
     let mut next_id = 301;
     let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
@@ -818,7 +818,7 @@ fn touch_logs_name_each_handed_out_id_once_per_take() {
                 next_id += 1;
             }
             _ => {
-                let Touched::Ids(ids) = store.take_touched(TouchReader::ExpiryListeners) else {
+                let Touched::Ids(ids) = store.take_expiry_touches_for_test() else {
                     panic!("step {step}: a log of ids");
                 };
                 let logged: BTreeSet<u64> = ids.iter().copied().collect();
@@ -840,8 +840,8 @@ fn warming_by_slot_reads_and_wakes_nothing() {
     store.sleep_until(5, 50, 1);
     store.count_mission_ai_visit(5);
     store.set_quiet(8);
-    store.take_touched(TouchReader::BlockerPlane);
-    store.take_touched(TouchReader::ExpiryListeners);
+    store.take_blocker_sources(false);
+    store.take_expiry_touches_for_test();
     store.take_looks();
     let slots: Vec<_> = ids
         .iter()
@@ -887,8 +887,8 @@ fn counting_a_visit_and_ticking_its_stage_at_once_matches_the_two_calls() {
         apart.set_quiet(8);
         let mut once = apart.clone();
         for store in [&mut apart, &mut once] {
-            store.take_touched(TouchReader::BlockerPlane);
-            store.take_touched(TouchReader::ExpiryListeners);
+            store.take_blocker_sources(false);
+            store.take_expiry_touches_for_test();
             store.take_looks();
             store.begin_pass();
         }
@@ -1071,8 +1071,8 @@ fn non_expiry_slot_mutations_notify_blocker_plane_without_flooding_expiry_listen
     let mut store = EntityStore::new();
     store.insert(GameEntity::test_default(10, "MTNK", "Americans", 2, 2));
     store.insert(GameEntity::test_default(20, "E1", "Americans", 3, 3));
-    let _ = store.take_touched(TouchReader::BlockerPlane);
-    let _ = store.take_touched(TouchReader::ExpiryListeners);
+    let _ = store.take_blocker_sources(false);
+    let _ = store.take_expiry_touches_for_test();
 
     let s10 = store.slot_of(10).unwrap();
     let s20 = store.slot_of(20).unwrap();
@@ -1082,20 +1082,17 @@ fn non_expiry_slot_mutations_notify_blocker_plane_without_flooding_expiry_listen
     store.apply_pure_infantry_turn_at_slot(s20, 20, 10, false, true, None, None);
 
     assert_eq!(
-        store.take_touched(TouchReader::BlockerPlane),
+        store.take_blocker_sources(false),
         Touched::Ids(vec![10, 20])
     );
     assert_eq!(
-        store.take_touched(TouchReader::ExpiryListeners),
+        store.take_expiry_touches_for_test(),
         Touched::Ids(Vec::new())
     );
 
     // Ordinary get_mut still notifies ExpiryListeners.
     let _ = store.get_mut(10).unwrap();
-    assert_eq!(
-        store.take_touched(TouchReader::ExpiryListeners),
-        Touched::Ids(vec![10])
-    );
+    assert_eq!(store.take_expiry_touches_for_test(), Touched::Ids(vec![10]));
 }
 
 #[test]
@@ -1304,8 +1301,8 @@ fn conditional_clock_edits_look_up_once_and_leave_refused_rows_asleep() {
         store.sleep_until(id, 50, 0);
     }
     store.begin_pass();
-    store.take_touched(TouchReader::BlockerPlane);
-    store.take_touched(TouchReader::ExpiryListeners);
+    store.take_blocker_sources(false);
+    store.take_expiry_touches_for_test();
     let count = store.lookups_for_test().0;
     assert!(store.airstrike_tint_mut_if(1, |_| false).is_none());
     assert!(store.unit_firing_counter_mut_if(2, |_| true).is_some());
@@ -1313,14 +1310,20 @@ fn conditional_clock_edits_look_up_once_and_leave_refused_rows_asleep() {
     assert_eq!(store.sleeping_count(), 1);
     assert!(!store.written_this_pass(1));
     assert!(store.written_this_pass(2));
-    for reader in [TouchReader::BlockerPlane, TouchReader::ExpiryListeners] {
-        assert_eq!(store.take_touched(reader), Touched::Ids(vec![]));
+    for changes in [
+        store.take_blocker_sources(false),
+        store.take_expiry_touches_for_test(),
+    ] {
+        assert_eq!(changes, Touched::Ids(vec![]));
     }
 
     assert!(store.get_mut_with_health(1).is_some());
     assert_eq!(store.sleeping_count(), 0);
-    for reader in [TouchReader::BlockerPlane, TouchReader::ExpiryListeners] {
-        assert_eq!(store.take_touched(reader), Touched::Ids(vec![1]));
+    for changes in [
+        store.take_blocker_sources(false),
+        store.take_expiry_touches_for_test(),
+    ] {
+        assert_eq!(changes, Touched::Ids(vec![1]));
     }
 }
 
@@ -1342,4 +1345,35 @@ fn pass_wrap_clears_stamps_and_new_rows_inherit_the_current_pass() {
     assert!(store.written_this_pass(2));
     assert!(store.unchanged_in_pass(3));
     assert_eq!(store.clone().current_pass(), 0);
+}
+
+#[test]
+fn the_blocker_filter_never_filters_pointer_expiry_or_unclassified_edits() {
+    let mut store = EntityStore::new();
+    store.insert(GameEntity::test_default(3, "MTNK", "Americans", 2, 2));
+    store.insert(GameEntity::test_default_of_category(
+        5,
+        "GAPOWR",
+        "Americans",
+        2,
+        3,
+        EntityCategory::Structure,
+    ));
+    assert_eq!(store.take_blocker_sources(true), Touched::All);
+    assert_eq!(store.take_expiry_touches_for_test(), Touched::All);
+    let before = store.hand_outs();
+    for id in [3, 5, 3] {
+        let _ = store.get_mut(id).unwrap();
+    }
+    assert_eq!(store.hand_outs() - before, 3);
+    assert_eq!(store.take_blocker_sources(false), Touched::Ids(vec![5]));
+    assert_eq!(
+        store.take_expiry_touches_for_test(),
+        Touched::Ids(vec![3, 5])
+    );
+    let _ = store.get_mut(3).unwrap();
+    assert_eq!(store.take_blocker_sources(true), Touched::Ids(vec![3]));
+    store.remove(3);
+    assert_eq!(store.take_blocker_sources(true), Touched::Ids(vec![3]));
+    assert_eq!(store.take_expiry_touches_for_test(), Touched::Ids(vec![3]));
 }

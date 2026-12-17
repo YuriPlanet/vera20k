@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::entity_store::{EntityStore, HotStatus, TouchReader};
+use crate::sim::entity_store::{EntityStore, HotStatus};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -124,9 +124,7 @@ impl MovementPassCache {
             rules: rules.serial(),
         };
         let retained_foot = key.retained_foot;
-        let touched = entities.take_touched(TouchReader::BlockerPlane);
-        // A change of overlay mode rebuilds the plane before the narrower log is reused.
-        entities.narrow_touched(TouchReader::BlockerPlane, retained_foot);
+        let touched = entities.take_blocker_sources(retained_foot);
         match (self.entry.as_mut(), touched) {
             (Some(entry), Touched::Ids(ids)) if entry.key == key => {
                 for id in ids {

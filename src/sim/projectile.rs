@@ -59,7 +59,7 @@ use crate::map::resolved_terrain::{ResolvedTerrainGrid, SharedCellDummy};
 use crate::sim::anim_class::AnimId;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::rng::SimRng;
-use crate::sim::touch_log::{TouchLogs, Touched};
+use crate::sim::touch_log::{TouchLog, Touched};
 
 /// The warhead ID the AI's impact compares against (`0x0081AF98`).
 const NUKE_WARHEAD: &str = "NUKE";
@@ -1816,7 +1816,7 @@ pub struct ProjectileStore {
     /// reader: the pointer-expiry listener index. Transient: never saved,
     /// compared or hashed.
     #[serde(skip)]
-    touched: TouchLogs<1>,
+    touched: TouchLog,
 }
 
 impl ProjectileStore {
@@ -1998,7 +1998,7 @@ impl ProjectileStore {
 
     /// Take the touch log, leaving it empty.
     pub(crate) fn take_touched(&mut self) -> Touched {
-        self.touched.take(0)
+        self.touched.take()
     }
 
     /// BulletClass::LoseTarget468430 changes only +10C. Its world query is

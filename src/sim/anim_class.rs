@@ -116,9 +116,9 @@ pub(crate) use spawn::trigger_meteor_shower;
 pub(crate) use spawn::trigger_play_anim_at_waypoint;
 pub(crate) use spawn::{AnimConstructorInput, anim_constructor_draws};
 pub use store::AnimStore;
+pub(crate) use store::EffectAnims;
 pub(crate) use store::effect_anims_presented;
 pub use store::present_effect_anims;
-pub(crate) use store::{AnimTouchReader, EffectAnims};
 pub(crate) use vera20k_sim_order::sim::is_local_anim_id;
 
 #[cfg(all(test, tests_sim_a_b))]

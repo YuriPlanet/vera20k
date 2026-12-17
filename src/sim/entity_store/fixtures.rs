@@ -28,6 +28,12 @@ macro_rules! fixture_access {
 }
 
 impl EntityStore {
+    /// Observe the raw hand-outs before the expiry reader filters by changed names.
+    #[cfg(test)]
+    pub(crate) fn take_expiry_touches_for_test(&mut self) -> super::Touched {
+        self.touched.expiry.take()
+    }
+
     pub fn get_mut_with_passive_scan_for_test(
         &mut self,
         stable_id: u64,

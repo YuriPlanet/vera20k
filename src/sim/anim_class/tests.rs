@@ -1007,17 +1007,16 @@ fn anim_store_saves_as_before_and_notes_every_hand_out() {
     );
 
     // Nothing has been derived from a fresh store yet.
-    let keys = AnimTouchReader::ExpiryListeners;
-    assert_eq!(store.take_touched(keys), Touched::All);
+    assert_eq!(store.take_touched(), Touched::All);
     assert!(store.get(id).is_some());
-    assert_eq!(store.take_touched(keys), Touched::Ids(Vec::new()));
+    assert_eq!(store.take_touched(), Touched::Ids(Vec::new()));
     store.get_mut(id).unwrap().z_adjust += 1;
     let removed = store.remove(id).unwrap();
     store.insert(removed);
-    assert_eq!(store.take_touched(keys), Touched::Ids(vec![id]));
-    assert_eq!(store.clone().take_touched(keys), Touched::All);
+    assert_eq!(store.take_touched(), Touched::Ids(vec![id]));
+    assert_eq!(store.clone().take_touched(), Touched::All);
     let _ = store.values_mut().count();
-    assert_eq!(store.take_touched(keys), Touched::All);
+    assert_eq!(store.take_touched(), Touched::All);
 }
 
 /// `AnimClass::AnimClass @ 0x00421EA0`'s `RandomRate=` pick and `Bouncer=`
