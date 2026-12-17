@@ -4128,49 +4128,73 @@ pub struct KratosAeExtraFire {
     pub enabled: bool,
     pub primary: Vec<String>,
     pub secondary: Vec<String>,
-    pub weapon_x: Vec<String>,
+    pub elite_primary: Vec<String>,
+    pub elite_secondary: Vec<String>,
+    /// `ExtraFire.WeaponN` lists keyed by the zero-based weapon slot `N-1`.
+    pub weapon_x: BTreeMap<i32, Vec<String>>,
+    /// `ExtraFire.EliteWeaponN` lists keyed by the zero-based weapon slot `N-1`.
+    pub elite_weapon_x: BTreeMap<i32, Vec<String>>,
 }
 
 impl KratosAeExtraFire {
     fn read(&self, section: &IniSection) -> Self {
         let title = "ExtraFire.";
-        let activation = KratosAeActivation::read(section, title, &self.activation);
-        let primary = section
-            .read_list(&format!("{title}Primary"), LIST_CAP)
-            .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
-            .unwrap_or_else(|| self.primary.clone());
-        let secondary = section
-            .read_list(&format!("{title}Secondary"), LIST_CAP)
-            .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
-            .unwrap_or_else(|| self.secondary.clone());
-        let elite_primary: Vec<String> = section
-            .read_list(&format!("{title}ElitePrimary"), LIST_CAP)
-            .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
-            .unwrap_or_default();
-        let mut weapon_x: Vec<String> = Vec::new();
-        for index in 1..=128 {
-            if let Some(tokens) = section.read_list(&format!("{title}Weapon{index}"), LIST_CAP) {
-                for token in tokens {
-                    if !token.is_empty() {
-                        weapon_x.push(token.to_owned());
+        let mut activation = KratosAeActivation::read(section, title, &self.activation);
+        let read_list = |key: &str, prior: &[String]| -> Vec<String> {
+            section
+                .read_list(key, LIST_CAP)
+                .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                .unwrap_or_else(|| prior.to_vec())
+        };
+        let primary = read_list(&format!("{title}Primary"), &self.primary);
+        let secondary = read_list(&format!("{title}Secondary"), &self.secondary);
+        let elite_primary = read_list(&format!("{title}ElitePrimary"), &self.elite_primary);
+        let elite_secondary = read_list(&format!("{title}EliteSecondary"), &self.elite_secondary);
+        let read_weapon_x = |prefix: &str, prior: &BTreeMap<i32, Vec<String>>| {
+            let mut map = BTreeMap::new();
+            for index in 1..=128 {
+                if let Some(tokens) =
+                    section.read_list(&format!("{title}{prefix}Weapon{index}"), LIST_CAP)
+                {
+                    let names: Vec<String> = tokens
+                        .into_iter()
+                        .filter(|token| !token.is_empty())
+                        .map(str::to_owned)
+                        .collect();
+                    if !names.is_empty() {
+                        map.insert(index - 1, names);
                     }
                 }
             }
-        }
-        if weapon_x.is_empty() {
-            weapon_x = self.weapon_x.clone();
-        }
+            if map.is_empty() { prior.clone() } else { map }
+        };
+        let weapon_x = read_weapon_x("", &self.weapon_x);
+        let elite_weapon_x = read_weapon_x("Elite", &self.elite_weapon_x);
         let enabled = !primary.is_empty()
             || !secondary.is_empty()
+            || !elite_primary.is_empty()
+            || !elite_secondary.is_empty()
             || !weapon_x.is_empty()
-            || !elite_primary.is_empty();
+            || !elite_weapon_x.is_empty();
+        // Like `FireSuper`, the module's own weapon lists turn it on; the
+        // `EffectData::Enable` key remains the shared gate.
+        activation.enabled = enabled;
         Self {
             activation,
             enabled,
             primary,
             secondary,
+            elite_primary,
+            elite_secondary,
             weapon_x,
+            elite_weapon_x,
         }
+    }
+
+    pub fn elite_enabled(&self) -> bool {
+        !self.elite_primary.is_empty()
+            || !self.elite_secondary.is_empty()
+            || !self.elite_weapon_x.is_empty()
     }
 }
 
@@ -5027,12 +5051,56 @@ impl KratosAeWarhead {
     }
 }
 
+/// Kratos `WeaponTypeExt::TypeData` as `AttachFireData`: the flags used by
+/// `AttachFire::FireCustomWeapon` consumers such as `ExtraFire`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeAttachFireRules {
+    pub check_rof: bool,
+    pub check_range: bool,
+    pub only_fire_in_transport: bool,
+    pub use_alternate_flh: bool,
+    pub feedback: bool,
+}
+
+impl Default for KratosAeAttachFireRules {
+    fn default() -> Self {
+        Self {
+            check_rof: true,
+            check_range: false,
+            only_fire_in_transport: false,
+            use_alternate_flh: false,
+            feedback: false,
+        }
+    }
+}
+
+impl KratosAeAttachFireRules {
+    pub fn read(section: &IniSection, current: &Self) -> Self {
+        // Upstream `AttachFireData::Read`: `UseROF` first, then `CheckROF`
+        // overrides it when present.
+        let check_rof = section.read_bool("AttachFire.UseROF", current.check_rof);
+        let check_rof = section.read_bool("AttachFire.CheckROF", check_rof);
+        Self {
+            check_rof,
+            check_range: section.read_bool("AttachFire.CheckRange", current.check_range),
+            only_fire_in_transport: section.read_bool(
+                "AttachFire.OnlyFireInTransport",
+                current.only_fire_in_transport,
+            ),
+            use_alternate_flh: section
+                .read_bool("AttachFire.UseAlternateFLH", current.use_alternate_flh),
+            feedback: section.read_bool("AttachFire.Feedback", current.feedback),
+        }
+    }
+}
+
 /// Shared assign keys plus the weapon `Feedback*` groups. Kept together so
 /// `WeaponType` stores one value rather than two extension blocks.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KratosAeWeaponRules {
     pub assign: KratosAeAssign,
     pub feedback: BTreeMap<i32, KratosAeFeedback>,
+    pub attach_fire: KratosAeAttachFireRules,
 }
 
 impl Default for KratosAeWeaponRules {
@@ -5040,6 +5108,7 @@ impl Default for KratosAeWeaponRules {
         Self {
             assign: KratosAeAssign::default(),
             feedback: BTreeMap::new(),
+            attach_fire: KratosAeAttachFireRules::default(),
         }
     }
 }
@@ -5047,6 +5116,7 @@ impl Default for KratosAeWeaponRules {
 impl KratosAeWeaponRules {
     pub fn read(section: &IniSection, current: &Self) -> Self {
         let assign = KratosAeAssign::read(section, &current.assign);
+        let attach_fire = KratosAeAttachFireRules::read(section, &current.attach_fire);
         let mut feedback = current.feedback.clone();
         let plain = KratosAeFeedback::default().read(section, "Feedback.");
         if plain.activation.enabled {
@@ -5065,11 +5135,17 @@ impl KratosAeWeaponRules {
                 feedback.remove(&index);
             }
         }
-        Self { assign, feedback }
+        Self {
+            assign,
+            feedback,
+            attach_fire,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.assign.is_empty() && self.feedback.is_empty()
+        self.assign.is_empty()
+            && self.feedback.is_empty()
+            && self.attach_fire == KratosAeAttachFireRules::default()
     }
 }
 

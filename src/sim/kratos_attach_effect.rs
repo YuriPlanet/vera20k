@@ -6976,15 +6976,43 @@ impl Simulation {
         );
     }
 
-    /// Kratos `FireSuperEffect::OnFire`: a successful shot lets each active
-    /// holder AE launch its configured SuperWeapons when its weapon index and
-    /// `Reload` timer admit it.
+    /// Kratos `FireSuperEffect::OnFire` / `ExtraFireEffect::OnFire`: a
+    /// successful shot lets each active holder AE launch its configured
+    /// SuperWeapons and extra weapons when its weapon index and timers admit
+    /// it. Existing callers without a target use the target cell.
+    #[cfg(test)]
     pub(crate) fn kratos_ae_on_fire(
         &mut self,
         holder: u64,
         weapon_index: i32,
         host_cell: (u16, u16),
         target_cell: (u16, u16),
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) {
+        self.kratos_ae_on_fire_target(
+            holder,
+            weapon_index,
+            host_cell,
+            target_cell,
+            crate::sim::combat::TargetKind::Cell(target_cell.0, target_cell.1),
+            true,
+            rules,
+            overlay_registry,
+            effects,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn kratos_ae_on_fire_target(
+        &mut self,
+        holder: u64,
+        weapon_index: i32,
+        host_cell: (u16, u16),
+        target_cell: (u16, u16),
+        target: crate::sim::combat::TargetKind,
+        allow_extra_fire: bool,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut crate::sim::world::FrameEffects<'_>,
@@ -7004,61 +7032,168 @@ impl Simulation {
         }
         let host_elite = crate::sim::combat::gattling::is_elite(entity);
         let state = entity.kratos_attach_effects().clone();
+        let in_transport = entity.passenger_role().inside_transport_id().is_some();
+        let weapon_count = self
+            .substrate
+            .entities
+            .get(holder)
+            .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
+            .map(|object| object.weapon_count)
+            .unwrap_or(0);
         let types = rules.kratos_attach_effect_types().types();
         let civilian =
             crate::sim::world::house_type_is_civilian(&self.interner, &self.houses, owner, rules);
+        let frame_i32 = self.session.binary_frame().min(i32::MAX as u32) as i32;
+        let rof_multiplier = state.stats.rof.max(0.0)
+            * self
+                .substrate
+                .entities
+                .get(holder)
+                .map(|entity| {
+                    let mut mult = entity.effect_rof_multiplier().max(0.0);
+                    if let Some(obj) = self.interner.object_type(entity.type_ref(), rules) {
+                        let rank =
+                            crate::sim::combat::veterancy::rank_from_u16(entity.veterancy.rank());
+                        if crate::sim::combat::veterancy::has_weapon_ability(
+                            rank,
+                            obj,
+                            crate::rules::object_type::Ability::Rof,
+                        ) {
+                            mult *= rules.general.veteran_rof;
+                        }
+                    }
+                    if let Some(house) = self.houses.get(&entity.owner()) {
+                        mult *= f64::from_bits(house.rof_bias().bits());
+                    }
+                    mult
+                })
+                .unwrap_or(1.0);
         let mut launches: Vec<(String, bool, (u16, u16))> = Vec::new();
         let mut updates: Vec<(usize, Option<i32>, bool)> = Vec::new();
+        // `(instance, weapon, target, weapon index, check_range, rof key, rof ticks)`
+        let mut extra_fires: Vec<(
+            usize,
+            String,
+            crate::sim::combat::TargetKind,
+            i32,
+            bool,
+            Option<(String, i32)>,
+        )> = Vec::new();
         for (idx, instance) in state.instances.iter().enumerate() {
-            if !instance.started || instance.ended || instance.fire_super_reload > 0 {
+            if !instance.started || instance.ended {
                 continue;
             }
             let Some(effect) = types.get(instance.type_index) else {
                 continue;
             };
-            let data = &effect.residual.fire_super;
-            if !data.enabled || !data.activation.enabled {
-                continue;
-            }
-            let (types, chances, weapon_cfg, to_target, real_launch, reload) = if host_elite {
-                (
-                    &data.elite_types,
-                    &data.elite_chances,
-                    data.elite_weapon_index,
-                    data.elite_to_target,
-                    data.elite_real_launch,
-                    data.elite_reload,
-                )
-            } else {
-                (
-                    &data.types,
-                    &data.chances,
-                    data.weapon_index,
-                    data.to_target,
-                    data.real_launch,
-                    data.reload,
-                )
-            };
-            if weapon_cfg >= 0 && weapon_cfg != weapon_index {
-                continue;
-            }
-            if data.activation.deactive_when_civilian && civilian {
-                continue;
-            }
-            let cell = if to_target { target_cell } else { host_cell };
-            for (index, name) in types.iter().enumerate() {
-                let chance = chances.get(index).copied().unwrap_or(1.0);
-                if !kratos_bingo(&mut self.scenario_rng, chance) {
-                    continue;
+            if instance.fire_super_reload <= 0 {
+                let data = &effect.residual.fire_super;
+                if data.enabled
+                    && data.activation.enabled
+                    && !(data.activation.deactive_when_civilian && civilian)
+                {
+                    let (types, chances, weapon_cfg, to_target, real_launch, reload) = if host_elite
+                    {
+                        (
+                            &data.elite_types,
+                            &data.elite_chances,
+                            data.elite_weapon_index,
+                            data.elite_to_target,
+                            data.elite_real_launch,
+                            data.elite_reload,
+                        )
+                    } else {
+                        (
+                            &data.types,
+                            &data.chances,
+                            data.weapon_index,
+                            data.to_target,
+                            data.real_launch,
+                            data.reload,
+                        )
+                    };
+                    if (weapon_cfg < 0 || weapon_cfg == weapon_index)
+                        && !(data.activation.deactive_when_civilian && civilian)
+                    {
+                        let cell = if to_target { target_cell } else { host_cell };
+                        for (index, name) in types.iter().enumerate() {
+                            let chance = chances.get(index).copied().unwrap_or(1.0);
+                            if !kratos_bingo(&mut self.scenario_rng, chance) {
+                                continue;
+                            }
+                            launches.push((name.clone(), real_launch, cell));
+                        }
+                        let count = instance.trigger_count + 1;
+                        let triggered_times = data.activation.triggered_times;
+                        let triggered = triggered_times > 0 && count >= triggered_times;
+                        updates.push((idx, (reload > 0).then_some(reload), triggered));
+                    }
                 }
-                launches.push((name.clone(), real_launch, cell));
             }
-            let count = instance.trigger_count + 1;
-            let triggered_times = data.activation.triggered_times;
-            let triggered = triggered_times > 0 && count >= triggered_times;
-            updates.push((idx, (reload > 0).then_some(reload), triggered));
+            if allow_extra_fire {
+                let extra = &effect.residual.extra_fire;
+                if extra.enabled
+                    && extra.activation.enabled
+                    && !(extra.activation.deactive_when_civilian && civilian)
+                {
+                    let use_elite = host_elite && extra.elite_enabled();
+                    let (primary, secondary, weapon_x) = if use_elite {
+                        (
+                            &extra.elite_primary,
+                            &extra.elite_secondary,
+                            &extra.elite_weapon_x,
+                        )
+                    } else {
+                        (&extra.primary, &extra.secondary, &extra.weapon_x)
+                    };
+                    let names = if weapon_count > 0 {
+                        weapon_x.get(&weapon_index)
+                    } else if weapon_index == 0 {
+                        Some(primary)
+                    } else if weapon_index == 1 {
+                        Some(secondary)
+                    } else {
+                        None
+                    };
+                    let Some(names) = names else {
+                        continue;
+                    };
+                    for name in names {
+                        let Some(weapon) = rules.weapon(name) else {
+                            continue;
+                        };
+                        let attach_fire = &weapon.kratos_attach_effect.attach_fire;
+                        if attach_fire.only_fire_in_transport && !in_transport {
+                            continue;
+                        }
+                        let rof_key = format!("extra_fire:rof:{}", name.to_ascii_lowercase());
+                        if attach_fire.check_rof
+                            && frame_i32
+                                < instance.counters.get(&rof_key).copied().unwrap_or(i32::MIN)
+                        {
+                            continue;
+                        }
+                        let rof_ticks = ((weapon.rof as f64) * rof_multiplier).max(0.0) as i32;
+                        let fire_target = if attach_fire.feedback {
+                            crate::sim::combat::TargetKind::Entity(holder)
+                        } else {
+                            target
+                        };
+                        extra_fires.push((
+                            idx,
+                            name.clone(),
+                            fire_target,
+                            weapon_index,
+                            attach_fire.check_range,
+                            attach_fire
+                                .check_rof
+                                .then(|| (rof_key, frame_i32.saturating_add(rof_ticks))),
+                        ));
+                    }
+                }
+            }
         }
-        if updates.is_empty() {
+        if updates.is_empty() && extra_fires.is_empty() {
             return;
         }
         let mut latest = self
@@ -7077,6 +7212,14 @@ impl Simulation {
             }
             if let Some(reload) = reload {
                 instance.fire_super_reload = reload;
+            }
+        }
+        for (idx, _, _, _, _, rof) in &extra_fires {
+            let Some((key, ready)) = rof else {
+                continue;
+            };
+            if let Some(instance) = latest.instances.get_mut(*idx) {
+                instance.counters.insert(key.clone(), *ready);
             }
         }
         put_state(&mut self.substrate.entities, holder, latest);
@@ -7099,6 +7242,18 @@ impl Simulation {
             }
             let _ =
                 self.fire_super_weapon(rules, owner, sw_id, cell, overlay_registry, effects, true);
+        }
+        for (_, name, target, weapon_index, check_range, _) in extra_fires {
+            let _ = self.fire_custom_weapon_now_with_range(
+                holder,
+                target,
+                &name,
+                weapon_index,
+                check_range,
+                rules,
+                overlay_registry,
+                effects,
+            );
         }
     }
 }

@@ -1893,6 +1893,30 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
+        self.fire_custom_weapon_now_with_range(
+            id,
+            target,
+            weapon_name,
+            weapon_index,
+            true,
+            rules,
+            overlay_registry,
+            frame_effects,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn fire_custom_weapon_now_with_range(
+        &mut self,
+        id: u64,
+        target: TargetKind,
+        weapon_name: &str,
+        weapon_index: i32,
+        check_range: bool,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
         let ready = self
             .substrate
             .entities
@@ -1901,10 +1925,7 @@ impl Simulation {
         let target_present = match target {
             TargetKind::Entity(target_id) => {
                 self.substrate.entities.get(target_id).is_some()
-                    || self
-                        .terrain_objects
-                        .objects()
-                        .contains_key(&target_id)
+                    || self.terrain_objects.objects().contains_key(&target_id)
             }
             TargetKind::Cell(..) => true,
         };
@@ -1914,19 +1935,21 @@ impl Simulation {
         if !ready || !target_present || rules.weapon_warhead(weapon).is_none() {
             return false;
         }
-        let in_range = crate::sim::combat::object_distance_to(
-            id,
-            &target,
-            &self.substrate.entities,
-            &self.terrain_objects,
-            &self.projectiles,
-            self.map.resolved_terrain.as_ref(),
-        )
-        .is_some_and(|distance| {
-            distance <= weapon.range_leptons && distance >= weapon.minimum_range_leptons
-        });
-        if !in_range {
-            return false;
+        if check_range {
+            let in_range = crate::sim::combat::object_distance_to(
+                id,
+                &target,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                &self.projectiles,
+                self.map.resolved_terrain.as_ref(),
+            )
+            .is_some_and(|distance| {
+                distance <= weapon.range_leptons && distance >= weapon.minimum_range_leptons
+            });
+            if !in_range {
+                return false;
+            }
         }
         let weapon_id = self
             .interner
@@ -1938,6 +1961,7 @@ impl Simulation {
                 target,
                 weapon: weapon_id,
                 weapon_index,
+                check_range,
             },
             rules,
             overlay_registry,

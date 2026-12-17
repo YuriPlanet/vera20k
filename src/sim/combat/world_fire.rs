@@ -3724,13 +3724,17 @@ pub(super) fn emit_admitted_fire(
     // effects, the shooter's `AttachEffect::FeedbackAttach` runs the weapon's
     // `Feedback*` groups.
     world.kratos_ae_feedback(snap.stable_id, &weapon.id, rules);
-    // Kratos `FireSuperEffect::OnFire`: the shot's weapon slot and target
-    // drive holder AEs after a successful launch.
-    world.kratos_ae_on_fire(
+    // Kratos `FireSuperEffect::OnFire` and `ExtraFireEffect::OnFire`: the
+    // shot's weapon slot and target drive holder AEs after a successful launch.
+    // `AttachFire::FireCustomWeapon` bypasses TechnoClass::Fire, so custom
+    // shots do not re-enter ExtraFire.
+    world.kratos_ae_on_fire_target(
         snap.stable_id,
         selected.index,
         (snap.pos_rx, snap.pos_ry),
         (target_rx, target_ry),
+        snap.target,
+        apply_override_weapon,
         rules,
         overlay_registry,
         effects,
@@ -4989,12 +4993,14 @@ pub enum FireVisit {
     },
     /// Kratos `AttachFire::FireCustomWeapon` (`AttachFire.cpp:15`): fire an
     /// arbitrary weapon section without FireError/ROF/ammo bookkeeping, still
-    /// through the normal admitted-fire/projectile path with range limits.
+    /// through the normal admitted-fire/projectile path. `check_range` mirrors
+    /// `AttachFire.CheckRange` (default false upstream).
     CustomWeapon {
         id: u64,
         target: TargetKind,
         weapon: crate::sim::intern::InternedId,
         weapon_index: i32,
+        check_range: bool,
     },
     /// Aircraft Mission_Attack's strike states 4..9 (`0x00417FE0`), whose
     /// shots each commit their own receiver transaction.
@@ -5245,6 +5251,7 @@ pub(crate) fn visit_fire(
             target,
             weapon: weapon_id,
             weapon_index,
+            check_range,
         } => {
             let shot = world
                 .substrate
@@ -5256,16 +5263,20 @@ pub(crate) fn visit_fire(
                     let weapon = rules.weapon(weapon_name)?;
                     let selected =
                         combat_weapon::selected_weapon_from_type(rules, weapon_index, weapon)?;
-                    let distance = crate::sim::combat::attack_target::object_distance_to(
-                        id,
-                        &target,
-                        &world.substrate.entities,
-                        &world.terrain_objects,
-                        &world.projectiles,
-                        world.map.resolved_terrain.as_ref(),
-                    )?;
-                    if distance > weapon.range_leptons || distance < weapon.minimum_range_leptons {
-                        return None;
+                    if check_range {
+                        let distance = crate::sim::combat::attack_target::object_distance_to(
+                            id,
+                            &target,
+                            &world.substrate.entities,
+                            &world.terrain_objects,
+                            &world.projectiles,
+                            world.map.resolved_terrain.as_ref(),
+                        )?;
+                        if distance > weapon.range_leptons
+                            || distance < weapon.minimum_range_leptons
+                        {
+                            return None;
+                        }
                     }
                     let coords = resolve_target_coords(
                         &target,

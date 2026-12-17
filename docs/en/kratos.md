@@ -458,7 +458,7 @@ filling both base and elite gift lists for `GiftBox`/`Host` (overriding `EliteTy
 `WeaponIndex`, `Reload`, `ToTarget`, elite `EliteTypes`/`EliteChances`/`EliteRealLaunch`,
 `Chances`, `RealLaunch`, `TriggeredTimes` and civilian gating; a
 non-`RealLaunch` charge is forced charged before the stock `Launch` consumes it),
-`AutoWeapon` (when `WeaponIndex` is set uses the host's own weapon slot, otherwise selects from `Types` / elite `EliteTypes` with `RandomTypesNum`/`RandomWeights`, fires through `AttachFire::FireCustomWeapon` at the host's current target when `FireToTarget` is set, keeps a per-AE per-weapon-ID ROF timer and ends on `FireOnce` after launch), `OverrideWeapon` (replaces the fired weapon on the host's real Fire and `Fire_Death_Weapon` paths using the last active AE's `Types`, picking among multiple candidates with `Weights` and the inclusive `MakeTargetPad`/`Hit` semantics; honours `Index` slot filtering, `Chance`, elite `EliteTypes`/`EliteWeights`/`EliteIndex`/`EliteChance` overrides and the `UseToDeathWeapon` death-weapon-only gate; `AttachFire::FireCustomWeapon` custom weapons bypass `TechnoClass::Fire` and are not replaced), `Broadcast` (uses base/elite data by host
+`AutoWeapon` (when `WeaponIndex` is set uses the host's own weapon slot, otherwise selects from `Types` / elite `EliteTypes` with `RandomTypesNum`/`RandomWeights`, fires through `AttachFire::FireCustomWeapon` at the host's current target when `FireToTarget` is set, keeps a per-AE per-weapon-ID ROF timer and ends on `FireOnce` after launch), `ExtraFire` (on each successful host shot fires the configured extra weapons from `ExtraFire.Primary`/`Secondary` or the `ExtraFire.WeaponN` slot map when `WeaponCount>0`, including elite `ElitePrimary`/`EliteSecondary`/`EliteWeaponN`; keeps a per-instance per-weapon ROF timer governed by the weapon's `AttachFire.UseROF`/`CheckROF`, and honours `AttachFire.CheckRange`, `AttachFire.OnlyFireInTransport` and `AttachFire.Feedback` (firing at the host itself); custom shots go through `AttachFire::FireCustomWeapon` and skip `TechnoClass::Fire`, so they do not re-enter `ExtraFire`), `OverrideWeapon` (replaces the fired weapon on the host's real Fire and `Fire_Death_Weapon` paths using the last active AE's `Types`, picking among multiple candidates with `Weights` and the inclusive `MakeTargetPad`/`Hit` semantics; honours `Index` slot filtering, `Chance`, elite `EliteTypes`/`EliteWeights`/`EliteIndex`/`EliteChance` overrides and the `UseToDeathWeapon` death-weapon-only gate; `AttachFire::FireCustomWeapon` custom weapons bypass `TechnoClass::Fire` and are not replaced), `Broadcast` (uses base/elite data by host
 veterancy with power-off/civilian gating), and `Deselect` (deselects the host and rejects
 selection admission while active), and `Paintball` (folds the active
 state's `Color`/`IsHouseColor`/`ChangeColor`/`ChangeBright`/`BrightMultiplier`
@@ -472,10 +472,12 @@ under an active curtain/invulnerability unless set) and `AttachNeedMoney`/`Recei
 negative rejects money above its absolute value).
 
 Residual: the remaining effect/status modules are parsed into `KratosAeType` but their
-runtime consumers are not wired (`Stand`, `ECM`, `ExtraFire`, `Info`, `Pump`,
+runtime consumers are not wired (`Stand`, `ECM`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, the "same side as firer" immunity particles, bullet-target
 attachment and `EffectData` dynamic activation gates such as `AffectWho` and
-`Powered`/`DeactiveWhenCivilian` on modules still waiting to be wired); `AutoWeapon`
+`Powered`/`DeactiveWhenCivilian` on modules still waiting to be wired); `ExtraFire`
+`PrimaryFLH`/`SecondaryFLH`/`WeaponNFLH`, `OnBody`/`OnTarget`, `UseAlternateFLH`,
+`SimulateBurst`/`RadialFire` and the `AttachFire` filter data are not wired; `AutoWeapon`
 fake-target (`FireToTarget=no`) and `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet`
 branches; `GiftBox` `InheritPassenger` (upstream v0.2.4 only parses/serializes it and uses it as a Host default, with no runtime consumer); `AttackBeacon` AE-removal details after `TriggeredTimes` is exhausted; `DamageReaction`/`DamageControl` response
 animations/DamageText UI are not wired. Reflected damage uses the

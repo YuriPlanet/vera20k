@@ -2973,3 +2973,86 @@ fn override_weapon_replaces_the_death_weapon_when_enabled() {
         "death weapon fires the OverrideWeapon payload"
     );
 }
+
+fn fired_weapon_count(sim: &Simulation, name: &str) -> usize {
+    sim.projectiles
+        .iter()
+        .filter(|(_, projectile)| {
+            projectile
+                .payload()
+                .installed_weapon()
+                .map(|id| sim.interner.resolve(id))
+                == Some(name)
+        })
+        .count()
+}
+
+#[test]
+fn extra_fire_primary_fires_the_configured_weapon_on_a_matching_shot() {
+    let rules = override_rules(
+        "AttachEffectTypes=Extra\n",
+        "[Extra]\nDuration=-1\nExtraFire.Primary=ALT\n",
+    );
+    let (mut sim, firer, target) = override_scene(&rules);
+    let mut effects = FrameEffects::empty();
+    sim.kratos_ae_on_fire_target(
+        firer,
+        0,
+        (20, 20),
+        (21, 20),
+        crate::sim::combat::TargetKind::Entity(target),
+        true,
+        &rules,
+        None,
+        &mut effects,
+    );
+    assert_eq!(
+        fired_weapon_count(&sim, "ALT"),
+        1,
+        "ExtraFire.Primary fires ALT through AttachFire"
+    );
+    assert!(
+        fired_weapon_name(&sim, "ALT"),
+        "the extra weapon's bullet is in flight"
+    );
+}
+
+#[test]
+fn extra_fire_weapon_x_uses_the_fired_slot_and_honours_its_rof() {
+    let rules = override_rules(
+        "WeaponCount=1\nAttachEffectTypes=Extra\n",
+        "[Extra]\nDuration=-1\nExtraFire.Weapon1=ALT\nExtraFire.Primary=GUN\n",
+    );
+    let (mut sim, firer, target) = override_scene(&rules);
+    let mut effects = FrameEffects::empty();
+    let fire = |sim: &mut Simulation, effects: &mut FrameEffects<'_>| {
+        sim.kratos_ae_on_fire_target(
+            firer,
+            0,
+            (20, 20),
+            (21, 20),
+            crate::sim::combat::TargetKind::Entity(target),
+            true,
+            &rules,
+            None,
+            effects,
+        );
+    };
+    fire(&mut sim, &mut effects);
+    assert_eq!(
+        fired_weapon_count(&sim, "ALT"),
+        1,
+        "WeaponCount>0 selects ExtraFire.Weapon1 for slot 0"
+    );
+    assert_eq!(
+        fired_weapon_count(&sim, "GUN"),
+        0,
+        "WeaponX replaces Primary when WeaponCount>0"
+    );
+    fire(&mut sim, &mut effects);
+    assert_eq!(
+        fired_weapon_count(&sim, "ALT"),
+        1,
+        "the per-weapon ROF timer blocks a second same-frame extra shot"
+    );
+}
