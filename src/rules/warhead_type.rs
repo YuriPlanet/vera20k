@@ -376,6 +376,17 @@ pub struct WarheadType {
     /// house gains this many credits at every `MapClass::DamageArea` entry
     /// (`0x00489280`, hook `0x489280`). A negative value takes credits away.
     pub show_me_the_money: i32,
+    /// Phobos `WarheadTypeExt::Nonprovocative` (`Valueable<bool>`, default
+    /// false): suppress EVA/radar alerts, AI defense responses, whiner team
+    /// reports and retaliation triggered by this warhead, without changing
+    /// the damage dealt. Read through the Phobos switch and applied only while
+    /// it is on.
+    nonprovocative: bool,
+    /// Phobos `WarheadTypeExt::MindControl_ThreatDelay`
+    /// (`MindControl.ThreatDelay=`, `Nullable<int>`): overrides
+    /// `[General] MindControl.ThreatDelay=` for a victim this warhead captures;
+    /// `Some(0)` disables the delay even when the global is nonzero.
+    mind_control_threat_delay: Option<i32>,
     /// Phobos `WarheadTypeExt::AllowDamageOnSelf` (`Nullable<bool>`): this
     /// warhead may deal damage and damage-adjacent effects to the object that
     /// fired it even when that object's type keeps `DamageSelf=no`.
@@ -715,6 +726,30 @@ impl WarheadType {
         self.ares_verses.as_ref()
     }
 
+    /// Phobos `Nonprovocative`: true suppresses alerts, AI defense responses and
+    /// retaliation triggered by this warhead (`Ext/WarheadType/Hooks.cpp`).
+    pub fn nonprovocative(&self) -> bool {
+        self.nonprovocative
+    }
+
+    /// Phobos `MindControl.ThreatDelay=`: the per-warhead override; `None`
+    /// falls back to `[General] MindControl.ThreatDelay=`.
+    pub fn mind_control_threat_delay(&self) -> Option<i32> {
+        self.mind_control_threat_delay
+    }
+
+    /// Test-only override for fixtures built from retail rules.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_nonprovocative_for_test(&mut self, value: bool) {
+        self.nonprovocative = value;
+    }
+
+    /// Test-only override for fixtures built from retail rules.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_mind_control_threat_delay_for_test(&mut self, value: Option<i32>) {
+        self.mind_control_threat_delay = value;
+    }
+
     /// Phobos `AllowDamageOnSelf`: `Some` is the authored per-warhead value;
     /// `None` falls back to the `[General]` global.
     pub fn allow_damage_on_self(&self) -> Option<bool> {
@@ -997,6 +1032,12 @@ impl WarheadType {
             max_debris,
             show_me_the_money: crate::rules::kratos_switch::kratos_read(|| {
                 section.read_int("ShowMeTheMoney", 0)
+            }),
+            nonprovocative: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_bool("Nonprovocative", false)
+            }),
+            mind_control_threat_delay: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("MindControl.ThreatDelay", None)
             }),
             allow_damage_on_self: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("AllowDamageOnSelf", None)

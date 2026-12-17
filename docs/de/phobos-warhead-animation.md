@@ -81,7 +81,9 @@ vorhandene, leere Liste und fällt nicht zurück. Auch die globale
 `bullet_effects` besitzt die Konstruktion. Es hebt die Animation bei
 `PlayAnimAboveSurface=yes` auf den Zellenboden, verwirft sie bei
 `PlayAnimUnderground=no` unter dem Boden, wendet `AnimZAdjust` an (Fallback
-`[AudioVisual] WarheadAnimZAdjust`) und behandelt dann jeden Listeneintrag in
+`[AudioVisual] WarheadAnimZAdjust`; ein explizites `AnimZAdjust=0` ist nicht
+ungesetzt — es überschreibt den globalen Wert mit null und verwendet das
+art-eigene `ZAdjust` der Animation) und behandelt dann jeden Listeneintrag in
 Phobos' Reihenfolge: zuerst die Koordinaten um `ScatterMin..ScatterMax` Zellen
 streuen, dann die Animation konstruieren (der Konstruktor verbraucht den
 Scenario-RNG für `RandomRate=`, Bouncer- und Meteor-Züge) und erst danach das

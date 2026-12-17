@@ -134,6 +134,7 @@ module_attach_routines: "module-attach-routines", 0xA335_AD26, Skirmish;
     kratos_anim_damage: "kratos-anim-damage", 0xF6CB_DF0F, Skirmish;
     phobos_parasite: "phobos-parasite-grapple", 0xEABF_04B5, Skirmish;
     phobos_jumpjet: "phobos-jumpjet-overrides", 0xEE1D_A9BB, Skirmish;
+    phobos_mind_control_threat_delay: "phobos-mind-control-threat-delay", 0x9D4F_5675, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

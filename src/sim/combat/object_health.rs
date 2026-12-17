@@ -100,6 +100,12 @@ pub(super) trait ObjectHealthHost {
     fn has_damage_callbacks(&self) -> bool {
         true
     }
+    /// Phobos `WarheadTypeExt::Nonprovocative` (hook `0x5F57CF`): skip the
+    /// attacked trigger events while keeping Kill, Destroy and every other
+    /// damage callback.
+    fn suppress_attacked_tags(&self) -> bool {
+        false
+    }
     fn invoke(&mut self, callback: HealthCallback);
 }
 
@@ -288,9 +294,12 @@ pub(super) fn commit(
     // Ares 3.0 ObjectClass_ReceiveDamage_Trigger (100505A0, hook 0x5F57B5)
     // raises 6 and 44 also without an attacker, then 84 and 83 (attacked or
     // destroyed by House / by anybody) on every hit the object survives so
-    // far, each only while it is still alive.
+    // far, each only while it is still alive. Phobos Nonprovocative (hook
+    // 0x5F57CF) suppresses these attacked trigger events as one block while
+    // keeping Kill/Destroy and the unrelated damage tags above.
     let source_gate = ares || source_present;
-    if result != DamageState::Dead && source_gate {
+    let suppress_attacked_tags = host.suppress_attacked_tags();
+    if result != DamageState::Dead && source_gate && !suppress_attacked_tags {
         host.invoke(HealthCallback::Tag {
             kind: 6,
             with_source: true,
@@ -303,7 +312,7 @@ pub(super) fn commit(
             with_source: true,
         });
     }
-    if ares {
+    if ares && !suppress_attacked_tags {
         for kind in [84, 83] {
             if !alive(host) {
                 break;

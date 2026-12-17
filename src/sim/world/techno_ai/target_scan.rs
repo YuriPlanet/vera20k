@@ -400,7 +400,8 @@ fn attack_move_paused(
     }
     let ammo = entity.ammo().map_or(0, |ammo| ammo.current());
     // A height lookup off the map updates the shared fallback cell, even when empty.
-    let in_air = crate::sim::movement::air_movement::current_fly_height(entity, on_bridge, terrain) > 0;
+    let in_air =
+        crate::sim::movement::air_movement::current_fly_height(entity, on_bridge, terrain) > 0;
     ammo == 0 || !in_air
 }
 
@@ -2055,6 +2056,10 @@ pub(super) fn threat_scan(
         },
         Some(world),
         scan_coord,
+        Some(crate::sim::combat::greatest_threat::ThreatGateContext {
+            frame: world.session.binary_frame() as i32,
+            alliances: world.alliances,
+        }),
     )
 }
 

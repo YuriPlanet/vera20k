@@ -55,6 +55,7 @@ fn eligible_air_target(sim: &Simulation, rules: &RuleSet, aegis: u64) -> Option<
             power_states: &sim.power_states,
         }),
         None,
+        None,
     )
     .object()
 }
@@ -215,7 +216,10 @@ fn distributed_guard_normal_and_elite_cycle_live_targets_and_reset_only_burst() 
                     .known(),
                 Some(MissionType::Guard)
             );
-            assert_eq!(scene.sim.substrate.entities.attack_target_of(scene.aegis), None);
+            assert_eq!(
+                scene.sim.substrate.entities.attack_target_of(scene.aegis),
+                None
+            );
             assert!(
                 !scene
                     .sim
@@ -257,7 +261,8 @@ fn distributed_guard_normal_and_elite_cycle_live_targets_and_reset_only_burst() 
                 .find(|bullet| {
                     bullet.source_id() == scene.aegis
                         && bullet.target()
-                            == crate::sim::combat::target_projectile_target(shot.target,
+                            == crate::sim::combat::target_projectile_target(
+                                shot.target,
                                 &scene.sim.terrain_objects,
                                 scene.sim.map.resolved_terrain.as_ref(),
                             )
@@ -307,7 +312,10 @@ fn distributed_explicit_attack_retains_target_and_elite_burst() {
             let shot = scene.next_shot();
             assert_eq!(shot.target, target);
             let source = scene.sim.substrate.entities.get(scene.aegis).unwrap();
-            assert_eq!(scene.sim.substrate.entities.attack_target_of(scene.aegis), Some(target));
+            assert_eq!(
+                scene.sim.substrate.entities.attack_target_of(scene.aegis),
+                Some(target)
+            );
             assert!(source.distributed_fire_history().is_empty());
             assert_eq!(
                 source.seldom.weapon_burst.index(),
@@ -394,7 +402,10 @@ fn distributed_list_only_expiry_uses_common_broadcast_and_first_removal() {
             .timer(),
         timer
     );
-    assert_eq!(scene.sim.substrate.entities.attack_target_of(scene.aegis), None);
+    assert_eq!(
+        scene.sim.substrate.entities.attack_target_of(scene.aegis),
+        None
+    );
     assert_eq!(scene.sim.scenario_rng.state(), rng);
     assert_eq!(scene.sim.main_rng.state(), main);
     assert_eq!(scene.sim.mapgen_rng.state(), mapgen);
@@ -712,11 +723,7 @@ fn distributed_failed_fireat_remembers_argument_but_unit_attack_bypasses_tail() 
                 .unwrap();
         }
         assert_eq!(
-            sim.substrate
-                .entities
-                .attack_target(tank)
-                .unwrap()
-                .target(),
+            sim.substrate.entities.attack_target(tank).unwrap().target(),
             None
         );
         sim.substrate
@@ -946,6 +953,7 @@ fn distributed_collection_flat_entry_clears_but_class_early_return_preserves() {
             overlays: sim.map.overlay_grid.as_ref(),
             power_states: &sim.power_states,
         }),
+        None,
         None,
     );
     assert!(
