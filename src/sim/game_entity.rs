@@ -4388,6 +4388,16 @@ impl GameEntity {
         &self.seldom.kratos_attach_effects
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_kratos_stand_link_for_test(
+        &mut self,
+        link: Option<crate::sim::kratos_attach_effect::KratosAeStandLink>,
+    ) {
+        let mut state = self.take_kratos_attach_effects();
+        state.stand_link = link;
+        self.set_kratos_attach_effects(state);
+    }
+
     pub(crate) fn take_kratos_attach_effects(
         &mut self,
     ) -> crate::sim::kratos_attach_effect::KratosAeState {

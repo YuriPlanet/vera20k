@@ -191,16 +191,11 @@ fn stand_sort_key(
                 interner.object_type_in_category(master.type_ref(), master.category().into(), rules)
         {
             let type_name = interner.resolve(master.type_ref());
-            let image_id = rules
-                .art()
-                .resolve_effective_image_id(type_name, &object.image);
-            if let Some(entry) = rules.art().get(&image_id.to_ascii_uppercase()) {
-                for anim in &entry.building_anims {
-                    max_y_sort = max_y_sort.max(anim.y_sort);
-                }
-            }
-            max_y_sort =
-                max_y_sort.max(crate::rules::art_data::building_turret_anim_config(object).y_sort);
+            (max_y_sort, _) = crate::rules::art_data::building_anim_sort_and_z_extremes(
+                rules.art(),
+                type_name,
+                object,
+            );
         }
         offset = offset.wrapping_add(max_y_sort).wrapping_add(16);
     }

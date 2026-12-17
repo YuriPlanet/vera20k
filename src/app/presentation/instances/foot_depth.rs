@@ -321,12 +321,51 @@ pub(crate) fn unit_z_adjust(
     )
 }
 
+/// Kratos `FootClass_GetZAdjustment` hook (`0x4DB091`): a non-train Stand
+/// returns its master's `GetZAdjustment` instead of its own Foot value. With a
+/// building master, `ZOffset < 0` adds 3; otherwise it adds
+/// `-AdjustForZ(stand.GetZ())`, the building's minimum `BuildingAnim[0..0x15].ZAdjust`
+/// (including slot 9), and -14.
+fn kratos_stand_z_adjust_in(world: DepthWorld<'_>, entity: &ObjectRecord) -> Option<i32> {
+    let stand = entity.place.stand?;
+    if stand.is_train {
+        return None;
+    }
+    let master = world.frame?.object(stand.master)?;
+    let mut z = unit_z_adjust_in(world, master, false, None);
+    if master.category() == EntityCategory::Structure {
+        if stand.z_offset < 0 {
+            z = z.wrapping_add(3);
+        } else {
+            z = z.wrapping_sub(adjust_for_z_standard(entity.place.world_z_leptons_off_map));
+            let mut min_z_adjust = 0i32;
+            if let Some(runtime) = world.runtime {
+                let view = runtime.view();
+                let rules = &runtime.resources.rules;
+                let type_name = view.interner().resolve(master.type_ref());
+                if let Some(object) = rules.object(type_name) {
+                    (_, min_z_adjust) = crate::rules::art_data::building_anim_sort_and_z_extremes(
+                        rules.art(),
+                        type_name,
+                        object,
+                    );
+                }
+            }
+            z = z.wrapping_add(min_z_adjust).wrapping_sub(14);
+        }
+    }
+    Some(z)
+}
+
 pub(super) fn unit_z_adjust_in(
     world: DepthWorld<'_>,
     entity: &ObjectRecord,
     unloading_body: bool,
     draw_coord: Option<[i32; 3]>,
 ) -> i32 {
+    if let Some(z) = kratos_stand_z_adjust_in(world, entity) {
+        return z;
+    }
     // Shadows and bodies query the cell under the displayed world position.
     let [x, y, world_z] = draw_coord.unwrap_or_else(|| {
         [

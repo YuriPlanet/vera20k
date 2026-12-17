@@ -460,6 +460,25 @@ impl LocomotorView {
     }
 }
 
+/// Kratos Stand link fields the drawing hooks read from the presentation frame.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StandDrawFacts {
+    pub(crate) master: u64,
+    pub(crate) z_offset: i32,
+    pub(crate) is_train: bool,
+}
+
+impl StandDrawFacts {
+    fn of(entity: &GameEntity) -> Option<Self> {
+        let link = entity.kratos_attach_effects().stand_link.as_ref()?;
+        Some(Self {
+            master: link.master,
+            z_offset: link.data.z_offset,
+            is_train: link.data.is_train,
+        })
+    }
+}
+
 /// What placing an object reads of the world beside the object.
 #[derive(Clone, Debug)]
 pub(crate) struct Place {
@@ -479,6 +498,9 @@ pub(crate) struct Place {
     /// Kratos `TechnoStatus::StandIsMoving`: the SHP Unit draw hook
     /// (`0x73C69D`) skips the locomotor `Is_Moving` gate for this Stand.
     pub(crate) stand_is_moving: bool,
+    /// Kratos `Stand.ZOffset` data: the master record whose `GetZAdjustment`
+    /// (`0x4DB091`) and building-animation terms replace this Stand's own.
+    pub(crate) stand: Option<StandDrawFacts>,
     /// `object_world_z_leptons` without the map: its exact Z, else its
     /// stored level's.
     pub(crate) world_z_leptons_off_map: i32,
@@ -698,6 +720,7 @@ impl Place {
                 .stand_link
                 .as_ref()
                 .is_some_and(|link| link.stand_is_moving),
+            stand: StandDrawFacts::of(entity),
             world_z_leptons_off_map: crate::sim::movement::ground_pose::object_world_z_leptons(
                 entity,
                 status.on_bridge(),
