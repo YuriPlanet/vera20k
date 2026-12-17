@@ -136,12 +136,27 @@ impl PathBatch {
 
     /// Record one pending order and its current storage hint. The last
     /// order for this actor wins when the next search turn begins.
+    #[inline]
     pub(crate) fn register(&mut self, slot: Option<EntitySlot>, id: u64, request: WaitingRequest) {
         if slot.is_none() {
             self.layout.0 = None;
         }
         self.pending
             .push(Entry::at(id, request, slot.map_or(NO_SLOT, slot_number)));
+    }
+
+    /// [`Self::register`] for a caller that already resolved the live slot
+    /// from the current store layout; the existing layout hint stays valid.
+    #[inline]
+    pub(crate) fn register_at_slot(&mut self, slot: EntitySlot, id: u64, request: WaitingRequest) {
+        self.pending.push(Entry::at(id, request, slot_number(slot)));
+    }
+
+    /// Reserve room for `additional` pending orders before registering a
+    /// batch of waiting actors.
+    #[inline]
+    pub(crate) fn reserve_pending(&mut self, additional: usize) {
+        self.pending.reserve(additional);
     }
 
     pub(super) fn align(&mut self, version: u64, ids: &[u64]) {
@@ -230,6 +245,7 @@ impl PathBatch {
 pub(super) const NO_SLOT: u32 = u32::MAX;
 
 /// `slot` as the registrations keep it.
+#[inline]
 pub(super) fn slot_number(slot: EntitySlot) -> u32 {
     u32::try_from(slot.index()).unwrap_or(NO_SLOT)
 }
@@ -276,6 +292,7 @@ pub(super) struct Entry {
 const _: () = assert!(size_of::<Entry>() <= 16);
 
 impl Entry {
+    #[inline]
     pub(super) fn at(id: u64, request: WaitingRequest, slot: u32) -> Self {
         Self {
             id,
@@ -713,5 +730,49 @@ mod tests {
             [2; LANES],
         );
         assert_eq!(batch.waiting(slot, 129), None);
+    }
+
+    #[test]
+    fn register_at_slot_and_reserve_pending_keep_hints_and_order() {
+        use WaitingRequest::*;
+        let mut store = EntityStore::new();
+        for id in 1..=4 {
+            store.insert(GameEntity::test_default(id, "MTNK", "Americans", 2, 2));
+        }
+        let requests = [
+            NoQueue,
+            Code2Ladder { urgency: 2 },
+            RetryRecursion,
+            StraightReentry { allow_retry: true },
+        ];
+        let expected: Vec<_> = requests
+            .into_iter()
+            .enumerate()
+            .map(|(i, request)| (i as u64 + 1, request))
+            .collect();
+        let mut batch = PathBatch::default();
+        batch.reserve_pending(expected.len());
+        assert!(batch.pending.capacity() >= expected.len());
+        for &(id, request) in &expected {
+            batch.register_at_slot(store.slot_of(id).unwrap(), id, request);
+        }
+        assert_eq!(batch.pending().collect::<Vec<_>>(), expected);
+        let ids = [1, 2, 3, 4];
+        batch.align(store.slot_layout_version(), &ids);
+        let turn = batch.take([4; LANES], |_| {});
+        assert_eq!(turn.requests.len(), expected.len());
+        for entry in turn.requests {
+            let (id, request) = entry.order();
+            assert_eq!(
+                Some(request),
+                requests.get(id as usize - 1).copied(),
+                "order changed for {id}"
+            );
+            assert_eq!(
+                entry.slot() as usize,
+                store.slot_of(id).unwrap().index(),
+                "hint changed for {id}"
+            );
+        }
     }
 }
