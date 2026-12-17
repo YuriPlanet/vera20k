@@ -96,6 +96,11 @@ fn traced_on_a_game_stack() -> u32 {
 pub fn traced_snapshot_layout() -> u32 {
     let description = save_codec::layout::describe::<GameSnapshot>()
         .unwrap_or_else(|error| panic!("cannot describe the snapshot layout: {error}"));
+    layout_id(&description)
+}
+
+/// The id of the layout that `description` describes.
+fn layout_id(description: &str) -> u32 {
     let digest = crate::util::sha256::sha256_bytes(description.as_bytes());
     u32::from_le_bytes([digest[0], digest[1], digest[2], digest[3]]) | 0x8000_0000
 }
