@@ -90,6 +90,66 @@ fn each_layout_is_this_one_without_what_later_writers_added() {
     });
 }
 
+/// A layout older than [`OLDEST_PROVEN`] cannot be checked against today's
+/// types. What each of them lacks that the oldest proven one holds was compared
+/// with the lists the history replaced, which were kept by hand, and this is
+/// its digest. An entry added at the end of the history leaves it as it is.
+#[test]
+fn what_the_layouts_before_the_proven_ones_lack_stays_as_audited() {
+    const AUDITED: u64 = 0xF070_7602_F267_F74D;
+
+    type Named = std::collections::BTreeSet<(&'static str, &'static str)>;
+    let named = |previous: &save_codec::PreviousLayout| -> Named {
+        previous
+            .absent_fields
+            .iter()
+            .flat_map(|&(owner, fields)| fields.iter().map(move |&field| (owner, field)))
+            .collect()
+    };
+    let proven = lacking(OLDEST_PROVEN).expect("an older layout");
+    let proven_fields = named(&proven);
+    let mut text = String::new();
+    for layout in layouts().take_while(|&layout| layout != OLDEST_PROVEN) {
+        let older = lacking(layout).expect("an older layout");
+        let fields = named(&older);
+        text += &format!("{layout:08X}\n");
+        for &(owner, field) in fields.difference(&proven_fields) {
+            let bytes: String = fill(&older, owner, field)
+                .unwrap_or_default()
+                .iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect();
+            text += &format!("-{owner}.{field} {bytes}\n");
+        }
+        for (owner, field) in proven_fields.difference(&fields) {
+            text += &format!("+{owner}.{field}\n");
+        }
+        for variant in older.absent_variants {
+            if !proven.absent_variants.contains(variant) {
+                text += &format!("-{}::{}\n", variant.0, variant.1);
+            }
+        }
+        for variant in proven.absent_variants {
+            if !older.absent_variants.contains(variant) {
+                text += &format!("+{}::{}\n", variant.0, variant.1);
+            }
+        }
+        if older.uses_legacy_entity_manager_caches() {
+            text += "managers on each entity\n";
+        }
+    }
+    let digest = crate::util::sha256::sha256_bytes(text.as_bytes());
+    let digest = u64::from_le_bytes(std::array::from_fn(|at| digest[at]));
+    assert!(
+        digest == AUDITED,
+        "what the layouts before {} lack has changed: the digest is now {digest:#018X}. \
+         Today's saved types cannot check those entries of the history. If one of them \
+         was corrected on purpose, put the new digest in AUDITED. An entry for a new \
+         saved field goes at the end of the history and does not change the digest.",
+        spelled(OLDEST_PROVEN),
+    );
+}
+
 /// Two writers followed the mind-control one and a third merged them. Each
 /// branch lacks what the other added, and the merge lacks neither.
 #[test]

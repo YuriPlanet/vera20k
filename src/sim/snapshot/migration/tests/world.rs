@@ -367,7 +367,6 @@ fn the_ai_queue_writer_converts_with_zero_grinder_weapon_state() {
 #[test]
 fn old_path_batches_keep_their_turns_and_start_without_corridor_orders() {
     use crate::sim::movement::path_batch::PathBatch;
-    let previous = previous_layout(PHOBOS_DEPLOY_DIRECTION).unwrap();
 
     // The frozen skirmish can have no batch. Exercise a present one
     // with a following field so a misplaced fill cannot pass unnoticed.

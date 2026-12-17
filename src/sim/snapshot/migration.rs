@@ -7,10 +7,6 @@ use super::{
 use crate::sim::snapshot_restore::ManagerStores;
 
 mod history;
-// The lists `history` replaced, kept as they were until the tests have compared
-// the two.
-#[cfg(all(test, tests_sim_snapshot))]
-mod writer_lists;
 
 use history::NewValue;
 pub(super) use history::{CURRENT, lacking};

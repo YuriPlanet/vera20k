@@ -4,8 +4,6 @@ use super::history::{can_hold, layouts};
 use super::*;
 use crate::sim::world::Simulation;
 
-mod early_hand_lists;
-mod hand_lists;
 mod history;
 mod rules;
 mod world;
