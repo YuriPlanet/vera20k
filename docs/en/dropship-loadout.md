@@ -359,9 +359,10 @@ shown larger. The hint line uses `DropshipContinueLocation`.
 
 > Implemented so far: `DropshipCount`, `DropshipMoney`,
 > `DropshipCostMultiplier`, `DropshipOpenAtStart`, `DropshipAddUnusedMoney`,
-> `DropshipAllowableUnits` and `DropshipAllowableUnitMaximums` (in `[General]`
-> and country sections; `[General]`'s list replaces `[Basic] AllowableUnits`,
-> a country's replaces both for its players), `Dropship1FixedUnits` to
+> `DropshipAllowableUnits` and `DropshipAllowableUnitMaximums` (in `[General]`,
+> country and side sections; `[General]`'s list replaces `[Basic] AllowableUnits`,
+> a country's or side's replaces both for its players; a country's own beats
+> its side's), `Dropship1FixedUnits` to
 > `Dropship3FixedUnits` and `Dropship1InitialUnits` to `Dropship3InitialUnits`
 > (fixed units fill each dropship's first slots, drawn darkened, never sold or
 > moved; initial units follow them, free, and their price comes back when
@@ -384,6 +385,52 @@ Unless marked otherwise, a key is read from `[General]` in `rulesmd.ini`, the
 mode INI and the map, each later layer overriding the earlier. A country
 section (`[Americans]`) overrides `[General]` for that country's players.
 Superweapon keys go in the superweapon's own section.
+
+### Per-side loadouts
+
+Every VERA loadout key above that works in a country section can also be
+written once for a whole side: the allowed units and their maximums, the
+count, money, cost multiplier, pre-placed fixed and initial units, carriers,
+and the look and sound keys. A side section applies to every country on that
+side, so one block replaces repeating the same list in `[Americans]`,
+`[French]` and every other country section.
+
+- **Section names:** the keys of `[Sides]` in `rulesmd.ini` (retail: `[GDI]`,
+  `[Nod]`, `[ThirdSide]`, plus any custom side a mod registers). For the
+  first three stock sides, `[Allied]`, `[Soviet]` and `[Yuri]` are also read
+  as friendly names. If both sections exist, the `[Sides]`-named section wins
+  key by key; for a list key such as `DropshipAllowableUnits`, its whole list
+  replaces the friendly one.
+- **Priority:** country section > side section > `[General]` > `[Basic]`. A
+  country's own key beats its side's, and a side beats `[General]` for that
+  side's countries only. Countries with no matching side section keep the
+  previous behavior.
+- **Which side a country is on:** its own `Side=` if set, otherwise the
+  `[Sides]` list that contains its name. This is the same country-to-side
+  lookup the rest of the game uses.
+
+```ini
+; Example unit IDs; use IDs from your own rules.
+[Allied]
+DropshipAllowableUnits=E1,GGI,MTNK
+DropshipAllowableUnitMaximums=3,2,1
+
+[Soviet]
+DropshipAllowableUnits=E1,HTNK
+DropshipAllowableUnitMaximums=2,1
+
+[Yuri]
+DropshipAllowableUnits=INIT,BRUTE
+DropshipAllowableUnitMaximums=-1,2
+
+; Optional country override: France uses this list instead of [Allied]'s.
+[French]
+DropshipAllowableUnits=E1,MTNK
+DropshipAllowableUnitMaximums=2,2
+```
+
+Side gameplay keys join the multiplayer rules digest exactly like country
+keys; side look and sound keys stay presentation-only.
 
 ### Screen, money and units
 

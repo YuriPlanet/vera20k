@@ -357,7 +357,8 @@ impl DropshipLoadouts {
         let house_lists = house_types
             .iter()
             .filter_map(|&(house, country)| {
-                let list = keys.country_units(country)?;
+                // The country's own list, else its side section's list.
+                let list = keys.units(country)?;
                 let (units, maximums) = resolve(&list.units, list.maximums.as_deref());
                 Some((house, units, maximums))
             })
@@ -420,8 +421,8 @@ impl DropshipLoadouts {
             .position(|(allowed, &maximum)| allowed == ty && maximum != -1)
     }
 
-    /// `house`'s unit list and maximums: its country's own, else the
-    /// scenario's.
+    /// `house`'s unit list and maximums: its country's own, its side
+    /// section's, else the scenario's.
     fn lists(&self, house: InternedId) -> (&[LoadoutType], &[i32]) {
         self.house_lists
             .iter()

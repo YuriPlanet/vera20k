@@ -383,6 +383,47 @@ pub struct DropshipLoadoutRules {
     /// A country's own carriers and size limits.
     #[serde(default)]
     country_carriers: BTreeMap<String, DropshipCarrierNames>,
+    /// Upper-case country ID to the upper-case key of its registered side.
+    /// Only filled when at least one side section sets a loadout key.
+    #[serde(default)]
+    country_sides: BTreeMap<String, String>,
+    /// The VERA names in side sections (`[GDI]`, `[Nod]`, `[ThirdSide]` or a
+    /// mod's own `[Sides]` keys, plus `[Allied]`/`[Soviet]`/`[Yuri]`).
+    #[serde(default)]
+    side_layers: BTreeMap<String, DropshipLoadoutLayer>,
+    /// The Phobos names in side sections; only while Phobos plays.
+    #[serde(default)]
+    side_alias_layers: BTreeMap<String, DropshipLoadoutLayer>,
+    /// A side's own `DropshipAllowableUnits` and maximums.
+    #[serde(default)]
+    side_units: BTreeMap<String, DropshipUnitList>,
+    /// A side's own pre-placed units.
+    #[serde(default)]
+    side_presets: BTreeMap<String, DropshipPresetNames>,
+    /// A side's own look and sound keys.
+    #[serde(default)]
+    side_looks: BTreeMap<String, DropshipLook>,
+    /// A side's own carriers and size limits.
+    #[serde(default)]
+    side_carriers: BTreeMap<String, DropshipCarrierNames>,
+}
+
+/// Familiar section aliases for the three stock sides: side 0 (GDI) reads
+/// `[Allied]`, side 1 (Nod) reads `[Soviet]`, side 2 (ThirdSide) reads
+/// `[Yuri]`. A side's own `[Sides]` key always wins key by key; custom sides
+/// use their `[Sides]` key directly and have no extra alias.
+fn side_section_alias(index: usize, side: &str) -> Option<&'static str> {
+    match side.to_ascii_uppercase().as_str() {
+        "GDI" => Some("Allied"),
+        "NOD" => Some("Soviet"),
+        "THIRDSIDE" => Some("Yuri"),
+        _ => match index {
+            0 => Some("Allied"),
+            1 => Some("Soviet"),
+            2 => Some("Yuri"),
+            _ => None,
+        },
+    }
 }
 
 impl DropshipLoadoutRules {
@@ -400,6 +441,127 @@ impl DropshipLoadoutRules {
                     .map(|key| registry.read_string(key, "", 0x80))
             })
             .collect();
+        // Sides in `[Sides]` order, then any extra side a country's `Side=`
+        // names. A country without `Side=` takes the side whose `[Sides]`
+        // list contains its name.
+        let sides_section = ini.section("Sides");
+        let mut side_names: Vec<String> = sides_section
+            .map(|section| section.keys().map(str::to_string).collect())
+            .unwrap_or_default();
+        let mut side_members: Vec<(String, Vec<String>)> = side_names
+            .iter()
+            .map(|name| {
+                let members = sides_section
+                    .and_then(|section| section.read_list(name, 0x200))
+                    .map(|list| list.into_iter().map(str::to_ascii_uppercase).collect())
+                    .unwrap_or_default();
+                (name.to_ascii_uppercase(), members)
+            })
+            .collect();
+        for name in &country_names {
+            let side = ini
+                .section(name)
+                .map(|section| section.read_string("Side", "", 0x40))
+                .unwrap_or_default();
+            if !side.is_empty()
+                && !side_names
+                    .iter()
+                    .any(|known| known.eq_ignore_ascii_case(&side))
+            {
+                side_names.push(side.clone());
+                side_members.push((side.to_ascii_uppercase(), Vec::new()));
+            }
+        }
+        let mut country_side_keys: BTreeMap<String, String> = BTreeMap::new();
+        for name in &country_names {
+            let country_key = name.to_ascii_uppercase();
+            let own_side = ini
+                .section(name)
+                .map(|section| section.read_string("Side", "", 0x40))
+                .unwrap_or_default();
+            let resolved = if own_side.is_empty() {
+                side_members
+                    .iter()
+                    .find(|(_, members)| members.contains(&country_key))
+                    .map(|(side, _)| side.clone())
+            } else {
+                side_names
+                    .iter()
+                    .find(|side| side.eq_ignore_ascii_case(&own_side))
+                    .map(|side| side.to_ascii_uppercase())
+            };
+            if let Some(side) = resolved {
+                country_side_keys.insert(country_key, side);
+            }
+        }
+        let mut side_units: BTreeMap<String, DropshipUnitList> = BTreeMap::new();
+        let mut side_presets: BTreeMap<String, DropshipPresetNames> = BTreeMap::new();
+        let mut side_carriers: BTreeMap<String, DropshipCarrierNames> = BTreeMap::new();
+        let mut side_looks: BTreeMap<String, DropshipLook> = BTreeMap::new();
+        for (index, name) in side_names.iter().enumerate() {
+            let key = name.to_ascii_uppercase();
+            let canonical = ini.section(name);
+            let alias = side_section_alias(index, name)
+                .filter(|alias| !alias.eq_ignore_ascii_case(name))
+                .and_then(|alias| ini.section(alias));
+            if let Some(units) = canonical
+                .and_then(DropshipUnitList::read)
+                .or_else(|| alias.and_then(DropshipUnitList::read))
+            {
+                side_units.insert(key.clone(), units);
+            }
+            if let Some(preset) = canonical
+                .and_then(DropshipPresetNames::read)
+                .or_else(|| alias.and_then(DropshipPresetNames::read))
+            {
+                side_presets.insert(key.clone(), preset);
+            }
+            if let Some(carriers) = canonical
+                .and_then(DropshipCarrierNames::read)
+                .or_else(|| alias.and_then(DropshipCarrierNames::read))
+            {
+                side_carriers.insert(key.clone(), carriers);
+            }
+            let look = canonical.map(DropshipLook::read).unwrap_or_default();
+            let alias_look = alias.map(DropshipLook::read).unwrap_or_default();
+            let look = look.over(&alias_look);
+            if look != DropshipLook::default() {
+                side_looks.insert(key, look);
+            }
+        }
+        let read_side_layer =
+            |read: fn(&IniSection) -> DropshipLoadoutLayer| -> BTreeMap<String, DropshipLoadoutLayer> {
+                side_names
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, name)| {
+                        let key = name.to_ascii_uppercase();
+                        let canonical = ini.section(name).map(read).unwrap_or_default();
+                        let alias = side_section_alias(index, name)
+                            .filter(|alias| !alias.eq_ignore_ascii_case(name))
+                            .and_then(|alias| ini.section(alias))
+                            .map(read)
+                            .unwrap_or_default();
+                        let layer = canonical.over(alias);
+                        (layer != DropshipLoadoutLayer::default()).then_some((key, layer))
+                    })
+                    .collect()
+            };
+        let side_layers = read_side_layer(DropshipLoadoutLayer::read_vera);
+        let side_alias_layers = read_side_layer(DropshipLoadoutLayer::read);
+        // Keep a stock game byte-for-byte equal to `Default`: no side key
+        // means no country-to-side map stored either.
+        let has_side_keys = !side_layers.is_empty()
+            || !side_alias_layers.is_empty()
+            || !side_units.is_empty()
+            || !side_presets.is_empty()
+            || !side_carriers.is_empty()
+            || !side_looks.is_empty();
+        let country_sides = if has_side_keys {
+            country_side_keys
+        } else {
+            BTreeMap::new()
+        };
         let by_country = |read: fn(&IniSection) -> DropshipLoadoutLayer| {
             country_names
                 .iter()
@@ -459,33 +621,64 @@ impl DropshipLoadoutRules {
                     ))
                 })
                 .collect(),
+            country_sides,
+            side_layers,
+            side_alias_layers,
+            side_units,
+            side_presets,
+            side_looks,
+            side_carriers,
         }
     }
 
-    /// The screen's look and sounds for a player of `country`: the
-    /// country's own keys over `[General]`'s.
-    pub fn look(&self, country: &str) -> DropshipLook {
-        self.country_looks
+    /// The upper-case side key a player of `country` belongs to, if its
+    /// country resolves to a side that sets loadout keys.
+    fn side_key(&self, country: &str) -> Option<&str> {
+        self.country_sides
             .get(&country.to_ascii_uppercase())
-            .map_or_else(
-                || self.general_look.clone(),
-                |own| own.over(&self.general_look),
-            )
+            .map(String::as_str)
     }
 
-    /// The carriers a player of `country` uses: the country's own, else
-    /// `[General]`'s.
+    /// The screen's look and sounds for a player of `country`: the
+    /// country's own keys over its side's over `[General]`'s.
+    pub fn look(&self, country: &str) -> DropshipLook {
+        let key = country.to_ascii_uppercase();
+        let below = match self
+            .side_key(&key)
+            .and_then(|side| self.side_looks.get(side))
+        {
+            Some(side) => side.over(&self.general_look),
+            None => self.general_look.clone(),
+        };
+        match self.country_looks.get(&key) {
+            Some(own) => own.over(&below),
+            None => below,
+        }
+    }
+
+    /// The carriers a player of `country` uses: the country's own, else its
+    /// side's, else `[General]`'s.
     pub fn carriers(&self, country: &str) -> Option<&DropshipCarrierNames> {
+        let key = country.to_ascii_uppercase();
         self.country_carriers
-            .get(&country.to_ascii_uppercase())
+            .get(&key)
+            .or_else(|| {
+                self.side_key(&key)
+                    .and_then(|side| self.side_carriers.get(side))
+            })
             .or(self.general_carriers.as_ref())
     }
 
     /// The pre-placed units a player of `country` gets: the country's own,
-    /// else `[General]`'s.
+    /// else its side's, else `[General]`'s.
     pub fn preset(&self, country: &str) -> Option<&DropshipPresetNames> {
+        let key = country.to_ascii_uppercase();
         self.country_presets
-            .get(&country.to_ascii_uppercase())
+            .get(&key)
+            .or_else(|| {
+                self.side_key(&key)
+                    .and_then(|side| self.side_presets.get(side))
+            })
             .or(self.general_preset.as_ref())
     }
 
@@ -497,6 +690,16 @@ impl DropshipLoadoutRules {
     /// The unit list `country`'s own section sets, if any.
     pub fn country_units(&self, country: &str) -> Option<&DropshipUnitList> {
         self.country_units.get(&country.to_ascii_uppercase())
+    }
+
+    /// The unit list that applies to `country`: its own section's, else its
+    /// side section's. `None` leaves `[General]`'s or `[Basic]`'s list.
+    pub fn units(&self, country: &str) -> Option<&DropshipUnitList> {
+        let key = country.to_ascii_uppercase();
+        self.country_units.get(&key).or_else(|| {
+            self.side_key(&key)
+                .and_then(|side| self.side_units.get(side))
+        })
     }
 
     /// The scenario's settings: VERA's `[General]` names over the Phobos
@@ -511,7 +714,8 @@ impl DropshipLoadoutRules {
     }
 
     /// A player of `country`'s settings: its VERA names, its Phobos names
-    /// (while Phobos plays), then [`Self::scenario`].
+    /// (while Phobos plays), its side's names (the same way), then
+    /// [`Self::scenario`].
     pub fn country(&self, country: &str, phobos: bool) -> DropshipLoadoutLayer {
         let key = country.to_ascii_uppercase();
         let own = self.vera_countries.get(&key).copied().unwrap_or_default();
@@ -519,7 +723,25 @@ impl DropshipLoadoutRules {
             .then(|| self.countries.get(&key).copied())
             .flatten()
             .unwrap_or_default();
-        own.over(alias).over(self.scenario(phobos))
+        let side_key = self.side_key(&key).map(str::to_owned);
+        let side_own = side_key
+            .as_deref()
+            .and_then(|side| self.side_layers.get(side))
+            .copied()
+            .unwrap_or_default();
+        let side_alias = phobos
+            .then(|| {
+                side_key
+                    .as_deref()
+                    .and_then(|side| self.side_alias_layers.get(side))
+                    .copied()
+            })
+            .flatten()
+            .unwrap_or_default();
+        own.over(alias)
+            .over(side_own)
+            .over(side_alias)
+            .over(self.scenario(phobos))
     }
 
     /// The `[Basic]` keys.
@@ -527,24 +749,54 @@ impl DropshipLoadoutRules {
         &self.basic
     }
 
-    /// The keys a player of `country` plays with: the country's own, then
-    /// `[Basic]`'s.
+    /// The keys a player of `country` plays with: the country's own, then its
+    /// side's, then `[Basic]`'s.
     pub fn for_country(&self, country: &str) -> DropshipLoadoutLayer {
-        self.countries
-            .get(&country.to_ascii_uppercase())
-            .map_or(self.basic, |layer| layer.over(self.basic))
+        let key = country.to_ascii_uppercase();
+        let own = self.vera_countries.get(&key).copied().unwrap_or_default();
+        let alias = self.countries.get(&key).copied().unwrap_or_default();
+        let side = self.side_key(&key).map(str::to_owned);
+        let side_own = side
+            .as_deref()
+            .and_then(|side| self.side_layers.get(side))
+            .copied()
+            .unwrap_or_default();
+        let side_alias = side
+            .as_deref()
+            .and_then(|side| self.side_alias_layers.get(side))
+            .copied()
+            .unwrap_or_default();
+        own.over(alias)
+            .over(side_own)
+            .over(side_alias)
+            .over(self.basic)
     }
 
     /// The rules digest part: nothing for a game that sets no key.
     pub(crate) fn hash_into<H: Hasher>(&self, hasher: &mut H) {
         // The look and sound keys are presentation: no part of the digest.
+        let has_side_gameplay = !self.side_layers.is_empty()
+            || !self.side_alias_layers.is_empty()
+            || !self.side_units.is_empty()
+            || !self.side_presets.is_empty()
+            || !self.side_carriers.is_empty();
         let gameplay = Self {
             general_look: DropshipLook::default(),
             country_looks: BTreeMap::new(),
+            side_looks: BTreeMap::new(),
+            country_sides: if has_side_gameplay {
+                self.country_sides.clone()
+            } else {
+                BTreeMap::new()
+            },
             ..self.clone()
         };
         if gameplay == Self::default() {
             return;
+        }
+        if has_side_gameplay {
+            b"vera-dropship-sides-v1".hash(hasher);
+            self.country_sides.hash(hasher);
         }
         b"phobos-dropship-loadout-v2".hash(hasher);
         self.basic.hash_into(hasher);
@@ -561,20 +813,32 @@ impl DropshipLoadoutRules {
                 layer.hash_into(hasher);
             }
         }
-        if self.general_units.is_some() || !self.country_units.is_empty() {
+        if self.general_units.is_some()
+            || !self.country_units.is_empty()
+            || !self.side_units.is_empty()
+        {
             b"vera-dropship-units-v1".hash(hasher);
             self.general_units.hash(hasher);
             self.country_units.hash(hasher);
+            self.side_units.hash(hasher);
         }
-        if self.general_carriers.is_some() || !self.country_carriers.is_empty() {
+        if self.general_carriers.is_some()
+            || !self.country_carriers.is_empty()
+            || !self.side_carriers.is_empty()
+        {
             b"vera-dropship-carriers-v1".hash(hasher);
             self.general_carriers.hash(hasher);
             self.country_carriers.hash(hasher);
+            self.side_carriers.hash(hasher);
         }
-        if self.general_preset.is_some() || !self.country_presets.is_empty() {
+        if self.general_preset.is_some()
+            || !self.country_presets.is_empty()
+            || !self.side_presets.is_empty()
+        {
             b"vera-dropship-presets-v1".hash(hasher);
             self.general_preset.hash(hasher);
             self.country_presets.hash(hasher);
+            self.side_presets.hash(hasher);
         }
     }
 }
@@ -649,5 +913,133 @@ DropshipBuySound=BuyIt
         // Phobos on: the aliases fill what the VERA names leave.
         assert_eq!(rules.country("Americans", true).budget(), Some(500));
         assert_eq!(rules.scenario(true).budget(), Some(700));
+    }
+
+    #[test]
+    fn side_sections_layer_loadouts_between_country_and_general() {
+        let rules = DropshipLoadoutRules::from_ini(&IniFile::from_str(
+            "[Countries]\n0=Americans\n1=Alliance\n2=Russians\n3=YuriCountry\n\
+             [Sides]\nGDI=Americans,Alliance\nNod=Russians\nThirdSide=YuriCountry\n\
+             [General]\nDropshipMoney=900\nDropshipAllowableUnits=HTNK\n\
+             [GDI]\nDropshipAllowableUnits=MTNK\nDropshipAllowableUnitMaximums=1\n\
+             DropshipMoney=1500\nDropship1FixedUnits=MTNK\nDropshipCarriers=ORCA\n\
+             DropshipCarrierSizeLimit=2\nDropshipTitle=GDI.SHP\nDropshipBuySound=GdiBuy\n\
+             [Allied]\nDropshipMoney=999\nDropshipCostMultiplier=2\nDropshipTitle=ALLIED.SHP\n\
+             DropshipSellSound=AlliedSell\n\
+             [Americans]\nDropshipAllowableUnits=E1\nDropshipAllowableUnitMaximums=1\n\
+             DropshipMoney=500\nDropshipTitle=US.SHP\n\
+             [Soviet]\nDropshipAllowableUnits=HTNK\nDropshipAllowableUnitMaximums=2\n\
+             DropshipLoadout.Money=42\n\
+             [Yuri]\nDropshipAllowableUnits=E1,MTNK\nDropshipAllowableUnitMaximums=0,3\n",
+        ));
+        // Country section beats the side section beats [General].
+        let american = rules.units("Americans").expect("country list");
+        assert_eq!(american.units, ["E1"]);
+        assert_eq!(american.maximums.as_deref(), Some(&[1][..]));
+        let allied = rules.units("Alliance").expect("side list");
+        assert_eq!(allied.units, ["MTNK"]);
+        assert_eq!(allied.maximums.as_deref(), Some(&[1][..]));
+        // The side's own section wins key by key over its friendly alias.
+        assert_eq!(rules.country("Alliance", false).budget(), Some(1500));
+        assert_eq!(rules.country("Alliance", false).cost_multiplier(), 2.0);
+        assert_eq!(rules.country("Americans", false).budget(), Some(500));
+        // Nod and ThirdSide have no own section here: [Soviet] and [Yuri] fill in.
+        let soviet = rules.units("Russians").expect("Soviet alias list");
+        assert_eq!(soviet.units, ["HTNK"]);
+        assert_eq!(soviet.maximums.as_deref(), Some(&[2][..]));
+        let yuri = rules.units("YuriCountry").expect("Yuri alias list");
+        assert_eq!(yuri.units, ["E1", "MTNK"]);
+        assert_eq!(yuri.maximums.as_deref(), Some(&[0, 3][..]));
+        assert!(
+            rules.units("Neutral").is_none(),
+            "unknown country has no side"
+        );
+        // Presets and carriers follow the same side fallback.
+        let preset = rules.preset("Alliance").expect("side preset");
+        assert_eq!(preset.fixed[0], ["MTNK"]);
+        assert_eq!(
+            rules.preset("Americans").map(|preset| &preset.fixed[0]),
+            Some(&vec!["MTNK".to_string()])
+        );
+        let carriers = rules.carriers("Alliance").expect("side carriers");
+        assert_eq!(carriers.carriers, ["ORCA"]);
+        assert_eq!(carriers.limits, [2]);
+        // Look and sound keys: country over side over General, key by key.
+        let alliance_look = rules.look("Alliance");
+        assert_eq!(alliance_look.title.as_deref(), Some("GDI.SHP"));
+        assert_eq!(alliance_look.buy_sound.as_deref(), Some("GdiBuy"));
+        assert_eq!(alliance_look.sell_sound.as_deref(), Some("AlliedSell"));
+        let american_look = rules.look("Americans");
+        assert_eq!(american_look.title.as_deref(), Some("US.SHP"));
+        assert_eq!(american_look.sell_sound.as_deref(), Some("AlliedSell"));
+        assert!(rules.look("Russians").title.is_none());
+        // Phobos alias keys in a side section count only while Phobos plays.
+        assert_eq!(rules.country("Russians", false).budget(), Some(900));
+        assert_eq!(rules.country("Russians", true).budget(), Some(42));
+    }
+
+    #[test]
+    fn side_override_and_membership_pick_the_side_section() {
+        let rules = DropshipLoadoutRules::from_ini(&IniFile::from_str(
+            "[Countries]\n0=Americans\n1=French\n2=Alliance\n3=Custom\n\
+             [Sides]\nGDI=Americans,French\nNod=Alliance\nFourth=Custom\n\
+             [Americans]\nSide=Nod\n[Custom]\nSide=Fourth\n\
+             [GDI]\nDropshipAllowableUnits=E1\n[Allied]\nDropshipAllowableUnits=MTNK\n\
+             [Nod]\nDropshipAllowableUnits=HTNK\n[Fourth]\nDropshipAllowableUnits=TNK2\n",
+        ));
+        // An explicit Side= override beats [Sides] membership.
+        assert_eq!(rules.units("Americans").unwrap().units, ["HTNK"]);
+        // No Side= on French: [Sides] membership finds GDI, whose own
+        // section beats the [Allied] alias.
+        assert_eq!(rules.units("French").unwrap().units, ["E1"]);
+        assert_eq!(rules.units("Alliance").unwrap().units, ["HTNK"]);
+        // A custom side uses its own [Sides] section name.
+        assert_eq!(rules.units("Custom").unwrap().units, ["TNK2"]);
+        // The friendly alias applies when the side's own section is absent.
+        let alias_only = DropshipLoadoutRules::from_ini(&IniFile::from_str(
+            "[Countries]\n0=French\n[Sides]\nGDI=French\n[Allied]\nDropshipAllowableUnits=MTNK\n",
+        ));
+        assert_eq!(alias_only.units("French").unwrap().units, ["MTNK"]);
+    }
+
+    #[test]
+    fn side_gameplay_keys_join_the_digest_and_side_looks_do_not() {
+        let stock = "[Countries]\n0=Americans\n1=Alliance\n[Sides]\nGDI=Americans,Alliance\n";
+        let base = format!("{stock}[General]\nDropshipMoney=700\n");
+        let digest = |rules: &DropshipLoadoutRules| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            rules.hash_into(&mut hasher);
+            hasher.finish()
+        };
+        // Unrelated keys in side sections change nothing.
+        let unrelated = DropshipLoadoutRules::from_ini(&IniFile::from_str(&format!(
+            "{stock}[GDI]\nSidebar.GDIPositions=yes\n[Allied]\nSomeOtherModKey=1\n"
+        )));
+        assert_eq!(unrelated, DropshipLoadoutRules::default());
+        let plain = DropshipLoadoutRules::from_ini(&IniFile::from_str(&base));
+        let units = DropshipLoadoutRules::from_ini(&IniFile::from_str(&format!(
+            "{base}[Allied]\nDropshipAllowableUnits=E1\n"
+        )));
+        assert_ne!(
+            digest(&units),
+            digest(&plain),
+            "a side unit list is gameplay"
+        );
+        let money = DropshipLoadoutRules::from_ini(&IniFile::from_str(&format!(
+            "{base}[Allied]\nDropshipMoney=1234\n"
+        )));
+        assert_ne!(digest(&money), digest(&plain), "a side layer is gameplay");
+        assert_eq!(money.country("Alliance", false).budget(), Some(1234));
+        // Look and sound keys in side sections stay out of the digest.
+        let looks = DropshipLoadoutRules::from_ini(&IniFile::from_str(&format!(
+            "{base}[Allied]\nDropshipTitle=ALLY.SHP\nDropshipBuySound=AllyBuy\n"
+        )));
+        assert_ne!(looks, DropshipLoadoutRules::default());
+        assert_eq!(looks.look("Alliance").title.as_deref(), Some("ALLY.SHP"));
+        assert_eq!(
+            digest(&looks),
+            digest(&plain),
+            "side look keys leave the digest alone"
+        );
     }
 }

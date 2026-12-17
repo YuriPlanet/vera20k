@@ -642,6 +642,78 @@ AllowableUnits=E1,MTNK
 }
 
 #[test]
+fn side_unit_lists_apply_to_their_sides_and_a_country_can_override() {
+    let with_sides = format!(
+        "{RULES}[Sides]
+GDI=Americans
+Nod=Russians
+[Allied]
+DropshipAllowableUnits=E1,MTNK
+DropshipAllowableUnitMaximums=1,2
+[Soviet]
+DropshipAllowableUnits=HTNK
+DropshipAllowableUnitMaximums=1
+[General]
+DropshipAllowableUnits=MTNK
+"
+    );
+    let rules = RuleSet::from_ini(&IniFile::from_str(&with_sides)).unwrap();
+    assert!(!rules.phobos(), "VERA side keys leave Phobos off");
+    let mut sim = Simulation::with_seed(7);
+    let american = sim.interner.intern("Americans");
+    let russian = sim.interner.intern("Russians");
+    for (index, house) in [american, russian].into_iter().enumerate() {
+        sim.houses.register(HouseState::new(
+            house,
+            index as i32,
+            Some(house),
+            true,
+            6000,
+            10,
+        ));
+    }
+    let basic = parse_basic_section(&IniFile::from_str("[Basic]\nStartingDropships=1\n"));
+    let keys = DropshipLoadouts::from_basic(
+        &basic,
+        &rules,
+        &[(american, "Americans"), (russian, "Russians")],
+    );
+    sim.session.dropship_loadouts_mut().clone_from(&keys);
+    let htnk = ty(ObjectCategory::Vehicle, "HTNK");
+    // The Allied and Soviet side lists replace [General] for their countries.
+    assert_eq!(sim.dropship_candidates(&rules, american), [e1(), mtnk()]);
+    assert_eq!(sim.dropship_candidates(&rules, russian), [htnk.clone()]);
+    // Side maximums apply too: one E1 and two MTNK at most.
+    assert_eq!(
+        sim.commit_dropship_loadout(american, &[e1(), e1(), mtnk()], &rules),
+        2
+    );
+
+    // A country's own list overrides its side's list.
+    let with_country = format!(
+        "{RULES}[Sides]
+GDI=Americans
+Nod=Russians
+[Allied]
+DropshipAllowableUnits=MTNK
+[Soviet]
+DropshipAllowableUnits=HTNK
+[Americans]
+DropshipAllowableUnits=E1
+"
+    );
+    let rules = RuleSet::from_ini(&IniFile::from_str(&with_country)).unwrap();
+    let keys = DropshipLoadouts::from_basic(
+        &basic,
+        &rules,
+        &[(american, "Americans"), (russian, "Russians")],
+    );
+    sim.session.dropship_loadouts_mut().clone_from(&keys);
+    assert_eq!(sim.dropship_candidates(&rules, american), [e1()]);
+    assert_eq!(sim.dropship_candidates(&rules, russian), [htnk]);
+}
+
+#[test]
 fn fixed_units_stay_and_initial_units_are_free_until_sold() {
     let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "{RULES}[General]\nDropship1FixedUnits=MTNK\nDropship1InitialUnits=E1\n"
