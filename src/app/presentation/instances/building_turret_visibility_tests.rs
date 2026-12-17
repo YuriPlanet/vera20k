@@ -4,10 +4,8 @@ use super::*;
 use crate::map::{houses::HouseColorMap, lighting::CellLightGrid};
 use crate::render::sprite_atlas::SpriteAtlas;
 use crate::render::unit_atlas::{UnitAtlas, UnitSpriteEntry};
-use crate::render::voxel_image_cache::VoxelImageCache;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::runtime::SimRuntime;
-use std::cell::RefCell;
 
 struct Patriot {
     runtime: SimRuntime,
@@ -113,7 +111,6 @@ impl Patriot {
 
     fn turret_drawn(&self) -> bool {
         let lighting = CellLightGrid::new();
-        let voxel_images = RefCell::new(VoxelImageCache::default());
         let zshape_skips = std::cell::RefCell::default();
         let colors = HouseColorMap::default();
         let frame = crate::app::presentation::frame::PresentationFrame::capture(
@@ -129,7 +126,6 @@ impl Patriot {
             atlas: Some(&self.shp),
             overlay_atlas: None,
             unit_atlas: Some(&self.voxel),
-            voxel_images: &voxel_images,
             zshape_skips: &zshape_skips,
             depth_tested_images: None,
             camera: [-1000.0; 2],

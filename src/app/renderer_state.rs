@@ -10,6 +10,7 @@ use crate::render::bit_font::BitFont;
 use crate::render::gpu::GpuContext;
 use crate::render::model_draw::ModelFrame;
 use crate::render::unit_pose_cache::VxlPoseFrameCache;
+use crate::render::voxel_image_cache::VoxelImageCache;
 use crate::ui::game_screen::GameScreen;
 
 pub struct RendererState {
@@ -130,6 +131,9 @@ pub struct UnitFrameCaches {
     /// This frame's posed bodies: crash tilts and pitched rockets
     /// (`render::unit_pose_cache`).
     poses: VxlPoseFrameCache,
+    /// All voxel draws, including bullets and shadows, use the same depth map,
+    /// image records, pool cursor and UseBuffer flag in display order.
+    images: VoxelImageCache,
     /// VERA-only, experimental: this frame's declared models
     /// (`render::model_draw`), untouched while no type declares one.
     models: ModelFrame,
@@ -139,9 +143,18 @@ impl UnitFrameCaches {
     pub fn poses(&self) -> &VxlPoseFrameCache {
         &self.poses
     }
-    pub fn poses_mut(&mut self) -> &mut VxlPoseFrameCache {
-        &mut self.poses
+
+    pub fn voxels(&mut self) -> (&mut VxlPoseFrameCache, &mut VoxelImageCache) {
+        (&mut self.poses, &mut self.images)
     }
+
+    pub fn begin_poses(&mut self) {
+        let images = &self.images;
+        self.poses
+            .release_dropped(images.generation(), || images.stale_pages().collect());
+        self.poses.begin_frame();
+    }
+
     pub fn models_mut(&mut self) -> &mut ModelFrame {
         &mut self.models
     }
@@ -184,10 +197,28 @@ impl UnitFrameCaches {
         self.poses.buffered_draws
     }
 
-    /// Forget both: their images resolve through the RuleSet a new world
-    /// replaces.
-    pub fn reset(&mut self) {
-        *self = Self::default();
+    /// Poses and declared models use the outgoing rules. The CPU image
+    /// pool has its own lifetime across scenarios, saves and device loss.
+    pub fn reset_world_art(&mut self) {
+        self.poses = Default::default();
+        self.models = Default::default();
+    }
+
+    pub fn start_scenario(&mut self, rules: &crate::rules::ruleset::RuleSet) {
+        self.images.start_scenario(|type_id| {
+            rules
+                .object(type_id)
+                .is_some_and(|object| object.voxel_image_load().is_some())
+        });
+    }
+
+    pub fn load_game(&mut self) {
+        self.images.load_game();
+    }
+
+    /// The new device owns fresh GPU pages, but the same CPU drawing state.
+    pub fn recover_images(&mut self, previous: &mut Self) {
+        std::mem::swap(&mut self.images, &mut previous.images);
     }
 }
 
@@ -751,5 +782,44 @@ fn render_dimensions(
     match screen {
         GameScreen::MainMenu | GameScreen::MissionResult { .. } => window,
         GameScreen::Loading | GameScreen::InGame => tactical_source.unwrap_or(window),
+    }
+}
+
+#[cfg(all(test, tests_app_leaf))]
+mod tests {
+    use super::UnitFrameCaches;
+    use crate::render::unit_atlas::{UnitSpriteKey, VxlLayer};
+    use crate::render::voxel_image_cache::{VoxelCache, VoxelImageKey};
+
+    #[test]
+    fn world_and_device_replacement_keep_depth_and_only_loading_frees_every_image() {
+        let mut frame = UnitFrameCaches::default();
+        let image = VoxelImageKey::new(
+            VoxelCache::Shadow,
+            UnitSpriteKey {
+                type_id: "GUN".into(),
+                turret_index: 0,
+                facing: 0,
+                layer: VxlLayer::Shadow,
+                frame: 0,
+                slope_type: 0,
+                barrel_pitch: 0,
+            },
+        );
+        frame
+            .images
+            .render_shadow(Some(image.clone()), true, 12, [12, 12]);
+        frame.images.depth_map()[245] = 9;
+        frame.reset_world_art();
+        assert!(frame.images.shadow_hit(&image));
+        let mut recovered = UnitFrameCaches::default();
+        recovered.recover_images(&mut frame);
+        recovered.begin_poses();
+        assert!(recovered.images.shadow_hit(&image));
+        assert!(recovered.images.part_style(false));
+        recovered.load_game();
+        assert!(!recovered.images.shadow_hit(&image));
+        assert!(recovered.images.part_style(false));
+        assert_eq!(recovered.images.depth_map()[245], 9);
     }
 }

@@ -296,10 +296,7 @@ fn gate_piece(
 ) -> (u16, u32, i32) {
     use crate::map::lighting::CellLightGrid;
     use crate::render::batch::DepthAxis;
-    use crate::render::voxel_image_cache::VoxelImageCache;
-    use std::cell::RefCell;
     let lighting = CellLightGrid::new();
-    let voxel_images = RefCell::new(VoxelImageCache::default());
     let zshape_skips = std::cell::RefCell::default();
     let presented = crate::app::presentation::frame::PresentationFrame::capture(
         runtime,
@@ -314,7 +311,6 @@ fn gate_piece(
         atlas: Some(atlas),
         overlay_atlas: None,
         unit_atlas: None,
-        voxel_images: &voxel_images,
         zshape_skips: &zshape_skips,
         depth_tested_images: None,
         camera: [-1000.0, -1000.0],

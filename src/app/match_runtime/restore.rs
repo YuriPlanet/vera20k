@@ -278,11 +278,7 @@ pub(crate) fn commit_prepared_load(
         &mut state.audio.sfx_player,
         sounds,
     );
-    state
-        .match_state
-        .match_presentation
-        .voxel_images_mut()
-        .load_game();
+    state.renderer.unit_frame.load_game();
 
     // MouseLoad5BE092 restores incoming Power; SidebarNoInit6A4F89/94
     // rearms only slide. Sample after world adoption so diagnostic time uses

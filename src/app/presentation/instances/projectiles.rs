@@ -195,8 +195,7 @@ pub(crate) fn projectile_visitor<'a>(
                             kind.color_scheme(),
                         );
                     }
-                    let mut images = match_state.match_presentation.voxel_images_mut();
-                    let cache = caches.poses_mut();
+                    let (cache, images) = caches.voxels();
                     let mut render = |depth_tested, depth| {
                         cache.render_matrix(
                             assets?,

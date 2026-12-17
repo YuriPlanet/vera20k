@@ -61,9 +61,6 @@ pub(crate) struct ShpInputs<'a> {
     pub atlas: Option<&'a crate::render::sprite_atlas::SpriteAtlas>,
     pub overlay_atlas: Option<&'a crate::render::overlay_atlas::OverlayAtlas>,
     pub unit_atlas: Option<&'a crate::render::unit_atlas::UnitAtlas>,
-    /// The owner's cell (`MatchPresentationState::voxel_images`), shared with
-    /// the other Display-order visitors.
-    pub voxel_images: &'a std::cell::RefCell<crate::render::voxel_image_cache::VoxelImageCache>,
     /// The skip table the left-edge building bodies of this picture fill
     /// (`MatchPresentationState::zshape_skips`).
     pub zshape_skips: &'a std::cell::RefCell<crate::render::zshape_skips::ZShapeSkips>,
@@ -145,7 +142,6 @@ pub(crate) fn shp_inputs<'a>(
         atlas: presentation.atlases().sprite_atlas(),
         overlay_atlas: presentation.atlases().overlay_atlas(),
         unit_atlas,
-        voxel_images: presentation.voxel_images_cell(),
         zshape_skips: presentation.zshape_skips_cell(),
         depth_tested_images: unit_atlas
             .zip(process_assets.manager())
@@ -1566,10 +1562,11 @@ pub(crate) fn shp_visitor<'a>(
                         rules,
                         crate::app::presentation::lighting::TechnoDraw::Voxel,
                     );
+                let (poses, images) = caches.voxels();
                 emit_building_turret_vxl(
-                    caches.poses_mut(),
+                    poses,
                     unit_atlas,
-                    &mut input.voxel_images.borrow_mut(),
+                    images,
                     input.depth_tested_images,
                     super::units::VoxelDrawer::of(rules, type_str),
                     type_str,

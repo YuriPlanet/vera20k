@@ -205,14 +205,14 @@ fn draw_voxel_shadow_distinguishes_cached_misses_from_uncached_draws() {
     };
 
     // Cached miss stores and blits via the unclipped cached path; hit stays unclipped.
-    assert!(!draw_voxel_shadow_in(
+    assert!(!draw_voxel_shadow(
         &mut images,
         &atlas,
         cached_drawer,
         Some(image.clone()),
         &key
     ));
-    assert!(!draw_voxel_shadow_in(
+    assert!(!draw_voxel_shadow(
         &mut images,
         &atlas,
         cached_drawer,
@@ -220,14 +220,14 @@ fn draw_voxel_shadow_distinguishes_cached_misses_from_uncached_draws() {
         &key
     ));
     // Uncached key or DisableShadowCache=yes blits via the view-clipped blitter.
-    assert!(draw_voxel_shadow_in(
+    assert!(draw_voxel_shadow(
         &mut images,
         &atlas,
         cached_drawer,
         None,
         &key
     ));
-    assert!(draw_voxel_shadow_in(
+    assert!(draw_voxel_shadow(
         &mut images,
         &atlas,
         uncached_drawer,
@@ -504,31 +504,13 @@ fn unmasked_turret_and_barrel_shadows_emit_independently_before_body_sprites() {
             [2.0, -3.0]
         })
         .expect("turret shadow keys");
-    let presentation =
-        MatchPresentationState::new(crate::app::presentation::state::MatchPresentationInit {
-            high_terrain_lift: crate::render::locomotor_visual::HighTerrainLift::Native,
-            sidebar_layout_spec: Default::default(),
-            tooltips: Default::default(),
-            in_game_options: Default::default(),
-            target_lines: Default::default(),
-            digital_display_enabled: false,
-            show_placement_preview: false,
-            #[cfg(feature = "phobos")]
-            show_flash_on_selecting: false,
-            show_power_plant_enhancer_range: false,
-            show_weeds_counter: false,
-            type_select_use_ifv_mode: false,
-            superweapon_sidebar_required_significance: 0,
-            software_cursor: None,
-            ra2_shell_cursor: None,
-        });
+    let mut images = VoxelImageCache::default();
     let drawer = VoxelDrawer::default();
     let mut pieces = Vec::new();
     // Pre-body emission emits both TurretShadow and BarrelShadow stencils.
     assert!(unit_shadow_admitted(&record, false, EntityDrawBand::Ground));
     let shadow = GroundShadowDraw {
         shadow: Some((GroundUnitShadow::Retained, key(VxlLayer::Shadow))),
-        presentation: &presentation,
         atlas: &atlas,
         drawer,
         posed: false,
@@ -538,7 +520,7 @@ fn unmasked_turret_and_barrel_shadows_emit_independently_before_body_sprites() {
         voxel_adjust: 0.,
         draw_state: DrawState::default(),
     };
-    shadow.before_body(Some(&turret_shadow), &mut pieces);
+    shadow.before_body(&mut images, Some(&turret_shadow), &mut pieces);
     assert_eq!(
         pieces.len(),
         2,
@@ -547,7 +529,7 @@ fn unmasked_turret_and_barrel_shadows_emit_independently_before_body_sprites() {
     // Post-body masked shadow emitter emits ONLY the body shadow (1 piece),
     // never re-emitting unmasked turret/barrel shadows over the unit body.
     let body_shadow_start = pieces.len();
-    shadow.after_body(&mut pieces);
+    shadow.after_body(&mut images, &mut pieces);
     assert_eq!(
         pieces.len() - body_shadow_start,
         1,

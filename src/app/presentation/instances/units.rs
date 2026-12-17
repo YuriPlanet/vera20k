@@ -45,6 +45,7 @@ use crate::render::unit_atlas::{
     UnitSpriteEntry, UnitSpriteKey, VxlLayer, canonical_turret_facing, canonical_unit_facing,
 };
 use crate::render::unit_pose_cache::VxlPoseFrameCache;
+use crate::render::voxel_image_cache::VoxelImageCache;
 use crate::rules::house_colors::{self, HouseColorIndex};
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::voxel_frame_catalog::{
@@ -196,7 +197,7 @@ pub(super) struct VoxelPartDraw {
 /// [`VoxelImageCache`]: crate::render::voxel_image_cache::VoxelImageCache
 pub(super) fn cached_part_entry(
     poses: &mut VxlPoseFrameCache,
-    images: &mut crate::render::voxel_image_cache::VoxelImageCache,
+    images: &mut VoxelImageCache,
     atlas: &crate::render::unit_atlas::UnitAtlas,
     depth_tested_images: Option<UnitImages<'_>>,
     drawer: VoxelDrawer,
@@ -1114,9 +1115,11 @@ pub(crate) fn unit_visitor<'a>(
                 // Aircraft4148A0 draws the unmasked ground shadow before its body
                 // at4149D7. Unlike Unit's masked suffix, the body's later pixels
                 // cover its own stencil when parked or low above the ground.
+                let (poses, images) = caches.voxels();
                 if let Some(pose) = aircraft_shadow.filter(|_| declared_model.is_none()) {
                     emit_aircraft_shadow_sprite(
                         scene,
+                        images,
                         drawer,
                         entity,
                         type_str,
@@ -1272,20 +1275,8 @@ pub(crate) fn unit_visitor<'a>(
                             extra,
                         });
                     emit_pose_sprite(
-                        scene,
-                        caches.poses_mut(),
-                        &geometry,
-                        pieces,
-                        entity,
-                        drawer,
-                        image,
-                        &key,
-                        tilt,
-                        body_point,
-                        interp_z,
-                        body_tint,
-                        body_light,
-                        draw_state,
+                        scene, poses, images, &geometry, pieces, entity, drawer, image, &key, tilt,
+                        body_point, interp_z, body_tint, body_light, draw_state,
                     );
                 } else if ground_pose.is_some() || matches!(body, BodyDraw::Turret { .. }) {
                     let (turret_facing, barrel_elevation) = match body {
@@ -1303,7 +1294,8 @@ pub(crate) fn unit_visitor<'a>(
                         });
                     emit_turret_unit_sprites(
                         scene,
-                        caches.poses_mut(),
+                        poses,
+                        images,
                         pictures,
                         no_shadow,
                         &geometry,
@@ -1356,8 +1348,7 @@ pub(crate) fn unit_visitor<'a>(
                         entry,
                         source: texture_source,
                         bit_blit,
-                    }) =
-                        voxel_part_entry(scene, caches.poses_mut(), drawer, Some(image), &key, None)
+                    }) = voxel_part_entry(scene, poses, images, drawer, Some(image), &key, None)
                     {
                         let depth_y: f32 =
                             center_y + entry.offset_y + entry.pixel_size[1] + dock_depth_y_offset;
@@ -1376,8 +1367,8 @@ pub(crate) fn unit_visitor<'a>(
                             Some(geometry.depth_xyz),
                         ) as f32;
                         let ground_shadow = prepare_ground_unit_shadow(
-                            caches.poses_mut(),
-                            match_state.match_presentation.voxel_images().flushes(),
+                            poses,
+                            images.flushes(),
                             atlas,
                             entity,
                             type_str,
@@ -1394,7 +1385,6 @@ pub(crate) fn unit_visitor<'a>(
                         );
                         let shadow = GroundShadowDraw {
                             shadow: ground_shadow,
-                            presentation: scene.presentation,
                             atlas,
                             drawer,
                             posed: false,
@@ -1408,7 +1398,7 @@ pub(crate) fn unit_visitor<'a>(
                             voxel_adjust,
                             draw_state,
                         };
-                        shadow.before_body(None, pieces);
+                        shadow.before_body(images, None, pieces);
                         let body_center = body_point;
                         let body_depth = body_sort_depth(
                             &match_state.match_presentation,
@@ -1468,15 +1458,17 @@ pub(crate) fn unit_visitor<'a>(
                             }
                             None => push_unit_sprite(texture_source, sprite, pieces),
                         }
-                        shadow.after_body(pieces);
+                        shadow.after_body(images, pieces);
                     }
                 }
 
                 // A declared model draws its own shadow (`model_units`).
                 if declared_model.is_none() && pieces.len() > body_pieces_start {
+                    let (poses, images) = caches.voxels();
                     emit_lifted_unit_shadow(
                         scene,
-                        caches.poses_mut(),
+                        poses,
+                        images,
                         drawer,
                         entity,
                         type_str,
@@ -2091,6 +2083,7 @@ fn rocket_draw_key_bits(entity: &crate::app::presentation::frame::ObjectRecord) 
 fn emit_pose_sprite(
     scene: &UnitScene<'_>,
     poses: &mut VxlPoseFrameCache,
+    images: &mut VoxelImageCache,
     geometry: &VehicleGeometry,
     pieces: &mut Vec<ObjectPieceInstance>,
     entity: &crate::app::presentation::frame::ObjectRecord,
@@ -2108,7 +2101,6 @@ fn emit_pose_sprite(
     let Some(live) = scene.images else {
         return;
     };
-    let mut images = scene.presentation.voxel_images_mut();
     let image = image.filter(|_| !drawer.disable_voxel_cache);
     let stored = image.as_ref().and_then(|image| images.hit(image));
     let depth_tested = stored.map_or_else(
@@ -2158,7 +2150,6 @@ fn emit_pose_sprite(
                 .map(|(stale, _)| stale)
         }
     };
-    drop(images);
     let entry = stale.unwrap_or(clean);
     let depth_y = center_y + entry.offset_y + entry.pixel_size[1];
     let depth = body_sort_depth(
@@ -2350,13 +2341,13 @@ fn slope_blend_for_render_state(
 fn voxel_part_entry(
     scene: &UnitScene<'_>,
     poses: &mut VxlPoseFrameCache,
+    images: &mut VoxelImageCache,
     drawer: VoxelDrawer,
     image: Option<crate::render::voxel_image_cache::VoxelImageKey>,
     key: &UnitSpriteKey,
     ground_pose: Option<crate::render::vxl_raster::GroundPose>,
 ) -> Option<VoxelPartDraw> {
     let atlas = scene.atlas;
-    let mut images = scene.presentation.voxel_images_mut();
     if let Some(pose) = ground_pose {
         let live = scene.images?;
         let tilt = crate::render::unit_atlas::PoseTilt::Ground(pose);
@@ -2378,7 +2369,7 @@ fn voxel_part_entry(
             bit_blit: true,
         });
     }
-    cached_part_entry(poses, &mut images, atlas, scene.images, drawer, image, key)
+    cached_part_entry(poses, images, atlas, scene.images, drawer, image, key)
 }
 
 fn push_unit_sprite(
@@ -2531,6 +2522,7 @@ impl UnitScene<'_> {
 fn emit_turret_unit_sprites(
     scene: &UnitScene<'_>,
     poses: &mut VxlPoseFrameCache,
+    images: &mut VoxelImageCache,
     pictures: Option<(ShpSpriteEntry, Option<ShpSpriteEntry>)>,
     no_shadow: bool,
     geometry: &VehicleGeometry,
@@ -2632,7 +2624,7 @@ fn emit_turret_unit_sprites(
     barrel_key.barrel_pitch = barrel_image
         .as_ref()
         .filter(|_| !drawer.disable_voxel_cache)
-        .and_then(|image| scene.presentation.voxel_images().hit(image))
+        .and_then(|image| images.hit(image))
         .map_or(drawn_pitch, |stored| stored.barrel_pitch);
     let (barrel_ox, barrel_oy) = if ground_pose.is_some() {
         (0., 0.)
@@ -2655,8 +2647,16 @@ fn emit_turret_unit_sprites(
     let body_image = ground_pose
         .is_none()
         .then(|| VoxelImageKey::new(VoxelCache::Body, body_key.clone()));
-    let body_entry_opt = voxel_part_entry(scene, poses, drawer, body_image, &body_key, ground_pose)
-        .map(|part| (part.entry, part.source));
+    let body_entry_opt = voxel_part_entry(
+        scene,
+        poses,
+        images,
+        drawer,
+        body_image,
+        &body_key,
+        ground_pose,
+    )
+    .map(|part| (part.entry, part.source));
     let entity_depth_y: f32 = match body_entry_opt {
         Some((e, _)) => center_y + e.offset_y + e.pixel_size[1] + dock_depth_y_offset,
         None => center_y + dock_depth_y_offset,
@@ -2681,13 +2681,13 @@ fn emit_turret_unit_sprites(
         (&barrel_key, barrel_image, [barrel_ox, barrel_oy]),
     )
     .map(|(key, image, offset)| {
-        voxel_part_entry(scene, poses, drawer, image, key, ground_pose)
+        voxel_part_entry(scene, poses, images, drawer, image, key, ground_pose)
             .map(|part| (part.entry, part.source, offset))
     });
     let turret_layers = || turret_layers.iter().flatten().copied();
     let ground_shadow = prepare_ground_unit_shadow(
         poses,
-        scene.presentation.voxel_images().flushes(),
+        images.flushes(),
         atlas,
         entity,
         type_id,
@@ -2714,7 +2714,6 @@ fn emit_turret_unit_sprites(
     });
     let shadow = GroundShadowDraw {
         shadow: ground_shadow,
-        presentation: scene.presentation,
         atlas,
         drawer,
         posed: ground_pose.is_some(),
@@ -2724,7 +2723,7 @@ fn emit_turret_unit_sprites(
         voxel_adjust,
         draw_state,
     };
-    shadow.before_body(turret_shadow.as_ref(), pieces);
+    shadow.before_body(images, turret_shadow.as_ref(), pieces);
     let bounds = composite_draw_bounds(
         body_entry_opt
             .into_iter()
@@ -2785,7 +2784,7 @@ fn emit_turret_unit_sprites(
             push_unit_sprite(texture_source, sprite, pieces);
         }
     }
-    shadow.after_body(pieces);
+    shadow.after_body(images, pieces);
 }
 
 /// Native VXL blits walk entry 2 with the Foot adjustment supplied by the

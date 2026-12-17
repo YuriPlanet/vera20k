@@ -380,12 +380,7 @@ pub(super) fn build_world_instances(
     #[cfg(feature = "perf")]
     let before_objects = planned_objects.iter().len();
     let objects_started = Instant::now();
-    {
-        let images = match_state.match_presentation.voxel_images();
-        let poses = renderer.unit_frame.poses_mut();
-        poses.release_dropped(images.generation(), || images.stale_pages().collect());
-        poses.begin_frame();
-    }
+    renderer.unit_frame.begin_poses();
     // Every voxel render shares the renderer's buffers and the UseBuffer
     // latch (`crate::render::voxel_image_cache`), so the objects draw in
     // the order Tactical draws them: the Display members, layer by layer

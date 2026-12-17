@@ -255,8 +255,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
                 // VoxelAnimClass draws uncached in the style 0xB43180 holds: its
                 // shadow renders, then its body (`0x00749CBE`, `0x00749DA8`).
                 |section, matrix| {
-                    let mut images = presentation.voxel_images_mut();
-                    let cache = caches.poses_mut();
+                    let (cache, images) = caches.voxels();
                     let depth_tested = images.part_style(false);
                     let (body, shadow) =
                         cache.render_tumble(assets, model, section, matrix, depth_tested, None)?;

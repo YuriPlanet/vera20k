@@ -1,15 +1,16 @@
 //! Ground, lifted and aircraft shadows emitted in body draw order.
 use super::super::{foot_depth, model_units};
 use super::{
-    DrawState, EntityCategory, EntityDrawBand, LocomotorKind, MatchPresentationState,
-    ObjectPieceInstance, ObjectRecord, ObjectTexture, SpriteInstance, UnitRenderSlopeState,
-    UnitScene, UnitSpriteEntry, UnitSpriteKey, UnitTextureSource, VehicleGeometry, VoxelDrawer,
-    VxlLayer, VxlPoseFrameCache, atlas_get_with_frame_fallback, body_sort_depth,
-    canonical_unit_facing, compute_sprite_depth, push_unit_sprite, voxel_shadow_z_gradient,
+    DrawState, EntityCategory, EntityDrawBand, LocomotorKind, ObjectPieceInstance, ObjectRecord,
+    ObjectTexture, SpriteInstance, UnitRenderSlopeState, UnitScene, UnitSpriteEntry, UnitSpriteKey,
+    UnitTextureSource, VehicleGeometry, VoxelDrawer, VxlLayer, VxlPoseFrameCache,
+    atlas_get_with_frame_fallback, body_sort_depth, canonical_unit_facing, compute_sprite_depth,
+    push_unit_sprite, voxel_shadow_z_gradient,
 };
 use crate::map::lighting;
 use crate::render::draw_state::FX_SHADOW;
 use crate::render::unit_atlas::UnitShadowPart;
+use crate::render::voxel_image_cache::VoxelImageCache;
 
 /// Resolved ground-unit shadow mask strategy: flat Drive units reuse the
 /// retained atlas mask, while sloped, rocking, naval, and tunnel units mask
@@ -210,7 +211,6 @@ impl TurretShadowKeys {
 /// Phobos gun shadows go below the sprites. A masked body goes above.
 pub(super) struct GroundShadowDraw<'a> {
     pub(super) shadow: Option<(GroundUnitShadow, UnitSpriteKey)>,
-    pub(super) presentation: &'a MatchPresentationState,
     pub(super) atlas: &'a crate::render::unit_atlas::UnitAtlas,
     pub(super) drawer: VoxelDrawer,
     pub(super) posed: bool,
@@ -224,6 +224,7 @@ pub(super) struct GroundShadowDraw<'a> {
 impl GroundShadowDraw<'_> {
     pub(super) fn before_body(
         &self,
+        images: &mut VoxelImageCache,
         guns: Option<&TurretShadowKeys>,
         pieces: &mut Vec<ObjectPieceInstance>,
     ) {
@@ -231,7 +232,7 @@ impl GroundShadowDraw<'_> {
             return;
         };
         if matches!(shadow, GroundUnitShadow::UnmaskedFallback) {
-            self.emit_body(*shadow, key, pieces);
+            self.emit_body(images, *shadow, key, pieces);
         }
         let Some(guns) = guns else {
             return;
@@ -247,8 +248,7 @@ impl GroundShadowDraw<'_> {
                     key.clone(),
                 )
             });
-            let uncached =
-                draw_voxel_shadow(self.presentation, self.atlas, self.drawer, image, key);
+            let uncached = draw_voxel_shadow(images, self.atlas, self.drawer, image, key);
             emit_shadow_stencil(
                 entry,
                 UnitTextureSource::Stable(entry.page),
@@ -266,16 +266,21 @@ impl GroundShadowDraw<'_> {
         }
     }
 
-    pub(super) fn after_body(&self, pieces: &mut Vec<ObjectPieceInstance>) {
+    pub(super) fn after_body(
+        &self,
+        images: &mut VoxelImageCache,
+        pieces: &mut Vec<ObjectPieceInstance>,
+    ) {
         if let Some((mask @ (GroundUnitShadow::Retained | GroundUnitShadow::PoseMasked(_)), key)) =
             &self.shadow
         {
-            self.emit_body(*mask, key, pieces);
+            self.emit_body(images, *mask, key, pieces);
         }
     }
 
     fn emit_body(
         &self,
+        images: &mut VoxelImageCache,
         shadow: GroundUnitShadow,
         key: &UnitSpriteKey,
         pieces: &mut Vec<ObjectPieceInstance>,
@@ -319,8 +324,7 @@ impl GroundShadowDraw<'_> {
                 cache_sprite,
             ))
         };
-        let uncached_bit_blit =
-            draw_voxel_shadow(self.presentation, self.atlas, self.drawer, image, drawn);
+        let uncached_bit_blit = draw_voxel_shadow(images, self.atlas, self.drawer, image, drawn);
         emit_shadow_stencil(
             entry,
             source,
@@ -336,18 +340,7 @@ impl GroundShadowDraw<'_> {
 }
 
 fn draw_voxel_shadow(
-    presentation: &MatchPresentationState,
-    atlas: &crate::render::unit_atlas::UnitAtlas,
-    drawer: VoxelDrawer,
-    image: Option<crate::render::voxel_image_cache::VoxelImageKey>,
-    drawn: &UnitSpriteKey,
-) -> bool {
-    let mut images = presentation.voxel_images_mut();
-    draw_voxel_shadow_in(&mut images, atlas, drawer, image, drawn)
-}
-
-fn draw_voxel_shadow_in(
-    images: &mut crate::render::voxel_image_cache::VoxelImageCache,
+    images: &mut VoxelImageCache,
     atlas: &crate::render::unit_atlas::UnitAtlas,
     drawer: VoxelDrawer,
     image: Option<crate::render::voxel_image_cache::VoxelImageKey>,
@@ -529,6 +522,7 @@ fn lifted_shadow_mask_parts(
 pub(super) fn emit_lifted_unit_shadow(
     scene: &UnitScene<'_>,
     cache: &mut VxlPoseFrameCache,
+    images: &mut VoxelImageCache,
     drawer: VoxelDrawer,
     entity: &ObjectRecord,
     type_id: &str,
@@ -586,7 +580,7 @@ pub(super) fn emit_lifted_unit_shadow(
         }
     };
     let uncached_bit_blit = draw_voxel_shadow(
-        scene.presentation,
+        images,
         atlas,
         drawer,
         image.map(|sprite| {
@@ -604,7 +598,7 @@ pub(super) fn emit_lifted_unit_shadow(
         (entry, UnitTextureSource::Stable(entry.page))
     } else {
         let parts = lifted_shadow_mask_parts(pieces, picture_shadow_parts, body_anchor);
-        let flushes = scene.presentation.voxel_images().flushes();
+        let flushes = images.flushes();
         if pose.mask == UnitShadowMask::Retained {
             if !atlas.prepare_native_shadow_with(&key, flushes, |body| {
                 cache.stamp_shadow_parts(atlas, parts, body)
@@ -818,6 +812,7 @@ fn shadow_height_scale(
 
 pub(super) fn emit_aircraft_shadow_sprite(
     scene: &UnitScene<'_>,
+    images: &mut VoxelImageCache,
     drawer: VoxelDrawer,
     entity: &ObjectRecord,
     type_id: &str,
@@ -840,7 +835,7 @@ pub(super) fn emit_aircraft_shadow_sprite(
     };
     // `0x00414728` keys the shadow by facing, slope and body frame.
     let uncached_bit_blit = draw_voxel_shadow(
-        scene.presentation,
+        images,
         atlas,
         drawer,
         Some(crate::render::voxel_image_cache::VoxelImageKey::new(

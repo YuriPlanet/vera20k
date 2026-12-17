@@ -270,12 +270,16 @@ impl App {
                 assets,
             )
         });
-        state.renderer = crate::app::renderer_state::RendererState::assemble(
+        let mut renderer = crate::app::renderer_state::RendererState::assemble(
             gpu,
             parts,
             bit_font,
             outcome_banner_art,
         );
+        renderer
+            .unit_frame
+            .recover_images(&mut state.renderer.unit_frame);
+        state.renderer = renderer;
         Self::sync_present_mode(&state.platform, &mut state.renderer.gpu, &state.settings);
         Self::sync_zoom_pass(&state.platform, &mut state.renderer, &state.settings);
 

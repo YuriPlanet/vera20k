@@ -88,11 +88,6 @@ pub struct MatchPresentationState {
     /// A `RefCell`: the unit visitor writes it while the Display-order
     /// visitors share the match (`build_world_instances`).
     sinking_waterlines: std::cell::RefCell<crate::render::sinking::SinkingWaterlines>,
-    /// The original voxel image caches and UseBuffer flag every voxel draw
-    /// replays: which style and barrel pitch each type's stored images hold.
-    /// A `RefCell`: the unit, debris, building and bullet visitors, all alive
-    /// at once over the shared match, render through it in Display order.
-    voxel_images: std::cell::RefCell<crate::render::voxel_image_cache::VoxelImageCache>,
     /// The skip table of the building bodies the view's left edge cuts in
     /// this picture, and the frames it decoded for them. A `RefCell`: the
     /// building and fogged-object visitors fill it over the shared match.
@@ -141,7 +136,6 @@ impl MatchPresentationState {
             beacons: Default::default(),
             dialog_ui: Default::default(),
             sinking_waterlines: Default::default(),
-            voxel_images: Default::default(),
             zshape_skips: Default::default(),
             surface_palette: Default::default(),
             flying_credits: Default::default(),
@@ -287,24 +281,6 @@ impl MatchPresentationState {
         self.sinking_waterlines
             .borrow_mut()
             .unit_draw(id, sinking, raster_bottom)
-    }
-
-    pub(crate) fn voxel_images(
-        &self,
-    ) -> std::cell::Ref<'_, crate::render::voxel_image_cache::VoxelImageCache> {
-        self.voxel_images.borrow()
-    }
-
-    pub fn voxel_images_mut(
-        &self,
-    ) -> std::cell::RefMut<'_, crate::render::voxel_image_cache::VoxelImageCache> {
-        self.voxel_images.borrow_mut()
-    }
-
-    pub(crate) fn voxel_images_cell(
-        &self,
-    ) -> &std::cell::RefCell<crate::render::voxel_image_cache::VoxelImageCache> {
-        &self.voxel_images
     }
 
     pub(crate) fn zshape_skips_mut(
