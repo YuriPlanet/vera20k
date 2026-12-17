@@ -1538,7 +1538,8 @@ fn compute_track(
     if super::locomotor_owner::owner_is_warping(entity, status)
         || entity.parasite().is_paralyzed(frame)
         || view.spawn_managers.get(id).is_some_and(|manager| {
-            manager.count_launched_missiles(
+            crate::sim::spawn_manager::count_launched_missiles(
+                manager,
                 view.entry.entities,
                 view.entry.rules,
                 view.entry.interner,

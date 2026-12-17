@@ -276,13 +276,13 @@ impl Simulation {
                 // Alive, clear +90, then queue the same retained body.
                 let _ = self.object_conceal_with_context(stable_id, context);
                 if let Some(piece) = self.substrate.voxel_anims.get_mut(stable_id) {
-                    piece.lifecycle_mut().object_alive = false;
+                    piece.lifecycle_mut().clear_alive();
                 }
             }
             ObjectKind::Entity => {
                 let _ = self.techno_limbo_with_context(stable_id, context);
                 if let Some(status) = self.substrate.entities.status_mut(stable_id) {
-                    status.lifecycle_mut().object_alive = false;
+                    status.lifecycle_mut().clear_alive();
                     status.death_mut().begin();
                 }
             }
@@ -1015,7 +1015,7 @@ fn finish_foot_destructor_expiry(entities: &mut EntityStore, stable_id: u64, inf
     // Infantry517E75 announces expiry while still Alive;517F83 clears it
     // only afterward, before delegated Foot517F89. HP/kill state survive.
     if infantry && let Some(status) = entities.status_mut(stable_id) {
-        status.lifecycle_mut().object_alive = false;
+        status.lifecycle_mut().clear_alive();
     }
 }
 

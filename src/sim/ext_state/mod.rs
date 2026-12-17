@@ -12,7 +12,7 @@
 use std::any::Any;
 use std::hash::{Hash, Hasher};
 
-use vera20k_wasm_ext_abi::{Limits, ModuleState, PAGE_BYTES};
+use vera20k_wasm_ext_abi::{ModuleState, PAGE_BYTES};
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -25,6 +25,8 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::{FrameEffects, Simulation};
+
+pub use vera20k_sim_world::sim::ext_state::ext_state_state::ModuleSource;
 
 pub mod claims;
 pub mod client_outbox;
@@ -154,58 +156,6 @@ pub const fn type_ref(kind: i32, id: u32) -> i64 {
 #[inline]
 pub const fn cell_ref(x: u16, y: u16) -> i64 {
     (REF_CELL << REF_KIND_SHIFT) | ((x as i64) << 16) | y as i64
-}
-
-/// Where a module came from (RFC section 2); mod modules run first, then
-/// the map's, then the bots in seat order.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub enum ModuleSource {
-    Mod,
-    Map,
-    /// The bot module on computer seat `n` (the launch seat's
-    /// `raw_slot_index`), RFC 0001 6j: it plays that seat's house only.
-    Bot(u8),
-}
-
-impl ModuleSource {
-    /// The sandbox limits of a module from this source.
-    #[inline]
-    pub const fn limits(self) -> Limits {
-        match self {
-            Self::Mod => Limits::MOD,
-            Self::Map => Limits::MAP,
-            Self::Bot(_) => Limits::BOT,
-        }
-    }
-
-    /// Whether it is a seat's bot module.
-    #[inline]
-    pub const fn is_bot(self) -> bool {
-        matches!(self, Self::Bot(_))
-    }
-
-    /// The source in random-stream seeds: mod 0 and map 1 as before bots
-    /// existed, the bot on seat `n` 2 + `n`.
-    #[inline]
-    pub const fn tag(self) -> u64 {
-        match self {
-            Self::Mod => 0,
-            Self::Map => 1,
-            Self::Bot(seat) => 2 + seat as u64,
-        }
-    }
-
-    /// The client modules' source (RFC 10); a bot has none.
-    #[inline]
-    pub const fn client_source(self) -> Option<vera20k_wasm_ext_abi::Source> {
-        match self {
-            Self::Mod => Some(vera20k_wasm_ext_abi::Source::Mod),
-            Self::Map => Some(vera20k_wasm_ext_abi::Source::Map),
-            Self::Bot(_) => None,
-        }
-    }
 }
 
 /// How often a bot helped its own house (RFC 0001 6j) with the calls that

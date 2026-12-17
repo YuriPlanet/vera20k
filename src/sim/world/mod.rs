@@ -24,6 +24,7 @@
 //! - `sim_navigation_rebuild.rs` — post-load caches, path/zone grids, wall damage
 //! - `sim_frame_upkeep.rs` — vision and fog, building-down visits, wakes, hash cadence
 
+pub use vera20k_sim_world::sim::world::world_state::CommandQueueRoute;
 pub(crate) mod authored_load_host;
 mod replay_hooks;
 pub mod bounce_terrain;
@@ -567,17 +568,6 @@ pub struct FrameSyncChecksum {
         crate::sim::multiplayer_checksum::MultiplayerChecksumFrame,
         crate::sim::multiplayer_checksum::MultiplayerChecksumError,
     >,
-}
-
-/// Which native `Queue_AI @ 0x00647260` body the frame tail runs. gamemd
-/// selects it from GameMode through the jump table at `0x006475D8`: modes 0
-/// (campaign) and 5 (skirmish) take the single-player body at `0x006474DC`;
-/// modes 1..=4 call `Queue_AI_Multiplayer @ 0x006475F0`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum CommandQueueRoute {
-    #[default]
-    SinglePlayer,
-    Multiplayer,
 }
 
 impl SimFrameOutput {

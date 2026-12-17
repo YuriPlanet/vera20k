@@ -326,7 +326,8 @@ impl Simulation {
             .spawn_managers
             .get(actor.stable_id())
             .is_some_and(|manager| {
-                manager.count_launched_missiles(
+                crate::sim::spawn_manager::count_launched_missiles(
+                    manager,
                     &self.substrate.entities,
                     call.rules,
                     &self.interner,

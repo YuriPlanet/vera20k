@@ -114,10 +114,10 @@ pub(crate) fn attach_effect_armor_multiplier(
         .filter(|(_, instance)| instance.is_active(instance.is_self_owned()))
         .filter(|(_, instance)| {
             effects
-                .get(instance.type_index)
+                .get(instance.type_index())
                 .is_some_and(|effect| effect.restricted_armor_multiplier())
         })
-        .map(|(index, instance)| (index, instance.type_index))
+        .map(|(index, instance)| (index, instance.type_index()))
         .collect();
     if restricted.is_empty() {
         return stats.armor;
@@ -140,7 +140,7 @@ pub(crate) fn attach_effect_armor_multiplier(
                     .get(instance_index)
             })
             .map_or_else(crate::sim::timer::CdTimer::default, |instance| {
-                instance.armor_multiplier_timer
+                instance.armor_multiplier_timer()
             });
         if timer.remaining(frame) > 0 {
             continue;
@@ -187,14 +187,11 @@ pub(crate) fn attach_effect_armor_multiplier(
                     (!target.phobos_attach_effects().is_empty()).then(|| {
                         target
                             .phobos_attach_effects_mut()
-                            .instances
-                            .get_mut(instance_index)
+                            .instance_mut(instance_index)
                     })?
                 })
             {
-                instance
-                    .armor_multiplier_timer
-                    .start(frame, effect.armor_multiplier_delay);
+                instance.start_armor_timer(frame, effect.armor_multiplier_delay);
             }
             if !effect.armor_multiplier_hit_anim.is_empty() {
                 let pick = rng
@@ -700,7 +697,7 @@ impl Simulation {
             if !instance.is_active(instance.is_self_owned()) {
                 continue;
             }
-            let Some(effect) = effects_table.get(instance.type_index) else {
+            let Some(effect) = effects_table.get(instance.type_index()) else {
                 continue;
             };
             if !effect.reflect_damage {
@@ -708,7 +705,8 @@ impl Simulation {
             }
             // `attachEffect->ReflectDamageTimer.InProgress()` skips before the
             // chance draw (`Hooks.ReceiveDamage.cpp:429`).
-            if effect.reflect_damage_delay > 0 && instance.reflect_damage_timer.remaining(frame) > 0
+            if effect.reflect_damage_delay > 0
+                && instance.reflect_damage_timer().remaining(frame) > 0
             {
                 continue;
             }
@@ -747,8 +745,8 @@ impl Simulation {
             }
             let affects = effect.reflect_damage_affects_house;
             let shot = if effect.reflect_damage_use_invoker_as_owner {
-                let invoker = instance.source.and_then(|source| source.invoker);
-                let house = instance.source.and_then(|source| source.invoker_house);
+                let invoker = instance.source().and_then(|source| source.invoker);
+                let house = instance.source().and_then(|source| source.invoker_house);
                 let invoker_house = invoker.and_then(|entity| {
                     self.substrate
                         .entities
@@ -852,12 +850,11 @@ impl Simulation {
                             (!target.phobos_attach_effects().is_empty()).then(|| {
                                 target
                                     .phobos_attach_effects_mut()
-                                    .instances
-                                    .get_mut(instance_index)
+                                    .instance_mut(instance_index)
                             })?
                         })
             {
-                instance.reflect_damage_timer.start(frame, delay);
+                instance.start_reflect_timer(frame, delay);
             }
             self.reflected_warhead = previous;
         }
@@ -948,7 +945,7 @@ impl Simulation {
         let mut shots = Vec::new();
         // The native hook walks every instance, not just active ones.
         for instance in victim.phobos_attach_effects().instances() {
-            let Some(effect) = table.get(instance.type_index) else {
+            let Some(effect) = table.get(instance.type_index()) else {
                 continue;
             };
             if effect.expire_weapon.is_none()
@@ -960,7 +957,7 @@ impl Simulation {
             }
             if effect.cumulative
                 && effect.expire_weapon_cumulative_only_once
-                && !once.insert(instance.type_index)
+                && !once.insert(instance.type_index())
             {
                 continue;
             }
@@ -1045,17 +1042,17 @@ fn remove_attach_effect_type(
     let ignore_cumulative_count_check = stack != 1;
     let mut detached = 0;
     let mut index = 0;
-    while index < list.instances.len() {
+    while index < list.len() {
         if max_count > 0 && detached >= max_count {
             break;
         }
-        if list.instances[index].type_index != type_index {
+        if list.instances()[index].type_index() != type_index {
             index += 1;
             continue;
         }
         detached += 1;
         let active_count = list.active_count(type_index);
-        if let Some(shot) = list.instances[index].expire_weapon_shot(
+        if let Some(shot) = list.instances()[index].expire_weapon_shot(
             effect,
             ExpireWeaponCondition::REMOVE,
             owner,
@@ -1065,11 +1062,15 @@ fn remove_attach_effect_type(
         ) {
             shots.push(shot);
         }
-        if list.instances[index].reset_if_recreatable() {
+        if list
+            .instance_mut(index)
+            .expect("in range")
+            .reset_if_recreatable()
+        {
             index += 1;
             continue;
         }
-        if let Some(anim) = list.instances[index].anim.take() {
+        if let Some(anim) = list.instance_mut(index).expect("in range").take_anim() {
             destroy_anim_with_context(
                 object_placement_scope_depth,
                 substrate,
@@ -1098,7 +1099,7 @@ fn remove_attach_effect_type(
                 rules,
             );
         }
-        list.instances.remove(index);
+        list.remove(index);
         if !effect.cumulative {
             break;
         }
@@ -1250,7 +1251,7 @@ fn apply_attach_effect_info(
                         &owners.interner,
                         &owners.houses,
                         target_id,
-                        instance.source.and_then(|held| held.invoker),
+                        instance.source().and_then(|held| held.invoker),
                         rules,
                     )
                 })
@@ -1308,7 +1309,7 @@ fn apply_attach_effect_info(
         }
         if effect.animation_reset_on_reapply {
             for &refreshed in outcome.refreshed_indices() {
-                if let Some(anim) = list.instances[refreshed].anim.take() {
+                if let Some(anim) = list.instance_mut(refreshed).expect("in range").take_anim() {
                     reset_anims.push(anim);
                 }
             }

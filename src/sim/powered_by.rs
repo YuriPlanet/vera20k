@@ -62,33 +62,7 @@ use crate::sim::world::lifecycle::LifecycleOutput;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::{FrameEffects, Simulation};
 
-/// Ares TechnoExt+1C PoweredUnitClass: LastScan and Powered ("a building
-/// provides power", not "online").
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct PoweredBySource {
-    last_scan: i32,
-    powered: bool,
-}
-
-impl PoweredBySource {
-    /// PoweredUnitClass constructor: LastScan 0, Powered true.
-    const fn new() -> Self {
-        Self {
-            last_scan: 0,
-            powered: true,
-        }
-    }
-
-    /// Whether the last scan found a power source.
-    pub(crate) const fn powered(self) -> bool {
-        self.powered
-    }
-
-    #[cfg(test)]
-    pub(crate) const fn last_scan(self) -> i32 {
-        self.last_scan
-    }
-}
+pub(crate) use vera20k_sim_world::sim::powered_by_state::PoweredBySource;
 
 /// PoweredUnitClass::ScanInterval.
 const SCAN_INTERVAL: i32 = 15;
@@ -245,7 +219,7 @@ impl Simulation {
             .ares
             .powered_by
             .get_or_insert(PoweredBySource::new());
-        if frame.wrapping_sub(state.last_scan) < SCAN_INTERVAL {
+        if frame.wrapping_sub(state.last_scan()) < SCAN_INTERVAL {
             return true;
         }
         // IsAlive+90, Health+6C and InLimbo+81 skip the scan entirely.
@@ -258,7 +232,7 @@ impl Simulation {
             .powered_by
             .as_mut()
             .expect("installed above")
-            .last_scan = frame;
+            .stamp_scan(frame);
         // Units being built or sold, current or queued, count as powered.
         let busy = |mission: Option<MissionType>| {
             matches!(
@@ -284,7 +258,7 @@ impl Simulation {
             .powered_by
             .as_mut()
             .expect("installed above")
-            .powered = has_power;
+            .record_power(has_power);
         let (entity, hot) = self
             .substrate
             .entities

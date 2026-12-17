@@ -124,7 +124,7 @@ impl ManagerStores {
     /// bytes and must leave both untouched until the converted save loads.
     pub fn install_decoded(&mut self, sim: &mut Simulation) {
         for (&id, miner) in &mut self.miners {
-            miner.adopt_storage(&mut sim.substrate.entities, id);
+            crate::sim::miner::adopt_storage(miner, &mut sim.substrate.entities, id);
         }
         self.install(sim);
         #[cfg(debug_assertions)]

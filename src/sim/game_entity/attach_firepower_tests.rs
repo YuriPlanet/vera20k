@@ -305,9 +305,9 @@ fn attached_firepower_two_native_histories_reach_live_shot_and_estimate() {
                         .seldom
                         .ares
                         .attach_effects
-                        .entries
+                        .entries()
                         .iter()
-                        .map(|e| e.remaining)
+                        .map(|e| e.remaining())
                         .collect::<Vec<_>>()
                 ),
                 step["effects"]["remaining"],
@@ -359,7 +359,7 @@ fn attached_firepower_parent_hit_scan_hp_and_restore_share_effective_owner() {
             .seldom
             .ares
             .attach_effects
-            .entries
+            .entries()
             .len(),
         1
     );

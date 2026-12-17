@@ -90,11 +90,7 @@ fn keep_alive_counter_and_future_removal_input_are_hashed_independently() {
 
     let input_hash = |keep_alive| {
         let mut hasher = StateHasher::new();
-        super::TrackingFacts {
-            keep_alive,
-            ..Default::default()
-        }
-        .hash_retained_inputs(&mut hasher);
+        super::TrackingFacts::keep_alive_for_test(keep_alive).hash_retained_inputs(&mut hasher);
         hasher.finish()
     };
     assert_ne!(input_hash(true), input_hash(false));

@@ -65,23 +65,7 @@ use crate::sim::world::{
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::direction_tables::{dir_from_facing16, round_facing16_to_8};
 
-/// `UnitClass+0x6E4`: the passengers a transport's Unload keeps aboard.
-/// `UnitClass::Mission_Unload @ 0x0073D630` state 0 writes it
-/// (`0x0073D830`/`0x0073D83C`: a `TurretCount > 0` transport keeps one unless
-/// it carries exactly one) and state 3's `cargo > keep` gate reads it
-/// (`0x0073D8C3`). Zero for every other object; hashed only when non-zero.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct UnloadKeep {
-    count: u32,
-}
-
-impl UnloadKeep {
-    /// The passengers kept aboard.
-    pub(crate) const fn count(self) -> u32 {
-        self.count
-    }
-}
+pub(crate) use vera20k_sim_world::sim::transport_unload_state::UnloadKeep;
 
 /// `DAT_008458D0`: `[4, 5, 6, 7, 0, 1, 2, 3]` — the octant the transport
 /// turns to so that its REAR faces the chosen exit cell.
@@ -1529,8 +1513,10 @@ pub(crate) fn unit_mission_unload(
                     });
                 if let Some((entity, mut hot)) = sim.substrate.entities.hot_slot_mut(id) {
                     if turreted {
-                        entity.seldom.transport_unload_keep_count.count =
-                            if cargo == 1 { 0 } else { 1 };
+                        entity
+                            .seldom
+                            .transport_unload_keep_count
+                            .keep(if cargo == 1 { 0 } else { 1 });
                     }
                     //73D86C dispatches the active ILocomotion+4C owner.
                     // Jumpjet's (`0x0054B6E0`) snaps the body. VERA

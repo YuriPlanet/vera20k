@@ -332,7 +332,7 @@ fn assert_boundary(sim: &Simulation, id: u64, native: &Value, name: &str) {
         .get(id)
         .unwrap()
         .building_art
-        .anim_slots
+        .anim_slots()
         .iter()
         .map(|id| id.map(|id| sim.anim(id).unwrap().native_unique_id()))
         .collect();

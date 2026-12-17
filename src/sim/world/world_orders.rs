@@ -43,6 +43,8 @@ use crate::sim::world::world_commands::local_grant_source;
 use crate::sim::world::world_spawn::construction_yard_redeploy_core_gate;
 use crate::sim::world::world_spawn::entity_object_type;
 
+pub(crate) use vera20k_sim_world::sim::world::world_orders_state::CapturedInfantryType;
+
 /// Read-only control queries over the current session and House slots.
 /// The admitted seat authorizes orders. Native represented-viewer queries
 /// continue to use the original House flags and PlayerPtr. The borrowed
@@ -183,40 +185,12 @@ impl<'a> ControlProjection<'a> {
     }
 }
 
-/// Techno `+0x338`: the native InfantryType index of the infantryman that
-/// captured this object. The Techno constructor stores -1 (`0x006F2EC8`). An
-/// engineer's capture stores its type after the owner change
-/// (`InfantryClass::PerCellProcess`, `0x00519A42` and `0x00519F94`, one per
-/// capture arm; [`Self::record`]). The vehicle capture store
-/// (`InfantryClass::TryThiefVehicleCapture`, `0x00520465`) shares this same
-/// metadata; Unit survivor creation and the house's build-limit query read it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct CapturedInfantryType(i32);
-
 /// Native capture's consumed-actor result plus synchronous geometry changes
 /// that Rust's caller must carry to its derived map refresh.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct VehicleCaptureOutcome {
     pub(crate) consumed: bool,
     pub(crate) bridge_state_changed: bool,
-}
-
-impl CapturedInfantryType {
-    /// The Techno constructor's -1.
-    pub(crate) const fn constructed() -> Self {
-        Self(-1)
-    }
-
-    /// The captor's native InfantryType index, or -1.
-    pub(crate) const fn get(self) -> i32 {
-        self.0
-    }
-
-    /// The capture receivers' store of the native InfantryType index.
-    pub(crate) fn record(&mut self, native_index: i32) {
-        self.0 = native_index;
-    }
 }
 
 /// Interior PerCell519948..519B58 result, before Engineer/hut type checks.
@@ -2385,7 +2359,9 @@ fn techno_controllable_for(
         return false;
     }
     if let Some(manager) = spawn_managers.get(id) {
-        let count = manager.count_launched_missiles(entities, rules, interner) as i32;
+        let count =
+            crate::sim::spawn_manager::count_launched_missiles(manager, entities, rules, interner)
+                as i32;
         if count > 0 && count < object.spawns_number {
             return false;
         }

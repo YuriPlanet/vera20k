@@ -89,53 +89,7 @@ use crate::sim::world::gap_generator::building_operational_state;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{ObjectSubstrate, Simulation};
 
-/// One building's `cPrismForwarding` (BuildingExt `+0x10`; save order
-/// `10018C70`: Senders, SupportTarget, PrismChargeDelay, DamageReserve,
-/// ModifierReserve). Every link is a building's stable id.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresPrismForwarding {
-    /// `Senders` (`+0x4`): the towers feeding this one, in the order they
-    /// were attached.
-    senders: Vec<u64>,
-    /// `SupportTarget` (`+0x1C`): the tower this one feeds.
-    support_target: Option<u64>,
-    /// `PrismChargeDelay` (`+0x20`): frames before the countdown starts.
-    charge_delay: i32,
-    /// `DamageReserve` (`+0x24`): flat damage the feeding towers added.
-    damage_reserve: i32,
-    /// `ModifierReserve` (`+0x28`, a double): the support percent the
-    /// feeding towers added. Every addend is an int, so the double sum is
-    /// exact and an i64 holds it bit for bit within +-2^53.
-    modifier_reserve: i64,
-}
-
-impl AresPrismForwarding {
-    /// Folded only while the building is part of a network or holds a
-    /// reserve.
-    pub(crate) fn hash_state(&self, hasher: &mut impl std::hash::Hasher) {
-        if *self != Self::default() {
-            std::hash::Hash::hash(b"ares-prism-forwarding-v1", hasher);
-            std::hash::Hash::hash(self, hasher);
-        }
-    }
-
-    /// The towers feeding this one.
-    #[cfg(test)]
-    pub(crate) fn senders(&self) -> &[u64] {
-        &self.senders
-    }
-
-    /// The tower this one feeds.
-    pub(crate) fn support_target(&self) -> Option<u64> {
-        self.support_target
-    }
-
-    /// `PrismChargeDelay`.
-    #[cfg(test)]
-    pub(crate) fn charge_delay(&self) -> i32 {
-        self.charge_delay
-    }
-}
+pub(crate) use vera20k_sim_world::sim::world::ares_prism_forwarding_state::AresPrismForwarding;
 
 /// The Building's type and its `PrismForwarding.*`.
 fn tower_type<'r>(
@@ -220,22 +174,14 @@ fn weapon0_flh(
 fn sender_at(entities: &EntityStore, id: u64, index: usize) -> Option<u64> {
     entities
         .get(id)
-        .and_then(|entity| entity.seldom.ares.ares_prism.senders.get(index).copied())
+        .and_then(|entity| entity.seldom.ares.ares_prism.senders().get(index).copied())
 }
 
 /// Drop `sender` from `tower`'s Senders (the first match, as
 /// `DynamicVectorClass::Remove`).
 fn remove_sender(entities: &mut EntityStore, tower: u64, sender: u64) {
-    if let Some(entity) = entities.get_mut(tower)
-        && let Some(index) = entity
-            .seldom
-            .ares
-            .ares_prism
-            .senders
-            .iter()
-            .position(|&id| id == sender)
-    {
-        entity.seldom.ares.ares_prism.senders.remove(index);
+    if let Some(entity) = entities.get_mut(tower) {
+        entity.seldom.ares.ares_prism.leave_sender(sender);
     }
 }
 
@@ -244,7 +190,7 @@ fn remove_sender(entities: &mut EntityStore, tower: u64, sender: u64) {
 fn set_support_target(entities: &mut EntityStore, id: u64, target: Option<u64>) {
     let Some(current) = entities
         .get(id)
-        .map(|entity| entity.seldom.ares.ares_prism.support_target)
+        .map(|entity| entity.seldom.ares.ares_prism.support_target())
     else {
         return;
     };
@@ -255,13 +201,12 @@ fn set_support_target(entities: &mut EntityStore, id: u64, target: Option<u64>) 
         remove_sender(entities, old, id);
     }
     if let Some(entity) = entities.get_mut(id) {
-        entity.seldom.ares.ares_prism.support_target = target;
+        entity.seldom.ares.ares_prism.aim_support(target);
     }
     if let Some(new) = target
         && let Some(entity) = entities.get_mut(new)
-        && !entity.seldom.ares.ares_prism.senders.contains(&id)
     {
-        entity.seldom.ares.ares_prism.senders.push(id);
+        entity.seldom.ares.ares_prism.admit_sender(id);
     }
 }
 
@@ -271,24 +216,24 @@ fn set_support_target(entities: &mut EntityStore, id: u64, target: Option<u64>) 
 fn remove_all_senders(entities: &mut EntityStore, id: u64) {
     let count = entities
         .get(id)
-        .map_or(0, |entity| entity.seldom.ares.ares_prism.senders.len());
+        .map_or(0, |entity| entity.seldom.ares.ares_prism.senders().len());
     for index in (0..count).rev() {
         let Some(sender) = sender_at(entities, id, index) else {
             continue;
         };
         let Some(target) = entities
             .get(sender)
-            .and_then(|entity| entity.seldom.ares.ares_prism.support_target)
+            .and_then(|entity| entity.seldom.ares.ares_prism.support_target())
         else {
             continue;
         };
         remove_sender(entities, target, sender);
         if let Some(entity) = entities.get_mut(sender) {
-            entity.seldom.ares.ares_prism.support_target = None;
+            entity.seldom.ares.ares_prism.aim_support(None);
         }
     }
     if let Some(entity) = entities.get_mut(id) {
-        entity.seldom.ares.ares_prism.senders.clear();
+        entity.seldom.ares.ares_prism.clear_senders();
     }
 }
 
@@ -304,16 +249,14 @@ fn remove_from_network(entities: &mut EntityStore, id: u64, cease: bool) {
     if entity.category() != EntityCategory::Structure {
         return;
     }
-    if entity.seldom.ares.ares_prism.charge_delay != 0 || cease {
-        entity.seldom.ares.ares_prism.charge_delay = 0;
-        entity.seldom.ares.ares_prism.modifier_reserve = 0;
-        entity.seldom.ares.ares_prism.damage_reserve = 0;
-        entity.building.pending_building_fire.pending = None;
+    if entity.seldom.ares.ares_prism.charge_delay() != 0 || cease {
+        entity.seldom.ares.ares_prism.go_idle();
+        entity.building.pending_building_fire.cancel();
     }
     set_support_target(entities, id, None);
     let count = entities
         .get(id)
-        .map_or(0, |entity| entity.seldom.ares.ares_prism.senders.len());
+        .map_or(0, |entity| entity.seldom.ares.ares_prism.senders().len());
     for index in (0..count).rev() {
         if let Some(sender) = sender_at(entities, id, index) {
             remove_from_network(entities, sender, false);
@@ -337,7 +280,7 @@ impl ObjectSubstrate {
         let reserve = self
             .entities
             .get(id)
-            .map_or(0, |entity| entity.seldom.ares.ares_prism.modifier_reserve);
+            .map_or(0, |entity| entity.seldom.ares.ares_prism.modifier_reserve());
         let product = (reserve as f64 + 100.0) * 256.0;
         let scaled = if (-2_147_483_648.0..2_147_483_648.0).contains(&product) {
             product as i32
@@ -361,7 +304,7 @@ pub(crate) fn ares_prism_shot_damage_add(
     };
     let reserve = entities
         .get(id)
-        .map_or(0, |entity| entity.seldom.ares.ares_prism.damage_reserve);
+        .map_or(0, |entity| entity.seldom.ares.ares_prism.damage_reserve());
     prism.damage_add().wrapping_add(reserve)
 }
 
@@ -411,7 +354,7 @@ pub(crate) fn ares_prism_change_owner(
         let entities = &*entity_store;
         let Some(first) = entities
             .get(id)
-            .and_then(|entity| entity.seldom.ares.ares_prism.support_target)
+            .and_then(|entity| entity.seldom.ares.ares_prism.support_target())
         else {
             return false;
         };
@@ -432,7 +375,7 @@ pub(crate) fn ares_prism_change_owner(
             for _ in 0..entities.building_registry_len() {
                 match entities
                     .get(last)
-                    .and_then(|entity| entity.seldom.ares.ares_prism.support_target)
+                    .and_then(|entity| entity.seldom.ares.ares_prism.support_target())
                 {
                     Some(next) => last = next,
                     None => break,
@@ -508,8 +451,7 @@ pub(super) fn mission_attack_prism(
                     .building
                     .pending_building_fire
                     .arm(delay, DelayedFire::Weapon(slot));
-                entity.seldom.ares.ares_prism.modifier_reserve = 0;
-                entity.seldom.ares.ares_prism.damage_reserve = 0;
+                entity.seldom.ares.ares_prism.clear_reserves();
             }
             let mut longest_chain = 0;
             let mut network_size = 0;
@@ -565,11 +507,11 @@ pub(super) fn mission_attack_prism(
         }
         Some(DelayedFire::SupportBeam { .. }) => {
             if let Some(entity) = substrate.entities.get_mut(id) {
-                if let Some(pending) = entity.building.pending_building_fire.pending.as_mut() {
-                    pending.fire = DelayedFire::Weapon(slot);
-                }
-                entity.seldom.ares.ares_prism.modifier_reserve = 0;
-                entity.seldom.ares.ares_prism.damage_reserve = 0;
+                entity
+                    .building
+                    .pending_building_fire
+                    .fire_weapon_instead(slot);
+                entity.seldom.ares.ares_prism.clear_reserves();
             }
             set_support_target(&mut substrate.entities, id, None);
         }
@@ -964,7 +906,7 @@ fn charge_delay_get(
     if chain != end {
         let senders = entities
             .get(tower)
-            .map_or(&[][..], |entity| &entity.seldom.ares.ares_prism.senders);
+            .map_or(&[][..], |entity| entity.seldom.ares.ares_prism.senders());
         for &sender in senders {
             charge_delay_get(
                 entities,
@@ -1046,8 +988,11 @@ fn charge_delay_set(
     let delay = link_charge
         .wrapping_add(link_fire)
         .wrapping_sub(entity.building.pending_building_fire.remaining_ticks());
-    entity.seldom.ares.ares_prism.charge_delay = delay;
-    entity.building.prism_support_count.count = longest_chain.wrapping_sub(chain);
+    entity.seldom.ares.ares_prism.delay_charge(delay);
+    entity
+        .building
+        .prism_support_count
+        .count_chain_links(longest_chain.wrapping_sub(chain));
     if delay == 0 {
         start_charge_anim(
             object_placement_scope_depth,
@@ -1244,9 +1189,8 @@ pub(super) fn update_prism(
     if entity.building.pending_building_fire.pending().is_none() {
         return;
     }
-    if entity.seldom.ares.ares_prism.charge_delay >= 1 {
-        entity.seldom.ares.ares_prism.charge_delay -= 1;
-        if entity.seldom.ares.ares_prism.charge_delay < 1 {
+    if let Some(charged) = entity.seldom.ares.ares_prism.tick_charge() {
+        if charged {
             start_charge_anim(
                 sim.object_placement_scope_depth(),
                 &mut sim.substrate,
@@ -1280,7 +1224,7 @@ pub(super) fn update_prism(
     let Some(fire) = entity.building.pending_building_fire.count_down() else {
         return;
     };
-    let support_target = entity.seldom.ares.ares_prism.support_target;
+    let support_target = entity.seldom.ares.ares_prism.support_target();
     match fire {
         DelayedFire::SupportBeam { to } => {
             if let Some(target) = support_target
@@ -1299,18 +1243,15 @@ pub(super) fn update_prism(
                 let entities = &mut sim.substrate.entities;
                 let (own_modifier, own_damage) = entities.get(id).map_or((0, 0), |entity| {
                     (
-                        entity.seldom.ares.ares_prism.modifier_reserve,
-                        entity.seldom.ares.ares_prism.damage_reserve,
+                        entity.seldom.ares.ares_prism.modifier_reserve(),
+                        entity.seldom.ares.ares_prism.damage_reserve(),
                     )
                 });
                 if let Some(target) = entities.get_mut(target) {
-                    let reserve = &mut target.seldom.ares.ares_prism;
-                    reserve.modifier_reserve = i64::from(modifier)
-                        .wrapping_add(own_modifier)
-                        .wrapping_add(reserve.modifier_reserve);
-                    reserve.damage_reserve = reserve
-                        .damage_reserve
-                        .wrapping_add(damage_add.wrapping_add(own_damage));
+                    target.seldom.ares.ares_prism.take_reserve(
+                        i64::from(modifier).wrapping_add(own_modifier),
+                        damage_add.wrapping_add(own_damage),
+                    );
                 }
                 fire_laser(
                     &mut sim.substrate.entities,
@@ -1369,12 +1310,11 @@ pub(super) fn update_prism(
     }
     let entities = &mut sim.substrate.entities;
     if let Some(entity) = entities.get_mut(id) {
-        entity.seldom.ares.ares_prism.modifier_reserve = 0;
-        entity.seldom.ares.ares_prism.damage_reserve = 0;
+        entity.seldom.ares.ares_prism.clear_reserves();
     }
     remove_all_senders(entities, id);
     if let Some(entity) = entities.get_mut(id) {
-        entity.building.prism_support_count.count = 0;
+        entity.building.prism_support_count.reset();
     }
     set_support_target(entities, id, None);
 }
@@ -1465,6 +1405,6 @@ fn fire_laser(
     let now = session.binary_frame() as i32;
     if let Some(entity) = entities.get_mut(id) {
         entity.start_prism_support_downtime(now, rearm);
-        entity.building.prism_support_count.count = 0;
+        entity.building.prism_support_count.reset();
     }
 }

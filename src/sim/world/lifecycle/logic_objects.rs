@@ -284,7 +284,7 @@ pub(crate) fn reveal_voxel_anim(
     }
     // ObjectUnlimbo5F4F4E / Mark5F58F7 update the base bytes even
     // though Voxel OccupyList74AB40 returns null: no Cell insertion.
-    piece.lifecycle_mut().in_limbo = false;
+    piece.lifecycle_mut().leave_limbo();
     piece.lifecycle_mut().admit_mark_down();
     // VoxelAnim VT7F6318+78 ->74A960: always Air.
     Simulation::submit_object_display(&mut *substrate, stable_id, DisplayLayer::AIR);

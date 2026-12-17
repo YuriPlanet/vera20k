@@ -12,28 +12,9 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 
+pub(super) use vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState;
+
 const NATIVE_NULL_CELL: (i16, i16) = (0, 0);
-
-/// Saved native Foot Cells and the ordered airborne-vector projection.
-/// Bucket and order retain their serialized names and constructor values;
-/// the entity store keeps the tracked entities in enter order beside them
-/// (`EntityStore::airborne`), so they change only through the store.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(super) struct FootAirState {
-    air_spatial_bucket: Option<u16>,
-    air_spatial_enter_order: u64,
-    air_tracker_cell: (i16, i16),
-    air_slot_cell: (i16, i16),
-}
-
-impl FootAirState {
-    pub(super) fn new(stable_id: u64) -> Self {
-        Self {
-            air_spatial_enter_order: stable_id,
-            ..Self::default()
-        }
-    }
-}
 
 impl GameEntity {
     fn foot_air_mut(&mut self) -> &mut FootAirState {
@@ -48,7 +29,7 @@ impl GameEntity {
         self.attachments
             .as_ref()
             .and_then(|a| a.foot_air.as_deref())
-            .map_or(NATIVE_NULL_CELL, |air| air.air_tracker_cell)
+            .map_or(NATIVE_NULL_CELL, |air| air.air_tracker_cell())
     }
 
     /// Native Foot+564, retained by the concrete Cell-slot notification4E00B0.
@@ -56,21 +37,21 @@ impl GameEntity {
         self.attachments
             .as_ref()
             .and_then(|a| a.foot_air.as_deref())
-            .map_or(NATIVE_NULL_CELL, |air| air.air_slot_cell)
+            .map_or(NATIVE_NULL_CELL, |air| air.air_slot_cell())
     }
 
     pub fn air_spatial_bucket(&self) -> Option<u16> {
         self.attachments
             .as_ref()
             .and_then(|a| a.foot_air.as_deref())
-            .and_then(|air| air.air_spatial_bucket)
+            .and_then(|air| air.air_spatial_bucket())
     }
 
     pub fn air_spatial_enter_order(&self) -> u64 {
         self.attachments
             .as_ref()
             .and_then(|a| a.foot_air.as_deref())
-            .map_or(self.stable_id, |air| air.air_spatial_enter_order)
+            .map_or(self.stable_id, |air| air.air_spatial_enter_order())
     }
 
     /// The bucket and enter order write, made only by
@@ -90,9 +71,7 @@ impl GameEntity {
         {
             return;
         }
-        let air = self.foot_air_mut();
-        air.air_spatial_bucket = bucket;
-        air.air_spatial_enter_order = enter_order;
+        self.foot_air_mut().track_airborne(bucket, enter_order);
     }
 
     /// Owner virtual+2F8 receiver41C160. Add, Remove and Update share this
@@ -106,7 +85,7 @@ impl GameEntity {
         {
             return;
         }
-        self.foot_air_mut().air_tracker_cell = cell;
+        self.foot_air_mut().retain_tracker_cell(cell);
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -115,21 +94,19 @@ impl GameEntity {
         bucket: Option<u16>,
         enter_order: u64,
     ) -> Self {
-        let air = self.foot_air_mut();
-        air.air_spatial_bucket = bucket;
-        air.air_spatial_enter_order = enter_order;
+        self.foot_air_mut().track_airborne(bucket, enter_order);
         self
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn with_air_tracker_cell_for_test(mut self, cell: (i16, i16)) -> Self {
-        self.foot_air_mut().air_tracker_cell = cell;
+        self.foot_air_mut().retain_tracker_cell(cell);
         self
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn with_air_slot_cell_for_test(mut self, cell: (i16, i16)) -> Self {
-        self.foot_air_mut().air_slot_cell = cell;
+        self.foot_air_mut().occupy_air_slot(cell);
         self
     }
 }
@@ -245,7 +222,7 @@ impl crate::sim::world::ObjectSubstrate {
                 .get_mut(id)
                 .unwrap()
                 .foot_air_mut()
-                .air_slot_cell = new_cell;
+                .occupy_air_slot(new_cell);
         }
     }
     /// Foot destructor's selected cache block4D3632..4D366E, with EBX0 from
