@@ -660,6 +660,13 @@ where
         .wrapping_mul(crate::util::lepton::LEPTONS_PER_CELL_I32)
         .wrapping_add(PROJECTION_START_LEPTONS);
 
+    // The probe advances eight leptons per iteration while one cell spans 256
+    // leptons, so the native lookup repeats the same CellClass up to 32 times.
+    // Reuse that cell's view: a real cell is immutable here (no callback in
+    // this pure projection) and a miss stamps the same coordinate again, which
+    // leaves the shared Dummy at the same last coordinate. Every distinct
+    // cell is still looked up in native first-seen order.
+    let mut cached_probe: Option<((i32, i32), CellClassProjectionView)> = None;
     loop {
         probe_world_x = probe_world_x.wrapping_sub(PROJECTION_STEP_LEPTONS);
         probe_world_y = probe_world_y.wrapping_sub(PROJECTION_STEP_LEPTONS);
@@ -667,7 +674,14 @@ where
             i32::from(crate::util::lepton::lepton_to_cell_packed(probe_world_x)),
             i32::from(crate::util::lepton::lepton_to_cell_packed(probe_world_y)),
         );
-        let probe_view = lookup(probe.0, probe.1);
+        let probe_view = match cached_probe {
+            Some((cached_cell, view)) if cached_cell == probe => view,
+            _ => {
+                let view = lookup(probe.0, probe.1);
+                cached_probe = Some((probe, view));
+                view
+            }
+        };
         if probe_view.missed {
             last_miss = Some(probe);
         }
@@ -1294,6 +1308,32 @@ mod tests {
     use super::*;
     use crate::map::bridge_facts::{BRIDGE_FLAG_FORWARD_SIDE, BRIDGE_FLAG_STRUCTURAL};
     use crate::map::resolved_terrain::ResolvedTerrainGrid;
+
+    #[test]
+    fn projection_reuses_repeated_probe_cells_and_keeps_last_miss() {
+        // The probe steps 8 leptons inside 256-lepton cells, so the native
+        // sequence looks up each visited cell many times. The cache must avoid
+        // duplicate same-cell lookups while preserving the first candidate
+        // pair and the last miss coordinate.
+        let mut calls = Vec::new();
+        let ((x, y), last_miss) = project_candidate_with_lookup(0, 0, None, |cx, cy| {
+            calls.push((cx, cy));
+            CellClassProjectionView {
+                signed_level: 0,
+                raw_flags_0x1180: 0,
+                missed: true,
+            }
+        });
+        assert_eq!((x, y), (0, 0));
+        assert_eq!(calls[0], (0, 0));
+        assert_eq!(calls[1], (0, 0));
+        let probes = &calls[2..];
+        assert!(probes.len() > 1);
+        let mut distinct = probes.to_vec();
+        distinct.dedup();
+        assert_eq!(distinct, probes, "same-cell probe looked up twice");
+        assert_eq!(last_miss, probes.last().copied());
+    }
 
     #[test]
     fn retreat_directional_foot_search_matches_original_visits_and_null_result() {
