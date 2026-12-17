@@ -113,9 +113,9 @@ Phobos 安装的钩子 `0x701900+0x6` 在 `TechnoClass::ReceiveDamage` 入口处
 
 ## 类型转换
 
-同一对象换型时会运行 `ShieldClass::ConvertCheck`。旧类型允许 `AllowTransfer.Convert`（未设时回退到 `AllowTransfer.Get(Attached)`）时，护盾连同点数、类型与计时器原样保留；否则若目标有 `ShieldType=` 条目，护盾改用该条目，按两个 `Strength` 缩放点数，并重算或重启恢复计时器。目标没有护盾条目时，旧护盾会暂存到对象上且不恢复，之后转换回带护盾的类型时再按原点数与类型恢复。`Shield.AttachTypes` 附加的护盾 `Attached` 为真，自带 `ShieldType=` 生成的护盾为假，这也是 `AllowTransfer` 的默认答案。
+同一对象换型时会运行 `ShieldClass::ConvertCheck`。旧类型允许 `AllowTransfer.Convert`（未设时回退到 `AllowTransfer.Get(Attached)`）时，护盾连同点数、类型与计时器原样保留；否则若目标有 `ShieldType=` 条目，护盾改用该条目，按两个 `Strength` 缩放点数，并重算或重启恢复计时器。目标没有护盾条目时，旧护盾会暂存到对象上且不恢复；之后转换为带护盾的类型时按同一 `AllowTransfer.Convert` 规则恢复（回到原类型时保留原点数与类型，目标为不同护盾类型时按该规则保留或改型缩放）。`Shield.AttachTypes` 附加的护盾 `Attached` 为真，自带 `ShieldType=` 生成的护盾为假，这也是 `AllowTransfer` 的默认答案。
 
-`DeploysInto` 与 `UndeploysInto` 还会运行 `ShieldClass::SyncShieldToAnother`。接收的车辆或建筑若有护盾条目，会取得源护盾的类型与完整状态，再由 `AllowTransfer` 决定保留源类型，还是按上面的规则改用目标自己的 `ShieldType`；接收方没有护盾条目时会暂存源护盾，直到之后的转换将其恢复。源建筑会丢掉护盾；源车辆随后立即被反初始化。
+`DeploysInto` 与 `UndeploysInto` 还会运行 `ShieldClass::SyncShieldToAnother`。接收的车辆或建筑若有护盾条目，会取得源护盾的类型与完整状态，再由 `AllowTransfer` 决定保留源类型，还是按上面的规则改用目标自己的 `ShieldType`（判定使用接收方原有护盾的 `Attached` 标志，接收方原本没有护盾时为假；转换完成后才复制源护盾的 `Attached`）；接收方没有护盾条目时会暂存源护盾，直到之后的转换将其恢复。源建筑会丢掉护盾；源车辆随后立即被反初始化。
 
 ## 目标与威胁
 
@@ -134,7 +134,7 @@ Phobos 安装的钩子 `0x701900+0x6` 在 `TechnoClass::ReceiveDamage` 入口处
 - `app/presentation/ui_overlays.rs` —— 护盾条命令；`render/selection_overlay.rs` 提供 PIPS/PIPBRD 帧。
 - `app/presentation/lighting.rs` —— SHP 主体上的护盾 `Tint.Color` 色字与 `Tint.Intensity` 强度、建筑绘制/动画与体素主体；按 `ApplyCustomTintValues` 的方式为观看者分桶，并由 `Tint.VisibleToHouses` 把关。
 
-护盾状态会存档，在 `phobos-shield-v1` 下参与哈希，存档还会记录构建能力。目录里没有绑定条目时，对象就没有护盾。
+护盾状态会存档，活动护盾在 `phobos-shield-v1`、暂存护盾在 `phobos-shield-saved-v1` 下参与哈希，存档还会记录构建能力。目录里没有绑定条目时，对象就没有护盾。
 
 ## 残留
 

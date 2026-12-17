@@ -136,7 +136,9 @@ Timern. Andernfalls übernimmt der Schild, wenn das Ziel einen `ShieldType=`-Ein
 hat, diesen, skaliert seine Punkte mit den beiden `Strength`-Werten und skaliert
 oder startet den Wiederherstellungstimer neu. Ein Ziel ohne Schildeintrag parkt
 den alten Schild ohne Wiederherstellung am Objekt; eine spätere Konvertierung
-zurück zu einem Typ mit Schild stellt ihn mit Punkten und Typ wieder her.
+zu einem Typ mit Schild stellt ihn über dieselbe `AllowTransfer.Convert`-Entscheidung
+wieder her (zum ursprünglichen Typ zurückgekehrt bleiben Punkte und Typ erhalten,
+bei einem anderen Zielschildtyp wird der alte Typ behalten oder umgestellt und neu skaliert).
 `Attached` ist wahr für einen durch `Shield.AttachTypes` angehängten Schild und
 falsch für einen angeborenen `ShieldType=`; das ist die Standardantwort von
 `AllowTransfer`.
@@ -144,11 +146,13 @@ falsch für einen angeborenen `ShieldType=`; das ist die Standardantwort von
 `ShieldClass::SyncShieldToAnother` läuft zusätzlich bei `DeploysInto` und
 `UndeploysInto`. Hat die empfangende Einheit oder das Gebäude einen
 Schildeintrag, übernimmt sie Typ und vollständigen Zustand des Quellschilds;
-`AllowTransfer` entscheidet, ob der Quelltyp bleibt oder der Schild nach den
-obigen Regeln auf den eigenen `ShieldType` des Ziels umgestellt wird. Ohne
-Schildeintrag parkt das Ziel den Quellschild, bis eine spätere Konvertierung ihn
-wiederherstellt. Das Quellgebäude verliert seinen Schild; die Quellenheit wird
-direkt danach deinitialisiert.
+`AllowTransfer` entscheidet anhand des `Attached`-Flags des bereits vorhandenen
+Empfängerschilds (falsch, wenn der Empfänger noch keinen Schild hatte; das
+`Attached` des Quellschilds wird erst danach übernommen), ob der Quelltyp
+bleibt oder der Schild nach den obigen Regeln auf den eigenen `ShieldType` des
+Ziels umgestellt wird. Ohne Schildeintrag parkt das Ziel den Quellschild, bis
+eine spätere Konvertierung ihn wiederherstellt. Das Quellgebäude verliert
+seinen Schild; die Quellenheit wird direkt danach deinitialisiert.
 
 ## Ziel- und Bedrohungsauswahl
 
@@ -180,7 +184,7 @@ verwendet wieder das eigene Gesundheitsverhältnis des Techno.
 - `app/presentation/ui_overlays.rs` – der Befehle der Schildleiste; `render/selection_overlay.rs` liefert die PIPS/PIPBRD-Frames.
 - `app/presentation/lighting.rs` – das Schild `Tint.Color`/`Tint.Intensity` Wort und Intensität auf SHP-Grafiken, Gebäudezeichnungen/Animationen und Voxelmodellen, für den Betrachter gegliedert wie `ApplyCustomTintValues` und durch `Tint.VisibleToHouses` begrenzt.
 
-Der Schildstatus wird gespeichert, unter `phobos-shield-v1` gehasht und bei einer Speicherung wird die Build-Fähigkeit aufgezeichnet. Ein Katalog ohne gebundenen Eintrag lässt das Objekt schutzlos zurück.
+Der Schildstatus wird gespeichert, wobei aktive Schilde unter `phobos-shield-v1` und geparkte Schilde unter `phobos-shield-saved-v1` gehasht werden; bei einer Speicherung wird die Build-Fähigkeit aufgezeichnet. Ein Katalog ohne gebundenen Eintrag lässt das Objekt schutzlos zurück.
 
 ## Reste
 

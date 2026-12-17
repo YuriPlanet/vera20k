@@ -998,8 +998,197 @@ fn allow_transfer_keeps_the_old_shield_and_convert_can_override_it() {
     assert_eq!(shield(&sim).type_name(), "NewShield");
 }
 
-/// A destination with no shield type drops the old shield (`ConvertCheck`
-/// case 1), while a transferring shield survives even then.
+/// `ConvertCheck` tests `SelfHealing.EnabledBy` on the type the shield keeps:
+/// an old type with a non-empty list does not inherit the destination's empty
+/// list when `AllowTransfer` keeps it.
+#[test]
+fn allow_transfer_keeps_the_old_types_self_healing_rule() {
+    let rules = conversion_rules("AllowTransfer=yes\nSelfHealing.EnabledBy=GAPOWR");
+    let (mut sim, _) = scene(&rules);
+    let state = sim
+        .substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap();
+    state.hp = 40;
+    state.self_healing_enabled = false;
+
+    let _ = super::convert_shield_for_type_change(
+        &mut sim.substrate.entities,
+        sim.session.binary_frame() as i32,
+        1,
+        &rules,
+        Some("NewShield"),
+    );
+
+    let converted = shield(&sim);
+    assert_eq!(converted.type_name(), "TestShield");
+    assert_eq!(converted.hp(), 40);
+    assert!(
+        !converted.self_healing_enabled,
+        "the kept old type still gates self-healing by its EnabledBy list"
+    );
+}
+
+/// A parked shield restored into a different `ShieldType` runs the same
+/// `AllowTransfer.Convert` decision as a direct conversion, including the
+/// kept type's `SelfHealing.EnabledBy` answer.
+#[test]
+fn a_parked_shield_follows_convert_rules_when_restored_into_another_type() {
+    let rules = conversion_rules("AllowTransfer.Convert=yes\nSelfHealing.EnabledBy=GAPOWR");
+    let (mut sim, _) = scene(&rules);
+    let state = sim
+        .substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap();
+    state.hp = 40;
+    state.self_healing_enabled = false;
+
+    let _ = super::convert_shield_for_type_change(
+        &mut sim.substrate.entities,
+        sim.session.binary_frame() as i32,
+        1,
+        &rules,
+        None,
+    );
+    let _ = super::convert_shield_for_type_change(
+        &mut sim.substrate.entities,
+        sim.session.binary_frame() as i32,
+        1,
+        &rules,
+        Some("NewShield"),
+    );
+
+    let restored = shield(&sim);
+    assert_eq!(restored.type_name(), "TestShield");
+    assert_eq!(restored.hp(), 40);
+    assert!(!restored.self_healing_enabled);
+
+    let rules = conversion_rules("AllowTransfer.Convert=no");
+    let (mut sim, _) = scene(&rules);
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .hp = 40;
+    let _ = super::convert_shield_for_type_change(
+        &mut sim.substrate.entities,
+        sim.session.binary_frame() as i32,
+        1,
+        &rules,
+        None,
+    );
+    let _ = super::convert_shield_for_type_change(
+        &mut sim.substrate.entities,
+        sim.session.binary_frame() as i32,
+        1,
+        &rules,
+        Some("NewShield"),
+    );
+    let restored = shield(&sim);
+    assert_eq!(restored.type_name(), "NewShield");
+    assert_eq!(restored.hp(), 80, "40/100 becomes 80/200");
+}
+
+/// A missing destination or an unknown old type returns before consuming the
+/// source shield.
+#[test]
+fn sync_shield_to_another_validates_before_consuming_the_source_shield() {
+    let rules = conversion_rules("AllowTransfer=yes");
+    let (mut sim, _) = scene(&rules);
+    add_conversion_target(&mut sim, 2, "TEST2");
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .hp = 40;
+
+    super::sync_shield_to_another(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.session.binary_frame() as i32,
+        1,
+        99,
+        &rules,
+    );
+    let source = sim
+        .substrate
+        .entities
+        .get(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_ref()
+        .expect("source shield stays intact when the destination is missing");
+    assert_eq!(source.type_name(), "TestShield");
+    assert_eq!(source.hp(), 40);
+    assert!(
+        sim.substrate
+            .entities
+            .get(2)
+            .unwrap()
+            .seldom
+            .shield
+            .is_none(),
+        "destination keeps no partial shield"
+    );
+
+    sim.substrate.entities.get_mut(1).unwrap().seldom.shield = Some(Box::new(ShieldState::new(
+        "GoneShield".to_owned(),
+        100,
+        100,
+    )));
+    super::sync_shield_to_another(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.session.binary_frame() as i32,
+        1,
+        2,
+        &rules,
+    );
+
+    let source = sim
+        .substrate
+        .entities
+        .get(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_ref()
+        .expect("source shield stays intact when its old type is unknown");
+    assert_eq!(source.type_name(), "GoneShield");
+    assert_eq!(source.hp(), 100);
+    assert!(
+        sim.substrate
+            .entities
+            .get(2)
+            .unwrap()
+            .seldom
+            .shield
+            .is_none(),
+        "destination keeps no partial shield"
+    );
+}
+
+/// A destination with no shield type parks the old shield
+/// (`ConvertCheck` case 1), while a transferring shield survives even then.
 #[test]
 fn a_destination_without_a_shield_removes_a_non_transferring_shield() {
     let rules = RuleSet::from_ini(&IniFile::from_str(
@@ -1260,53 +1449,27 @@ fn negative_damage_fire_error_sees_a_damaged_unpenetrated_shield() {
     );
 }
 
-/// Phobos `ShieldClass::SyncShieldToAnother` / type conversion: a shield whose
-/// type allows `AllowTransfer` moves intact, while the default for an innate
-/// (non-attached) shield is to adopt the destination type and scale by
-/// `Strength`. A `Shield.AttachTypes` shield defaults `AllowTransfer` to yes.
+/// Phobos `ShieldClass::SyncShieldToAnother` evaluates
+/// `AllowTransfer.Get(Attached)` on the receiving shield before copying the
+/// source's `Attached`: a fresh receiver defaults to `Attached=false`, so an
+/// attached source retypes by default, while an existing attached receiver
+/// keeps the source type with the same `AllowTransfer` default.
 #[test]
-fn attached_shields_transfer_by_default_and_innate_shields_retype() {
+fn sync_shield_to_another_reads_the_receiving_shields_attached_flag() {
     let rules = conversion_rules("");
-    let (mut sim, _) = scene(&rules);
-    let old_ty = rules.shield_type("TestShield").unwrap();
-    let mut attached = ShieldState::new_attached(
-        "TestShield".to_owned(),
-        old_ty.initial_strength(),
-        old_ty.strength(),
-    );
-    attached.hp = 40;
-    sim.substrate.entities.get_mut(1).unwrap().seldom.shield = Some(Box::new(attached));
-    add_conversion_target(&mut sim, 2, "TEST2");
-    super::sync_shield_to_another(
-        &mut sim.substrate.entities,
-        &sim.interner,
-        sim.session.binary_frame() as i32,
-        1,
-        2,
-        &rules,
-    );
-    let destination = sim
-        .substrate
-        .entities
-        .get(2)
-        .unwrap()
-        .seldom
-        .shield
-        .as_ref()
-        .expect("the attached shield transfers");
-    assert_eq!(destination.type_name(), "TestShield");
-    assert_eq!(destination.hp(), 40);
+    let attach_source = |sim: &mut Simulation| {
+        let old_ty = rules.shield_type("TestShield").unwrap();
+        let mut attached = ShieldState::new_attached(
+            "TestShield".to_owned(),
+            old_ty.initial_strength(),
+            old_ty.strength(),
+        );
+        attached.hp = 40;
+        sim.substrate.entities.get_mut(1).unwrap().seldom.shield = Some(Box::new(attached));
+    };
 
     let (mut sim, _) = scene(&rules);
-    sim.substrate
-        .entities
-        .get_mut(1)
-        .unwrap()
-        .seldom
-        .shield
-        .as_mut()
-        .unwrap()
-        .hp = 40;
+    attach_source(&mut sim);
     add_conversion_target(&mut sim, 2, "TEST2");
     super::sync_shield_to_another(
         &mut sim.substrate.entities,
@@ -1324,9 +1487,44 @@ fn attached_shields_transfer_by_default_and_innate_shields_retype() {
         .seldom
         .shield
         .as_ref()
-        .expect("the innate shield retypes");
+        .expect("the attached source retypes onto a fresh receiver");
     assert_eq!(destination.type_name(), "NewShield");
     assert_eq!(destination.hp(), 80, "40/100 becomes 80/200");
+    assert!(
+        destination.is_attached(),
+        "the converted shield copies the source's Attached afterward"
+    );
+
+    let (mut sim, _) = scene(&rules);
+    attach_source(&mut sim);
+    add_conversion_target(&mut sim, 2, "TEST2");
+    let new_ty = rules.shield_type("NewShield").unwrap();
+    sim.substrate.entities.get_mut(2).unwrap().seldom.shield =
+        Some(Box::new(ShieldState::new_attached(
+            "NewShield".to_owned(),
+            new_ty.initial_strength(),
+            new_ty.strength(),
+        )));
+    super::sync_shield_to_another(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.session.binary_frame() as i32,
+        1,
+        2,
+        &rules,
+    );
+    let destination = sim
+        .substrate
+        .entities
+        .get(2)
+        .unwrap()
+        .seldom
+        .shield
+        .as_ref()
+        .expect("an attached receiver keeps the source shield type");
+    assert_eq!(destination.type_name(), "TestShield");
+    assert_eq!(destination.hp(), 40);
+    assert!(destination.is_attached());
 }
 
 /// Production conversion path: converting to a type with no `ShieldType=`

@@ -184,8 +184,10 @@ whose old type allows `AllowTransfer.Convert` (falling back to
 unchanged. Otherwise, if the destination has a `ShieldType=` entry, the shield
 adopts it, scales its points by the two `Strength` values and rescales or
 restarts the recovery timer. A destination with no shield entry parks the old
-shield on the object without recovery; a later conversion back to a shielded
-type restores it with its points and type. `Attached` is true for a shield
+shield on the object without recovery; a later conversion to a shielded
+type restores it through the same `AllowTransfer.Convert` decision (returning
+to its original type keeps its points and type, while a different destination
+shield type either keeps the old type or retypes and rescales). `Attached` is true for a shield
 applied by `Shield.AttachTypes` and false for an innate `ShieldType=`, which is
 the default `AllowTransfer` answer.
 
@@ -193,9 +195,11 @@ the default `AllowTransfer` answer.
 `UndeploysInto`. The receiving unit or building takes the source shield's
 type and full state when it has a shield entry; `AllowTransfer` decides whether
 the source type is kept or the shield is retyped by the destination's own
-`ShieldType` as above. A destination with no shield entry parks the source
-shield until a later conversion restores it. The source Building drops its
-shield; the source Unit is uninitialized immediately after.
+`ShieldType` as above. That decision uses the receiving shield's existing
+`Attached` flag (false when the receiver had no shield); the source's
+`Attached` is copied only afterward. A destination with no shield entry parks
+the source shield until a later conversion restores it. The source Building
+drops its shield; the source Unit is uninitialized immediately after.
 
 ## Targeting and threat
 
@@ -232,9 +236,10 @@ shield health check and returns to the techno's own health ratio.
   bodies, bucketed for the viewer as `ApplyCustomTintValues` does and gated by
   `Tint.VisibleToHouses`.
 
-The shield state is saved, hashed under `phobos-shield-v1`, and a save records
-the build capability. A catalog without a bound entry leaves the object
-shield-less.
+The shield state is saved, with active shields hashed under
+`phobos-shield-v1` and parked shields under `phobos-shield-saved-v1`; a save
+records the build capability. A catalog without a bound entry leaves the
+object shield-less.
 
 ## Residuals
 
