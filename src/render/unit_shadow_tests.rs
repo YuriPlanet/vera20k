@@ -314,6 +314,12 @@ fn shadow_first_fill_hits_and_later_pictures_keep_payloads() {
             offset,
         )
     };
+    let mut shadow = make(VxlLayer::Shadow, vec![1; 24], 6, 4, [-3., -2.]);
+    let hd = std::sync::Arc::new(crate::render::vxl_raster::VxlHd {
+        palette_indices: vec![7; 96],
+        depth: Vec::new(),
+    });
+    shadow.sprite.hd = Some(hd.clone());
     let cache = vec![
         make(
             VxlLayer::Body,
@@ -322,14 +328,25 @@ fn shadow_first_fill_hits_and_later_pictures_keep_payloads() {
             2,
             [-2., -1.],
         ),
-        make(VxlLayer::Shadow, vec![1; 24], 6, 4, [-3., -2.]),
+        shadow,
     ];
     let shadow_key = cache[1].key.clone();
     let body_key = cache[0].key.clone();
     let mut atlas = UnitAtlas::from_test_sprites(cache);
     let body = atlas.get(&body_key).unwrap();
+    let read_hd = |atlas: &UnitAtlas| {
+        let entry = atlas.get(&shadow_key).unwrap();
+        let view = atlas.hd_pages[entry.page].as_ref().unwrap();
+        let origin = entry
+            .uv_origin
+            .map(|v| (v * view.texture().width() as f32).round() as u32);
+        gpu.read_uint_texels(view, origin, [12, 8])
+    };
+    atlas.upload(&gpu.device, &gpu.queue, &batch);
+    assert_eq!(read_hd(&atlas), hd.palette_indices);
     assert!(atlas.prepare_native_shadow(&shadow_key, 0, [(body, [0., 0.])]));
     atlas.upload(&gpu.device, &gpu.queue, &batch);
+    assert_eq!(read_hd(&atlas), [0; 96]);
     let expected = vec![
         1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1,
     ];

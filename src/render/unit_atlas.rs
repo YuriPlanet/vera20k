@@ -264,37 +264,20 @@ struct Resident {
     page_sizes: Vec<[u32; 2]>,
     /// Texels placed since the last upload, in the order they were placed.
     uploads: Vec<PendingTexels>,
-    /// VERA's HD art pictures of those, at twice the page coordinates.
-    hd_uploads: Vec<PendingTexels>,
     /// Sprites rasterized so far.
     rendered: u32,
 }
 
-/// One rectangle of texels waiting for [`UnitAtlas::upload`].
+/// One write in draw order. A first placement reads from the picture,
+/// a shadow replacement brings its own pixels and clears the HD rectangle.
 struct PendingTexels {
-    page: usize,
-    origin: [u32; 2],
-    size: [u32; 2],
-    texels: StagedTexels,
+    index: usize,
+    write: AtlasWrite,
 }
 
-/// Where a waiting rectangle's texels are.
-enum StagedTexels {
-    /// A newly placed sprite's pixels, read from `pictures[index]`,
-    /// which only grows, so the index outlives the wait.
-    Placed(usize),
-    /// Texels written over a placed picture.
-    Written(Vec<u8>),
-}
-
-impl StagedTexels {
-    /// The texels, reading a placed sprite's from the resident cache.
-    fn bytes<'a>(&'a self, pictures: &'a [Picture]) -> &'a [u8] {
-        match self {
-            Self::Placed(index) => &pictures[*index].pixels,
-            Self::Written(texels) => texels,
-        }
-    }
+enum AtlasWrite {
+    Place { hd: Option<Vec<u8>> },
+    Shadow(Vec<u8>),
 }
 
 /// The voxel models a world can draw: vehicle types seeded as ground units
@@ -535,43 +518,46 @@ impl UnitAtlas {
             let texture = batch.create_blank_unit_atlas_texture(device, width, height);
             self.pages.push(UnitAtlasPage { texture });
         }
-        for pending in resident.uploads.drain(..) {
-            let Some(page) = self.pages.get(pending.page) else {
-                continue;
+        let mut clear = Vec::new();
+        for PendingTexels { index, write } in resident.uploads.drain(..) {
+            let picture = &resident.pictures[index];
+            let entry = picture.entry;
+            let [width, height] = resident.page_sizes[entry.page];
+            let origin = [
+                (entry.uv_origin[0] * width as f32).round() as u32,
+                (entry.uv_origin[1] * height as f32).round() as u32,
+            ];
+            let size = entry.pixel_size.map(|side| side as u32);
+            let page = &mut self.pages[entry.page];
+            let native = match &write {
+                AtlasWrite::Place { .. } => &picture.pixels,
+                AtlasWrite::Shadow(mask) => mask,
             };
-            atlas_growth::write_texels(
-                queue,
-                page.texture.view.texture(),
-                pending.origin,
-                pending.size,
-                1,
-                pending.texels.bytes(&resident.pictures),
-            );
-        }
-        for texels in resident.hd_uploads.drain(..) {
-            // HD pictures are always staged as their own texels.
-            let StagedTexels::Written(hd_texels) = &texels.texels else {
-                continue;
-            };
-            let Some(&[width, height]) = resident.page_sizes.get(texels.page) else {
-                continue;
+            atlas_growth::write_texels(queue, page.texture.view.texture(), origin, size, 1, native);
+            let hd_texels = match &write {
+                AtlasWrite::Place { hd: Some(hd) } => hd,
+                AtlasWrite::Place { hd: None } => continue,
+                AtlasWrite::Shadow(_) => {
+                    if self.hd_pages.get(entry.page).is_none_or(Option::is_none) {
+                        continue;
+                    }
+                    clear.resize(4 * picture.pixels.len(), 0);
+                    &clear
+                }
             };
             let [width, height] = [width * 2, height * 2];
             if width > self.max_texture_dim || height > self.max_texture_dim {
                 continue;
             }
-            if self.hd_pages.len() <= texels.page {
-                self.hd_pages.resize_with(texels.page + 1, || None);
+            if self.hd_pages.len() <= entry.page {
+                self.hd_pages.resize_with(entry.page + 1, || None);
             }
-            let slot = &mut self.hd_pages[texels.page];
+            let slot = &mut self.hd_pages[entry.page];
             if slot.is_none() {
                 // A cleared picture on a page with no HD page clears nothing.
                 if hd_texels.iter().all(|&texel| texel == 0) {
                     continue;
                 }
-                let Some(page) = self.pages.get_mut(texels.page) else {
-                    continue;
-                };
                 let view = device
                     .create_texture(&wgpu::TextureDescriptor {
                         texture_binding_view_dimension: None,
@@ -598,8 +584,8 @@ impl UnitAtlas {
             atlas_growth::write_texels(
                 queue,
                 view.texture(),
-                texels.origin,
-                texels.size,
+                origin.map(|v| v * 2),
+                size.map(|v| v * 2),
                 1,
                 hd_texels,
             );
@@ -778,23 +764,19 @@ impl Resident {
             [sprite.offset_x, sprite.offset_y],
             native_draw_bounds,
         );
-        self.uploads.push(PendingTexels {
-            page,
-            origin,
-            size: [width, height],
-            texels: StagedTexels::Placed(self.pictures.len()),
-        });
-        if let Some(hd) = sprite.hd.take()
-            && hd.palette_indices.len() == 4 * sprite.palette_indices.len()
-        {
-            self.hd_uploads.push(PendingTexels {
-                page,
-                origin: origin.map(|v| v * 2),
-                size: [width * 2, height * 2],
-                texels: StagedTexels::Written(hd.palette_indices.clone()),
-            });
-        }
         let index = self.pictures.len();
+        let hd = sprite
+            .hd
+            .take()
+            .filter(|hd| hd.palette_indices.len() == 4 * sprite.palette_indices.len())
+            .map(|hd| match std::sync::Arc::try_unwrap(hd) {
+                Ok(data) => data.palette_indices,
+                Err(shared) => shared.palette_indices.clone(),
+            });
+        self.uploads.push(PendingTexels {
+            index,
+            write: AtlasWrite::Place { hd },
+        });
         let source = if let Some(old) = self.entries.insert(key, index) {
             let previous = &self.pictures[old];
             self.by_place.remove(&sprite_place(&previous.entry));
@@ -810,33 +792,6 @@ impl Resident {
             source: Some(source),
             pool_bytes,
             mask: None,
-        });
-    }
-
-    /// Stage `texels` over the picture `entry` names, written after every
-    /// picture placed before it.
-    fn restage(&mut self, entry: &UnitSpriteEntry, texels: Vec<u8>) {
-        let Some(&[page_width, page_height]) = self.page_sizes.get(entry.page) else {
-            return;
-        };
-        // The HD picture no longer matches: clear it, so the native one shows
-        // (`UnitAtlas::upload` skips the clear on a page with no HD page).
-        let origin = [
-            (entry.uv_origin[0] * page_width as f32).round() as u32,
-            (entry.uv_origin[1] * page_height as f32).round() as u32,
-        ];
-        let size = entry.pixel_size.map(|side| side as u32);
-        self.hd_uploads.push(PendingTexels {
-            page: entry.page,
-            origin: origin.map(|v| v * 2),
-            size: size.map(|v| v * 2),
-            texels: StagedTexels::Written(vec![0; (size[0] * size[1] * 4) as usize]),
-        });
-        self.uploads.push(PendingTexels {
-            page: entry.page,
-            origin,
-            size,
-            texels: StagedTexels::Written(texels),
         });
     }
 

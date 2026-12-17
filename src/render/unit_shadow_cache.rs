@@ -5,7 +5,7 @@
 //! until the shared pool's flush ([`crate::render::voxel_image_cache`])
 //! frees it.
 
-use super::{MaskStamp, UnitAtlas, UnitSpriteEntry, UnitSpriteKey};
+use super::{AtlasWrite, MaskStamp, PendingTexels, UnitAtlas, UnitSpriteEntry, UnitSpriteKey};
 
 /// The exact visible body's indexed source and placement in Unit's 256-square
 /// composite. Frame-local sources belong to VxlPoseFrameCache.
@@ -79,7 +79,10 @@ impl UnitAtlas {
             flushes,
             pool_bytes,
         });
-        resident.restage(&entry, sprite.palette_indices);
+        resident.uploads.push(PendingTexels {
+            index,
+            write: AtlasWrite::Shadow(sprite.palette_indices),
+        });
         true
     }
 
