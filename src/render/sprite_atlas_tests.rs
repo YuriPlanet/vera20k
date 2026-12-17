@@ -606,6 +606,7 @@ fn building_anim_shadow_frames_follow_each_attached_palette_context() {
                 color,
                 "tem",
                 "TEMPERATE",
+                false,
                 None,
             );
             for frame in 0..4 {
@@ -628,6 +629,87 @@ fn building_anim_shadow_frames_follow_each_attached_palette_context() {
             "YGTEST.SHP"
         );
         assert_eq!(needed.len(), if cell_drawer == "yes" { 8 } else { 4 });
+    }
+}
+
+#[test]
+fn phobos_theater_palette_building_anim_keys_match_runtime_override() {
+    let directory = StoredFrameTestDirectory::new();
+    std::fs::write(directory.0.join("YGTEST.SHP"), raw_shp(&[([2, 2], 1); 4]))
+        .expect("write four physical animation frames");
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    for (keys, phobos, expected_context, expected_house) in [
+        (
+            "ShouldUseCellDrawer=no\nTheaterPalette=yes\n",
+            true,
+            ShpPaletteContext::AnimScheme,
+            HouseColorIndex(2),
+        ),
+        (
+            "ShouldUseCellDrawer=yes\nTheaterPalette=no\n",
+            true,
+            ShpPaletteContext::GlobalAnim,
+            HouseColorIndex(0),
+        ),
+        (
+            "ShouldUseCellDrawer=yes\nTheaterPalette=no\n",
+            false,
+            ShpPaletteContext::AnimScheme,
+            HouseColorIndex(2),
+        ),
+        (
+            "ShouldUseCellDrawer=yes\nIsVeins=yes\nTheaterPalette=no\n",
+            true,
+            ShpPaletteContext::AnimScheme,
+            HouseColorIndex(2),
+        ),
+        (
+            "ShouldUseCellDrawer=no\nTiled=yes\n",
+            true,
+            ShpPaletteContext::AnimPalette,
+            HouseColorIndex(0),
+        ),
+        (
+            "ShouldUseCellDrawer=no\n",
+            true,
+            ShpPaletteContext::GlobalAnim,
+            HouseColorIndex(0),
+        ),
+    ] {
+        let art = ArtRegistry::from_ini(&crate::rules::ini_parser::IniFile::from_str(&format!(
+            "[YATEST]\nShadow=yes\nLoopEnd=2\n{keys}"
+        )));
+        let mut needed = HashSet::new();
+        let mut counts = HashMap::new();
+        let mut files = HashMap::new();
+        let house_color = HouseColorIndex(2);
+        register_building_anim(
+            &mut needed,
+            &mut counts,
+            &mut files,
+            &assets,
+            &art,
+            "YATEST",
+            2,
+            house_color,
+            "tem",
+            "TEMPERATE",
+            phobos,
+            None,
+        );
+        assert!(needed.contains(&ShpSpriteKey {
+            palette_context: expected_context,
+            type_id: "YATEST".into(),
+            facing: 0,
+            frame: 0,
+            house_color: expected_house,
+        }));
+        assert!(
+            needed
+                .iter()
+                .all(|key| key.palette_context == expected_context),
+            "building anim keys must use the single effective palette context: {keys}"
+        );
     }
 }
 
@@ -787,6 +869,7 @@ fn retail_statue_bakes_against_the_theater_lib_palette() {
         &HashSet::new(),
         Some(&HashSet::from(["CANEWY04".to_string()])),
         &AresCustomPalettes::default(),
+        false,
     );
     assert_eq!(choice, SpritePaletteChoice::ExtraBuilding);
     let source = load_shp_source(
@@ -1475,8 +1558,38 @@ fn phobos_alt_palette_uses_owner_invoker_then_default_color_scheme() {
     let neutral_owned = make_anim(Some(neutral), None);
     assert_eq!(
         anim_palette_color(&neutral_owned, Some(inv), &interner, &colors, Some(&rules)),
+        Some(crate::rules::house_colors::NO_REMAP),
+        "an owned NO_REMAP house keeps its house entry instead of the ownerless default scheme"
+    );
+    let ownerless = make_anim(None, None);
+    assert_eq!(
+        anim_palette_color(&ownerless, Some(inv), &interner, &colors, Some(&rules)),
         Some(HouseColorIndex(1)),
-        "a house with NO_REMAP falls back to the default scheme"
+        "only an ownerless anim uses AnimRemapDefaultColorScheme"
+    );
+    assert_eq!(
+        anim_palette_color_with_owner_house(
+            &ownerless,
+            Some(plain),
+            &interner,
+            &colors,
+            Some(&rules),
+            Some(russians),
+        ),
+        Some(HouseColorIndex(3)),
+        "a building-slot owner house overrides the Anim's own missing owner"
+    );
+    assert_eq!(
+        anim_palette_color_with_owner_house(
+            &owned,
+            Some(plain),
+            &interner,
+            &colors,
+            Some(&rules),
+            None,
+        ),
+        Some(HouseColorIndex(1)),
+        "a missing owner house uses AnimRemapDefaultColorScheme"
     );
     assert_eq!(
         anim_palette_color(&owned, Some(stock), &interner, &colors, Some(&rules)),

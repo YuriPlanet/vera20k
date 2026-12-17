@@ -18,6 +18,7 @@ In `artmd.ini`:
 [Animation]                       ; AnimationType
 Tiled.Interval=0                  ; ganze Pixel; 0 oder negativ behält Originalhöhe
 Tiled.AlignToCenter=no            ; boolesch, Standard no
+CustomPalette=                    ; Ares-eigener Palettendateiname, z. B. axes~~~.pal
 ```
 
 ## Tiled.Interval
@@ -31,3 +32,7 @@ Der Hook gilt nur für den nativen SHP-`Tiled`-Zweig. Andere Animationsformen (V
 `Tiled.AlignToCenter=yes` (`0x00423660`) ändert die Lage der wiederholten Spalte relativ zum Zeichenpunkt. Ursprünglich liegt die erste Kachel eine halbe Abstandshöhe über dem Zeichenpunkt (untere SHP-Mitte), und jede weitere Zeile fällt in Z um `h/2 + h`. Mit `yes` beginnt die erste Zeile direkt am Zeichenpunkt (die Leinwandmitte als Zentrum der Animationsentität), und jede weitere Zeile fällt in Z nur um `h`, wobei `h` der nach `Tiled.Interval=` gültige Abstand ist. Frame-Offsets und horizontale Lage bleiben wie angegeben; angehängte und freie Animationen nutzen denselben Tiled-Zeichenpfad.
 
 Die Schlüssel sind unabhängig: `Tiled.Interval=` ändert den Abstand, `Tiled.AlignToCenter=` bestimmt, ob die erste Kachel am Zeichenpunkt zentriert ist. Beide verlangen `Tiled=yes` und den Phobos-Schalter.
+
+## Tiled palette
+
+Der Phobos-Hook `AnimClass_DrawIt_Tiled_Palette` (`0x004236F0`) ersetzt den Paletten-Convert einer Tiled-Animation durch das `CustomPalette=` des Animationstyps. Wenn `CustomPalette=` nicht gesetzt ist oder die Datei nicht lädt, fällt die gekachelte Spalte auf `ANIM.PAL` zurück. Die Wahl gilt nur für den Tiled-Animationstyp und den Phobos-Schalter; Atlasregistrierung und Tiled-Zeichnung nutzen denselben `AnimPalette`-Kontext und dieselbe eigene Palettendatei, sodass die Zeichnung niemals einen Schlüssel anfordert, den die Registrierung nicht vorbereitet hat. Nicht gekachelte Animationen behalten ihren gewohnten Palettenpfad.

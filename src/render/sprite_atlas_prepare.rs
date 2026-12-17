@@ -74,6 +74,7 @@ pub fn prepare_sprite_atlas(
 ) -> PreparedSpriteAtlas {
     let started = Instant::now();
     let previous_atlas = existing;
+    let phobos = rules.is_some_and(|rules| rules.phobos());
 
     // Step 1: object keys, for the (type, house colour) pairs the atlas has
     // not collected — every pair at map load. Structures get facing 0 since
@@ -291,6 +292,7 @@ pub fn prepare_sprite_atlas(
                         *house_color,
                         theater_ext,
                         theater_name,
+                        phobos,
                         picture_routes.as_mut(),
                     );
                 }
@@ -881,7 +883,9 @@ pub fn prepare_sprite_atlas(
             let mut global = key.clone();
             global.house_color = HouseColorIndex(0);
             contextual.push(global.clone());
-            if cell_drawer_type_ids.contains(&key.type_id.to_ascii_uppercase()) {
+            let type_id = key.type_id.to_ascii_uppercase();
+            let config = art.and_then(|art| art.anim_runtime_config(&type_id));
+            if anim_cell_drawer(config, cell_drawer_type_ids.contains(&type_id), phobos) {
                 global.palette_context = ShpPaletteContext::AnimCell;
                 contextual.push(global);
             }
@@ -1010,6 +1014,7 @@ pub fn prepare_sprite_atlas(
                 &cell_palette_type_ids,
                 extra_available.then_some(&extra_palette_type_ids),
                 &ares_palettes,
+                phobos,
             )
         })
         .collect();

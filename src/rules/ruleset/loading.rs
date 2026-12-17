@@ -2820,6 +2820,56 @@ mod tests {
         assert!(!off.anim_remap_use_invoker_fallback);
     }
 
+    #[test]
+    fn phobos_theater_palette_defaults_and_art_only_switch_end_to_end() {
+        use crate::rules::art_data::ArtRegistry;
+        use crate::rules::ini_parser::IniFile;
+
+        let art = IniFile::from_str(
+            "[YATEST]\nTheaterPalette=yes\n[YANOT]\nTheaterPalette=no\n[YADEF]\nLoopEnd=2\n",
+        );
+        let registry = ArtRegistry::from_ini(&art);
+        let read = |name: &str| {
+            registry
+                .anim_runtime_config(name)
+                .expect("the ART animation reads")
+                .phobos_theater_palette
+        };
+        assert_eq!(read("YATEST"), Some(true));
+        assert_eq!(read("YANOT"), Some(false));
+        assert_eq!(
+            read("YADEF"),
+            None,
+            "unset leaves the runtime drawer choice"
+        );
+
+        let rules_with_art = |general: &str| {
+            RuleSet::from_ini_with_fixed_art_for_test(
+                &IniFile::from_str(&format!("{general}[Animations]\n0=YATEST\n")),
+                &art,
+            )
+            .expect("the rules and fixed ART read")
+        };
+        assert!(
+            rules_with_art("").phobos(),
+            "an ART-only TheaterPalette key turns Phobos on"
+        );
+        assert!(
+            !rules_with_art("[General]\nPhobos=no\n").phobos(),
+            "an explicit Phobos=no keeps the ART key dormant"
+        );
+        assert!(
+            RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n"))
+                .expect("the rules read")
+                .phobos()
+        );
+        assert!(
+            !RuleSet::from_ini(&IniFile::empty())
+                .expect("the empty rules read")
+                .phobos()
+        );
+    }
+
     /// Phobos re-enables `[JumpjetControls]` as the TechnoType seed. With the
     /// extension off, an authored `[JumpjetControls] Speed=` must not change
     /// a type's constructor defaults.

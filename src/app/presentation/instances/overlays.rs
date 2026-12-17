@@ -665,22 +665,24 @@ pub(crate) fn build_display_effect_instances_with_stats(
         let Ok(frame) = u16::try_from(anim.runtime().current_frame.wrapping_add(start)) else {
             continue;
         };
-        let remap_color = crate::render::sprite_atlas::anim_palette_color(
-            anim,
-            config,
-            sim.interner(),
-            input.house_colors,
-            Some(input.rules),
-        );
         // Phobos `TheaterPalette=` overrides the runtime cell-drawer choice
         // (terrain tile anims default true, other anims false), except that
         // IsVeins keeps native precedence and stays on its existing arm.
-        let cell_drawer = if config.is_some_and(|config| config.is_veins) {
-            anim.use_cell_drawer()
+        let cell_drawer =
+            crate::render::sprite_atlas::anim_cell_drawer(config, anim.use_cell_drawer(), phobos);
+        // Native `UseCellLightConvert` (`0x4231FB`) precedes AltPalette
+        // (`0x4232E2`): a cell-drawn anim keeps its cell palette and never
+        // selects or reports an AltPalette/remap house colour.
+        let remap_color = if cell_drawer {
+            None
         } else {
-            config
-                .and_then(|config| config.phobos_theater_palette)
-                .unwrap_or_else(|| anim.use_cell_drawer())
+            crate::render::sprite_atlas::anim_palette_color(
+                anim,
+                config,
+                sim.interner(),
+                input.house_colors,
+                Some(input.rules),
+            )
         };
         let palette_light = crate::app::presentation::lighting::anim_palette_light(
             input.lighting,
@@ -706,7 +708,11 @@ pub(crate) fn build_display_effect_instances_with_stats(
             type_id: type_name.into(),
             facing: 0,
             frame,
-            house_color: remap_color.unwrap_or(HouseColorIndex(0)),
+            house_color: if cell_drawer {
+                HouseColorIndex(0)
+            } else {
+                remap_color.unwrap_or(HouseColorIndex(0))
+            },
         };
         let entry = atlas.get(&key);
         // DrawIt422CA0's D4 instance Convert carries its palette/FC into
@@ -774,7 +780,7 @@ pub(crate) fn build_display_effect_instances_with_stats(
             input.detail_level as i32,
             anim.draw_runtime(),
             phobos,
-            anim_attached_cloaked(sim, anim),
+            anim_attached_cloaked(input.frame, anim),
         ) else {
             continue;
         };
@@ -935,13 +941,16 @@ pub(super) fn anim_instance_alpha_with_flags(
 /// `abstract_cast<TechnoClass*>` and alternates between `CloakState` 1
 /// (cloaking) and 2 (cloaked) only; state 3 (uncloaking) is not cloaked there.
 pub(super) fn anim_attached_cloaked(
-    sim: &crate::sim::world::Simulation,
+    frame: &crate::app::presentation::frame::PresentationFrame,
     anim: &crate::sim::anim_class::AnimObject,
 ) -> bool {
-    anim.owner_entity()
-        .and_then(|id| sim.entities().get(id))
-        .and_then(|entity| entity.cloak())
-        .is_some_and(|cloak| matches!(cloak.state(), 1 | 2))
+    use crate::render::snapshot::SnapshotObject;
+    let entity_id = anim
+        .owner_entity()
+        .or_else(|| anim.building_slot().map(|(building, _)| building));
+    entity_id
+        .and_then(|id| frame.object(id))
+        .is_some_and(|entity| matches!(entity.cloak_state(), 1 | 2))
 }
 
 /// Keep DrawIt's selected flags for the body material and its later shadow.
@@ -2378,6 +2387,17 @@ mod tests {
         atlas: &crate::render::sprite_atlas::SpriteAtlas,
         focus_anim: u64,
     ) -> Vec<crate::app::presentation::render::draw_plan_lowering::OwnedPlannedObject> {
+        let colors = crate::map::houses::HouseColorMap::default();
+        draw_effects_on_presentation_copy_with_house_colors(sim, rules, atlas, focus_anim, &colors)
+    }
+
+    fn draw_effects_on_presentation_copy_with_house_colors(
+        sim: &mut crate::sim::world::Simulation,
+        rules: &RuleSet,
+        atlas: &crate::render::sprite_atlas::SpriteAtlas,
+        focus_anim: u64,
+        colors: &crate::map::houses::HouseColorMap,
+    ) -> Vec<crate::app::presentation::render::draw_plan_lowering::OwnedPlannedObject> {
         use crate::app::presentation::detail::DetailState;
         use crate::app::presentation::frame::PresentationFrame;
         use crate::app::presentation::render::draw_plan_lowering::PlannedObjects;
@@ -2390,7 +2410,6 @@ mod tests {
         let viewer = sim.session().current_house();
         let presentation = sim.presentation_copy(viewer, None);
         let lighting = crate::map::lighting::CellLightGrid::new();
-        let colors = Default::default();
         let hidden = Default::default();
         let detail = RefCell::new(DetailState::new());
         let mut parents = PlannedObjects::default();
@@ -2411,7 +2430,7 @@ mod tests {
                 detail_level: 2,
                 lighting: &lighting,
                 retained_anim_intensities: None,
-                house_colors: &colors,
+                house_colors: colors,
                 hidden_super_anims: &hidden,
                 show_hidden: false,
                 local_owner: viewer,
@@ -2573,6 +2592,104 @@ mod tests {
             vec![ring, perma, plain],
             "control rings reappear once the owner decloaks"
         );
+    }
+
+    #[test]
+    fn phobos_alt_palette_cell_drawer_keeps_anim_cell_house_zero() {
+        use crate::map::entities::EntityCategory;
+        use crate::render::sprite_atlas::{
+            ShpPaletteContext, ShpSpriteEntry, ShpSpriteKey, SpriteAtlas,
+        };
+        use crate::rules::house_colors::HouseColorIndex;
+        use crate::sim::anim_class::AnimWorldCoord;
+        use crate::sim::components::AnimClassSpawnDescriptor;
+        use crate::sim::game_entity::GameEntity;
+        use crate::sim::world::Simulation;
+        use crate::util::fixed_math::SIM_ZERO;
+
+        let art = IniFile::from_str(
+            "[TILE]\nLayer=ground\nEnd=2\nShouldUseCellDrawer=yes\n\
+             AltPalette=yes\nTheaterPalette=yes\n",
+        );
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str("[General]\nPhobos=yes\n[Animations]\n0=TILE\n"),
+            &art,
+        )
+        .unwrap();
+        assert!(rules.phobos());
+        let mut art_reg = ArtRegistry::from_ini(&art);
+        art_reg.bind_anim_frame_count_for_test("TILE", 2);
+        rules.install_art_fixture(art_reg);
+        let key = |frame| ShpSpriteKey {
+            palette_context: ShpPaletteContext::AnimCell,
+            type_id: "TILE".into(),
+            facing: 0,
+            frame,
+            house_color: HouseColorIndex(0),
+        };
+        let atlas = SpriteAtlas::from_test_entries(
+            (0..2)
+                .map(|frame| {
+                    (
+                        key(frame),
+                        ShpSpriteEntry {
+                            uv_origin: [0.0, 0.0],
+                            uv_size: [1.0, 1.0],
+                            pixel_size: [8.0, 8.0],
+                            offset_x: -4.0,
+                            offset_y: -4.0,
+                            canvas_rect: [-4.0, -4.0, 8.0, 8.0],
+                            extended: false,
+                            page: 0,
+                            source_palette: 1,
+                        },
+                    )
+                })
+                .collect(),
+        );
+        let mut colors = crate::map::houses::HouseColorMap::default();
+        colors.insert("Americans".to_owned(), HouseColorIndex(2));
+
+        for use_cell_drawer in [true, false] {
+            let mut sim = Simulation::new();
+            let owner = GameEntity::test_default_of_category(
+                1,
+                "MTNK",
+                "Americans",
+                10,
+                10,
+                EntityCategory::Unit,
+            );
+            sim.entities_mut_for_test().insert(owner);
+            let world = AnimWorldCoord {
+                x: 10 * 256 + 128,
+                y: 10 * 256 + 128,
+                z: 0,
+            };
+            let type_id = sim.interner_mut_for_test().intern("TILE");
+            let mut descriptor = AnimClassSpawnDescriptor {
+                owner: Some(1),
+                use_cell_drawer,
+                terrain_attached: use_cell_drawer,
+                ..AnimClassSpawnDescriptor::new(type_id, 10, 10, SIM_ZERO, SIM_ZERO, 0)
+            };
+            descriptor.draw_flags = 0x600;
+            let anim = sim.spawn_anim_at_world(&rules, descriptor, world).unwrap();
+            let americans = sim.interner_mut_for_test().intern("Americans");
+            sim.anims_mut_for_test()
+                .get_mut(anim)
+                .unwrap()
+                .set_phobos_palette_houses_for_test(Some(americans), None);
+
+            let drawn = draw_effects_on_presentation_copy_with_house_colors(
+                &mut sim, &rules, &atlas, anim, &colors,
+            );
+            assert!(
+                drawn.iter().any(|entry| entry.parent.id == anim),
+                "cell-drawer AltPalette/TheaterPalette must use AnimCell house 0 \
+                 (use_cell_drawer={use_cell_drawer})"
+            );
+        }
     }
 
     /// Under Phobos, a vehicle's retained deployment animation keeps the

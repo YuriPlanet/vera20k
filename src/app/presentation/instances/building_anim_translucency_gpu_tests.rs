@@ -451,7 +451,12 @@ impl SlotScene {
             );
         }
         self.assert_slot(slot, false);
-        let (plant, plant_hot) = self.scene.sim().entities().get_with_hot(self.plant).unwrap();
+        let (plant, plant_hot) = self
+            .scene
+            .sim()
+            .entities()
+            .get_with_hot(self.plant)
+            .unwrap();
         assert!(plant.building_art.actually_placed() && !plant.building_up(plant_hot.mission()));
         assert_eq!(
             self.scene
@@ -674,6 +679,7 @@ impl SlotScene {
             Some(rules),
             "GAPOWR",
             color,
+            None,
             light.building_body_tint_at(cell),
             attached_palette,
             light,

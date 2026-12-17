@@ -2536,10 +2536,9 @@ pub(crate) fn build_building_anim_instances(
         if slot_anims.iter().all(Option::is_none) {
             continue;
         }
+        let house_colors = match_state.match_presentation.effective_house_color_map();
         let owner = sim.interner().resolve(building.owner());
-        let house_color = match_state
-            .match_presentation
-            .effective_house_color_map()
+        let house_color = house_colors
             .get(owner)
             .copied()
             .unwrap_or(crate::rules::house_colors::NO_REMAP);
@@ -2585,6 +2584,7 @@ pub(crate) fn build_building_anim_instances(
             Some(rules),
             sim.interner().resolve(building.type_ref()),
             house_color,
+            Some(house_colors),
             tint,
             selected_palette,
             grid,
@@ -2673,6 +2673,7 @@ fn emit_building_anims(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     building_type: &str,
     house_color: HouseColorIndex,
+    house_colors: Option<&crate::map::houses::HouseColorMap>,
     tint: [f32; 3],
     attached_palette: crate::render::palette_light::PaletteLight,
     light_grid: &crate::map::lighting::CellLightGrid,
@@ -2732,15 +2733,8 @@ fn emit_building_anims(
         let phobos = rules.is_some_and(|rules| rules.phobos());
         // Phobos `TheaterPalette=` overrides the building slot's
         // `ShouldUseCellDrawer` palette arm; IsVeins keeps native priority.
-        let cell_drawer = if runtime_config.is_veins {
-            runtime_config.should_use_cell_drawer
-        } else if phobos {
-            runtime_config
-                .phobos_theater_palette
-                .unwrap_or(runtime_config.should_use_cell_drawer)
-        } else {
-            runtime_config.should_use_cell_drawer
-        };
+        let cell_drawer =
+            crate::render::sprite_atlas::building_anim_cell_drawer(Some(runtime_config), phobos);
         // DrawIt's translucency selection (`0x00423061`): a building being
         // erased draws its slot anims at 50%, or 75% for `DoubleThick=`, and
         // a fading one by the `+0x178` it wrote them.
@@ -2759,12 +2753,14 @@ fn emit_building_anims(
         let Some(flags) = super::overlays::anim_instance_flags(
             Some(runtime_config),
             instance.draw_flags(),
-            anim_frame,
+            // Phobos reads `AnimClass::Animation.Value` (this anim's own frame),
+            // not the building's presentation turret draw frame.
+            instance.runtime().current_frame,
             i32::from(art.frame_count.unwrap_or(0)),
             detail_level,
             draw_runtime,
             phobos,
-            super::overlays::anim_attached_cloaked(sim, instance),
+            super::overlays::anim_attached_cloaked(presented, instance),
         ) else {
             continue;
         };
@@ -2774,10 +2770,25 @@ fn emit_building_anims(
         let Ok(frame) = u16::try_from(anim_frame.wrapping_add(runtime_config.start)) else {
             continue;
         };
+        let palette_color = if cell_drawer || runtime_config.tiled {
+            None
+        } else {
+            let empty_house_colors = crate::map::houses::HouseColorMap::default();
+            crate::render::sprite_atlas::anim_palette_color_with_owner_house(
+                instance,
+                Some(runtime_config),
+                sim.interner(),
+                house_colors.unwrap_or(&empty_house_colors),
+                rules,
+                instance.owner_house().or(Some(building.owner())),
+            )
+        };
         let context = if runtime_config.tiled {
             crate::render::sprite_atlas::ShpPaletteContext::AnimPalette
         } else if cell_drawer {
             crate::render::sprite_atlas::ShpPaletteContext::AnimScheme
+        } else if palette_color.is_some() {
+            crate::render::sprite_atlas::anim_remap_context(instance)
         } else {
             crate::render::sprite_atlas::ShpPaletteContext::GlobalAnim
         };
@@ -2786,10 +2797,16 @@ fn emit_building_anims(
             type_id: anim_name.into(),
             facing: 0,
             frame,
-            house_color: if context == crate::render::sprite_atlas::ShpPaletteContext::GlobalAnim {
+            house_color: if matches!(
+                context,
+                crate::render::sprite_atlas::ShpPaletteContext::GlobalAnim
+                    | crate::render::sprite_atlas::ShpPaletteContext::AnimPalette
+            ) {
                 HouseColorIndex(0)
-            } else {
+            } else if cell_drawer {
                 house_color
+            } else {
+                palette_color.unwrap_or(house_color)
             },
         };
         let anim_entry = atlas.get(&anim_key);

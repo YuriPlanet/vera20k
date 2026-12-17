@@ -559,6 +559,18 @@ impl PhobosTranslucencyKeyframe {
     }
 }
 
+/// One authored keyframe before Phobos `animLength` (the AnimType End) is
+/// known. `Absolute` is a frame index against End; an ART section that omits
+/// `End=` only learns its End when the SHP header binds, so the raw inputs
+/// stay here and [`PhobosTranslucencyAnimation::resolve_absolute`] rebuilds
+/// the active percentages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct PhobosTranslucencyKeyframeSource {
+    percentage_bits: Option<u64>,
+    absolute: Option<i32>,
+    value: i32,
+}
+
 /// A Phobos `Animatable<TranslucencyLevel>` keyframe curve:
 /// `Translucency.KeyframeN.{Percentage,Absolute,Value}`,
 /// `Translucency.Keyframe.ResetValues` and `Translucency.Interpolation`.
@@ -571,11 +583,17 @@ pub struct PhobosTranslucencyAnimation {
     keyframes: Vec<PhobosTranslucencyKeyframe>,
     interpolation_linear: bool,
     base: Option<u8>,
+    sources: Vec<PhobosTranslucencyKeyframeSource>,
 }
 
 impl PhobosTranslucencyAnimation {
     pub fn keyframes(&self) -> &[PhobosTranslucencyKeyframe] {
         &self.keyframes
+    }
+
+    /// Rebuild the active percentages after the bound AnimType End changes.
+    fn resolve_absolute(&mut self, absolute_length: i32) {
+        self.keyframes = resolve_phobos_translucency_keyframes(&self.sources, absolute_length);
     }
 
     pub const fn interpolation_linear(&self) -> bool {
@@ -1911,7 +1929,8 @@ fn read_phobos_translucency_animation(
 ) -> PhobosTranslucencyAnimation {
     let _reset_values =
         section.read_phobos_bool(&format!("{base_key}.Keyframe.ResetValues"), false);
-    let keyframes = read_phobos_translucency_keyframes(section, base_key, absolute_length);
+    let sources = read_phobos_translucency_keyframe_sources(section, base_key);
+    let keyframes = resolve_phobos_translucency_keyframes(&sources, absolute_length);
     let interpolation_linear = section
         .read_name(&format!("{base_key}.Interpolation"), 64)
         .is_some_and(|value| value.eq_ignore_ascii_case("linear"));
@@ -1926,19 +1945,19 @@ fn read_phobos_translucency_animation(
         keyframes,
         interpolation_linear,
         base,
+        sources,
     }
 }
 
-fn read_phobos_translucency_keyframes(
+fn read_phobos_translucency_keyframe_sources(
     section: &IniSection,
     base_key: &str,
-    absolute_length: i32,
-) -> Vec<PhobosTranslucencyKeyframe> {
+) -> Vec<PhobosTranslucencyKeyframeSource> {
     // Bound external input: Phobos loops an unbounded vector but VERA must
     // never hang on a malformed ART file. 256 keyframes is far beyond any
     // real animation curve and keeps reading linear.
     const MAX_KEYFRAMES: usize = 256;
-    let mut keyframes: Vec<PhobosTranslucencyKeyframe> = Vec::new();
+    let mut sources = Vec::new();
     for index in 0..MAX_KEYFRAMES {
         let prefix = format!("{base_key}.Keyframe{index}");
         let percentage_key = format!("{prefix}.Percentage");
@@ -1948,24 +1967,42 @@ fn read_phobos_translucency_keyframes(
         {
             break;
         }
-        let percentage_temp = section.read_phobos_nullable_double(&percentage_key, None);
+        let percentage_bits = section
+            .read_phobos_nullable_double(&percentage_key, None)
+            .map(f64::to_bits);
+        let absolute = section.read_phobos_nullable_int(&absolute_key, None);
+        let value = section.read_phobos_int(&format!("{prefix}.Value"), 0);
+        sources.push(PhobosTranslucencyKeyframeSource {
+            percentage_bits,
+            absolute,
+            value,
+        });
+    }
+    sources
+}
+
+fn resolve_phobos_translucency_keyframes(
+    sources: &[PhobosTranslucencyKeyframeSource],
+    absolute_length: i32,
+) -> Vec<PhobosTranslucencyKeyframe> {
+    let mut keyframes: Vec<PhobosTranslucencyKeyframe> = Vec::new();
+    for source in sources {
         let mut percentage = -1.0;
         let mut use_non_absolute = true;
         if absolute_length > 0 {
-            if let Some(absolute) = section.read_phobos_nullable_int(&absolute_key, None) {
+            if let Some(absolute) = source.absolute {
                 percentage = f64::from(absolute) / f64::from(absolute_length);
                 use_non_absolute = false;
             }
         }
         if use_non_absolute {
-            match percentage_temp {
+            match source.percentage_bits.map(f64::from_bits) {
                 Some(value) if value >= 0.0 => percentage = value,
                 // KeyframeDataEntry::Read rejects an entry without a valid
                 // percentage, and KeyframeVector::Read stops there.
                 _ => break,
             }
         }
-        let value = section.read_phobos_int(&format!("{prefix}.Value"), 0);
         if !percentage.is_finite() || percentage < 0.0 {
             // Phobos fatally rejects negative/NaN percentages; VERA skips the
             // malformed entry and keeps every valid one.
@@ -1979,7 +2016,7 @@ fn read_phobos_translucency_keyframes(
         }
         keyframes.push(PhobosTranslucencyKeyframe {
             percentage_bits: percentage.to_bits(),
-            level: translucency_level_from_int(value),
+            level: translucency_level_from_int(source.value),
         });
     }
     keyframes.sort_by(|left, right| left.percentage_cmp(right));
@@ -2410,6 +2447,16 @@ impl AnimTypeRuntimeConfig {
         }
         self.explicit_end
             .unwrap_or(header_end(shp_frame_count, self.shadow))
+    }
+
+    /// Re-resolve `Absolute=` keyframe percentages once the bound End is
+    /// known. Phobos `AnimTypeExt::Read` calls `Animatable::Read(..., End)` after
+    /// `OwnerObject()->End` is resolved; VERA's ART parse precedes SHP header
+    /// binding, so an omitted `End=` must use the bound value here.
+    fn resolve_phobos_translucency_bounds(&mut self) {
+        let end = self.end;
+        self.phobos_translucency.resolve_absolute(end);
+        self.phobos_translucency_cloaked.resolve_absolute(end);
     }
 
     /// Whether Kratos's anim damage takeover can make this type produce
@@ -3236,6 +3283,7 @@ impl ArtRegistry {
         config.middle_frame = Some(raw_count / 2);
         config.end = loaded_end;
         config.loop_end = loaded_loop_end;
+        config.resolve_phobos_translucency_bounds();
         self.scheduler_anim_types.insert(key);
     }
 
@@ -3451,6 +3499,7 @@ impl ArtRegistry {
         bound.middle_frame = Some(middle);
         bound.end = loaded_end;
         bound.loop_end = loaded_loop_end;
+        bound.resolve_phobos_translucency_bounds();
         self.note_anim_folder_files(name, folder_files);
     }
 
@@ -3547,6 +3596,7 @@ impl ArtRegistry {
             if constructor_bounds {
                 bound.end = raw_count;
                 bound.loop_end = raw_count;
+                bound.resolve_phobos_translucency_bounds();
             }
             return;
         }
@@ -3573,6 +3623,7 @@ impl ArtRegistry {
         });
         bound.end = loaded_end;
         bound.loop_end = loaded_loop_end;
+        bound.resolve_phobos_translucency_bounds();
     }
 
     /// Whether any art section declares `Picture=`. Without one, no object
@@ -5217,6 +5268,51 @@ mod anim_runtime_metadata_tests {
         assert_eq!(resolve_loaded_bounds(64, true, None, None), (32, 32),);
         assert_eq!(resolve_loaded_bounds(64, true, Some(7), None), (7, 32),);
         assert_eq!(resolve_loaded_bounds(64, true, Some(0), Some(-1)), (0, -1),);
+    }
+
+    #[test]
+    fn phobos_translucency_absolute_without_end_resolves_when_shp_binds() {
+        let ini = IniFile::from_str(
+            "[ABS]\n\
+             Translucency.Keyframe0.Absolute=5\nTranslucency.Keyframe0.Value=50\n\
+             Translucency.Keyframe1.Absolute=10\nTranslucency.Keyframe1.Value=75\n\
+             [CLOAK]\n\
+             Translucency.Cloaked.Keyframe0.Absolute=4\n\
+             Translucency.Cloaked.Keyframe0.Value=25\n",
+        );
+        let mut reg = ArtRegistry::from_ini(&ini);
+        // End is not authored and the ART parse cannot know the SHP header:
+        // Absolute frames wait for binding, as Phobos reads after End is set.
+        assert!(
+            reg.anim_runtime_config("ABS")
+                .unwrap()
+                .phobos_translucency
+                .keyframes()
+                .is_empty()
+        );
+        reg.bind_anim_frame_count_for_test("ABS", 20);
+        reg.bind_anim_frame_count_for_test("CLOAK", 8);
+
+        let abs = reg.anim_runtime_config("ABS").expect("ABS");
+        assert_eq!(abs.end, 20);
+        let percentages: Vec<f64> = abs
+            .phobos_translucency
+            .keyframes()
+            .iter()
+            .map(|entry| entry.percentage())
+            .collect();
+        assert_eq!(percentages, vec![0.25, 0.5]);
+        assert_eq!(
+            phobos_translucency_value(&abs.phobos_translucency, 0.6, 0),
+            75
+        );
+        let cloak = reg.anim_runtime_config("CLOAK").expect("CLOAK");
+        assert_eq!(cloak.end, 8);
+        assert!(cloak.phobos_translucency_cloaked.has_values());
+        assert_eq!(
+            cloak.phobos_translucency_cloaked.keyframes()[0].percentage(),
+            0.5
+        );
     }
 
     #[test]

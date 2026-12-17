@@ -284,6 +284,7 @@ fn register_building_anim(
     house_color: HouseColorIndex,
     theater_ext: &str,
     theater_name: &str,
+    phobos: bool,
     pictures: Option<&mut PictureRoutes<'_>>,
 ) {
     let upper = anim_type.to_ascii_uppercase();
@@ -325,7 +326,7 @@ fn register_building_anim(
         anim_type,
         resident_count,
         house_color,
-        anim_frame_context(config, attached_anim_palette_context(config)),
+        building_anim_palette_context(config, phobos),
     );
 }
 
@@ -450,9 +451,11 @@ pub fn projectile_key(
     }
 }
 
-/// The key one tile of AnimClass DrawIt's Tiled column draws: the literal
-/// ANIM.PAL Convert (`[0x0087F6C0]`, `0x004236F0`) and no remap
-/// (`0x004236DC`), whatever Convert the instance selected.
+/// The key one tile of AnimClass DrawIt's Tiled column draws and no remap
+/// (`0x004236DC`), whatever Convert the instance selected. Stock uses the
+/// literal ANIM.PAL Convert (`[0x0087F6C0]`); Phobos `0x4236F0` replaces it
+/// with the AnimType's `CustomPalette=` when loaded (see
+/// [`sprite_palette_for_key`]).
 pub fn tiled_anim_key(type_id: &str, frame: u16) -> ShpSpriteKey {
     ShpSpriteKey {
         palette_context: ShpPaletteContext::AnimPalette,
@@ -465,7 +468,7 @@ pub fn tiled_anim_key(type_id: &str, frame: u16) -> ShpSpriteKey {
 
 /// The palette an AnimType's frames are registered in: a Tiled type's body
 /// draws only through [`tiled_anim_key`], any other through `selected`.
-fn anim_frame_context(
+pub(crate) fn anim_frame_context(
     config: Option<&art_data::AnimTypeRuntimeConfig>,
     selected: ShpPaletteContext,
 ) -> ShpPaletteContext {
@@ -474,6 +477,55 @@ fn anim_frame_context(
     } else {
         selected
     }
+}
+
+/// Phobos `TheaterPalette=` replaces the cell-drawer choice unless the type
+/// is `IsVeins=yes` (native precedence) or Phobos is off. `runtime_cell_drawer`
+/// is the caller's stock choice: terrain/tile Anims default yes, other free
+/// Anims and building slots default no/`ShouldUseCellDrawer`.
+pub fn anim_cell_drawer(
+    config: Option<&art_data::AnimTypeRuntimeConfig>,
+    runtime_cell_drawer: bool,
+    phobos: bool,
+) -> bool {
+    if !phobos {
+        return runtime_cell_drawer;
+    }
+    let Some(config) = config else {
+        return runtime_cell_drawer;
+    };
+    if config.is_veins {
+        return runtime_cell_drawer;
+    }
+    config.phobos_theater_palette.unwrap_or(runtime_cell_drawer)
+}
+
+/// A building slot's effective cell-drawer choice (`ShouldUseCellDrawer`
+/// unless `TheaterPalette=` overrides it under Phobos). Shared by atlas
+/// preparation and the slot draw so both select the same palette key.
+pub fn building_anim_cell_drawer(
+    config: Option<&art_data::AnimTypeRuntimeConfig>,
+    phobos: bool,
+) -> bool {
+    anim_cell_drawer(
+        config,
+        config.is_none_or(|config| config.should_use_cell_drawer),
+        phobos,
+    )
+}
+
+/// The palette key context for one building slot Anim: Tiled keeps
+/// [`tiled_anim_key`], otherwise the effective cell drawer selects the scheme.
+pub(crate) fn building_anim_palette_context(
+    config: Option<&art_data::AnimTypeRuntimeConfig>,
+    phobos: bool,
+) -> ShpPaletteContext {
+    let selected = if building_anim_cell_drawer(config, phobos) {
+        ShpPaletteContext::AnimScheme
+    } else {
+        ShpPaletteContext::GlobalAnim
+    };
+    anim_frame_context(config, selected)
 }
 
 pub fn attached_anim_palette_context(
@@ -2124,8 +2176,14 @@ fn anim_remap_keys<'a>(
         let (color, context) = if let Some(color) = anim_remap_color(anim, interner, house_colors) {
             (color, anim_remap_context(anim))
         } else {
-            let color =
-                anim_palette_color_with_config(anim, config, interner, house_colors, rules)?;
+            let color = anim_palette_color_with_config(
+                anim,
+                config,
+                interner,
+                house_colors,
+                rules,
+                anim.owner_house(),
+            )?;
             (color, anim_remap_context(anim))
         };
         asked
@@ -2154,10 +2212,31 @@ pub fn anim_palette_color(
     house_colors: &HouseColorMap,
     rules: Option<&RuleSet>,
 ) -> Option<HouseColorIndex> {
+    anim_palette_color_with_owner_house(
+        anim,
+        config,
+        interner,
+        house_colors,
+        rules,
+        anim.owner_house(),
+    )
+}
+
+/// [`anim_palette_color`] for a building-slot Anim whose `AnimClass::Owner`
+/// house is supplied by the owning building (including after a capture)
+/// rather than stored on the Anim itself.
+pub fn anim_palette_color_with_owner_house(
+    anim: &crate::sim::anim_class::AnimObject,
+    config: Option<&crate::rules::art_data::AnimTypeRuntimeConfig>,
+    interner: &crate::sim::intern::StringInterner,
+    house_colors: &HouseColorMap,
+    rules: Option<&RuleSet>,
+    owner_house: Option<crate::sim::intern::InternedId>,
+) -> Option<HouseColorIndex> {
     if let Some(color) = anim_remap_color(anim, interner, house_colors) {
         return Some(color);
     }
-    anim_palette_color_with_config(anim, config, interner, house_colors, rules)
+    anim_palette_color_with_config(anim, config, interner, house_colors, rules, owner_house)
 }
 
 fn anim_palette_color_with_config(
@@ -2166,6 +2245,7 @@ fn anim_palette_color_with_config(
     interner: &crate::sim::intern::StringInterner,
     house_colors: &HouseColorMap,
     rules: Option<&RuleSet>,
+    owner_house: Option<crate::sim::intern::InternedId>,
 ) -> Option<HouseColorIndex> {
     let config = config?;
     let rules = rules?;
@@ -2178,6 +2258,7 @@ fn anim_palette_color_with_config(
         interner,
         house_colors,
         rules,
+        owner_house,
     ))
 }
 
@@ -2193,25 +2274,21 @@ fn anim_alt_palette_scheme(
     interner: &crate::sim::intern::StringInterner,
     house_colors: &HouseColorMap,
     rules: &RuleSet,
+    owner_house: Option<crate::sim::intern::InternedId>,
 ) -> HouseColorIndex {
     let default = rules.anim_remap_default_color_scheme;
-    let house_scheme_for = |house| {
-        let scheme = house_scheme(interner, house_colors, house);
-        if scheme == crate::rules::house_colors::NO_REMAP {
-            default
-        } else {
-            scheme
-        }
-    };
-    if let Some(house) = anim.owner_house() {
-        return house_scheme_for(house);
+    // Phobos tests only whether the owner exists: an owned house whose VERA
+    // colour is `NO_REMAP` (Neutral/Civilian) keeps that house entry rather
+    // than falling back to the ownerless default scheme.
+    if let Some(house) = owner_house {
+        return house_scheme(interner, house_colors, house);
     }
     let use_invoker = config
         .phobos_alt_palette_use_invoker_fallback
         .unwrap_or(rules.anim_remap_use_invoker_fallback);
     if use_invoker {
         if let Some(house) = anim.invoker_house() {
-            return house_scheme_for(house);
+            return house_scheme(interner, house_colors, house);
         }
     }
     default
@@ -2353,7 +2430,7 @@ impl AresCustomPalettes {
     /// The palette file the hook for `key`'s context would use, if any.
     fn file(&self, key: &ShpSpriteKey) -> Option<&str> {
         let by_type = match key.palette_context {
-            ShpPaletteContext::GlobalAnim => &self.anims,
+            ShpPaletteContext::GlobalAnim | ShpPaletteContext::AnimPalette => &self.anims,
             ShpPaletteContext::BulletDefault
             | ShpPaletteContext::BulletAnim
             | ShpPaletteContext::BulletFirer => &self.bullets,
@@ -2382,7 +2459,9 @@ impl AresCustomPalettes {
         load: &mut impl FnMut(&str) -> bool,
     ) {
         let (by_type, anim) = match key.palette_context {
-            ShpPaletteContext::GlobalAnim => (&mut self.anims, Some(key.type_id.as_str())),
+            ShpPaletteContext::GlobalAnim | ShpPaletteContext::AnimPalette => {
+                (&mut self.anims, Some(key.type_id.as_str()))
+            }
             ShpPaletteContext::BulletDefault
             | ShpPaletteContext::BulletAnim
             | ShpPaletteContext::BulletFirer => (
@@ -2426,7 +2505,8 @@ impl AresCustomPalettes {
 /// in GlobalAnim: a cell-drawn anim (+0x196, AnimCell, `0x4231FB`) and one
 /// with its own scheme (+0xD4, AnimScheme, `0x4232AB`) skip hook `0x4232CE`,
 /// and `AltPalette=` replaces the convert again after the hook resumes
-/// (`0x4232D8`).
+/// (`0x4232D8`). Phobos `0x4236F0` lets a Tiled anim's `CustomPalette=` (the
+/// same AnimType key) replace ANIM.PAL for its Tiled column.
 fn sprite_palette_for_key(
     key: &ShpSpriteKey,
     art: Option<&ArtRegistry>,
@@ -2434,6 +2514,7 @@ fn sprite_palette_for_key(
     cell_palette_type_ids: &HashSet<String>,
     extra_palette_type_ids: Option<&HashSet<String>>,
     ares_palettes: &AresCustomPalettes,
+    phobos: bool,
 ) -> SpritePaletteChoice {
     match key.palette_context {
         ShpPaletteContext::BulletDefault
@@ -2445,6 +2526,15 @@ fn sprite_palette_for_key(
         }
         ShpPaletteContext::BulletDefault => SpritePaletteChoice::Bullet,
         ShpPaletteContext::BulletAnim => SpritePaletteChoice::Anim,
+        ShpPaletteContext::AnimPalette
+            if phobos
+                && art
+                    .and_then(|a| a.anim_runtime_config(&key.type_id))
+                    .is_some_and(|c| c.tiled)
+                && ares_palettes.file(key).is_some() =>
+        {
+            SpritePaletteChoice::AresCustom
+        }
         ShpPaletteContext::AnimPalette | ShpPaletteContext::Harvest => SpritePaletteChoice::Anim,
         ShpPaletteContext::BulletFirer => SpritePaletteChoice::Unit,
         ShpPaletteContext::SelectedScheme | ShpPaletteContext::AnimScheme => {

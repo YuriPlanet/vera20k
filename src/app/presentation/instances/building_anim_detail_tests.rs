@@ -181,6 +181,7 @@ fn emit(
         Some(rules),
         "GAPOWR",
         HouseColorIndex(0),
+        None,
         light.building_body_tint_at(cell),
         crate::app::presentation::lighting::body_palette_light(&light, cell, 0),
         &light,

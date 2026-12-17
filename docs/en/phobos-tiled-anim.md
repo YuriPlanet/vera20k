@@ -19,6 +19,7 @@ In `artmd.ini`:
 [Animation]                       ; AnimationType
 Tiled.Interval=0                  ; integer pixels; 0 or negative keeps stock height
 Tiled.AlignToCenter=no            ; boolean, default no
+CustomPalette=                    ; Ares custom palette file name, e.g. axes~~~.pal
 ```
 
 ## Tiled.Interval
@@ -50,3 +51,14 @@ drawing path.
 The two keys are independent: `Tiled.Interval=` changes the spacing and
 `Tiled.AlignToCenter=` decides whether the first tile is centred on the draw
 point. Both require `Tiled=yes` and the Phobos switch.
+
+## Tiled palette
+
+Phobos' `AnimClass_DrawIt_Tiled_Palette` hook (`0x004236F0`) replaces the
+palette convert used by a Tiled animation with the animation type's
+`CustomPalette=`. When `CustomPalette=` is unset or its file does not load, the
+tiled column falls back to `ANIM.PAL`. The choice applies only to the Tiled
+animation type and to the Phobos switch; the sprite atlas registry and the
+tiled draw use the same `AnimPalette` context and custom-palette file, so the
+draw never asks for a key the registry did not prepare. Non-tiled animations
+keep their ordinary palette path.

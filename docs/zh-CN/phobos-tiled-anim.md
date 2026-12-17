@@ -18,6 +18,7 @@ support:
 [Animation]                       ; AnimationType
 Tiled.Interval=0                  ; 整数像素；0 或负值保持原版高度
 Tiled.AlignToCenter=no            ; 布尔，默认 no
+CustomPalette=                    ; Ares 自定义色盘文件名，例如 axes~~~.pal
 ```
 
 ## Tiled.Interval
@@ -31,3 +32,7 @@ Tiled.AlignToCenter=no            ; 布尔，默认 no
 `Tiled.AlignToCenter=yes`（`0x00423660`）改变重复列相对绘制点的位置。原版把首行放在绘制点上方半个间距处（SHP 底部居中），之后每行 Z 递减 `h/2 + h`。设为 `yes` 后，首行直接从绘制点开始（画布中心作为动画实体中心位置），之后每行 Z 只递减 `h`，其中 `h` 是经过 `Tiled.Interval=` 生效后的间距。每帧偏移和水平位置保持数据中的设置；附着动画和自由动画共用同一条平铺绘制路径。
 
 两个键互相独立：`Tiled.Interval=` 改变间距，`Tiled.AlignToCenter=` 决定首行是否以绘制点为中心；两者都要求 `Tiled=yes` 并启用 Phobos。
+
+## Tiled 色盘
+
+Phobos 的 `AnimClass_DrawIt_Tiled_Palette` 钩子（`0x004236F0`）将 Tiled 动画使用的色盘 Convert 替换为动画类型的 `CustomPalette=`。`CustomPalette=` 未设置或文件加载失败时，平铺列回退到 `ANIM.PAL`。该选择仅作用于 Tiled 动画类型且 Phobos 开启；图集注册与平铺绘制共用同一 `AnimPalette` 上下文和自定义色盘文件，因此绘制不会请求注册表未准备的键。非 Tiled 动画保持原有的色盘路径。

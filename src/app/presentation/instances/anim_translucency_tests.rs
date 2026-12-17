@@ -524,7 +524,9 @@ fn retained_squid_light_follows_event_order_and_keeps_live_palette_colours() {
     let drawer_atlas = SpriteAtlas::from_test_entries(HashMap::from([(
         ShpSpriteKey {
             palette_context: ShpPaletteContext::AnimCell,
-            house_color: HouseColorIndex(3),
+            // Cell-drawer keys are registered with house 0 even when a
+            // house remap exists; UseCellLightConvert precedes AltPalette.
+            house_color: HouseColorIndex(0),
             ..global_key.clone()
         },
         *drawer_global.get(&global_key).unwrap(),
@@ -750,6 +752,124 @@ fn a_free_tiled_anim_draws_its_start_frame_column_through_anim_pal() {
             crate::render::palette_light::PaletteLight::plain(53, 1000)
         );
     }
+}
+
+#[test]
+fn free_anim_cloaked_translucency_uses_techno_cloak_state_1_2_only() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::cloak_disguise::CloakRuntime;
+    use crate::sim::combat::Health;
+    use crate::sim::game_entity::GameEntity;
+
+    let art = IniFile::from_str("[CLOAKED]\nEnd=20\nTranslucency=25\nTranslucency.Cloaked=75\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str("[General]\nPhobos=yes\n[Animations]\n0=CLOAKED\n"),
+        &art,
+    )
+    .unwrap();
+    assert!(rules.phobos());
+    let mut art_reg = ArtRegistry::from_ini(&art);
+    art_reg.bind_anim_frame_count_for_test("CLOAKED", 20);
+    rules.install_art_data(art_reg);
+
+    let mut sim = Simulation::with_seed(31);
+    let type_id = sim.intern("CLOAKED");
+    let coord = AnimWorldCoord {
+        x: 16512,
+        y: 16512,
+        z: 0,
+    };
+    let (rx, ry, sub_x, sub_y, z) = coord.to_cell_sub_z();
+    let mut descriptor = AnimClassSpawnDescriptor::new(type_id, rx, ry, sub_x, sub_y, z);
+    descriptor.use_cell_drawer = true;
+    let id = sim.spawn_anim_at_world(&rules, descriptor, coord).unwrap();
+    let (entity, _) = GameEntity::new_at_frame_zero_for_test(
+        9001,
+        rx,
+        ry,
+        0,
+        0,
+        sim.intern("Americans"),
+        Health::new(100),
+        sim.intern("MTNK"),
+        EntityCategory::Unit,
+        0,
+        5,
+        false,
+    );
+    sim.entities_mut_for_test().insert(entity);
+    sim.anims_mut_for_test()
+        .set_owner_entity_for_test(id, Some(9001));
+    let atlas = SpriteAtlas::from_test_entries(HashMap::from([(
+        ShpSpriteKey {
+            palette_context: ShpPaletteContext::AnimCell,
+            type_id: "CLOAKED".into(),
+            facing: 0,
+            frame: 0,
+            house_color: HouseColorIndex(0),
+        },
+        ShpSpriteEntry {
+            uv_origin: [0.0, 0.0],
+            uv_size: [1.0, 1.0],
+            pixel_size: [8.0, 8.0],
+            offset_x: -4.0,
+            offset_y: -4.0,
+            canvas_rect: [-4.0, -4.0, 8.0, 8.0],
+            extended: false,
+            page: 2,
+            source_palette: 5,
+        },
+    )]));
+    for (state, expected_bits) in [(0, 2), (1, 6), (2, 6), (3, 2)] {
+        let mut cloak = CloakRuntime::new(0);
+        cloak.set_state_for_test(state);
+        sim.entities_mut_for_test()
+            .get_mut_for_test(9001)
+            .unwrap()
+            .set_cloak_for_test(Some(Box::new(cloak)));
+        let out = emit(&sim, &rules, id, &atlas);
+        assert_eq!(out.len(), 1, "cloak state {state}");
+        assert_eq!(
+            out[0].pieces[0].instance.draw_state.native_selector_bits(),
+            expected_bits,
+            "Phobos counts only CloakState 1/2 as cloaked (state {state})"
+        );
+    }
+
+    // A missing/non-Techno owner never counts as cloaked even when the
+    // attached object id cannot resolve to a Techno entity.
+    let mut cloak = CloakRuntime::new(0);
+    cloak.set_state_for_test(2);
+    sim.entities_mut_for_test()
+        .get_mut_for_test(9001)
+        .unwrap()
+        .set_cloak_for_test(Some(Box::new(cloak)));
+    sim.anims_mut_for_test()
+        .set_owner_entity_for_test(id, Some(777_777));
+    let non_techno = emit(&sim, &rules, id, &atlas);
+    assert_eq!(
+        non_techno[0].pieces[0]
+            .instance
+            .draw_state
+            .native_selector_bits(),
+        2
+    );
+
+    // A terrain-attached anim has no Techno OwnerObject, so Cloaked does not
+    // override its ordinary curve.
+    sim.anims_mut_for_test().set_owner_entity_for_test(id, None);
+    sim.anims_mut_for_test()
+        .get_mut(id)
+        .unwrap()
+        .set_terrain_attached_for_test(true);
+    let terrain = emit(&sim, &rules, id, &atlas);
+    assert_eq!(
+        terrain[0].pieces[0]
+            .instance
+            .draw_state
+            .native_selector_bits(),
+        2
+    );
 }
 
 #[test]

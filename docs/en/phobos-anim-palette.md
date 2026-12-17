@@ -53,10 +53,20 @@ The scheme is chosen in Phobos `AnimClass_DrawIt_AltPalette` (`0x004232E2`):
 
 An animation whose explicit `AnimRemap=` or attached building scheme exists
 keeps that remap; the AltPalette choice only fills animations that otherwise
-have no remap. `AltPalette.ApplyLighting=yes` selects Phobos' lit N53 parity
-(`+1` in `ColorScheme::Array`); VERA maps it to the grid colour-scheme RGB
-profile while the default keeps the neutral profile. Both use the 53-row
-convert and the cell's brightness.
+have no remap. A house owner with the real `NO_REMAP` scheme (Neutral or
+Civilian, for example) keeps `NO_REMAP`; it is not treated as ownerless. Only
+an animation with no house owner, after any invoker fallback, uses
+`AnimRemapDefaultColorScheme=`. `AltPalette.ApplyLighting=yes` selects Phobos' lit
+N53 parity (`+1` in `ColorScheme::Array`); VERA maps it to the grid
+colour-scheme RGB profile while the default keeps the neutral profile. Both use
+the 53-row convert and the cell's brightness.
+
+The native cell-drawer check (`UseCellLightConvert`, `0x004231FB`) runs before
+AltPalette (`0x004232E2`). An animation that uses the cell drawer keeps that
+palette and never selects or reports an AltPalette scheme; its atlas key stays
+in the `AnimCell` context with house colour 0. Building-slot animations use the
+same owner-to-invoker-to-default choice as free animations, with the building
+as the owning house when it has one.
 
 ## TheaterPalette
 
@@ -71,4 +81,9 @@ while the animation runs (`0x424807`).
 The flag takes precedence over `AltPalette`, explicit remaps and
 `ShouldUseCellDrawer`, except that the native `IsVeins=yes` arm keeps its own
 higher priority. VERA's existing `IsVeins` palette arm remains a documented
-dormant residual; `TheaterPalette` never overrides it.
+dormant residual; `TheaterPalette` never overrides it. The same effective
+drawer choice is used when the sprite atlas pre-registers keys and when free
+animations and building-slot animations draw, including the combinations
+`ShouldUseCellDrawer=no` with `TheaterPalette=yes` and the reverse. The ART key
+is only read while Phobos is on; an ART-only `TheaterPalette` key turns the
+Phobos switch on, while an explicit `[General] Phobos=no` keeps it dormant.

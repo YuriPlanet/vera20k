@@ -39,8 +39,11 @@ in cloak state 1 (cloaking) or 2 (cloaked). Only then does the cloaked value or
 its keyframe curve replace the ordinary `Translucency` evaluation. State 3
 (uncloaking), non-Techno owners and animations without an owner do not use
 `Translucency.Cloaked`. Attached building, unit and terrain animations follow
-this owner check; the owner's live cloak state is simulation state, so saving
-and loading keeps the behaviour without a new saved field.
+this owner check; a building-slot animation reads its owning building's live
+cloak state, while a terrain-attached or non-Techno animation has no Techno
+owner object and keeps the ordinary curve. The owner's live cloak state is
+simulation state, so saving and loading keeps the behaviour without a new saved
+field.
 
 Only the exact integers `0`, `25`, `50` and `75` map to those levels; any other
 integer maps to the `None` level (0), matching Phobos `TranslucencyLevel`.
@@ -57,12 +60,18 @@ instance ramp is 15 or more.
 Both `Translucency` and `Translucency.Cloaked` are Phobos
 `Animatable<TranslucencyLevel>` values. Each keyframe's `Percentage=` is a
 fraction of the animation's `End`; `Absolute=` is in animation frames and is
-used instead of `Percentage=` when `End > 0`. A missing or negative percentage
-stops the keyframe list. `Translucency.Keyframe.ResetValues=` is accepted for
-compatibility; a fresh ART read already starts with no keyframes. VERA caps
-the list at 256 keyframes and skips malformed percentages instead of stopping
-the game; Phobos stops reading the list on invalid keyframe data.
+used instead of `Percentage=` when `End > 0`. Keyframe sources are read before
+the image binds, then `Absolute=` keyframes are resolved again against the
+final bound `End`, including when `End=` was omitted and comes from the SHP
+frame count. A missing or negative percentage stops the keyframe list.
+`Translucency.Keyframe.ResetValues=` is accepted for compatibility; a fresh
+ART read already starts with no keyframes. VERA caps the list at 256 keyframes
+and skips malformed percentages instead of stopping the game; Phobos stops
+reading the list on invalid keyframe data.
 
+The curve is evaluated at the animation's own `Animation.Value` frame, both
+for free animations and for building slots. It does not use a turret's separate
+draw frame when a building slot 9 turret animation draws another frame.
 `Translucency.Interpolation=linear` enables linear interpolation between
 neighbouring keyframes; any other or missing value draws each keyframe value
 without interpolation. The current frame divided by `End` selects the segment.

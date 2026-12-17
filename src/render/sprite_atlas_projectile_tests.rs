@@ -70,7 +70,8 @@ fn ares_custom_palette_reaches_bullets_and_plain_anims_only() {
     }
     assert_eq!(opened, ["axessno.pal", "axessno.pal", "altsno~~~"]);
     let empty = HashSet::new();
-    let choose = |key| sprite_palette_for_key(key, Some(rules.art()), &empty, &empty, None, &ares);
+    let choose =
+        |key| sprite_palette_for_key(key, Some(rules.art()), &empty, &empty, None, &ares, false);
     for key in &bullets {
         assert_eq!(
             choose(key),
@@ -83,6 +84,74 @@ fn ares_custom_palette_reaches_bullets_and_plain_anims_only() {
     assert_eq!(choose(&schemed), SpritePaletteChoice::Unit);
     assert_eq!(choose(&alt), SpritePaletteChoice::Unit);
     assert_eq!(choose(&loose), SpritePaletteChoice::Bullet);
+}
+
+#[test]
+fn phobos_tiled_anim_prefers_its_custom_palette_or_falls_back_to_anim_pal() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = rules(
+        "[General]\nPhobos=yes\n[Animations]\n0=TILEDANIM\n1=PLAIN\n",
+        "[TILEDANIM]\nTiled=yes\nCustomPalette=axes~~~.pal\n\
+         [PLAIN]\nCustomPalette=axes~~~.pal\n",
+    );
+    assert!(rules.phobos());
+    let key = tiled_anim_key("TILEDANIM", 0);
+    assert_eq!(key.palette_context, ShpPaletteContext::AnimPalette);
+
+    let mut ares = AresCustomPalettes::default();
+    let mut opened = Vec::new();
+    ares.register(&key, Some(&rules), Some(rules.art()), "sno", &mut |file| {
+        opened.push(file.to_owned());
+        true
+    });
+    assert_eq!(opened, ["axessno.pal"]);
+    let empty = HashSet::new();
+    assert_eq!(
+        sprite_palette_for_key(&key, Some(rules.art()), &empty, &empty, None, &ares, true),
+        SpritePaletteChoice::AresCustom,
+        "Phobos 0x4236F0 substitutes a loaded CustomPalette for Tiled"
+    );
+    assert_eq!(
+        sprite_palette_for_key(&key, Some(rules.art()), &empty, &empty, None, &ares, false),
+        SpritePaletteChoice::Anim,
+        "stock Tiled keeps ANIM.PAL when Phobos is off"
+    );
+
+    let plain_key = ShpSpriteKey {
+        palette_context: ShpPaletteContext::AnimPalette,
+        type_id: "PLAIN".into(),
+        facing: 0,
+        frame: 0,
+        house_color: crate::rules::house_colors::NO_REMAP,
+    };
+    ares.register(
+        &plain_key,
+        Some(&rules),
+        Some(rules.art()),
+        "sno",
+        &mut |_| true,
+    );
+    assert_eq!(
+        sprite_palette_for_key(
+            &plain_key,
+            Some(rules.art()),
+            &empty,
+            &empty,
+            None,
+            &ares,
+            true
+        ),
+        SpritePaletteChoice::Anim,
+        "only Tiled's AnimPalette hook uses CustomPalette; frozen ANIM.PAL does not"
+    );
+
+    // A custom palette that fails to load keeps the stock ANIM.PAL convert.
+    let mut failed = AresCustomPalettes::default();
+    failed.register(&key, Some(&rules), Some(rules.art()), "sno", &mut |_| false);
+    assert_eq!(
+        sprite_palette_for_key(&key, Some(rules.art()), &empty, &empty, None, &failed, true),
+        SpritePaletteChoice::Anim
+    );
 }
 
 #[test]
@@ -108,7 +177,8 @@ fn bullet_palette_context_ignores_animation_aliases_and_alt_palette() {
                 &effects,
                 &cells,
                 None,
-                &AresCustomPalettes::default()
+                &AresCustomPalettes::default(),
+                false,
             ),
             expected
         );
