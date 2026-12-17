@@ -1864,7 +1864,7 @@ impl GameEntity {
     pub(in crate::sim) fn stamp_scoring_flags(
         &mut self,
         _: crate::sim::world::TypeProjectionWrite,
-        object: Option<&crate::rules::object_type::ObjectType>,
+        object: &crate::rules::object_type::ObjectType,
         rules: &crate::rules::ruleset::RuleSet,
     ) {
         self.seldom.tracking_facts =

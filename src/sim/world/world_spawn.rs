@@ -558,7 +558,7 @@ impl Simulation {
                     &mut self.substrate.spawn_managers,
                     &mut ge,
                     &mut hot,
-                    Some(object),
+                    object,
                     rules,
                     construction::ComponentOrigin::Authored {
                         sub_cell: map_ent.sub_cell,

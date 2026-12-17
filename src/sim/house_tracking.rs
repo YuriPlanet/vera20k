@@ -241,10 +241,7 @@ impl TrackingFacts {
     /// `0x004FF761..0x004FF791`) when its vtable `+0x80` answers (a 1x1
     /// undeployer) or it undeploys (`+0x408`) into a `ResourceGatherer=`
     /// (`+0x5EC`).
-    pub(crate) fn of(category: EntityCategory, ty: Option<&ObjectType>, rules: &RuleSet) -> Self {
-        let Some(ty) = ty else {
-            return Self::default();
-        };
+    pub(crate) fn of(category: EntityCategory, ty: &ObjectType, rules: &RuleSet) -> Self {
         let ares = rules.ares_form();
         let unit_like_building = category == EntityCategory::Structure
             && (ty.is_1x1_with_undeploy()
@@ -451,10 +448,12 @@ pub struct ForceValueFacts {
 /// neutral 1.0, which an unset one reads as.
 pub(crate) fn retained_plant_multiplier(
     category: EntityCategory,
-    ty: Option<&ObjectType>,
+    ty: &ObjectType,
     rules: &RuleSet,
 ) -> Option<crate::util::native_x87::NativeF64Bits> {
-    let ty = ty.filter(|_| rules.ares_form() && category != EntityCategory::Structure)?;
+    if !rules.ares_form() || category == EntityCategory::Structure {
+        return None;
+    }
     let multiplier = ty.ares_production().factory_plant_multiplier();
     (multiplier != crate::util::native_x87::NativeF64Bits::ONE).then_some(multiplier)
 }

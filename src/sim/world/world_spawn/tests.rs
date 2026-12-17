@@ -728,7 +728,7 @@ fn building_contact_constructor_matches_original_slots_before_hello() {
             &mut sim.substrate.spawn_managers,
             &mut entity,
             &mut hot,
-            rules.object("BASE"),
+            rules.object("BASE").unwrap(),
             &rules,
             construction::ComponentOrigin::Runtime,
         );
