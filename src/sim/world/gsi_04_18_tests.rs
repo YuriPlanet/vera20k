@@ -7,8 +7,6 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::Health;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
-use crate::sim::world::shroud_refresh::reset_shroud_for_owner;
-use crate::sim::world::shroud_refresh::reveal_map_for_owner;
 use crate::sim::world::shroud_refresh::update_object_sight_in_view;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_frame_upkeep::reconcile_active_vision_structures;
@@ -1464,49 +1462,11 @@ fn reset_shroud_replays_own_sight_and_allied_buildings() {
         &rules,
     );
     assert!(sim.fog.is_cell_visible(viewer, 18, 12));
-    reveal_map_for_owner(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.fog,
-        &sim.house_alliances,
-        &mut sim.houses,
-        &sim.reveal_viewers,
-        &sim.map.path_grid,
-        &sim.map.resolved_terrain,
-        &mut sim.map.native_allocated_cell_cursor,
-        &mut sim.dirty_cells,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
-        viewer,
-        &rules,
-    );
+    sim.house_maps().set_explored(viewer, true, &rules);
     assert!(sim.houses[&viewer].map_is_clear());
     assert!(sim.fog.is_cell_revealed(viewer, 23, 23));
 
-    reset_shroud_for_owner(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.fog,
-        &sim.house_alliances,
-        &mut sim.houses,
-        &sim.reveal_viewers,
-        &sim.map.path_grid,
-        &sim.map.resolved_terrain,
-        &mut sim.map.native_allocated_cell_cursor,
-        &mut sim.dirty_cells,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
-        viewer,
-        &rules,
-    );
+    sim.house_maps().set_explored(viewer, false, &rules);
 
     assert!(!sim.houses[&viewer].map_is_clear());
     assert!(!sim.fog.is_cell_revealed(viewer, 23, 23));

@@ -872,11 +872,11 @@ pub(crate) fn pickup_crate(
                 }
             }
             POWERUP_DARKNESS => {
-                sim.reset_shroud_for_owner(owner, rules);
+                sim.house_maps().set_explored(owner, false, rules);
             }
             POWERUP_REVEAL => {
                 // `MapClass::Reveal @ 0x00577D90` for the actor's house.
-                sim.reveal_map_for_owner(owner, rules);
+                sim.house_maps().set_explored(owner, true, rules);
                 play_crate_sound(
                     &mut sim.sound_events,
                     rules,

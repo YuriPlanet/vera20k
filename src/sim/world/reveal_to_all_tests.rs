@@ -243,47 +243,9 @@ fn captures_keep_the_sight_and_a_shroud_reset_shows_it_again() {
 
     // A whole-map reveal, then a reset: the reset covers the map again except
     // where the re-admission callback shows the alternate sight.
-    reveal_map_for_owner(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.fog,
-        &sim.house_alliances,
-        &mut sim.houses,
-        &sim.reveal_viewers,
-        &sim.map.path_grid,
-        &sim.map.resolved_terrain,
-        &mut sim.map.native_allocated_cell_cursor,
-        &mut sim.dirty_cells,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
-        americans,
-        &rules,
-    );
+    sim.house_maps().set_explored(americans, true, &rules);
     assert!(sim.fog.is_cell_revealed(americans, FAR.0, FAR.1));
-    reset_shroud_for_owner(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.fog,
-        &sim.house_alliances,
-        &mut sim.houses,
-        &sim.reveal_viewers,
-        &sim.map.path_grid,
-        &sim.map.resolved_terrain,
-        &mut sim.map.native_allocated_cell_cursor,
-        &mut sim.dirty_cells,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
-        americans,
-        &rules,
-    );
+    sim.house_maps().set_explored(americans, false, &rules);
     assert!(!sim.fog.is_cell_revealed(americans, FAR.0, FAR.1));
     for &(x, y) in &cells {
         assert!(sim.fog.is_cell_visible(americans, x, y), "{x},{y}");
@@ -369,26 +331,7 @@ fn an_allys_building_shows_both_sights_and_takes_both_back() {
     for &cell in &cells {
         assert_eq!(counter(&sim, americans, cell), -2, "{cell:?}");
     }
-    reset_shroud_for_owner(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.fog,
-        &sim.house_alliances,
-        &mut sim.houses,
-        &sim.reveal_viewers,
-        &sim.map.path_grid,
-        &sim.map.resolved_terrain,
-        &mut sim.map.native_allocated_cell_cursor,
-        &mut sim.dirty_cells,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
-        americans,
-        &rules,
-    );
+    sim.house_maps().set_explored(americans, false, &rules);
     for &(x, y) in &cells {
         assert!(sim.fog.is_cell_visible(americans, x, y), "{x},{y}");
         assert_eq!(counter(&sim, americans, (x, y)), -1, "{x},{y}");
@@ -583,26 +526,7 @@ fn a_shroud_reset_shows_a_computer_superweapon_still_building_up() {
     assert!(!building.building_art.actually_placed());
     assert!(sim.fog.alternate_sight_admissions_for_test().is_empty());
 
-    reset_shroud_for_owner(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.fog,
-        &sim.house_alliances,
-        &mut sim.houses,
-        &sim.reveal_viewers,
-        &sim.map.path_grid,
-        &sim.map.resolved_terrain,
-        &mut sim.map.native_allocated_cell_cursor,
-        &mut sim.dirty_cells,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
-        americans,
-        &rules,
-    );
+    sim.house_maps().set_explored(americans, false, &rules);
     let cells = alternate_cells(&sim, id, americans);
     assert!(cells.contains(&SITE));
     for &(x, y) in &cells {
@@ -686,26 +610,7 @@ fn native_action51_keeps_null_house241_and_gates_foreign_map_changes() {
             None => None,
             other => panic!("unexpected native incoming House {other:?}"),
         };
-        trigger_reshroud_map(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.session,
-            &mut sim.fog,
-            &sim.house_alliances,
-            &mut sim.houses,
-            &sim.reveal_viewers,
-            &sim.map.path_grid,
-            &sim.map.resolved_terrain,
-            &mut sim.map.native_allocated_cell_cursor,
-            &mut sim.dirty_cells,
-            &mut sim.power_states,
-            &sim.trigger_runtime,
-            incoming,
-            &rules,
-        );
+        sim.house_maps().reshroud(incoming, &rules);
         for (name, owner) in [("player", player), ("foreign", foreign)] {
             assert_eq!(
                 sim.houses[&owner].map_is_clear(),

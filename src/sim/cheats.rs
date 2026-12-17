@@ -963,7 +963,7 @@ impl Simulation {
             );
         }
         if pending & 16 != 0 {
-            self.reveal_map_for_owner(owner, rules);
+            self.house_maps().set_explored(owner, true, rules);
         }
     }
 }

@@ -52,9 +52,8 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::gated::HouseAiActivationOrderTestTrace;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::shroud_refresh::house_maps;
 use crate::sim::world::shroud_refresh::refresh_sight_sources;
-use crate::sim::world::shroud_refresh::reset_shroud_for_owner;
-use crate::sim::world::shroud_refresh::reveal_map_for_owner;
 use crate::sim::world::sim_house_ownership::building_services_require_discovery;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_map_services::trace_house_ai_activation_order;
@@ -140,50 +139,25 @@ pub(super) fn assess_house_spy_sat(
         rules,
     );
     if houses[&owner].spy_sat_active() != active {
-        //509064/509012 call Map while577A still has its OLD value.
-        if active {
-            reveal_map_for_owner(
-                playfield_bounds,
-                playfield_size_height,
-                object_placement_scope_depth,
-                substrate,
-                interner,
-                session,
-                fog,
-                alliances,
-                houses,
-                reveal_viewers,
-                path_grid_slot,
-                resolved_terrain,
-                native_allocated_cell_cursor_slot,
-                dirty_cells,
-                power_states,
-                triggers,
-                owner,
-                rules,
-            );
-        } else {
-            reset_shroud_for_owner(
-                playfield_bounds,
-                playfield_size_height,
-                object_placement_scope_depth,
-                substrate,
-                interner,
-                session,
-                fog,
-                alliances,
-                houses,
-                reveal_viewers,
-                path_grid_slot,
-                resolved_terrain,
-                native_allocated_cell_cursor_slot,
-                dirty_cells,
-                power_states,
-                triggers,
-                owner,
-                rules,
-            );
-        }
+        house_maps(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            session,
+            fog,
+            alliances,
+            houses,
+            reveal_viewers,
+            path_grid_slot,
+            resolved_terrain,
+            native_allocated_cell_cursor_slot,
+            dirty_cells,
+            power_states,
+            triggers,
+        )
+        .set_explored(owner, active, rules);
         if let Some(house) = houses.get_mut(&owner) {
             house.record_spy_sat(active);
             // House509069/509017 stores577A after the Map callback;

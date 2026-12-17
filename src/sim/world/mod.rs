@@ -738,7 +738,6 @@ pub(crate) use shroud_refresh::release_alliance_sight;
 pub(crate) use shroud_refresh::release_object_sight_with_context;
 pub(crate) use shroud_refresh::represented_player_maps;
 pub(crate) use shroud_refresh::rereveal_sight_to_current_house;
-pub(crate) use shroud_refresh::reset_shroud_for_owner;
 pub(crate) use shroud_refresh::reveal_area;
 pub use shroud_refresh::reveal_notifies_viewer;
 pub(crate) use shroud_refresh::reveal_sight_to_current_house;

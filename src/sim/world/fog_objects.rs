@@ -559,7 +559,7 @@ mod tests {
         freeze_depot(&mut sim, &rules, other, id);
         assert_eq!(sim.fog.fogged_objects().len(), 2);
 
-        sim.reveal_map_for_owner(viewer, &rules);
+        sim.house_maps().set_explored(viewer, true, &rules);
 
         assert!(sim.fog.whole_map_revealed_for_owner(viewer));
         assert!(
@@ -601,7 +601,7 @@ mod tests {
         rules.general.fix_original_bugs = true;
         let id = place(&mut sim, &rules);
         freeze_depot(&mut sim, &rules, viewer, id);
-        sim.reveal_map_for_owner(viewer, &rules);
+        sim.house_maps().set_explored(viewer, true, &rules);
         assert!(!sim.fog.is_object_fogged(viewer, id));
 
         freeze_depot(&mut sim, &rules, viewer, id);
@@ -642,7 +642,7 @@ mod tests {
             };
             assert!(!visible(&sim, scout));
             assert!(!visible(&sim, remote));
-            sim.reveal_map_for_owner(viewer, &rules);
+            sim.house_maps().set_explored(viewer, true, &rules);
             sim.houses
                 .get_mut(&viewer)
                 .unwrap()
@@ -675,7 +675,7 @@ mod tests {
                 assert_eq!(visible(&sim, scout), !active);
                 assert!(visible(&sim, remote), "outside the gap");
             }
-            sim.reset_shroud_for_owner(viewer, &rules);
+            sim.house_maps().set_explored(viewer, false, &rules);
             assert!(!visible(&sim, scout));
             assert!(!visible(&sim, remote));
 
@@ -695,7 +695,7 @@ mod tests {
         let id = place(&mut sim, &rules);
         freeze_depot(&mut sim, &rules, viewer, id);
 
-        sim.reveal_map_for_owner(viewer, &rules);
+        sim.house_maps().set_explored(viewer, true, &rules);
 
         assert!(sim.fog.whole_map_revealed_for_owner(viewer));
         assert!(sim.fog.is_object_fogged(viewer, id));
@@ -712,10 +712,10 @@ mod tests {
         rules.general.fix_original_bugs = true;
         let id = place(&mut sim, &rules);
         freeze_depot(&mut sim, &rules, viewer, id);
-        sim.reveal_map_for_owner(viewer, &rules);
+        sim.house_maps().set_explored(viewer, true, &rules);
         assert!(!sim.fog.is_object_fogged(viewer, id));
 
-        sim.reset_shroud_for_owner(viewer, &rules);
+        sim.house_maps().set_explored(viewer, false, &rules);
 
         assert!(
             !sim.fog.is_object_fogged(viewer, id),

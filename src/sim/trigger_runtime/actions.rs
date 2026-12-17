@@ -702,7 +702,7 @@ impl Simulation {
             51 => {
                 //6DEF9B calls the incoming House's577C90 map transition,
                 //then returns AL1 independently of the void service result.
-                self.trigger_reshroud_map(context.incoming_house, rules);
+                self.house_maps().reshroud(context.incoming_house, rules);
             }
             113 => {
                 //6DF848 selects +90 through the retained live House selector,
