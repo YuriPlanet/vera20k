@@ -817,9 +817,14 @@ mod tests {
             queue: vec!["Player28".into(), "Player29".into()],
             host_rules: HostRules::from_own(&own),
             seat_credits: vec![
-                crate::skirmish_launch::SeatCredits { row: 0, credits: 0 },
+                crate::skirmish_launch::SeatCredits {
+                    row: 0,
+                    player: Some("Player0".into()),
+                    credits: 0,
+                },
                 crate::skirmish_launch::SeatCredits {
                     row: 27,
+                    player: None,
                     credits: crate::skirmish_launch::MAX_SEAT_CREDITS,
                 },
             ],

@@ -923,6 +923,9 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
         (1..=session.opponents.len())
             .map(|index| normalize_house_name(&format!("Computer{index}"))),
     );
+    // VERA: the seats' own starting credits; a cooperative mission plays
+    // its campaign's money.
+    let seat_credits = !session.mode.class.uses_cooperative_setup();
     let mut humans: Vec<_> = session.humans_with_house_leaders().collect();
     humans.sort_by_key(|(index, human, _)| {
         (human.slot.color_index, human.house_source_order(*index))
@@ -972,9 +975,12 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
             ai_profile: crate::rules::vera_ai::AiProfile::Original,
             previous_vera: false,
             bot_seat: false,
-            starting_credits: session
-                .options
-                .seat_starting_credits(human.raw_slot_index.filter(|_| !human.is_observer())),
+            starting_credits: session.options.seat_starting_credits(
+                human
+                    .raw_slot_index
+                    .filter(|_| seat_credits && !human.is_observer()),
+                Some(&human.name),
+            ),
         });
     }
     for (leader, controller) in members {
@@ -1007,9 +1013,10 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
                 .bot_seats()
                 .iter()
                 .any(|seat| seat.raw_slot_index == opponent.raw_slot_index),
-            starting_credits: session
-                .options
-                .seat_starting_credits(Some(opponent.raw_slot_index)),
+            starting_credits: session.options.seat_starting_credits(
+                Some(opponent.raw_slot_index).filter(|_| seat_credits),
+                None,
+            ),
         });
     }
     slots

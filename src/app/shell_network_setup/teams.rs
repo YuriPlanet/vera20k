@@ -546,6 +546,7 @@ mod tests {
         launch.options.host_rules.automation_allowed = true;
         launch.options.seat_credits = vec![crate::skirmish_launch::SeatCredits {
             row: 0,
+            player: None,
             credits: 9050,
         }];
         let mut room = MatchSession::default();

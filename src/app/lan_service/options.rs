@@ -936,6 +936,7 @@ mod tests {
         options
             .set_seat_credits(vec![crate::skirmish_launch::SeatCredits {
                 row: 0,
+                player: Some("Host".into()),
                 credits: 9050,
             }])
             .unwrap();

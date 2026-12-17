@@ -86,37 +86,24 @@ fn amount(text: &str) -> Result<i32, Refusal> {
         .ok_or(Refusal::Range)
 }
 
-/// The rows of the room's players, in seat order: its seated people and its
-/// AI, not its spectators.
-pub(super) fn player_rows(launch: &SkirmishLaunchSession) -> Vec<u8> {
-    let mut rows: Vec<u8> = launch
-        .humans
-        .iter()
-        .filter(|human| !human.is_observer())
-        .filter_map(|human| human.raw_slot_index)
-        .chain(launch.opponents.iter().map(|ai| ai.raw_slot_index))
-        .collect();
-    rows.sort_unstable();
-    rows.dedup();
-    rows
-}
-
-/// The seats' credits after `command`, from the room's `base` credits.
+/// The seats' credits after `command`, from the room's `base` credits:
+/// `seats` are the room's players in seat order, each House once
+/// ([`SkirmishLaunchSession::army_seats`]).
 pub(super) fn seats_after(
     command: &Command,
     base: i32,
-    rows: &[u8],
+    seats: &[(u8, Option<&str>)],
 ) -> Result<Vec<SeatCredits>, Refusal> {
     let amounts = match command {
         Command::Usage => return Err(Refusal::Usage),
         Command::Clear => return Ok(Vec::new()),
-        Command::Transfer(_) if rows.len() != 2 => return Err(Refusal::TwoPlayers),
+        Command::Transfer(_) if seats.len() != 2 => return Err(Refusal::TwoPlayers),
         Command::Transfer(amount) => vec![
             base.checked_add(*amount).ok_or(Refusal::Range)?,
             base.checked_sub(*amount).ok_or(Refusal::Range)?,
         ],
-        Command::Assign(amounts) if amounts.len() != rows.len() => {
-            return Err(Refusal::Count(rows.len()));
+        Command::Assign(amounts) if amounts.len() != seats.len() => {
+            return Err(Refusal::Count(seats.len()));
         }
         Command::Assign(amounts) => amounts.clone(),
     };
@@ -127,11 +114,15 @@ pub(super) fn seats_after(
         return Err(Refusal::Range);
     }
     // A seat given the room's own credits needs no entry of its own.
-    Ok(rows
+    Ok(seats
         .iter()
         .zip(amounts)
         .filter(|&(_, credits)| credits != base)
-        .map(|(&row, credits)| SeatCredits { row, credits })
+        .map(|(&(row, player), credits)| SeatCredits {
+            row,
+            player: player.map(str::to_owned),
+            credits,
+        })
         .collect())
 }
 
@@ -157,7 +148,7 @@ pub(super) fn run(
         seats_after(
             &command,
             launch.options.starting_credits,
-            &player_rows(launch),
+            &launch.army_seats(),
         )
     }) {
         Ok(seats) => seats,
@@ -194,13 +185,14 @@ pub(super) fn summary_line(launch: &SkirmishLaunchSession, name: impl Fn(u8) -> 
     if launch.options.seat_credits.is_empty() {
         return crate::i18n::tr("VERA:SeatCreditsCleared");
     }
-    let players = player_rows(launch)
+    let players = launch
+        .army_seats()
         .into_iter()
-        .map(|row| {
+        .map(|(row, player)| {
             format!(
                 "{} {}",
                 name(row),
-                launch.options.seat_starting_credits(Some(row))
+                launch.options.seat_starting_credits(Some(row), player)
             )
         })
         .collect::<Vec<_>>()
@@ -208,23 +200,27 @@ pub(super) fn summary_line(launch: &SkirmishLaunchSession, name: impl Fn(u8) -> 
     crate::i18n::tr_fill("VERA:SeatCreditsSet", &[("players", &players)])
 }
 
-/// The credits a row's player starts with when the host gave it its own,
-/// for its roster row.
+/// The credits a row's player starts with when the host gave them their
+/// own, for its roster row: only a row that builds a House, and only while
+/// the same player sits there.
 pub(super) fn row_credits(launch: &SkirmishLaunchSession, row: u8) -> Option<i32> {
-    launch
-        .options
-        .seat_credits
-        .iter()
-        .find(|seat| seat.row == row)
-        .map(|seat| seat.credits)
+    let (_, player) = launch
+        .army_seats()
+        .into_iter()
+        .find(|&(seat, _)| seat == row)?;
+    launch.options.own_seat_credits(row, player)
 }
 
 #[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
 
-    fn seat(row: u8, credits: i32) -> SeatCredits {
-        SeatCredits { row, credits }
+    fn seat(row: u8, player: Option<&str>, credits: i32) -> SeatCredits {
+        SeatCredits {
+            row,
+            player: player.map(str::to_owned),
+            credits,
+        }
     }
 
     /// Two people and an AI in row 28 (`tests/fixtures/lobby/options.json`).
@@ -244,7 +240,15 @@ mod tests {
     fn the_host_gives_the_room_players_their_credits() {
         let mut host = room(true);
         let launch = host.network_setup().unwrap();
-        assert_eq!(player_rows(launch), [0, 1, 28]);
+        let names: Vec<_> = launch.humans.iter().map(|h| h.name.clone()).collect();
+        assert_eq!(
+            launch.army_seats(),
+            [
+                (0, Some(names[0].as_str())),
+                (1, Some(names[1].as_str())),
+                (28, None)
+            ]
+        );
         let typed = |line: &str| parse(line).unwrap();
         assert_eq!(
             run(&mut host, false, false, typed("/hc -950")).unwrap(),
@@ -255,13 +259,23 @@ mod tests {
             Ok(true)
         );
         let launch = host.network_setup().unwrap();
-        assert_eq!(launch.options.seat_credits, [seat(0, 9050), seat(1, 10950)]);
+        assert_eq!(
+            launch.options.seat_credits,
+            [
+                seat(0, Some(&names[0]), 9050),
+                seat(1, Some(&names[1]), 10950)
+            ]
+        );
         assert_eq!(row_credits(launch, 1), Some(10950));
         assert_eq!(row_credits(launch, 28), None);
         assert_eq!(
             summary_line(launch, |row| format!("P{row}")),
             "Starting credits: P0 9050, P1 10950, P28 10000"
         );
+        // Someone else in that seat later starts with the room's credits.
+        let mut swapped = launch.clone();
+        swapped.humans[1].name = "Late".into();
+        assert_eq!(row_credits(&swapped, 1), None);
         // The same split again changes nothing to publish.
         assert_eq!(
             run(&mut host, false, false, typed("/hc 9050/10950/10000")).unwrap(),
@@ -281,6 +295,19 @@ mod tests {
                 .options
                 .seat_credits
                 .is_empty()
+        );
+        // Two partners sharing a start build one House: against one AI
+        // that is a room of two players.
+        let mut shared = host.network_setup().unwrap().clone();
+        for human in &mut shared.humans {
+            human.slot.start_position = crate::skirmish_launch::LaunchStartPosition::Position(0);
+        }
+        assert_eq!(shared.army_seats().len(), 2);
+        assert_eq!(
+            seats_after(&Command::Transfer(-950), 10000, &shared.army_seats())
+                .unwrap()
+                .len(),
+            2
         );
         let mut guest = room(false);
         assert_eq!(
@@ -314,22 +341,29 @@ mod tests {
 
     #[test]
     fn a_transfer_moves_credits_between_the_two_players() {
-        let rows = [0, 3];
+        let seats = [(0, Some("Host")), (3, None)];
         assert_eq!(
-            seats_after(&Command::Transfer(-950), 10000, &rows),
-            Ok(vec![seat(0, 9050), seat(3, 10950)])
+            seats_after(&Command::Transfer(-950), 10000, &seats),
+            Ok(vec![seat(0, Some("Host"), 9050), seat(3, None, 10950)])
         );
         assert_eq!(
-            seats_after(&Command::Transfer(950), 10000, &rows),
-            Ok(vec![seat(0, 10950), seat(3, 9050)])
+            seats_after(&Command::Transfer(950), 10000, &seats),
+            Ok(vec![seat(0, Some("Host"), 10950), seat(3, None, 9050)])
         );
-        assert_eq!(seats_after(&Command::Transfer(0), 10000, &rows), Ok(vec![]));
         assert_eq!(
-            seats_after(&Command::Transfer(-10001), 10000, &rows),
+            seats_after(&Command::Transfer(0), 10000, &seats),
+            Ok(vec![])
+        );
+        assert_eq!(
+            seats_after(&Command::Transfer(-10001), 10000, &seats),
             Err(Refusal::Range)
         );
         assert_eq!(
-            seats_after(&Command::Transfer(-950), 10000, &[0, 1, 2]),
+            seats_after(
+                &Command::Transfer(-950),
+                10000,
+                &[(0, None), (1, None), (2, None)]
+            ),
             Err(Refusal::TwoPlayers)
         );
     }
@@ -337,21 +371,22 @@ mod tests {
     #[test]
     fn amounts_go_to_the_players_in_seat_order() {
         // A 1v3: the lone player starts with 30,000, the AI keep the room's.
+        let seats = [(0, Some("Host")), (1, None), (2, None), (4, None)];
         assert_eq!(
             seats_after(
                 &Command::Assign(vec![30000, 10000, 10000, 5000]),
                 10000,
-                &[0, 1, 2, 4]
+                &seats
             ),
-            Ok(vec![seat(0, 30000), seat(4, 5000)])
+            Ok(vec![seat(0, Some("Host"), 30000), seat(4, None, 5000)])
         );
         assert_eq!(
-            seats_after(&Command::Assign(vec![9050]), 10000, &[0, 1]),
+            seats_after(&Command::Assign(vec![9050]), 10000, &seats[..2]),
             Err(Refusal::Count(2))
         );
-        assert_eq!(seats_after(&Command::Clear, 10000, &[0, 1]), Ok(vec![]));
+        assert_eq!(seats_after(&Command::Clear, 10000, &seats), Ok(vec![]));
         assert_eq!(
-            seats_after(&Command::Usage, 10000, &[0, 1]),
+            seats_after(&Command::Usage, 10000, &seats),
             Err(Refusal::Usage)
         );
     }

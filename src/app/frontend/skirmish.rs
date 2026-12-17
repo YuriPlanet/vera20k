@@ -510,10 +510,18 @@ mod tests {
         let mut session = test_session();
         session
             .options
-            .set_seat_credits(vec![crate::skirmish_launch::SeatCredits {
-                row: 1,
-                credits: 30_000,
-            }])
+            .set_seat_credits(vec![
+                crate::skirmish_launch::SeatCredits {
+                    row: 1,
+                    player: None,
+                    credits: 30_000,
+                },
+                crate::skirmish_launch::SeatCredits {
+                    row: 0,
+                    player: Some("Player".into()),
+                    credits: 9050,
+                },
+            ])
             .unwrap();
         let credits = |session: &SkirmishLaunchSession| {
             normalized_launch_slots(session)
@@ -523,11 +531,30 @@ mod tests {
         };
         assert_eq!(
             credits(&session),
-            [("Player".into(), 10_000), ("Computer1".into(), 30_000)]
+            [("Player".into(), 9050), ("Computer1".into(), 30_000)]
         );
-        // A spectator's row builds no army, so its credits go nowhere.
+        // Credits a Cooperative room was left with go unplayed: a mission
+        // plays its campaign's money.
+        let mut cooperative = session.clone();
+        cooperative.mode.class = crate::skirmish_modes::MpModeClass::Cooperative;
+        assert_eq!(
+            credits(&cooperative),
+            [("Player".into(), 10_000), ("Computer1".into(), 10_000)]
+        );
+        // Another person in the seat, or one watching, starts with the
+        // room's credits.
+        session.humans[0].name = "Late".into();
+        assert_eq!(
+            credits(&session),
+            [("Late".into(), 10_000), ("Computer1".into(), 30_000)]
+        );
+        session.humans[0].name = "Player".into();
+        session.options.seat_credits = vec![crate::skirmish_launch::SeatCredits {
+            row: 0,
+            player: Some("Player".into()),
+            credits: 9050,
+        }];
         session.humans[0].set_observer(true);
-        session.options.seat_credits[0].row = 0;
         assert_eq!(
             credits(&session),
             [("Player".into(), 10_000), ("Computer1".into(), 10_000)]

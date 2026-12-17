@@ -780,6 +780,7 @@
           "seat_credits": [
             {
               "credits": 0,
+              "player": "Player0",
               "row": 0
             },
             {

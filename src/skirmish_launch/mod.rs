@@ -627,14 +627,21 @@ pub struct SkirmishLaunchOptions {
 pub const MAX_SEAT_CREDITS: i32 = 1_000_000;
 
 /// VERA: one seat's starting credits, set by a room's host for a handicap
-/// or a bid. `row` is the seat's `raw_slot_index`; the House built for it
-/// starts with exactly `credits`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+/// or a bid. `row` is the seat's `raw_slot_index` and `player` the person
+/// on it, `None` for an AI. The House built for that seat starts with
+/// `credits` in place of the room's Credits while the same player (or an AI)
+/// sits there; anyone else seated there later gets the room's.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeatCredits {
     pub row: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<String>,
     pub credits: i32,
 }
+
+/// The longest player name a seat's credits keep, in bytes.
+const MAX_SEAT_PLAYER_NAME: usize = 64;
 
 /// Seat credits a launch admits: rows inside the Skirmish rows, each once,
 /// in row order, with `0..=MAX_SEAT_CREDITS` credits.
@@ -646,6 +653,13 @@ pub fn checked_seat_credits(mut seats: Vec<SeatCredits>) -> Result<Vec<SeatCredi
         || seats.windows(2).any(|pair| pair[0].row == pair[1].row)
     {
         return Err("seat credits need distinct rows inside the Skirmish rows".into());
+    }
+    if seats.iter().any(|seat| {
+        seat.player
+            .as_ref()
+            .is_some_and(|name| name.is_empty() || name.len() > MAX_SEAT_PLAYER_NAME)
+    }) {
+        return Err("seat credits name a player of 1 to 64 bytes".into());
     }
     if seats
         .iter()
@@ -873,10 +887,20 @@ impl SkirmishLaunchOptions {
         Ok(())
     }
 
-    /// What the seat in `row` starts with: its own credits, else the room's.
-    pub fn seat_starting_credits(&self, row: Option<u8>) -> i32 {
-        row.and_then(|row| self.seat_credits.iter().find(|seat| seat.row == row))
-            .map_or(self.starting_credits, |seat| seat.credits)
+    /// The credits the host gave the seat in `row` while `player` (`None`
+    /// for an AI) sits there.
+    pub fn own_seat_credits(&self, row: u8, player: Option<&str>) -> Option<i32> {
+        self.seat_credits
+            .iter()
+            .find(|seat| seat.row == row && seat.player.as_deref() == player)
+            .map(|seat| seat.credits)
+    }
+
+    /// What the seat in `row` starts with while `player` sits there: its own
+    /// credits, else the room's.
+    pub fn seat_starting_credits(&self, row: Option<u8>, player: Option<&str>) -> i32 {
+        row.and_then(|row| self.own_seat_credits(row, player))
+            .unwrap_or(self.starting_credits)
     }
 
     pub fn to_game_options(&self, ai_players: i32) -> GameOptions {
@@ -1857,6 +1881,21 @@ impl SkirmishLaunchSession {
 
     /// One playing human per occupied start, except in Cooperative where
     /// the mission still reserves both partners' scripted positions.
+    /// VERA: the seats that build an army's House, in row order: each
+    /// shared House's leader and each AI, with the person on it (`None` for
+    /// an AI). Spectators and players sharing another's start are left out.
+    pub fn army_seats(&self) -> Vec<(u8, Option<&str>)> {
+        let mut seats: Vec<_> = self
+            .humans_with_house_leaders()
+            .filter(|(index, human, leader)| index == leader && !human.is_observer())
+            .filter_map(|(_, human, _)| Some((human.raw_slot_index?, Some(human.name.as_str()))))
+            .chain(self.opponents.iter().map(|ai| (ai.raw_slot_index, None)))
+            .collect();
+        seats.sort_unstable_by_key(|&(row, _)| row);
+        seats.dedup_by_key(|&mut (row, _)| row);
+        seats
+    }
+
     pub fn human_start_owners(&self) -> impl Iterator<Item = &SkirmishHumanSlot> {
         let cooperative = self.mode.class.uses_cooperative_setup();
         self.humans_with_house_leaders()
@@ -2116,23 +2155,31 @@ mod tests {
             .set_seat_credits(vec![
                 SeatCredits {
                     row: 3,
+                    player: None,
                     credits: 10950,
                 },
                 SeatCredits {
                     row: 0,
+                    player: Some("Host".into()),
                     credits: 9050,
                 },
             ])
             .unwrap();
         assert_eq!(options.seat_credits[0].row, 0);
-        assert_eq!(options.seat_starting_credits(Some(0)), 9050);
-        assert_eq!(options.seat_starting_credits(Some(3)), 10950);
-        assert_eq!(options.seat_starting_credits(Some(1)), 10000);
-        assert_eq!(options.seat_starting_credits(None), 10000);
+        assert_eq!(options.seat_starting_credits(Some(0), Some("Host")), 9050);
+        assert_eq!(options.seat_starting_credits(Some(3), None), 10950);
+        // Someone else seated there later gets the room's.
+        assert_eq!(options.seat_starting_credits(Some(0), Some("Guest")), 10000);
+        assert_eq!(options.seat_starting_credits(Some(3), Some("Guest")), 10000);
+        assert_eq!(options.seat_starting_credits(Some(1), None), 10000);
+        assert_eq!(options.seat_starting_credits(None, Some("Host")), 10000);
         let sent = serde_json::to_value(&options).unwrap();
         assert_eq!(
             sent["seat_credits"],
-            serde_json::json!([{"row": 0, "credits": 9050}, {"row": 3, "credits": 10950}])
+            serde_json::json!([
+                {"row": 0, "player": "Host", "credits": 9050},
+                {"row": 3, "credits": 10950}
+            ])
         );
         assert_eq!(
             serde_json::from_value::<SkirmishLaunchOptions>(sent.clone()).unwrap(),
@@ -2143,6 +2190,7 @@ mod tests {
             serde_json::json!([{"row": 120, "credits": 1}]),
             serde_json::json!([{"row": 1, "credits": -1}]),
             serde_json::json!([{"row": 1, "credits": MAX_SEAT_CREDITS + 1}]),
+            serde_json::json!([{"row": 1, "player": "", "credits": 1}]),
         ] {
             let mut sent = sent.clone();
             sent["seat_credits"] = bad;

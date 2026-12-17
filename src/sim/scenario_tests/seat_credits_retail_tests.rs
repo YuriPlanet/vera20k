@@ -36,6 +36,7 @@ fn each_seat_starts_with_its_own_credits() {
     launch.options.starting_credits = 10_000;
     launch.options.unit_count = 0;
     let player_row = launch.local_player().raw_slot_index.unwrap();
+    let player_name = launch.local_player().name.clone();
     let first_ai_row = launch.opponents[0].raw_slot_index;
     // `/hc -950` in a 1v1 between the player and the first AI; the second AI
     // keeps the room's Credits.
@@ -44,10 +45,12 @@ fn each_seat_starts_with_its_own_credits() {
         .set_seat_credits(vec![
             SeatCredits {
                 row: first_ai_row,
+                player: None,
                 credits: 10_950,
             },
             SeatCredits {
                 row: player_row,
+                player: Some(player_name),
                 credits: 9050,
             },
         ])

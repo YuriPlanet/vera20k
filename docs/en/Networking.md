@@ -1249,16 +1249,20 @@ rollback of the lobby refuses it again, which the host's game handles the same w
 
 A room's host can give players their own starting credits with the `/hc` chat
 command, for a handicap or a bid for a side or a start: `/hc 9050/10950` gives the
-players one amount each in seat order (spectators are passed over), `/hc -950` or
-`/hc +950` moves that much from the first of two players to the second or back, from
-the room's Credits, and `/hc off` gives everyone the room's Credits again. The line is
-never sent as chat; the host's chat log answers it. The amounts are exact, 0 to
-1,000,000, and stay when the room's Credits change. Each such player's roster row shows
-its credits after its name, and its House starts with them
-(`NormalizedSkirmishSlot::starting_credits`). They travel online as
-`launch.options.seat_credits` and on LAN as `body.room.options.seat_credits`, a list of
-`{row, credits}` by `raw_slot_index`, left out while empty, and a change retires the
-guests' acceptance. A lobby from before them refuses options that carry them; the host's
+players one amount each in seat order, `/hc -950` or `/hc +950` moves that much from
+the first of two players to the second or back, from the room's Credits, and `/hc off`
+gives everyone the room's Credits again. A player is a House: spectators are passed
+over, and players who share a start count once. The line is never sent as chat; the
+host's chat log answers it. The amounts are exact, 0 to 1,000,000, and stay when the
+room's Credits change. They belong to the seat while the same person (or an AI) sits
+there; whoever takes the seat later starts with the room's Credits. Each such player's
+roster row shows its credits after its name, and its House starts with them in place of
+the room's Credits (`NormalizedSkirmishSlot::starting_credits`); an AI's difficulty
+bonus still comes on top, as it does on the room's Credits. A cooperative mission
+ignores them. They travel online as `launch.options.seat_credits` and on LAN as
+`body.room.options.seat_credits`, a list of `{row, player, credits}` (`row` the
+`raw_slot_index`, `player` the person's name, left out for an AI), left out while
+empty; replays record them. A change retires the guests' acceptance. A lobby from before them refuses options that carry them; the host's
 game drops them first, says so and sends its options again
 (`lobby_refused_newest_option`).
 
