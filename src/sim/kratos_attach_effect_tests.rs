@@ -4524,3 +4524,130 @@ fn stand_same_house_syncs_to_the_master_owner() {
         "SameHouse with IsVirtualTurret follows the master's owner"
     );
 }
+
+fn direct_kratos_damage(sim: &mut Simulation, rules: &RuleSet, target: u64, damage: i32) {
+    let warhead = sim.intern("WH");
+    let hit = crate::sim::combat::EntityDamageEvent::direct_receiver(
+        target,
+        damage,
+        0,
+        crate::sim::combat::RAD_NO_ATTACKER,
+        None,
+        warhead,
+        crate::sim::combat::ReceiverCallFlags {
+            ignore_defenses: false,
+            arg6: false,
+        },
+    );
+    sim.commit_direct_damage_receiver(rules, None, hit, &mut FrameEffects::empty());
+}
+
+fn spawn_test_stand(sim: &mut Simulation, rules: &RuleSet, master: u64) -> u64 {
+    let attached = sim.kratos_ae_attach_one(
+        master,
+        "StandTest",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(master, rules, &mut FrameEffects::empty());
+    let stand = sim
+        .entities()
+        .iter_sorted()
+        .find(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "GIFT")
+        .map(|(id, _)| id)
+        .expect("stand spawned");
+    stand
+}
+
+#[test]
+fn stand_damage_from_master_splits_incoming_damage() {
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "[StandTest]\nDuration=-1\nStand.Type=GIFT\nStand.Immune=no\nStand.DamageFromMaster=0.5\n",
+    );
+    let stand = spawn_test_stand(&mut sim, &rules, target);
+    direct_kratos_damage(&mut sim, &rules, target, 100);
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(450),
+        "the master keeps the unshared half of the hit"
+    );
+    assert_eq!(
+        sim.entities().health(stand).map(|health| health.current()),
+        Some(50),
+        "the stand receives the shared half"
+    );
+    direct_kratos_damage(&mut sim, &rules, target, -40);
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(490),
+        "healing is not shared unless AllowShareRepair is enabled"
+    );
+    assert_eq!(
+        sim.entities().health(stand).map(|health| health.current()),
+        Some(50)
+    );
+}
+
+#[test]
+fn stand_damage_to_master_and_immune_handle_stand_receiver() {
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "[StandTest]\nDuration=-1\nStand.Type=GIFT\nStand.Immune=no\nStand.DamageToMaster=0.5\n",
+    );
+    let stand = spawn_test_stand(&mut sim, &rules, target);
+    direct_kratos_damage(&mut sim, &rules, stand, 100);
+    assert_eq!(
+        sim.entities().health(stand).map(|health| health.current()),
+        Some(50),
+        "the stand keeps the unshared half of the hit"
+    );
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(450),
+        "the master receives the shared half"
+    );
+    if let Some(entity) = sim.entities_mut_for_test().get_mut(stand) {
+        let mut state = entity.take_kratos_attach_effects();
+        if let Some(link) = state.stand_link.as_mut() {
+            link.data.immune = true;
+        }
+        entity.set_kratos_attach_effects(state);
+    }
+    direct_kratos_damage(&mut sim, &rules, stand, 100);
+    assert_eq!(
+        sim.entities().health(stand).map(|health| health.current()),
+        Some(50),
+        "Immune zeroes damage on the stand"
+    );
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(450),
+        "Immune skips the transfer to the master"
+    );
+}
+
+#[test]
+fn ignore_stand_share_damage_warhead_skips_master_split() {
+    let (mut sim, rules, _firer, target) = scene(
+        "IgnoreStandShareDamage=yes\n",
+        "[StandTest]\nDuration=-1\nStand.Type=GIFT\nStand.Immune=no\nStand.DamageFromMaster=0.5\n",
+    );
+    let stand = spawn_test_stand(&mut sim, &rules, target);
+    direct_kratos_damage(&mut sim, &rules, target, 100);
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(400),
+        "the master takes the full hit"
+    );
+    assert_eq!(
+        sim.entities().health(stand).map(|health| health.current()),
+        Some(100),
+        "the stand receives no share"
+    );
+}

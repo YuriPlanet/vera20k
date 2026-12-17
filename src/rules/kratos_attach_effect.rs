@@ -5435,6 +5435,9 @@ pub struct KratosAeWarhead {
     pub affect_in_air: bool,
     pub affect_shooter: bool,
     pub affect_stand: bool,
+    /// `WarheadTypeExt.TypeData.IgnoreStandShareDamage` (`WarheadTypeExt.h:173,235`):
+    /// skip `Stand::OnReceiveDamage_Stand` damage sharing for this warhead.
+    pub ignore_stand_share_damage: bool,
     pub max_attach_techno: i32,
     pub max_attach_bullet: i32,
 }
@@ -5446,6 +5449,7 @@ impl Default for KratosAeWarhead {
             affect_in_air: true,
             affect_shooter: true,
             affect_stand: false,
+            ignore_stand_share_damage: false,
             max_attach_techno: -1,
             max_attach_bullet: -1,
         }
@@ -5460,6 +5464,8 @@ impl KratosAeWarhead {
             affect_in_air: section.read_bool("AffectInAir", current.affect_in_air),
             affect_shooter: section.read_bool("AffectShooter", current.affect_shooter),
             affect_stand: section.read_bool("AffectStand", current.affect_stand),
+            ignore_stand_share_damage: section
+                .read_bool("IgnoreStandShareDamage", current.ignore_stand_share_damage),
             max_attach_techno: section
                 .read_int("CellSpread.MaxAttachTechno", current.max_attach_techno),
             max_attach_bullet: section

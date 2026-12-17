@@ -1380,6 +1380,7 @@ fn commit_entity(
     let mut caller_damage =
         super::receiver_call::ReceiverDamage::new(event.damage, event.damage_writeback);
     let mut kratos_immune_zero = false;
+    let mut kratos_stand_zero = false;
     let mut kratos_reaction_zero = false;
     'receiver: {
         let mut debug_event = if debug_damage_active {
@@ -1396,6 +1397,53 @@ fn commit_entity(
         } else {
             *event
         };
+        // Kratos `Stand.cpp:71..124`: `Stand::OnReceiveDamage_Stand` splits
+        // damage between a stand and its master before other receive hooks.
+        if rules.kratos() && !debug_event.receiver_flags.ignore_defenses && debug_event.damage != 0
+        {
+            let warhead_ignores_share = world
+                .interner
+                .warhead_type(debug_event.warhead_ref, rules)
+                .is_some_and(|warhead| warhead.kratos_attach_effect.ignore_stand_share_damage);
+            if !warhead_ignores_share {
+                let before = debug_event.damage;
+                let (remaining, shares) =
+                    crate::sim::kratos_attach_effect::kratos_stand_damage_shares(
+                        &world.substrate.entities,
+                        rules,
+                        debug_event.target_id,
+                        debug_event.damage,
+                    );
+                if remaining != before {
+                    debug_event.damage = remaining;
+                    caller_damage.write(&mut world.voxel_type_damage, rules, remaining);
+                    if remaining == 0 && before != 0 {
+                        kratos_stand_zero = true;
+                    }
+                }
+                for (share_target, share_damage) in shares {
+                    let nested = EntityDamageEvent::direct_receiver(
+                        share_target,
+                        share_damage,
+                        debug_event.distance_leptons,
+                        debug_event.attacker_id,
+                        debug_event.source_house,
+                        debug_event.warhead_ref,
+                        debug_event.receiver_flags,
+                    );
+                    let _ = commit_entity(
+                        world,
+                        run,
+                        &nested,
+                        frame,
+                        rules,
+                        overlay_registry,
+                        death,
+                        under_attack_events,
+                    );
+                }
+            }
+        }
         // Kratos `ImmuneEffect::OnReceiveDamage` zeroes positive damage for
         // warheads on the target's `Immune.AntiWarheads=` list (or off an
         // `Immune.AcceptWarheads=` list) and for the radiation / psychic /
@@ -1949,6 +1997,7 @@ fn commit_entity(
         // A module's 0 suppresses the minimum as the shield's does.
         let skip_low_damage_check = unkillable_clamp
             || kratos_immune_zero
+            || kratos_stand_zero
             || kratos_reaction_zero
             || decided_incoming == Some(0)
             || shield_receipt

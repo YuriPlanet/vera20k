@@ -477,7 +477,9 @@ source house from `Stand.Type`, placed at the `Stand.Offset` FLH offset rotated 
 `LockDirection`/`FreeDirection`, syncs the owner via `SameHouse` when `ReceiverOwn` or
 `IsVirtualTurret`, supports `SameAmmo` and `PromoteFromMaster`/`PromoteFromSpawnOwner`,
 syncs `ForceAttackMaster`, `AttackSource`, `SameTarget`/`SameLoseTarget`, `Targeting` LAND/AIR
-gates and `MobileFire` stop/guard missions, attaches `AttachEffects`/`AttachEffectsFromMaster`/
+gates and `MobileFire` stop/guard missions, splits incoming damage or repair by
+`DamageFromMaster`/`DamageToMaster` (`AllowShareRepair`), zeroes incoming damage on
+an `Immune` stand, and reads warhead `IgnoreStandShareDamage` to skip sharing, attaches `AttachEffects`/`AttachEffectsFromMaster`/
 `AttachEffectsFromSource`/`AttachEffectsFromSpawnOwner`, removes the stand on effect end or
 pause, and explodes or disappears on host death per `ExplodesWithMaster`; `Stand.Offset` shares
 the `IsOnWorld`/`IsOnTurret` rotation rules).
@@ -487,9 +489,8 @@ runtime consumers are not wired (`ECM`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, the "same side as firer" immunity particles, bullet-target
 attachment and `EffectData` dynamic activation gates such as `AffectWho` and
 `Powered`/`DeactiveWhenCivilian` on modules still waiting to be wired); `Stand` still lacks
-`VirtualUnit`/`Immune`/`ZOffset`/`SameTilter`/`SameMoving`/`StickOnFloor`/`IsTrain`/`Cabin*`/
+`VirtualUnit`/`ZOffset`/`SameTilter`/`SameMoving`/`StickOnFloor`/`IsTrain`/`Cabin*`/
 `SamePassengers`/`ExplodesWithRocket`, `UseMasterAmmo` shared consumption,
-`DamageFromMaster`/`DamageToMaster`/`AllowShareRepair` damage sharing and repair,
 `ExperienceToMaster`/`ExperienceToSpawnOwner`/`SelectToMaster` and command forwarding, and
 upstream's per-frame `UpdatePlacement(Remove)` stand non-occupancy behavior; `AttachFire.SimulateBurst` is wired, but Kratos `TrajectoryData.ReverseVelocity` (which sets the initial `FlipY` sign) is not parsed yet, so the initial mirror is always `+1`; `GiftBox` `InheritPassenger` (upstream v0.2.4 only parses/serializes it and uses it as a Host default, with no runtime consumer); `DamageReaction`/`DamageControl` DamageText UI is not wired (their `Anim`/`AnimFLH`/`AnimDelay` response animations now play). Reflected damage uses the
 direct-damage follow-up path with the C4 warhead and `ignore_defenses` rather than gamemd's

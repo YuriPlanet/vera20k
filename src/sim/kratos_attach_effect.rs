@@ -340,10 +340,22 @@ impl KratosAeStats {
     };
 }
 
+/// `TechnoStatus::pMyMaster` + `MyStandData` stored on a spawned Stand object.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeStandLink {
+    pub master: u64,
+    pub data: crate::rules::kratos_attach_effect::KratosAeStand,
+}
+
 /// All Kratos AE state of one object.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KratosAeState {
     pub instances: Vec<KratosAeInstance>,
+    /// Reverse link stored on a spawned Stand: `TechnoStatus::pMyMaster` and
+    /// `MyStandData` (`Stand.cpp:48..52`), needed by damage sharing, ammo,
+    /// command and selection hooks that receive the stand object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stand_link: Option<KratosAeStandLink>,
     #[serde(default)]
     pub delay_timers: Vec<KratosAeDelayTimer>,
     /// Whether the TechnoType-level attach groups have been seeded.
@@ -374,6 +386,7 @@ impl Default for KratosAeState {
     fn default() -> Self {
         Self {
             instances: Vec::new(),
+            stand_link: None,
             delay_timers: Vec::new(),
             initial_attach_done: false,
             passenger_ids: Vec::new(),
@@ -391,6 +404,7 @@ impl Default for KratosAeState {
 impl KratosAeState {
     pub fn is_empty(&self) -> bool {
         self.instances.is_empty()
+            && self.stand_link.is_none()
             && self.delay_timers.is_empty()
             && !self.initial_attach_done
             && !self.attack_beacon_recruited
@@ -1360,6 +1374,68 @@ pub(crate) fn kratos_entity_alive(entities: &EntityStore, id: u64) -> bool {
     entities
         .get_with_core(id)
         .is_some_and(|(entity, core)| entity_alive(entity, &core))
+}
+
+/// `Stand.cpp::OnReceiveDamage_Stand` (`Stand.cpp:71..124`): split one
+/// receiver call's damage between a Stand and its master. Returns the damage
+/// kept by this receiver plus the nested receiver calls to apply afterwards.
+pub(crate) fn kratos_stand_damage_shares(
+    entities: &EntityStore,
+    rules: &RuleSet,
+    target_id: u64,
+    damage: i32,
+) -> (i32, Vec<(u64, i32)>) {
+    if damage == 0 {
+        return (damage, Vec::new());
+    }
+    let Some(entity) = entities.get(target_id) else {
+        return (damage, Vec::new());
+    };
+    let state = entity.kratos_attach_effects();
+    if let Some(link) = state.stand_link.as_ref() {
+        let data = &link.data;
+        if damage < 0 && !data.allow_share_repair {
+            return (damage, Vec::new());
+        }
+        if data.immune {
+            return (0, Vec::new());
+        }
+        if data.damage_to_master > 0.0 && kratos_entity_alive(entities, link.master) {
+            let to = (f64::from(damage) * data.damage_to_master) as i32;
+            return (damage - to, vec![(link.master, to)]);
+        }
+        return (damage, Vec::new());
+    }
+    let types = rules.kratos_attach_effect_types().types();
+    let mut remaining = damage;
+    let mut shares = Vec::new();
+    for instance in &state.instances {
+        if !instance.started || instance.ended {
+            continue;
+        }
+        let Some(stand_id) = instance.stand_id else {
+            continue;
+        };
+        let Some(stand) = types
+            .get(instance.type_index)
+            .map(|effect| &effect.residual.stand)
+        else {
+            continue;
+        };
+        if !stand.enabled || stand.immune || stand.damage_from_master <= 0.0 {
+            continue;
+        }
+        if remaining < 0 && !stand.allow_share_repair {
+            continue;
+        }
+        if !kratos_entity_alive(entities, stand_id) {
+            continue;
+        }
+        let to = (f64::from(remaining) * stand.damage_from_master) as i32;
+        remaining -= to;
+        shares.push((stand_id, to));
+    }
+    (remaining, shares)
 }
 
 fn resolve_kratos_number(
@@ -7254,6 +7330,12 @@ impl Simulation {
         if explode {
             self.queue_kratos_c4_damage(stand_id, None, rules);
         } else {
+            if let Some(entity) = self.substrate.entities.get_mut(stand_id) {
+                let mut state = entity.take_kratos_attach_effects();
+                if state.stand_link.take().is_some() {
+                    entity.set_kratos_attach_effects(state);
+                }
+            }
             self.substrate
                 .call_follow_ups
                 .push(crate::sim::world::CallFollowUp::Teardown(
@@ -7728,6 +7810,14 @@ impl Simulation {
             if let Some(instance) = state.instances.get_mut(action.instance) {
                 instance.stand_id = Some(stand_id);
             }
+            entity.set_kratos_attach_effects(state);
+        }
+        if let Some(entity) = self.substrate.entities.get_mut(stand_id) {
+            let mut state = entity.take_kratos_attach_effects();
+            state.stand_link = Some(KratosAeStandLink {
+                master: action.host,
+                data: action.data.clone(),
+            });
             entity.set_kratos_attach_effects(state);
         }
         let is_building = matches!(
