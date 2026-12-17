@@ -244,6 +244,7 @@ fn pose_matrices(declared: &DeclaredModel, pose: &ModelUnitPose) -> [glam::Mat4;
 /// Draw the admitted model shadow, then its body on the same frame.
 pub(super) fn emit_model_unit(
     scene: &UnitScene<'_>,
+    models: &mut crate::render::model_draw::ModelFrame,
     declared: &Arc<DeclaredModel>,
     pose: ModelUnitPose,
     draw: ModelUnitDraw<'_>,
@@ -261,7 +262,7 @@ pub(super) fn emit_model_unit(
         frames: model_frames(draw.entity, &declared.model, pose.gun),
         light: ModelLight::Unit,
     };
-    let Some(image) = scene.caches.models().borrow_mut().request(request) else {
+    let Some(image) = models.request(request) else {
         return;
     };
     let [x, y, width, height] = image.rect;
@@ -277,7 +278,7 @@ pub(super) fn emit_model_unit(
         scene.frame.high_terrain_lift(),
     );
     if let Some(shadow) = shadow {
-        emit_model_shadow(scene, declared, draw.entity, shadow, depth, pieces);
+        emit_model_shadow(scene, models, declared, draw.entity, shadow, depth, pieces);
     }
     // The drawn rectangle is the composite's, so the sinking waterline is
     // captured from it as from the voxel composite's (`0x0073BEA4`).
@@ -344,6 +345,7 @@ pub(super) fn emit_model_unit(
 /// read as the voxel stencil's (`0x00707280`'s blit, gradient Vertical).
 fn emit_model_shadow(
     scene: &UnitScene<'_>,
+    models: &mut crate::render::model_draw::ModelFrame,
     declared: &Arc<DeclaredModel>,
     entity: &crate::app::presentation::frame::ObjectRecord,
     shadow: ModelShadowDraw,
@@ -360,7 +362,7 @@ fn emit_model_shadow(
         considered_aircraft: shadow.considered_aircraft,
         nodes: ModelNodes::Unit,
     };
-    let Some(image) = scene.caches.models().borrow_mut().request_shadow(request) else {
+    let Some(image) = models.request_shadow(request) else {
         return;
     };
     let [x, y, width, height] = image.rect;

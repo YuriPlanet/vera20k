@@ -145,7 +145,6 @@ impl Patriot {
             lighting: &lighting,
             house_colors: &colors,
             building_zshape: None,
-            model_frame: None,
         };
         let order = NativeDisplayOrder::from_world(&self.runtime.simulation, None);
         let mut planned = PlannedObjects::default();

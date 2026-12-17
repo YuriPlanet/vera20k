@@ -76,6 +76,7 @@ fn building_voxel_parts_follow_native_frames_order_and_translation() {
             .any(|state| state.as_i64().unwrap() != 0);
         let mut pieces = Vec::new();
         emit_building_turret_vxl(
+            &mut Default::default(),
             &atlas,
             &mut VoxelImageCache::default(),
             None,
@@ -248,6 +249,7 @@ fn retail_building_guns_draw_the_native_crop_at_the_native_origin() {
         }
         let mut pieces = Vec::new();
         emit_building_turret_vxl(
+            &mut Default::default(),
             &atlas,
             &mut VoxelImageCache::default(),
             None,
@@ -318,6 +320,7 @@ fn building_voxel_guns_seed_their_blit_z_with_turret_anim_z_adjust() {
     for (anim_z_adjust, lift_px) in [(0, 0), (-60, 0), (-60, 7), (0, 7)] {
         let mut pieces = Vec::new();
         emit_building_turret_vxl(
+            &mut Default::default(),
             &atlas,
             &mut VoxelImageCache::default(),
             None,
@@ -418,6 +421,7 @@ fn building_voxel_turret_sets_view_clip_flag_only_on_uncached_or_miss_draws() {
                 recoil_active: bool| {
         let mut pieces = Vec::new();
         emit_building_turret_vxl(
+            &mut Default::default(),
             &atlas,
             cache,
             None,

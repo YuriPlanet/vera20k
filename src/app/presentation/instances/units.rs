@@ -178,20 +178,16 @@ impl VoxelDrawer {
 
 /// What a part draw needs to render outside the selected model's atlas style.
 pub(crate) struct DepthTestedImages<'a> {
-    /// The owner's cell (`UnitFrameCaches::poses`).
-    pub pose_cache: &'a std::cell::RefCell<crate::render::unit_pose_cache::VxlPoseFrameCache>,
     pub assets: &'a crate::assets::asset_manager::AssetManager,
     pub rules: Option<&'a crate::rules::ruleset::RuleSet>,
 }
 
 impl<'a> DepthTestedImages<'a> {
     pub(super) fn of(
-        vxl_pose_frame_cache: &'a std::cell::RefCell<VxlPoseFrameCache>,
         rules: Option<&'a crate::rules::ruleset::RuleSet>,
         process_assets: &'a ProcessAssets,
     ) -> Option<Self> {
         Some(Self {
-            pose_cache: vxl_pose_frame_cache,
             assets: process_assets.manager()?,
             rules,
         })
@@ -204,6 +200,7 @@ impl<'a> DepthTestedImages<'a> {
     /// [`PartRender::live`]: crate::render::voxel_image_cache::PartRender::live
     pub(super) fn render_live(
         &self,
+        poses: &mut VxlPoseFrameCache,
         render: crate::render::voxel_image_cache::PartRender,
         depth: &mut crate::render::vxl_raster::DepthMap,
         key: &UnitSpriteKey,
@@ -218,9 +215,7 @@ impl<'a> DepthTestedImages<'a> {
         } else {
             crate::render::unit_pose_cache::LivePage::None
         };
-        self.pose_cache
-            .borrow_mut()
-            .render_live(self.assets, self.rules, key, tilt, depth, page)
+        poses.render_live(self.assets, self.rules, key, tilt, depth, page)
     }
 }
 
@@ -243,6 +238,7 @@ pub(super) struct VoxelPartDraw {
 ///
 /// [`VoxelImageCache`]: crate::render::voxel_image_cache::VoxelImageCache
 pub(super) fn cached_part_entry(
+    poses: &mut VxlPoseFrameCache,
     images: &mut crate::render::voxel_image_cache::VoxelImageCache,
     atlas: &crate::render::unit_atlas::UnitAtlas,
     depth_tested_images: Option<&DepthTestedImages<'_>>,
@@ -255,17 +251,12 @@ pub(super) fn cached_part_entry(
     // Entry-only component fixtures have no model and retain their drawer's
     // matching atlas style. Production admission always installs the model.
     let atlas_style = atlas.raster_style(&drawn).unwrap_or(drawer.use_buffer);
-    let variant = |depth_tested: bool| {
+    let variant = |poses: &mut VxlPoseFrameCache, depth_tested: bool| {
         let images = depth_tested_images.filter(|_| depth_tested != atlas_style)?;
-        images.pose_cache.borrow_mut().render_styled(
-            images.assets,
-            images.rules,
-            &drawn,
-            depth_tested,
-        )
+        poses.render_styled(images.assets, images.rules, &drawn, depth_tested)
     };
-    let live = |render, depth: &mut _, page| {
-        depth_tested_images?.render_live(render, depth, &drawn, None, page)
+    let live = |poses: &mut VxlPoseFrameCache, render, depth: &mut _, page| {
+        depth_tested_images?.render_live(poses, render, depth, &drawn, None, page)
     };
     let size = entry.native_size();
     let (depth_tested, stale, bit_blit) = match image.filter(|_| !drawer.disable_voxel_cache) {
@@ -276,11 +267,11 @@ pub(super) fn cached_part_entry(
                 drawer.use_buffer,
                 key.barrel_pitch,
                 size,
-                |render, depth| match live(render, depth, LivePage::Retained) {
+                |render, depth| match live(poses, render, depth, LivePage::Retained) {
                     Some((stale, bytes)) => (Some(stale), bytes),
                     None => (
                         None,
-                        variant(render.depth_tested).map_or_else(
+                        variant(poses, render.depth_tested).map_or_else(
                             || atlas.pool_bytes(&drawn).unwrap_or(0),
                             |(_, bytes)| bytes,
                         ),
@@ -294,7 +285,7 @@ pub(super) fn cached_part_entry(
             let stale = depth_tested_images
                 .filter(|_| render.live)
                 .and_then(|live| {
-                    live.pose_cache.borrow_mut().uncached_body(
+                    poses.uncached_body(
                         live.assets,
                         live.rules,
                         &drawn,
@@ -319,7 +310,7 @@ pub(super) fn cached_part_entry(
             bit_blit,
         });
     }
-    let (entry, _) = variant(depth_tested)?;
+    let (entry, _) = variant(poses, depth_tested)?;
     Some(VoxelPartDraw {
         entry,
         source: UnitTextureSource::Styled(entry.page),
@@ -712,7 +703,7 @@ pub(super) fn body_sort_depth(
 /// Atlas pages select textures only; they never replace native member order.
 pub fn build_unit_instances(
     platform: &PlatformState,
-    renderer: &RendererState,
+    renderer: &mut RendererState,
     screen: &GameScreen,
     match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -728,6 +719,7 @@ pub fn build_unit_instances(
         return;
     };
     let Some(mut visit) = unit_visitor(
+        &frame,
         platform,
         renderer,
         screen,
@@ -740,7 +732,7 @@ pub fn build_unit_instances(
         return;
     };
     for (entity, band) in super::helpers::drawn_display_entities(&frame) {
-        visit(objects, entity, band, None);
+        visit(&mut renderer.unit_frame, objects, entity, band, None);
     }
 }
 
@@ -749,8 +741,9 @@ pub fn build_unit_instances(
 /// order, so each voxel render meets the buffers the render before it left
 /// ([`crate::render::voxel_image_cache`]).
 pub(crate) fn unit_visitor<'a>(
+    frame: &'a crate::app::presentation::frame::PresentationFrame,
     platform: &'a PlatformState,
-    renderer: &'a RendererState,
+    renderer: &RendererState,
     screen: &'a GameScreen,
     match_state: PresentationMatch<'a>,
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
@@ -759,18 +752,18 @@ pub(crate) fn unit_visitor<'a>(
     display_order: &'a NativeDisplayOrder,
 ) -> Option<
     impl FnMut(
+        &mut crate::app::renderer_state::UnitFrameCaches,
         &mut PlannedObjects,
         &crate::app::presentation::frame::ObjectRecord,
         EntityDrawBand,
         Option<&mut super::shp::ShpVisit<'_>>,
-    ) + 'a,
+    )
+    + 'a
+    + use<'a>,
 > {
     let runtime = match_state.sim_runtime.presentation()?;
     let sim = &runtime.simulation;
     let atlas = match_state.match_presentation.atlases().unit_atlas()?;
-    let frame = match_state
-        .match_presentation
-        .frame(&match_state.sim_runtime)?;
     // Where the frame placed its buildings on high terrain: every sort row
     // and arm point below places them the same way.
     let high_terrain = frame.high_terrain_lift();
@@ -802,7 +795,7 @@ pub(crate) fn unit_visitor<'a>(
     let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
     match_state
         .match_presentation
-        .retain_frame_waterlines(&frame);
+        .retain_frame_waterlines(frame);
 
     let surface_view = crate::app::presentation::render::tactical_surface_line_viewport(
         platform,
@@ -832,24 +825,23 @@ pub(crate) fn unit_visitor<'a>(
     let mut pieces = Vec::new();
     let mut cargo_pieces = Vec::new();
     let scene = UnitScene {
-        caches: &renderer.unit_frame,
         presentation: match_state.match_presentation,
         runtime,
         rules,
         frame,
-        images: DepthTestedImages::of(renderer.unit_frame.poses(), rules, process_assets),
+        images: DepthTestedImages::of(rules, process_assets),
         atlas,
         clip_height: size[1],
     };
     Some(
-        move |objects: &mut PlannedObjects,
+        move |caches: &mut crate::app::renderer_state::UnitFrameCaches,
+              objects: &mut PlannedObjects,
               entity: &crate::app::presentation::frame::ObjectRecord,
               member_band: EntityDrawBand,
               shp_cargo: Option<&mut super::shp::ShpVisit<'_>>| {
             // One object's pieces: the visited member, or the cargo a Carryall
             // draws inside its own Draw_It (`carried`).
             let scene = &scene;
-            let frame = scene.frame.as_ref();
             let mut draw = |entity: &crate::app::presentation::frame::ObjectRecord,
                             carried: Option<CarriedDraw>,
                             pieces: &mut Vec<ObjectPieceInstance>|
@@ -1257,6 +1249,7 @@ pub(crate) fn unit_visitor<'a>(
                     );
                     super::model_units::emit_model_unit(
                         scene,
+                        caches.models_mut(),
                         declared,
                         super::model_units::ModelUnitPose {
                             tilt: match body {
@@ -1326,8 +1319,20 @@ pub(crate) fn unit_visitor<'a>(
                             extra,
                         });
                     emit_pose_sprite(
-                        scene, &geometry, pieces, entity, drawer, image, &key, tilt, body_point,
-                        interp_z, body_tint, body_light, draw_state,
+                        scene,
+                        caches.poses_mut(),
+                        &geometry,
+                        pieces,
+                        entity,
+                        drawer,
+                        image,
+                        &key,
+                        tilt,
+                        body_point,
+                        interp_z,
+                        body_tint,
+                        body_light,
+                        draw_state,
                     );
                 } else if ground_pose.is_some() || matches!(body, BodyDraw::Turret { .. }) {
                     let (turret_facing, barrel_elevation) = match body {
@@ -1345,6 +1350,7 @@ pub(crate) fn unit_visitor<'a>(
                         });
                     emit_turret_unit_sprites(
                         scene,
+                        caches.poses_mut(),
                         pictures,
                         no_shadow,
                         &geometry,
@@ -1397,7 +1403,8 @@ pub(crate) fn unit_visitor<'a>(
                         entry,
                         source: texture_source,
                         bit_blit,
-                    }) = voxel_part_entry(scene, drawer, Some(image), &key, None)
+                    }) =
+                        voxel_part_entry(scene, caches.poses_mut(), drawer, Some(image), &key, None)
                     {
                         let depth_y: f32 =
                             center_y + entry.offset_y + entry.pixel_size[1] + dock_depth_y_offset;
@@ -1416,7 +1423,7 @@ pub(crate) fn unit_visitor<'a>(
                             Some(geometry.depth_xyz),
                         ) as f32;
                         let ground_shadow = prepare_ground_unit_shadow(
-                            &mut scene.caches.poses().borrow_mut(),
+                            caches.poses_mut(),
                             match_state.match_presentation.voxel_images().flushes(),
                             atlas,
                             entity,
@@ -1516,6 +1523,7 @@ pub(crate) fn unit_visitor<'a>(
                 if declared_model.is_none() && pieces.len() > body_pieces_start {
                     emit_lifted_unit_shadow(
                         scene,
+                        caches.poses_mut(),
                         drawer,
                         entity,
                         type_str,
@@ -1568,6 +1576,7 @@ pub(crate) fn unit_visitor<'a>(
                     // at the same point.
                     if let Some(shp) = shp_cargo {
                         shp(
+                            caches,
                             super::shp::ShpDraw::Carried {
                                 carrier: drawn.body_point,
                                 light_at: drawn.light_at,
@@ -2128,6 +2137,7 @@ fn rocket_draw_key_bits(entity: &crate::app::presentation::frame::ObjectRecord) 
 /// holds.
 fn emit_pose_sprite(
     scene: &UnitScene<'_>,
+    poses: &mut VxlPoseFrameCache,
     geometry: &VehicleGeometry,
     pieces: &mut Vec<ObjectPieceInstance>,
     entity: &crate::app::presentation::frame::ObjectRecord,
@@ -2153,13 +2163,7 @@ fn emit_pose_sprite(
         || images.part_style(drawer.use_buffer),
         |stored| stored.depth_tested,
     );
-    let Some(clean) =
-        scene
-            .caches
-            .poses()
-            .borrow_mut()
-            .render(live.assets, rules, key, tilt, depth_tested)
-    else {
+    let Some(clean) = poses.render(live.assets, rules, key, tilt, depth_tested) else {
         return;
     };
     let size = clean.native_size();
@@ -2175,6 +2179,7 @@ fn emit_pose_sprite(
                     0,
                     size,
                     |render, depth| match live.render_live(
+                        poses,
                         render,
                         depth,
                         key,
@@ -2189,8 +2194,15 @@ fn emit_pose_sprite(
         }
         (None, None) => {
             let render = images.render_part(drawer.use_buffer, size);
-            live.render_live(render, images.depth_map(), key, Some(tilt), LivePage::Frame)
-                .map(|(stale, _)| stale)
+            live.render_live(
+                poses,
+                render,
+                images.depth_map(),
+                key,
+                Some(tilt),
+                LivePage::Frame,
+            )
+            .map(|(stale, _)| stale)
         }
     };
     drop(images);
@@ -2384,6 +2396,7 @@ fn slope_blend_for_render_state(
 /// uncached), else the stable image through its cache record `image`.
 fn voxel_part_entry(
     scene: &UnitScene<'_>,
+    poses: &mut VxlPoseFrameCache,
     drawer: VoxelDrawer,
     image: Option<crate::render::voxel_image_cache::VoxelImageKey>,
     key: &UnitSpriteKey,
@@ -2395,7 +2408,7 @@ fn voxel_part_entry(
     if let Some(pose) = ground_pose {
         let live = scene.images.as_ref()?;
         let tilt = crate::render::unit_atlas::PoseTilt::Ground(pose);
-        let clean = scene.caches.poses().borrow_mut().render(
+        let clean = poses.render(
             live.assets,
             rules,
             key,
@@ -2405,6 +2418,7 @@ fn voxel_part_entry(
         let render = images.render_part(drawer.use_buffer, clean.native_size());
         let entry = live
             .render_live(
+                poses,
                 render,
                 images.depth_map(),
                 key,
@@ -2419,6 +2433,7 @@ fn voxel_part_entry(
         });
     }
     cached_part_entry(
+        poses,
         &mut images,
         atlas,
         scene.images.as_ref(),
@@ -2531,11 +2546,10 @@ fn composite_draw_bounds(
 /// Resources bound once when a unit pass starts. Every sprite, shadow and
 /// model reads the same presentation frame and tactical clip height.
 pub(super) struct UnitScene<'a> {
-    pub(super) caches: &'a crate::app::renderer_state::UnitFrameCaches,
     pub(super) presentation: &'a MatchPresentationState,
     pub(super) rules: Option<&'a crate::rules::ruleset::RuleSet>,
     runtime: &'a crate::sim::runtime::SimRuntime,
-    pub(super) frame: std::sync::Arc<crate::app::presentation::frame::PresentationFrame>,
+    pub(super) frame: &'a crate::app::presentation::frame::PresentationFrame,
     images: Option<DepthTestedImages<'a>>,
     atlas: &'a crate::render::unit_atlas::UnitAtlas,
     clip_height: f32,
@@ -2545,7 +2559,7 @@ impl UnitScene<'_> {
     pub(super) fn depth_world(&self) -> super::foot_depth::DepthWorld<'_> {
         super::foot_depth::DepthWorld {
             runtime: Some(self.runtime),
-            frame: Some(&self.frame),
+            frame: Some(self.frame),
         }
     }
 
@@ -2578,6 +2592,7 @@ impl UnitScene<'_> {
 /// (`hd_units`), draw in place of the voxel images.
 fn emit_turret_unit_sprites(
     scene: &UnitScene<'_>,
+    poses: &mut VxlPoseFrameCache,
     pictures: Option<(ShpSpriteEntry, Option<ShpSpriteEntry>)>,
     no_shadow: bool,
     geometry: &VehicleGeometry,
@@ -2702,7 +2717,7 @@ fn emit_turret_unit_sprites(
     let body_image = ground_pose
         .is_none()
         .then(|| VoxelImageKey::new(VoxelCache::Body, body_key.clone()));
-    let body_entry_opt = voxel_part_entry(scene, drawer, body_image, &body_key, ground_pose)
+    let body_entry_opt = voxel_part_entry(scene, poses, drawer, body_image, &body_key, ground_pose)
         .map(|part| (part.entry, part.source));
     let entity_depth_y: f32 = match body_entry_opt {
         Some((e, _)) => center_y + e.offset_y + e.pixel_size[1] + dock_depth_y_offset,
@@ -2728,12 +2743,12 @@ fn emit_turret_unit_sprites(
         (&barrel_key, barrel_image, [barrel_ox, barrel_oy]),
     )
     .map(|(key, image, offset)| {
-        voxel_part_entry(scene, drawer, image, key, ground_pose)
+        voxel_part_entry(scene, poses, drawer, image, key, ground_pose)
             .map(|part| (part.entry, part.source, offset))
     });
     let turret_layers = || turret_layers.iter().flatten().copied();
     let ground_shadow = prepare_ground_unit_shadow(
-        &mut scene.caches.poses().borrow_mut(),
+        poses,
         scene.presentation.voxel_images().flushes(),
         atlas,
         entity,

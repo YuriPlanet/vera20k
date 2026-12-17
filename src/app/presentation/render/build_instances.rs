@@ -223,7 +223,11 @@ fn convenience_info_lines_admitted(
 /// The SHP visitor, as the unit visitor draws a Carryall's SHP cargo with it.
 fn shp_cargo<'a, V>(shp: &'a mut Option<V>) -> Option<&'a mut instances::ShpVisit<'a>>
 where
-    V: FnMut(instances::ShpDraw<'_>, &crate::app::presentation::frame::ObjectRecord) + 'a,
+    V: FnMut(
+            &mut crate::app::renderer_state::UnitFrameCaches,
+            instances::ShpDraw<'_>,
+            &crate::app::presentation::frame::ObjectRecord,
+        ) + 'a,
 {
     shp.as_mut()
         .map(|visit| visit as &mut instances::ShpVisit<'a>)
@@ -232,7 +236,7 @@ where
 pub(super) fn build_world_instances(
     platform: &PlatformState,
     config: &crate::app::config::Config,
-    renderer: &RendererState,
+    renderer: &mut RendererState,
     diag: &DiagnosticsState,
     screen: &GameScreen,
     match_state: &mut PresentationMatchMut<'_>,
@@ -378,7 +382,7 @@ pub(super) fn build_world_instances(
     let objects_started = Instant::now();
     {
         let images = match_state.match_presentation.voxel_images();
-        let mut poses = renderer.unit_frame.poses().borrow_mut();
+        let poses = renderer.unit_frame.poses_mut();
         poses.release_dropped(images.generation(), || images.stale_pages().collect());
         poses.begin_frame();
     }
@@ -410,6 +414,7 @@ pub(super) fn build_world_instances(
             local_owner.as_deref(),
         );
         let mut units = instances::unit_visitor(
+            frame,
             platform,
             renderer,
             screen,
@@ -456,6 +461,7 @@ pub(super) fn build_world_instances(
             shp_inputs.as_ref().map(|input| input.building_viewport),
         );
         use crate::app::presentation::display_members::ObjectKind;
+        let caches = &mut renderer.unit_frame;
         for member in frame
             .display_members(&runtime.simulation)
             .objects(Some(window))
@@ -474,10 +480,10 @@ pub(super) fn build_world_instances(
                                 let mut scratch =
                                     super::draw_plan_lowering::PlannedObjects::default();
                                 if let Some(visit) = units.as_mut() {
-                                    visit(&mut scratch, entity, band, shp_cargo(&mut shp));
+                                    visit(caches, &mut scratch, entity, band, shp_cargo(&mut shp));
                                 }
                                 if let Some(visit) = shp.as_mut() {
-                                    visit(instances::ShpDraw::Member(&mut scratch), entity);
+                                    visit(caches, instances::ShpDraw::Member(&mut scratch), entity);
                                 }
                                 scratch.is_empty()
                             });
@@ -491,13 +497,13 @@ pub(super) fn build_world_instances(
                 }
                 ObjectKind::Debris => {
                     if let Some(visit) = debris.as_mut() {
-                        visit(objects, member.id);
+                        visit(caches, objects, member.id);
                     }
                     continue;
                 }
                 ObjectKind::Bullet => {
                     if let Some(visit) = bullets.as_mut() {
-                        visit(objects, member.id);
+                        visit(caches, objects, member.id);
                     }
                     continue;
                 }
@@ -510,10 +516,10 @@ pub(super) fn build_world_instances(
             };
             // A Carryall's SHP cargo draws inside the Carryall's draw.
             if let Some(visit) = units.as_mut() {
-                visit(objects, entity, band, shp_cargo(&mut shp));
+                visit(caches, objects, entity, band, shp_cargo(&mut shp));
             }
             if let Some(visit) = shp.as_mut() {
-                visit(instances::ShpDraw::Member(objects), entity);
+                visit(caches, instances::ShpDraw::Member(objects), entity);
             }
         }
     }

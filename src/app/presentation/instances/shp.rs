@@ -81,10 +81,6 @@ pub(crate) struct ShpInputs<'a> {
     pub house_colors: &'a crate::map::houses::HouseColorMap,
     /// The loaded BUILDNGZ frame's offset in its canvas.
     pub building_zshape: Option<(i32, i32)>,
-    /// VERA-only, experimental (`docs/en/picture-model-art.md`): the frame's
-    /// model drawing, for a building whose voxel guns' art declares
-    /// `Model=`; None draws no model.
-    pub model_frame: Option<&'a std::cell::RefCell<crate::render::model_draw::ModelFrame>>,
 }
 
 /// `extra_light` is the class's
@@ -115,7 +111,7 @@ fn shp_body_tint(
 /// The production inputs; `local_owner` is the preferred local owner's name.
 pub(crate) fn shp_inputs<'a>(
     platform: &PlatformState,
-    renderer: &'a RendererState,
+    renderer: &RendererState,
     screen: &'a GameScreen,
     match_state: PresentationMatch<'a>,
     frame: &'a crate::app::presentation::frame::PresentationFrame,
@@ -150,11 +146,7 @@ pub(crate) fn shp_inputs<'a>(
         unit_atlas: presentation.atlases().unit_atlas(),
         voxel_images: presentation.voxel_images_cell(),
         zshape_skips: presentation.zshape_skips_cell(),
-        depth_tested_images: super::units::DepthTestedImages::of(
-            renderer.unit_frame.poses(),
-            rules,
-            process_assets,
-        ),
+        depth_tested_images: super::units::DepthTestedImages::of(rules, process_assets),
         camera,
         render_size: [
             renderer.render_width(screen),
@@ -170,7 +162,6 @@ pub(crate) fn shp_inputs<'a>(
         building_zshape: presentation
             .atlases().building_zshape()
             .map(|zshape| zshape.frame_offset),
-        model_frame: Some(renderer.unit_frame.models()),
     })
 }
 
@@ -334,8 +325,11 @@ pub(crate) enum ShpDraw<'a> {
 }
 
 /// A [`shp_visitor`], as the unit visitor calls it for an SHP cargo.
-pub(crate) type ShpVisit<'v> =
-    dyn FnMut(ShpDraw<'_>, &crate::app::presentation::frame::ObjectRecord) + 'v;
+pub(crate) type ShpVisit<'v> = dyn FnMut(
+        &mut crate::app::renderer_state::UnitFrameCaches,
+        ShpDraw<'_>,
+        &crate::app::presentation::frame::ObjectRecord,
+    ) + 'v;
 
 /// Whether this SHP body is drawing the Techno's disguise image rather than
 /// its ordinary type. Phobos marks the disguise context at `0x7060D6`; the
@@ -362,9 +356,10 @@ pub(crate) fn build_shp_instances_from_inputs(
     ground_objects: &mut PlannedObjects,
     ground_order: &NativeDisplayOrder,
 ) {
+    let mut caches = crate::app::renderer_state::UnitFrameCaches::default();
     let mut visit = shp_visitor(input, ground_order);
     for (entity, _) in super::helpers::drawn_display_entities(input.frame) {
-        visit(ShpDraw::Member(ground_objects), entity);
+        visit(&mut caches, ShpDraw::Member(ground_objects), entity);
     }
 }
 
@@ -383,7 +378,11 @@ pub(crate) fn build_shp_instances_from_inputs(
 pub(crate) fn shp_visitor<'a>(
     input: &'a ShpInputs<'a>,
     ground_order: &'a NativeDisplayOrder,
-) -> impl FnMut(ShpDraw<'_>, &crate::app::presentation::frame::ObjectRecord) + 'a {
+) -> impl FnMut(
+    &mut crate::app::renderer_state::UnitFrameCaches,
+    ShpDraw<'_>,
+    &crate::app::presentation::frame::ObjectRecord,
+) + 'a {
     let runtime = input.runtime;
     let sim = &runtime.simulation;
     let rules = Some(&runtime.resources.rules);
@@ -426,7 +425,9 @@ pub(crate) fn shp_visitor<'a>(
     // the plan allocates nothing once these have grown.
     let mut pieces = Vec::new();
     let mut building_pieces = Vec::new();
-    move |mut draw: ShpDraw<'_>, entity: &crate::app::presentation::frame::ObjectRecord| {
+    move |caches: &mut crate::app::renderer_state::UnitFrameCaches,
+          mut draw: ShpDraw<'_>,
+          entity: &crate::app::presentation::frame::ObjectRecord| {
         let stable_id = entity.stable_id();
         let (carrier, carried_light_at) = match &draw {
             ShpDraw::Carried {
@@ -1501,8 +1502,7 @@ pub(crate) fn shp_visitor<'a>(
                 .zip(rules)
                 .and_then(|(rules_obj, rules)| rules.building_gun_model(&rules_obj.id));
             if let Some(Some(model)) = gun_model
-                && let (Some(rules_obj), Some(rules), Some(frame)) =
-                    (object_type, rules, input.model_frame)
+                && let (Some(rules_obj), Some(rules)) = (object_type, rules)
                 && building_voxel_turret_visible(entity, rules_obj.artillary)
             {
                 let (tint, light) = crate::app::presentation::lighting::techno_effect_light(
@@ -1514,7 +1514,7 @@ pub(crate) fn shp_visitor<'a>(
                     crate::app::presentation::lighting::TechnoDraw::Voxel,
                 );
                 super::model_art::emit_building_gun_model(
-                    frame,
+                    caches.models_mut(),
                     rules,
                     &rules_obj.id,
                     model,
@@ -1564,6 +1564,7 @@ pub(crate) fn shp_visitor<'a>(
                         crate::app::presentation::lighting::TechnoDraw::Voxel,
                     );
                 emit_building_turret_vxl(
+                    caches.poses_mut(),
                     unit_atlas,
                     &mut input.voxel_images.borrow_mut(),
                     input.depth_tested_images.as_ref(),
@@ -2043,6 +2044,7 @@ pub(super) fn building_gun_frames(
 /// keeps the building's own sort depth. Folding the adjustment into the sort key
 /// instead would pull the turret over units standing in front of the building.
 fn emit_building_turret_vxl(
+    poses: &mut crate::render::unit_pose_cache::VxlPoseFrameCache,
     unit_atlas: &crate::render::unit_atlas::UnitAtlas,
     voxel_images: &mut crate::render::voxel_image_cache::VoxelImageCache,
     depth_tested_images: Option<&super::units::DepthTestedImages<'_>>,
@@ -2124,6 +2126,7 @@ fn emit_building_turret_vxl(
             source,
             bit_blit,
         }) = super::units::cached_part_entry(
+            poses,
             voxel_images,
             unit_atlas,
             depth_tested_images,

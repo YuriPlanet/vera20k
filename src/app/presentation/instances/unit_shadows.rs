@@ -528,6 +528,7 @@ fn lifted_shadow_mask_parts(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_lifted_unit_shadow(
     scene: &UnitScene<'_>,
+    cache: &mut VxlPoseFrameCache,
     drawer: VoxelDrawer,
     entity: &ObjectRecord,
     type_id: &str,
@@ -604,7 +605,6 @@ pub(super) fn emit_lifted_unit_shadow(
     } else {
         let parts = lifted_shadow_mask_parts(pieces, picture_shadow_parts, body_anchor);
         let flushes = scene.presentation.voxel_images().flushes();
-        let mut cache = scene.caches.poses().borrow_mut();
         if pose.mask == UnitShadowMask::Retained {
             if !atlas.prepare_native_shadow_with(&key, flushes, |body| {
                 cache.stamp_shadow_parts(atlas, parts, body)

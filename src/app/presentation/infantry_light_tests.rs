@@ -246,7 +246,6 @@ fn shp_body_in_view(
             lighting: light,
             house_colors: &colors,
             building_zshape: None,
-            model_frame: None,
         },
         &mut draws,
         frame.display_order(),

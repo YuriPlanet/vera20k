@@ -17,7 +17,6 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use std::cell::RefCell;
 use std::sync::Arc;
 
 use crate::app::presentation::render::draw_plan_lowering::{
@@ -71,7 +70,7 @@ struct PoseDraw {
 /// page entry: its anchor-relative rectangle as the entry's offset and size.
 /// None when the frame has no room or the pose draws nothing.
 fn model_entry(
-    frame: &RefCell<ModelFrame>,
+    frame: &mut ModelFrame,
     model: &Arc<DeclaredModel>,
     matrices: [glam::Mat4; 3],
     draw: PoseDraw,
@@ -84,7 +83,7 @@ fn model_entry(
         frames: draw.frames,
         light: draw.light,
     };
-    let image = frame.borrow_mut().request_nodes(pose, draw.nodes)?;
+    let image = frame.request_nodes(pose, draw.nodes)?;
     Some(entry_of(image))
 }
 
@@ -139,7 +138,7 @@ pub(super) struct BuildingGunDraw {
 /// `0x0043E2FA`), each modulo its clip's frame count, so `body` and
 /// `barrel` are posed by their clips as a unit's parts are.
 pub(super) fn emit_building_gun_model(
-    frame: &RefCell<ModelFrame>,
+    frame: &mut ModelFrame,
     rules: &RuleSet,
     type_id: &str,
     model: &Arc<DeclaredModel>,
@@ -215,7 +214,7 @@ pub(super) fn emit_building_gun_model(
 /// type's `Color=` scheme (`runtime_scheme`, two shade variants per Colors
 /// entry, as the VXL's remap row takes it).
 pub(super) fn projectile_model_entry(
-    frame: &RefCell<ModelFrame>,
+    frame: &mut ModelFrame,
     rules: &RuleSet,
     model: &Arc<DeclaredModel>,
     matrix: glam::Mat4,
@@ -253,7 +252,7 @@ pub(super) type DebrisImage = (ObjectTexture, UnitSpriteEntry);
 /// a mask for the SHP shadow edit. The body is None when the frame has no
 /// room for it.
 pub(super) fn voxel_anim_model_entry(
-    frame: &RefCell<ModelFrame>,
+    frame: &mut ModelFrame,
     rules: &RuleSet,
     model: &Arc<DeclaredModel>,
     shared: Option<ModelPart>,
@@ -281,7 +280,6 @@ pub(super) fn voxel_anim_model_entry(
         },
     )?;
     let shadow = frame
-        .borrow_mut()
         .request_shadow(ModelShadow {
             model: Arc::clone(model),
             matrix,

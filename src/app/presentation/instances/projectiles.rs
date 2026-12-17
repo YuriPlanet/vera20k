@@ -73,13 +73,17 @@ fn geometry(
 pub(crate) fn projectile_visitor<'a>(
     platform: &'a PlatformState,
     config: &'a crate::app::config::Config,
-    renderer: &'a RendererState,
+    renderer: &RendererState,
     screen: &'a GameScreen,
     match_state: PresentationMatch<'a>,
     process_assets: &'a ProcessAssets,
     settings: &'a RetailOptionsProfile,
     order: &'a NativeDisplayOrder,
-) -> Option<impl FnMut(&mut PlannedObjects, u64) + 'a> {
+) -> Option<
+    impl FnMut(&mut crate::app::renderer_state::UnitFrameCaches, &mut PlannedObjects, u64)
+    + 'a
+    + use<'a>,
+> {
     let rt = match_state.sim_runtime.presentation()?;
     let frame = match_state
         .match_presentation
@@ -114,104 +118,108 @@ pub(crate) fn projectile_visitor<'a>(
         crate::sim::intern::InternedId,
         crate::rules::house_colors::HouseColorIndex,
     > = Default::default();
-    Some(move |objects: &mut PlannedObjects, id: u64| {
-        let Some(projectile) = sim.projectiles().get(id) else {
-            return;
-        };
-        // The screen test reads only the position and everything up to it
-        // below only reads, so a bullet off the view stops here, before its
-        // type and its firer's colour are looked up by name.
-        if !projectile_in_view(projectile, admission) {
-            return;
-        }
-        let Some((kind, type_id)) = projectile.payload().projectile_type().and_then(|id| {
-            let kind = sim.interner().projectile_type(id, rules)?;
-            Some((kind, sim.interner().resolve(id)))
-        }) else {
-            return;
-        };
-        let scheme = projectile.firer_house().map_or(local_scheme, |house| {
-            *firer_schemes.entry(house).or_insert_with(|| {
-                house_colors
-                    .get(sim.interner().resolve(house))
-                    .copied()
-                    .unwrap_or(local_scheme)
-            })
-        });
-        let position = projectile.position();
-        // VERA's translucent fog: enemy bullets and their trails would outline
-        // an unseen firing position. Superweapon impact visuals are separate
-        // effect owners and stay visible.
-        if config.translucent_fog_enabled()
-            && !match_state.sandbox_full_visibility()
-            && super::helpers::translucent_fog_conceals_bullet(
-                sim,
-                &frame,
+    Some(
+        move |caches: &mut crate::app::renderer_state::UnitFrameCaches,
+              objects: &mut PlannedObjects,
+              id: u64| {
+            let Some(projectile) = sim.projectiles().get(id) else {
+                return;
+            };
+            // The screen test reads only the position and everything up to it
+            // below only reads, so a bullet off the view stops here, before its
+            // type and its firer's colour are looked up by name.
+            if !projectile_in_view(projectile, admission) {
+                return;
+            }
+            let Some((kind, type_id)) = projectile.payload().projectile_type().and_then(|id| {
+                let kind = sim.interner().projectile_type(id, rules)?;
+                Some((kind, sim.interner().resolve(id)))
+            }) else {
+                return;
+            };
+            let scheme = projectile.firer_house().map_or(local_scheme, |house| {
+                *firer_schemes.entry(house).or_insert_with(|| {
+                    house_colors
+                        .get(sim.interner().resolve(house))
+                        .copied()
+                        .unwrap_or(local_scheme)
+                })
+            });
+            let position = projectile.position();
+            // VERA's translucent fog: enemy bullets and their trails would outline
+            // an unseen firing position. Superweapon impact visuals are separate
+            // effect owners and stay visible.
+            if config.translucent_fog_enabled()
+                && !match_state.sandbox_full_visibility()
+                && super::helpers::translucent_fog_conceals_bullet(
+                    sim,
+                    &frame,
+                    projectile,
+                    [position.x, position.y, position.z],
+                    local_owner.as_deref(),
+                    viewer,
+                    super::helpers::effective_fog_of_war(sim, viewer),
+                )
+            {
+                return;
+            }
+            // VERA-only, experimental (docs/en/picture-model-art.md): a type whose
+            // `Image=` art declares `Model=` draws the model and never opens its
+            // VXL; a refused model draws nothing.
+            let model = kind
+                .voxel
+                .then(|| rules.projectile_model(&kind.id))
+                .flatten();
+            projectile_draw_instance_for_frame(
                 projectile,
-                [position.x, position.y, position.z],
-                local_owner.as_deref(),
-                viewer,
-                super::helpers::effective_fog_of_war(sim, viewer),
-            )
-        {
-            return;
-        }
-        // VERA-only, experimental (docs/en/picture-model-art.md): a type whose
-        // `Image=` art declares `Model=` draws the model and never opens its
-        // VXL; a refused model draws nothing.
-        let model = kind
-            .voxel
-            .then(|| rules.projectile_model(&kind.id))
-            .flatten();
-        projectile_draw_instance_for_frame(
-            projectile,
-            sim.session().binary_frame(),
-            ares,
-            kind,
-            type_id,
-            scheme,
-            scheme_rgb,
-            atlas,
-            terrain,
-            admission,
-            axis,
-            order,
-            objects,
-            // Bullet46B0C0 draws uncached in the style 0xB43180 holds.
-            |image, matrix| {
-                if let Some(model) = model {
-                    return super::model_art::projectile_model_entry(
-                        renderer.unit_frame.models(),
-                        rules,
-                        model?,
-                        matrix,
-                        kind.color_scheme(),
-                    );
-                }
-                let mut images = match_state.match_presentation.voxel_images_mut();
-                let mut cache = renderer.unit_frame.poses().borrow_mut();
-                let mut render = |depth_tested, depth| {
-                    cache.render_matrix(
-                        assets?,
-                        image,
-                        matrix,
-                        0,
-                        true,
-                        crate::render::vxl_raster::VxlLighting::Diffuse,
-                        depth_tested,
-                        depth,
-                    )
-                };
-                let clean = render(images.part_style(false), None)?;
-                let entry = if !images.render_part(false, clean.native_size()).stale {
-                    clean
-                } else {
-                    render(true, Some(images.depth_map()))?
-                };
-                Some((ObjectTexture::UnitPosePage(entry.page), entry))
-            },
-        );
-    })
+                sim.session().binary_frame(),
+                ares,
+                kind,
+                type_id,
+                scheme,
+                scheme_rgb,
+                atlas,
+                terrain,
+                admission,
+                axis,
+                order,
+                objects,
+                // Bullet46B0C0 draws uncached in the style 0xB43180 holds.
+                |image, matrix| {
+                    if let Some(model) = model {
+                        return super::model_art::projectile_model_entry(
+                            caches.models_mut(),
+                            rules,
+                            model?,
+                            matrix,
+                            kind.color_scheme(),
+                        );
+                    }
+                    let mut images = match_state.match_presentation.voxel_images_mut();
+                    let cache = caches.poses_mut();
+                    let mut render = |depth_tested, depth| {
+                        cache.render_matrix(
+                            assets?,
+                            image,
+                            matrix,
+                            0,
+                            true,
+                            crate::render::vxl_raster::VxlLighting::Diffuse,
+                            depth_tested,
+                            depth,
+                        )
+                    };
+                    let clean = render(images.part_style(false), None)?;
+                    let entry = if !images.render_part(false, clean.native_size()).stale {
+                        clean
+                    } else {
+                        render(true, Some(images.depth_map()))?
+                    };
+                    Some((ObjectTexture::UnitPosePage(entry.page), entry))
+                },
+            );
+        },
+    )
 }
 
 /// Shared production adapter used by full SHP/atlas/GPU native comparisons.

@@ -2549,7 +2549,7 @@ impl MoviesCapture {
         frame: u32,
         platform: &PlatformState,
         config: &crate::app::config::Config,
-        renderer: &RendererState,
+        renderer: &mut RendererState,
         shell_art: &ShellArt,
         frontend: &ShellFrontendView<'_>,
         loading: &ShellLoadingView<'_>,

@@ -440,7 +440,7 @@ pub(super) fn dispatch_draw_passes<S>(
         data,
     );
     let pool: &InstanceBufferPool = &renderer.instance_pool;
-    let pose_cache = renderer.unit_frame.poses().borrow();
+    let pose_cache = renderer.unit_frame.poses();
     let world_depth = renderer.depth_target.view().clone();
 
     // Everything from here to the screen-fixed chrome block is battlefield: it
@@ -580,7 +580,7 @@ pub(super) fn dispatch_draw_passes<S>(
                 data.fogged_objects,
                 match_state.match_presentation.atlases().overlay_atlas(),
                 match_state.match_presentation.atlases().unit_atlas(),
-                Some(&pose_cache),
+                Some(pose_cache),
                 match_state.match_presentation.atlases().sprite_atlas(),
                 match_state.match_presentation.atlases().palette_set(),
                 match_state
@@ -726,7 +726,7 @@ pub(super) fn dispatch_draw_passes<S>(
             &data.object_layers[2],
             match_state.match_presentation.atlases().overlay_atlas(),
             match_state.match_presentation.atlases().unit_atlas(),
-            Some(&pose_cache),
+            Some(pose_cache),
             match_state.match_presentation.atlases().sprite_atlas(),
             match_state.match_presentation.atlases().palette_set(),
             match_state
@@ -793,7 +793,7 @@ pub(super) fn dispatch_draw_passes<S>(
             &data.object_layers[layer],
             match_state.match_presentation.atlases().overlay_atlas(),
             match_state.match_presentation.atlases().unit_atlas(),
-            Some(&pose_cache),
+            Some(pose_cache),
             match_state.match_presentation.atlases().sprite_atlas(),
             match_state.match_presentation.atlases().palette_set(),
             match_state
@@ -860,7 +860,7 @@ pub(super) fn dispatch_draw_passes<S>(
         &data.object_layers[layer],
         match_state.match_presentation.atlases().overlay_atlas(),
         match_state.match_presentation.atlases().unit_atlas(),
-        Some(&pose_cache),
+        Some(pose_cache),
         match_state.match_presentation.atlases().sprite_atlas(),
         match_state.match_presentation.atlases().palette_set(),
         match_state
@@ -1354,7 +1354,6 @@ pub(super) fn dispatch_draw_passes<S>(
     if replay_hide_ui {
         return;
     }
-    drop(pose_cache);
     let surrender_overlay = prepare_surrender(renderer, match_state.as_view());
     let frame_depth = renderer.depth_target.view();
     let pool: &InstanceBufferPool = &renderer.instance_pool;

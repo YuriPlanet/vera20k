@@ -13,7 +13,7 @@ const CLEAR_PIXEL: [u8; 4] = [255, 0, 255, 255];
 
 pub(super) fn observe(
     platform: &PlatformState,
-    renderer: &RendererState,
+    renderer: &mut RendererState,
     frontend: &ShellFrontendView<'_>,
     match_state: &ShellMatchView<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -172,7 +172,7 @@ fn raster(
     });
     let view = texture.create_view(&Default::default());
     let mut encoder = gpu.device().create_command_encoder(&Default::default());
-    let pose = renderer.unit_frame.poses().borrow();
+    let pose = renderer.unit_frame.poses();
     let palette = match_presentation
         .atlases().palette_set()
         .context("aircraft palette absent")?;

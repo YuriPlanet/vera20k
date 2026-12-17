@@ -123,34 +123,33 @@ impl DepthTarget {
     }
 }
 
-/// This frame's unit pictures, made while the unit and building visitors
-/// draw. Both are `RefCell`s: the visitors, alive at once over the shared
-/// renderer, pose bodies and request models through them.
+/// The display walk lends these caches to one visitor at a time, in
+/// object order. Submission reads the pages after the walk finishes.
 #[derive(Default)]
 pub struct UnitFrameCaches {
     /// This frame's posed bodies: crash tilts and pitched rockets
     /// (`render::unit_pose_cache`).
-    poses: std::cell::RefCell<VxlPoseFrameCache>,
+    poses: VxlPoseFrameCache,
     /// VERA-only, experimental: this frame's declared models
     /// (`render::model_draw`), untouched while no type declares one.
-    models: std::cell::RefCell<ModelFrame>,
+    models: ModelFrame,
 }
 
 impl UnitFrameCaches {
-    /// This frame's posed bodies, which the visitors pose through.
-    pub fn poses(&self) -> &std::cell::RefCell<VxlPoseFrameCache> {
+    pub fn poses(&self) -> &VxlPoseFrameCache {
         &self.poses
     }
-
-    /// This frame's declared models, which the visitors request.
-    pub fn models(&self) -> &std::cell::RefCell<ModelFrame> {
-        &self.models
+    pub fn poses_mut(&mut self) -> &mut VxlPoseFrameCache {
+        &mut self.poses
+    }
+    pub fn models_mut(&mut self) -> &mut ModelFrame {
+        &mut self.models
     }
 
     /// This frame's HD voxel switches for its posed bodies:
     /// [`VxlPoseFrameCache::set_hd_switches`].
     pub fn set_hd_switches(&mut self, hd: crate::render::unit_pose_cache::HdSwitches) {
-        self.poses.get_mut().set_hd_switches(hd);
+        self.poses.set_hd_switches(hd);
     }
 
     /// Start the frame's models: [`ModelFrame::begin_frame`].
@@ -161,9 +160,7 @@ impl UnitFrameCaches {
         atlas: &mut crate::render::sprite_atlas::SpriteAtlas,
         camera_zoom: f32,
     ) {
-        self.models
-            .get_mut()
-            .begin_frame(device, batch, atlas, camera_zoom);
+        self.models.begin_frame(device, batch, atlas, camera_zoom);
     }
 
     /// Draw the images this frame posed, then the models it drew, before
@@ -175,19 +172,16 @@ impl UnitFrameCaches {
         assets: Option<&crate::assets::asset_manager::AssetManager>,
         encoder: &mut wgpu::CommandEncoder,
     ) {
-        self.poses
-            .get_mut()
-            .encode(gpu.device(), gpu.queue(), batch, encoder);
+        self.poses.encode(gpu.device(), gpu.queue(), batch, encoder);
         // VERA-only, experimental: the declared models this frame drew
         // (`render::model_draw`); nothing when it drew none.
         self.models
-            .get_mut()
             .encode(gpu.device(), gpu.queue(), assets, encoder);
     }
 
     /// How this frame's posed bodies were drawn.
     pub fn buffered_draws(&self) -> crate::render::unit_pose_cache::BufferedDraws {
-        self.poses.borrow().buffered_draws
+        self.poses.buffered_draws
     }
 
     /// Forget both: their images resolve through the RuleSet a new world

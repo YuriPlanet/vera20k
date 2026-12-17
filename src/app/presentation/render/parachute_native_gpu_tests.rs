@@ -249,7 +249,6 @@ impl Scene {
                 lighting: light,
                 house_colors: colors,
                 building_zshape: None,
-                model_frame: None,
             },
             &mut parents,
             &order,
