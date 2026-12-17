@@ -4966,6 +4966,231 @@ fn stand_death_weapon_owner_is_redirected_to_its_trainable_master() {
 }
 
 #[test]
+fn stand_stick_on_floor_snaps_grounded_stand_and_keeps_airborne_offset() {
+    let rules = stand_experience_rules(
+        "Stand.Offset=0,0,100\nStand.SameMoving=yes\nStand.StickOnFloor=yes\n",
+        "",
+    );
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_47);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let master = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("master");
+    let stand = spawn_test_stand(&mut sim, &rules, master);
+    let host_coord = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(master).unwrap().position,
+    );
+    let spawned_stand = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(stand).unwrap().position,
+    );
+    assert_eq!(
+        spawned_stand.z,
+        host_coord.z + 100,
+        "the spawn offset starts the Stand 100 leptons above its master"
+    );
+    let terrain = sim.map.resolved_terrain.as_ref();
+    let path_grid = sim.path_grid();
+    let stand_ground = crate::sim::movement::ground_pose::ground_surface_z_at(
+        [spawned_stand.x, spawned_stand.y],
+        false,
+        terrain,
+        path_grid,
+    )
+    .expect("flat test terrain has a ground surface");
+    sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+    let snapped = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(stand).unwrap().position,
+    );
+    assert_eq!(
+        snapped.z, stand_ground,
+        "a grounded master's Stand snaps to its own cell's floor"
+    );
+
+    if let Some(entity) = sim.entities_mut_for_test().get_mut(master) {
+        entity
+            .position
+            .put_location(crate::sim::sim_geo::DriveCoord {
+                x: host_coord.x,
+                y: host_coord.y,
+                z: host_coord.z + 200,
+            });
+    }
+    sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+    let airborne_stand = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(stand).unwrap().position,
+    );
+    assert_eq!(
+        airborne_stand.z,
+        host_coord.z + 300,
+        "an airborne master keeps the Stand's full FLH Z offset"
+    );
+}
+
+#[test]
+fn stand_same_tilter_copies_master_tilt_and_rotates_by_facing() {
+    let rules = stand_experience_rules(
+        "Stand.FreeDirection=yes\nStand.Offset=0,0,0\nStand.SameTilter=yes\n",
+        "",
+    );
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_48);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let master = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("master");
+    let stand = spawn_test_stand(&mut sim, &rules, master);
+    let frame = sim.session.binary_frame();
+    let east = crate::util::direction_tables::facing16_between([0, 0], [100, 0]);
+    if let Some((entity, body)) = sim.substrate.entities.get_mut_with_body_facing(master) {
+        body.snap(east, frame);
+        if let Some(barrel) = entity.barrel_facing.as_mut() {
+            barrel.snap(east, frame);
+        }
+        entity
+            .rocking_mut()
+            .set_angles_native_for_test([0.25, -0.5]);
+    }
+    if let Some((entity, body)) = sim.substrate.entities.get_mut_with_body_facing(stand) {
+        body.snap(east, frame);
+        if let Some(barrel) = entity.barrel_facing.as_mut() {
+            barrel.snap(east, frame);
+        }
+        let rocking = entity.rocking_mut();
+        rocking.set_angles_native_for_test([9.0, 9.0]);
+        rocking.set_vel_sideways_native(crate::util::native_x87::NativeF32Bits::from_bits(
+            1.0f32.to_bits(),
+        ));
+        rocking.set_vel_forwards_native(crate::util::native_x87::NativeF32Bits::from_bits(
+            2.0f32.to_bits(),
+        ));
+    }
+    sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+    let master_bits = sim
+        .entities()
+        .get(master)
+        .unwrap()
+        .rocking()
+        .unwrap()
+        .native_bits();
+    let stand_bits = sim
+        .entities()
+        .get(stand)
+        .unwrap()
+        .rocking()
+        .unwrap()
+        .native_bits();
+    assert_eq!(
+        &stand_bits[0..2],
+        &master_bits[0..2],
+        "aligned facings copy the master's tilt words unchanged"
+    );
+    assert_eq!(
+        &stand_bits[2..4],
+        &[0, 0],
+        "the Stand's own rocking rates are cleared"
+    );
+
+    if let Some((_, body)) = sim.substrate.entities.get_mut_with_body_facing(stand) {
+        body.snap(east.wrapping_add(0x4000), frame);
+    }
+    sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+    let [sideways, forwards] = sim
+        .entities()
+        .get(stand)
+        .unwrap()
+        .rocking()
+        .unwrap()
+        .angles_native();
+    assert!(
+        (forwards - 0.25).abs() < 0.01 && (sideways - 0.5).abs() < 0.01,
+        "a quarter-turn facing difference rotates the tilt: sideways={sideways} forwards={forwards}"
+    );
+}
+
+#[test]
+fn stand_remove_at_sinking_removes_the_stand() {
+    let rules = stand_experience_rules("Stand.RemoveAtSinking=yes\n", "");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_49);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let master = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("master");
+    let stand = spawn_test_stand(&mut sim, &rules, master);
+    *sim.entities_mut_for_test()
+        .get_mut(master)
+        .unwrap()
+        .sinking_mut() = crate::sim::world::SinkingState::active_for_test();
+    sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+    sim.apply_call_follow_ups_for_test(&rules);
+    assert!(
+        !crate::sim::kratos_attach_effect::kratos_entity_alive(sim.entities(), stand),
+        "RemoveAtSinking removes the Stand peacefully when the master sinks"
+    );
+    assert!(
+        sim.entities()
+            .get(master)
+            .unwrap()
+            .kratos_attach_effects()
+            .instances
+            .iter()
+            .all(|instance| instance.stand_id.is_none()),
+        "the instance no longer points at the removed Stand"
+    );
+}
+
+#[test]
+fn stand_master_going_down_clears_targets_and_sleeps_the_stand() {
+    use crate::rules::mission_data::MissionType;
+    use crate::sim::combat::TargetKind;
+    let rules = stand_experience_rules("", "");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_4A);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let master = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("master");
+    let victim = sim
+        .spawn_object("TARGET", "Russians", 21, 20, 0, &rules)
+        .expect("target");
+    let stand = spawn_test_stand(&mut sim, &rules, master);
+    if let Some((entity, attack_target)) = sim.substrate.entities.get_mut_with_attack_target(master)
+    {
+        let note = entity.note_names();
+        attack_target.set(Some(TargetKind::Entity(victim)), note);
+    }
+    sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        sim.substrate
+            .entities
+            .hot_of(stand)
+            .and_then(|hot| hot.attack_target().target()),
+        Some(TargetKind::Entity(victim)),
+        "the Stand shares the master's target before the master goes down"
+    );
+    *sim.entities_mut_for_test()
+        .get_mut(master)
+        .unwrap()
+        .sinking_mut() = crate::sim::world::SinkingState::active_for_test();
+    sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        sim.substrate
+            .entities
+            .hot_of(stand)
+            .and_then(|hot| hot.attack_target().target()),
+        None,
+        "a sinking master clears its Stand's target"
+    );
+    let mission = sim.substrate.entities.hot_of(stand).unwrap().mission();
+    assert!(
+        mission.current().known() == Some(MissionType::Sleep)
+            || mission.queued().known() == Some(MissionType::Sleep),
+        "the Stand is sent to Sleep while its master goes down"
+    );
+}
+
+#[test]
 fn stand_guard_command_forwards_area_guard_on_the_stands_own_cell() {
     use crate::sim::combat::TargetKind;
     use crate::sim::command::Command;

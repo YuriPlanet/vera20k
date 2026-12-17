@@ -20,7 +20,9 @@ pub use impulse::{RockerImpulse, apply_rocker_impulse};
 pub(crate) use rocking_system::{update, updates};
 
 use crate::util::fixed_math::SimFixed;
-use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53 as X, X87Value};
+use crate::util::native_x87::{
+    NativeF32Bits, NativeF64Bits, X87Chop53 as X, X87Ordering, X87Value,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RockingState {
@@ -144,6 +146,55 @@ impl RockingState {
         if forwards == 0.0 || forwards.is_nan() {
             self.vel_forwards = rate;
         }
+    }
+
+    /// Kratos `StandEffect::OnGScreenRender` (`StandEffect.cpp:791..824`):
+    /// copy the master's tilt angles into this Stand, rotated into the Stand's
+    /// body frame by the facing difference `stand - master`, and clear the
+    /// Stand's own angular rates so its rocking integrator cannot drift.
+    pub(crate) fn sync_tilt_from(
+        &mut self,
+        master_sideways: NativeF32Bits,
+        master_forwards: NativeF32Bits,
+        stand_facing: u16,
+        master_facing: u16,
+    ) {
+        // Binary64 pi and 2*pi from gamemd's x87 constants.
+        const PI_F64: NativeF64Bits = NativeF64Bits::from_bits(0x4009_21fb_5444_2d18);
+        const TWO_PI_F64: NativeF64Bits = NativeF64Bits::from_bits(0x4019_21fb_5444_2d18);
+        let mut forwards = load(master_forwards);
+        let mut sideways = load(master_sideways);
+        let stand_rad = X::load_f64(crate::util::direction_tables::radians_from_facing16(
+            stand_facing,
+        ))
+        .expect("stand facing radians are finite");
+        let master_rad = X::load_f64(crate::util::direction_tables::radians_from_facing16(
+            master_facing,
+        ))
+        .expect("master facing radians are finite");
+        let mut theta = X::sub(stand_rad, master_rad);
+        let pi = X::load_f64(PI_F64).expect("pi is finite");
+        let two_pi = X::load_f64(TWO_PI_F64).expect("two pi is finite");
+        let negative_pi = X::neg(pi);
+        while X::compare(theta, pi) == X87Ordering::Greater {
+            theta = X::sub(theta, two_pi);
+        }
+        while X::compare(theta, negative_pi) == X87Ordering::Less {
+            theta = X::add(theta, two_pi);
+        }
+        if X::compare(theta, X::load_i32(0)) != X87Ordering::Equal {
+            let table = crate::util::retail_trig::TrigTable::embedded();
+            let cos = table.cos_from_table(theta);
+            let sin = table.sin_from_table(theta);
+            let next_forwards = X::sub(X::mul(forwards, cos), X::mul(sideways, sin));
+            let next_sideways = X::add(X::mul(forwards, sin), X::mul(sideways, cos));
+            forwards = next_forwards;
+            sideways = next_sideways;
+        }
+        self.angle_sideways = store(sideways);
+        self.angle_forwards = store(forwards);
+        self.vel_sideways = NativeF32Bits::POSITIVE_ZERO;
+        self.vel_forwards = NativeF32Bits::POSITIVE_ZERO;
     }
 
     #[cfg(any(test, feature = "test-support"))]

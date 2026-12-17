@@ -7512,6 +7512,31 @@ impl Simulation {
                 if !kratos_entity_alive(&self.substrate.entities, stand_id) {
                     return;
                 }
+                let host_sinking = self
+                    .substrate
+                    .entities
+                    .get(action.host)
+                    .is_some_and(|entity| entity.sinking().is_active());
+                // Kratos `StandEffect::UpdateStateTechno` (`StandEffect.cpp:214`):
+                // a sinking host removes its Stand peacefully when
+                // `RemoveAtSinking` is set.
+                if action.data.remove_at_sinking && host_sinking {
+                    self.kratos_remove_stand_entity(stand_id, false, rules);
+                    if let Some(entity) = self.substrate.entities.get_mut(action.host) {
+                        let mut state = entity.take_kratos_attach_effects();
+                        if let Some(instance) = state.instances.get_mut(action.instance) {
+                            instance.stand_id = None;
+                        }
+                        entity.set_kratos_attach_effects(state);
+                    }
+                    return;
+                }
+                let host_going_down = host_sinking
+                    || self
+                        .substrate
+                        .entities
+                        .get(action.host)
+                        .is_some_and(|entity| entity.crash.is_crashing());
                 let frame = self.session.binary_frame();
                 let Some((coord, mark_facing)) = kratos_offset_mark(
                     &mut self.substrate.entities,
@@ -7557,12 +7582,20 @@ impl Simulation {
                         .map(|entity| entity.owner())
                         .unwrap_or(stand_owner);
                 }
-                let (stand_has_turret, stand_turret_spins, stand_ammo_max, stand_trainable) = self
+                let (
+                    stand_has_turret,
+                    stand_turret_spins,
+                    stand_ammo_max,
+                    stand_trainable,
+                    stand_jumpjet,
+                    stand_is_foot,
+                ) = self
                     .substrate
                     .entities
                     .get(stand_id)
                     .and_then(|entity| {
                         let has_turret = entity.barrel_facing.is_some();
+                        let is_foot = entity.category().is_foot();
                         self.interner
                             .object_type(entity.type_ref(), rules)
                             .map(|object| {
@@ -7571,12 +7604,53 @@ impl Simulation {
                                     object.turret_spins,
                                     object.ammo,
                                     object.trainable,
+                                    object.jumpjet,
+                                    is_foot,
                                 )
                             })
                     })
-                    .unwrap_or((false, false, 0, false));
+                    .unwrap_or((false, false, 0, false, false, false));
+                let stand_on_bridge = self
+                    .substrate
+                    .entities
+                    .get_with_core(stand_id)
+                    .is_some_and(|(_, core)| core.status().on_bridge());
+                let stick_to_floor = action.data.same_moving
+                    && action.data.stick_on_floor
+                    && !action.data.is_train
+                    && !stand_jumpjet
+                    && stand_is_foot
+                    && !host_going_down
+                    && {
+                        let host_world = self.substrate.entities.get(action.host).map(|entity| {
+                            crate::sim::movement::ground_pose::position_world_coord(
+                                &entity.position,
+                            )
+                        });
+                        host_world.is_some_and(|host| {
+                            let host_on_bridge = self
+                                .substrate
+                                .entities
+                                .get_with_core(action.host)
+                                .is_some_and(|(_, core)| core.status().on_bridge());
+                            let ground = crate::sim::movement::ground_pose::ground_surface_z_at(
+                                [host.x, host.y],
+                                host_on_bridge,
+                                self.map.resolved_terrain.as_ref(),
+                                self.map.path_grid.as_deref(),
+                            );
+                            ground.map_or(true, |ground| host.z <= ground)
+                        })
+                    };
+                let terrain = self.map.resolved_terrain.as_ref();
+                let path_grid = self.map.path_grid.as_deref();
                 if let Some(entity) = self.substrate.entities.get_mut(stand_id) {
                     entity.position.put_location(coord);
+                    if stick_to_floor {
+                        entity
+                            .position
+                            .set_height(stand_on_bridge, 0, terrain, path_grid);
+                    }
                 }
                 let stand_target = self
                     .substrate
@@ -7601,6 +7675,69 @@ impl Simulation {
                         if desired_barrel && let Some(barrel) = entity.barrel_facing.as_mut() {
                             barrel.set(mark_facing, frame);
                         }
+                    }
+                }
+                // Kratos `StandEffect::UpdateStateTechno` (`StandEffect.cpp:251..257`):
+                // while the master is sinking or crashing, its Stand keeps
+                // following position/facing but loses its target and sleeps.
+                if host_going_down {
+                    if let Some((entity, attack_target)) =
+                        self.substrate.entities.get_mut_with_attack_target(stand_id)
+                    {
+                        let note = entity.note_names();
+                        attack_target.set(None, note);
+                    }
+                    let stand_mission = self
+                        .substrate
+                        .entities
+                        .hot_of(stand_id)
+                        .map(|hot| hot.current_mission());
+                    if stand_mission != Some(crate::rules::mission_data::MissionType::Sleep) {
+                        self.queue_order_mission(
+                            stand_id,
+                            crate::rules::mission_data::MissionType::Sleep,
+                            rules,
+                        );
+                    }
+                    return;
+                }
+                // Kratos `StandEffect::OnGScreenRender` (`StandEffect.cpp:759..824`):
+                // copy the master's tilt angles into a non-building Foot Stand,
+                // rotated by the facing difference, and zero its own rates.
+                if action.data.same_tilter && !action.data.is_train && stand_is_foot {
+                    let master_bits = self
+                        .substrate
+                        .entities
+                        .get(action.host)
+                        .and_then(|entity| entity.rocking())
+                        .map(|rocking| rocking.native_bits())
+                        .unwrap_or([0; 4]);
+                    let master_facing = self
+                        .substrate
+                        .entities
+                        .get_mut_with_body_facing(action.host)
+                        .map(|(_, body)| body.current(frame))
+                        .unwrap_or(0);
+                    let stand_facing = self
+                        .substrate
+                        .entities
+                        .get_mut_with_body_facing(stand_id)
+                        .map(|(_, body)| body.current(frame))
+                        .unwrap_or(master_facing);
+                    let needs_state = master_bits[0] != 0
+                        || master_bits[1] != 0
+                        || self
+                            .substrate
+                            .entities
+                            .get(stand_id)
+                            .is_some_and(|entity| entity.rocking().is_some());
+                    if needs_state && let Some(entity) = self.substrate.entities.get_mut(stand_id) {
+                        entity.rocking_mut().sync_tilt_from(
+                            crate::util::native_x87::NativeF32Bits::from_bits(master_bits[0]),
+                            crate::util::native_x87::NativeF32Bits::from_bits(master_bits[1]),
+                            stand_facing,
+                            master_facing,
+                        );
                     }
                 }
                 if action.data.same_ammo && stand_ammo_max > 0 {

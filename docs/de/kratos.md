@@ -328,7 +328,12 @@ Eigenauszeichnung) und bei gespawntem Master mit `ExperienceToSpawnOwner` diese 
 den Kugelbesitz der Todeswaffe an den lebenden Spawn-Owner; die `Guard`/`Stop`-Befehle des Masters werden an lebende, nicht ausgewählte Stände derselben Haustruppe weitergeleitet (`Guard` erteilt AreaGuard auf der eigenen aktuellen Zelle des Stands, `Stop` erteilt IDLE); hängt `AttachEffects`/
 `AttachEffectsFromMaster`/`AttachEffectsFromSource`/`AttachEffectsFromSpawnOwner` an,
 entfernt den Stand bei Effektende oder Pause und explodiert oder verschwindet beim Host-Tod
-gemäß `ExplodesWithMaster`; `Stand.Offset` nutzt dieselben `IsOnWorld`/`IsOnTurret`-
+gemäß `ExplodesWithMaster`; `Stand.SameTilter` kopiert die um die Blickrichtungsdifferenz
+gedrehte Host-Neigung und löscht die Eigenwinkelgeschwindigkeiten des Stands,
+`Stand.StickOnFloor` setzt einen Nicht-Jumpjet-Stand auf den Boden seiner eigenen Zelle,
+solange der Host am Boden ist, `Stand.RemoveAtSinking` entfernt den Stand beim Sinken des
+Hosts, und ein sinkender oder abstürzender Host leert das Ziel des Stands und versetzt ihn
+in Sleep; `Stand.Offset` nutzt dieselben `IsOnWorld`/`IsOnTurret`-
 Drehungsregeln).
 
 Residuen: Die übrigen Effekt-/Statusmodule werden in `KratosAeType` gelesen, ihre
@@ -336,7 +341,7 @@ Laufzeitkonsumenten sind aber noch nicht angeschlossen (`ECM`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, die Immunitätspartikel für „gleiche Seite wie Schütze",
 Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates wie `AffectWho` sowie
 `Powered`/`DeactiveWhenCivilian` auf noch nicht angeschlossenen Modulen); `Stand` fehlen noch
-`ZOffset`/`SameTilter`/`SameMoving`/`StickOnFloor`/`IsTrain`/`Cabin*`/
+`ZOffset`/`SameMoving`/`IsTrain`/`Cabin*`/
 `SamePassengers`/`ExplodesWithRocket` sowie
 das frame-weises `UpdatePlacement(Remove)` des Upstreams für nicht belegende Stände; `AttachFire.SimulateBurst` ist angeschlossen, aber Kratos' `TrajectoryData.ReverseVelocity` (legt das anfängliche `FlipY`-Vorzeichen fest) wird noch nicht gelesen, daher ist die Anfangsspiegelung stets `+1`; `GiftBox` `InheritPassenger` (wird in Upstream v0.2.4 nur gelesen/serialisiert und als Host-Standardwert genutzt, ohne Laufzeitkonsumenten);
 `DamageReaction`/`DamageControl`-DamageText-UI
