@@ -8,10 +8,10 @@
 
 use super::ObjectKind;
 use crate::util::lookup_hash::LookupMap;
-use vera20k_sim_storage::sim::slots::EntitySlot;
+use vera20k_sim_storage::sim::slots::{EntitySlot, Slots};
 
 /// Insertion-ordered, membership-gated active-object order.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct LogicVector {
     order: Vec<u64>,
     /// The other three columns follow the same positions, including any
@@ -48,6 +48,12 @@ pub enum LogicInsertError {
     Capacity,
     #[cfg(any(test, feature = "test-support"))]
     ForcedTestFailure,
+}
+
+impl Default for LogicVector {
+    fn default() -> Self {
+        Self::from_order(Vec::new())
+    }
 }
 
 impl LogicVector {
@@ -219,7 +225,14 @@ impl LogicVector {
             entity_slots: Vec::with_capacity(n),
             kinds: Vec::with_capacity(n),
             first: LookupMap::with_capacity_and_hasher(n, Default::default()),
-            ..Self::default()
+            // Fresh registrations already supply their slots. Reading a
+            // saved ID below invalidates this until the first resolution.
+            synced_layout: Some(Slots::INITIAL_VERSION),
+            next: 0,
+            deferred_removals: false,
+            tombstones: 0,
+            #[cfg(any(test, feature = "test-support"))]
+            fail_next_insert: false,
         };
         for i in 0..n {
             turns.record(turns.order[i], SlotKind::Unknown, None);
@@ -522,6 +535,26 @@ impl<'de> serde::Deserialize<'de> for LogicVector {
 #[cfg(all(test, tests_sim_order))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn use_supplied_slots_until_the_layout_changes_or_a_slot_is_missing() {
+        let mut slots = Slots::default();
+        let _ = slots.place(8);
+        let mut turns = LogicVector::new();
+        turns
+            .try_register(8, ObjectKind::Entity, slots.get(8))
+            .unwrap();
+        turns.sync_entity_slots(slots.version(), |_| panic!("already resolved"));
+        assert_eq!(turns.entity_slots(), &[slots.get(8)]);
+
+        let _ = slots.place(9);
+        turns.try_register(9, ObjectKind::Entity, None).unwrap();
+        turns.sync_entity_slots(slots.version(), |id| slots.get(id));
+        assert_eq!(turns.entity_slots(), &[slots.get(8), slots.get(9)]);
+        let _ = slots.place(7);
+        turns.sync_entity_slots(slots.version(), |id| slots.get(id));
+        assert_eq!(turns.entity_slots(), &[slots.get(8), slots.get(9)]);
+    }
 
     /// An id's kind lasts while the id is in the order, moves to its repeat,
     /// and is unknown after a load until noted.

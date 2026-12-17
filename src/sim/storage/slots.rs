@@ -46,7 +46,7 @@ impl Default for Slots {
             generations: DenseIdMap::default(),
             next: NonZeroU32::MIN,
             focus: (0, None),
-            version: 0,
+            version: Self::INITIAL_VERSION,
         }
     }
 }
@@ -83,6 +83,9 @@ impl DoubleEndedIterator for LiveIndices<'_> {
 impl ExactSizeIterator for LiveIndices<'_> {}
 
 impl Slots {
+    /// Appends leave all existing slots in their initial positions.
+    pub const INITIAL_VERSION: u64 = 0;
+
     pub fn reserve(&mut self, additional: usize) {
         self.generations.reserve(additional);
     }
