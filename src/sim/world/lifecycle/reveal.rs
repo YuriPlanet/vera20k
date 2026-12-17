@@ -375,6 +375,9 @@ impl Simulation {
         request: RevealRequest,
         mut context: UninitContext<'_>,
     ) -> RevealOutcome {
+        // The reveal body reads and writes this one object repeatedly; keep
+        // its slot focused so each lookup skips the id index.
+        self.substrate.entities.focus(stable_id);
         let Some(status) = self.substrate.entities.status(stable_id) else {
             return RevealOutcome::Failed(RevealFailure::MissingObject);
         };
