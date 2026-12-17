@@ -53,10 +53,10 @@ pub use dev_tools::{
     toggle_debug_pause_flags,
 };
 pub use selection::{
-    CommittedSelection, KeyModifiers, SelectionCtx, apply_selection_action_line_policy,
-    apply_selection_mutation, is_alt_held, is_ctrl_held, is_shift_held,
-    queue_selection_snapshot_command, reconcile_selection_order_after_sim, selected_in_order,
-    selected_stable_ids_in_order, selection_order_for_world, unselect_all,
+    KeyModifiers, SelectionCtx, apply_selection_action_line_policy, apply_selection_mutation,
+    is_alt_held, is_ctrl_held, is_shift_held, queue_selection_snapshot_command,
+    reconcile_selection_order_after_sim, selected_in_order, selected_stable_ids_in_order,
+    selection_order_for_world, unselect_all,
 };
 #[cfg(all(test, tests_app_input_d_z))]
 use selection::{

@@ -377,8 +377,6 @@ impl CategoryNavigation {
 pub fn reset_for_world_replacement(input: &mut crate::app::input::state::MatchInputState) {
     input.category_navigation_mut().candidates.clear();
     input.clear_selection_order();
-    // The committed ledger named the outgoing world's objects.
-    *input.selection_committed_slot_mut() = None;
 }
 
 fn category_key(kind: CategoryNavigationKind, category: u8) -> &'static str {

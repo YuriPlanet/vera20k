@@ -67,6 +67,34 @@ fn selection_read_keeps_pending_authority_and_native_recovery_order() {
 }
 
 #[test]
+fn replacing_or_clearing_an_order_invalidates_its_world_stamp() {
+    use crate::app::input::state::MatchInputState;
+    let (sim, rules) = mixed_selection_fixture();
+    let mut input = MatchInputState::new(Default::default());
+    let revision = sim.revision();
+    let serial = Some(rules.serial());
+    super::reconcile_selection_order_for_sim(
+        &mut input,
+        &sim,
+        Some(&rules),
+        &[10, 30, 10, 50, 20, 50],
+    );
+    assert_eq!(input.selection_order(), [10, 30, 20, 50]);
+    assert!(input.selection_order_is_current(revision, serial));
+    assert!(!input.selection_order_is_current(revision.wrapping_add(1), serial));
+    assert!(!input.selection_order_is_current(revision, None));
+    input.replace_selection_order(input.selection_order().to_vec(), false);
+    assert!(!input.selection_order_is_current(revision, serial));
+    input.replace_selection_order(vec![20], true);
+    assert!(input.selection_order_pending());
+    assert!(!input.selection_order_is_current(revision, serial));
+    super::reconcile_selection_order_for_sim(&mut input, &sim, Some(&rules), &[]);
+    assert!(input.selection_order_is_current(revision, serial));
+    input.clear_selection_order();
+    assert!(!input.selection_order_is_current(revision, serial));
+}
+
+#[test]
 fn item83_type_select_tap_preserves_action_line_timer_while_mouse_selection_starts_it() {
     let mut target_lines = TargetLineState::default();
 
