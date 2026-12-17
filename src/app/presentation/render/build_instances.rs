@@ -37,6 +37,8 @@ mod build_area_lines;
 mod ferry_lines;
 #[path = "guard_zone_lines.rs"]
 mod guard_zone_lines;
+#[path = "kratos_building_range.rs"]
+mod kratos_building_range;
 #[path = "planning_lines.rs"]
 mod planning_lines;
 use crate::app::strings::Strings;
@@ -120,6 +122,13 @@ pub(super) struct UiInstances {
     pub ground_marks: Vec<SpriteInstance>,
     pub ground_strokes: Vec<SurfaceStroke>,
     pub placement: Vec<SpriteInstance>,
+    /// Kratos `BuildingRange.Mode=LINE|CELL` strokes, drawn after the PLACE
+    /// cells and before the Phobos placement ghost.
+    pub building_range_lines: Vec<SurfaceStroke>,
+    /// Kratos `BuildingRange.Mode=SHP` centered sprites.
+    pub building_range_shapes: Vec<SpriteInstance>,
+    /// SHP file name for `building_range_shapes`, used to bind its atlas.
+    pub building_range_shape: Option<String>,
     /// Phobos placement preview artwork, drawn after the PLACE cells when
     /// Phobos plays.
     pub placement_ghost: Vec<SpriteInstance>,
@@ -1607,6 +1616,7 @@ pub(super) fn build_ui_instances(
         shell_rules,
         match_state.sim_runtime.rules(),
     );
+    let view = tactical_world_view(platform, renderer, screen, match_state.as_view(), settings);
     let placement_preview = build_placement_preview(
         platform,
         renderer,
@@ -1618,10 +1628,10 @@ pub(super) fn build_ui_instances(
         process_assets,
         settings,
         config.high_terrain_building_lift(),
+        view,
     );
 
     let input = &*match_state.input;
-    let view = tactical_world_view(platform, renderer, screen, match_state.as_view(), settings);
     // The drained action stores go onto the whole logical surface, whose
     // pixels start at the frame's corner: the view's camera less the
     // battlefield's corner, which is the stored camera rounded as the view's.
@@ -1742,6 +1752,9 @@ pub(super) fn build_ui_instances(
         ground_marks,
         ground_strokes,
         placement: placement_preview.cells,
+        building_range_lines: placement_preview.range_lines,
+        building_range_shapes: placement_preview.range_shapes,
+        building_range_shape: placement_preview.range_shape,
         placement_ghost: placement_preview.ghost,
         target_line,
         target_line_animated,
@@ -1837,6 +1850,9 @@ fn build_beacon_instances(match_state: PresentationMatch<'_>) -> Vec<Vec<SpriteI
 struct PlacementPreviewInstances {
     cells: Vec<SpriteInstance>,
     ghost: Vec<SpriteInstance>,
+    range_lines: Vec<SurfaceStroke>,
+    range_shapes: Vec<SpriteInstance>,
+    range_shape: Option<String>,
 }
 
 /// The current and pending PLACE cells. Tactical6D5030 suppresses the
@@ -1855,10 +1871,14 @@ fn build_placement_preview(
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
     high_terrain: crate::render::locomotor_visual::HighTerrainLift,
+    view: crate::app::presentation::target_lines::TacticalViewport,
 ) -> PlacementPreviewInstances {
     let mut out = PlacementPreviewInstances {
         cells: Vec::new(),
         ghost: Vec::new(),
+        range_lines: Vec::new(),
+        range_shapes: Vec::new(),
+        range_shape: None,
     };
     let current = input.building_placement_preview();
     let cursor_in = crate::app::input::camera::cursor_over_battlefield(
@@ -1890,6 +1910,67 @@ fn build_placement_preview(
     // The ghost (`0x6D528A`) follows the current grid, inside the same
     // tactical-rect gate.
     if let Some(preview) = current.filter(|_| cursor_in) {
+        // Kratos `0x6D5116`: between the stock PLACE cells and Phobos' ghost.
+        if let Some(rules) = rules.filter(|rules| rules.kratos())
+            && let Some(type_id) = input.armed_building_type()
+            && let Some(object) = rules.object(type_id)
+        {
+            let data = object.kratos_building_range();
+            if data.mode != crate::rules::kratos_building_range::BuildingRangeMode::None {
+                let terrain = sim_runtime
+                    .presentation()
+                    .map(|rt| &rt.simulation)
+                    .and_then(|sim| sim.resolved_terrain());
+                match data.mode {
+                    crate::rules::kratos_building_range::BuildingRangeMode::Line
+                    | crate::rules::kratos_building_range::BuildingRangeMode::Cell => {
+                        out.range_lines = kratos_building_range::build_strokes(
+                            preview,
+                            object.adjacent,
+                            data,
+                            terrain,
+                            view,
+                        );
+                    }
+                    crate::rules::kratos_building_range::BuildingRangeMode::Shp => {
+                        if let Some(name) = data.effective_shp_file() {
+                            let draws = kratos_building_range::shp_draws(
+                                preview,
+                                object.adjacent,
+                                data,
+                                terrain,
+                                view,
+                            );
+                            if !draws.is_empty()
+                                && let Some(strip) = match_presentation
+                                    .atlases()
+                                    .selection_overlay()
+                                    .and_then(|overlay| overlay.building_range_shape(name))
+                            {
+                                let shapes: Vec<_> = draws
+                                    .into_iter()
+                                    .filter_map(|draw| {
+                                        let frame = usize::try_from(draw.frame).ok()?;
+                                        let mut instance =
+                                            strip.instance(frame, draw.point, 0.0)?;
+                                        instance.palette_light =
+                                            crate::render::palette_light::PaletteLight::plain(
+                                                53, 1000,
+                                            );
+                                        Some(instance)
+                                    })
+                                    .collect();
+                                if !shapes.is_empty() {
+                                    out.range_shapes = shapes;
+                                    out.range_shape = Some(name.to_owned());
+                                }
+                            }
+                        }
+                    }
+                    crate::rules::kratos_building_range::BuildingRangeMode::None => {}
+                }
+            }
+        }
         out.ghost = build_placement_ghost(
             renderer,
             sim_runtime,

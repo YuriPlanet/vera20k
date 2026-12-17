@@ -1763,6 +1763,8 @@ impl RuleSet {
         };
         let kratos_health_text_globals =
             crate::rules::kratos_health_text::KratosHealthTextGlobals::from_ini(ini);
+        let kratos_building_range_globals =
+            crate::rules::kratos_building_range::KratosBuildingRangeGlobals::from_ini(ini);
         let (attach_effect_types, attach_effect_globals) = {
             let attach_effect_types = processed.attach_effect_types().cloned().unwrap_or_default();
             log::info!(
@@ -1881,14 +1883,14 @@ impl RuleSet {
                 let array_index =
                     type_array_indices.get_or_insert(category, id, registry_index as i32);
                 if let Some(section) = ini.section(id) {
-                    let mut obj: ObjectType =
-                        ObjectType::from_ini_section_with_health_text_defaults(
-                            id,
-                            section,
-                            category,
-                            &general.jumpjet_defaults,
-                            &kratos_health_text_globals,
-                        );
+                    let mut obj: ObjectType = ObjectType::from_ini_section_with_kratos_defaults(
+                        id,
+                        section,
+                        category,
+                        &general.jumpjet_defaults,
+                        &kratos_health_text_globals,
+                        &kratos_building_range_globals,
+                    );
                     if category == ObjectCategory::Building {
                         obj.base_plan_type_index = array_index;
                     }

@@ -3207,6 +3207,38 @@ fn ready_answers_keep_apart_ids_that_share_low_bits() {
     assert!(ready.filter.iter().all(|&bits| bits == 0));
 }
 
+/// The parallel slot-range enlist takes the same turns, cursors, retries and
+/// held re-paths as the sorted reference pass. Two workers force the parallel
+/// path for this registration count.
+#[test]
+fn parallel_slot_enlist_matches_sorted_turns() {
+    let pool = crate::sim::parallel::worker_pool()
+        .num_threads(2)
+        .build()
+        .expect("a worker pool");
+    pool.install(|| {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut pending = Vec::with_capacity(5000);
+        let mut entries = Vec::with_capacity(5000);
+        for index in 0..5000usize {
+            let id = 10_000 + index as u64 * 3;
+            let slot = (index * 2 + 5) as u32;
+            let request = any_request(&mut seed);
+            pending.push((id, request));
+            entries.push(path_schedule::Entry::at(id, request, slot));
+        }
+        let initial_cursors = [12_500u64, 18_000, 23_000];
+        let limit = 37usize;
+        let mut expected_cursors = initial_cursors;
+        let expected = sorted_pass(&pending, &mut expected_cursors, limit);
+        let mut actual_cursors = initial_cursors;
+        let mut dispatch = path_schedule::Dispatch::default();
+        let actual = dispatch_pass(&mut dispatch, entries, &mut actual_cursors, limit);
+        assert_eq!(actual, expected);
+        assert_eq!(actual_cursors, expected_cursors);
+    });
+}
+
 /// Compare dispatch to a sorted ID map across random slotted,
 /// stray, duplicate, wrap-around, recursion, release, and serialization passes.
 #[test]
