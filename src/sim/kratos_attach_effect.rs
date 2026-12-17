@@ -2149,6 +2149,7 @@ pub(crate) fn update_entity(
                         data.fire_flh
                     },
                     is_on_target: data.is_on_target,
+                    on_body: false,
                     source_pos: (data.launch_from_projectile && state.instances[idx].from_warhead)
                         .then_some(state.instances[idx].warhead_location),
                 };
@@ -7645,7 +7646,8 @@ impl Simulation {
                             }
                         }
                     }
-                    let (base_flh, is_on_target) = flh_data.select(weapon_count, weapon_index);
+                    let (base_flh, is_on_target, is_on_body) =
+                        flh_data.select(weapon_count, weapon_index);
                     let names = if weapon_count > 0 {
                         weapon_x.get(&weapon_index)
                     } else if weapon_index == 0 {
@@ -7675,6 +7677,7 @@ impl Simulation {
                         let custom_launch = crate::sim::combat::fire_coord::CustomFireLaunch {
                             flh,
                             is_on_target,
+                            on_body: is_on_body,
                             source_pos: None,
                         };
                         let rof_key = format!("extra_fire:rof:{}", name.to_ascii_lowercase());

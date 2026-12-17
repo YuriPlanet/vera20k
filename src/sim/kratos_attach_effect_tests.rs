@@ -3389,6 +3389,68 @@ fn extra_fire_flh_and_on_target_move_the_extra_weapon_launch_point() {
 }
 
 #[test]
+fn extra_fire_on_body_ignores_turret_turn_and_turret_offset() {
+    let run = |firer_extra: &str, extra: &str, barrel_facing: u16| {
+        let rules = override_rules_with_art(
+            &format!("Turret=yes\nAttachEffectTypes=Extra\n{firer_extra}"),
+            &format!("[Extra]\nDuration=-1\n{extra}"),
+            "[FIRER]\nTurretOffset=100\n",
+        );
+        let (mut sim, firer, target) = override_scene(&rules);
+        let frame = sim.session.binary_frame();
+        if let Some((entity, body)) = sim.substrate.entities.get_mut_with_body_facing(firer) {
+            body.set(0, frame);
+            entity.barrel_facing = Some(crate::sim::movement::FacingClass::new(barrel_facing, 5));
+        }
+        let mut effects = FrameEffects::empty();
+        sim.kratos_ae_on_fire_target(
+            firer,
+            0,
+            (20, 20),
+            (21, 20),
+            crate::sim::combat::TargetKind::Entity(target),
+            true,
+            &rules,
+            None,
+            &mut effects,
+        );
+        let origin = fired_projectile_origin(&sim, "ALT");
+        let base = object_coord(&sim, firer);
+        (origin.x - base.x, origin.y - base.y)
+    };
+    let horizontal = |(x, y): (i32, i32)| i64::from(x).abs() + i64::from(y).abs();
+    let primary = "ExtraFire.Primary=ALT\nExtraFire.PrimaryFLH=64,0,0\n";
+    let on_body_primary = format!("{primary}ExtraFire.PrimaryOnBody=yes\n");
+    let body_turned = run("", &on_body_primary, 0x4000);
+    let body_aligned = run("", &on_body_primary, 0);
+    assert_eq!(
+        body_turned, body_aligned,
+        "OnBody keeps the FLH on the body heading while the turret faces elsewhere"
+    );
+    assert!(
+        (horizontal(body_turned) - 64).abs() <= 2,
+        "OnBody skips TurretOffset: got {body_turned:?}"
+    );
+    let turret_aligned = run("", primary, 0);
+    let turret_turned = run("", primary, 0x4000);
+    assert!(
+        (horizontal(turret_aligned) - 164).abs() <= 2
+            && (horizontal(turret_turned) - 164).abs() <= 2,
+        "default FLH follows the turret heading and adds TurretOffset"
+    );
+    assert_ne!(turret_turned, turret_aligned);
+    let weapon_body = run(
+        "WeaponCount=1\n",
+        "ExtraFire.Weapon1=ALT\nExtraFire.Weapon1FLH=64,0,0\nExtraFire.Weapon1OnBody=yes\n",
+        0x4000,
+    );
+    assert!(
+        (horizontal(weapon_body) - 64).abs() <= 2,
+        "WeaponNOnBody applies to the WeaponX FLH: got {weapon_body:?}"
+    );
+}
+
+#[test]
 fn auto_weapon_fire_flh_and_on_target_override_the_launch_point() {
     let run = |extra: &str| {
         let rules = override_rules(

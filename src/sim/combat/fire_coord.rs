@@ -61,6 +61,10 @@ pub struct FireCoordinate {
 pub struct CustomFireLaunch {
     pub flh: [i32; 3],
     pub is_on_target: bool,
+    /// `AttachFire` `isOnBody`: `GetFLHAbsoluteCoords(..., !isOnBody)` skips
+    /// the `TurretOffset` and turret turn, using the body transform only
+    /// (`FLH.cpp:123..147`).
+    pub on_body: bool,
     /// `FireCustomWeapon` `sourcePos`: an explicit world launch coordinate
     /// (AutoWeapon `LaunchFromProjectile` uses the AE warhead location). A
     /// non-zero value skips `GetSourcePos` entirely, as upstream.
@@ -956,9 +960,13 @@ pub(crate) fn kratos_custom_fire_coordinate(
             .get(source.stable_id)
             .and_then(|entity| entity.locomotor.as_ref())
             .is_some();
-        let [forward, lateral, height] = base.art.map_or([0, 0, 0], |art| art.turret_offset);
+        let [forward, lateral, height] = if launch.on_body {
+            [0, 0, 0]
+        } else {
+            base.art.map_or([0, 0, 0], |art| art.turret_offset)
+        };
         let facings = crate::util::flh_transform::FlhFacings {
-            aim: if obj.has_turret {
+            aim: if !launch.on_body && obj.has_turret {
                 base.facings.aim
             } else {
                 base.facings.body

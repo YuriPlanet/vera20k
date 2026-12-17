@@ -4176,18 +4176,24 @@ impl KratosAeAutoWeapon {
 
 /// Kratos `ExtraFireFLHData` (`ExtraFireFLHData.h`): FLH keys for the
 /// `ExtraFire` attachment's custom-weapon launch. `OnTarget=yes` rotates the
-/// selected FLH around the target (`AttachFire.cpp:136`).
+/// selected FLH around the target (`AttachFire.cpp:136`); `OnBody=yes` uses
+/// the body transform without `TurretOffset` or the turret turn
+/// (`FLH.cpp:125..143`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct KratosAeExtraFireFlh {
     pub enabled: bool,
     pub primary_flh: [i32; 3],
     pub primary_on_target: bool,
+    pub primary_on_body: bool,
     pub secondary_flh: [i32; 3],
     pub secondary_on_target: bool,
+    pub secondary_on_body: bool,
     /// `WeaponNFLH` keyed by the zero-based weapon slot `N-1`.
     pub weapon_flh: BTreeMap<i32, [i32; 3]>,
     /// `WeaponNOnTarget` keyed by the zero-based weapon slot `N-1`.
     pub weapon_on_target: BTreeMap<i32, bool>,
+    /// `WeaponNOnBody` keyed by the zero-based weapon slot `N-1`.
+    pub weapon_on_body: BTreeMap<i32, bool>,
 }
 
 /// Kratos `ExtraFireFLHData` read from a TechnoType ART section
@@ -4238,6 +4244,7 @@ impl KratosAeExtraFireFlh {
         let secondary_flh = section.read_coord3(&format!("{title}SecondaryFLH"), [0; 3]);
         let mut weapon_flh = BTreeMap::new();
         let mut weapon_on_target = BTreeMap::new();
+        let mut weapon_on_body = BTreeMap::new();
         for index in 1..=128 {
             let flh = section.read_coord3(&format!("{title}Weapon{index}FLH"), [0; 3]);
             if flh != [0; 3] {
@@ -4246,29 +4253,35 @@ impl KratosAeExtraFireFlh {
             if section.read_bool(&format!("{title}Weapon{index}OnTarget"), false) {
                 weapon_on_target.insert(index - 1, true);
             }
+            if section.read_bool(&format!("{title}Weapon{index}OnBody"), false) {
+                weapon_on_body.insert(index - 1, true);
+            }
         }
         let enabled = primary_flh != [0; 3] || secondary_flh != [0; 3] || !weapon_flh.is_empty();
         Self {
             enabled,
             primary_flh,
             primary_on_target: section.read_bool(&format!("{title}PrimaryOnTarget"), false),
+            primary_on_body: section.read_bool(&format!("{title}PrimaryOnBody"), false),
             secondary_flh,
             secondary_on_target: section.read_bool(&format!("{title}SecondaryOnTarget"), false),
+            secondary_on_body: section.read_bool(&format!("{title}SecondaryOnBody"), false),
             weapon_flh,
             weapon_on_target,
+            weapon_on_body,
         }
     }
 
-    /// Pick `(FLH, IsOnTarget)` for one shot, matching
+    /// Pick `(FLH, IsOnTarget, IsOnBody)` for one shot, matching
     /// `ExtraFireEffect.cpp:90..193`: `WeaponNFLH` only for multi-weapon
     /// hosts; otherwise primary slot 0 / secondary slot 1.
-    pub fn select(&self, weapon_count: i32, weapon_index: i32) -> ([i32; 3], bool) {
+    pub fn select(&self, weapon_count: i32, weapon_index: i32) -> ([i32; 3], bool, bool) {
         if !self.enabled {
-            return ([0; 3], false);
+            return ([0; 3], false, false);
         }
         if weapon_count > 0 {
             if self.weapon_flh.is_empty() {
-                return ([0; 3], false);
+                return ([0; 3], false, false);
             }
             return (
                 self.weapon_flh
@@ -4279,12 +4292,24 @@ impl KratosAeExtraFireFlh {
                     .get(&weapon_index)
                     .copied()
                     .unwrap_or(false),
+                self.weapon_on_body
+                    .get(&weapon_index)
+                    .copied()
+                    .unwrap_or(false),
             );
         }
         match weapon_index {
-            0 => (self.primary_flh, self.primary_on_target),
-            1 => (self.secondary_flh, self.secondary_on_target),
-            _ => ([0; 3], false),
+            0 => (
+                self.primary_flh,
+                self.primary_on_target,
+                self.primary_on_body,
+            ),
+            1 => (
+                self.secondary_flh,
+                self.secondary_on_target,
+                self.secondary_on_body,
+            ),
+            _ => ([0; 3], false, false),
         }
     }
 }
