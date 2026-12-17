@@ -367,10 +367,10 @@ pub(crate) fn unit_ai_clear_harvesting(substrate: &mut ObjectSubstrate, id: u64)
                 && substrate
                     .miners
                     .get(id)
-                    .is_some_and(|miner| miner.harvesting)
+                    .is_some_and(|miner| miner.harvesting())
         });
     if clears {
-        substrate.update_miner(id, |miner| miner.harvesting = false);
+        substrate.update_miner(id, Miner::end_harvest);
     }
 }
 
@@ -941,7 +941,7 @@ fn harvest_looking(
                 LookingAt::Teleport
             }
             LookingAt::Teleport => {
-                snap.miner.harvesting = false;
+                snap.miner.end_harvest();
                 let teleport_with_nav = substrate.entities.get(id).is_some_and(|entity| {
                     entity.navigation.nav_com().is_some()
                         && entity
@@ -1045,7 +1045,7 @@ fn harvest_looking(
                 }
             },
             LookingAt::Searched { found: true } => {
-                snap.miner.harvesting = true;
+                snap.miner.begin_harvest();
                 arm_stage(&mut *substrate, snap.entity_id, session.binary_frame(), 2);
                 snap.state = MinerState::Harvest;
                 return Ok(MinerAsk::Done);
@@ -1350,7 +1350,7 @@ fn harvest_cutting(
                 )? {
                     return Ok(MinerAsk::Done);
                 }
-                snap.miner.harvesting = false;
+                snap.miner.end_harvest();
                 // Ares 3.0 1004D680 (hooks 0x73E9F1/0x73EA17/0x73EAA6/0x73EAC6):
                 // Harvester.ShortScan.
                 let range = super::ore_scan::scan_cells(super::ore_scan::harvester_value(
@@ -1358,7 +1358,7 @@ fn harvest_cutting(
                     super::ore_scan::HarvesterKey::ShortScan,
                     rules.tiberium_short_scan(),
                 ));
-                if snap.miner.cargo.len() == usize::from(snap.miner.capacity_bales) {
+                if snap.miner.cargo().len() == usize::from(snap.miner.capacity_bales()) {
                     snap.state = MinerState::ReturnToRefinery;
                     let native = super::ore_scan::scan_for_tiberium(
                         playfield_bounds,
@@ -1465,7 +1465,7 @@ fn harvest_cutting(
                     return Ok(MinerAsk::Done);
                 }
                 snap.state = MinerState::Harvest;
-                snap.miner.harvesting = true;
+                snap.miner.begin_harvest();
                 return Ok(MinerAsk::Done);
             }
         };
@@ -1624,8 +1624,8 @@ fn harvest_ore_tick(
         // house store counts bales through `GiveWeed`.
         let remaining = snap
             .miner
-            .capacity_bales
-            .saturating_sub(snap.miner.cargo.len() as u16);
+            .capacity_bales()
+            .saturating_sub(snap.miner.cargo().len() as u16);
         let amount = remaining.min(2);
         if amount > 0 {
             snap.miner.add_bales(
@@ -1647,8 +1647,8 @@ fn harvest_ore_tick(
     }
     let request = snap
         .miner
-        .capacity_bales
-        .saturating_sub(snap.miner.cargo.len() as u16)
+        .capacity_bales()
+        .saturating_sub(snap.miner.cargo().len() as u16)
         .min(1);
     let reduction = Simulation::reduce_tiberium_at_with_native_context(
         terrain_objects,

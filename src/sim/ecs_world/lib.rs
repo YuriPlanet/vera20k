@@ -54,6 +54,7 @@ pub mod sim {
     pub mod ares_transports_state;
     pub mod authority_tokens;
     pub mod auto_death_state;
+    pub mod bomb_state;
     pub mod bounce;
     pub mod bounty_state;
     #[cfg(any(test, feature = "test-support"))]

@@ -247,16 +247,12 @@ struct NativeBombCase {
 
 fn native_bomb(fields: &serde_json::Value) -> Bomb {
     let int = |key: &str| fields[key].as_i64().unwrap_or(0) as i32;
-    Bomb {
-        planter: fields["planter"].as_u64(),
-        planter_house: InternedId::default(),
-        start_frame: int("start"),
-        end_frame: int("end"),
-        ticking_sound: None,
-        seen_by: 0,
-        weapon: None,
-        death_bomb: false,
-    }
+    Bomb::for_test(
+        fields["planter"].as_u64(),
+        InternedId::default(),
+        int("start"),
+        int("end"),
+    )
 }
 
 /// The original BombClass bodies, case by case, against VERA's: Attach's
@@ -465,12 +461,13 @@ fn native_world(input: &serde_json::Value, rules: &RuleSet) -> NativeWorld {
             continue;
         }
         let mut bomb = native_bomb(fields);
-        bomb.planter = fields["planter"].as_u64().map(|n| ids[n as usize]);
-        bomb.planter_house = houses[fields["house"].as_u64().unwrap_or(0) as usize];
-        bomb.ticking_sound =
-            (fields["ticking_sound"].as_i64() != Some(-1)).then(|| "CrazyIvanBombTick".to_owned());
+        bomb.set_planter_for_test(fields["planter"].as_u64().map(|n| ids[n as usize]));
+        bomb.set_planter_house_for_test(houses[fields["house"].as_u64().unwrap_or(0) as usize]);
+        bomb.set_ticking_sound_for_test(
+            (fields["ticking_sound"].as_i64() != Some(-1)).then(|| "CrazyIvanBombTick".to_owned()),
+        );
         if technos[slot]["visible"].as_u64() == Some(1) {
-            bomb.seen_by = house_bit(&sim.houses.order(), local);
+            bomb.note_seen_by(house_bit(&sim.houses.order(), local));
         }
         sim.bombs.records.insert(ids[slot], bomb.clone());
         sim.bombs.carriers.insert(ids[slot]);
@@ -528,11 +525,15 @@ fn check_world_case(case: &NativeBombCase, name: &str, section: &str, delay: i32
                 Some(native) => {
                     let carrier = index(&input["target"]).unwrap();
                     let planted = bomb(&sim, carrier).expect("planted");
-                    assert_eq!(planted.planter, Some(planter), "{name}");
+                    assert_eq!(planted.planter(), Some(planter), "{name}");
                     let house = native["house"].as_str().unwrap();
-                    assert_eq!(sim.interner.resolve(planted.planter_house), house, "{name}");
                     assert_eq!(
-                        (planted.start_frame, planted.end_frame),
+                        sim.interner.resolve(planted.planter_house()),
+                        house,
+                        "{name}"
+                    );
+                    assert_eq!(
+                        (planted.start_frame(), planted.end_frame()),
                         (
                             native["start"].as_i64().unwrap() as i32,
                             native["end"].as_i64().unwrap() as i32
@@ -799,7 +800,7 @@ fn retail_fire_once_ivan_releases_target_on_attach() {
     attack(&mut sim, ivan, tank);
     run_until(&mut sim, rules, &grid, 200, |sim| bomb(sim, tank).is_some())
         .expect("the stock shot attaches a bomb");
-    assert_eq!(bomb(&sim, tank).unwrap().planter, Some(ivan));
+    assert_eq!(bomb(&sim, tank).unwrap().planter(), Some(ivan));
     assert!(
         sim.substrate.entities.attack_target_of(ivan).is_none(),
         "FireAt must clear the FireOnce target in the attach frame"
@@ -827,7 +828,7 @@ fn retail_fire_once_ivan_releases_target_on_attach() {
     attack(&mut sim, ivan, next);
     run_until(&mut sim, rules, &grid, 200, |sim| bomb(sim, next).is_some())
         .expect("Ivan accepts a subsequent explicit attack");
-    assert_eq!(bomb(&sim, next).unwrap().planter, Some(ivan));
+    assert_eq!(bomb(&sim, next).unwrap().planter(), Some(ivan));
     assert!(sim.substrate.entities.attack_target_of(ivan).is_none());
 }
 
@@ -1057,9 +1058,9 @@ fn ares_death_bombs_wait_for_their_carrier_and_resist_engineers() {
         Some(weapon),
         &rules,
     );
-    assert!(bomb(&sim, enemy).unwrap().death_bomb);
+    assert!(bomb(&sim, enemy).unwrap().death_bomb());
     assert!(
-        !bomb(&sim, ally).unwrap().death_bomb,
+        !bomb(&sim, ally).unwrap().death_bomb(),
         "DeathBombOnAllies=no"
     );
 
@@ -1143,7 +1144,16 @@ fn ares_a_sold_buildings_bomb_goes_off() {
 #[test]
 fn ares_clock_frame_counts_stages_over_the_image() {
     let mut bomb = native_bomb(&serde_json::json!({"start": 0, "end": 450}));
-    let clock = |bomb: &Bomb, frame, frames, rate| bomb.ares_clock_frame(frame, frames, 450, rate);
+    let clock = |bomb: &Bomb, frame, frames, rate| {
+        super::ares_clock_frame(
+            bomb.start_frame(),
+            bomb.death_bomb(),
+            frame,
+            frames,
+            450,
+            rate,
+        )
+    };
     assert_eq!(clock(&bomb, 0, 13, 8), Some(0));
     assert_eq!(clock(&bomb, 8, 13, 8), Some(1));
     assert_eq!(clock(&bomb, 75, 13, 8), Some(3));
@@ -1154,7 +1164,7 @@ fn ares_clock_frame_counts_stages_over_the_image() {
     );
     assert_eq!(clock(&bomb, 75, 13, 0), Some(2), "75 / (450 / 12)");
     assert_eq!(clock(&bomb, 75, 1, 8), Some(0));
-    bomb.death_bomb = true;
+    bomb.set_death_bomb_for_test(true);
     assert_eq!(clock(&bomb, 75, 13, 8), Some(12));
 }
 

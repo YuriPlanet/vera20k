@@ -103,6 +103,7 @@ use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 
 pub use vera20k_sim_world::sim::miner::refinery_dock_state::UnloadImage;
+pub(crate) use vera20k_sim_world::sim::miner::refinery_dock_state::drain_first_slot;
 
 /// The body facing the Unload window centres on (`0x0073DF8A`).
 const UNLOAD_FACING: u16 = crate::sim::radio::receive::DOCK_FACING;
@@ -458,7 +459,7 @@ fn unload_dumping(
             building,
         );
         let drained = substrate
-            .update_miner(id, |miner| drain_first_slot(&mut miner.cargo, dump_limit))
+            .update_miner(id, |miner| miner.drain_cargo(dump_limit))
             .flatten();
         if let Some((slot, bales)) = drained {
             pay_refinery_owner(
@@ -797,7 +798,7 @@ fn set_unload_latch(
                 .and_then(|object| object.unloading_class.clone())
         })
         .map(|name| interner.intern(&name));
-    substrate.update_miner(id, |miner| miner.unload_active = true);
+    substrate.update_miner(id, super::Miner::start_unload);
     let Some(entity) = substrate.entities.get_mut(id) else {
         return;
     };
@@ -808,9 +809,7 @@ fn set_unload_latch(
 /// ticking at its rate until Mission_Harvest re-arms it. Returns whether the
 /// latch was set.
 pub(crate) fn clear_unload_latch(substrate: &mut ObjectSubstrate, id: u64) -> bool {
-    let Some(was_set) = substrate.update_miner(id, |miner| {
-        std::mem::replace(&mut miner.unload_active, false)
-    }) else {
+    let Some(was_set) = substrate.update_miner(id, super::Miner::end_unload) else {
         return false;
     };
     if let Some(entity) = substrate.entities.get_mut(id) {
@@ -1006,39 +1005,6 @@ fn epilogue(
     id: u64,
 ) -> i32 {
     Simulation::mission_rate_epilogue_for(scenario_rng, substrate, rules, id, MissionType::Unload)
-}
-
-/// StorageClass FindFirstUsedSlot6C9820 scans native type slots in ascending
-/// order; RemoveAmount6C96B0 removes that slot only. Both vehicle Unload and
-/// slave deposit use this owner. Native controls: refinery_dock.json.
-pub(crate) fn drain_first_slot(
-    cargo: &mut Vec<super::CargoBale>,
-    limit: i32,
-) -> Option<(crate::rules::tiberium_type::TiberiumTypeId, i32)> {
-    let slot = cargo.iter().map(|bale| bale.tiberium_type).min()?;
-    let available = cargo
-        .iter()
-        .filter(|bale| bale.tiberium_type == slot)
-        .count();
-    // Phobos `HarvesterDumpAmount`: a positive cap drains that many bales, a
-    // slot with fewer drains what it holds; `limit` 0 keeps the whole slot.
-    let drained = if limit <= 0 {
-        available
-    } else {
-        available.min(limit as usize)
-    };
-    let mut bales: i32 = 0;
-    let mut drained_bales = 0usize;
-    cargo.retain(|bale| {
-        if bale.tiberium_type == slot && drained_bales < drained {
-            drained_bales += 1;
-            bales += 1;
-            false
-        } else {
-            true
-        }
-    });
-    Some((slot, bales))
 }
 
 /// The two `HouseClass::Add_Tiberium_Credits` calls (`0x004F9610`, at

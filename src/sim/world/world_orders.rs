@@ -2348,7 +2348,9 @@ fn techno_controllable_for(
         return false;
     }
     if let Some(manager) = spawn_managers.get(id) {
-        let count = manager.count_launched_missiles(entities, rules, interner) as i32;
+        let count =
+            crate::sim::spawn_manager::count_launched_missiles(manager, entities, rules, interner)
+                as i32;
         if count > 0 && count < object.spawns_number {
             return false;
         }
