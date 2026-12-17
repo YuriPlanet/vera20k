@@ -647,6 +647,7 @@ pub(super) fn walk_map_sight(
                             resolved_terrain,
                             id,
                             Some(viewer),
+                            None,
                             context.reborrow(),
                         );
                     }
@@ -701,6 +702,7 @@ pub(super) fn walk_map_sight(
                         resolved_terrain,
                         id,
                         Some(viewer),
+                        None,
                         context.reborrow(),
                     );
                 }
