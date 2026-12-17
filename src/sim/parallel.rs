@@ -31,6 +31,11 @@ pub fn map<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<
     map_with(items, (), |(), item| work(item))
 }
 
+/// Give each worker exclusive access to an item. Collect in input order.
+pub fn map_mut<T: Send, R: Send>(items: &mut [T], work: impl Fn(&mut T) -> R + Sync) -> Vec<R> {
+    items.par_iter_mut().map(&work).collect()
+}
+
 /// Reuse both columns and fill them in the same order.
 pub fn map_pairs<T: Sync, A: Send, B: Send>(
     items: &[T],

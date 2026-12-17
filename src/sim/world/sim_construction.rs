@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::pathfinding::terrain_speed;
@@ -624,18 +623,11 @@ impl Simulation {
         // the copy. Only the AI's base planning reads them.
         let base_reservations = std::mem::take(&mut self.substrate.base_reservations);
         let structure_navigation_cells = std::mem::take(&mut self.map.structure_navigation_cells);
-        // Each House's spatial threat grid (a large map's is 66,564 dwords,
-        // thirty Houses about 8 MB) is AI state only gameplay reads.
-        let spatial_threats: Vec<_> = self
-            .houses
-            .values_mut()
-            .map(HouseState::take_spatial_threat)
-            .collect();
         // The other large bodies the copy carries but no draw writes: a House
         // array and the substrate stores whose clone ran on the main thread's
         // critical path. Each is taken out and cloned on the pool below; the
         // placeholders are empty and cost no clone here.
-        let houses = std::mem::take(&mut self.houses);
+        let mut houses = std::mem::take(&mut self.houses);
         let production = std::mem::take(&mut self.production);
         let display = std::mem::take(&mut self.substrate.display);
         let voxel_anims = std::mem::take(&mut self.substrate.voxel_anims);
@@ -708,12 +700,7 @@ impl Simulation {
         let mut copy = copy.expect("the caller copied the world");
         copy.fog = fog_copy;
         copy.substrate.anims = anims_copy;
-        // Put the live world's House bodies back before restoring their
-        // threat grids and before its sync writes into them.
         self.houses = houses;
-        for (house, grid) in self.houses.values_mut().zip(spatial_threats) {
-            house.restore_spatial_threat(grid);
-        }
         self.production = production;
         self.substrate.logic = logic;
         self.path_batch = path_batch;

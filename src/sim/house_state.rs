@@ -3003,21 +3003,22 @@ impl HouseState {
         }
     }
 
-    /// Lend the spatial threat grid out, leaving none
-    /// ([`crate::sim::house_threat::HouseSpatialThreat::none`]).
-    pub(crate) fn take_spatial_threat(&mut self) -> crate::sim::house_threat::HouseSpatialThreat {
-        std::mem::replace(
+    /// A frame needs the commander seat and house rules. The enemy
+    /// observations and threat plane stay with the live simulation.
+    pub(crate) fn presentation_copy(&mut self) -> Self {
+        let grid = std::mem::replace(
             &mut self.spatial_threat,
             crate::sim::house_threat::HouseSpatialThreat::none(),
-        )
-    }
-
-    /// Give back the grid [`Self::take_spatial_threat`] lent out.
-    pub(crate) fn restore_spatial_threat(
-        &mut self,
-        grid: crate::sim::house_threat::HouseSpatialThreat,
-    ) {
+        );
+        let memory = self
+            .vera_commander_mut()
+            .map(|ai| std::mem::take(&mut ai.memory));
+        let copy = self.clone();
+        if let Some(memory) = memory {
+            self.vera_commander_mut().expect("same commander").memory = memory;
+        }
         self.spatial_threat = grid;
+        copy
     }
 
     pub(crate) fn configure_spatial_threat_grid(&mut self, grid: crate::map::cell_index::CellGrid) {
