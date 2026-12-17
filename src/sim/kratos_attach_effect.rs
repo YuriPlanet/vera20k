@@ -344,6 +344,9 @@ impl KratosAeStats {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KratosAeStandLink {
     pub master: u64,
+    /// `TechnoStatus::MyMasterIsSpawned`: captured when the Stand spawns.
+    #[serde(default)]
+    pub master_is_spawned: bool,
     pub data: crate::rules::kratos_attach_effect::KratosAeStand,
 }
 
@@ -1374,6 +1377,54 @@ pub(crate) fn kratos_entity_alive(entities: &EntityStore, id: u64) -> bool {
     entities
         .get_with_core(id)
         .is_some_and(|(entity, core)| entity_alive(entity, &core))
+}
+
+/// Kratos `IsDead(TechnoClass*)` (`Helper/Status.cpp:155`): missing/alive
+/// checks plus a missing type, sinking or crashing states. Unlike
+/// [`kratos_entity_alive`] it does not treat limbo or warp as death.
+pub(crate) fn kratos_stand_hook_techno_alive(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
+    let Some((entity, core)) = entities.get_with_core(id) else {
+        return false;
+    };
+    let status = core.status();
+    interner.object_type(entity.type_ref(), rules).is_some()
+        && status.is_object_alive()
+        && core.is_alive()
+        && !entity.sinking().is_active()
+        && !entity.crash.is_crashing()
+}
+
+/// Resolve the master that receives a Stand's redirected kill credit or death
+/// weapon ownership (`Stand.cpp:131..139` and `TechnoExtHook.cpp:996..1008`):
+/// the living master, or for a spawned/missile-spawn master with
+/// `ExperienceToSpawnOwner=yes` its living spawn owner. `None` while the
+/// master is missing or dead.
+pub(crate) fn kratos_stand_master_or_spawn_owner(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    stand_id: u64,
+) -> Option<u64> {
+    let stand = entities.get(stand_id)?;
+    let link = stand.kratos_attach_effects().stand_link.as_ref()?;
+    let master_id = link.master;
+    if !kratos_stand_hook_techno_alive(entities, interner, rules, master_id) {
+        return None;
+    }
+    if link.master_is_spawned
+        && link.data.experience_to_spawn_owner
+        && let Some(master) = entities.get(master_id)
+        && let Some(spawn_owner) = master.seldom.spawn_owner_id.owner()
+        && kratos_stand_hook_techno_alive(entities, interner, rules, spawn_owner)
+    {
+        return Some(spawn_owner);
+    }
+    Some(master_id)
 }
 
 /// `Stand.cpp::OnReceiveDamage_Stand` (`Stand.cpp:71..124`): split one
@@ -7766,6 +7817,12 @@ impl Simulation {
             return;
         };
         let frame = self.session.binary_frame();
+        let master_is_spawned = self
+            .substrate
+            .entities
+            .get(action.host)
+            .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
+            .is_some_and(|object| object.missile_spawn || object.spawned);
         let Some((coord, mark_facing)) = kratos_offset_mark(
             &mut self.substrate.entities,
             &self.interner,
@@ -7816,6 +7873,7 @@ impl Simulation {
             let mut state = entity.take_kratos_attach_effects();
             state.stand_link = Some(KratosAeStandLink {
                 master: action.host,
+                master_is_spawned,
                 data: action.data.clone(),
             });
             entity.set_kratos_attach_effects(state);

@@ -128,6 +128,112 @@ fn award_kill_experience(
     }
 }
 
+/// Kratos `TechnoClass_RegisterDestruction` (`0x702E9D`, resuming at
+/// `0x702FF5`): a Stand killer hands the kill's experience award to its
+/// trainable master (`ExperienceToMaster=`, or `ExperienceToSpawnOwner=` when
+/// the master is spawned) and skips the native/Ares veterancy chain.
+/// `Stand.cpp:126..179`. Returns whether the native award must be skipped.
+fn kratos_stand_register_destruction(
+    entities: &mut EntityStore,
+    houses: &crate::sim::houses::Houses,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    killer_id: u64,
+    award: i32,
+    mut gained: Option<&mut Vec<(u64, i64)>>,
+) -> bool {
+    use crate::sim::combat::veterancy::VeterancyRank;
+    use crate::sim::kratos_attach_effect::{
+        kratos_stand_hook_techno_alive, kratos_stand_master_or_spawn_owner,
+    };
+    if award == 0 || !kratos_stand_hook_techno_alive(entities, interner, rules, killer_id) {
+        return false;
+    }
+    let Some((killer_trainable, experience_to_master)) =
+        entities.get(killer_id).and_then(|killer| {
+            let link = killer.kratos_attach_effects().stand_link.as_ref()?;
+            let object = interner.object_type(killer.type_ref(), rules)?;
+            Some((object.trainable, link.data.experience_to_master))
+        })
+    else {
+        return false;
+    };
+    let Some(recipient_id) =
+        kratos_stand_master_or_spawn_owner(entities, interner, rules, killer_id)
+    else {
+        return false;
+    };
+    let recipient_trainable = entities
+        .get(recipient_id)
+        .and_then(|recipient| interner.object_type(recipient.type_ref(), rules))
+        .is_some_and(|object| object.trainable);
+    if !recipient_trainable {
+        return false;
+    }
+    let actual_cost = |entities: &EntityStore, id: u64| -> Option<i32> {
+        let entity = entities.get(id)?;
+        let object = interner.object_type(entity.type_ref(), rules)?;
+        let house = houses
+            .get(&entity.owner())
+            .map(|house| house as &dyn crate::rules::ruleset::HouseCostFactorSource);
+        Some(rules.cost_of_with(object, house))
+    };
+    let killer_elite = entities
+        .get(killer_id)
+        .is_some_and(|entity| entity.veterancy.rank_kind() == VeterancyRank::Elite);
+    let recipient_elite = entities
+        .get(recipient_id)
+        .is_some_and(|entity| entity.veterancy.rank_kind() == VeterancyRank::Elite);
+    let mut trans_exp = 0i32;
+    if killer_trainable {
+        let mut exp = award;
+        if !killer_elite {
+            trans_exp = award;
+            exp = 0;
+        }
+        if !recipient_elite {
+            trans_exp = (f64::from(award) * experience_to_master) as i32;
+            exp = exp.saturating_sub(trans_exp);
+        }
+        if exp != 0
+            && let Some(cost) = actual_cost(entities, killer_id)
+            && let Some(killer) = entities.get_mut(killer_id)
+        {
+            let before = experience_points(&killer.veterancy);
+            killer.veterancy.award_kill(
+                cost,
+                exp,
+                true,
+                rules.general.veteran_ratio,
+                rules.general.veteran_cap,
+            );
+            note_experience(gained.as_deref_mut(), killer_id, before, &killer.veterancy);
+        }
+    } else {
+        trans_exp = award;
+    }
+    if trans_exp != 0
+        && let Some(cost) = actual_cost(entities, recipient_id)
+        && let Some(recipient) = entities.get_mut(recipient_id)
+    {
+        let before = experience_points(&recipient.veterancy);
+        recipient.veterancy.award_kill(
+            cost,
+            trans_exp,
+            true,
+            rules.general.veteran_ratio,
+            rules.general.veteran_cap,
+        );
+        note_experience(
+            gained.as_deref_mut(),
+            recipient_id,
+            before,
+            &recipient.veterancy,
+        );
+    }
+    true
+}
+
 /// The `Experience` property's reading of `veterancy` (appendix 7.1:
 /// hundredths of a rank).
 fn experience_points(veterancy: &super::veterancy::Veterancy) -> i64 {
@@ -433,7 +539,7 @@ fn record_kill_and_award(
     victim_cost: i32,
     callback: KillCallback,
     rules: &RuleSet,
-    gained: Option<&mut Vec<(u64, i64)>>,
+    mut gained: Option<&mut Vec<(u64, i64)>>,
 ) -> Option<u64> {
     let Some(victim) = entities.get(victim_id) else {
         return None;
@@ -488,7 +594,24 @@ fn record_kill_and_award(
     let allied = asker.is_some_and(|asker| alliances.is_allied(interner, asker, victim_owner));
     let points =
         super::veterancy::kill_award_points(victim_cost, victim.veterancy.rank_kind(), allied);
-    let promote_now = if rules.ares() {
+    let kratos_stand_skip = if rules.kratos()
+        && let KillSource::Techno(Some(killer_id)) = source
+    {
+        kratos_stand_register_destruction(
+            entities,
+            houses,
+            interner,
+            rules,
+            killer_id,
+            points,
+            gained.as_deref_mut(),
+        )
+    } else {
+        false
+    };
+    let promote_now = if kratos_stand_skip {
+        None
+    } else if rules.ares() {
         killer_id.and_then(|killer_id| {
             award_ares_kill_experience(
                 entities, houses, interner, alliances, rules, killer_id, victim_id, points, gained,

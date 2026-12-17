@@ -305,6 +305,27 @@ pub(crate) fn death_weapon_detonation(
 ) -> Option<ProjectileDetonation> {
     let (entity, status) = substrate.entities.get_with_status(id)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
+    // Kratos `TechnoClass_Fire_DeathWeapon_OverrideWeapon_Stand` (`0x70D773`):
+    // a Stand's death weapon is owned by its trainable master (or
+    // `ExperienceToSpawnOwner` recipient), so the kill credits that object.
+    let source_id = if rules.kratos() {
+        crate::sim::kratos_attach_effect::kratos_stand_master_or_spawn_owner(
+            &substrate.entities,
+            interner,
+            rules,
+            id,
+        )
+        .filter(|&recipient| {
+            substrate
+                .entities
+                .get(recipient)
+                .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+                .is_some_and(|object| object.trainable)
+        })
+        .unwrap_or(id)
+    } else {
+        id
+    };
     let current_weapon =
         combat_weapon::current_weapon(entity, object, &substrate.entities, rules, interner);
     let impact = crate::sim::movement::ground_pose::object_get_coords(
@@ -323,7 +344,7 @@ pub(crate) fn death_weapon_detonation(
     };
     Some(ProjectileDetonation {
         projectile_id: id,
-        source_id: id,
+        source_id,
         target: ProjectileTarget::Entity(id),
         impact: ProjectileCoord::new(impact.x, impact.y, impact.z),
         payload: ProjectilePayload::new(

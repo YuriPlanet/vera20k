@@ -4820,3 +4820,147 @@ fn stand_virtual_unit_no_makes_the_stand_selectable() {
         "without SelectToMaster the master is not selected"
     );
 }
+
+fn stand_experience_rules(stand_extra: &str, master_extra: &str) -> RuleSet {
+    let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FIRER\n1=TARGET\n2=GIFT\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
+         [Warheads]\n0=WH\n\
+         [WH]\nCellSpread=0\n\
+         [GIFT]\nStrength=100\nArmor=none\nSpeed=6\nTrainable=yes\nCost=1000\nPrimary=GUN\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nTrainable=yes\nCost=1000\n\
+         [TARGET]\nStrength=500\nArmor=none\nSpeed=6\nTrainable=yes\nCost=1000\n{master_extra}\
+         [StandTest]\nDuration=-1\nStand.Type=GIFT\n{stand_extra}"
+    )))
+    .expect("stand experience rules");
+    assert!(rules.kratos(), "Stand keys switch Kratos on");
+    rules
+}
+
+fn record_stand_kill(sim: &mut Simulation, rules: &RuleSet, killer: u64, victim: u64) {
+    sim.substrate
+        .entities
+        .health_mut_for_test(victim)
+        .unwrap()
+        .set_for_test(0);
+    sim.record_the_kill(
+        victim,
+        crate::sim::combat::KillSource::Techno(Some(killer)),
+        crate::sim::combat::KillCallback::Terminal,
+        crate::sim::world::UninitContext::new(rules),
+    );
+}
+
+#[test]
+fn stand_kill_experience_transfers_to_master_and_skips_the_stand_award() {
+    use crate::sim::combat::veterancy::accumulate;
+    use crate::util::native_x87::NativeF32Bits;
+    let rules = stand_experience_rules("Stand.ExperienceToMaster=0.5\n", "");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_41);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let master = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("master");
+    let victim = sim
+        .spawn_object("TARGET", "Russians", 21, 20, 0, &rules)
+        .expect("victim");
+    let stand = spawn_test_stand(&mut sim, &rules, master);
+    record_stand_kill(&mut sim, &rules, stand, victim);
+    let expected_master = accumulate(
+        NativeF32Bits::POSITIVE_ZERO,
+        1000,
+        500,
+        rules.general.veteran_ratio,
+        rules.general.veteran_cap,
+    );
+    assert_eq!(
+        sim.entities().get(master).unwrap().veterancy.raw(),
+        expected_master,
+        "the master receives ExperienceToMaster's share of the award"
+    );
+    assert_eq!(
+        sim.entities().get(stand).unwrap().veterancy.raw(),
+        NativeF32Bits::POSITIVE_ZERO,
+        "a rookie Stand gives the whole award away and skips its own award"
+    );
+}
+
+#[test]
+fn stand_experience_to_spawn_owner_redirects_a_spawned_master() {
+    use crate::sim::combat::veterancy::accumulate;
+    use crate::util::native_x87::NativeF32Bits;
+    let rules = stand_experience_rules(
+        "Stand.ExperienceToMaster=0.25\nStand.ExperienceToSpawnOwner=yes\n",
+        "Spawned=yes\n",
+    );
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_42);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let spawn_owner = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("spawn owner");
+    let master = sim
+        .spawn_object("TARGET", "Russians", 21, 20, 0, &rules)
+        .expect("master");
+    let victim = sim
+        .spawn_object("TARGET", "Americans", 22, 20, 0, &rules)
+        .expect("victim");
+    sim.entities_mut_for_test()
+        .get_mut(master)
+        .unwrap()
+        .seldom
+        .spawn_owner_id
+        .set_for_test(Some(spawn_owner));
+    let stand = spawn_test_stand(&mut sim, &rules, master);
+    record_stand_kill(&mut sim, &rules, stand, victim);
+    let expected_spawn_owner = accumulate(
+        NativeF32Bits::POSITIVE_ZERO,
+        1000,
+        250,
+        rules.general.veteran_ratio,
+        rules.general.veteran_cap,
+    );
+    assert_eq!(
+        sim.entities().get(spawn_owner).unwrap().veterancy.raw(),
+        expected_spawn_owner,
+        "ExperienceToSpawnOwner pays the spawned master's spawn owner"
+    );
+    assert_eq!(
+        sim.entities().get(master).unwrap().veterancy.raw(),
+        NativeF32Bits::POSITIVE_ZERO,
+        "the spawned master keeps nothing"
+    );
+    assert_eq!(
+        sim.entities().get(stand).unwrap().veterancy.raw(),
+        NativeF32Bits::POSITIVE_ZERO,
+        "the Stand keeps nothing"
+    );
+}
+
+#[test]
+fn stand_death_weapon_owner_is_redirected_to_its_trainable_master() {
+    let rules = stand_experience_rules("", "");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_43);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let master = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("master");
+    let stand = spawn_test_stand(&mut sim, &rules, master);
+    let detonation = crate::sim::combat::death_weapon_detonation(
+        &mut sim.interner,
+        &sim.substrate,
+        &sim.map.resolved_terrain,
+        stand,
+        &rules,
+        None,
+    )
+    .expect("Stand's death weapon detonates");
+    assert_eq!(
+        detonation.source_id, master,
+        "the death weapon bullet is owned by the trainable master"
+    );
+}
