@@ -435,11 +435,11 @@ fn ares_alpha_shapes_capture_visibility_and_facing_frame_for_presentation_copy()
     assert_ne!(draw.frame, 0);
 }
 
-/// Capturing a presentation frame resolves translucent-fog concealment against
+/// Capturing a presentation frame resolves fog-object concealment against
 /// live multi-cell building foundations so rendering beside a presentation
 /// copy never reads detached entities and preserves Fog-of-War edge behavior.
 #[test]
-fn translucent_fog_concealment_captures_multi_cell_building_fog_for_presentation_copy() {
+fn fog_concealment_captures_multi_cell_building_fog_for_presentation_copy() {
     use crate::app::match_runtime::sim_host::SimHost;
     use crate::app::presentation::frame_cache::PresentationFrameCache;
     use crate::map::entities::EntityCategory;
@@ -520,20 +520,20 @@ fn translucent_fog_concealment_captures_multi_cell_building_fog_for_presentation
 
     let frame = cache.frame(&host).expect("captured frame");
     assert!(
-        frame.object(enemy_unit).unwrap().seen.translucent_fog_concealed,
+        frame.object(enemy_unit).unwrap().seen.fog_concealed,
         "enemy unit outside current sight is concealed"
     );
     assert!(
-        frame.object(enemy_bldg).unwrap().seen.translucent_fog_concealed,
+        frame.object(enemy_bldg).unwrap().seen.fog_concealed,
         "fogged enemy building at explored cell is concealed"
     );
     assert!(
-        !frame.object(own_bldg).unwrap().seen.translucent_fog_concealed
-            && !frame.object(ally_bldg).unwrap().seen.translucent_fog_concealed,
+        !frame.object(own_bldg).unwrap().seen.fog_concealed
+            && !frame.object(ally_bldg).unwrap().seen.fog_concealed,
         "own and allied buildings are never concealed"
     );
     assert!(
-        !frame.object(big_enemy).unwrap().seen.translucent_fog_concealed,
+        !frame.object(big_enemy).unwrap().seen.fog_concealed,
         "2x2 enemy building stays visible while any footprint cell is explored and unfogged"
     );
 
@@ -547,7 +547,7 @@ fn translucent_fog_concealment_captures_multi_cell_building_fog_for_presentation
     host.ensure_presentation_copy();
     let frame = cache.frame(&host).expect("recaptured frame");
     assert!(
-        frame.object(big_enemy).unwrap().seen.translucent_fog_concealed,
+        frame.object(big_enemy).unwrap().seen.fog_concealed,
         "2x2 enemy building conceals once every footprint cell is fogged"
     );
 
@@ -563,10 +563,10 @@ fn translucent_fog_concealment_captures_multi_cell_building_fog_for_presentation
     cache.ensure_frame(&mut host);
     host.ensure_presentation_copy();
     let frame = cache.frame(&host).expect("recaptured frame after defeat");
-    assert!(!frame.object(enemy_unit).unwrap().seen.translucent_fog_concealed);
-    assert!(!frame.object(enemy_bldg).unwrap().seen.translucent_fog_concealed);
+    assert!(!frame.object(enemy_unit).unwrap().seen.fog_concealed);
+    assert!(!frame.object(enemy_bldg).unwrap().seen.fog_concealed);
     assert!(
-        frame.object(big_enemy).unwrap().seen.translucent_fog_concealed,
+        frame.object(big_enemy).unwrap().seen.fog_concealed,
         "ground shroud at shrouded anchor cell still conceals after FogOfWar drops"
     );
 }

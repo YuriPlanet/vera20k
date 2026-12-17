@@ -543,11 +543,12 @@ pub fn build_radar_object_update(
                     alliances.is_allied(interner, local_owner, entity.owner())
                 })
         });
-    // VERA's translucent fog under FogOfWar (`conceal_unseen`) hides what
-    // the tactical view hides: an enemy mobile outside current sight counts
-    // as shrouded, and an enemy building whose whole foundation the fog has
-    // stamped as fogged. Retail shows both: the radar's Fog of War arm asks
-    // the `0x005865E0` stub, which never answers fogged.
+    // VERA's fog object concealment (`TranslucentFog` or `FogHidesObjects`)
+    // under FogOfWar (`conceal_unseen`) hides what the tactical view hides:
+    // an enemy mobile outside current sight counts as shrouded, and an enemy
+    // building whose whole foundation the fog has stamped as fogged. Retail
+    // shows both: the radar's Fog of War arm asks the `0x005865E0` stub,
+    // which never answers fogged.
     let conceal = !full_visibility && conceal_unseen && !allied_with_current_player;
     let effective_type_invisible =
         object.is_some_and(|object| object.invisible || object.invisible_in_game);

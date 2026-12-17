@@ -63,8 +63,9 @@ pub trait PickSource: Copy {
         true
     }
     /// Has the presentation left this object out of the draw plan? No pick
-    /// may find what is not drawn. Only VERA's translucent fog does this;
-    /// native draws every object and lets the A buffer darken it.
+    /// may find what is not drawn. VERA's fog object concealment
+    /// (`TranslucentFog` or `FogHidesObjects`) does this; native draws every
+    /// object and lets the A buffer darken it.
     fn conceals(&self, _entity: &crate::sim::game_entity::GameEntity) -> bool {
         false
     }
@@ -198,8 +199,8 @@ pub struct PresentedWorld<'a> {
     pub sim: &'a crate::sim::world::Simulation,
     pub rules: Option<&'a RuleSet>,
     pub painted_anchors: Option<&'a PaintedAnchors>,
-    /// [`crate::app::match_runtime::tactical_queries::translucent_fog_viewer_for`].
-    pub translucent_viewer: Option<InternedId>,
+    /// [`crate::app::match_runtime::tactical_queries::fog_concealment_viewer_for`].
+    pub fog_viewer: Option<InternedId>,
     /// Where buildings on high terrain are drawn, and so picked
     /// ([`crate::app::config::Config::high_terrain_building_lift`]).
     pub high_terrain: HighTerrainLift,
@@ -236,8 +237,8 @@ impl PickSource for PresentedWorld<'_> {
         PickSource::object_fog_active(&self.sim, player)
     }
     fn conceals(&self, entity: &crate::sim::game_entity::GameEntity) -> bool {
-        self.translucent_viewer.is_some_and(|viewer| {
-            tactical_queries::translucent_fog_conceals_entity(self.sim, viewer, entity)
+        self.fog_viewer.is_some_and(|viewer| {
+            tactical_queries::fog_conceals_entity(self.sim, viewer, entity)
         })
     }
     fn selection_control(&self) -> Option<ControlProjection<'_>> {
@@ -286,7 +287,7 @@ pub fn presented_for<'a>(
         sim,
         rules,
         painted_anchors,
-        translucent_viewer: tactical_queries::translucent_fog_viewer_for(
+        fog_viewer: tactical_queries::fog_concealment_viewer_for(
             config,
             sandbox_full_visibility,
             sim_runtime.local_player_owner(),
@@ -1759,8 +1760,8 @@ pub fn pick_entity_at_point<'a>(
 /// building over its whole foundation, a unit standing beyond the ellipse, or
 /// a Terrain object. The bridge-deck list (`+0xE8`) is never read. An
 /// unadmitted head picks nothing; the pick never looks behind it. An object
-/// VERA's translucent fog leaves undrawn ([`PickSource::conceals`]) is not
-/// admitted either. An InvisibleInGame building is never registered
+/// VERA's fog object concealment leaves undrawn ([`PickSource::conceals`])
+/// is not admitted either. An InvisibleInGame building is never registered
 /// ([`PickSource::invisible_in_game_building`]): only the cell fallback can
 /// reach one, and the TypeInvisible gate below then refuses it.
 ///
@@ -2217,7 +2218,7 @@ mod tests {
             sim: &sim,
             rules: None,
             painted_anchors: Some(&drawn),
-            translucent_viewer: None,
+            fog_viewer: None,
             high_terrain: HighTerrainLift::Native,
         };
         let span = ScreenSpan {

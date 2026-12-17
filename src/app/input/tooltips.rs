@@ -279,7 +279,7 @@ fn tactical_world_tip_text(
     let source = crate::app::input::entity_pick::PresentedWorld {
         sim: view.simulation(),
         rules: Some(rules),
-        translucent_viewer: None,
+        fog_viewer: None,
         painted_anchors: None,
         high_terrain: crate::render::locomotor_visual::HighTerrainLift::Native,
     };

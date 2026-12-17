@@ -76,6 +76,7 @@ simulation, session and network command owners.
 - [Save compression](save-compression.md): `[VERA] SaveCompression=` compresses new saves while the Load page still reads their header.
 - [Movie subtitles](movie-subtitles.md): the fixed CJK glyph clipping, the `[VERA] MovieSubtitleOutline=` option and the offline `subtitle-preview` renderer.
 - [Colour-vision filter](color-vision-config.md): the `[VERA] ColorVisionMode=` whole-viewport daltonization option.
+- [Fog hides objects](fog-hides-objects.md): the `[VERA] FogHidesObjects=` client option that hides unseen enemy objects under Fog of War with the original shroud look.
 - [Widescreen pictures](widescreen.md): a mod's or a player's own pictures for the `[VERA] WideMainMenu=` menus, score pages and loading screens.
 - [HD art](hd-art.md): the `[VERA] HdArt=` switch, AI-upscaled art over the wheel-zoomed battlefield and an HD sidebar (Page Up flips it).
 - [Opus sounds and music](opus-audio.md): a `<name>.opus` file plays in place of a sound, a music track or a taunt.

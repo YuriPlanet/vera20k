@@ -63,6 +63,17 @@ impl Config {
             .is_some_and(|config| config.graphics.translucent_fog)
     }
 
+    /// Whether the client hides enemy objects it cannot currently see:
+    /// `[VERA] TranslucentFog` or `[VERA] FogHidesObjects`. `TranslucentFog`
+    /// also changes the shroud's A plane; `FogHidesObjects` keeps the retail
+    /// shroud look and only applies the object, effect, pick and radar
+    /// concealment. Client presentation only; the simulation never reads it.
+    pub fn fog_conceals_objects(&self) -> bool {
+        self.game_config
+            .as_ref()
+            .is_some_and(|config| config.graphics.conceals_objects())
+    }
+
     /// Where buildings on high terrain draw and are picked (`[VERA]
     /// HighTerrainBuildingLift`); as gamemd draws them without a config.
     /// Client presentation preference; the simulation never reads it.

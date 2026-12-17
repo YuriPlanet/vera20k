@@ -326,8 +326,8 @@ fn queue_context_order(
         .map(|rt| &rt.simulation)
         .and_then(|s| s.interner().get(&owner))
         .unwrap_or_default();
-    let translucent_viewer = bus.sim_runtime.runtime().and_then(|rt| {
-        crate::app::match_runtime::tactical_queries::translucent_fog_viewer_for(
+    let fog_viewer = bus.sim_runtime.runtime().and_then(|rt| {
+        crate::app::match_runtime::tactical_queries::fog_concealment_viewer_for(
             config,
             sandbox_full_visibility,
             bus.sim_runtime.local_player_owner(),
@@ -366,7 +366,7 @@ fn queue_context_order(
                         sim,
                         rules: Some(&resources.rules),
                         painted_anchors: Some(painted_anchors),
-                        translucent_viewer,
+                        fog_viewer,
                         high_terrain: config.high_terrain_building_lift(),
                     },
                     world_x,

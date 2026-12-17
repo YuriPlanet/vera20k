@@ -974,21 +974,23 @@ pub(super) fn build_world_instances(
     if let Some(frame) = cached_frame.as_deref() {
         instances::assign_tether_redraws(frame, &mut planned_objects);
     }
-    // VERA's translucent fog lifts the A buffer's near-black concealment, so
-    // live enemy objects the local viewer cannot see leave the draw plan fully
-    // (body, shadow, attached anim parts and extras) instead of showing through
-    // the fog. Terrain, overlays and revealed map art stay visible.
+    // VERA's fog object concealment (`TranslucentFog` or `FogHidesObjects`)
+    // takes unseen live enemy objects out of the draw plan fully (body,
+    // shadow, attached anim parts and extras) instead of showing them through
+    // the fog. `TranslucentFog` also lifts the A buffer's near-black
+    // concealment; `FogHidesObjects` keeps the retail shroud look. Terrain,
+    // overlays and revealed map art stay visible.
     if let (Some(rt), Some(frame)) = (
         match_state.sim_runtime.presentation(),
         cached_frame.as_deref(),
     ) {
         let sim = &rt.simulation;
-        if let Some(viewer) = instances::translucent_fog_viewer(config, match_state.as_view(), sim) {
+        if let Some(viewer) = instances::fog_concealment_viewer(config, match_state.as_view(), sim) {
             debug_assert_eq!(Some(viewer), sim.session().current_house());
             let rules = &rt.resources.rules;
             let fog_of_war = sim.effective_fog_of_war(Some(viewer));
             let concealed = |entity: &crate::app::presentation::frame::ObjectRecord| {
-                entity.seen.translucent_fog_concealed
+                entity.seen.fog_concealed
             };
             let members = frame.display_members(sim);
             let trace = match_state
@@ -1045,7 +1047,7 @@ pub(super) fn build_world_instances(
                     return true;
                 };
                 let cell = instances::lepton_cell(coord.x, coord.y);
-                !instances::translucent_fog_conceals_cell(
+                !instances::fog_conceals_cell(
                     Some(viewer),
                     Some(sim.fog()),
                     cell.0,
@@ -1452,7 +1454,7 @@ pub(super) fn update_minimap(
     local_owner: Option<&str>,
 ) {
     let full_visibility = match_state.sandbox_full_visibility();
-    let translucent_fog = config.translucent_fog_enabled();
+    let fog_conceals_objects = config.fog_conceals_objects();
     let beacon_draws = crate::app::match_runtime::beacons::draws(
         match_state.match_presentation.beacons(),
         match_state.sim_runtime,
@@ -1497,7 +1499,7 @@ pub(super) fn update_minimap(
                 view.resolved_terrain(),
                 beacon_art.map(|art| (art, beacon_draws.as_slice())),
                 colors.relation_color_generation(),
-                translucent_fog && effective_fog_of_war,
+                fog_conceals_objects && effective_fog_of_war,
             ))
         });
         match transaction {

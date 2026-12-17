@@ -52,15 +52,16 @@ pub enum CellVisibilityState {
 }
 
 /// Is `owner`'s object at `pos` shown to the local player? The one rule
-/// VERA's translucent fog and input picking (TypeSelect's screen stage,
-/// translucent pick concealment) share; callers keep their own
-/// full-visibility switch. Screen selection and the band preflight take no
-/// shroud test (`TacticalClass::AddSelectable @ 0x006D9EF0`).
+/// VERA's fog object concealment (`TranslucentFog` or `FogHidesObjects`) and
+/// input picking (TypeSelect's screen stage, fog pick concealment) share;
+/// callers keep their own full-visibility switch. Screen selection and the
+/// band preflight take no shroud test (`TacticalClass::AddSelectable @
+/// 0x006D9EF0`).
 ///
 /// Without a known local player everything is shown. The local player's
 /// allies, as its house counts them, always are (VERA's policy, with no native
 /// ally test). Anyone else's object needs an explored anchor cell no hostile
-/// gap covers; `current_sight_only` (translucent fog under FogOfWar) also
+/// gap covers; `current_sight_only` (fog concealment under FogOfWar) also
 /// needs the viewer's current sight there.
 pub fn object_shown_to_local_owner(
     local_owner: Option<&str>,
@@ -85,11 +86,14 @@ pub fn object_shown_to_local_owner(
         )
 }
 
-/// VERA's translucent fog removes the A buffer's native concealment, so what
-/// it used to black out must leave the draw plan instead. Terrain stays
-/// visible, but an enemy cell shows no object until the viewer actually sees
-/// it; friendly and allied objects always draw.
-pub fn translucent_fog_conceals_cell(
+/// VERA's fog object concealment (`[VERA] TranslucentFog` or
+/// `[VERA] FogHidesObjects`, shared by the draw plan, pickers and radar)
+/// removes the A buffer's native concealment for `TranslucentFog`, and the
+/// optional fog-object fix for `FogHidesObjects`: an enemy cell shows no
+/// object until the viewer actually sees it. `TranslucentFog` keeps terrain
+/// visible through the shroud; `FogHidesObjects` leaves the shroud look alone.
+/// Friendly and allied objects always draw.
+pub fn fog_conceals_cell(
     viewer: Option<InternedId>,
     fog: Option<&FogState>,
     rx: u16,
@@ -103,25 +107,27 @@ pub fn translucent_fog_conceals_cell(
     !fog.shows_objects_to(viewer, rx, ry, fog_of_war, terrain)
 }
 
-/// The local house VERA's translucent fog conceals other houses' unseen
-/// objects from, or `None` under the retail fog or full visibility. The draw
-/// plan and the tactical pickers both read it, so whatever the fog takes out
-/// of the plan no pick finds.
-pub fn translucent_fog_viewer_for(
+/// The local house VERA's fog object concealment hides other houses' unseen
+/// objects from, or `None` under retail fog or full visibility. Both
+/// `TranslucentFog` and `FogHidesObjects` enable it. The draw plan, radar and
+/// tactical pickers all read it, so whatever the fog takes out of the plan no
+/// pick finds.
+pub fn fog_concealment_viewer_for(
     config: &Config,
     sandbox_full_visibility: bool,
     local_owner: Option<&str>,
     sim: &Simulation,
 ) -> Option<InternedId> {
-    if !config.translucent_fog_enabled() || sandbox_full_visibility {
+    if !config.fog_conceals_objects() || sandbox_full_visibility {
         return None;
     }
     sim.interner().get(local_owner?)
 }
 
-/// [`object_shown_to_local_owner`] as VERA's translucent fog applies it to
-/// one live object: everyone but the viewer's allies follows the viewer's
-/// sight at the anchor cell, current sight under FogOfWar.
+/// [`object_shown_to_local_owner`] as VERA's fog object concealment applies
+/// it to one live object: everyone but the viewer's allies follows the
+/// viewer's sight at the anchor cell, current sight under FogOfWar. Shared by
+/// `[VERA] TranslucentFog` and `[VERA] FogHidesObjects`.
 ///
 /// Native draws such an object and lets the A buffer darken it: the IsFogged
 /// gates of `Tactical_ObjectRenderingLoop @ 0x006D8DB0` (`0x006D8FDA`,
@@ -137,7 +143,7 @@ pub fn translucent_fog_viewer_for(
 /// picture. Following sight hid it from the first unseen frame until that
 /// picture appeared, and on and off at a moving sight edge.
 #[cfg(any(test, feature = "test-support"))]
-pub fn translucent_fog_conceals(
+pub fn fog_conceals(
     sim: &Simulation,
     viewer: InternedId,
     id: u64,
@@ -153,12 +159,12 @@ pub fn translucent_fog_conceals(
         .then(|| sim.entities().get(id))
         .flatten()
         .filter(|entity| entity.category() == EntityCategory::Structure);
-    translucent_fog_conceals_with_building(sim, viewer, position, building, fog_of_war)
+    fog_conceals_with_building(sim, viewer, position, building, fog_of_war)
 }
 
-/// Translucent-fog concealment for a live entity without an extra entity-store
+/// Fog object concealment for a live entity without an extra entity-store
 /// lookup (used by picking on the live world).
-pub fn translucent_fog_conceals_entity(
+pub fn fog_conceals_entity(
     sim: &Simulation,
     viewer: InternedId,
     entity: &crate::sim::game_entity::GameEntity,
@@ -169,7 +175,7 @@ pub fn translucent_fog_conceals_entity(
         return false;
     }
     let fog_of_war = sim.effective_fog_of_war(Some(viewer));
-    translucent_fog_conceals_with_building(
+    fog_conceals_with_building(
         sim,
         viewer,
         &entity.position,
@@ -178,16 +184,16 @@ pub fn translucent_fog_conceals_entity(
     )
 }
 
-/// [`translucent_fog_conceals_entity`] when the caller already verified the
+/// [`fog_conceals_entity`] when the caller already verified the
 /// entity is neither owned by nor allied to `viewer` and computed
 /// `sim.effective_fog_of_war(Some(viewer))` once for the frame.
-pub fn translucent_fog_conceals_hostile_entity(
+pub fn fog_conceals_hostile_entity(
     sim: &Simulation,
     viewer: InternedId,
     entity: &crate::sim::game_entity::GameEntity,
     fog_of_war: bool,
 ) -> bool {
-    translucent_fog_conceals_with_building(
+    fog_conceals_with_building(
         sim,
         viewer,
         &entity.position,
@@ -196,7 +202,7 @@ pub fn translucent_fog_conceals_hostile_entity(
     )
 }
 
-fn translucent_fog_conceals_with_building(
+fn fog_conceals_with_building(
     sim: &Simulation,
     viewer: InternedId,
     position: &Position,

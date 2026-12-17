@@ -166,6 +166,7 @@ impl<'a> StartupIni<'a> {
             graphics: GraphicsConfig {
                 extra_animations: self.flag("VERA", "ExtraAnimations", true)?,
                 translucent_fog: self.flag("VERA", "TranslucentFog", false)?,
+                fog_hides_objects: self.flag("VERA", "FogHidesObjects", false)?,
                 high_terrain_building_lift: self.flag("VERA", "HighTerrainBuildingLift", false)?,
             },
             gameplay: GameplayConfig {
