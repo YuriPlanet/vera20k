@@ -111,7 +111,7 @@ pub(crate) enum EffectKind {
 
 impl EffectMember {
     /// The point the effects loop tests against the view
-    /// (`instances::projection_admitted`) before it asks any store.
+    /// (`LocalTacticalView::contains_world_point`) before it asks any store.
     pub(crate) fn point(&self) -> Option<[f32; 2]> {
         match self.kind {
             EffectKind::Anim(draw) => draw.map(|draw| draw.center),

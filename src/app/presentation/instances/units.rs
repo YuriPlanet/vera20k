@@ -6,8 +6,7 @@
 //! - Part of the app layer — may depend on everything.
 
 use super::helpers::{
-    EntityDrawBand, compute_sprite_depth, ground_sort_row, in_view, projection_admitted,
-    tactical_entity_admission,
+    EntityDrawBand, compute_sprite_depth, ground_sort_row, in_view, tactical_entity_admission,
 };
 use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -774,13 +773,9 @@ pub(crate) fn unit_visitor<'a>(
         renderer.render_width(screen) as f32 / z,
         renderer.render_height(screen) as f32 / z,
     );
-    let admission = super::helpers::TacticalAdmission::of_state(
-        platform,
-        renderer,
-        screen,
-        match_state,
-        settings,
-    );
+    let admission =
+        super::helpers::tactical_admission(platform, renderer, screen, match_state, settings);
+    let (corner, size) = admission.corner_and_size();
     let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     let local_owner_id = local_owner.as_deref().and_then(|o| sim.interner().get(o));
     let ignore_visibility = match_state.sandbox_full_visibility();
@@ -854,10 +849,10 @@ pub(crate) fn unit_visitor<'a>(
                 // covers a complete compatible step even on a descending turn.
                 if carried.is_none() {
                     let distant = if entity.category() == EntityCategory::Unit {
-                        !projection_admitted(entity.pose.screen, admission)
+                        !admission.contains_world_point(entity.pose.screen)
                             && !motion
                                 .painted_anchor(entity.stable_id())
-                                .is_some_and(|p| projection_admitted(p, admission))
+                                .is_some_and(|p| admission.contains_world_point(p))
                     } else {
                         frame
                             .slot_and_span(entity.stable_id())
@@ -1676,10 +1671,10 @@ pub(crate) fn unit_visitor<'a>(
                                 instance.position[1],
                                 instance.size[0],
                                 instance.size[1],
-                                admission.corner[0],
-                                admission.corner[1],
-                                admission.size[0],
-                                admission.size[1],
+                                corner[0],
+                                corner[1],
+                                size[0],
+                                size[1],
                                 0.0,
                             )
                         })
@@ -3550,19 +3545,19 @@ fn push_unit_sprite(
 }
 
 /// Where `entity` draws, if its admission passes: a Unit's is Tactical's
-/// ([`projection_admitted`] in `admission`); an aircraft's is a cull to the
+/// (the padded tactical view); an aircraft's is a cull to the
 /// render view `[x, y, width, height]` in world pixels, or its shadow's.
 fn unit_draw_anchor(
     entity: &crate::app::presentation::frame::ObjectRecord,
     [x, y]: [f32; 2],
-    admission: super::helpers::TacticalAdmission,
+    admission: super::helpers::LocalTacticalView,
     render_view: [f32; 4],
     shadow_anchor: Option<[f32; 2]>,
 ) -> Option<[f32; 2]> {
     // Unit draw admission precedes stateful +3CA capture. A smaller visual
     // cull delays that first capture and changes later visible clipping.
     let admitted = if entity.category() == EntityCategory::Unit {
-        projection_admitted([x, y], admission)
+        admission.contains_world_point([x, y])
     } else {
         let [cam_x, cam_y, width, height] = render_view;
         let culled_in = |[x, y]: [f32; 2]| {

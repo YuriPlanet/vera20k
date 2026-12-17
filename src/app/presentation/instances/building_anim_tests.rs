@@ -174,7 +174,7 @@ fn emit_admitted(
             sim,
             &frame,
             building,
-            crate::app::presentation::instances::TacticalAdmission { corner, size },
+            crate::app::presentation::instances::LocalTacticalView::from_corner_size(corner, size),
         ),
     };
     let grid = crate::map::lighting::CellLightGrid::new();

@@ -2458,14 +2458,14 @@ fn emit_building_bib(
 pub(super) const BUILDING_SLOT_WINDOW_SLACK: f32 = 768.0;
 
 /// The cells of the buildings whose slot Anims the slot admission
-/// (`helpers::projection_admitted`: 360 px across, 180 px down past the
+/// (`LocalTacticalView::contains_world_point`: 360 px across, 180 px down past the
 /// view) can pass, widened by [`BUILDING_SLOT_WINDOW_SLACK`].
 fn building_slot_window(
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    admission: super::helpers::TacticalAdmission,
+    admission: super::helpers::LocalTacticalView,
 ) -> crate::render::cell_window::CellWindow {
     let slack = BUILDING_SLOT_WINDOW_SLACK;
-    let ([left, top], [width, height]) = (admission.corner, admission.size);
+    let ([left, top], [width, height]) = admission.corner_and_size();
     crate::render::cell_window::CellWindow::covering(
         crate::render::cell_window::AnchorBounds {
             left: left - 360.0 - slack,
@@ -2482,7 +2482,7 @@ pub(crate) fn build_building_anim_instances(
     screen: &GameScreen,
     match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
-    admission: super::helpers::TacticalAdmission,
+    admission: super::helpers::LocalTacticalView,
     objects: &mut PlannedObjects,
     order: &NativeDisplayOrder,
 ) {
@@ -2528,7 +2528,7 @@ pub(crate) fn build_building_anim_instances(
     // A slot Anim stands on or beside its building, so a building far off
     // the view has none to admit: its cell passes it by before any slot is
     // projected. The window is the slot admission's box
-    // (`helpers::projection_admitted`) widened by the slack.
+    // (`LocalTacticalView::contains_world_point`) widened by the slack.
     let slot_window = building_slot_window(sim.resolved_terrain(), admission);
     let mut anim_types = super::overlays::AnimTypeArts::new(rules, atlas);
     for building in frame.structures() {
@@ -2647,7 +2647,7 @@ fn admitted_slot_anims<'a>(
     sim: &'a crate::sim::world::Simulation,
     frame: &crate::app::presentation::frame::PresentationFrame,
     building: &crate::app::presentation::frame::ObjectRecord,
-    admission: super::helpers::TacticalAdmission,
+    admission: super::helpers::LocalTacticalView,
 ) -> [Option<&'a crate::sim::anim_class::AnimObject>; 21] {
     if slot_anims_hidden_by_sale(building) {
         return [None; 21];
@@ -3467,10 +3467,10 @@ mod tests {
     fn a_building_near_the_view_stays_in_the_slot_window() {
         let window = super::building_slot_window(
             None,
-            crate::app::presentation::instances::TacticalAdmission {
-                corner: [0.0, 0.0],
-                size: [600.0, 400.0],
-            },
+            crate::app::presentation::instances::LocalTacticalView::from_corner_size(
+                [0.0, 0.0],
+                [600.0, 400.0],
+            ),
         );
         // Anchor x = 30 * (10 - 44) - 30 = -1,050.
         assert!(window.contains(10, 44));

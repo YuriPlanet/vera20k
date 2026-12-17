@@ -2,7 +2,7 @@
 //! Coordinates, lifetime and Display order stay with the simulation; this
 //! read-only adapter resolves the current bridge surface and emits draw pieces.
 
-use super::helpers::{TacticalAdmission, projection_admitted};
+use super::helpers::LocalTacticalView;
 use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::draw_plan_lowering::{
@@ -90,7 +90,8 @@ pub(crate) fn projectile_visitor<'a>(
     let terrain = sim.resolved_terrain()?;
     let rules = &rt.resources.rules;
     let ares = rules.ares_form();
-    let admission = TacticalAdmission::of_state(platform, renderer, screen, match_state, settings);
+    let admission =
+        super::helpers::tactical_admission(platform, renderer, screen, match_state, settings);
     let axis = super::helpers::depth_axis(&match_state.match_presentation);
     // Bullet468090's FirersPalette arm (`0x004683A1..0x004683D1`): the
     // retained +114 House's scheme, else the local player's.
@@ -242,10 +243,7 @@ pub(crate) fn projectile_draw_instance(
         [1000; 3],
         atlas,
         terrain,
-        TacticalAdmission {
-            corner: camera,
-            size: viewport,
-        },
+        LocalTacticalView::from_corner_size(camera, viewport),
         axis,
         order,
         &mut objects,
@@ -259,10 +257,10 @@ pub(crate) fn projectile_draw_instance(
 
 /// Whether `projectile`'s point passes the padded projection admission that
 /// precedes its draw.
-fn projectile_in_view(projectile: &Projectile, admission: TacticalAdmission) -> bool {
+fn projectile_in_view(projectile: &Projectile, admission: LocalTacticalView) -> bool {
     let position = projectile.position();
     let (x, y) = absolute_leptons_to_screen(position.x, position.y, position.z);
-    projection_admitted([x, y], admission)
+    admission.contains_world_point([x, y])
 }
 
 /// Plans `projectile`'s draw into `objects`; `None` when it draws nothing.
@@ -280,7 +278,7 @@ pub(crate) fn projectile_draw_instance_for_frame(
     scheme_rgb: [i32; 3],
     atlas: Option<&SpriteAtlas>,
     terrain: &ResolvedTerrainGrid,
-    admission: TacticalAdmission,
+    admission: LocalTacticalView,
     axis: DepthAxis,
     order: &NativeDisplayOrder,
     objects: &mut PlannedObjects,

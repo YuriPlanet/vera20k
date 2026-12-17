@@ -58,47 +58,9 @@ pub struct ScreenShakeUpdate {
     pub y: Option<i32>,
 }
 
-/// Client-local tactical battlefield rectangle in VERA world pixels.
-///
-/// The app copies it onto the simulation before each tick so local
-/// presentation rules can ask whether a detonation point is on screen without
-/// the simulation depending on the camera or render layers. It is not saved,
-/// hashed, or part of the simulation state.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LocalTacticalView {
-    left: f32,
-    top: f32,
-    width: f32,
-    height: f32,
-}
-
-impl LocalTacticalView {
-    /// Build the view from its top-left corner and extent in world pixels, the
-    /// same form as the presentation layer's tactical admission rectangle.
-    pub fn from_corner_size(corner: [f32; 2], size: [f32; 2]) -> Self {
-        Self {
-            left: corner[0],
-            top: corner[1],
-            width: size[0],
-            height: size[1],
-        }
-    }
-
-    /// Top-left corner and extent in world pixels, for the presentation
-    /// layer's matching tactical admission rectangle.
-    pub fn corner_and_size(self) -> ([f32; 2], [f32; 2]) {
-        ([self.left, self.top], [self.width, self.height])
-    }
-
-    /// Whether `point` is visible to native `TacticalClass::CoordsToClient`
-    /// (`0x006D2140`, inlined in YRpp): the tactical battlefield padded by 360
-    /// world pixels left/right and 180 up/down, with inclusive edges.
-    pub fn contains_world_point(self, point: (f32, f32)) -> bool {
-        let x = point.0 - self.left;
-        let y = point.1 - self.top;
-        x >= -360.0 && x <= self.width + 360.0 && y >= -180.0 && y <= self.height + 180.0
-    }
-}
+// Shared geometry for local screen shake and drawing. The viewport stays
+// outside the saved and synchronized simulation.
+pub use crate::util::rect::LocalTacticalView;
 
 /// Which weapon slot a unit is using for an engagement.
 ///

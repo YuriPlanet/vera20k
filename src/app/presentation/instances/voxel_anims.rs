@@ -22,7 +22,7 @@
 
 use glam::IVec3;
 
-use super::helpers::{TacticalAdmission, projection_admitted};
+use super::helpers::LocalTacticalView;
 use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::draw_plan_lowering::{
@@ -132,7 +132,7 @@ fn piece_palette(
 /// What every piece of one frame shares.
 struct DebrisView<'a> {
     terrain: &'a ResolvedTerrainGrid,
-    admission: TacticalAdmission,
+    admission: LocalTacticalView,
     axis: DepthAxis,
 }
 
@@ -143,7 +143,7 @@ impl DebrisView<'_> {
     fn admits(&self, piece: &VoxelAnimObject) -> bool {
         let location = piece.world_coord();
         let (x, y) = absolute_leptons_to_screen(location.x, location.y, location.z);
-        projection_admitted([x, y], self.admission)
+        self.admission.contains_world_point([x, y])
     }
 }
 
@@ -172,7 +172,13 @@ pub(crate) fn voxel_anim_visitor<'a>(
     let rules = &rt.resources.rules;
     let view = DebrisView {
         terrain,
-        admission: TacticalAdmission::of_state(platform, renderer, screen, match_state, settings),
+        admission: super::helpers::tactical_admission(
+            platform,
+            renderer,
+            screen,
+            match_state,
+            settings,
+        ),
         axis: super::helpers::depth_axis(&match_state.match_presentation),
     };
     let presentation = match_state.match_presentation;

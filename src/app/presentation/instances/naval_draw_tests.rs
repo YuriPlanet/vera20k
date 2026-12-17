@@ -52,10 +52,7 @@ fn anchor_in(
     unit_draw_anchor(
         &record,
         record.pose.screen,
-        crate::app::presentation::instances::TacticalAdmission {
-            corner: camera,
-            size: viewport,
-        },
+        crate::app::presentation::instances::LocalTacticalView::from_corner_size(camera, viewport),
         [camera[0], camera[1], viewport[0], viewport[1]],
         shadow_anchor,
     )

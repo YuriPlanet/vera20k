@@ -21,7 +21,7 @@ use crate::rules::house_colors::HouseColorIndex;
 use crate::rules::particle_type::ParticleBehavesLike;
 use crate::util::lepton::absolute_leptons_to_screen;
 
-use super::helpers::{TacticalAdmission, compute_sprite_depth_params_lifted, projection_admitted};
+use super::helpers::{LocalTacticalView, compute_sprite_depth_params_lifted};
 use super::overlays::DisplayEffectInputs;
 
 /// Per-frame particle presentation build counters (derived timing/counts only).
@@ -80,7 +80,7 @@ fn particle_draw_flags(detail_level: u32, translucency: u8) -> u32 {
 /// Frame-local geometry shared by concrete Particle and System body builders.
 /// No retained simulation state or alternate projection authority lives here.
 pub(super) struct ParticleDrawContext {
-    admission: TacticalAdmission,
+    admission: LocalTacticalView,
     /// The surface-line owners' camera, the battlefield corner's.
     line_camera: [i32; 2],
     axis: crate::render::batch::DepthAxis,
@@ -136,7 +136,7 @@ pub(super) fn build_particle_system_instance(
     };
     let coord = system.coords();
     let point = absolute_leptons_to_screen(coord.x, coord.y, coord.z);
-    if system.in_limbo() || !projection_admitted([point.0, point.1], context.admission) {
+    if system.in_limbo() || !context.admission.contains_world_point([point.0, point.1]) {
         return;
     }
     let kind = input.rules.particle_system_type(system.type_id());
@@ -167,7 +167,7 @@ pub(super) fn build_spotlight_instance(
     };
     let p = light.coord;
     let point = absolute_leptons_to_screen(p[0], p[1], p[2]);
-    if !projection_admitted([point.0, point.1], context.admission) {
+    if !context.admission.contains_world_point([point.0, point.1]) {
         return;
     }
     let glow = crate::app::presentation::combat_lights::CombatLight {
@@ -225,7 +225,7 @@ pub(super) fn build_particle_instance(
     let axis = context.axis;
     let coord = particle.coords();
     let point = absolute_leptons_to_screen(coord.x, coord.y, coord.z);
-    if !projection_admitted([point.0, point.1], context.admission) {
+    if !context.admission.contains_world_point([point.0, point.1]) {
         return;
     }
     let kind = rules.particle_type(particle.type_id());
@@ -543,7 +543,7 @@ pub(super) fn build_ares_particle_draws(
             };
             let coord = smoke.location();
             let point = absolute_leptons_to_screen(coord.x, coord.y, coord.z);
-            if !projection_admitted([point.0, point.1], context.admission) {
+            if !context.admission.contains_world_point([point.0, point.1]) {
                 continue;
             }
             // 100266CE..100266F7: 25, 50 and (unsigned) 75 or more select
