@@ -223,6 +223,7 @@ pub(super) fn construct_resolved_runtime_techno(
         houses,
         &mut *rng,
         &mut substrate.spawn_managers,
+        &mut substrate.capture_managers,
         &mut ge,
         &mut hot,
         Some(obj),
@@ -301,6 +302,7 @@ impl Simulation {
         houses: &Houses,
         rng: &mut SimRng,
         spawn_managers: &mut crate::sim::spawn_manager::SpawnManagerStore,
+        capture_managers: &mut crate::sim::capture_manager::CaptureManagerStore,
         ge: &mut GameEntity,
         hot: &mut crate::sim::entity_store::HotRow,
         obj: Option<&ObjectType>,
@@ -547,7 +549,7 @@ impl Simulation {
         // TechnoClass::Init_Managers — manager-owned children are committed
         // after this parent enters the limbo store and before its Unlimbo.
         if let Some(manager) = crate::sim::capture_manager::init_capture_manager(obj, rules) {
-            ge.install_capture_manager(Box::new(manager));
+            capture_managers.install(ge.stable_id(), manager);
         }
         ge.set_temporal(crate::sim::temporal::init_temporal(obj, rules));
         if let Some(manager) = crate::sim::spawn_manager::init_spawn_manager(

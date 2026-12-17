@@ -152,6 +152,7 @@ fn retail_ifv_retargets_its_turret_during_an_unfinished_turn() {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
             spawn_managers: &sim.substrate.spawn_managers,
+            capture_managers: &sim.substrate.capture_managers,
             bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,

@@ -51,16 +51,18 @@ mod type_conversion;
 /// Decoding sets the entity id from the preceding `stable_id`, so the
 /// zero-sized wire slot can hand the record to the snapshot's store owner.
 mod legacy_bomb_wire;
+mod legacy_capture_wire;
 mod legacy_miner_wire;
 mod legacy_slave_wire;
 mod legacy_spawn_wire;
 
-/// The manager records that still have an entity read/save cache (capture
-/// and cloak) belong to world-owned stores now. A current save omits them and
-/// restores them from `manager_stores`; an old save still carries them, so
-/// the historical codec reads and writes them. The slave manager (#5486), the
-/// miner and the spawn manager (#5485) dropped their caches and use
-/// [`legacy_slave_wire`], [`legacy_miner_wire`] and [`legacy_spawn_wire`].
+/// The cloak runtime still has an entity read/save cache and belongs to a
+/// world-owned store. A current save omits it and restores it from
+/// `manager_stores`; an old save still carries it, so the historical codec
+/// reads and writes it. The slave manager (#5486), the miner, the spawn manager
+/// (#5485) and the capture manager (#5484) dropped their caches and use
+/// [`legacy_slave_wire`], [`legacy_miner_wire`], [`legacy_spawn_wire`] and
+/// [`legacy_capture_wire`].
 mod legacy_manager_cache {
     use std::marker::PhantomData;
 
@@ -450,10 +452,6 @@ struct Attachments {
     /// Persisted in the snapshot envelope's manager tables, never on the entity wire.
     #[serde(skip)]
     cloak: Option<Box<CloakRuntime>>,
-    /// Derived read cache for the reversible mind-control manager.
-    /// `ObjectSubstrate::capture_managers` owns the authoritative record.
-    #[serde(skip)]
-    capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
     /// The parasite fields: the class a dog, drone or squid owns, the eater
     /// attached to a victim, the launch lock, the reselect memo and the
     /// paralysis clock ([`parasite`](crate::sim::combat::parasite)).
@@ -1676,6 +1674,18 @@ pub fn clear_legacy_miner_decode() {
     legacy_miner_wire::clear_seeded();
 }
 
+/// Old layout capture managers decoded off the entity records, keyed by controller.
+pub(crate) fn take_legacy_capture_managers()
+-> std::collections::BTreeMap<u64, crate::sim::capture_manager::CaptureManagerState> {
+    legacy_capture_wire::take_decoded()
+}
+
+/// Clear any old-layout capture-manager records before a new snapshot decode.
+pub fn clear_legacy_capture_manager_decode() {
+    legacy_capture_wire::clear_decoded();
+    legacy_capture_wire::clear_seeded();
+}
+
 /// Old layout spawn managers decoded off the entity records, keyed by parent.
 pub(crate) fn take_legacy_spawn_managers()
 -> std::collections::BTreeMap<u64, crate::sim::spawn_manager::SpawnManagerState> {
@@ -2648,39 +2658,14 @@ impl GameEntity {
         legacy_miner_wire::seed(self.stable_id, miner);
     }
 
-    /// The reversible mind-control manager owned by this controller, if any.
-    pub fn capture_manager(&self) -> Option<&crate::sim::capture_manager::CaptureManagerState> {
-        self.attachments.as_ref()?.capture_manager.as_deref()
-    }
-
-    pub(crate) fn capture_manager_mut(
-        &mut self,
-    ) -> Option<&mut crate::sim::capture_manager::CaptureManagerState> {
-        let _ = self.note_names();
-        self.attachments.as_mut()?.capture_manager.as_deref_mut()
-    }
-
-    pub(crate) fn install_capture_manager(
-        &mut self,
-        manager: Box<crate::sim::capture_manager::CaptureManagerState>,
-    ) {
-        let _ = self.note_names();
-        self.attachments_mut().capture_manager = Some(manager);
-    }
-
+    /// Fixtures install an old-layout capture manager into the compatibility
+    /// map the historical writer emits; the live world never calls this.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn set_capture_manager_for_test(
-        &mut self,
-        manager: Box<crate::sim::capture_manager::CaptureManagerState>,
+    pub(crate) fn seed_legacy_capture_for_test(
+        &self,
+        manager: crate::sim::capture_manager::CaptureManagerState,
     ) {
-        self.install_capture_manager(manager);
-    }
-
-    pub(crate) fn clear_capture_manager(&mut self) {
-        let _ = self.note_names();
-        if let Some(fields) = self.attachments.as_mut() {
-            fields.capture_manager = None;
-        }
+        legacy_capture_wire::seed(self.stable_id, manager);
     }
 
     /// Fixtures install an old-layout spawn manager into the same compatibility

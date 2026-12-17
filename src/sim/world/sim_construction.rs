@@ -544,6 +544,28 @@ impl Simulation {
         self.substrate.spawn_managers.get_mut_for_test(owner)
     }
 
+    /// The authoritative mind-control managers. Read access for systems above sim/.
+    pub fn capture_managers(&self) -> &crate::sim::capture_manager::CaptureManagerStore {
+        &self.substrate.capture_managers
+    }
+
+    /// The mind-control manager `controller` carries, if any.
+    pub fn capture_manager(
+        &self,
+        controller: u64,
+    ) -> Option<&crate::sim::capture_manager::CaptureManagerState> {
+        self.substrate.capture_managers.get(controller)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_capture_manager_for_test(
+        &mut self,
+        controller: u64,
+        manager: crate::sim::capture_manager::CaptureManagerState,
+    ) {
+        self.substrate.capture_managers.install(controller, manager);
+    }
+
     /// Whether `carrier` holds a planted bomb.
     pub fn has_bomb(&self, carrier: u64) -> bool {
         self.bombs.has_bomb(carrier)

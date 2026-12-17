@@ -432,6 +432,7 @@ fn commit_hits(
     let _ = commit_damage_events(
         events,
         entities,
+        None,
         &mut OccupancyGrid::new(),
         rules,
         interner,
@@ -686,6 +687,7 @@ fn npatch_building_hit_landing_exactly_on_yellow_plays_the_damage_cue() {
         let _ = commit_damage_events(
             &records,
             &mut entities,
+            None,
             &mut occupancy,
             &rules,
             &mut interner,

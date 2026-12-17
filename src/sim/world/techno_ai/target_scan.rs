@@ -480,6 +480,7 @@ pub(super) fn passive_scan_allowed(
     let world = &view.world;
     passive_acquire_gate(
         world.entities,
+        world.capture_managers,
         world.interner,
         world.terrain_objects,
         world.session,
@@ -518,6 +519,7 @@ pub(crate) fn passive_target_acquire(
     let before = entities.attack_target_at(slot).target();
     if !passive_acquire_gate(
         entities,
+        &sim.substrate.capture_managers,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
@@ -747,6 +749,7 @@ pub(in crate::sim::world) fn commit_planned_passive_scan(
 /// original gate and CanAcquireTarget with supplied queries ([`tests`]).
 fn passive_acquire_gate(
     entities: &EntityStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -776,7 +779,15 @@ fn passive_acquire_gate(
     {
         return true;
     }
-    let Some(obj) = passive_scanner_type(entities, interner, session, houses, entity, rules) else {
+    let Some(obj) = passive_scanner_type(
+        entities,
+        capture_managers,
+        interner,
+        session,
+        houses,
+        entity,
+        rules,
+    ) else {
         return false;
     };
     if mission == MissionType::Move
@@ -884,6 +895,7 @@ fn parked_on_move(
 /// Every term is a pure predicate, so their order is not observable.
 pub(super) fn passive_scanner_type<'a>(
     entities: &EntityStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
@@ -910,7 +922,13 @@ pub(super) fn passive_scanner_type<'a>(
     {
         return None;
     }
-    if capture_manager_is_full(entities, interner, entity.stable_id(), rules) {
+    if capture_manager_is_full(
+        entities,
+        capture_managers,
+        interner,
+        entity.stable_id(),
+        rules,
+    ) {
         return None;
     }
     if entity.category() == EntityCategory::Infantry
@@ -926,6 +944,7 @@ pub(super) fn fire_subject<'a>(
     occupancy: &'a OccupancyGrid,
     entities: &'a EntityStore,
     spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
+    capture_managers: &'a crate::sim::capture_manager::CaptureManagerStore,
     bombs: &'a crate::sim::bomb::BombList,
     voxel_anims: &'a VoxelAnimStore,
     interner: &'a StringInterner,
@@ -948,6 +967,7 @@ pub(super) fn fire_subject<'a>(
     Some(FireSubject {
         occupancy,
         entities,
+        capture_managers,
         spawn_managers,
         bombs,
         voxel_anims,
@@ -1030,6 +1050,7 @@ pub(crate) fn can_fire_at(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -1051,6 +1072,7 @@ pub(crate) fn can_fire_at(
         occupancy,
         entities,
         spawn_managers,
+        capture_managers,
         bombs,
         voxel_anims,
         interner,
@@ -1078,6 +1100,7 @@ pub(super) fn fire_error_at(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -1100,6 +1123,7 @@ pub(super) fn fire_error_at(
         occupancy,
         entities,
         spawn_managers,
+        capture_managers,
         bombs,
         voxel_anims,
         interner,
@@ -1141,6 +1165,7 @@ impl Simulation {
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.substrate.spawn_managers,
+            &self.substrate.capture_managers,
             &self.bombs,
             &self.substrate.voxel_anims,
             &self.interner,
@@ -1246,6 +1271,7 @@ pub fn selected_weapon_fire_error(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -1279,6 +1305,7 @@ pub fn selected_weapon_fire_error(
         occupancy,
         entities,
         spawn_managers,
+        capture_managers,
         bombs,
         voxel_anims,
         interner,
@@ -1309,6 +1336,7 @@ pub fn engage_check(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -1342,6 +1370,7 @@ pub fn engage_check(
         occupancy,
         entities,
         spawn_managers,
+        capture_managers,
         bombs,
         voxel_anims,
         interner,
@@ -1387,6 +1416,7 @@ pub fn engage_check(
             occupancy,
             entities,
             spawn_managers,
+            capture_managers,
             bombs,
             voxel_anims,
             interner,
@@ -1415,6 +1445,7 @@ pub fn target_check(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -1448,6 +1479,7 @@ pub fn target_check(
             occupancy,
             entities,
             spawn_managers,
+            capture_managers,
             bombs,
             voxel_anims,
             interner,
@@ -1469,6 +1501,7 @@ pub fn target_check(
             occupancy,
             entities,
             spawn_managers,
+            capture_managers,
             bombs,
             voxel_anims,
             interner,
@@ -1591,6 +1624,7 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
             &self.sim.substrate.occupancy,
             &self.sim.substrate.entities,
             &self.sim.substrate.spawn_managers,
+            &self.sim.substrate.capture_managers,
             &self.sim.bombs,
             &self.sim.substrate.voxel_anims,
             &self.sim.interner,
@@ -1823,6 +1857,7 @@ pub(crate) fn greatest_threat_represented_with_bridge_state(
             raw_occupation: &substrate.raw_cell_occupation,
             entities: &substrate.entities,
             spawn_managers: &substrate.spawn_managers,
+            capture_managers: &substrate.capture_managers,
             bombs,
             voxel_anims: &substrate.voxel_anims,
             interner,
@@ -1956,6 +1991,7 @@ fn batched_greatest_threat(
             &substrate.occupancy,
             &substrate.entities,
             &substrate.spawn_managers,
+            &substrate.capture_managers,
             bombs,
             &substrate.voxel_anims,
             interner,
@@ -2254,6 +2290,7 @@ mod tests {
                 occupancy: &sim.substrate.occupancy,
                 entities: &sim.substrate.entities,
                 spawn_managers: &sim.substrate.spawn_managers,
+                capture_managers: &sim.substrate.capture_managers,
                 bombs: &sim.bombs,
                 voxel_anims: &sim.substrate.voxel_anims,
                 interner: &sim.interner,
@@ -2822,6 +2859,7 @@ mod tests {
             assert_eq!(
                 passive_acquire_gate(
                     &sim.substrate.entities,
+                    &sim.substrate.capture_managers,
                     &sim.interner,
                     &sim.terrain_objects,
                     &sim.session,

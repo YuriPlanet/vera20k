@@ -688,15 +688,14 @@ fn a_mind_controller_holding_all_it_may_is_no_watcher() {
     let victim = sim
         .spawn_object("E2", "Americans", 40, 40, 0, &rules)
         .unwrap();
-    sim.entity_mut_for_test(full)
-        .unwrap()
-        .set_capture_manager_for_test(Box::new(
-            crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(
-                1,
-                false,
-                &[victim],
-            ),
-        ));
+    sim.install_capture_manager_for_test(
+        full,
+        crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(
+            1,
+            false,
+            &[victim],
+        ),
+    );
     let (watch, view) = watch(&sim, &rules, owner, 1);
     assert_eq!(watch.watchers, vec![other]);
     assert!(view.army().any(|unit| unit.id == full));

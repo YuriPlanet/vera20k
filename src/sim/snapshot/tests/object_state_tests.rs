@@ -1408,9 +1408,6 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         .ai_sell_repair
         .set_was_attacked_by_enemy_for_test(true);
     aircraft.seldom.damage_smoke_system_id.set_for_test(Some(2));
-    aircraft.install_capture_manager(Box::new(
-        crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(3, false, &[3, 4]),
-    ));
     aircraft.building.pending_c4_detonation.set_for_test(Some(
         crate::sim::c4_plant::PendingC4Detonation::new(
             crate::sim::timer::CdTimer::started(11, 35),
@@ -1418,6 +1415,10 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         ),
     ));
     sim.substrate.entities.insert(aircraft);
+    sim.substrate.capture_managers.install(
+        entity_id,
+        crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(3, false, &[3, 4]),
+    );
     sim.substrate
         .entities
         .insert(crate::sim::game_entity::GameEntity::test_default(
@@ -1599,18 +1600,12 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         .damage_smoke_system_id
         .set_for_test(Some(2));
     sim.substrate
-        .entities
-        .get_mut(entity_id)
-        .unwrap()
-        .capture_manager_mut()
+        .capture_manager_mut_for_test(entity_id)
         .unwrap()
         .reverse_nodes_for_test();
     assert_ne!(sim.state_hash(), expected_hash, "MCNode order is hashed");
     sim.substrate
-        .entities
-        .get_mut(entity_id)
-        .unwrap()
-        .capture_manager_mut()
+        .capture_manager_mut_for_test(entity_id)
         .unwrap()
         .reverse_nodes_for_test();
 
@@ -1640,8 +1635,8 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         ))
     );
     assert_eq!(
-        entity
-            .capture_manager()
+        restored
+            .capture_manager(entity_id)
             .map(|manager| manager.victims().collect::<Vec<_>>()),
         Some(vec![3, 4])
     );

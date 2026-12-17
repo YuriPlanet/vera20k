@@ -557,7 +557,7 @@ pub(super) fn restore_object_references(
             )?;
         }
 
-        if let Some(manager) = entity.capture_manager() {
+        if let Some(manager) = sim.substrate.capture_managers.get(entity_id) {
             for target_id in manager.victims() {
                 require_resolved_reference(
                     entity_ids.contains(&target_id),

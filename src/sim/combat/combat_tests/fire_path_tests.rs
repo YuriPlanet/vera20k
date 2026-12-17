@@ -511,6 +511,7 @@ fn an_illegal_shot_is_still_in_range() {
         occupancy: &sim.substrate.occupancy,
         entities: &sim.substrate.entities,
         spawn_managers: &sim.substrate.spawn_managers,
+        capture_managers: &sim.substrate.capture_managers,
         bombs: &sim.bombs,
         voxel_anims: &sim.substrate.voxel_anims,
         interner: &sim.interner,

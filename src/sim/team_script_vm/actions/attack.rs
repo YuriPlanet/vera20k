@@ -693,6 +693,7 @@ impl SimTeamAttack for Simulation {
             self.occupancy(),
             self.entities(),
             self.spawn_managers(),
+            self.capture_managers(),
             self.bombs(),
             self.voxel_anims(),
             self.interner(),

@@ -398,6 +398,7 @@ fn recorded_fire_error(fixture: &SuppliedFootFixture, case: &Value, rules: &Rule
         occupancy: &fixture.sim.substrate.occupancy,
         entities: &fixture.sim.substrate.entities,
         spawn_managers: &fixture.sim.substrate.spawn_managers,
+        capture_managers: &fixture.sim.substrate.capture_managers,
         bombs: &fixture.sim.bombs,
         voxel_anims: &fixture.sim.substrate.voxel_anims,
         interner: &fixture.sim.interner,

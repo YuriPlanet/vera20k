@@ -755,6 +755,7 @@ impl Simulation {
                     &self.houses,
                     &mut self.scenario_rng,
                     &mut self.substrate.spawn_managers,
+                    &mut self.substrate.capture_managers,
                     &mut ge,
                     &mut hot,
                     authored_health::map_object_type(map_ent.category, &map_ent.type_id, rules),
@@ -2624,7 +2625,6 @@ impl Simulation {
             hot.stamp_mover_facts(MoverFacts::stamp(object));
         }
         substrate.entities.insert_with_hot(ge, hot);
-        substrate.import_capture_manager_cache(stable_id);
         substrate.import_cloak_cache(stable_id);
         if let Some(object) = obj
             && let Some(kind) = miner_kind_for_object(object)

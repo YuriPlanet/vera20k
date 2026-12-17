@@ -84,6 +84,7 @@ impl ManagerStores {
             miners: sim.substrate.miners.records().clone(),
             slave_managers: sim.substrate.slave_managers.records().clone(),
             spawn_managers: sim.substrate.spawn_managers.records().clone(),
+            capture_managers: sim.substrate.capture_managers.records().clone(),
             ..Self::default()
         };
         stores
@@ -98,10 +99,10 @@ impl ManagerStores {
         stores
             .spawn_managers
             .extend(crate::sim::game_entity::take_legacy_spawn_managers());
+        stores
+            .capture_managers
+            .extend(crate::sim::game_entity::take_legacy_capture_managers());
         for (id, entity) in sim.substrate.entities.iter_sorted() {
-            if let Some(record) = entity.capture_manager() {
-                stores.capture_managers.insert(id, record.clone());
-            }
             if let Some(record) = entity.cloak() {
                 stores.cloaks.insert(id, *record);
             }

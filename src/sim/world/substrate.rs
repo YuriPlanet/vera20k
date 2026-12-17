@@ -595,21 +595,17 @@ impl ObjectSubstrate {
 }
 
 impl ObjectSubstrate {
-    /// Install the authoritative tables that still have an entity read cache
-    /// (capture, cloak) into every entity. A load calls this once after the
-    /// tables are in place; runtime writers keep the two in step themselves.
-    /// The slave manager, the miner and the spawn manager have no entity cache.
+    /// Install the authoritative table that still has an entity read cache
+    /// (cloak) into every entity. A load calls this once after the tables are
+    /// in place; runtime writers keep the two in step themselves. The slave
+    /// manager, the miner, the spawn manager and the capture manager have no
+    /// entity cache.
     pub(crate) fn mirror_manager_caches(&mut self) {
         for id in self.entities.keys_sorted() {
-            let capture_manager = self.capture_managers.records().get(&id).cloned();
             let cloak = self.cloaks.records().get(&id).copied();
             let Some(entity) = self.entities.get_mut(id) else {
                 continue;
             };
-            match capture_manager {
-                Some(record) => entity.install_capture_manager(Box::new(record)),
-                None => entity.clear_capture_manager(),
-            }
             entity.install_cloak(cloak.map(Box::new));
         }
         #[cfg(debug_assertions)]

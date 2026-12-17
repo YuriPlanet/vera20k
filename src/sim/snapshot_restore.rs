@@ -689,14 +689,13 @@ pub fn manager_state_fixture_for_test() -> (Simulation, u64) {
     let id = sim.substrate.allocate_stable_id();
     let mut entity = GameEntity::test_default(id, "SMIN", "Americans", 4, 5);
     let miner = Miner::new(MinerKind::War, &MinerConfig::default(), 40);
-    entity.install_capture_manager(Box::new(CaptureManagerState::with_victims_for_test(
-        3,
-        false,
-        &[],
-    )));
     entity.install_cloak(Some(Box::new(CloakRuntime::new(0))));
     sim.substrate.entities.insert(entity);
     sim.substrate.install_miner_record(id, miner);
+    sim.substrate.capture_managers.install(
+        id,
+        CaptureManagerState::with_victims_for_test(3, false, &[]),
+    );
     sim.substrate
         .spawn_managers
         .install(id, SpawnManagerState::for_test(spawn_type, Vec::new()));
@@ -731,11 +730,8 @@ pub fn seed_legacy_manager_entity_for_test(sim: &mut Simulation) -> u64 {
     let bomb = Bomb::for_test(Some(id), house, 5, 50);
     entity.seed_legacy_bomb_for_test(bomb.clone());
     sim.bombs.insert_for_test(id, bomb);
-    entity.install_capture_manager(Box::new(CaptureManagerState::with_victims_for_test(
-        3,
-        false,
-        &[],
-    )));
+    let capture = CaptureManagerState::with_victims_for_test(3, false, &[]);
+    entity.seed_legacy_capture_for_test(capture.clone());
     let spawn = SpawnManagerState::for_test(spawn_type, Vec::new());
     entity.seed_legacy_spawn_for_test(spawn.clone());
     let manager = SlaveManager::new(slave_type, [None, None], 500, 25, 7);
@@ -743,6 +739,7 @@ pub fn seed_legacy_manager_entity_for_test(sim: &mut Simulation) -> u64 {
     entity.install_cloak(Some(Box::new(CloakRuntime::new(0))));
     sim.substrate.entities.insert(entity);
     sim.substrate.install_miner_record(id, miner);
+    sim.substrate.capture_managers.install(id, capture);
     sim.substrate.spawn_managers.install(id, spawn);
     sim.substrate.install_slave_manager_record(id, manager);
     id

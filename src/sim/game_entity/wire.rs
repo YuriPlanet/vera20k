@@ -21,8 +21,8 @@ use crate::util::sparse::Sparse;
 
 use super::{
     BuildingPart, GameEntity, NamesUnread, RareEntityLinks, emp, foot_air, legacy_bomb_wire,
-    legacy_manager_cache, legacy_miner_wire, legacy_slave_wire, legacy_spawn_wire, save_order,
-    voxel_recoil,
+    legacy_capture_wire, legacy_manager_cache, legacy_miner_wire, legacy_slave_wire,
+    legacy_spawn_wire, save_order, voxel_recoil,
 };
 
 /// Borrowed wire view of a stored entity + its SoA [`HotRow`], preserving the
@@ -90,8 +90,12 @@ pub struct GameEntityWireRef<'a> {
     cloak: &'a Option<Box<CloakRuntime>>,
     stealth_ability: &'a StealthAbility,
     low_bridge_tube_state: Option<&'a LowBridgeTubeMovementState>,
-    #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
-    capture_manager: &'a Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
+    #[serde(
+        rename = "capture_manager",
+        skip_serializing_if = "legacy_capture_wire::absent",
+        serialize_with = "legacy_capture_wire::serialize"
+    )]
+    legacy_capture_wire: legacy_capture_wire::Slot,
     #[serde(
         rename = "spawn_manager",
         skip_serializing_if = "legacy_spawn_wire::absent",
@@ -190,7 +194,7 @@ impl<'a> GameEntityWireRef<'a> {
             cloak: &attachments.cloak,
             stealth_ability: &entity.stealth_ability,
             low_bridge_tube_state: attachments.low_bridge_tube_state.as_deref(),
-            capture_manager: &attachments.capture_manager,
+            legacy_capture_wire: legacy_capture_wire::Slot,
             legacy_spawn_wire: legacy_spawn_wire::Slot,
             fall: &attachments.fall,
             invulnerability: &attachments.invulnerability,
@@ -326,8 +330,16 @@ pub struct GameEntityWire {
     stealth_ability: StealthAbility,
     #[serde(default)]
     low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
-    #[serde(default, deserialize_with = "legacy_manager_cache::deserialize")]
-    capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
+    #[expect(
+        dead_code,
+        reason = "serde deserialize_with hook captures legacy save layout"
+    )]
+    #[serde(
+        rename = "capture_manager",
+        default,
+        deserialize_with = "legacy_capture_wire::deserialize"
+    )]
+    legacy_capture_wire: legacy_capture_wire::Slot,
     #[expect(
         dead_code,
         reason = "serde deserialize_with hook captures legacy save layout"
@@ -463,7 +475,6 @@ impl GameEntityWire {
             || self.passenger_role.is_stored()
             || self.pending_entry.get().is_some()
             || self.cloak.is_some()
-            || self.capture_manager.is_some()
             || !self.parasite.is_unlinked()
             || self.invulnerability.is_some()
             || self.berserk != crate::sim::combat::BerserkState::CALM
@@ -485,7 +496,6 @@ impl GameEntityWire {
                 passenger_role: self.passenger_role,
                 pending_entry: self.pending_entry,
                 cloak: self.cloak,
-                capture_manager: self.capture_manager,
                 parasite: self.parasite,
                 invulnerability: self.invulnerability,
                 berserk: self.berserk,
@@ -551,7 +561,6 @@ mod tests {
         };
 
         // Empty updates and reads are common on ordinary ground units.
-        entity.clear_capture_manager();
         entity.install_cloak(None);
         entity.set_emp_remaining_for_test(0);
         entity.clear_pending_entry();

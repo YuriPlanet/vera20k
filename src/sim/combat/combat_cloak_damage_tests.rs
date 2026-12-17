@@ -166,6 +166,7 @@ fn hit_records(
     let _ = commit_damage_events(
         &records,
         entities,
+        None,
         &mut occupancy,
         rules,
         &mut interner,

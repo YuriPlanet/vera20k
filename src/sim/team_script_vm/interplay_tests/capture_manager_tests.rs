@@ -188,9 +188,7 @@ fn owner(sim: &Simulation, id: u64) -> String {
 }
 
 fn victims(sim: &Simulation, controller: u64) -> Vec<u64> {
-    sim.entities()
-        .get(controller)
-        .and_then(|entity| entity.capture_manager())
+    sim.capture_manager(controller)
         .map(|manager| manager.victims_for_test().collect())
         .unwrap_or_default()
 }

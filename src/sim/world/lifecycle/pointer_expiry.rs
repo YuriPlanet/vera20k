@@ -65,12 +65,20 @@ impl Simulation {
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
         spawn_managers: &SpawnManagerStore,
+        capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
         mut name: impl FnMut(u64),
     ) -> bool {
-        let _ = Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
-            name(id);
-            ControlFlow::Continue(())
-        });
+        let _ = Self::entity_expiry_names(
+            listener,
+            attack_target,
+            listener_id,
+            spawn_managers,
+            capture_managers,
+            |id| {
+                name(id);
+                ControlFlow::Continue(())
+            },
+        );
         Self::entity_expiry_reaches_all(listener)
     }
 
@@ -80,6 +88,7 @@ impl Simulation {
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
         spawn_managers: &SpawnManagerStore,
+        capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
         mut name: impl FnMut(u64) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
         listener.held_anims().try_for_each(&mut name)?;
@@ -164,7 +173,7 @@ impl Simulation {
         {
             manager.expiry_names().try_for_each(&mut name)?;
         }
-        if let Some(manager) = listener.capture_manager() {
+        if let Some(manager) = capture_managers.get(listener_id) {
             manager.victims().try_for_each(&mut name)?;
         }
         listener
@@ -190,16 +199,24 @@ impl Simulation {
         listener_id: u64,
         expired_id: u64,
         spawn_managers: &SpawnManagerStore,
+        capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     ) -> bool {
         listener_id == expired_id
             || Self::entity_expiry_reaches_all(listener)
-            || Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
-                if id == expired_id {
-                    ControlFlow::Break(())
-                } else {
-                    ControlFlow::Continue(())
-                }
-            })
+            || Self::entity_expiry_names(
+                listener,
+                attack_target,
+                listener_id,
+                spawn_managers,
+                capture_managers,
+                |id| {
+                    if id == expired_id {
+                        ControlFlow::Break(())
+                    } else {
+                        ControlFlow::Continue(())
+                    }
+                },
+            )
             .is_break()
     }
 }
@@ -1294,6 +1311,7 @@ fn expiry_listener_index<'w>(
     projectiles: &'w mut ProjectileStore,
     waves: &'w mut WaveStore,
     spawn_managers: &'w SpawnManagerStore,
+    capture_managers: &'w crate::sim::capture_manager::CaptureManagerStore,
     expiry_listeners: &'w mut ExpiryListeners,
 ) -> (&'w mut ExpiryListeners, ListenerStores<'w>) {
     (
@@ -1306,6 +1324,7 @@ fn expiry_listener_index<'w>(
             waves: &mut *waves,
             terrain: &mut *terrain_objects,
             spawn_managers: &*spawn_managers,
+            capture_managers: &*capture_managers,
         },
     )
 }
@@ -1572,6 +1591,7 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &self.substrate.spawn_managers,
+            &self.substrate.capture_managers,
             &mut self.expiry_listeners,
         );
         index.reached_by_into(stores, expired_id, &mut acting);
@@ -1584,6 +1604,7 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &self.substrate.spawn_managers,
+                &self.substrate.capture_managers,
                 &mut self.expiry_listeners,
             );
             assert_eq!(
@@ -1666,21 +1687,21 @@ impl Simulation {
             // changes.
             let mut entity_acts = false;
             let present = match kind {
-                ObjectKind::Entity => {
-                    self.substrate
-                        .entities
-                        .get_in_hot_slot(listener_id)
-                        .is_some_and(|(slot, listener)| {
-                            entity_acts = Self::entity_expiry_listener_acts(
-                                listener,
-                                self.substrate.entities.attack_target_at(slot),
-                                listener_id,
-                                expired_id,
-                                &self.substrate.spawn_managers,
-                            );
-                            true
-                        })
-                }
+                ObjectKind::Entity => self
+                    .substrate
+                    .entities
+                    .get_in_hot_slot(listener_id)
+                    .is_some_and(|(slot, listener)| {
+                        entity_acts = Self::entity_expiry_listener_acts(
+                            listener,
+                            self.substrate.entities.attack_target_at(slot),
+                            listener_id,
+                            expired_id,
+                            &self.substrate.spawn_managers,
+                            &self.substrate.capture_managers,
+                        );
+                        true
+                    }),
                 ObjectKind::Anim => self.substrate.anims.contains_key(listener_id),
                 ObjectKind::ParticleSystem => {
                     self.substrate.particle_systems.contains_key(listener_id)

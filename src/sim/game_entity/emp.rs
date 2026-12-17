@@ -911,12 +911,7 @@ mod receiver {
             }
             // After Deactivate: CaptureManager FreeAll, updateSpawnManager
             //(10063070) with the firer, then the inlined SuspendWork.
-            if self
-                .substrate
-                .entities
-                .get(target)
-                .is_some_and(|entity| entity.capture_manager().is_some())
-            {
+            if self.substrate.capture_manager(target).is_some() {
                 self.free_all_captures(target, rules, Some(rules.overlay_registry()), effects);
             }
             crate::sim::powered_by::ares_update_spawn_manager(

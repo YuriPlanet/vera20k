@@ -202,7 +202,7 @@ impl HudFacts {
                         .map(|weapon| weapon.range_leptons),
                     )
                 }),
-            capture_links: if entity.capture_manager().is_some() {
+            capture_links: if sim.capture_manager(id).is_some() {
                 sim.capture_link_coordinates(id, rules)
             } else if rules.npatch_fixes() && cargo.is_some() {
                 sim.selected_capture_link_coordinates(id, rules)
@@ -3507,7 +3507,13 @@ fn scale_pip_rows(
             .unwrap_or(0)
             .min(PIP_ROW_LIMIT);
         let filled = entity
-            .techno_pip_fill_level(sim.miner(entity.stable_id()), object, rules, None)
+            .techno_pip_fill_level(
+                sim.miner(entity.stable_id()),
+                sim.capture_manager(entity.stable_id()),
+                object,
+                rules,
+                None,
+            )
             .clamp(0, object.pip_max(rules).max(0))
             .min(PIP_ROW_LIMIT as i32);
         let ammo_frame = if phobos {
@@ -3546,12 +3552,17 @@ fn scale_pip_rows(
         //the manager's retained admission capacity.
         let maximum = object.pip_max(rules);
         let slots = usize::try_from(maximum).unwrap_or(0).min(PIP_ROW_LIMIT);
-        let manager = entity.capture_manager();
+        let manager = sim.capture_manager(entity.stable_id());
         // Phobos `GetControlledCount` may sum `MindControlSize=` instead of
         // the node count; the fill and overload read that effective count.
         let effective = sim.capture_effective_count(entity.stable_id(), rules);
-        let count =
-            entity.techno_pip_fill_level(sim.miner(entity.stable_id()), object, rules, effective);
+        let count = entity.techno_pip_fill_level(
+            sim.miner(entity.stable_id()),
+            manager,
+            object,
+            rules,
+            effective,
+        );
         //Canonical708C30 owns count/max rounding, including signed numeric
         //boundaries. Draw70A0B5 uses frame1 below fill, frame0 afterward.
         pips.extend(

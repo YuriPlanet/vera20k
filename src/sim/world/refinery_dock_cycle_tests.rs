@@ -399,6 +399,7 @@ fn a_busy_refinery_leaves_a_second_miners_click_on_select() {
         unit_building_click_action(
             &s.sim.substrate.occupancy,
             &s.sim.substrate.entities,
+            &s.sim.substrate.capture_managers,
             &s.sim.interner,
             &s.sim.session,
             &s.sim.house_alliances,
@@ -414,6 +415,7 @@ fn a_busy_refinery_leaves_a_second_miners_click_on_select() {
         unit_building_click_action(
             &s.sim.substrate.occupancy,
             &s.sim.substrate.entities,
+            &s.sim.substrate.capture_managers,
             &s.sim.interner,
             &s.sim.session,
             &s.sim.house_alliances,

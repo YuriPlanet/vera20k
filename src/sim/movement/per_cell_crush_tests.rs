@@ -166,13 +166,7 @@ fn retail_crush_releases_captives_before_destroyed_tag_changes_house() {
             })
     );
     assert_eq!(captured.owner(), controller_owner);
-    let manager = sim
-        .substrate
-        .entities
-        .get(controller)
-        .unwrap()
-        .capture_manager()
-        .unwrap();
+    let manager = sim.substrate.capture_manager(controller).unwrap();
     assert_eq!(manager.victims().collect::<Vec<_>>(), [captive]);
     assert_eq!(manager.original_owner(captive), Some(original_owner));
     let ring = sim
@@ -280,12 +274,15 @@ fn retail_crush_releases_captives_before_destroyed_tag_changes_house() {
                     > 0,
                 "the fortress receives kill credit"
             );
-            if let Some((controller, core)) = sim.substrate.entities.get_with_core(controller) {
+            if let Some((_, core)) = sim.substrate.entities.get_with_core(controller) {
                 assert!(
                     core.health().current() > 0,
                     "crushing retires without a fatal HP store"
                 );
-                assert_eq!(controller.capture_manager().unwrap().count(), 0);
+                assert_eq!(
+                    sim.substrate.capture_manager(controller).unwrap().count(),
+                    0
+                );
             }
             assert!(
                 sim.anim(ring).is_none(),

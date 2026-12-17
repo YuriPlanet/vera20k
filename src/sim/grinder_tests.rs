@@ -227,6 +227,7 @@ fn ra2_cloning_vat_accepts_foot_via_can_load() {
         crate::sim::radio::receive::can_load_query(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.house_alliances,
             &sim.ares_tunnels,
@@ -242,6 +243,7 @@ fn ra2_cloning_vat_accepts_foot_via_can_load() {
         crate::sim::radio::receive::can_load_query(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.house_alliances,
             &sim.ares_tunnels,
@@ -292,6 +294,7 @@ fn ra2_cloning_vat_refuses_a_vehicle_while_a_grinder_eats_it() {
         crate::sim::radio::receive::can_load_query(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.house_alliances,
             &sim.ares_tunnels,
@@ -306,6 +309,7 @@ fn ra2_cloning_vat_refuses_a_vehicle_while_a_grinder_eats_it() {
         crate::sim::radio::receive::can_load_query(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.house_alliances,
             &sim.ares_tunnels,
@@ -320,6 +324,7 @@ fn ra2_cloning_vat_refuses_a_vehicle_while_a_grinder_eats_it() {
         crate::sim::radio::receive::can_load_query(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.house_alliances,
             &sim.ares_tunnels,
@@ -336,6 +341,7 @@ fn ra2_cloning_vat_refuses_a_vehicle_while_a_grinder_eats_it() {
         crate::sim::radio::receive::can_load_query(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.house_alliances,
             &sim.ares_tunnels,
@@ -350,6 +356,7 @@ fn ra2_cloning_vat_refuses_a_vehicle_while_a_grinder_eats_it() {
         crate::sim::radio::receive::can_load_query(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.house_alliances,
             &sim.ares_tunnels,
@@ -624,6 +631,7 @@ fn grinder_can_load_uses_the_same_admission_as_the_click_row() {
         crate::sim::radio::receive::can_load_query(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.house_alliances,
             &sim.ares_tunnels,

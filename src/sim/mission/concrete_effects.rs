@@ -400,6 +400,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
                 &sim.substrate.spawn_managers,
+                &sim.substrate.capture_managers,
                 &sim.bombs,
                 &sim.substrate.voxel_anims,
                 &sim.interner,

@@ -86,12 +86,7 @@ fn mind_control_tag_ingress_matches_original_callbacks_and_live_trigger_state() 
             )
             .unwrap();
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(source)
-                .unwrap()
-                .capture_manager()
-                .is_some(),
+            sim.substrate.capture_manager(source).is_some(),
             flag("manager"),
             "{name}"
         );

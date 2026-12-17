@@ -1675,7 +1675,7 @@ fn blown_up_with(
     subset: HouseBlowupSubset,
     rules: &RuleSet,
 ) -> bool {
-    if techno_original_owner(&*entities, id) != Some(house) {
+    if techno_original_owner(&*entities, &*capture_managers, id) != Some(house) {
         return false;
     }
     let Some((entity, status)) = entities.get_with_status(id) else {
@@ -1711,28 +1711,21 @@ fn blown_up_with(
     if owner == house {
         return true;
     }
-    !set_original_owner_to_civilian(
-        entities,
-        capture_managers,
-        interner,
-        houses,
-        controller,
-        id,
-        rules,
-    )
+    !set_original_owner_to_civilian(capture_managers, interner, houses, controller, id, rules)
 }
 
 /// TechnoGetOriginalOwner70F820: MindControlledBy's CaptureManager is
 /// read before the current Owner. No manager node means native NULL.
 /// Trigger transfers retain +2CC/+2E0 independently; an ordinary capture
 /// clears +2E0 without clearing +2CC, so this can legitimately return None.
-pub(crate) fn techno_original_owner(entities: &EntityStore, id: u64) -> Option<InternedId> {
+pub(crate) fn techno_original_owner(
+    entities: &EntityStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
+    id: u64,
+) -> Option<InternedId> {
     let entity = entities.get(id)?;
     if let Some(controller) = entity.seldom.mind_control.controller() {
-        entities
-            .get(controller)?
-            .capture_manager()?
-            .original_owner(id)
+        capture_managers.get(controller)?.original_owner(id)
     } else if entity.seldom.mind_control.house_controller().is_some() {
         entity.seldom.mind_control.house_original_owner()
     } else {
@@ -1881,7 +1874,6 @@ pub(crate) fn house_kind(
 /// (`0x006A46D0`) becomes the victim's original owner in every node of
 /// the controller's manager. False when no such house exists.
 fn set_original_owner_to_civilian(
-    entities: &mut EntityStore,
     capture_managers: &mut crate::sim::capture_manager::CaptureManagerStore,
     interner: &StringInterner,
     houses: &Houses,
@@ -1892,12 +1884,7 @@ fn set_original_owner_to_civilian(
     let Some(civilian) = civilian_side_house(interner, houses, rules) else {
         return false;
     };
-    if capture_managers.get(controller).is_none()
-        && let Some(entity) = entities.get(controller)
-    {
-        capture_managers.import_cache(entity, controller);
-    }
-    capture_managers.update(entities, controller, |manager| {
+    capture_managers.update(controller, |manager| {
         manager.set_original_owner(victim, civilian);
     });
     true

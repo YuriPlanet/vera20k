@@ -358,6 +358,7 @@ fn compute_pre_move_one(
         check_quiet(
             world.entities,
             world.spawn_managers,
+            world.capture_managers,
             view.slave_managers,
             view.miners,
             world.bombs,

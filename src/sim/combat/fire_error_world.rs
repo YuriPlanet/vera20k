@@ -52,6 +52,7 @@ pub struct FireSubject<'a> {
     pub occupancy: &'a OccupancyGrid,
     pub entities: &'a EntityStore,
     pub spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
+    pub capture_managers: &'a crate::sim::capture_manager::CaptureManagerStore,
     pub bombs: &'a BombList,
     pub voxel_anims: &'a VoxelAnimStore,
     pub interner: &'a StringInterner,
@@ -1442,6 +1443,7 @@ impl FireQuery for WorldQuery<'_, '_> {
         match subject.target {
             Some(TargetKind::Entity(id)) => can_capture(
                 subject.entities,
+                subject.capture_managers,
                 subject.interner,
                 subject.session.binary_frame(),
                 subject.firer.stable_id(),
@@ -1815,6 +1817,7 @@ mod terrain_target_tests {
             occupancy: &world.substrate.occupancy,
             entities: &world.substrate.entities,
             spawn_managers: &world.substrate.spawn_managers,
+            capture_managers: &world.substrate.capture_managers,
             bombs: &world.bombs,
             voxel_anims: &world.substrate.voxel_anims,
             interner: &world.interner,

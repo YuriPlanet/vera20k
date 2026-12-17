@@ -95,6 +95,7 @@ fn civilian_scatter_into_gate_requests_aircraft_retreat_without_boarding() {
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
                 &sim.substrate.spawn_managers,
+                &sim.substrate.capture_managers,
                 &sim.interner,
                 &sim.session,
                 &sim.house_alliances,
