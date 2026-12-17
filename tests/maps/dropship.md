@@ -17,9 +17,9 @@ Run it:
 python -m tools.run_test_map dropship --interactive
 ```
 
-The map runs in the default Classic style. Add `[General] DropshipStyle=Remastered`
-to exercise the full-window hangar presentation with the same picks and
-timed arrivals; see [the style guide](../../docs/en/dropship-loadout.md#remastered-style).
+The map runs in the default Modern style. Add `[General] DropshipType=Legacy`
+to the map to exercise the TS hangar presentation with the same picks and
+timed arrivals; see [the style guide](../../docs/en/dropship-loadout.md#modern-style).
 
 ## Scene
 

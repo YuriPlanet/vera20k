@@ -1276,7 +1276,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 });
                 if let Some(house) = opening {
                     let screen = state.match_state.sim_runtime.runtime().map(|runtime| {
-                        // `DropshipStyle=Sidebar` draws the side's sidebar art.
+                        // `DropshipType=Sidebar` draws the side's sidebar art.
                         let sidebar =
                             crate::app::presentation::sidebar_render::current_sidebar_chrome(
                                 state.match_state.presentation_view(),
@@ -1297,7 +1297,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                         )
                     });
                     // `DropshipTheme` music when set, else the edition's
-                    // `LOADING` track, and `DropshipStartEVA` when the screen opens.
+                    // `LOADING` track; the look is `DropshipStyle`, and
+                    // `DropshipStartEVA` when the screen opens.
                     let (theme, eva) = screen.as_ref().map_or((None, None), |screen| {
                         (
                             Some(screen.opening_music_theme().to_owned()),

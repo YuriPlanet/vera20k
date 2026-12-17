@@ -311,9 +311,9 @@ fn the_online_wait_keys_default_and_clamp() {
 }
 
 #[test]
-fn the_style_key_layers_from_rules_to_mode_to_map() {
+fn the_type_key_layers_from_rules_to_mode_to_map() {
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-    let sidebar = |layers: &RulesLayerStack| {
+    let screen = |layers: &RulesLayerStack| {
         let rules = RuleSet::from_rules_layers(layers).unwrap();
         (
             rules.general.dropship_sidebar,
@@ -322,41 +322,64 @@ fn the_style_key_layers_from_rules_to_mode_to_map() {
         )
     };
     let mut layers = RulesLayerStack::new(IniFile::from_str(RULES));
-    assert_eq!(sidebar(&layers), (false, false, false));
-    let mut modded = RulesLayerStack::new(IniFile::from_str(&format!(
-        "{RULES}[General]\nDropshipStyle=sidebar\n"
+    // Modern is the default, even without DropshipType.
+    assert_eq!(screen(&layers), (false, true, false));
+    let legacy = RulesLayerStack::new(IniFile::from_str(&format!(
+        "{RULES}[General]\nDropshipType=legacy\n"
     )));
-    assert_eq!(sidebar(&modded), (true, false, false));
+    assert_eq!(screen(&legacy), (false, false, false));
     layers.push(
         RulesLayerKind::GameMode,
-        IniFile::from_str("[General]\nDropshipStyle=Sidebar\n"),
+        IniFile::from_str("[General]\nDropshipType=Sidebar\n"),
     );
-    assert_eq!(sidebar(&layers), (true, false, false));
+    assert_eq!(screen(&layers), (true, false, false));
     layers.push(
         RulesLayerKind::Scenario,
-        IniFile::from_str("[General]\nDropshipStyle=Classic\n"),
+        IniFile::from_str("[General]\nDropshipType=Legacy\n"),
     );
-    assert_eq!(sidebar(&layers), (false, false, false));
-    modded.push(RulesLayerKind::Scenario, IniFile::from_str("[General]\n"));
-    assert_eq!(sidebar(&modded), (true, false, false));
-    let mut remastered = RulesLayerStack::new(IniFile::from_str(&format!(
-        "{RULES}[General]\nDropshipStyle=remastered\n"
-    )));
-    assert_eq!(sidebar(&remastered), (false, true, false));
-    remastered.push(
+    assert_eq!(screen(&layers), (false, false, false));
+    layers.push(
         RulesLayerKind::Scenario,
-        IniFile::from_str("[General]\nDropshipStyle=Sidebar\n"),
+        IniFile::from_str("[General]\nDropshipType=Modern\n"),
     );
-    assert_eq!(sidebar(&remastered), (true, false, false));
-    remastered.push(
-        RulesLayerKind::GameMode,
-        IniFile::from_str("[General]\nDropshipStyle=Remastered\n"),
+    assert_eq!(screen(&layers), (false, true, false));
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[General]\nDropshipType=not-a-type\n"),
     );
-    assert_eq!(sidebar(&remastered), (false, true, false));
+    assert_eq!(screen(&layers), (false, true, false));
+    // Old names and the old DropshipStyle type key still pick the screen type.
+    for (general, want) in [
+        ("DropshipType=Classic\n", (false, false, false)),
+        ("DropshipType=Remastered\n", (false, true, false)),
+        ("DropshipStyle=Sidebar\n", (true, false, false)),
+        ("DropshipStyle=Classic\n", (false, false, false)),
+        ("DropshipStyle=Legacy\n", (false, false, false)),
+        ("DropshipStyle=Remastered\n", (false, true, false)),
+    ] {
+        let stack =
+            RulesLayerStack::new(IniFile::from_str(&format!("{RULES}[General]\n{general}")));
+        assert_eq!(screen(&stack), want, "{general}");
+    }
+    // With an explicit DropshipType, DropshipStyle is only the Modern look.
+    for (general, want) in [
+        (
+            "DropshipType=Legacy\nDropshipStyle=Sidebar\n",
+            (false, false, false),
+        ),
+        (
+            "DropshipType=Sidebar\nDropshipStyle=Remastered\n",
+            (true, false, false),
+        ),
+    ] {
+        let stack =
+            RulesLayerStack::new(IniFile::from_str(&format!("{RULES}[General]\n{general}")));
+        assert_eq!(screen(&stack), want, "{general}");
+    }
 }
 
 #[test]
-fn remastered_theme_key_selects_faction_looks_and_auto_default() {
+fn modern_style_key_selects_faction_looks_and_auto_default() {
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
     use crate::rules::ruleset::DropshipRemasteredTheme as Theme;
     use crate::rules::ruleset::SideIdx;
@@ -368,100 +391,89 @@ fn remastered_theme_key_selects_faction_looks_and_auto_default() {
     };
     // Missing or Auto follows the player's side when the screen opens.
     assert_eq!(theme(""), None);
-    assert_eq!(theme("DropshipTheme=Auto\n"), None);
-    assert_eq!(theme("DropshipTheme=side default\n"), None);
-    assert_eq!(theme("DropshipTheme=\n"), None);
+    assert_eq!(theme("DropshipStyle=Auto\n"), None);
+    assert_eq!(theme("DropshipStyle=side default\n"), None);
+    assert_eq!(theme("DropshipStyle=\n"), None);
     // Allied looks, including side aliases.
     assert_eq!(
-        theme("DropshipStyle=Remastered\nDropshipTheme=flightline\n"),
+        theme("DropshipType=Modern\nDropshipStyle=flightline\n"),
         Some(Theme::Flightline)
     );
-    assert_eq!(theme("DropshipTheme=Allied\n"), Some(Theme::Flightline));
+    assert_eq!(theme("DropshipStyle=Allied\n"), Some(Theme::Flightline));
     assert_eq!(
-        theme("DropshipTheme=coastal airbase\n"),
+        theme("DropshipStyle=coastal airbase\n"),
         Some(Theme::CoastalAirbase)
     );
     assert_eq!(
-        theme("DropshipTheme=Coastal\n"),
+        theme("DropshipStyle=Coastal\n"),
         Some(Theme::CoastalAirbase)
     );
     // Soviet looks, including the Red Alert default for Soviet.
     assert_eq!(
-        theme("DropshipTheme=Signal Corps\n"),
+        theme("DropshipStyle=Signal Corps\n"),
         Some(Theme::SignalCorps)
     );
-    assert_eq!(theme("DropshipTheme=olive\n"), Some(Theme::SignalCorps));
-    assert_eq!(theme("DropshipTheme=RED ALERT\n"), Some(Theme::RedAlert));
-    assert_eq!(theme("DropshipTheme=red-alert\n"), Some(Theme::RedAlert));
-    assert_eq!(theme("DropshipTheme=Soviet\n"), Some(Theme::RedAlert));
+    assert_eq!(theme("DropshipStyle=olive\n"), Some(Theme::SignalCorps));
+    assert_eq!(theme("DropshipStyle=RED ALERT\n"), Some(Theme::RedAlert));
+    assert_eq!(theme("DropshipStyle=red-alert\n"), Some(Theme::RedAlert));
+    assert_eq!(theme("DropshipStyle=Soviet\n"), Some(Theme::RedAlert));
     assert_eq!(
-        theme("DropshipTheme=winter_depot\n"),
+        theme("DropshipStyle=winter_depot\n"),
         Some(Theme::WinterDepot)
     );
     // Yuri looks, including the Dominion default for Yuri.
-    assert_eq!(theme("DropshipTheme=dominion\n"), Some(Theme::Dominion));
-    assert_eq!(theme("DropshipTheme=Yuri\n"), Some(Theme::Dominion));
-    assert_eq!(theme("DropshipTheme=psi grid\n"), Some(Theme::PsiGrid));
-    assert_eq!(theme("DropshipTheme=PSI-GRID\n"), Some(Theme::PsiGrid));
+    assert_eq!(theme("DropshipStyle=dominion\n"), Some(Theme::Dominion));
+    assert_eq!(theme("DropshipStyle=Yuri\n"), Some(Theme::Dominion));
+    assert_eq!(theme("DropshipStyle=psi grid\n"), Some(Theme::PsiGrid));
+    assert_eq!(theme("DropshipStyle=PSI-GRID\n"), Some(Theme::PsiGrid));
     assert_eq!(
-        theme("DropshipTheme=cliffside dock\n"),
+        theme("DropshipStyle=cliffside dock\n"),
         Some(Theme::CliffsideDock)
     );
-    assert_eq!(theme("DropshipTheme=Dock\n"), Some(Theme::CliffsideDock));
+    assert_eq!(theme("DropshipStyle=Dock\n"), Some(Theme::CliffsideDock));
     // Amphibious Transport harbour concept scene and the neutral original.
     assert_eq!(
-        theme("DropshipTheme=Transport Harbor\n"),
+        theme("DropshipStyle=Transport Harbor\n"),
         Some(Theme::TransportHarbor)
     );
     assert_eq!(
-        theme("DropshipTheme=amphibious\n"),
+        theme("DropshipStyle=amphibious\n"),
         Some(Theme::TransportHarbor)
     );
-    assert_eq!(theme("DropshipTheme=Hangar\n"), Some(Theme::Hangar));
+    assert_eq!(theme("DropshipStyle=Hangar\n"), Some(Theme::Hangar));
     // An unknown value is the neutral original look, never a broken style.
-    assert_eq!(theme("DropshipTheme=not-a-look\n"), Some(Theme::Hangar));
-    // The older key name still selects the same looks.
+    assert_eq!(theme("DropshipStyle=not-a-look\n"), Some(Theme::Hangar));
+    // The older look key still selects the same looks when DropshipStyle is absent.
     assert_eq!(
         theme("DropshipRemasteredTheme=RedAlert\n"),
         Some(Theme::RedAlert)
     );
-    // In one section the current key wins over the older spelling.
+    // An old-style DropshipStyle type value does not hide the older look key.
     assert_eq!(
-        theme("DropshipTheme=WinterDepot\nDropshipRemasteredTheme=Hangar\n"),
+        theme("DropshipStyle=Remastered\nDropshipRemasteredTheme=RedAlert\n"),
+        Some(Theme::RedAlert)
+    );
+    // In one section DropshipStyle wins over the older look key.
+    assert_eq!(
+        theme("DropshipStyle=WinterDepot\nDropshipRemasteredTheme=Hangar\n"),
         Some(Theme::WinterDepot)
     );
-    // Look values in Remastered are the look setting, not a music track; other
-    // values keep their music meaning, and other styles always keep it.
-    for value in ["", "Auto", "RedAlert", "olive", "Harbor", "hangar"] {
-        assert!(Theme::is_look_value(value), "{value}");
-        assert!(!Theme::plays_as_music(true, value), "{value}");
-        assert!(Theme::plays_as_music(false, value), "{value}");
-    }
-    for value in ["not-a-look", "Grinder"] {
-        assert!(!Theme::is_look_value(value), "{value}");
-    }
-    assert!(Theme::plays_as_music(true, "Grinder"));
-    // No music theme set, or Auto, or a Remastered look value: the screen
-    // opens with the edition's own LOADING track. Explicit music still plays.
+    // DropshipTheme is music only: it never picks the look, even when its
+    // value is a look name or alias.
+    assert_eq!(theme("DropshipTheme=RedAlert\n"), None);
+    assert_eq!(theme("DropshipStyle=Auto\nDropshipTheme=RedAlert\n"), None);
+    assert_eq!(
+        theme("DropshipType=Modern\nDropshipStyle=Auto\nDropshipTheme=Grinder\n"),
+        None
+    );
+    // No music theme set, or Auto: the screen opens with the edition's own
+    // LOADING track. Any other value is the opening music, look name or not.
     assert_eq!(Theme::LOADING_MUSIC_THEME, "LOADING");
-    for (remastered, value) in [
-        (true, None),
-        (true, Some("Auto")),
-        (true, Some("RedAlert")),
-        (true, Some("Harbor")),
-        (false, None),
-        (false, Some("")),
-        (false, Some("auto")),
-    ] {
-        assert_eq!(
-            Theme::screen_music(remastered, value),
-            "LOADING",
-            "{remastered} {value:?}"
-        );
+    for value in [None, Some(""), Some("auto"), Some("Default")] {
+        assert_eq!(Theme::screen_music(value), "LOADING", "{value:?}");
     }
-    assert_eq!(Theme::screen_music(true, Some("Grinder")), "Grinder");
-    assert_eq!(Theme::screen_music(false, Some("Grinder")), "Grinder");
-    assert_eq!(Theme::screen_music(false, Some("RedAlert")), "RedAlert");
+    assert_eq!(Theme::screen_music(Some("Grinder")), "Grinder");
+    assert_eq!(Theme::screen_music(Some("RedAlert")), "RedAlert");
     // Every look round-trips its display spelling and names its side.
     assert_eq!(Theme::ALL.len(), 10);
     let mut seen = Vec::new();
@@ -481,13 +493,13 @@ fn remastered_theme_key_selects_faction_looks_and_auto_default() {
     assert_eq!(Theme::for_side(Some(SideIdx(2))), Theme::Dominion);
     assert_eq!(Theme::for_side(Some(SideIdx(3))), Theme::Flightline);
     assert_eq!(Theme::for_side(None), Theme::Flightline);
-    // A mode layer overrides the mod's rules choice, like the style key.
+    // A mode layer overrides the mod's rules look choice.
     let mut layers = RulesLayerStack::new(IniFile::from_str(&format!(
-        "{RULES}[General]\nDropshipStyle=Remastered\nDropshipTheme=Flightline\n"
+        "{RULES}[General]\nDropshipType=Modern\nDropshipStyle=Flightline\n"
     )));
     layers.push(
         RulesLayerKind::GameMode,
-        IniFile::from_str("[General]\nDropshipTheme=WinterDepot\n"),
+        IniFile::from_str("[General]\nDropshipStyle=WinterDepot\n"),
     );
     let merged = RuleSet::from_rules_layers(&layers).unwrap();
     assert_eq!(
@@ -496,21 +508,21 @@ fn remastered_theme_key_selects_faction_looks_and_auto_default() {
     );
     // Auto in an overriding layer hands the choice back to the side.
     let mut layers = RulesLayerStack::new(IniFile::from_str(&format!(
-        "{RULES}[General]\nDropshipTheme=RedAlert\n"
+        "{RULES}[General]\nDropshipStyle=RedAlert\n"
     )));
     layers.push(
         RulesLayerKind::Scenario,
-        IniFile::from_str("[General]\nDropshipTheme=Auto\n"),
+        IniFile::from_str("[General]\nDropshipStyle=Auto\n"),
     );
     let merged = RuleSet::from_rules_layers(&layers).unwrap();
     assert_eq!(merged.general.dropship_remastered_theme, None);
     // A map layer can also pick a look over an Auto base.
     let mut layers = RulesLayerStack::new(IniFile::from_str(&format!(
-        "{RULES}[General]\nDropshipStyle=Remastered\n"
+        "{RULES}[General]\nDropshipType=Modern\n"
     )));
     layers.push(
         RulesLayerKind::Scenario,
-        IniFile::from_str("[General]\nDropshipTheme=Psi Grid\n"),
+        IniFile::from_str("[General]\nDropshipStyle=Psi Grid\n"),
     );
     let merged = RuleSet::from_rules_layers(&layers).unwrap();
     assert_eq!(

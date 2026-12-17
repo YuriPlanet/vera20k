@@ -251,11 +251,7 @@ impl DropshipScreenLayout {
     }
 }
 
-/// The virtual 1024x768 layout of `DropshipStyle=Remastered`, fitted whole
-/// into the window and centered. Coordinates are native pixels so the same
-/// rectangles serve drawing and hit testing; the bit font and cameo quads
-/// follow `scale`.
-/// The virtual 1024x768 layout of `DropshipStyle=Remastered`, fitted whole
+/// The virtual 1024x768 layout of `DropshipType=Modern`, fitted whole
 /// into the window and centered. Coordinates are native pixels so the same
 /// rectangles serve drawing and hit testing; the bit font and cameo quads
 /// follow `scale`.
@@ -544,7 +540,7 @@ struct Art {
 }
 
 /// The original hangar aircraft illustration compiled into the program and
-/// uploaded once per screen for `DropshipStyle=Remastered`.
+/// uploaded once per screen for `DropshipType=Modern`.
 struct RemasteredBackdrop {
     texture: BatchTexture,
     image: ChromeAtlasEntry,
@@ -618,8 +614,8 @@ fn remastered_backdrop_source(theme: DropshipRemasteredTheme) -> (&'static [u8],
     }
 }
 
-/// The look a Remastered screen opens in: an explicit
-/// `[General] DropshipTheme=` choice, else (`Auto`) the default for the
+/// The look a Modern screen opens in: an explicit
+/// `[General] DropshipStyle=` choice, else (`Auto`) the default for the
 /// player's `[Sides]` index. There is no on-screen style picker.
 fn remastered_theme_for(
     configured: Option<DropshipRemasteredTheme>,
@@ -670,11 +666,11 @@ pub(crate) struct DropshipScreen {
     pub(crate) committed: bool,
     /// Offline: when Space started the start countdown.
     committed_at_ms: u64,
-    /// `DropshipStyle=Sidebar`: the side's right-edge column.
+    /// `DropshipType=Sidebar`: the side's right-edge column.
     pub(crate) column: Option<SidebarColumn>,
-    /// `DropshipStyle=Remastered`: the full-window dark-glass screen.
+    /// `DropshipType=Modern`: the full-window dark-glass screen.
     remastered: bool,
-    /// Remastered look chosen at open from `DropshipTheme=` or,
+    /// Modern look chosen at open from `DropshipStyle=` or,
     /// for `Auto`, the player's side: its palette and embedded backdrop.
     theme: DropshipRemasteredTheme,
     /// Backdrop scene for the chosen Remastered look.
@@ -685,10 +681,10 @@ pub(crate) struct DropshipScreen {
 
 impl DropshipScreen {
     /// Opening music theme: an explicit `DropshipTheme` music value, else
-    /// the active edition's `LOADING` track. In Remastered the same key is
-    /// the look setting, so a recognised look value is not played as music.
+    /// the active edition's `LOADING` track. `DropshipTheme` never chooses
+    /// the look; that is `DropshipStyle`.
     pub(crate) fn opening_music_theme(&self) -> &str {
-        DropshipRemasteredTheme::screen_music(self.remastered, self.look.theme.as_deref())
+        DropshipRemasteredTheme::screen_music(self.look.theme.as_deref())
     }
 
     pub(crate) fn new(
@@ -874,8 +870,8 @@ impl DropshipScreen {
             edit_status_until_ms: 0,
         };
         screen.opened_layout = screen.layout.clone();
-        // `DropshipStyle=Sidebar`, when the side's sidebar art is loaded.
-        // Remastered draws its own layout and never takes the sidebar column.
+        // `DropshipType=Sidebar`, when the side's sidebar art is loaded.
+        // Modern draws its own layout and never takes the sidebar column.
         if !remastered
             && runtime.resources.rules.general.dropship_sidebar
             && let Some((atlas, spec)) = sidebar
@@ -1867,7 +1863,7 @@ pub(crate) fn render(
     let mut edit_fills = Vec::new();
     let mut edit_texts = Vec::new();
     let background = shifted([0, 0, bg[0], bg[1]], origin);
-    // `DropshipStyle=Sidebar`: one strip beside the cropped hangar.
+    // `DropshipType=Sidebar`: one strip beside the cropped hangar.
     let column = screen.column.as_ref();
     let sidebar_art = column.and_then(|_| {
         crate::app::presentation::sidebar_render::current_sidebar_chrome(
@@ -3678,7 +3674,7 @@ fn cover_uv(image: ChromeAtlasEntry, target: [i32; 2]) -> ([f32; 2], [f32; 2]) {
     ([ox + u * sw, oy + v * sh], [uw * sw, vh * sh])
 }
 
-/// `[General] DropshipStyle=Remastered`: the full-window dark-glass hangar,
+/// `[General] DropshipType=Modern`: the full-window dark-glass hangar,
 /// framed fleet bays, large unit catalog and command bar. The same draft,
 /// hit testing, drag/drop, tooltip, countdown and online status as the native
 /// screen; only the presentation and its fitted layout are different.

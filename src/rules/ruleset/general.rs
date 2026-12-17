@@ -85,10 +85,13 @@ impl DropshipRemasteredTheme {
         )
     }
 
-    /// Whether `value` names a look: `Auto` and its synonyms, or a recognised
-    /// look name or alias. Unknown values are not names.
-    pub fn is_look_value(value: &str) -> bool {
-        Self::is_auto(value) || Self::known(value).is_some()
+    /// Values `DropshipStyle=` took when it named the screen type, before
+    /// `DropshipType=`. Only used so old rules keep their screen type.
+    pub fn is_screen_type_name(value: &str) -> bool {
+        matches!(
+            Self::normalized(value).as_str(),
+            "legacy" | "classic" | "sidebar" | "modern" | "remastered"
+        )
     }
 
     /// The look an explicit INI value names, or `None` for `Auto` and for an
@@ -121,20 +124,12 @@ impl DropshipRemasteredTheme {
         })
     }
 
-    /// Parse `[General] DropshipTheme=` (or its older spelling
-    /// `DropshipRemasteredTheme=`). Case, spaces, hyphens and underscores are
-    /// ignored. Unknown values fall back to `Hangar`, the neutral original
-    /// look.
+    /// Parse `[General] DropshipStyle=` (or its older spelling
+    /// `DropshipRemasteredTheme=`) as the Modern look. Case, spaces, hyphens
+    /// and underscores are ignored. Unknown values fall back to `Hangar`, the
+    /// neutral original look.
     pub fn from_ini_value(value: &str) -> Self {
         Self::known(value).unwrap_or(Self::Hangar)
-    }
-
-    /// Whether `DropshipTheme=value` is played as the screen's opening music
-    /// theme. In Remastered `DropshipTheme` is the look setting, so a value
-    /// that names a look belongs to the look only; other values keep the
-    /// music meaning. In the other styles the key is always the music theme.
-    pub fn plays_as_music(remastered: bool, value: &str) -> bool {
-        !(remastered && Self::is_look_value(value))
     }
 
     /// The music theme a loadout screen opens with when no music theme is
@@ -142,19 +137,13 @@ impl DropshipRemasteredTheme {
     /// `THEMEMD.INI` in Yuri's Revenge).
     pub const LOADING_MUSIC_THEME: &'static str = "LOADING";
 
-    /// The music theme a loadout screen opens with. An explicit music value
-    /// from `DropshipTheme` wins. An absent, empty or `Auto` value leaves the
-    /// edition's loading music on, and under Remastered so does any value
-    /// that names a look.
-    pub fn screen_music(remastered: bool, configured: Option<&str>) -> &str {
+    /// The music theme a loadout screen opens with. An explicit `DropshipTheme`
+    /// value wins. An absent, empty or `Auto` value leaves the edition's
+    /// loading music on. `DropshipTheme` is music only: it never chooses the
+    /// Modern look, which lives on `DropshipStyle`.
+    pub fn screen_music(configured: Option<&str>) -> &str {
         match configured {
-            Some(value)
-                if !value.is_empty()
-                    && !Self::is_auto(value)
-                    && Self::plays_as_music(remastered, value) =>
-            {
-                value
-            }
+            Some(value) if !value.is_empty() && !Self::is_auto(value) => value,
             _ => Self::LOADING_MUSIC_THEME,
         }
     }
@@ -826,21 +815,20 @@ pub struct GeneralRules {
     /// VERA: `[General] DropshipStartCountdown=` seconds (default 5, clamped
     /// to 0..=10): the countdown between everyone being ready and the battle.
     pub dropship_start_countdown: i32,
-    /// VERA: `[General] DropshipStyle=Sidebar` (default `Classic`): the
+    /// VERA: `[General] DropshipType=Sidebar` (default `Modern`): the
     /// loadout screen is drawn from the local side's sidebar art instead of
-    /// the TS hangar art. Rules, mode INI and map set it
+    /// the Legacy TS hangar art. Rules, mode INI and map set it
     /// ([docs/en/dropship-loadout.md]).
     pub dropship_sidebar: bool,
-    /// VERA: `[General] DropshipStyle=Remastered`: the full-window dark-glass
-    /// hangar layout, with one framed bay per dropship and a unit catalog.
+    /// VERA: `[General] DropshipType=Modern` (the default): the full-window
+    /// dark-glass layout, with one framed bay per dropship and a unit catalog.
     /// Mutually exclusive with `dropship_sidebar`.
     pub dropship_remastered: bool,
-    /// VERA: `[General] DropshipTheme=` (default `Auto`): the Remastered
-    /// look. `DropshipRemasteredTheme=` is the older spelling, still accepted
-    /// when `DropshipTheme` is absent. `None` is `Auto`, which resolves to
-    /// the look for the player's side when the screen opens; `Some` names an
-    /// explicit look or the neutral `Hangar` fallback. Affects presentation
-    /// only.
+    /// VERA: `[General] DropshipStyle=` (default `Auto`): the Modern look.
+    /// `DropshipRemasteredTheme=` is the older spelling, still accepted when
+    /// `DropshipStyle` is absent. `None` is `Auto`, which resolves to the look
+    /// for the player's side when the screen opens; `Some` names an explicit
+    /// look or the neutral `Hangar` fallback. Affects presentation only.
     pub dropship_remastered_theme: Option<DropshipRemasteredTheme>,
     /// `[General] HoverHeight=`, Rules+0x5CC: the Hover altitude controller's
     /// cruise height in leptons (0x00513D20). Constructor 120 (0x00665E2B).
@@ -2829,7 +2817,7 @@ impl Default for GeneralRules {
             dropship_wait_all: false,
             dropship_countdown: DROPSHIP_COUNTDOWN_DEFAULT,
             dropship_sidebar: false,
-            dropship_remastered: false,
+            dropship_remastered: true,
             dropship_remastered_theme: None,
             dropship_start_countdown: DROPSHIP_START_COUNTDOWN_DEFAULT,
             // Rules constructor 0x00665E2B..0x00665E81.
@@ -3657,24 +3645,47 @@ impl GeneralRules {
             s.read_string("DropshipWait", "Countdown", 32)
                 .eq_ignore_ascii_case("All")
         });
-        let dropship_style = general_section
-            .map(|s| s.read_string("DropshipStyle", "Classic", 32))
-            .unwrap_or_else(|| "Classic".into());
-        let dropship_sidebar = dropship_style.eq_ignore_ascii_case("Sidebar");
-        let dropship_remastered = dropship_style.eq_ignore_ascii_case("Remastered");
-        // VERA: `[General] DropshipTheme=` names the Remastered look;
-        // `DropshipRemasteredTheme=` is the older spelling, still read when the
-        // current spelling is absent.
-        let theme_text = general_section.and_then(|section| {
-            if section.is_present("DropshipTheme") {
-                Some(section.read_string("DropshipTheme", "Auto", 32))
-            } else if section.is_present("DropshipRemasteredTheme") {
-                Some(section.read_string("DropshipRemasteredTheme", "Auto", 32))
-            } else {
-                None
-            }
+        let dropship_type_key = general_section.and_then(|s| {
+            s.is_present("DropshipType")
+                .then(|| s.read_string("DropshipType", "Modern", 32))
         });
-        let dropship_remastered_theme = theme_text
+        let dropship_style_key = general_section.and_then(|s| {
+            s.is_present("DropshipStyle")
+                .then(|| s.read_string("DropshipStyle", "Auto", 32))
+        });
+        // `DropshipStyle=` named the screen type before `DropshipType=`.
+        // An old type value still does so when `DropshipType` is absent;
+        // every other `DropshipStyle` value is the Modern look.
+        let old_style_is_type = dropship_type_key.is_none()
+            && dropship_style_key
+                .as_deref()
+                .is_some_and(DropshipRemasteredTheme::is_screen_type_name);
+        let dropship_type = dropship_type_key
+            .as_deref()
+            .or_else(|| {
+                old_style_is_type
+                    .then_some(dropship_style_key.as_deref())
+                    .flatten()
+            })
+            .unwrap_or("Modern");
+        let dropship_sidebar = dropship_type.eq_ignore_ascii_case("Sidebar");
+        let dropship_legacy = dropship_type.eq_ignore_ascii_case("Legacy")
+            || dropship_type.eq_ignore_ascii_case("Classic");
+        let dropship_remastered = !dropship_sidebar && !dropship_legacy;
+        // VERA: `[General] DropshipStyle=` names the Modern look;
+        // `DropshipRemasteredTheme=` is the older spelling, still read when
+        // `DropshipStyle` is absent or held the old screen type.
+        let legacy_style_key = general_section.and_then(|section| {
+            section
+                .is_present("DropshipRemasteredTheme")
+                .then(|| section.read_string("DropshipRemasteredTheme", "Auto", 32))
+        });
+        let look_text = if old_style_is_type {
+            legacy_style_key
+        } else {
+            dropship_style_key.or(legacy_style_key)
+        };
+        let dropship_remastered_theme = look_text
             .as_deref()
             .filter(|text| !DropshipRemasteredTheme::is_auto(text))
             .map(DropshipRemasteredTheme::from_ini_value);
