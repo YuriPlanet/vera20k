@@ -13,7 +13,7 @@ use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 
 use super::{
     AiIonCannonValues, AnimRef, DetailRules, DifficultyRules, GeneralBuildingTypes, ParadropList,
-    PrismSupportRules, SpotlightRules, native_minutes_to_frames,
+    PrismSupportRules, SideIdx, SpotlightRules, native_minutes_to_frames,
 };
 
 /// `[General] DropshipCountdown=` when absent.
@@ -21,94 +21,135 @@ pub const DROPSHIP_COUNTDOWN_DEFAULT: i32 = 60;
 /// `[General] DropshipStartCountdown=` when absent.
 pub const DROPSHIP_START_COUNTDOWN_DEFAULT: i32 = 5;
 
-/// VERA: the five visual themes for `[General] DropshipStyle=Remastered`
-/// ([docs/en/dropship-loadout.md]). The chosen theme changes only colours
-/// and the backdrop grade, never the layout or gameplay rules.
+/// VERA: the selectable looks for `[General] DropshipStyle=Remastered`
+/// ([docs/en/dropship-loadout.md]). Each look pairs a colour palette with
+/// its own original backdrop scene; it changes only presentation, never the
+/// layout, units or gameplay rules. `Auto` in the INI picks the default
+/// look for the player's side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DropshipRemasteredTheme {
-    /// Navy, steel and gold, the original Remastered look.
+    /// Neutral original Remastered hangar, navy and gold.
     #[default]
     Hangar,
-    /// Frosted ice blue and cyan.
-    Arctic,
-    /// Charcoal and ember orange.
-    Crimson,
-    /// Forest green and brass.
-    Verdant,
-    /// Midnight indigo and rose gold.
-    Royal,
+    /// Allied: blue and gold Flightline hangar.
+    Flightline,
+    /// Allied: dusk Coastal Airbase.
+    CoastalAirbase,
+    /// Soviet: olive field base with brass trim (Signal Corps).
+    SignalCorps,
+    /// Soviet: steel depot with red alert lighting (Red Alert).
+    RedAlert,
+    /// Soviet: snowbound Winter Depot.
+    WinterDepot,
+    /// Yuri: violet and gold Dominion chamber.
+    Dominion,
+    /// Yuri: violet energy bay with psychic-green accents (Psi Grid).
+    PsiGrid,
+    /// Yuri: violet Cliffside Dock.
+    CliffsideDock,
+    /// Amphibious Transport harbour concept scene.
+    TransportHarbor,
 }
 
 impl DropshipRemasteredTheme {
-    /// In selection order (the header swatches and keys 1-5).
-    pub const ALL: [Self; 5] = [
+    /// Every look in documentation order.
+    pub const ALL: [Self; 10] = [
         Self::Hangar,
-        Self::Arctic,
-        Self::Crimson,
-        Self::Verdant,
-        Self::Royal,
+        Self::Flightline,
+        Self::CoastalAirbase,
+        Self::SignalCorps,
+        Self::RedAlert,
+        Self::WinterDepot,
+        Self::Dominion,
+        Self::PsiGrid,
+        Self::CliffsideDock,
+        Self::TransportHarbor,
     ];
 
+    /// INI comparison form: lower case with spaces and punctuation dropped,
+    /// so `Red Alert`, `red-alert` and `redalert` all name the same look.
+    fn normalized(value: &str) -> String {
+        value
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .map(|c| c.to_ascii_lowercase())
+            .collect()
+    }
+
+    /// `Auto` (the default), `Default`, `Side`, `SideDefault` or an empty
+    /// value: the screen starts in the look for the player's side.
+    pub fn is_auto(value: &str) -> bool {
+        matches!(
+            Self::normalized(value).as_str(),
+            "" | "auto" | "default" | "side" | "sidedefault"
+        )
+    }
+
+    /// Parse `[General] DropshipRemasteredTheme=`. Case, spaces, hyphens and
+    /// underscores are ignored. Unknown values fall back to `Hangar`, the
+    /// neutral original look.
     pub fn from_ini_value(value: &str) -> Self {
-        if value.eq_ignore_ascii_case("Arctic")
-            || value.eq_ignore_ascii_case("Ice")
-            || value.eq_ignore_ascii_case("Frost")
-        {
-            Self::Arctic
-        } else if value.eq_ignore_ascii_case("Crimson")
-            || value.eq_ignore_ascii_case("Ember")
-            || value.eq_ignore_ascii_case("Red")
-        {
-            Self::Crimson
-        } else if value.eq_ignore_ascii_case("Verdant")
-            || value.eq_ignore_ascii_case("Jungle")
-            || value.eq_ignore_ascii_case("Forest")
-            || value.eq_ignore_ascii_case("Green")
-        {
-            Self::Verdant
-        } else if value.eq_ignore_ascii_case("Royal")
-            || value.eq_ignore_ascii_case("Violet")
-            || value.eq_ignore_ascii_case("Amethyst")
-            || value.eq_ignore_ascii_case("Purple")
-        {
-            Self::Royal
-        } else {
-            Self::Hangar
+        match Self::normalized(value).as_str() {
+            "flightline" | "allied" | "allies" | "alliedflightline" => Self::Flightline,
+            "coastal" | "coastalairbase" | "airbase" | "alliedcoastalairbase" => {
+                Self::CoastalAirbase
+            }
+            "signalcorps" | "signal" | "olive" | "sovietolive" | "sovietsignalcorps" => {
+                Self::SignalCorps
+            }
+            "redalert" | "red" | "soviet" | "soviets" | "ussr" | "sovietredalert" => Self::RedAlert,
+            "winterdepot" | "winter" | "depot" | "snow" | "sovietwinterdepot" => Self::WinterDepot,
+            "dominion" | "yuri" | "imperial" | "yuridominion" => Self::Dominion,
+            "psigrid" | "psi" | "psychic" | "grid" | "yuripsigrid" => Self::PsiGrid,
+            "cliffside" | "cliffsidedock" | "dock" | "cliff" | "yuricliffsidedock" => {
+                Self::CliffsideDock
+            }
+            "transportharbor"
+            | "harbor"
+            | "harbour"
+            | "amphibious"
+            | "amphibiousharbor"
+            | "amphibioustransport"
+            | "amphibioustransportharbor" => Self::TransportHarbor,
+            _ => Self::Hangar,
         }
     }
 
+    /// Display name (also the documentation spelling).
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Hangar => "Hangar",
-            Self::Arctic => "Arctic",
-            Self::Crimson => "Crimson",
-            Self::Verdant => "Verdant",
-            Self::Royal => "Royal",
+            Self::Flightline => "Flightline",
+            Self::CoastalAirbase => "Coastal Airbase",
+            Self::SignalCorps => "Signal Corps",
+            Self::RedAlert => "Red Alert",
+            Self::WinterDepot => "Winter Depot",
+            Self::Dominion => "Dominion",
+            Self::PsiGrid => "Psi Grid",
+            Self::CliffsideDock => "Cliffside Dock",
+            Self::TransportHarbor => "Transport Harbor",
         }
     }
 
-    pub const fn index(self) -> usize {
+    /// The side whose look this is; `None` for the neutral `Hangar` look and
+    /// the `TransportHarbor` concept scene.
+    pub const fn side(self) -> Option<&'static str> {
         match self {
-            Self::Hangar => 0,
-            Self::Arctic => 1,
-            Self::Crimson => 2,
-            Self::Verdant => 3,
-            Self::Royal => 4,
+            Self::Flightline | Self::CoastalAirbase => Some("Allied"),
+            Self::SignalCorps | Self::RedAlert | Self::WinterDepot => Some("Soviet"),
+            Self::Dominion | Self::PsiGrid | Self::CliffsideDock => Some("Yuri"),
+            Self::Hangar | Self::TransportHarbor => None,
         }
     }
 
-    pub const fn from_index(index: usize) -> Self {
-        match index {
-            0 => Self::Hangar,
-            1 => Self::Arctic,
-            2 => Self::Crimson,
-            3 => Self::Verdant,
-            _ => Self::Royal,
+    /// The look `Auto` opens for a `[Sides]` index: 0 Allied, 1 Soviet,
+    /// 2 Yuri. Other or missing sides use `Flightline`.
+    pub const fn for_side(side: Option<SideIdx>) -> Self {
+        match side {
+            Some(SideIdx(1)) => Self::RedAlert,
+            Some(SideIdx(2)) => Self::Dominion,
+            _ => Self::Flightline,
         }
-    }
-
-    pub const fn next(self) -> Self {
-        Self::from_index((self.index() + 1) % Self::ALL.len())
     }
 }
 
@@ -750,9 +791,11 @@ pub struct GeneralRules {
     /// hangar layout, with one framed bay per dropship and a unit catalog.
     /// Mutually exclusive with `dropship_sidebar`.
     pub dropship_remastered: bool,
-    /// VERA: `[General] DropshipRemasteredTheme=` (default `Hangar`): one
-    /// of the five Remastered colour themes; affects presentation only.
-    pub dropship_remastered_theme: DropshipRemasteredTheme,
+    /// VERA: `[General] DropshipRemasteredTheme=` (default `Auto`): the
+    /// Remastered look. `None` is `Auto`, which resolves to the look for the
+    /// player's side when the screen opens; `Some` names an explicit look or
+    /// the neutral `Hangar` fallback. Affects presentation only.
+    pub dropship_remastered_theme: Option<DropshipRemasteredTheme>,
     /// `[General] HoverHeight=`, Rules+0x5CC: the Hover altitude controller's
     /// cruise height in leptons (0x00513D20). Constructor 120 (0x00665E2B).
     pub hover_height: i32,
@@ -2741,7 +2784,7 @@ impl Default for GeneralRules {
             dropship_countdown: DROPSHIP_COUNTDOWN_DEFAULT,
             dropship_sidebar: false,
             dropship_remastered: false,
-            dropship_remastered_theme: DropshipRemasteredTheme::Hangar,
+            dropship_remastered_theme: None,
             dropship_start_countdown: DROPSHIP_START_COUNTDOWN_DEFAULT,
             // Rules constructor 0x00665E2B..0x00665E81.
             hover_height: 120,
@@ -3573,11 +3616,11 @@ impl GeneralRules {
             .unwrap_or_else(|| "Classic".into());
         let dropship_sidebar = dropship_style.eq_ignore_ascii_case("Sidebar");
         let dropship_remastered = dropship_style.eq_ignore_ascii_case("Remastered");
-        let dropship_remastered_theme = DropshipRemasteredTheme::from_ini_value(
-            &general_section
-                .map(|s| s.read_string("DropshipRemasteredTheme", "Hangar", 32))
-                .unwrap_or_else(|| "Hangar".into()),
-        );
+        let theme_text = general_section
+            .map(|s| s.read_string("DropshipRemasteredTheme", "Auto", 32))
+            .unwrap_or_else(|| "Auto".into());
+        let dropship_remastered_theme = (!DropshipRemasteredTheme::is_auto(&theme_text))
+            .then(|| DropshipRemasteredTheme::from_ini_value(&theme_text));
         let dropship_countdown = general_section.map_or(DROPSHIP_COUNTDOWN_DEFAULT, |s| {
             s.read_int("DropshipCountdown", DROPSHIP_COUNTDOWN_DEFAULT)
                 .clamp(5, 300)

@@ -200,11 +200,11 @@ unlimited. Each player sees only the units their country owns.
 ## Remastered style
 
 `[General] DropshipStyle=Remastered` (VERA20K) draws the loadout screen as a
-full-window dark-glass hangar. Its backdrop is an original VERA20K hangar
-aircraft illustration compiled into the program; the unit pictures are the
-same real game cameos as in the other styles. Navy, steel and gold is the
-default `Hangar` theme; four more colour themes can be selected (see
-[Remastered themes](#remastered-themes)).
+full-window dark-glass hangar. Its backdrop is an original VERA20K 4:3 scene
+compiled into the program; the unit pictures are the same real game cameos as
+in the other styles. `DropshipRemasteredTheme=` picks one of the faction looks
+(see [Remastered themes and backdrops](#remastered-themes-and-backdrops)), or
+`Auto` picks the look for the player's side.
 
 - Each dropship has its own ornate bay on the left with five large slots,
   laid out two above three as on the classic screen. The right tray is a
@@ -225,35 +225,56 @@ default `Hangar` theme; four more colour themes can be selected (see
   key leaves the screen in normal play and shows a short status note; switch
   to `DropshipStyle=Classic` or `Sidebar` to edit layout positions.
 
-### Remastered themes
+### Remastered themes and backdrops
 
-Remastered includes five colour themes. They change only the presentation
-(the backdrop grade, glass plates, accent trim, cards, placeholders, buttons
-and scrollbar); the layout, gameplay and the green/blue/red/yellow/violet
+Each Remastered look bundles a colour palette with its own original backdrop
+scene. The looks change only the presentation (the backdrop scene and its
+grade, glass plates, accent trim, cards, placeholders, buttons and
+scrollbar); the layout, gameplay and the green/blue/red/yellow/violet
 highlight meanings stay the same.
 
-| Theme | Look |
-| --- | --- |
-| `Hangar` (default) | Navy and steel glass with gold trim on the original hangar illustration. |
-| `Arctic` | Frosted ice-blue plates, pale cyan accents and a cool backdrop. |
-| `Crimson` | Charcoal and dark red plates with ember-orange trim and a warm backdrop. |
-| `Verdant` | Forest-green plates, brass trim and a leaf-green backdrop. |
-| `Royal` | Midnight-indigo plates, lavender trim and a violet backdrop. |
+| `DropshipRemasteredTheme=` | Side | Backdrop scene | Look |
+| --- | --- | --- | --- |
+| `Auto` (default) | player's side | that side's default look | Allied opens `Flightline`, Soviet opens `RedAlert`, Yuri opens `Dominion`. |
+| `Flightline` | Allied | `allied-flightline.png`: blue and gold aircraft hangar | Navy and steel-blue glass, gold accents. |
+| `CoastalAirbase` | Allied | `allied-coastal-airbase.png`: dusk coastal airbase | Sea-slate and teal glass, amber accents. |
+| `SignalCorps` | Soviet | `soviet-signal-corps.png`: olive field airbase | Olive glass, brass trim. |
+| `RedAlert` | Soviet | `soviet-red-alert.png`: charcoal and red industrial depot | Charcoal steel glass, red accents. |
+| `WinterDepot` | Soviet | `soviet-winter-depot.png`: snowbound rail depot | Icy steel-blue glass, red beacon accents. |
+| `Dominion` | Yuri | `yuri-dominion.png`: violet and gold underground chamber | Imperial violet glass, restrained gold trim. |
+| `PsiGrid` | Yuri | `yuri-psi-grid.png`: violet energy bay | Indigo-violet glass, psychic-green accents. |
+| `CliffsideDock` | Yuri | `yuri-cliffside-dock.png`: violet cliffside dock | Twilight plum glass, orchid trim, sea-green focus glow. |
+| `TransportHarbor` | Amphibious Transport concept | `amphibious-transport-harbor.png`: dusk harbor with a landing craft | Teal harbor glass, sunset-amber accents. |
+| `Hangar` | neutral | `dropship_remastered_hangar.png`: original Remastered hangar illustration | Navy and steel glass with gold trim. |
 
-Set the default in the same rules, mode or map layer as `DropshipStyle=`:
+`TransportHarbor` is an Amphibious Transport **concept backdrop only**. The
+Amphibious Transport is still not a unit that can be bought, built or
+deployed.
+
+Set the look in the same rules, mode or map layer as `DropshipStyle=`:
 
 ```ini
 [General]
 DropshipStyle=Remastered
-DropshipRemasteredTheme=Arctic
+DropshipRemasteredTheme=RedAlert
 ```
 
-The value is case-insensitive; unknown values fall back to `Hangar`. On the
-open screen the header shows `STYLE <current name>` and five swatches. Click a
-swatch to pick a theme, press **T** to cycle through them, or press **1** to
-**5** to pick one directly. A short status note names the chosen theme. The
-swatches keep working after Continue locks the picks during the start
-countdown. `Classic` and `Sidebar` ignore the theme and these keys.
+`Auto` (the default) uses the player's side: Allied opens `Flightline`,
+Soviet opens `RedAlert`, and Yuri opens `Dominion`. Any other or unknown side
+uses `Flightline`. An explicit value always wins, whatever the player's side.
+
+Values are case-insensitive; spaces, hyphens and underscores are ignored, so
+`Red Alert`, `red-alert` and `redalert` are the same. Accepted aliases include
+`Allied` (`Flightline`), `Coastal`/`Airbase` (`CoastalAirbase`),
+`Signal`/`Olive` (`SignalCorps`), `Soviet`/`Red` (`RedAlert`),
+`Winter`/`Depot` (`WinterDepot`), `Yuri`/`Imperial` (`Dominion`),
+`Psi`/`Psychic` (`PsiGrid`), `Dock`/`Cliffside` (`CliffsideDock`), and
+`Amphibious`/`Harbor` (`TransportHarbor`). Unknown values fall back to the
+neutral `Hangar` look.
+
+The look is chosen in the INI and applied when the screen opens. There is no
+style picker on the screen and no key that changes it while the screen is
+open. `Classic` and `Sidebar` ignore the key.
 
 ## Sidebar style
 
@@ -389,7 +410,7 @@ Phobos numbers them from 0.
 | VERA key | Default | Meaning |
 | --- | --- | --- |
 | `DropshipStyle` | Classic | `Classic` (the TS hangar art), `Sidebar` (the side's sidebar art; see [Sidebar style](#sidebar-style)), or `Remastered` (the full-window dark-glass layout; see [Remastered style](#remastered-style)). |
-| `DropshipRemasteredTheme` | Hangar | Remastered colour theme: `Hangar`, `Arctic`, `Crimson`, `Verdant` or `Royal` (see [Remastered themes](#remastered-themes)). Unknown values use `Hangar`. |
+| `DropshipRemasteredTheme` | Auto | Remastered look and backdrop: `Auto`, `Flightline`, `CoastalAirbase`, `SignalCorps`, `RedAlert`, `WinterDepot`, `Dominion`, `PsiGrid`, `CliffsideDock`, `TransportHarbor` or `Hangar` (see [Remastered themes and backdrops](#remastered-themes-and-backdrops)). `Auto` picks by the player's side; unknown values use `Hangar`. |
 | `DropshipWait` | Countdown | Online: `Countdown` ends the wait when everyone is ready or the timer runs out; `All` waits until everyone presses Continue (a player who leaves counts as ready). |
 | `DropshipCountdown` | 60 | Real seconds, 5 to 300, at the match's synchronized frame rate online or game speed offline. A slow network can make the wait longer, never shorter. |
 | `DropshipStartCountdown` | 5 | Real seconds for the 5-4-3-2-1 before battle, 0 to 10, at the match's synchronized frame rate online or game speed offline; 0 skips it. A slow network can make it longer, never shorter. Offline too. |

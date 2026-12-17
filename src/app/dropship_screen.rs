@@ -15,7 +15,7 @@ use crate::render::chrome_atlas::{
     pack_chrome_atlas, pcx_piece, picture_piece, shp_file_piece, shp_piece, solid_piece,
 };
 use crate::render::shell_paint::{push_entry_native, quad};
-use crate::rules::ruleset::DropshipRemasteredTheme;
+use crate::rules::ruleset::{DropshipRemasteredTheme, SideIdx};
 use crate::sim::command::Command;
 use crate::sim::dropship_loadout::{LoadoutDraft, LoadoutType, SLOTS_PER_DROPSHIP};
 use crate::sim::intern::InternedId;
@@ -90,7 +90,6 @@ enum Hit {
     Slot(usize),
     Up,
     Down,
-    Theme(usize),
     Continue,
 }
 
@@ -264,9 +263,6 @@ impl DropshipScreenLayout {
 struct RemasteredLayout {
     scale: f32,
     header: [i32; 4],
-    /// In-header theme selector: label line bounds and five swatches.
-    theme_strip: [i32; 4],
-    theme_swatches: Vec<[i32; 4]>,
     bottom: [i32; 4],
     groups: Vec<[i32; 4]>,
     slots: Vec<[i32; 4]>,
@@ -356,15 +352,9 @@ impl RemasteredLayout {
             catalog_cards.push(r(cx, cy, 108.0, 88.0));
             catalog_images.push(r(cx + 4.0, cy + 4.0, 100.0, 80.0));
         }
-        let theme_strip = r(330.0, 28.0, 270.0, 34.0);
-        let theme_swatches = (0..DropshipRemasteredTheme::ALL.len())
-            .map(|i| r(446.0 + i as f32 * 32.0, 32.0, 26.0, 24.0))
-            .collect();
         Self {
             scale,
             header: r(22.0, 16.0, 688.0, 64.0),
-            theme_strip,
-            theme_swatches,
             bottom: r(18.0, 654.0, 988.0, 98.0),
             groups,
             slots,
@@ -385,11 +375,6 @@ impl RemasteredLayout {
     }
 
     fn hit(&self, point: [i32; 2], dropships: usize) -> Option<Hit> {
-        for (i, swatch) in self.theme_swatches.iter().enumerate() {
-            if contains(*swatch, point) {
-                return Some(Hit::Theme(i));
-            }
-        }
         for (i, card) in self.catalog_cards.iter().enumerate() {
             if contains(*card, point) {
                 return Some(Hit::Cameo(i));
@@ -585,6 +570,64 @@ struct Drag {
     active: bool,
 }
 
+/// The embedded 4:3 backdrop scene and its debug label for one Remastered
+/// look. Generated scene art is compiled into the program, like the original
+/// neutral hangar illustration.
+fn remastered_backdrop_source(theme: DropshipRemasteredTheme) -> (&'static [u8], &'static str) {
+    match theme {
+        DropshipRemasteredTheme::Hangar => (
+            include_bytes!("dropship_remastered_hangar.png"),
+            "remastered hangar",
+        ),
+        DropshipRemasteredTheme::Flightline => (
+            include_bytes!("dropship_backdrops/allied-flightline.png"),
+            "allied flightline",
+        ),
+        DropshipRemasteredTheme::CoastalAirbase => (
+            include_bytes!("dropship_backdrops/allied-coastal-airbase.png"),
+            "allied coastal airbase",
+        ),
+        DropshipRemasteredTheme::SignalCorps => (
+            include_bytes!("dropship_backdrops/soviet-signal-corps.png"),
+            "soviet signal corps",
+        ),
+        DropshipRemasteredTheme::RedAlert => (
+            include_bytes!("dropship_backdrops/soviet-red-alert.png"),
+            "soviet red alert",
+        ),
+        DropshipRemasteredTheme::WinterDepot => (
+            include_bytes!("dropship_backdrops/soviet-winter-depot.png"),
+            "soviet winter depot",
+        ),
+        DropshipRemasteredTheme::Dominion => (
+            include_bytes!("dropship_backdrops/yuri-dominion.png"),
+            "yuri dominion",
+        ),
+        DropshipRemasteredTheme::PsiGrid => (
+            include_bytes!("dropship_backdrops/yuri-psi-grid.png"),
+            "yuri psi grid",
+        ),
+        DropshipRemasteredTheme::CliffsideDock => (
+            include_bytes!("dropship_backdrops/yuri-cliffside-dock.png"),
+            "yuri cliffside dock",
+        ),
+        DropshipRemasteredTheme::TransportHarbor => (
+            include_bytes!("dropship_backdrops/amphibious-transport-harbor.png"),
+            "amphibious transport harbor",
+        ),
+    }
+}
+
+/// The look a Remastered screen opens in: an explicit
+/// `[General] DropshipRemasteredTheme=` choice, else (`Auto`) the default for
+/// the player's `[Sides]` index. There is no on-screen style picker.
+fn remastered_theme_for(
+    configured: Option<DropshipRemasteredTheme>,
+    side: Option<SideIdx>,
+) -> DropshipRemasteredTheme {
+    configured.unwrap_or_else(|| DropshipRemasteredTheme::for_side(side))
+}
+
 /// PR 2270's pointer travel before a press becomes a drag.
 const DRAG_DISTANCE: i32 = 15;
 
@@ -631,10 +674,10 @@ pub(crate) struct DropshipScreen {
     pub(crate) column: Option<SidebarColumn>,
     /// `DropshipStyle=Remastered`: the full-window dark-glass screen.
     remastered: bool,
-    /// Remastered colour theme; starts from `DropshipRemasteredTheme=` and
-    /// can be switched live from the header swatches or T / keys 1-5.
+    /// Remastered look chosen at open from `DropshipRemasteredTheme=` or,
+    /// for `Auto`, the player's side: its palette and embedded backdrop.
     theme: DropshipRemasteredTheme,
-    /// Original hangar aircraft backdrop for Remastered.
+    /// Backdrop scene for the chosen Remastered look.
     remastered_art: Option<RemasteredBackdrop>,
     /// Whole-pixel hangar scale for the cached sidebar window size.
     hangar_scale: i32,
@@ -658,17 +701,23 @@ impl DropshipScreen {
             .settings(house)
             .starting_dropships();
         let remastered = runtime.resources.rules.general.dropship_remastered;
-        let theme = runtime.resources.rules.general.dropship_remastered_theme;
+        let side = sim.houses().get(&house).and_then(|state| {
+            runtime
+                .resources
+                .rules
+                .country_side_index(sim.interner().resolve(state.house_type_id()))
+        });
+        let theme = remastered_theme_for(
+            runtime.resources.rules.general.dropship_remastered_theme,
+            side,
+        );
         let remastered_art = if remastered {
-            embedded_picture_piece(
-                include_bytes!("dropship_remastered_hangar.png"),
-                "remastered hangar",
-            )
-            .and_then(|piece| {
+            let (bytes, label) = remastered_backdrop_source(theme);
+            embedded_picture_piece(bytes, label).and_then(|piece| {
                 let (texture, entries) = pack_chrome_atlas(
                     &renderer.gpu,
                     &renderer.batch_renderer,
-                    "Dropship remastered hangar",
+                    "Dropship remastered backdrop",
                     &[piece],
                 )?;
                 Some(RemasteredBackdrop {
@@ -918,36 +967,6 @@ impl DropshipScreen {
             && p[0] <= self.size()[0]
             && p[1] >= first[1] - 10
             && p[1] <= bottom + 10
-    }
-
-    pub(crate) fn is_remastered(&self) -> bool {
-        self.remastered
-    }
-
-    /// Cycle the Remastered colour theme by `delta` (T).
-    pub(crate) fn cycle_remastered_theme(&mut self, delta: i32) {
-        if !self.remastered {
-            return;
-        }
-        let len = DropshipRemasteredTheme::ALL.len() as i32;
-        let index = (self.theme.index() as i32 + delta).rem_euclid(len) as usize;
-        self.select_theme_index(index);
-    }
-
-    /// Pick one of the five Remastered themes (header swatches, keys 1-5).
-    pub(crate) fn select_theme_index(&mut self, index: usize) {
-        if !self.remastered {
-            return;
-        }
-        if let Some(theme) = DropshipRemasteredTheme::ALL.get(index) {
-            self.theme = *theme;
-            self.show_edit_status(format!(
-                "Theme: {} ({}/{})",
-                theme.as_str(),
-                index + 1,
-                DropshipRemasteredTheme::ALL.len()
-            ));
-        }
     }
 
     fn scroll(&mut self, rows: i32) {
@@ -1220,20 +1239,12 @@ impl DropshipScreen {
         }
         let hit = self.hit_at(point, size);
         if self.committed {
-            // Locked: hovering still shows the tooltip; only the theme
-            // swatches stay live so the countdown screen can be restyled.
+            // Locked: hovering still shows the tooltip.
             self.hovered_cameo = None;
-            self.hovered_slot = None;
-            match (hit, down) {
-                (Some(Hit::Theme(i)), Some(true)) => self.pressed = Some(Hit::Theme(i)),
-                (Some(Hit::Theme(i)), Some(false))
-                    if self.pressed.take() == Some(Hit::Theme(i)) =>
-                {
-                    self.select_theme_index(i);
-                    self.sound = Some(UiSound::GenericClick);
-                }
-                _ => {}
-            }
+            self.hovered_slot = match hit {
+                Some(Hit::Slot(k)) => Some(k),
+                _ => None,
+            };
             return false;
         }
         self.hovered_cameo = match hit {
@@ -1298,10 +1309,6 @@ impl DropshipScreen {
                     Some(Hit::Down) => {
                         self.scroll(1);
                         self.sound = Some(UiSound::GuiTab);
-                    }
-                    Some(Hit::Theme(i)) => {
-                        self.select_theme_index(i);
-                        self.sound = Some(UiSound::GenericClick);
                     }
                     Some(Hit::Continue) => return true,
                     _ => {}
@@ -2405,7 +2412,7 @@ fn rgba(hex: u32, alpha: f32) -> [f32; 4] {
 /// One Remastered colour theme. Only the presentation changes: the backdrop
 /// grade, glass plates, accents, cards, placeholders, buttons and rails.
 /// Semantic highlight frames (green, blue, red, yellow, violet) stay fixed.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct NeoPalette {
     backdrop_tint: [f32; 3],
     wash_top: [f32; 4],
@@ -2550,273 +2557,619 @@ impl NeoPalette {
         let mut p = Self::hangar();
         match theme {
             DropshipRemasteredTheme::Hangar => {}
-            DropshipRemasteredTheme::Arctic => {
-                p.backdrop_tint = rgb(0xb0e3ff);
-                p.wash_top = rgba(0x7ccbff, 0.10);
-                p.wash_bottom = rgba(0x082b45, 0.20);
-                p.deep = rgb(0x05151f);
-                p.shade = rgb(0x020b12);
-                p.panel_edge_top = rgb(0xc2e6f2);
-                p.panel_edge_bottom = rgb(0x386070);
-                p.panel_top = rgb(0x173e57);
-                p.panel_bottom = rgb(0x071825);
-                p.panel_outline = rgb(0x70c4e2);
-                p.card_edge_top = rgb(0xb8dce8);
-                p.card_edge_bottom = rgb(0x375c6d);
-                p.card_top = rgb(0x18384c);
-                p.card_bottom = rgb(0x06141e);
-                p.card_glint = rgb(0xe0f7ff);
-                p.header_edge_top = rgb(0xd6f2ff);
-                p.header_edge_bottom = rgb(0x386578);
-                p.header_top = rgb(0x246f9e);
-                p.header_bottom = rgb(0x061a30);
-                p.header_shine = rgb(0xb8f2ff);
-                p.crest_top = rgb(0x226a96);
-                p.crest_bottom = rgb(0x06182b);
-                p.crest_border = rgb(0xc7f3ff);
-                p.catalog_top = rgb(0x2a7fa6);
-                p.catalog_bottom = rgb(0x0a263b);
-                p.catalog_outline = rgb(0x6cc2e0);
-                p.steel_hi = rgb(0xdcf2fa);
-                p.steel = rgb(0x7fa6ba);
-                p.accent = rgb(0xb8ecff);
-                p.accent_hi = rgb(0xf2fcff);
-                p.focus = rgb(0x66e0f2);
-                p.text = rgb(0xf5fdff);
-                p.muted = rgb(0x8aaebd);
-                p.empty_top = rgb(0x1d4458);
-                p.empty_bottom = rgb(0x0a2130);
-                p.empty_ring = rgb(0x5a9fb8);
-                p.empty_plus = rgb(0x96d8ee);
-                p.missing_art = rgb(0x8ed4ec);
-                p.button_top = rgb(0x197a9e);
-                p.button_bottom = rgb(0x0a354f);
-                p.button_hover_top = rgb(0x2da6c4);
-                p.button_hover_bottom = rgb(0x0d5070);
-                p.button_press_top = rgb(0x0a314b);
-                p.button_press_bottom = rgb(0x1a6384);
-                p.button_disabled_top = rgb(0x2f4856);
-                p.button_disabled_bottom = rgb(0x0d1921);
-                p.button_rim = rgb(0xc2f0ff);
-                p.button_shine = rgb(0xcdf8ff);
-                p.scroll_top = rgb(0x1d4e60);
-                p.scroll_bottom = rgb(0x08202d);
-                p.scroll_hover_top = rgb(0x318ca8);
-                p.scroll_hover_bottom = rgb(0x0a3045);
-                p.scroll_press_top = rgb(0x0b3043);
-                p.scroll_press_bottom = rgb(0x19506a);
-                p.scroll_disabled = rgb(0x58717f);
-                p.rail_bg = rgb(0x041620);
-                p.rail_border = rgb(0x4c839b);
-                p.thumb_top = rgb(0x9ee8ff);
-                p.thumb_bottom = rgb(0x2f7f9d);
-                p.thumb_outline = rgb(0xd2f6ff);
-                p.rail_static = rgb(0x5fafcb);
-                p.status_bg = rgb(0x04121a);
-                p.status_outline = rgb(0x3e7c92);
-                p.pip_off = rgb(0x102b38);
-                p.pip_off_border = rgb(0x5f8c9e);
+            // Allied Flightline: navy and steel glass with gold action cues.
+            DropshipRemasteredTheme::Flightline => {
+                p.backdrop_tint = rgb(0xf0f8ff);
+                p.wash_top = rgba(0x9fd0ff, 0.05);
+                p.wash_bottom = rgba(0x061426, 0.16);
+                p.deep = rgb(0x040b16);
+                p.shade = rgb(0x02060d);
+                p.panel_edge_top = rgb(0x9cc3ea);
+                p.panel_edge_bottom = rgb(0x27405f);
+                p.panel_top = rgb(0x213b5c);
+                p.panel_bottom = rgb(0x081426);
+                p.panel_outline = rgb(0x4f84bd);
+                p.card_edge_top = rgb(0x96bde4);
+                p.card_edge_bottom = rgb(0x2a405c);
+                p.card_top = rgb(0x1d3552);
+                p.card_bottom = rgb(0x091423);
+                p.card_glint = rgb(0xd8ecff);
+                p.header_edge_top = rgb(0xa9cdf0);
+                p.header_edge_bottom = rgb(0x263d59);
+                p.header_top = rgb(0x275390);
+                p.header_bottom = rgb(0x081831);
+                p.header_shine = rgb(0x6fd0ff);
+                p.crest_top = rgb(0x224a86);
+                p.crest_bottom = rgb(0x08162d);
+                p.crest_border = rgb(0xa8d8ff);
+                p.catalog_top = rgb(0x2b5896);
+                p.catalog_bottom = rgb(0x0d203c);
+                p.catalog_outline = rgb(0x5688c4);
+                p.steel_hi = rgb(0xd6e6f5);
+                p.steel = rgb(0x7089a6);
+                p.accent = rgb(0xf0b64a);
+                p.accent_hi = rgb(0xffe08c);
+                p.focus = rgb(0x5cc8ff);
+                p.text = rgb(0xf2f7ff);
+                p.muted = rgb(0x7d99ba);
+                p.empty_top = rgb(0x223d60);
+                p.empty_bottom = rgb(0x0e1c31);
+                p.empty_ring = rgb(0x4c79ad);
+                p.empty_plus = rgb(0x659bd3);
+                p.missing_art = rgb(0x6ca6de);
+                p.button_top = rgb(0x2e61b7);
+                p.button_bottom = rgb(0x12316d);
+                p.button_hover_top = rgb(0x3f7ddb);
+                p.button_hover_bottom = rgb(0x17428c);
+                p.button_press_top = rgb(0x0f2656);
+                p.button_press_bottom = rgb(0x2a5aa8);
+                p.button_disabled_top = rgb(0x32445b);
+                p.button_disabled_bottom = rgb(0x101a29);
+                p.button_rim = rgb(0xf5cf6e);
+                p.button_shine = rgb(0x9edcff);
+                p.scroll_top = rgb(0x25416a);
+                p.scroll_bottom = rgb(0x0c1c34);
+                p.scroll_hover_top = rgb(0x3461a2);
+                p.scroll_hover_bottom = rgb(0x0e2443);
+                p.scroll_press_top = rgb(0x132b4e);
+                p.scroll_press_bottom = rgb(0x081729);
+                p.scroll_disabled = rgb(0x4d627b);
+                p.rail_bg = rgb(0x07101d);
+                p.rail_border = rgb(0x3d6696);
+                p.thumb_top = rgb(0x6cb8ff);
+                p.thumb_bottom = rgb(0x285fae);
+                p.thumb_outline = rgb(0xb4e4ff);
+                p.rail_static = rgb(0x447fc4);
+                p.status_bg = rgb(0x040a12);
+                p.status_outline = rgb(0x37577a);
+                p.pip_off = rgb(0x172538);
+                p.pip_off_border = rgb(0x5b7b9f);
             }
-            DropshipRemasteredTheme::Crimson => {
-                p.backdrop_tint = rgb(0xf28e7a);
-                p.wash_top = rgba(0xff7040, 0.08);
-                p.wash_bottom = rgba(0x350707, 0.24);
-                p.deep = rgb(0x120406);
-                p.shade = rgb(0x080203);
-                p.panel_edge_top = rgb(0xd89a88);
-                p.panel_edge_bottom = rgb(0x663029);
-                p.panel_top = rgb(0x52201b);
-                p.panel_bottom = rgb(0x1a0708);
-                p.panel_outline = rgb(0xd24e38);
-                p.card_edge_top = rgb(0xd09281);
-                p.card_edge_bottom = rgb(0x612d2a);
-                p.card_top = rgb(0x4a1a16);
-                p.card_bottom = rgb(0x160607);
-                p.card_glint = rgb(0xffd1bd);
-                p.header_edge_top = rgb(0xeba894);
-                p.header_edge_bottom = rgb(0x662622);
-                p.header_top = rgb(0x94281a);
-                p.header_bottom = rgb(0x290a08);
-                p.header_shine = rgb(0xff9e66);
-                p.crest_top = rgb(0x8c260f);
-                p.crest_bottom = rgb(0x260705);
-                p.crest_border = rgb(0xffb394);
-                p.catalog_top = rgb(0x9e331f);
-                p.catalog_bottom = rgb(0x33100a);
-                p.catalog_outline = rgb(0xe66a44);
-                p.steel_hi = rgb(0xffe0d3);
-                p.steel = rgb(0xb88074);
-                p.accent = rgb(0xff8036);
-                p.accent_hi = rgb(0xffcc80);
-                p.focus = rgb(0xff9a61);
-                p.text = rgb(0xfff0e7);
-                p.muted = rgb(0xc79082);
-                p.empty_top = rgb(0x481d17);
-                p.empty_bottom = rgb(0x1e0907);
-                p.empty_ring = rgb(0xba5138);
-                p.empty_plus = rgb(0xf58652);
-                p.missing_art = rgb(0xff8c61);
-                p.button_top = rgb(0xb8331a);
-                p.button_bottom = rgb(0x521109);
-                p.button_hover_top = rgb(0xe8562a);
-                p.button_hover_bottom = rgb(0x761e0e);
-                p.button_press_top = rgb(0x4d120c);
-                p.button_press_bottom = rgb(0x872812);
-                p.button_disabled_top = rgb(0x472a24);
-                p.button_disabled_bottom = rgb(0x1c0d0b);
-                p.button_rim = rgb(0xffc680);
-                p.button_shine = rgb(0xffb88f);
-                p.scroll_top = rgb(0x5c241e);
-                p.scroll_bottom = rgb(0x1f0807);
-                p.scroll_hover_top = rgb(0x9e4028);
-                p.scroll_hover_bottom = rgb(0x3a130e);
-                p.scroll_press_top = rgb(0x33100d);
-                p.scroll_press_bottom = rgb(0x170605);
-                p.scroll_disabled = rgb(0x7a4c44);
-                p.rail_bg = rgb(0x140608);
-                p.rail_border = rgb(0x803b30);
-                p.thumb_top = rgb(0xff8a52);
-                p.thumb_bottom = rgb(0x8e2c1b);
-                p.thumb_outline = rgb(0xffc7a1);
-                p.rail_static = rgb(0xb84a2f);
-                p.status_bg = rgb(0x120507);
-                p.status_outline = rgb(0x8e3e33);
-                p.pip_off = rgb(0x33150f);
-                p.pip_off_border = rgb(0x94584e);
+            // Allied Coastal Airbase: dusk sea-slate glass with amber lamps.
+            DropshipRemasteredTheme::CoastalAirbase => {
+                p.backdrop_tint = rgb(0xe6f4ff);
+                p.wash_top = rgba(0x3c7fa0, 0.10);
+                p.wash_bottom = rgba(0x06131f, 0.22);
+                p.deep = rgb(0x05121b);
+                p.shade = rgb(0x020a11);
+                p.panel_edge_top = rgb(0xa8d2dc);
+                p.panel_edge_bottom = rgb(0x2b4a55);
+                p.panel_top = rgb(0x1d3c48);
+                p.panel_bottom = rgb(0x08171f);
+                p.panel_outline = rgb(0x4a8b9c);
+                p.card_edge_top = rgb(0xa2ccd6);
+                p.card_edge_bottom = rgb(0x2d4b56);
+                p.card_top = rgb(0x1b3945);
+                p.card_bottom = rgb(0x08151c);
+                p.card_glint = rgb(0xdcf6ff);
+                p.header_edge_top = rgb(0xb8dde6);
+                p.header_edge_bottom = rgb(0x2a4854);
+                p.header_top = rgb(0x285c6e);
+                p.header_bottom = rgb(0x081c29);
+                p.header_shine = rgb(0x8fe2f0);
+                p.crest_top = rgb(0x255568);
+                p.crest_bottom = rgb(0x081a25);
+                p.crest_border = rgb(0xffd58c);
+                p.catalog_top = rgb(0x2c6678);
+                p.catalog_bottom = rgb(0x0c2430);
+                p.catalog_outline = rgb(0x5ca2b5);
+                p.steel_hi = rgb(0xdaecf2);
+                p.steel = rgb(0x7d99a4);
+                p.accent = rgb(0xffb35c);
+                p.accent_hi = rgb(0xffe2ad);
+                p.focus = rgb(0x86e6f2);
+                p.text = rgb(0xf3fbff);
+                p.muted = rgb(0x86a6b2);
+                p.empty_top = rgb(0x204552);
+                p.empty_bottom = rgb(0x0c1e28);
+                p.empty_ring = rgb(0x4a7f8f);
+                p.empty_plus = rgb(0x7dc0d0);
+                p.missing_art = rgb(0x83c9da);
+                p.button_top = rgb(0x26708a);
+                p.button_bottom = rgb(0x0d3345);
+                p.button_hover_top = rgb(0x3593b0);
+                p.button_hover_bottom = rgb(0x11445b);
+                p.button_press_top = rgb(0x0c2f40);
+                p.button_press_bottom = rgb(0x23637b);
+                p.button_disabled_top = rgb(0x314854);
+                p.button_disabled_bottom = rgb(0x0f1c24);
+                p.button_rim = rgb(0xffd58c);
+                p.button_shine = rgb(0xa8eff8);
+                p.scroll_top = rgb(0x234b59);
+                p.scroll_bottom = rgb(0x0b202b);
+                p.scroll_hover_top = rgb(0x317285);
+                p.scroll_hover_bottom = rgb(0x0d2a39);
+                p.scroll_press_top = rgb(0x123340);
+                p.scroll_press_bottom = rgb(0x081821);
+                p.scroll_disabled = rgb(0x57717d);
+                p.rail_bg = rgb(0x06161e);
+                p.rail_border = rgb(0x447a8b);
+                p.thumb_top = rgb(0x8fe3f0);
+                p.thumb_bottom = rgb(0x2f7f99);
+                p.thumb_outline = rgb(0xd0f8ff);
+                p.rail_static = rgb(0x58a8bc);
+                p.status_bg = rgb(0x05131b);
+                p.status_outline = rgb(0x426f7e);
+                p.pip_off = rgb(0x17303a);
+                p.pip_off_border = rgb(0x6a95a1);
             }
-            DropshipRemasteredTheme::Verdant => {
-                p.backdrop_tint = rgb(0xa6e6a0);
-                p.wash_top = rgba(0x76cc58, 0.08);
-                p.wash_bottom = rgba(0x041b06, 0.24);
-                p.deep = rgb(0x061309);
-                p.shade = rgb(0x030b05);
-                p.panel_edge_top = rgb(0xb8d49a);
-                p.panel_edge_bottom = rgb(0x406035);
-                p.panel_top = rgb(0x29421e);
-                p.panel_bottom = rgb(0x0b1509);
-                p.panel_outline = rgb(0x7aa85c);
-                p.card_edge_top = rgb(0xaecc90);
-                p.card_edge_bottom = rgb(0x3f5c33);
-                p.card_top = rgb(0x26401a);
-                p.card_bottom = rgb(0x0a1307);
-                p.card_glint = rgb(0xe6f8c8);
-                p.header_edge_top = rgb(0xc8e0ac);
-                p.header_edge_bottom = rgb(0x426032);
-                p.header_top = rgb(0x47702e);
-                p.header_bottom = rgb(0x0f1f0b);
-                p.header_shine = rgb(0xc8f58a);
-                p.crest_top = rgb(0x456e29);
-                p.crest_bottom = rgb(0x0d1d0a);
-                p.crest_border = rgb(0xd2f0a6);
-                p.catalog_top = rgb(0x52772f);
-                p.catalog_bottom = rgb(0x14260b);
-                p.catalog_outline = rgb(0x8cb85f);
-                p.steel_hi = rgb(0xe4f2ce);
-                p.steel = rgb(0x94a87b);
-                p.accent = rgb(0xf2b84d);
-                p.accent_hi = rgb(0xffe69c);
-                p.focus = rgb(0x9ef07a);
-                p.text = rgb(0xf6fce8);
-                p.muted = rgb(0x9cae84);
-                p.empty_top = rgb(0x25421b);
-                p.empty_bottom = rgb(0x0d1a08);
-                p.empty_ring = rgb(0x6b9652);
-                p.empty_plus = rgb(0xa8d97e);
-                p.missing_art = rgb(0xa8db78);
-                p.button_top = rgb(0x4d7826);
-                p.button_bottom = rgb(0x19340e);
-                p.button_hover_top = rgb(0x6ca334);
-                p.button_hover_bottom = rgb(0x27481a);
-                p.button_press_top = rgb(0x1b3612);
-                p.button_press_bottom = rgb(0x4f7d26);
-                p.button_disabled_top = rgb(0x33402b);
-                p.button_disabled_bottom = rgb(0x10180c);
-                p.button_rim = rgb(0xffe299);
-                p.button_shine = rgb(0xd6fa9e);
-                p.scroll_top = rgb(0x2f4c24);
-                p.scroll_bottom = rgb(0x0e1a0a);
-                p.scroll_hover_top = rgb(0x5c8a37);
-                p.scroll_hover_bottom = rgb(0x18300f);
-                p.scroll_press_top = rgb(0x142811);
-                p.scroll_press_bottom = rgb(0x0a1407);
-                p.scroll_disabled = rgb(0x647957);
-                p.rail_bg = rgb(0x071309);
-                p.rail_border = rgb(0x567a42);
-                p.thumb_top = rgb(0xb8e070);
-                p.thumb_bottom = rgb(0x52832f);
-                p.thumb_outline = rgb(0xe4fac0);
-                p.rail_static = rgb(0x7da84c);
-                p.status_bg = rgb(0x061008);
-                p.status_outline = rgb(0x557f45);
-                p.pip_off = rgb(0x182b13);
-                p.pip_off_border = rgb(0x6b8a59);
+            // Soviet Signal Corps: olive field panels with brass trim.
+            DropshipRemasteredTheme::SignalCorps => {
+                p.backdrop_tint = rgb(0xf0f4e0);
+                p.wash_top = rgba(0xb8b47a, 0.08);
+                p.wash_bottom = rgba(0x0e1409, 0.24);
+                p.deep = rgb(0x0d110a);
+                p.shade = rgb(0x070a05);
+                p.panel_edge_top = rgb(0xc2bb90);
+                p.panel_edge_bottom = rgb(0x4e5438);
+                p.panel_top = rgb(0x353e2c);
+                p.panel_bottom = rgb(0x11180d);
+                p.panel_outline = rgb(0x948b58);
+                p.card_edge_top = rgb(0xbab58e);
+                p.card_edge_bottom = rgb(0x4c5339);
+                p.card_top = rgb(0x38422e);
+                p.card_bottom = rgb(0x12180d);
+                p.card_glint = rgb(0xf2ecc8);
+                p.header_edge_top = rgb(0xcfc8a0);
+                p.header_edge_bottom = rgb(0x4e5438);
+                p.header_top = rgb(0x4a5637);
+                p.header_bottom = rgb(0x18200f);
+                p.header_shine = rgb(0xd6c987);
+                p.crest_top = rgb(0x445233);
+                p.crest_bottom = rgb(0x141b0d);
+                p.crest_border = rgb(0xf1d98a);
+                p.catalog_top = rgb(0x4c5838);
+                p.catalog_bottom = rgb(0x1a220f);
+                p.catalog_outline = rgb(0xa2975f);
+                p.steel_hi = rgb(0xe9e2c2);
+                p.steel = rgb(0xa79e7c);
+                p.accent = rgb(0xf1cd78);
+                p.accent_hi = rgb(0xffeeb0);
+                p.focus = rgb(0xe4d38a);
+                p.text = rgb(0xf6efd6);
+                p.muted = rgb(0xb0a983);
+                p.empty_top = rgb(0x3b4530);
+                p.empty_bottom = rgb(0x161d0f);
+                p.empty_ring = rgb(0x89825a);
+                p.empty_plus = rgb(0xcbc190);
+                p.missing_art = rgb(0xd6cd9a);
+                p.button_top = rgb(0x7a7038);
+                p.button_bottom = rgb(0x3a361a);
+                p.button_hover_top = rgb(0xa3944d);
+                p.button_hover_bottom = rgb(0x4e4722);
+                p.button_press_top = rgb(0x3b361b);
+                p.button_press_bottom = rgb(0x726536);
+                p.button_disabled_top = rgb(0x454635);
+                p.button_disabled_bottom = rgb(0x1b1c13);
+                p.button_rim = rgb(0xf1d98a);
+                p.button_shine = rgb(0xf3e6a4);
+                p.scroll_top = rgb(0x3c452f);
+                p.scroll_bottom = rgb(0x161c0f);
+                p.scroll_hover_top = rgb(0x5f6a3d);
+                p.scroll_hover_bottom = rgb(0x232d16);
+                p.scroll_press_top = rgb(0x252d1b);
+                p.scroll_press_bottom = rgb(0x11170c);
+                p.scroll_disabled = rgb(0x6d6f5e);
+                p.rail_bg = rgb(0x0e120b);
+                p.rail_border = rgb(0x777049);
+                p.thumb_top = rgb(0xe0c878);
+                p.thumb_bottom = rgb(0x85743c);
+                p.thumb_outline = rgb(0xfff0b8);
+                p.rail_static = rgb(0xa3965a);
+                p.status_bg = rgb(0x0b0f08);
+                p.status_outline = rgb(0x6f6a42);
+                p.pip_off = rgb(0x262d1c);
+                p.pip_off_border = rgb(0x8a8663);
             }
-            DropshipRemasteredTheme::Royal => {
-                p.backdrop_tint = rgb(0xc2a6ff);
-                p.wash_top = rgba(0x8a6bff, 0.10);
-                p.wash_bottom = rgba(0x100628, 0.24);
-                p.deep = rgb(0x090512);
-                p.shade = rgb(0x05030b);
-                p.panel_edge_top = rgb(0xb8a6e2);
-                p.panel_edge_bottom = rgb(0x473a6b);
-                p.panel_top = rgb(0x34215c);
-                p.panel_bottom = rgb(0x0e091c);
-                p.panel_outline = rgb(0x8c6bd1);
-                p.card_edge_top = rgb(0xb2a2dc);
-                p.card_edge_bottom = rgb(0x453967);
-                p.card_top = rgb(0x2e1f50);
-                p.card_bottom = rgb(0x0c081a);
-                p.card_glint = rgb(0xefe4ff);
-                p.header_edge_top = rgb(0xc7b8f0);
-                p.header_edge_bottom = rgb(0x4c3e75);
-                p.header_top = rgb(0x5c349e);
-                p.header_bottom = rgb(0x140b2b);
-                p.header_shine = rgb(0xd0b2ff);
-                p.crest_top = rgb(0x593296);
-                p.crest_bottom = rgb(0x130a29);
-                p.crest_border = rgb(0xddc6ff);
-                p.catalog_top = rgb(0x6138b0);
-                p.catalog_bottom = rgb(0x1b0f36);
-                p.catalog_outline = rgb(0x9b78e0);
-                p.steel_hi = rgb(0xeee0ff);
-                p.steel = rgb(0x9c86bf);
-                p.accent = rgb(0xffa98f);
-                p.accent_hi = rgb(0xffd9c2);
-                p.focus = rgb(0xc99aff);
-                p.text = rgb(0xfcf5ff);
-                p.muted = rgb(0xaf99cc);
-                p.empty_top = rgb(0x33205a);
-                p.empty_bottom = rgb(0x140c27);
-                p.empty_ring = rgb(0x7d60bc);
-                p.empty_plus = rgb(0xc19dff);
-                p.missing_art = rgb(0xc49aff);
-                p.button_top = rgb(0x6134b0);
-                p.button_bottom = rgb(0x26134d);
-                p.button_hover_top = rgb(0x8456cf);
-                p.button_hover_bottom = rgb(0x3c1f68);
-                p.button_press_top = rgb(0x241648);
-                p.button_press_bottom = rgb(0x6c3db8);
-                p.button_disabled_top = rgb(0x3a304c);
-                p.button_disabled_bottom = rgb(0x130f1c);
-                p.button_rim = rgb(0xffd3bd);
-                p.button_shine = rgb(0xe2c4ff);
-                p.scroll_top = rgb(0x3a2864);
-                p.scroll_bottom = rgb(0x140d27);
-                p.scroll_hover_top = rgb(0x7252bf);
-                p.scroll_hover_bottom = rgb(0x261845);
-                p.scroll_press_top = rgb(0x1a1239);
-                p.scroll_press_bottom = rgb(0x0c0719);
-                p.scroll_disabled = rgb(0x6e6087);
-                p.rail_bg = rgb(0x0b0618);
-                p.rail_border = rgb(0x6650a0);
-                p.thumb_top = rgb(0xd19eff);
-                p.thumb_bottom = rgb(0x663eba);
-                p.thumb_outline = rgb(0xf0dbff);
-                p.rail_static = rgb(0x8f68d4);
-                p.status_bg = rgb(0x090512);
-                p.status_outline = rgb(0x6650a0);
-                p.pip_off = rgb(0x261a3c);
-                p.pip_off_border = rgb(0x7b67a3);
+            // Soviet Red Alert: charcoal steel plates with red action cues.
+            DropshipRemasteredTheme::RedAlert => {
+                p.backdrop_tint = rgb(0xf5ece8);
+                p.wash_top = rgba(0xff5a40, 0.08);
+                p.wash_bottom = rgba(0x1e0606, 0.26);
+                p.deep = rgb(0x0e0808);
+                p.shade = rgb(0x070303);
+                p.panel_edge_top = rgb(0xc99b92);
+                p.panel_edge_bottom = rgb(0x5b3230);
+                p.panel_top = rgb(0x262f33);
+                p.panel_bottom = rgb(0x0c1114);
+                p.panel_outline = rgb(0xc25448);
+                p.card_edge_top = rgb(0xc99890);
+                p.card_edge_bottom = rgb(0x5a3330);
+                p.card_top = rgb(0x273236);
+                p.card_bottom = rgb(0x0c1114);
+                p.card_glint = rgb(0xffd6cc);
+                p.header_edge_top = rgb(0xd4a39b);
+                p.header_edge_bottom = rgb(0x5e3330);
+                p.header_top = rgb(0x4c2f2e);
+                p.header_bottom = rgb(0x141a1d);
+                p.header_shine = rgb(0xff8068);
+                p.crest_top = rgb(0x4c2b29);
+                p.crest_bottom = rgb(0x15191c);
+                p.crest_border = rgb(0xffa38f);
+                p.catalog_top = rgb(0x3c4a4d);
+                p.catalog_bottom = rgb(0x11191c);
+                p.catalog_outline = rgb(0xc85a4c);
+                p.steel_hi = rgb(0xe2e4df);
+                p.steel = rgb(0x96a1a2);
+                p.accent = rgb(0xff765c);
+                p.accent_hi = rgb(0xffb59f);
+                p.focus = rgb(0xff8e76);
+                p.text = rgb(0xf1f4ef);
+                p.muted = rgb(0xa5aeae);
+                p.empty_top = rgb(0x2f3d40);
+                p.empty_bottom = rgb(0x111a1d);
+                p.empty_ring = rgb(0x9a4c45);
+                p.empty_plus = rgb(0xe0786a);
+                p.missing_art = rgb(0xee8672);
+                p.button_top = rgb(0xbf463b);
+                p.button_bottom = rgb(0x5e1c17);
+                p.button_hover_top = rgb(0xe25e4f);
+                p.button_hover_bottom = rgb(0x7a261e);
+                p.button_press_top = rgb(0x4a1713);
+                p.button_press_bottom = rgb(0x9e372d);
+                p.button_disabled_top = rgb(0x3f4142);
+                p.button_disabled_bottom = rgb(0x171a1b);
+                p.button_rim = rgb(0xffb49c);
+                p.button_shine = rgb(0xffb39e);
+                p.scroll_top = rgb(0x3c4446);
+                p.scroll_bottom = rgb(0x141a1c);
+                p.scroll_hover_top = rgb(0x7a3b36);
+                p.scroll_hover_bottom = rgb(0x2a1c1a);
+                p.scroll_press_top = rgb(0x2b2423);
+                p.scroll_press_bottom = rgb(0x131819);
+                p.scroll_disabled = rgb(0x747c7d);
+                p.rail_bg = rgb(0x0f1315);
+                p.rail_border = rgb(0x7f3935);
+                p.thumb_top = rgb(0xe86e5e);
+                p.thumb_bottom = rgb(0x7f3935);
+                p.thumb_outline = rgb(0xffb9a9);
+                p.rail_static = rgb(0xb45249);
+                p.status_bg = rgb(0x0b0b0b);
+                p.status_outline = rgb(0x70423e);
+                p.pip_off = rgb(0x2c2f2f);
+                p.pip_off_border = rgb(0x777f7e);
+            }
+            // Soviet Winter Depot: icy steel-blue glass with red beacon trim.
+            DropshipRemasteredTheme::WinterDepot => {
+                p.backdrop_tint = rgb(0xeef6ff);
+                p.wash_top = rgba(0x9cc8e8, 0.10);
+                p.wash_bottom = rgba(0x071522, 0.24);
+                p.deep = rgb(0x07121a);
+                p.shade = rgb(0x03090e);
+                p.panel_edge_top = rgb(0xbcd3e2);
+                p.panel_edge_bottom = rgb(0x3b5668);
+                p.panel_top = rgb(0x263c4a);
+                p.panel_bottom = rgb(0x0b1822);
+                p.panel_outline = rgb(0x6b93ad);
+                p.card_edge_top = rgb(0xb6cfdf);
+                p.card_edge_bottom = rgb(0x3c5768);
+                p.card_top = rgb(0x243946);
+                p.card_bottom = rgb(0x0b1720);
+                p.card_glint = rgb(0xe8f6ff);
+                p.header_edge_top = rgb(0xc8deec);
+                p.header_edge_bottom = rgb(0x3d586a);
+                p.header_top = rgb(0x33566a);
+                p.header_bottom = rgb(0x0c1e2b);
+                p.header_shine = rgb(0xd8efff);
+                p.crest_top = rgb(0x2e5165);
+                p.crest_bottom = rgb(0x0b1c28);
+                p.crest_border = rgb(0xd6efff);
+                p.catalog_top = rgb(0x365d72);
+                p.catalog_bottom = rgb(0x102534);
+                p.catalog_outline = rgb(0x7ba6c0);
+                p.steel_hi = rgb(0xe6f2f9);
+                p.steel = rgb(0x8da8b8);
+                p.accent = rgb(0xff6a55);
+                p.accent_hi = rgb(0xffb3a3);
+                p.focus = rgb(0xbfe6ff);
+                p.text = rgb(0xf2f9ff);
+                p.muted = rgb(0x93adb9);
+                p.empty_top = rgb(0x2a4452);
+                p.empty_bottom = rgb(0x10222e);
+                p.empty_ring = rgb(0x5c8298);
+                p.empty_plus = rgb(0x9fc2d8);
+                p.missing_art = rgb(0xa8d2e8);
+                p.button_top = rgb(0x346278);
+                p.button_bottom = rgb(0x12303f);
+                p.button_hover_top = rgb(0x4782a0);
+                p.button_hover_bottom = rgb(0x184257);
+                p.button_press_top = rgb(0x122f3e);
+                p.button_press_bottom = rgb(0x2a5b73);
+                p.button_disabled_top = rgb(0x344953);
+                p.button_disabled_bottom = rgb(0x101c24);
+                p.button_rim = rgb(0xffc0ad);
+                p.button_shine = rgb(0xd2efff);
+                p.scroll_top = rgb(0x2a4859);
+                p.scroll_bottom = rgb(0x0e2230);
+                p.scroll_hover_top = rgb(0x3a647c);
+                p.scroll_hover_bottom = rgb(0x112c3d);
+                p.scroll_press_top = rgb(0x152f3d);
+                p.scroll_press_bottom = rgb(0x0b1c26);
+                p.scroll_disabled = rgb(0x5c717d);
+                p.rail_bg = rgb(0x07131c);
+                p.rail_border = rgb(0x4d7189);
+                p.thumb_top = rgb(0xa6d8f2);
+                p.thumb_bottom = rgb(0x497594);
+                p.thumb_outline = rgb(0xe2f6ff);
+                p.rail_static = rgb(0x6fa8c8);
+                p.status_bg = rgb(0x061017);
+                p.status_outline = rgb(0x486a7e);
+                p.pip_off = rgb(0x1b3140);
+                p.pip_off_border = rgb(0x7092a6);
+            }
+            // Yuri Dominion: deep violet ceremonial glass with restrained gold.
+            DropshipRemasteredTheme::Dominion => {
+                p.backdrop_tint = rgb(0xf8f0ff);
+                p.wash_top = rgba(0x9a6cff, 0.10);
+                p.wash_bottom = rgba(0x160828, 0.26);
+                p.deep = rgb(0x100817);
+                p.shade = rgb(0x08040c);
+                p.panel_edge_top = rgb(0xc2a8dd);
+                p.panel_edge_bottom = rgb(0x5a3f6f);
+                p.panel_top = rgb(0x44305a);
+                p.panel_bottom = rgb(0x1b1129);
+                p.panel_outline = rgb(0xb58cc6);
+                p.card_edge_top = rgb(0xbfa5d8);
+                p.card_edge_bottom = rgb(0x5a406e);
+                p.card_top = rgb(0x412e56);
+                p.card_bottom = rgb(0x190f26);
+                p.card_glint = rgb(0xf3e4ff);
+                p.header_edge_top = rgb(0xd2b8ea);
+                p.header_edge_bottom = rgb(0x5e4273);
+                p.header_top = rgb(0x603d7d);
+                p.header_bottom = rgb(0x21132f);
+                p.header_shine = rgb(0xe6c5ff);
+                p.crest_top = rgb(0x5a3878);
+                p.crest_bottom = rgb(0x1e112b);
+                p.crest_border = rgb(0xf3d795);
+                p.catalog_top = rgb(0x694587);
+                p.catalog_bottom = rgb(0x241533);
+                p.catalog_outline = rgb(0xc4a36d);
+                p.steel_hi = rgb(0xf1e5f8);
+                p.steel = rgb(0xb39ac2);
+                p.accent = rgb(0xe3bb75);
+                p.accent_hi = rgb(0xffe5ad);
+                p.focus = rgb(0xd9a8ff);
+                p.text = rgb(0xf7edff);
+                p.muted = rgb(0xbca8cc);
+                p.empty_top = rgb(0x3c2a52);
+                p.empty_bottom = rgb(0x1c122b);
+                p.empty_ring = rgb(0x8d72ad);
+                p.empty_plus = rgb(0xd0b1ee);
+                p.missing_art = rgb(0xd2b1f0);
+                p.button_top = rgb(0x8c5a9e);
+                p.button_bottom = rgb(0x4e2d66);
+                p.button_hover_top = rgb(0xa973bd);
+                p.button_hover_bottom = rgb(0x5c3778);
+                p.button_press_top = rgb(0x3e2454);
+                p.button_press_bottom = rgb(0x7c4c91);
+                p.button_disabled_top = rgb(0x41364d);
+                p.button_disabled_bottom = rgb(0x18121f);
+                p.button_rim = rgb(0xf3d795);
+                p.button_shine = rgb(0xe9c9ff);
+                p.scroll_top = rgb(0x3e2b53);
+                p.scroll_bottom = rgb(0x190f26);
+                p.scroll_hover_top = rgb(0x6b4a88);
+                p.scroll_hover_bottom = rgb(0x2a1c3b);
+                p.scroll_press_top = rgb(0x2a1d3a);
+                p.scroll_press_bottom = rgb(0x130d1c);
+                p.scroll_disabled = rgb(0x746888);
+                p.rail_bg = rgb(0x120a1b);
+                p.rail_border = rgb(0x745891);
+                p.thumb_top = rgb(0xc9a1f2);
+                p.thumb_bottom = rgb(0x6f4b9e);
+                p.thumb_outline = rgb(0xf0dcff);
+                p.rail_static = rgb(0x9673bd);
+                p.status_bg = rgb(0x0e0715);
+                p.status_outline = rgb(0x745891);
+                p.pip_off = rgb(0x2e2042);
+                p.pip_off_border = rgb(0x947eb0);
+            }
+            // Yuri Psi Grid: indigo circuitry glass with psychic-green cues.
+            DropshipRemasteredTheme::PsiGrid => {
+                p.backdrop_tint = rgb(0xf0ecff);
+                p.wash_top = rgba(0x9a78ff, 0.10);
+                p.wash_bottom = rgba(0x070818, 0.28);
+                p.deep = rgb(0x0c0a1c);
+                p.shade = rgb(0x060512);
+                p.panel_edge_top = rgb(0xbaa6df);
+                p.panel_edge_bottom = rgb(0x4e3d70);
+                p.panel_top = rgb(0x2d2445);
+                p.panel_bottom = rgb(0x110d20);
+                p.panel_outline = rgb(0x8a68b0);
+                p.card_edge_top = rgb(0xb5a1d9);
+                p.card_edge_bottom = rgb(0x4d3d6d);
+                p.card_top = rgb(0x2b2342);
+                p.card_bottom = rgb(0x100c1e);
+                p.card_glint = rgb(0xf0e6ff);
+                p.header_edge_top = rgb(0xc8b4ea);
+                p.header_edge_bottom = rgb(0x514074);
+                p.header_top = rgb(0x42306a);
+                p.header_bottom = rgb(0x17112b);
+                p.header_shine = rgb(0xd9c2ff);
+                p.crest_top = rgb(0x3f2e66);
+                p.crest_bottom = rgb(0x151027);
+                p.crest_border = rgb(0xc0a8ee);
+                p.catalog_top = rgb(0x4b3878);
+                p.catalog_bottom = rgb(0x1a1330);
+                p.catalog_outline = rgb(0x9a7cc6);
+                p.steel_hi = rgb(0xeee6fb);
+                p.steel = rgb(0xa292be);
+                p.accent = rgb(0xb8ed97);
+                p.accent_hi = rgb(0xe4ffc8);
+                p.focus = rgb(0xc79aff);
+                p.text = rgb(0xf3edff);
+                p.muted = rgb(0xb2a3cb);
+                p.empty_top = rgb(0x30264c);
+                p.empty_bottom = rgb(0x141024);
+                p.empty_ring = rgb(0x7a63a3);
+                p.empty_plus = rgb(0xb79ce2);
+                p.missing_art = rgb(0xc3a8ee);
+                p.button_top = rgb(0x9b6cc4);
+                p.button_bottom = rgb(0x4c3074);
+                p.button_hover_top = rgb(0xb588de);
+                p.button_hover_bottom = rgb(0x5a3b88);
+                p.button_press_top = rgb(0x3c275e);
+                p.button_press_bottom = rgb(0x8a5cb0);
+                p.button_disabled_top = rgb(0x3c354d);
+                p.button_disabled_bottom = rgb(0x17141f);
+                p.button_rim = rgb(0xd9ffb8);
+                p.button_shine = rgb(0xe6ceff);
+                p.scroll_top = rgb(0x34294f);
+                p.scroll_bottom = rgb(0x131023);
+                p.scroll_hover_top = rgb(0x604a8a);
+                p.scroll_hover_bottom = rgb(0x261d3d);
+                p.scroll_press_top = rgb(0x221a37);
+                p.scroll_press_bottom = rgb(0x0e0c1b);
+                p.scroll_disabled = rgb(0x6f6587);
+                p.rail_bg = rgb(0x0b0916);
+                p.rail_border = rgb(0x695291);
+                p.thumb_top = rgb(0xd2b2ff);
+                p.thumb_bottom = rgb(0x7351a6);
+                p.thumb_outline = rgb(0xf0e0ff);
+                p.rail_static = rgb(0x9c7bc9);
+                p.status_bg = rgb(0x0a0814);
+                p.status_outline = rgb(0x66508c);
+                p.pip_off = rgb(0x241d3a);
+                p.pip_off_border = rgb(0x8578a6);
+            }
+            // Yuri Cliffside Dock: twilight plum glass with orchid trim and a
+            // sea-green focus glow.
+            DropshipRemasteredTheme::CliffsideDock => {
+                p.backdrop_tint = rgb(0xf0e8ff);
+                p.wash_top = rgba(0xd68aff, 0.08);
+                p.wash_bottom = rgba(0x0a0a1e, 0.24);
+                p.deep = rgb(0x120c20);
+                p.shade = rgb(0x090512);
+                p.panel_edge_top = rgb(0xc0a9de);
+                p.panel_edge_bottom = rgb(0x51406e);
+                p.panel_top = rgb(0x3a2c56);
+                p.panel_bottom = rgb(0x170f28);
+                p.panel_outline = rgb(0x9873cd);
+                p.card_edge_top = rgb(0xbaa4d8);
+                p.card_edge_bottom = rgb(0x52416d);
+                p.card_top = rgb(0x372a52);
+                p.card_bottom = rgb(0x150e25);
+                p.card_glint = rgb(0xf4e6ff);
+                p.header_edge_top = rgb(0xd0b6ec);
+                p.header_edge_bottom = rgb(0x564374);
+                p.header_top = rgb(0x5a3b86);
+                p.header_bottom = rgb(0x1e1335);
+                p.header_shine = rgb(0xf0a8e8);
+                p.crest_top = rgb(0x553681);
+                p.crest_bottom = rgb(0x1b112e);
+                p.crest_border = rgb(0xf4c4e8);
+                p.catalog_top = rgb(0x5f418e);
+                p.catalog_bottom = rgb(0x221738);
+                p.catalog_outline = rgb(0xb08ae0);
+                p.steel_hi = rgb(0xf2e8fb);
+                p.steel = rgb(0xb099c5);
+                p.accent = rgb(0xe9a8e6);
+                p.accent_hi = rgb(0xffd9f5);
+                p.focus = rgb(0xa8f0d2);
+                p.text = rgb(0xf8f0ff);
+                p.muted = rgb(0xbba8cf);
+                p.empty_top = rgb(0x382b56);
+                p.empty_bottom = rgb(0x181128);
+                p.empty_ring = rgb(0x8166ac);
+                p.empty_plus = rgb(0xc1a2e8);
+                p.missing_art = rgb(0xcfaef2);
+                p.button_top = rgb(0x7647ad);
+                p.button_bottom = rgb(0x38205e);
+                p.button_hover_top = rgb(0x925fc9);
+                p.button_hover_bottom = rgb(0x46297a);
+                p.button_press_top = rgb(0x2f1c50);
+                p.button_press_bottom = rgb(0x6a3fa1);
+                p.button_disabled_top = rgb(0x3f344f);
+                p.button_disabled_bottom = rgb(0x171220);
+                p.button_rim = rgb(0xf0b8e0);
+                p.button_shine = rgb(0xe8d0ff);
+                p.scroll_top = rgb(0x3f305c);
+                p.scroll_bottom = rgb(0x181127);
+                p.scroll_hover_top = rgb(0x6c5090);
+                p.scroll_hover_bottom = rgb(0x2c2041);
+                p.scroll_press_top = rgb(0x261c3a);
+                p.scroll_press_bottom = rgb(0x110c1c);
+                p.scroll_disabled = rgb(0x726587);
+                p.rail_bg = rgb(0x0e0919);
+                p.rail_border = rgb(0x6e5897);
+                p.thumb_top = rgb(0xd3a8f2);
+                p.thumb_bottom = rgb(0x7450a8);
+                p.thumb_outline = rgb(0xf2ddff);
+                p.rail_static = rgb(0x9d7bca);
+                p.status_bg = rgb(0x0d0818);
+                p.status_outline = rgb(0x6b558f);
+                p.pip_off = rgb(0x2a1f40);
+                p.pip_off_border = rgb(0x8c7ba8);
+            }
+            // Amphibious Transport harbor concept: teal harbor glass with a
+            // sunset-amber accent and sea-teal focus glow.
+            DropshipRemasteredTheme::TransportHarbor => {
+                p.backdrop_tint = rgb(0xeef6f8);
+                p.wash_top = rgba(0xff9a66, 0.06);
+                p.wash_bottom = rgba(0x041018, 0.26);
+                p.deep = rgb(0x07141b);
+                p.shade = rgb(0x030a0f);
+                p.panel_edge_top = rgb(0xa9c9cc);
+                p.panel_edge_bottom = rgb(0x34545a);
+                p.panel_top = rgb(0x1d3a42);
+                p.panel_bottom = rgb(0x08161c);
+                p.panel_outline = rgb(0x4f8993);
+                p.card_edge_top = rgb(0xa4c4c8);
+                p.card_edge_bottom = rgb(0x35545a);
+                p.card_top = rgb(0x1b3740);
+                p.card_bottom = rgb(0x08151b);
+                p.card_glint = rgb(0xdcf6f8);
+                p.header_edge_top = rgb(0xb8d8db);
+                p.header_edge_bottom = rgb(0x36565d);
+                p.header_top = rgb(0x2b5a66);
+                p.header_bottom = rgb(0x0a1f2a);
+                p.header_shine = rgb(0xffd09a);
+                p.crest_top = rgb(0x27535f);
+                p.crest_bottom = rgb(0x0a1c25);
+                p.crest_border = rgb(0xffd09a);
+                p.catalog_top = rgb(0x2f6672);
+                p.catalog_bottom = rgb(0x0f2630);
+                p.catalog_outline = rgb(0x68a5af);
+                p.steel_hi = rgb(0xe2f0f0);
+                p.steel = rgb(0x8ba8ab);
+                p.accent = rgb(0xffa25e);
+                p.accent_hi = rgb(0xffd6a0);
+                p.focus = rgb(0x86e8e2);
+                p.text = rgb(0xf2fbfb);
+                p.muted = rgb(0x8eabae);
+                p.empty_top = rgb(0x23434b);
+                p.empty_bottom = rgb(0x0e222a);
+                p.empty_ring = rgb(0x507f88);
+                p.empty_plus = rgb(0x87bcc4);
+                p.missing_art = rgb(0x8fd0d6);
+                p.button_top = rgb(0x237086);
+                p.button_bottom = rgb(0x0c3344);
+                p.button_hover_top = rgb(0x3293ad);
+                p.button_hover_bottom = rgb(0x104559);
+                p.button_press_top = rgb(0x0d3040);
+                p.button_press_bottom = rgb(0x206278);
+                p.button_disabled_top = rgb(0x324b55);
+                p.button_disabled_bottom = rgb(0x101c22);
+                p.button_rim = rgb(0xffd6a0);
+                p.button_shine = rgb(0xb6f2ef);
+                p.scroll_top = rgb(0x254b54);
+                p.scroll_bottom = rgb(0x0c2028);
+                p.scroll_hover_top = rgb(0x347580);
+                p.scroll_hover_bottom = rgb(0x0f2c36);
+                p.scroll_press_top = rgb(0x143440);
+                p.scroll_press_bottom = rgb(0x091a21);
+                p.scroll_disabled = rgb(0x5a747b);
+                p.rail_bg = rgb(0x07161c);
+                p.rail_border = rgb(0x477d86);
+                p.thumb_top = rgb(0x9be8e2);
+                p.thumb_bottom = rgb(0x368691);
+                p.thumb_outline = rgb(0xd8fbf8);
+                p.rail_static = rgb(0x63b3b8);
+                p.status_bg = rgb(0x061319);
+                p.status_outline = rgb(0x45717a);
+                p.pip_off = rgb(0x19353d);
+                p.pip_off_border = rgb(0x6d99a0);
             }
         }
         p
@@ -3359,9 +3712,9 @@ fn render_remastered(
     let mut tip_box = Vec::new();
     let mut tip_texts = Vec::new();
 
-    // Full-window hangar backdrop. Remastered uses its own original
-    // high-resolution aircraft illustration, fitted without stretching;
-    // the native screen art remains the fallback when it cannot load.
+    // Full-window backdrop scene. Remastered uses the chosen look's original
+    // high-resolution 4:3 illustration, fitted without stretching; the native
+    // screen art remains the fallback when it cannot load.
     let mut uses_remastered_backdrop = false;
     if let Some(art) = &screen.remastered_art {
         let (uv_origin, uv_size) = cover_uv(art.image, size);
@@ -3388,8 +3741,8 @@ fn render_remastered(
         filled(&mut solids, [0, 0, size[0], size[1]], pal.deep, 1.0);
     }
     if uses_remastered_backdrop {
-        // Theme colour wash over the shared hangar art; Hangar keeps its
-        // original grading (both stops transparent).
+        // Colour wash over the chosen scene's art; Hangar keeps its original
+        // grading (both stops transparent).
         neo_gradient(
             &mut solids,
             [0, 0, size[0], size[1]],
@@ -3626,91 +3979,6 @@ fn render_remastered(
             12,
         );
     }
-    // Theme selector: STYLE <current name> and five clickable swatches
-    // (T cycles them, keys 1-5 pick one directly).
-    let strip = lay.theme_strip;
-    let label_scale = 0.80 * u;
-    let label_y =
-        strip[1] + (strip[3] - (renderer.bit_font.cell_height() * label_scale).round() as i32) / 2;
-    neo_text_weighted(
-        &mut texts,
-        renderer,
-        "STYLE",
-        strip[0],
-        label_y,
-        label_scale,
-        pal.muted,
-        TextWeight::Bold,
-    );
-    let style_w = (renderer
-        .bit_font
-        .text_width_weighted("STYLE", TextWeight::Bold) as f32
-        * label_scale)
-        .round() as i32;
-    neo_text_weighted(
-        &mut texts,
-        renderer,
-        screen.theme.as_str(),
-        strip[0] + style_w + (8.0 * u).round() as i32,
-        label_y,
-        label_scale,
-        pal.accent_hi,
-        TextWeight::Bold,
-    );
-    for (i, swatch) in lay.theme_swatches.iter().enumerate() {
-        let Some(theme) = DropshipRemasteredTheme::ALL.get(i) else {
-            continue;
-        };
-        let swatch_pal = NeoPalette::for_theme(*theme);
-        let selected = *theme == screen.theme;
-        let hovered = contains(*swatch, screen.cursor) && screen.drag.is_none();
-        let pad = ((2.0 * u).round() as i32).max(1);
-        let face = [
-            swatch[0] + pad,
-            swatch[1] + pad,
-            (swatch[2] - 2 * pad).max(1),
-            (swatch[3] - 2 * pad).max(1),
-        ];
-        filled(
-            &mut solids,
-            [swatch[0] + pad, swatch[1] + pad + 1, face[2], face[3]],
-            [0.0; 3],
-            0.45,
-        );
-        neo_gradient(
-            &mut solids,
-            face,
-            [
-                swatch_pal.accent[0],
-                swatch_pal.accent[1],
-                swatch_pal.accent[2],
-                1.0,
-            ],
-            [
-                swatch_pal.deep[0],
-                swatch_pal.deep[1],
-                swatch_pal.deep[2],
-                1.0,
-            ],
-            6,
-        );
-        let edge = if hovered {
-            swatch_pal.focus
-        } else {
-            swatch_pal.steel
-        };
-        neo_border(
-            &mut solids,
-            face,
-            ((1.0 * u).round() as i32).max(1),
-            edge,
-            if hovered { 0.95 } else { 0.60 },
-        );
-        if selected {
-            neo_highlight_frame(&mut solids, *swatch, swatch_pal.accent_hi, 0.85, u);
-        }
-    }
-
     let pip_w = ((20.0 * u).round() as i32).max(10);
     let pip_h = ((5.0 * u).round() as i32).max(3);
     let pip_gap = ((7.0 * u).round() as i32).max(4);
@@ -5167,17 +5435,9 @@ mod tests {
         assert_eq!(l.hit(centre(l.down), 2), Some(Hit::Down));
         assert_eq!(l.hit(centre(l.continue_button), 2), Some(Hit::Continue));
         assert_eq!(l.hit(centre(l.hint), 2), Some(Hit::Continue));
-        assert_eq!(l.theme_swatches.len(), DropshipRemasteredTheme::ALL.len());
-        for (i, swatch) in l.theme_swatches.iter().enumerate() {
-            assert!(swatch[0] >= l.header[0] && swatch[0] + swatch[2] <= l.header[0] + l.header[2]);
-            assert!(swatch[1] >= l.header[1] && swatch[1] + swatch[3] <= l.header[1] + l.header[3]);
-            assert!(
-                swatch[0] >= l.theme_strip[0]
-                    && swatch[0] + swatch[2] <= l.theme_strip[0] + l.theme_strip[2]
-            );
-            assert_eq!(l.hit(centre(*swatch), 2), Some(Hit::Theme(i)));
-        }
         assert_eq!(l.hit([500, 200], 2), None);
+        // The header has no style picker: clicks there never change a look.
+        assert_eq!(l.hit([500, 44], 2), None);
         assert!(l.over_list(centre(l.catalog_cards[3])));
         assert!(!l.over_list(centre(l.slots[0])));
         // A layout with the maximum of three dropships still ends above the
@@ -5255,32 +5515,89 @@ mod tests {
     }
 
     #[test]
-    fn remastered_hangar_art_has_native_size_and_covers_the_window() {
-        let piece = embedded_picture_piece(
-            include_bytes!("dropship_remastered_hangar.png"),
-            "remastered hangar",
-        )
-        .expect("embedded Remastered hangar picture decodes");
-        assert_eq!((piece.width, piece.height), (1448, 1086));
-        let entry = ChromeAtlasEntry {
-            uv_origin: [0.0, 0.0],
-            uv_size: [1.0, 1.0],
-            pixel_size: [piece.width as f32, piece.height as f32],
-        };
-        // The 4:3 artwork fills a 4:3 window whole, and every other window
-        // shape is center-cropped rather than stretched.
-        let (origin, size) = cover_uv(entry, [1024, 768]);
-        assert_eq!(origin, [0.0, 0.0]);
-        assert!((size[0] - 1.0).abs() < 1e-6);
-        assert!((size[1] - 1.0).abs() < 1e-6);
-        let (origin, size) = cover_uv(entry, [1920, 1080]);
-        assert_eq!(origin[0], 0.0);
-        assert!(origin[1] > 0.0 && origin[1] + size[1] < 1.0);
-        assert!((size[0] - 1.0).abs() < 1e-6);
-        let (origin, size) = cover_uv(entry, [800, 800]);
-        assert_eq!(origin[1], 0.0);
-        assert!(origin[0] > 0.0 && origin[0] + size[0] < 1.0);
-        assert!((size[1] - 1.0).abs() < 1e-6);
+    fn remastered_backdrops_are_original_4x3_scenes_for_every_look() {
+        let mut seen: Vec<&[u8]> = Vec::new();
+        for theme in DropshipRemasteredTheme::ALL {
+            let (bytes, label) = remastered_backdrop_source(theme);
+            let piece = embedded_picture_piece(bytes, label)
+                .unwrap_or_else(|| panic!("{} backdrop decodes", theme.as_str()));
+            assert_eq!((piece.width, piece.height), (1448, 1086), "{label}");
+            assert!(
+                !seen.contains(&bytes),
+                "{label} reuses another look's scene"
+            );
+            seen.push(bytes);
+            let entry = ChromeAtlasEntry {
+                uv_origin: [0.0, 0.0],
+                uv_size: [1.0, 1.0],
+                pixel_size: [piece.width as f32, piece.height as f32],
+            };
+            // The 4:3 scene fills a 4:3 window whole, and every other window
+            // shape is center-cropped rather than stretched.
+            let (origin, size) = cover_uv(entry, [1024, 768]);
+            assert_eq!(origin, [0.0, 0.0], "{label}");
+            assert!((size[0] - 1.0).abs() < 1e-6, "{label}");
+            assert!((size[1] - 1.0).abs() < 1e-6, "{label}");
+            let (origin, size) = cover_uv(entry, [1920, 1080]);
+            assert_eq!(origin[0], 0.0, "{label}");
+            assert!(origin[1] > 0.0 && origin[1] + size[1] < 1.0, "{label}");
+            assert!((size[0] - 1.0).abs() < 1e-6, "{label}");
+            let (origin, size) = cover_uv(entry, [800, 800]);
+            assert_eq!(origin[1], 0.0, "{label}");
+            assert!(origin[0] > 0.0 && origin[0] + size[0] < 1.0, "{label}");
+            assert!((size[1] - 1.0).abs() < 1e-6, "{label}");
+        }
+        assert_eq!(seen.len(), DropshipRemasteredTheme::ALL.len());
+    }
+
+    #[test]
+    fn remastered_looks_cover_the_sides_with_distinct_legible_palettes() {
+        use crate::rules::ruleset::SideIdx;
+        let sides: Vec<_> = DropshipRemasteredTheme::ALL
+            .iter()
+            .filter_map(|theme| theme.side())
+            .collect();
+        assert_eq!(sides.iter().filter(|side| **side == "Allied").count(), 2);
+        assert_eq!(sides.iter().filter(|side| **side == "Soviet").count(), 3);
+        assert_eq!(sides.iter().filter(|side| **side == "Yuri").count(), 3);
+        // Auto picks each side's flagship look.
+        assert_eq!(
+            DropshipRemasteredTheme::for_side(Some(SideIdx(0))),
+            DropshipRemasteredTheme::Flightline
+        );
+        assert_eq!(
+            DropshipRemasteredTheme::for_side(Some(SideIdx(1))),
+            DropshipRemasteredTheme::RedAlert
+        );
+        assert_eq!(
+            DropshipRemasteredTheme::for_side(Some(SideIdx(2))),
+            DropshipRemasteredTheme::Dominion
+        );
+        assert_eq!(
+            DropshipRemasteredTheme::for_side(None),
+            DropshipRemasteredTheme::Flightline
+        );
+        // An explicit INI look wins over the side; Auto (None) follows it.
+        assert_eq!(
+            remastered_theme_for(Some(DropshipRemasteredTheme::WinterDepot), Some(SideIdx(2))),
+            DropshipRemasteredTheme::WinterDepot
+        );
+        assert_eq!(
+            remastered_theme_for(None, Some(SideIdx(1))),
+            DropshipRemasteredTheme::RedAlert
+        );
+        // Every look has readable text on its panels/cards and a bright accent.
+        let luma = |c: [f32; 3]| c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+        for (i, theme) in DropshipRemasteredTheme::ALL.iter().enumerate() {
+            let pal = NeoPalette::for_theme(*theme);
+            assert!(luma(pal.text) - luma(pal.panel_top) > 0.45, "{theme:?}");
+            assert!(luma(pal.text) - luma(pal.card_top) > 0.45, "{theme:?}");
+            assert!(luma(pal.accent_hi) > luma(pal.accent), "{theme:?}");
+            for other in &DropshipRemasteredTheme::ALL[i + 1..] {
+                let o = NeoPalette::for_theme(*other);
+                assert!(pal != o, "{theme:?} and {other:?} share a palette");
+            }
+        }
     }
 
     #[test]
@@ -5372,63 +5689,6 @@ mod tests {
             assert!((min_y - image[1] as f32).abs() < 1e-3);
             assert!((max_x - (image[0] + image[2]) as f32).abs() < 1e-3);
             assert!((max_y - (image[1] + image[3]) as f32).abs() < 1e-3);
-        }
-    }
-
-    #[test]
-    fn remastered_themes_are_distinct_and_switchable_live() {
-        let size = [1024, 768];
-        let (mut s, keys, rules) = screen(2000);
-        s.remastered = true;
-        assert_eq!(s.theme, DropshipRemasteredTheme::Hangar);
-        let l = RemasteredLayout::new(size, 2);
-        let at = |s: &mut DropshipScreen, p, down| s.pointer(p, size, down, &keys, &rules);
-        // Clicking a header swatch picks that theme and names it in the status bar.
-        let verdant = centre(l.theme_swatches[3]);
-        at(&mut s, verdant, Some(true));
-        at(&mut s, verdant, Some(false));
-        assert_eq!(s.theme, DropshipRemasteredTheme::Verdant);
-        assert_eq!(s.edit_status.as_deref(), Some("Theme: Verdant (4/5)"));
-        assert!(s.draft.slots().iter().all(Option::is_none));
-        // T / cycle wraps around all five; keys 1-5 pick one directly.
-        s.cycle_remastered_theme(1);
-        assert_eq!(s.theme, DropshipRemasteredTheme::Royal);
-        s.cycle_remastered_theme(1);
-        assert_eq!(s.theme, DropshipRemasteredTheme::Hangar);
-        s.cycle_remastered_theme(-1);
-        assert_eq!(s.theme, DropshipRemasteredTheme::Royal);
-        s.select_theme_index(2);
-        assert_eq!(s.theme, DropshipRemasteredTheme::Crimson);
-        assert_eq!(s.edit_status.as_deref(), Some("Theme: Crimson (3/5)"));
-        // Swatches stay live on the locked countdown screen.
-        s.committed = true;
-        let arctic = centre(l.theme_swatches[1]);
-        at(&mut s, arctic, Some(true));
-        at(&mut s, arctic, Some(false));
-        assert_eq!(s.theme, DropshipRemasteredTheme::Arctic);
-        // Classic (and other missing theme indices) never change.
-        let (mut classic, keys, rules) = screen(2000);
-        let swatch = centre(l.theme_swatches[4]);
-        classic.pointer(swatch, size, Some(true), &keys, &rules);
-        classic.pointer(swatch, size, Some(false), &keys, &rules);
-        classic.select_theme_index(2);
-        classic.cycle_remastered_theme(1);
-        assert_eq!(classic.theme, DropshipRemasteredTheme::Hangar);
-        s.select_theme_index(5);
-        assert_eq!(s.theme, DropshipRemasteredTheme::Arctic);
-        // Five distinct palettes, each with readable text on its panels.
-        for (i, theme) in DropshipRemasteredTheme::ALL.iter().enumerate() {
-            let pal = NeoPalette::for_theme(*theme);
-            let luma = |c: [f32; 3]| c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
-            assert!(luma(pal.text) - luma(pal.panel_top) > 0.45, "{theme:?}");
-            assert!(luma(pal.text) - luma(pal.card_top) > 0.45, "{theme:?}");
-            assert!(luma(pal.accent_hi) > luma(pal.accent), "{theme:?}");
-            for other in &DropshipRemasteredTheme::ALL[i + 1..] {
-                let o = NeoPalette::for_theme(*other);
-                assert_ne!(pal.backdrop_tint, o.backdrop_tint);
-                assert_ne!(pal.panel_top, o.panel_top);
-                assert_ne!(pal.accent, o.accent);
-            }
         }
     }
 
