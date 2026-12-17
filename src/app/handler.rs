@@ -2178,6 +2178,32 @@ impl App {
                     return;
                 }
                 // PR 2270: Esc sells everything, the arrow keys scroll.
+                // Remastered adds live theme keys: T cycles, 1-5 pick a swatch.
+                if fresh_press
+                    && let Some(screen) = state.match_state.dropship_screen.as_mut()
+                    && screen.is_remastered()
+                {
+                    let theme_key = match code {
+                        KeyCode::KeyT => Some(None),
+                        KeyCode::Digit1 => Some(Some(0)),
+                        KeyCode::Digit2 => Some(Some(1)),
+                        KeyCode::Digit3 => Some(Some(2)),
+                        KeyCode::Digit4 => Some(Some(3)),
+                        KeyCode::Digit5 => Some(Some(4)),
+                        _ => None,
+                    };
+                    match theme_key {
+                        Some(Some(index)) => {
+                            screen.select_theme_index(index);
+                            return;
+                        }
+                        Some(None) => {
+                            screen.cycle_remastered_theme(1);
+                            return;
+                        }
+                        None => {}
+                    }
+                }
                 if fresh_press
                     && matches!(
                         code,

@@ -15,6 +15,7 @@ use crate::render::chrome_atlas::{
     pack_chrome_atlas, pcx_piece, picture_piece, shp_file_piece, shp_piece, solid_piece,
 };
 use crate::render::shell_paint::{push_entry_native, quad};
+use crate::rules::ruleset::DropshipRemasteredTheme;
 use crate::sim::command::Command;
 use crate::sim::dropship_loadout::{LoadoutDraft, LoadoutType, SLOTS_PER_DROPSHIP};
 use crate::sim::intern::InternedId;
@@ -89,6 +90,7 @@ enum Hit {
     Slot(usize),
     Up,
     Down,
+    Theme(usize),
     Continue,
 }
 
@@ -262,6 +264,9 @@ impl DropshipScreenLayout {
 struct RemasteredLayout {
     scale: f32,
     header: [i32; 4],
+    /// In-header theme selector: label line bounds and five swatches.
+    theme_strip: [i32; 4],
+    theme_swatches: Vec<[i32; 4]>,
     bottom: [i32; 4],
     groups: Vec<[i32; 4]>,
     slots: Vec<[i32; 4]>,
@@ -351,9 +356,15 @@ impl RemasteredLayout {
             catalog_cards.push(r(cx, cy, 108.0, 88.0));
             catalog_images.push(r(cx + 4.0, cy + 4.0, 100.0, 80.0));
         }
+        let theme_strip = r(330.0, 28.0, 270.0, 34.0);
+        let theme_swatches = (0..DropshipRemasteredTheme::ALL.len())
+            .map(|i| r(446.0 + i as f32 * 32.0, 32.0, 26.0, 24.0))
+            .collect();
         Self {
             scale,
             header: r(22.0, 16.0, 688.0, 64.0),
+            theme_strip,
+            theme_swatches,
             bottom: r(18.0, 654.0, 988.0, 98.0),
             groups,
             slots,
@@ -374,6 +385,11 @@ impl RemasteredLayout {
     }
 
     fn hit(&self, point: [i32; 2], dropships: usize) -> Option<Hit> {
+        for (i, swatch) in self.theme_swatches.iter().enumerate() {
+            if contains(*swatch, point) {
+                return Some(Hit::Theme(i));
+            }
+        }
         for (i, card) in self.catalog_cards.iter().enumerate() {
             if contains(*card, point) {
                 return Some(Hit::Cameo(i));
@@ -615,6 +631,9 @@ pub(crate) struct DropshipScreen {
     pub(crate) column: Option<SidebarColumn>,
     /// `DropshipStyle=Remastered`: the full-window dark-glass screen.
     remastered: bool,
+    /// Remastered colour theme; starts from `DropshipRemasteredTheme=` and
+    /// can be switched live from the header swatches or T / keys 1-5.
+    theme: DropshipRemasteredTheme,
     /// Original hangar aircraft backdrop for Remastered.
     remastered_art: Option<RemasteredBackdrop>,
     /// Whole-pixel hangar scale for the cached sidebar window size.
@@ -639,6 +658,7 @@ impl DropshipScreen {
             .settings(house)
             .starting_dropships();
         let remastered = runtime.resources.rules.general.dropship_remastered;
+        let theme = runtime.resources.rules.general.dropship_remastered_theme;
         let remastered_art = if remastered {
             embedded_picture_piece(
                 include_bytes!("dropship_remastered_hangar.png"),
@@ -788,6 +808,7 @@ impl DropshipScreen {
             committed_at_ms: 0,
             column: None,
             remastered,
+            theme,
             remastered_art,
             hangar_scale: 1,
             opened_layout: DropshipScreenLayout::default(),
@@ -897,6 +918,36 @@ impl DropshipScreen {
             && p[0] <= self.size()[0]
             && p[1] >= first[1] - 10
             && p[1] <= bottom + 10
+    }
+
+    pub(crate) fn is_remastered(&self) -> bool {
+        self.remastered
+    }
+
+    /// Cycle the Remastered colour theme by `delta` (T).
+    pub(crate) fn cycle_remastered_theme(&mut self, delta: i32) {
+        if !self.remastered {
+            return;
+        }
+        let len = DropshipRemasteredTheme::ALL.len() as i32;
+        let index = (self.theme.index() as i32 + delta).rem_euclid(len) as usize;
+        self.select_theme_index(index);
+    }
+
+    /// Pick one of the five Remastered themes (header swatches, keys 1-5).
+    pub(crate) fn select_theme_index(&mut self, index: usize) {
+        if !self.remastered {
+            return;
+        }
+        if let Some(theme) = DropshipRemasteredTheme::ALL.get(index) {
+            self.theme = *theme;
+            self.show_edit_status(format!(
+                "Theme: {} ({}/{})",
+                theme.as_str(),
+                index + 1,
+                DropshipRemasteredTheme::ALL.len()
+            ));
+        }
     }
 
     fn scroll(&mut self, rows: i32) {
@@ -1169,12 +1220,20 @@ impl DropshipScreen {
         }
         let hit = self.hit_at(point, size);
         if self.committed {
-            // Locked: hovering still shows the tooltip.
+            // Locked: hovering still shows the tooltip; only the theme
+            // swatches stay live so the countdown screen can be restyled.
             self.hovered_cameo = None;
-            self.hovered_slot = match hit {
-                Some(Hit::Slot(k)) => Some(k),
-                _ => None,
-            };
+            self.hovered_slot = None;
+            match (hit, down) {
+                (Some(Hit::Theme(i)), Some(true)) => self.pressed = Some(Hit::Theme(i)),
+                (Some(Hit::Theme(i)), Some(false))
+                    if self.pressed.take() == Some(Hit::Theme(i)) =>
+                {
+                    self.select_theme_index(i);
+                    self.sound = Some(UiSound::GenericClick);
+                }
+                _ => {}
+            }
             return false;
         }
         self.hovered_cameo = match hit {
@@ -1239,6 +1298,10 @@ impl DropshipScreen {
                     Some(Hit::Down) => {
                         self.scroll(1);
                         self.sound = Some(UiSound::GuiTab);
+                    }
+                    Some(Hit::Theme(i)) => {
+                        self.select_theme_index(i);
+                        self.sound = Some(UiSound::GenericClick);
                     }
                     Some(Hit::Continue) => return true,
                     _ => {}
@@ -2326,14 +2389,439 @@ pub(crate) fn render(
     }
 }
 
-const NEO_DEEP: [f32; 3] = [0.012, 0.026, 0.055];
-const NEO_STEEL_HI: [f32; 3] = [0.78, 0.86, 0.94];
-const NEO_STEEL: [f32; 3] = [0.38, 0.48, 0.59];
-const NEO_GOLD: [f32; 3] = [0.93, 0.68, 0.26];
-const NEO_GOLD_HI: [f32; 3] = [1.0, 0.88, 0.48];
-const NEO_CYAN: [f32; 3] = [0.34, 0.80, 1.0];
-const NEO_TEXT: [f32; 3] = [0.94, 0.97, 1.0];
-const NEO_MUTED: [f32; 3] = [0.42, 0.54, 0.68];
+fn rgb(hex: u32) -> [f32; 3] {
+    [
+        ((hex >> 16) & 0xff) as f32 / 255.0,
+        ((hex >> 8) & 0xff) as f32 / 255.0,
+        (hex & 0xff) as f32 / 255.0,
+    ]
+}
+
+fn rgba(hex: u32, alpha: f32) -> [f32; 4] {
+    let [r, g, b] = rgb(hex);
+    [r, g, b, alpha]
+}
+
+/// One Remastered colour theme. Only the presentation changes: the backdrop
+/// grade, glass plates, accents, cards, placeholders, buttons and rails.
+/// Semantic highlight frames (green, blue, red, yellow, violet) stay fixed.
+#[derive(Clone, Copy)]
+struct NeoPalette {
+    backdrop_tint: [f32; 3],
+    wash_top: [f32; 4],
+    wash_bottom: [f32; 4],
+    deep: [f32; 3],
+    shade: [f32; 3],
+    panel_edge_top: [f32; 3],
+    panel_edge_bottom: [f32; 3],
+    panel_top: [f32; 3],
+    panel_bottom: [f32; 3],
+    panel_outline: [f32; 3],
+    card_edge_top: [f32; 3],
+    card_edge_bottom: [f32; 3],
+    card_top: [f32; 3],
+    card_bottom: [f32; 3],
+    card_glint: [f32; 3],
+    header_edge_top: [f32; 3],
+    header_edge_bottom: [f32; 3],
+    header_top: [f32; 3],
+    header_bottom: [f32; 3],
+    header_shine: [f32; 3],
+    crest_top: [f32; 3],
+    crest_bottom: [f32; 3],
+    crest_border: [f32; 3],
+    catalog_top: [f32; 3],
+    catalog_bottom: [f32; 3],
+    catalog_outline: [f32; 3],
+    steel_hi: [f32; 3],
+    steel: [f32; 3],
+    accent: [f32; 3],
+    accent_hi: [f32; 3],
+    focus: [f32; 3],
+    text: [f32; 3],
+    muted: [f32; 3],
+    empty_top: [f32; 3],
+    empty_bottom: [f32; 3],
+    empty_ring: [f32; 3],
+    empty_plus: [f32; 3],
+    missing_art: [f32; 3],
+    button_top: [f32; 3],
+    button_bottom: [f32; 3],
+    button_hover_top: [f32; 3],
+    button_hover_bottom: [f32; 3],
+    button_press_top: [f32; 3],
+    button_press_bottom: [f32; 3],
+    button_disabled_top: [f32; 3],
+    button_disabled_bottom: [f32; 3],
+    button_rim: [f32; 3],
+    button_shine: [f32; 3],
+    scroll_top: [f32; 3],
+    scroll_bottom: [f32; 3],
+    scroll_hover_top: [f32; 3],
+    scroll_hover_bottom: [f32; 3],
+    scroll_press_top: [f32; 3],
+    scroll_press_bottom: [f32; 3],
+    scroll_disabled: [f32; 3],
+    rail_bg: [f32; 3],
+    rail_border: [f32; 3],
+    thumb_top: [f32; 3],
+    thumb_bottom: [f32; 3],
+    thumb_outline: [f32; 3],
+    rail_static: [f32; 3],
+    status_bg: [f32; 3],
+    status_outline: [f32; 3],
+    pip_off: [f32; 3],
+    pip_off_border: [f32; 3],
+}
+
+impl NeoPalette {
+    /// Navy, steel and gold: the original Remastered hangar look.
+    fn hangar() -> Self {
+        Self {
+            backdrop_tint: [1.0; 3],
+            wash_top: [0.0; 4],
+            wash_bottom: [0.0; 4],
+            deep: rgb(0x03070e),
+            shade: rgb(0x020409),
+            panel_edge_top: rgb(0x94b0cf),
+            panel_edge_bottom: rgb(0x24364f),
+            panel_top: rgb(0x162a4a),
+            panel_bottom: rgb(0x060d1b),
+            panel_outline: rgb(0x33619e),
+            card_edge_top: rgb(0x8aa8c9),
+            card_edge_bottom: rgb(0x293d57),
+            card_top: rgb(0x162842),
+            card_bottom: rgb(0x060c17),
+            card_glint: rgb(0xd1ebff),
+            header_edge_top: rgb(0x9ebad9),
+            header_edge_bottom: rgb(0x243852),
+            header_top: rgb(0x1c4a94),
+            header_bottom: rgb(0x051025),
+            header_shine: rgb(0x61ccff),
+            crest_top: rgb(0x1a4285),
+            crest_bottom: rgb(0x061229),
+            crest_border: rgb(0x99d1ff),
+            catalog_top: rgb(0x215299),
+            catalog_bottom: rgb(0x091a33),
+            catalog_outline: rgb(0x427abd),
+            steel_hi: rgb(0xc7dbf0),
+            steel: rgb(0x617a96),
+            accent: rgb(0xeda942),
+            accent_hi: rgb(0xffe07a),
+            focus: rgb(0x57ccff),
+            text: rgb(0xf0f7ff),
+            muted: rgb(0x6b8aad),
+            empty_top: rgb(0x1d3456),
+            empty_bottom: rgb(0x0d182a),
+            empty_ring: rgb(0x406ea6),
+            empty_plus: rgb(0x548ccc),
+            missing_art: rgb(0x5c94d1),
+            button_top: rgb(0x1c59c2),
+            button_bottom: rgb(0x092566),
+            button_hover_top: rgb(0x2e7af0),
+            button_hover_bottom: rgb(0x0e368a),
+            button_press_top: rgb(0x091f4d),
+            button_press_bottom: rgb(0x1c4d9e),
+            button_disabled_top: rgb(0x2e4057),
+            button_disabled_bottom: rgb(0x0e1622),
+            button_rim: rgb(0xfadb7a),
+            button_shine: rgb(0x9ee6ff),
+            scroll_top: rgb(0x1f385e),
+            scroll_bottom: rgb(0x09172b),
+            scroll_hover_top: rgb(0x2e63ad),
+            scroll_hover_bottom: rgb(0x09172b),
+            scroll_press_top: rgb(0x0f2447),
+            scroll_press_bottom: rgb(0x061224),
+            scroll_disabled: rgb(0x475c75),
+            rail_bg: rgb(0x060e1a),
+            rail_border: rgb(0x335985),
+            thumb_top: rgb(0x61b3fa),
+            thumb_bottom: rgb(0x1f5cad),
+            thumb_outline: rgb(0xade6ff),
+            rail_static: rgb(0x387ac7),
+            status_bg: rgb(0x03070d),
+            status_outline: rgb(0x2e4d70),
+            pip_off: rgb(0x142133),
+            pip_off_border: rgb(0x527094),
+        }
+    }
+
+    fn for_theme(theme: DropshipRemasteredTheme) -> Self {
+        let mut p = Self::hangar();
+        match theme {
+            DropshipRemasteredTheme::Hangar => {}
+            DropshipRemasteredTheme::Arctic => {
+                p.backdrop_tint = rgb(0xb0e3ff);
+                p.wash_top = rgba(0x7ccbff, 0.10);
+                p.wash_bottom = rgba(0x082b45, 0.20);
+                p.deep = rgb(0x05151f);
+                p.shade = rgb(0x020b12);
+                p.panel_edge_top = rgb(0xc2e6f2);
+                p.panel_edge_bottom = rgb(0x386070);
+                p.panel_top = rgb(0x173e57);
+                p.panel_bottom = rgb(0x071825);
+                p.panel_outline = rgb(0x70c4e2);
+                p.card_edge_top = rgb(0xb8dce8);
+                p.card_edge_bottom = rgb(0x375c6d);
+                p.card_top = rgb(0x18384c);
+                p.card_bottom = rgb(0x06141e);
+                p.card_glint = rgb(0xe0f7ff);
+                p.header_edge_top = rgb(0xd6f2ff);
+                p.header_edge_bottom = rgb(0x386578);
+                p.header_top = rgb(0x246f9e);
+                p.header_bottom = rgb(0x061a30);
+                p.header_shine = rgb(0xb8f2ff);
+                p.crest_top = rgb(0x226a96);
+                p.crest_bottom = rgb(0x06182b);
+                p.crest_border = rgb(0xc7f3ff);
+                p.catalog_top = rgb(0x2a7fa6);
+                p.catalog_bottom = rgb(0x0a263b);
+                p.catalog_outline = rgb(0x6cc2e0);
+                p.steel_hi = rgb(0xdcf2fa);
+                p.steel = rgb(0x7fa6ba);
+                p.accent = rgb(0xb8ecff);
+                p.accent_hi = rgb(0xf2fcff);
+                p.focus = rgb(0x66e0f2);
+                p.text = rgb(0xf5fdff);
+                p.muted = rgb(0x8aaebd);
+                p.empty_top = rgb(0x1d4458);
+                p.empty_bottom = rgb(0x0a2130);
+                p.empty_ring = rgb(0x5a9fb8);
+                p.empty_plus = rgb(0x96d8ee);
+                p.missing_art = rgb(0x8ed4ec);
+                p.button_top = rgb(0x197a9e);
+                p.button_bottom = rgb(0x0a354f);
+                p.button_hover_top = rgb(0x2da6c4);
+                p.button_hover_bottom = rgb(0x0d5070);
+                p.button_press_top = rgb(0x0a314b);
+                p.button_press_bottom = rgb(0x1a6384);
+                p.button_disabled_top = rgb(0x2f4856);
+                p.button_disabled_bottom = rgb(0x0d1921);
+                p.button_rim = rgb(0xc2f0ff);
+                p.button_shine = rgb(0xcdf8ff);
+                p.scroll_top = rgb(0x1d4e60);
+                p.scroll_bottom = rgb(0x08202d);
+                p.scroll_hover_top = rgb(0x318ca8);
+                p.scroll_hover_bottom = rgb(0x0a3045);
+                p.scroll_press_top = rgb(0x0b3043);
+                p.scroll_press_bottom = rgb(0x19506a);
+                p.scroll_disabled = rgb(0x58717f);
+                p.rail_bg = rgb(0x041620);
+                p.rail_border = rgb(0x4c839b);
+                p.thumb_top = rgb(0x9ee8ff);
+                p.thumb_bottom = rgb(0x2f7f9d);
+                p.thumb_outline = rgb(0xd2f6ff);
+                p.rail_static = rgb(0x5fafcb);
+                p.status_bg = rgb(0x04121a);
+                p.status_outline = rgb(0x3e7c92);
+                p.pip_off = rgb(0x102b38);
+                p.pip_off_border = rgb(0x5f8c9e);
+            }
+            DropshipRemasteredTheme::Crimson => {
+                p.backdrop_tint = rgb(0xf28e7a);
+                p.wash_top = rgba(0xff7040, 0.08);
+                p.wash_bottom = rgba(0x350707, 0.24);
+                p.deep = rgb(0x120406);
+                p.shade = rgb(0x080203);
+                p.panel_edge_top = rgb(0xd89a88);
+                p.panel_edge_bottom = rgb(0x663029);
+                p.panel_top = rgb(0x52201b);
+                p.panel_bottom = rgb(0x1a0708);
+                p.panel_outline = rgb(0xd24e38);
+                p.card_edge_top = rgb(0xd09281);
+                p.card_edge_bottom = rgb(0x612d2a);
+                p.card_top = rgb(0x4a1a16);
+                p.card_bottom = rgb(0x160607);
+                p.card_glint = rgb(0xffd1bd);
+                p.header_edge_top = rgb(0xeba894);
+                p.header_edge_bottom = rgb(0x662622);
+                p.header_top = rgb(0x94281a);
+                p.header_bottom = rgb(0x290a08);
+                p.header_shine = rgb(0xff9e66);
+                p.crest_top = rgb(0x8c260f);
+                p.crest_bottom = rgb(0x260705);
+                p.crest_border = rgb(0xffb394);
+                p.catalog_top = rgb(0x9e331f);
+                p.catalog_bottom = rgb(0x33100a);
+                p.catalog_outline = rgb(0xe66a44);
+                p.steel_hi = rgb(0xffe0d3);
+                p.steel = rgb(0xb88074);
+                p.accent = rgb(0xff8036);
+                p.accent_hi = rgb(0xffcc80);
+                p.focus = rgb(0xff9a61);
+                p.text = rgb(0xfff0e7);
+                p.muted = rgb(0xc79082);
+                p.empty_top = rgb(0x481d17);
+                p.empty_bottom = rgb(0x1e0907);
+                p.empty_ring = rgb(0xba5138);
+                p.empty_plus = rgb(0xf58652);
+                p.missing_art = rgb(0xff8c61);
+                p.button_top = rgb(0xb8331a);
+                p.button_bottom = rgb(0x521109);
+                p.button_hover_top = rgb(0xe8562a);
+                p.button_hover_bottom = rgb(0x761e0e);
+                p.button_press_top = rgb(0x4d120c);
+                p.button_press_bottom = rgb(0x872812);
+                p.button_disabled_top = rgb(0x472a24);
+                p.button_disabled_bottom = rgb(0x1c0d0b);
+                p.button_rim = rgb(0xffc680);
+                p.button_shine = rgb(0xffb88f);
+                p.scroll_top = rgb(0x5c241e);
+                p.scroll_bottom = rgb(0x1f0807);
+                p.scroll_hover_top = rgb(0x9e4028);
+                p.scroll_hover_bottom = rgb(0x3a130e);
+                p.scroll_press_top = rgb(0x33100d);
+                p.scroll_press_bottom = rgb(0x170605);
+                p.scroll_disabled = rgb(0x7a4c44);
+                p.rail_bg = rgb(0x140608);
+                p.rail_border = rgb(0x803b30);
+                p.thumb_top = rgb(0xff8a52);
+                p.thumb_bottom = rgb(0x8e2c1b);
+                p.thumb_outline = rgb(0xffc7a1);
+                p.rail_static = rgb(0xb84a2f);
+                p.status_bg = rgb(0x120507);
+                p.status_outline = rgb(0x8e3e33);
+                p.pip_off = rgb(0x33150f);
+                p.pip_off_border = rgb(0x94584e);
+            }
+            DropshipRemasteredTheme::Verdant => {
+                p.backdrop_tint = rgb(0xa6e6a0);
+                p.wash_top = rgba(0x76cc58, 0.08);
+                p.wash_bottom = rgba(0x041b06, 0.24);
+                p.deep = rgb(0x061309);
+                p.shade = rgb(0x030b05);
+                p.panel_edge_top = rgb(0xb8d49a);
+                p.panel_edge_bottom = rgb(0x406035);
+                p.panel_top = rgb(0x29421e);
+                p.panel_bottom = rgb(0x0b1509);
+                p.panel_outline = rgb(0x7aa85c);
+                p.card_edge_top = rgb(0xaecc90);
+                p.card_edge_bottom = rgb(0x3f5c33);
+                p.card_top = rgb(0x26401a);
+                p.card_bottom = rgb(0x0a1307);
+                p.card_glint = rgb(0xe6f8c8);
+                p.header_edge_top = rgb(0xc8e0ac);
+                p.header_edge_bottom = rgb(0x426032);
+                p.header_top = rgb(0x47702e);
+                p.header_bottom = rgb(0x0f1f0b);
+                p.header_shine = rgb(0xc8f58a);
+                p.crest_top = rgb(0x456e29);
+                p.crest_bottom = rgb(0x0d1d0a);
+                p.crest_border = rgb(0xd2f0a6);
+                p.catalog_top = rgb(0x52772f);
+                p.catalog_bottom = rgb(0x14260b);
+                p.catalog_outline = rgb(0x8cb85f);
+                p.steel_hi = rgb(0xe4f2ce);
+                p.steel = rgb(0x94a87b);
+                p.accent = rgb(0xf2b84d);
+                p.accent_hi = rgb(0xffe69c);
+                p.focus = rgb(0x9ef07a);
+                p.text = rgb(0xf6fce8);
+                p.muted = rgb(0x9cae84);
+                p.empty_top = rgb(0x25421b);
+                p.empty_bottom = rgb(0x0d1a08);
+                p.empty_ring = rgb(0x6b9652);
+                p.empty_plus = rgb(0xa8d97e);
+                p.missing_art = rgb(0xa8db78);
+                p.button_top = rgb(0x4d7826);
+                p.button_bottom = rgb(0x19340e);
+                p.button_hover_top = rgb(0x6ca334);
+                p.button_hover_bottom = rgb(0x27481a);
+                p.button_press_top = rgb(0x1b3612);
+                p.button_press_bottom = rgb(0x4f7d26);
+                p.button_disabled_top = rgb(0x33402b);
+                p.button_disabled_bottom = rgb(0x10180c);
+                p.button_rim = rgb(0xffe299);
+                p.button_shine = rgb(0xd6fa9e);
+                p.scroll_top = rgb(0x2f4c24);
+                p.scroll_bottom = rgb(0x0e1a0a);
+                p.scroll_hover_top = rgb(0x5c8a37);
+                p.scroll_hover_bottom = rgb(0x18300f);
+                p.scroll_press_top = rgb(0x142811);
+                p.scroll_press_bottom = rgb(0x0a1407);
+                p.scroll_disabled = rgb(0x647957);
+                p.rail_bg = rgb(0x071309);
+                p.rail_border = rgb(0x567a42);
+                p.thumb_top = rgb(0xb8e070);
+                p.thumb_bottom = rgb(0x52832f);
+                p.thumb_outline = rgb(0xe4fac0);
+                p.rail_static = rgb(0x7da84c);
+                p.status_bg = rgb(0x061008);
+                p.status_outline = rgb(0x557f45);
+                p.pip_off = rgb(0x182b13);
+                p.pip_off_border = rgb(0x6b8a59);
+            }
+            DropshipRemasteredTheme::Royal => {
+                p.backdrop_tint = rgb(0xc2a6ff);
+                p.wash_top = rgba(0x8a6bff, 0.10);
+                p.wash_bottom = rgba(0x100628, 0.24);
+                p.deep = rgb(0x090512);
+                p.shade = rgb(0x05030b);
+                p.panel_edge_top = rgb(0xb8a6e2);
+                p.panel_edge_bottom = rgb(0x473a6b);
+                p.panel_top = rgb(0x34215c);
+                p.panel_bottom = rgb(0x0e091c);
+                p.panel_outline = rgb(0x8c6bd1);
+                p.card_edge_top = rgb(0xb2a2dc);
+                p.card_edge_bottom = rgb(0x453967);
+                p.card_top = rgb(0x2e1f50);
+                p.card_bottom = rgb(0x0c081a);
+                p.card_glint = rgb(0xefe4ff);
+                p.header_edge_top = rgb(0xc7b8f0);
+                p.header_edge_bottom = rgb(0x4c3e75);
+                p.header_top = rgb(0x5c349e);
+                p.header_bottom = rgb(0x140b2b);
+                p.header_shine = rgb(0xd0b2ff);
+                p.crest_top = rgb(0x593296);
+                p.crest_bottom = rgb(0x130a29);
+                p.crest_border = rgb(0xddc6ff);
+                p.catalog_top = rgb(0x6138b0);
+                p.catalog_bottom = rgb(0x1b0f36);
+                p.catalog_outline = rgb(0x9b78e0);
+                p.steel_hi = rgb(0xeee0ff);
+                p.steel = rgb(0x9c86bf);
+                p.accent = rgb(0xffa98f);
+                p.accent_hi = rgb(0xffd9c2);
+                p.focus = rgb(0xc99aff);
+                p.text = rgb(0xfcf5ff);
+                p.muted = rgb(0xaf99cc);
+                p.empty_top = rgb(0x33205a);
+                p.empty_bottom = rgb(0x140c27);
+                p.empty_ring = rgb(0x7d60bc);
+                p.empty_plus = rgb(0xc19dff);
+                p.missing_art = rgb(0xc49aff);
+                p.button_top = rgb(0x6134b0);
+                p.button_bottom = rgb(0x26134d);
+                p.button_hover_top = rgb(0x8456cf);
+                p.button_hover_bottom = rgb(0x3c1f68);
+                p.button_press_top = rgb(0x241648);
+                p.button_press_bottom = rgb(0x6c3db8);
+                p.button_disabled_top = rgb(0x3a304c);
+                p.button_disabled_bottom = rgb(0x130f1c);
+                p.button_rim = rgb(0xffd3bd);
+                p.button_shine = rgb(0xe2c4ff);
+                p.scroll_top = rgb(0x3a2864);
+                p.scroll_bottom = rgb(0x140d27);
+                p.scroll_hover_top = rgb(0x7252bf);
+                p.scroll_hover_bottom = rgb(0x261845);
+                p.scroll_press_top = rgb(0x1a1239);
+                p.scroll_press_bottom = rgb(0x0c0719);
+                p.scroll_disabled = rgb(0x6e6087);
+                p.rail_bg = rgb(0x0b0618);
+                p.rail_border = rgb(0x6650a0);
+                p.thumb_top = rgb(0xd19eff);
+                p.thumb_bottom = rgb(0x663eba);
+                p.thumb_outline = rgb(0xf0dbff);
+                p.rail_static = rgb(0x8f68d4);
+                p.status_bg = rgb(0x090512);
+                p.status_outline = rgb(0x6650a0);
+                p.pip_off = rgb(0x261a3c);
+                p.pip_off_border = rgb(0x7b67a3);
+            }
+        }
+        p
+    }
+}
 
 fn neo_gradient(
     out: &mut Vec<SpriteInstance>,
@@ -2419,7 +2907,7 @@ fn neo_border(
     filled(out, [r[0] + r[2] - t, r[1], t, r[3]], tint, alpha);
 }
 
-fn neo_gold_corners(out: &mut Vec<SpriteInstance>, r: [i32; 4], u: f32) {
+fn neo_gold_corners(out: &mut Vec<SpriteInstance>, r: [i32; 4], u: f32, pal: &NeoPalette) {
     let arm = ((18.0 * u).round() as i32)
         .max(8)
         .min(r[2] / 3)
@@ -2430,8 +2918,8 @@ fn neo_gold_corners(out: &mut Vec<SpriteInstance>, r: [i32; 4], u: f32) {
     let mut corner = |x: i32, y: i32, sx: i32, sy: i32| {
         let hx = if sx > 0 { x } else { x - arm };
         let vy = if sy > 0 { y } else { y - arm };
-        filled(out, [hx, y, arm, thick], NEO_GOLD, 0.98);
-        filled(out, [x, vy, thick, arm], NEO_GOLD, 0.98);
+        filled(out, [hx, y, arm, thick], pal.accent, 0.98);
+        filled(out, [x, vy, thick, arm], pal.accent, 0.98);
         filled(
             out,
             [
@@ -2440,7 +2928,7 @@ fn neo_gold_corners(out: &mut Vec<SpriteInstance>, r: [i32; 4], u: f32) {
                 arm.min(thick.max(arm / 3)),
                 bright,
             ],
-            NEO_GOLD_HI,
+            pal.accent_hi,
             0.9,
         );
         filled(
@@ -2451,7 +2939,7 @@ fn neo_gold_corners(out: &mut Vec<SpriteInstance>, r: [i32; 4], u: f32) {
                 bright,
                 arm.min(thick.max(arm / 3)),
             ],
-            NEO_GOLD_HI,
+            pal.accent_hi,
             0.9,
         );
     };
@@ -2461,7 +2949,7 @@ fn neo_gold_corners(out: &mut Vec<SpriteInstance>, r: [i32; 4], u: f32) {
     corner(r[0] + r[2] - pad, r[1] + r[3] - pad, -1, -1);
 }
 
-fn neo_panel(out: &mut Vec<SpriteInstance>, r: [i32; 4], u: f32, alpha: f32) {
+fn neo_panel(out: &mut Vec<SpriteInstance>, r: [i32; 4], u: f32, alpha: f32, pal: &NeoPalette) {
     let p = ((u).round() as i32).max(1);
     let t = ((2.5 * u).round() as i32).max(2);
     let sd = ((3.0 * u).round() as i32).max(2);
@@ -2469,63 +2957,98 @@ fn neo_panel(out: &mut Vec<SpriteInstance>, r: [i32; 4], u: f32, alpha: f32) {
     neo_gradient(
         out,
         r,
-        [0.58, 0.69, 0.81, 0.99 * alpha],
-        [0.14, 0.21, 0.31, 0.99 * alpha],
+        [
+            pal.panel_edge_top[0],
+            pal.panel_edge_top[1],
+            pal.panel_edge_top[2],
+            0.99 * alpha,
+        ],
+        [
+            pal.panel_edge_bottom[0],
+            pal.panel_edge_bottom[1],
+            pal.panel_edge_bottom[2],
+            0.99 * alpha,
+        ],
         12,
     );
     filled(
         out,
         [r[0] + p, r[1] + p, r[2] - 2 * p, p],
-        NEO_STEEL_HI,
+        pal.steel_hi,
         0.82,
     );
     filled(
         out,
         [r[0] + p, r[1] + r[3] - 2 * p, r[2] - 2 * p, p],
-        [0.025, 0.05, 0.09],
+        pal.deep,
         0.9,
     );
     let inner = [r[0] + t, r[1] + t, r[2] - 2 * t, r[3] - 2 * t];
     neo_gradient(
         out,
         inner,
-        [0.085, 0.165, 0.29, 0.95 * alpha],
-        [0.022, 0.052, 0.105, 0.95 * alpha],
+        [
+            pal.panel_top[0],
+            pal.panel_top[1],
+            pal.panel_top[2],
+            0.95 * alpha,
+        ],
+        [
+            pal.panel_bottom[0],
+            pal.panel_bottom[1],
+            pal.panel_bottom[2],
+            0.95 * alpha,
+        ],
         18,
     );
-    outline(out, inner, [0.20, 0.38, 0.62]);
-    neo_gold_corners(out, r, u);
+    outline(out, inner, pal.panel_outline);
+    neo_gold_corners(out, r, u, pal);
 }
 
-fn neo_card(out: &mut Vec<SpriteInstance>, r: [i32; 4], u: f32) {
+fn neo_card(out: &mut Vec<SpriteInstance>, r: [i32; 4], u: f32, pal: &NeoPalette) {
     let p = ((u).round() as i32).max(1);
     let sd = ((2.0 * u).round() as i32).max(1);
     filled(out, [r[0] + sd, r[1] + sd, r[2], r[3]], [0.0; 3], 0.45);
     neo_gradient(
         out,
         r,
-        [0.54, 0.66, 0.79, 0.99],
-        [0.16, 0.24, 0.34, 0.99],
+        [
+            pal.card_edge_top[0],
+            pal.card_edge_top[1],
+            pal.card_edge_top[2],
+            0.99,
+        ],
+        [
+            pal.card_edge_bottom[0],
+            pal.card_edge_bottom[1],
+            pal.card_edge_bottom[2],
+            0.99,
+        ],
         6,
     );
     let inner = [r[0] + p, r[1] + p, r[2] - 2 * p, r[3] - 2 * p];
     neo_gradient(
         out,
         inner,
-        [0.085, 0.155, 0.26, 0.98],
-        [0.022, 0.047, 0.088, 0.98],
+        [pal.card_top[0], pal.card_top[1], pal.card_top[2], 0.98],
+        [
+            pal.card_bottom[0],
+            pal.card_bottom[1],
+            pal.card_bottom[2],
+            0.98,
+        ],
         10,
     );
     filled(
         out,
         [inner[0], inner[1], inner[2], p.max(1)],
-        [0.82, 0.92, 1.0],
+        pal.card_glint,
         0.20,
     );
     filled(
         out,
         [inner[0], inner[1], p.max(1), inner[3]],
-        [0.75, 0.88, 1.0],
+        pal.card_glint,
         0.12,
     );
 }
@@ -2584,20 +3107,25 @@ fn empty_marker_shapes(r: [i32; 4]) -> ([i32; 4], i32, [[i32; 4]; 2]) {
     (ring, ring_thick, bars)
 }
 
-fn neo_empty_marker(out: &mut Vec<SpriteInstance>, r: [i32; 4]) {
+fn neo_empty_marker(out: &mut Vec<SpriteInstance>, r: [i32; 4], pal: &NeoPalette) {
     // The placeholder fills the cameo's tile, then draws an icon-sized ring
     // and plus inside it.
     neo_gradient(
         out,
         r,
-        [0.115, 0.205, 0.335, 0.72],
-        [0.05, 0.095, 0.165, 0.72],
+        [pal.empty_top[0], pal.empty_top[1], pal.empty_top[2], 0.72],
+        [
+            pal.empty_bottom[0],
+            pal.empty_bottom[1],
+            pal.empty_bottom[2],
+            0.72,
+        ],
         8,
     );
     let (ring, ring_thick, bars) = empty_marker_shapes(r);
-    neo_border(out, ring, ring_thick, [0.25, 0.43, 0.65], 0.60);
+    neo_border(out, ring, ring_thick, pal.empty_ring, 0.60);
     for bar in bars {
-        filled(out, bar, [0.33, 0.55, 0.80], 0.72);
+        filled(out, bar, pal.empty_plus, 0.72);
     }
 }
 
@@ -2708,9 +3236,9 @@ fn neo_missing_art_bars(r: [i32; 4]) -> [[i32; 4]; 3] {
     })
 }
 
-fn neo_missing_art(out: &mut Vec<SpriteInstance>, r: [i32; 4]) {
+fn neo_missing_art(out: &mut Vec<SpriteInstance>, r: [i32; 4], pal: &NeoPalette) {
     for bar in neo_missing_art_bars(r) {
-        filled(out, bar, [0.36, 0.58, 0.82], 0.55);
+        filled(out, bar, pal.missing_art, 0.55);
     }
 }
 
@@ -2722,6 +3250,7 @@ fn neo_picture(
     rect: [i32; 4],
     ty: &LoadoutType,
     shade: f32,
+    pal: &NeoPalette,
 ) {
     if let Some(entry) = atlas.and_then(|atlas| atlas.cameo(&ty.id, false)) {
         // Keep the whole cameo and its native proportions inside the card.
@@ -2754,8 +3283,8 @@ fn neo_picture(
             ));
         }
     } else {
-        filled(fills, rect, [0.07, 0.13, 0.21], 1.0);
-        neo_missing_art(fills, rect);
+        filled(fills, rect, pal.card_top, 1.0);
+        neo_missing_art(fills, rect, pal);
     }
 }
 
@@ -2807,6 +3336,8 @@ fn render_remastered(
     let Some(screen) = state.match_state.dropship_screen.as_ref() else {
         return;
     };
+    let pal = NeoPalette::for_theme(screen.theme);
+    let pal = &pal;
     let n = usize::from(screen.draft.dropships());
     let lay = RemasteredLayout::new(size, n);
     let u = lay.scale;
@@ -2838,7 +3369,7 @@ fn render_remastered(
             [0.0, 0.0],
             [size[0] as f32, size[1] as f32],
             (uv_origin, uv_size),
-            [1.0; 3],
+            pal.backdrop_tint,
             1.0,
             0.0,
         ));
@@ -2849,52 +3380,63 @@ fn render_remastered(
             [0.0, 0.0],
             [size[0] as f32, size[1] as f32],
             (bg.uv_origin, bg.uv_size),
-            [0.34, 0.42, 0.55],
+            pal.backdrop_tint,
             1.0,
             0.0,
         ));
     } else {
-        filled(&mut solids, [0, 0, size[0], size[1]], NEO_DEEP, 1.0);
+        filled(&mut solids, [0, 0, size[0], size[1]], pal.deep, 1.0);
+    }
+    if uses_remastered_backdrop {
+        // Theme colour wash over the shared hangar art; Hangar keeps its
+        // original grading (both stops transparent).
+        neo_gradient(
+            &mut solids,
+            [0, 0, size[0], size[1]],
+            pal.wash_top,
+            pal.wash_bottom,
+            24,
+        );
     }
     filled(
         &mut solids,
         [0, 0, size[0], size[1]],
-        NEO_DEEP,
+        pal.deep,
         if uses_remastered_backdrop { 0.10 } else { 0.24 },
     );
     let top_h = ((150.0 * u).round() as i32).max(1);
     neo_gradient(
         &mut solids,
         [0, 0, size[0], top_h],
-        [0.006, 0.014, 0.034, 0.66],
-        [0.006, 0.014, 0.034, 0.0],
+        [pal.shade[0], pal.shade[1], pal.shade[2], 0.66],
+        [pal.shade[0], pal.shade[1], pal.shade[2], 0.0],
         24,
     );
     let bottom_h = ((190.0 * u).round() as i32).max(1);
     neo_gradient(
         &mut solids,
         [0, size[1] - bottom_h, size[0], bottom_h],
-        [0.006, 0.014, 0.034, 0.0],
-        [0.006, 0.014, 0.034, 0.82],
+        [pal.shade[0], pal.shade[1], pal.shade[2], 0.0],
+        [pal.shade[0], pal.shade[1], pal.shade[2], 0.82],
         24,
     );
     let side_w = ((190.0 * u).round() as i32).max(1);
     neo_hgradient(
         &mut solids,
         [0, 0, side_w, size[1]],
-        [0.005, 0.012, 0.03, 0.46],
-        [0.005, 0.012, 0.03, 0.0],
+        [pal.shade[0], pal.shade[1], pal.shade[2], 0.46],
+        [pal.shade[0], pal.shade[1], pal.shade[2], 0.0],
         20,
     );
     neo_hgradient(
         &mut solids,
         [size[0] - side_w, 0, side_w, size[1]],
-        [0.005, 0.012, 0.03, 0.0],
-        [0.005, 0.012, 0.03, 0.46],
+        [pal.shade[0], pal.shade[1], pal.shade[2], 0.0],
+        [pal.shade[0], pal.shade[1], pal.shade[2], 0.46],
         20,
     );
 
-    // Header: beveled navy plate, gold underline, wing crest and fleet pips.
+    // Header: themed beveled plate, accent underline, wing crest and fleet pips.
     let head = lay.header;
     let hp = ((u).round() as i32).max(1);
     let hi = ((2.0 * u).round() as i32).max(2);
@@ -2912,8 +3454,18 @@ fn render_remastered(
     neo_gradient(
         &mut solids,
         head,
-        [0.62, 0.73, 0.85, 1.0],
-        [0.14, 0.22, 0.32, 1.0],
+        [
+            pal.header_edge_top[0],
+            pal.header_edge_top[1],
+            pal.header_edge_top[2],
+            1.0,
+        ],
+        [
+            pal.header_edge_bottom[0],
+            pal.header_edge_bottom[1],
+            pal.header_edge_bottom[2],
+            1.0,
+        ],
         12,
     );
     let head_inner = [
@@ -2925,14 +3477,24 @@ fn render_remastered(
     neo_gradient(
         &mut solids,
         head_inner,
-        [0.11, 0.29, 0.58, 0.98],
-        [0.020, 0.062, 0.145, 0.98],
+        [
+            pal.header_top[0],
+            pal.header_top[1],
+            pal.header_top[2],
+            0.98,
+        ],
+        [
+            pal.header_bottom[0],
+            pal.header_bottom[1],
+            pal.header_bottom[2],
+            0.98,
+        ],
         18,
     );
     filled(
         &mut solids,
         [head_inner[0], head_inner[1], head_inner[2], hp.max(1)],
-        [0.38, 0.80, 1.0],
+        pal.header_shine,
         0.75,
     );
     filled(
@@ -2943,7 +3505,7 @@ fn render_remastered(
             head[2],
             ((2.0 * u).round() as i32).max(1),
         ],
-        NEO_GOLD,
+        pal.accent,
         0.95,
     );
     // Wing crest tile.
@@ -2962,17 +3524,22 @@ fn render_remastered(
             tile[2] + hp * 2,
             tile[3] + hp * 2,
         ],
-        NEO_GOLD,
+        pal.accent,
         0.9,
     );
     neo_gradient(
         &mut solids,
         tile,
-        [0.10, 0.26, 0.52, 1.0],
-        [0.025, 0.07, 0.16, 1.0],
+        [pal.crest_top[0], pal.crest_top[1], pal.crest_top[2], 1.0],
+        [
+            pal.crest_bottom[0],
+            pal.crest_bottom[1],
+            pal.crest_bottom[2],
+            1.0,
+        ],
         8,
     );
-    outline(&mut solids, tile, [0.6, 0.82, 1.0]);
+    outline(&mut solids, tile, pal.crest_border);
     let cx = tile[0] + tile[2] / 2;
     let cy = tile[1] + tile[3] / 2;
     let core_w = ((6.0 * u).round() as i32).max(3);
@@ -2980,7 +3547,7 @@ fn render_remastered(
     filled(
         &mut solids,
         [cx - core_w / 2, cy - core_h / 2, core_w, core_h],
-        NEO_STEEL_HI,
+        pal.steel_hi,
         0.98,
     );
     for row in 0..4 {
@@ -2991,13 +3558,13 @@ fn render_remastered(
         filled(
             &mut solids,
             [cx - core_w / 2 - 2 - len, y, len, thickness],
-            NEO_STEEL_HI,
+            pal.steel_hi,
             alpha,
         );
         filled(
             &mut solids,
             [cx + core_w / 2 + 2, y, len, thickness],
-            NEO_STEEL_HI,
+            pal.steel_hi,
             alpha,
         );
     }
@@ -3009,7 +3576,7 @@ fn render_remastered(
             (6.0 * u) as i32,
             (6.0 * u) as i32,
         ],
-        NEO_GOLD_HI,
+        pal.accent_hi,
         0.95,
     );
     // Gold leaf under the title and fleet strength pips at the right.
@@ -3035,7 +3602,7 @@ fn render_remastered(
         title_x,
         title_y,
         title_scale,
-        NEO_TEXT,
+        pal.text,
         TextWeight::Bold,
     );
     let title_rule_y =
@@ -3049,11 +3616,101 @@ fn render_remastered(
                 ((270.0 * u).round() as i32).min(head[2] / 2),
                 ((u).round() as i32).max(1),
             ],
-            [0.22, 0.62, 1.0, 0.9],
-            [0.10, 0.30, 0.62, 0.0],
+            [pal.focus[0], pal.focus[1], pal.focus[2], 0.9],
+            [
+                pal.focus[0] * 0.45,
+                pal.focus[1] * 0.45,
+                pal.focus[2] * 0.45,
+                0.0,
+            ],
             12,
         );
     }
+    // Theme selector: STYLE <current name> and five clickable swatches
+    // (T cycles them, keys 1-5 pick one directly).
+    let strip = lay.theme_strip;
+    let label_scale = 0.80 * u;
+    let label_y =
+        strip[1] + (strip[3] - (renderer.bit_font.cell_height() * label_scale).round() as i32) / 2;
+    neo_text_weighted(
+        &mut texts,
+        renderer,
+        "STYLE",
+        strip[0],
+        label_y,
+        label_scale,
+        pal.muted,
+        TextWeight::Bold,
+    );
+    let style_w = (renderer
+        .bit_font
+        .text_width_weighted("STYLE", TextWeight::Bold) as f32
+        * label_scale)
+        .round() as i32;
+    neo_text_weighted(
+        &mut texts,
+        renderer,
+        screen.theme.as_str(),
+        strip[0] + style_w + (8.0 * u).round() as i32,
+        label_y,
+        label_scale,
+        pal.accent_hi,
+        TextWeight::Bold,
+    );
+    for (i, swatch) in lay.theme_swatches.iter().enumerate() {
+        let Some(theme) = DropshipRemasteredTheme::ALL.get(i) else {
+            continue;
+        };
+        let swatch_pal = NeoPalette::for_theme(*theme);
+        let selected = *theme == screen.theme;
+        let hovered = contains(*swatch, screen.cursor) && screen.drag.is_none();
+        let pad = ((2.0 * u).round() as i32).max(1);
+        let face = [
+            swatch[0] + pad,
+            swatch[1] + pad,
+            (swatch[2] - 2 * pad).max(1),
+            (swatch[3] - 2 * pad).max(1),
+        ];
+        filled(
+            &mut solids,
+            [swatch[0] + pad, swatch[1] + pad + 1, face[2], face[3]],
+            [0.0; 3],
+            0.45,
+        );
+        neo_gradient(
+            &mut solids,
+            face,
+            [
+                swatch_pal.accent[0],
+                swatch_pal.accent[1],
+                swatch_pal.accent[2],
+                1.0,
+            ],
+            [
+                swatch_pal.deep[0],
+                swatch_pal.deep[1],
+                swatch_pal.deep[2],
+                1.0,
+            ],
+            6,
+        );
+        let edge = if hovered {
+            swatch_pal.focus
+        } else {
+            swatch_pal.steel
+        };
+        neo_border(
+            &mut solids,
+            face,
+            ((1.0 * u).round() as i32).max(1),
+            edge,
+            if hovered { 0.95 } else { 0.60 },
+        );
+        if selected {
+            neo_highlight_frame(&mut solids, *swatch, swatch_pal.accent_hi, 0.85, u);
+        }
+    }
+
     let pip_w = ((20.0 * u).round() as i32).max(10);
     let pip_h = ((5.0 * u).round() as i32).max(3);
     let pip_gap = ((7.0 * u).round() as i32).max(4);
@@ -3063,22 +3720,22 @@ fn render_remastered(
     for i in 0..3usize {
         let r = [pip_x + i as i32 * (pip_w + pip_gap), pip_y, pip_w, pip_h];
         if i < n {
-            filled(&mut solids, r, NEO_GOLD, 0.98);
+            filled(&mut solids, r, pal.accent, 0.98);
             filled(
                 &mut solids,
                 [r[0] + 1, r[1] + 1, (r[2] - 2).max(1), 1.max(pip_h / 3)],
-                NEO_GOLD_HI,
+                pal.accent_hi,
                 0.9,
             );
         } else {
-            filled(&mut solids, r, [0.08, 0.13, 0.20], 0.9);
-            neo_border(&mut solids, r, 1, [0.32, 0.44, 0.58], 0.8);
+            filled(&mut solids, r, pal.pip_off, 0.9);
+            neo_border(&mut solids, r, 1, pal.pip_off_border, 0.8);
         }
     }
 
     // Dropship bays, slot cards and unit labels.
     for group in &lay.groups {
-        neo_panel(&mut solids, *group, u, 0.97);
+        neo_panel(&mut solids, *group, u, 0.97, pal);
     }
     let hovered_list = screen
         .hovered_cameo
@@ -3089,7 +3746,7 @@ fn render_remastered(
             continue;
         };
         let ty = screen.draft.slots().get(k).cloned().flatten();
-        neo_card(&mut solids, *card, u);
+        neo_card(&mut solids, *card, u, pal);
         let highlight = if let (Some(keys), Some(rules)) = (keys, rules) {
             slot_highlight(
                 &screen.draft,
@@ -3116,25 +3773,36 @@ fn render_remastered(
                 *image,
                 &ty,
                 if fixed { 0.48 } else { 1.0 },
+                pal,
             );
         } else {
-            neo_empty_marker(&mut solids, *image);
+            neo_empty_marker(&mut solids, *image, pal);
         }
     }
 
     // Unit catalog tray.
     let cat = lay.catalog;
     let cp = ((u).round() as i32).max(1);
-    neo_panel(&mut solids, cat, u, 0.97);
+    neo_panel(&mut solids, cat, u, 0.97, pal);
     // Tech header strip (no locale-dependent caption).
     neo_gradient(
         &mut solids,
         lay.catalog_header,
-        [0.13, 0.32, 0.60, 0.90],
-        [0.035, 0.10, 0.20, 0.90],
+        [
+            pal.catalog_top[0],
+            pal.catalog_top[1],
+            pal.catalog_top[2],
+            0.90,
+        ],
+        [
+            pal.catalog_bottom[0],
+            pal.catalog_bottom[1],
+            pal.catalog_bottom[2],
+            0.90,
+        ],
         8,
     );
-    outline(&mut solids, lay.catalog_header, [0.26, 0.48, 0.74]);
+    outline(&mut solids, lay.catalog_header, pal.catalog_outline);
     let ch_h = lay.catalog_header[3];
     let ch_cx = lay.catalog_header[0] + lay.catalog_header[2] / 2;
     let ch_cy = lay.catalog_header[1] + ch_h / 2;
@@ -3146,7 +3814,7 @@ fn render_remastered(
             (60.0 * u) as i32,
             ((u).round() as i32).max(1),
         ],
-        NEO_CYAN,
+        pal.focus,
         0.85,
     );
     for side in [-1, 1] {
@@ -3160,7 +3828,7 @@ fn render_remastered(
                     w,
                     ((2.0 * u).round() as i32).max(1),
                 ],
-                NEO_STEEL_HI,
+                pal.steel_hi,
                 0.85,
             );
         }
@@ -3173,7 +3841,7 @@ fn render_remastered(
             (6.0 * u) as i32,
             (6.0 * u) as i32,
         ],
-        NEO_GOLD_HI,
+        pal.accent_hi,
         0.95,
     );
 
@@ -3189,28 +3857,25 @@ fn render_remastered(
         (lay.down, Hit::Down, false, can_down),
     ] {
         let (hovered, pressed) = button_state(hit, enabled);
+        let (top, bottom) = if pressed {
+            (pal.scroll_press_top, pal.scroll_press_bottom)
+        } else if hovered {
+            (pal.scroll_hover_top, pal.scroll_hover_bottom)
+        } else {
+            (pal.scroll_top, pal.scroll_bottom)
+        };
         neo_gradient(
             &mut solids,
             r,
-            if pressed {
-                [0.06, 0.14, 0.28, 1.0]
-            } else if hovered {
-                [0.18, 0.39, 0.68, 1.0]
-            } else {
-                [0.12, 0.22, 0.37, 1.0]
-            },
-            if pressed {
-                [0.025, 0.07, 0.14, 1.0]
-            } else {
-                [0.035, 0.09, 0.17, 1.0]
-            },
+            [top[0], top[1], top[2], 1.0],
+            [bottom[0], bottom[1], bottom[2], 1.0],
             6,
         );
         neo_border(
             &mut solids,
             r,
             cp,
-            if hovered { NEO_CYAN } else { NEO_STEEL },
+            if hovered { pal.focus } else { pal.steel },
             0.9,
         );
         neo_chevron(
@@ -3219,16 +3884,16 @@ fn render_remastered(
             up,
             u,
             if enabled {
-                if hovered { NEO_CYAN } else { NEO_STEEL_HI }
+                if hovered { pal.focus } else { pal.steel_hi }
             } else {
-                [0.28, 0.36, 0.46]
+                pal.scroll_disabled
             },
             if enabled { 0.95 } else { 0.55 },
         );
     }
     // Rail and proportional thumb.
-    filled(&mut solids, lay.rail, [0.025, 0.055, 0.10], 0.95);
-    neo_border(&mut solids, lay.rail, 1, [0.20, 0.35, 0.52], 0.85);
+    filled(&mut solids, lay.rail, pal.rail_bg, 0.95);
+    neo_border(&mut solids, lay.rail, 1, pal.rail_border, 0.85);
     let total = screen.candidates.len().max(1);
     if total > screen.visible_count() {
         let max_top = total - screen.visible_count();
@@ -3248,11 +3913,16 @@ fn render_remastered(
         neo_gradient(
             &mut solids,
             thumb,
-            [0.38, 0.70, 0.98, 0.98],
-            [0.12, 0.36, 0.68, 0.98],
+            [pal.thumb_top[0], pal.thumb_top[1], pal.thumb_top[2], 0.98],
+            [
+                pal.thumb_bottom[0],
+                pal.thumb_bottom[1],
+                pal.thumb_bottom[2],
+                0.98,
+            ],
             6,
         );
-        outline(&mut solids, thumb, [0.68, 0.90, 1.0]);
+        outline(&mut solids, thumb, pal.thumb_outline);
     } else {
         let thumb = [
             lay.rail[0] - (2.0 * u) as i32,
@@ -3260,7 +3930,7 @@ fn render_remastered(
             lay.rail[2] + (4.0 * u) as i32,
             lay.rail[3],
         ];
-        filled(&mut solids, thumb, [0.22, 0.48, 0.78], 0.9);
+        filled(&mut solids, thumb, pal.rail_static, 0.9);
     }
 
     for i in 0..8 {
@@ -3268,9 +3938,9 @@ fn render_remastered(
         else {
             continue;
         };
-        neo_card(&mut solids, *card, u);
+        neo_card(&mut solids, *card, u, pal);
         let Some(ty) = screen.candidate(i) else {
-            neo_empty_marker(&mut solids, *image);
+            neo_empty_marker(&mut solids, *image, pal);
             continue;
         };
         if let (Some(keys), Some(rules)) = (keys, rules)
@@ -3293,12 +3963,13 @@ fn render_remastered(
             *image,
             ty,
             if dim { 0.48 } else { 1.0 },
+            pal,
         );
     }
 
     // Command bar: credits, Continue button and status.
     let bar = lay.bottom;
-    neo_panel(&mut solids, bar, u, 0.98);
+    neo_panel(&mut solids, bar, u, 0.98, pal);
     let separator_x = lay.credits[0] - (14.0 * u).round() as i32;
     filled(
         &mut solids,
@@ -3308,7 +3979,7 @@ fn render_remastered(
             ((u).round() as i32).max(1),
             bar[3] - (32.0 * u) as i32,
         ],
-        NEO_STEEL,
+        pal.steel,
         0.45,
     );
     let credits = dropship_text(strings, "TXT_DROPSHIP_CREDITS", "Credits: %d")
@@ -3346,7 +4017,7 @@ fn render_remastered(
         credit_x,
         credit_y,
         credit_scale,
-        NEO_GOLD_HI,
+        pal.accent_hi,
         TextWeight::Bold,
     );
 
@@ -3365,27 +4036,86 @@ fn render_remastered(
         [0.0; 3],
         0.55,
     );
+    let outer_top = if hovered_continue && !disabled_continue {
+        pal.accent_hi
+    } else {
+        pal.accent
+    };
+    let outer_bottom = [
+        pal.accent[0] * 0.43,
+        pal.accent[1] * 0.38,
+        pal.accent[2] * 0.22,
+        1.0,
+    ];
     neo_gradient(
         &mut solids,
         cr,
-        if hovered_continue && !disabled_continue {
-            [1.0, 0.90, 0.52, 1.0]
-        } else {
-            [0.88, 0.66, 0.27, 1.0]
-        },
-        [0.40, 0.25, 0.06, 1.0],
+        [outer_top[0], outer_top[1], outer_top[2], 1.0],
+        outer_bottom,
         8,
     );
     let cb = ((3.0 * u).round() as i32).max(2);
     let cr_inner = [cr[0] + cb, cr[1] + cb, cr[2] - 2 * cb, cr[3] - 2 * cb];
     let (blue_top, blue_bottom) = if disabled_continue {
-        ([0.18, 0.25, 0.34, 0.98], [0.055, 0.085, 0.135, 0.98])
+        (
+            [
+                pal.button_disabled_top[0],
+                pal.button_disabled_top[1],
+                pal.button_disabled_top[2],
+                0.98,
+            ],
+            [
+                pal.button_disabled_bottom[0],
+                pal.button_disabled_bottom[1],
+                pal.button_disabled_bottom[2],
+                0.98,
+            ],
+        )
     } else if pressed_continue {
-        ([0.035, 0.12, 0.30, 0.98], [0.11, 0.30, 0.62, 0.98])
+        (
+            [
+                pal.button_press_top[0],
+                pal.button_press_top[1],
+                pal.button_press_top[2],
+                0.98,
+            ],
+            [
+                pal.button_press_bottom[0],
+                pal.button_press_bottom[1],
+                pal.button_press_bottom[2],
+                0.98,
+            ],
+        )
     } else if hovered_continue {
-        ([0.18, 0.48, 0.94, 0.98], [0.055, 0.21, 0.54, 0.98])
+        (
+            [
+                pal.button_hover_top[0],
+                pal.button_hover_top[1],
+                pal.button_hover_top[2],
+                0.98,
+            ],
+            [
+                pal.button_hover_bottom[0],
+                pal.button_hover_bottom[1],
+                pal.button_hover_bottom[2],
+                0.98,
+            ],
+        )
     } else {
-        ([0.11, 0.35, 0.76, 0.98], [0.035, 0.145, 0.40, 0.98])
+        (
+            [
+                pal.button_top[0],
+                pal.button_top[1],
+                pal.button_top[2],
+                0.98,
+            ],
+            [
+                pal.button_bottom[0],
+                pal.button_bottom[1],
+                pal.button_bottom[2],
+                0.98,
+            ],
+        )
     };
     neo_gradient(&mut solids, cr_inner, blue_top, blue_bottom, 10);
     filled(
@@ -3396,10 +4126,10 @@ fn render_remastered(
             cr_inner[2] - 2 * cb,
             cb.max(1),
         ],
-        [0.62, 0.90, 1.0],
+        pal.button_shine,
         if disabled_continue { 0.20 } else { 0.65 },
     );
-    neo_border(&mut solids, cr, 1, [0.98, 0.86, 0.48], 0.85);
+    neo_border(&mut solids, cr, 1, pal.button_rim, 0.85);
     let continue_label = dropship_text(strings, "TXT_DROPSHIP_CONTINUE", "Continue");
     let continue_scale = neo_fit_scale(
         renderer,
@@ -3429,9 +4159,9 @@ fn render_remastered(
         continue_y,
         continue_scale,
         if disabled_continue {
-            NEO_MUTED
+            pal.muted
         } else {
-            NEO_TEXT
+            pal.text
         },
         TextWeight::Bold,
     );
@@ -3452,9 +4182,9 @@ fn render_remastered(
         hint_y,
         hint_scale,
         if hovered_continue && !disabled_continue {
-            NEO_GOLD_HI
+            pal.accent_hi
         } else {
-            NEO_GOLD
+            pal.accent
         },
         TextWeight::Regular,
     );
@@ -3466,28 +4196,28 @@ fn render_remastered(
         .filter(|_| now < screen.edit_status_until_ms)
         .cloned();
     let status_parts: Option<(String, [f32; 3], bool)> = edit_status
-        .map(|text| (text, NEO_GOLD_HI, false))
+        .map(|text| (text, pal.accent_hi, false))
         .or_else(|| match &wait_now {
             Some(Wait::Choosing(Some(seconds))) => {
-                Some((format!("Choose your units: {seconds}"), NEO_CYAN, false))
+                Some((format!("Choose your units: {seconds}"), pal.focus, false))
             }
             Some(Wait::Others { pending, seconds }) => Some((
                 match seconds {
                     Some(seconds) => format!("Ready, waiting for {pending} players: {seconds}"),
                     None => format!("Ready, waiting for {pending} players"),
                 },
-                NEO_CYAN,
+                pal.focus,
                 false,
             )),
             Some(Wait::Starting(seconds)) => {
-                Some((format!("Starting in {seconds}"), NEO_GOLD_HI, true))
+                Some((format!("Starting in {seconds}"), pal.accent_hi, true))
             }
             _ => None,
         });
     if let Some((status, color, starting)) = status_parts {
         let sr = lay.status;
-        filled(&mut solids, sr, [0.012, 0.026, 0.052], 0.55);
-        outline(&mut solids, sr, [0.18, 0.30, 0.44]);
+        filled(&mut solids, sr, pal.status_bg, 0.55);
+        outline(&mut solids, sr, pal.status_outline);
         filled(
             &mut solids,
             [sr[0], sr[1], ((3.0 * u).round() as i32).max(2), sr[3]],
@@ -3532,8 +4262,13 @@ fn render_remastered(
                 sr[2] - (220.0 * u) as i32,
                 1.max((u / 2.0).round() as i32),
             ],
-            [0.22, 0.52, 0.82, 0.50],
-            [0.12, 0.28, 0.46, 0.0],
+            [pal.focus[0], pal.focus[1], pal.focus[2], 0.50],
+            [
+                pal.focus[0] * 0.55,
+                pal.focus[1] * 0.55,
+                pal.focus[2] * 0.55,
+                0.0,
+            ],
             14,
         );
         filled(
@@ -3544,7 +4279,7 @@ fn render_remastered(
                 (6.0 * u) as i32,
                 (6.0 * u) as i32,
             ],
-            NEO_GOLD,
+            pal.accent,
             0.85,
         );
     }
@@ -3597,7 +4332,7 @@ fn render_remastered(
                 list_x,
                 y,
                 line_scale,
-                if ready { [0.40, 0.95, 0.58] } else { NEO_TEXT },
+                if ready { [0.40, 0.95, 0.58] } else { pal.text },
                 TextWeight::Bold,
             );
         }
@@ -3621,6 +4356,7 @@ fn render_remastered(
             rect,
             &drag.ty,
             0.5,
+            pal,
         );
     }
     let hovered = hovered_list.cloned().or_else(|| {
@@ -4089,6 +4825,7 @@ mod tests {
             committed_at_ms: 0,
             column: None,
             remastered: false,
+            theme: DropshipRemasteredTheme::default(),
             remastered_art: None,
             hangar_scale: 1,
         };
@@ -4430,6 +5167,16 @@ mod tests {
         assert_eq!(l.hit(centre(l.down), 2), Some(Hit::Down));
         assert_eq!(l.hit(centre(l.continue_button), 2), Some(Hit::Continue));
         assert_eq!(l.hit(centre(l.hint), 2), Some(Hit::Continue));
+        assert_eq!(l.theme_swatches.len(), DropshipRemasteredTheme::ALL.len());
+        for (i, swatch) in l.theme_swatches.iter().enumerate() {
+            assert!(swatch[0] >= l.header[0] && swatch[0] + swatch[2] <= l.header[0] + l.header[2]);
+            assert!(swatch[1] >= l.header[1] && swatch[1] + swatch[3] <= l.header[1] + l.header[3]);
+            assert!(
+                swatch[0] >= l.theme_strip[0]
+                    && swatch[0] + swatch[2] <= l.theme_strip[0] + l.theme_strip[2]
+            );
+            assert_eq!(l.hit(centre(*swatch), 2), Some(Hit::Theme(i)));
+        }
         assert_eq!(l.hit([500, 200], 2), None);
         assert!(l.over_list(centre(l.catalog_cards[3])));
         assert!(!l.over_list(centre(l.slots[0])));
@@ -4612,7 +5359,7 @@ mod tests {
             assert!(ring_thick >= 1);
             // Drawing the placeholder covers exactly the cameo tile.
             let mut solids = Vec::new();
-            neo_empty_marker(&mut solids, image);
+            neo_empty_marker(&mut solids, image, &NeoPalette::hangar());
             let (mut min_x, mut min_y) = (f32::INFINITY, f32::INFINITY);
             let (mut max_x, mut max_y) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
             for sprite in &solids {
@@ -4625,6 +5372,63 @@ mod tests {
             assert!((min_y - image[1] as f32).abs() < 1e-3);
             assert!((max_x - (image[0] + image[2]) as f32).abs() < 1e-3);
             assert!((max_y - (image[1] + image[3]) as f32).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn remastered_themes_are_distinct_and_switchable_live() {
+        let size = [1024, 768];
+        let (mut s, keys, rules) = screen(2000);
+        s.remastered = true;
+        assert_eq!(s.theme, DropshipRemasteredTheme::Hangar);
+        let l = RemasteredLayout::new(size, 2);
+        let at = |s: &mut DropshipScreen, p, down| s.pointer(p, size, down, &keys, &rules);
+        // Clicking a header swatch picks that theme and names it in the status bar.
+        let verdant = centre(l.theme_swatches[3]);
+        at(&mut s, verdant, Some(true));
+        at(&mut s, verdant, Some(false));
+        assert_eq!(s.theme, DropshipRemasteredTheme::Verdant);
+        assert_eq!(s.edit_status.as_deref(), Some("Theme: Verdant (4/5)"));
+        assert!(s.draft.slots().iter().all(Option::is_none));
+        // T / cycle wraps around all five; keys 1-5 pick one directly.
+        s.cycle_remastered_theme(1);
+        assert_eq!(s.theme, DropshipRemasteredTheme::Royal);
+        s.cycle_remastered_theme(1);
+        assert_eq!(s.theme, DropshipRemasteredTheme::Hangar);
+        s.cycle_remastered_theme(-1);
+        assert_eq!(s.theme, DropshipRemasteredTheme::Royal);
+        s.select_theme_index(2);
+        assert_eq!(s.theme, DropshipRemasteredTheme::Crimson);
+        assert_eq!(s.edit_status.as_deref(), Some("Theme: Crimson (3/5)"));
+        // Swatches stay live on the locked countdown screen.
+        s.committed = true;
+        let arctic = centre(l.theme_swatches[1]);
+        at(&mut s, arctic, Some(true));
+        at(&mut s, arctic, Some(false));
+        assert_eq!(s.theme, DropshipRemasteredTheme::Arctic);
+        // Classic (and other missing theme indices) never change.
+        let (mut classic, keys, rules) = screen(2000);
+        let swatch = centre(l.theme_swatches[4]);
+        classic.pointer(swatch, size, Some(true), &keys, &rules);
+        classic.pointer(swatch, size, Some(false), &keys, &rules);
+        classic.select_theme_index(2);
+        classic.cycle_remastered_theme(1);
+        assert_eq!(classic.theme, DropshipRemasteredTheme::Hangar);
+        s.select_theme_index(5);
+        assert_eq!(s.theme, DropshipRemasteredTheme::Arctic);
+        // Five distinct palettes, each with readable text on its panels.
+        for (i, theme) in DropshipRemasteredTheme::ALL.iter().enumerate() {
+            let pal = NeoPalette::for_theme(*theme);
+            let luma = |c: [f32; 3]| c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+            assert!(luma(pal.text) - luma(pal.panel_top) > 0.45, "{theme:?}");
+            assert!(luma(pal.text) - luma(pal.card_top) > 0.45, "{theme:?}");
+            assert!(luma(pal.accent_hi) > luma(pal.accent), "{theme:?}");
+            for other in &DropshipRemasteredTheme::ALL[i + 1..] {
+                let o = NeoPalette::for_theme(*other);
+                assert_ne!(pal.backdrop_tint, o.backdrop_tint);
+                assert_ne!(pal.panel_top, o.panel_top);
+                assert_ne!(pal.accent, o.accent);
+            }
         }
     }
 

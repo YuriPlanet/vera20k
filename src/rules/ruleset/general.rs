@@ -21,6 +21,97 @@ pub const DROPSHIP_COUNTDOWN_DEFAULT: i32 = 60;
 /// `[General] DropshipStartCountdown=` when absent.
 pub const DROPSHIP_START_COUNTDOWN_DEFAULT: i32 = 5;
 
+/// VERA: the five visual themes for `[General] DropshipStyle=Remastered`
+/// ([docs/en/dropship-loadout.md]). The chosen theme changes only colours
+/// and the backdrop grade, never the layout or gameplay rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DropshipRemasteredTheme {
+    /// Navy, steel and gold, the original Remastered look.
+    #[default]
+    Hangar,
+    /// Frosted ice blue and cyan.
+    Arctic,
+    /// Charcoal and ember orange.
+    Crimson,
+    /// Forest green and brass.
+    Verdant,
+    /// Midnight indigo and rose gold.
+    Royal,
+}
+
+impl DropshipRemasteredTheme {
+    /// In selection order (the header swatches and keys 1-5).
+    pub const ALL: [Self; 5] = [
+        Self::Hangar,
+        Self::Arctic,
+        Self::Crimson,
+        Self::Verdant,
+        Self::Royal,
+    ];
+
+    pub fn from_ini_value(value: &str) -> Self {
+        if value.eq_ignore_ascii_case("Arctic")
+            || value.eq_ignore_ascii_case("Ice")
+            || value.eq_ignore_ascii_case("Frost")
+        {
+            Self::Arctic
+        } else if value.eq_ignore_ascii_case("Crimson")
+            || value.eq_ignore_ascii_case("Ember")
+            || value.eq_ignore_ascii_case("Red")
+        {
+            Self::Crimson
+        } else if value.eq_ignore_ascii_case("Verdant")
+            || value.eq_ignore_ascii_case("Jungle")
+            || value.eq_ignore_ascii_case("Forest")
+            || value.eq_ignore_ascii_case("Green")
+        {
+            Self::Verdant
+        } else if value.eq_ignore_ascii_case("Royal")
+            || value.eq_ignore_ascii_case("Violet")
+            || value.eq_ignore_ascii_case("Amethyst")
+            || value.eq_ignore_ascii_case("Purple")
+        {
+            Self::Royal
+        } else {
+            Self::Hangar
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Hangar => "Hangar",
+            Self::Arctic => "Arctic",
+            Self::Crimson => "Crimson",
+            Self::Verdant => "Verdant",
+            Self::Royal => "Royal",
+        }
+    }
+
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Hangar => 0,
+            Self::Arctic => 1,
+            Self::Crimson => 2,
+            Self::Verdant => 3,
+            Self::Royal => 4,
+        }
+    }
+
+    pub const fn from_index(index: usize) -> Self {
+        match index {
+            0 => Self::Hangar,
+            1 => Self::Arctic,
+            2 => Self::Crimson,
+            3 => Self::Verdant,
+            _ => Self::Royal,
+        }
+    }
+
+    pub const fn next(self) -> Self {
+        Self::from_index((self.index() + 1) % Self::ALL.len())
+    }
+}
+
 /// Global gameplay constants from `[General]` that affect vision, gap generators, etc.
 #[derive(Debug, Clone)]
 pub struct GeneralRules {
@@ -659,6 +750,9 @@ pub struct GeneralRules {
     /// hangar layout, with one framed bay per dropship and a unit catalog.
     /// Mutually exclusive with `dropship_sidebar`.
     pub dropship_remastered: bool,
+    /// VERA: `[General] DropshipRemasteredTheme=` (default `Hangar`): one
+    /// of the five Remastered colour themes; affects presentation only.
+    pub dropship_remastered_theme: DropshipRemasteredTheme,
     /// `[General] HoverHeight=`, Rules+0x5CC: the Hover altitude controller's
     /// cruise height in leptons (0x00513D20). Constructor 120 (0x00665E2B).
     pub hover_height: i32,
@@ -2647,6 +2741,7 @@ impl Default for GeneralRules {
             dropship_countdown: DROPSHIP_COUNTDOWN_DEFAULT,
             dropship_sidebar: false,
             dropship_remastered: false,
+            dropship_remastered_theme: DropshipRemasteredTheme::Hangar,
             dropship_start_countdown: DROPSHIP_START_COUNTDOWN_DEFAULT,
             // Rules constructor 0x00665E2B..0x00665E81.
             hover_height: 120,
@@ -3478,6 +3573,11 @@ impl GeneralRules {
             .unwrap_or_else(|| "Classic".into());
         let dropship_sidebar = dropship_style.eq_ignore_ascii_case("Sidebar");
         let dropship_remastered = dropship_style.eq_ignore_ascii_case("Remastered");
+        let dropship_remastered_theme = DropshipRemasteredTheme::from_ini_value(
+            &general_section
+                .map(|s| s.read_string("DropshipRemasteredTheme", "Hangar", 32))
+                .unwrap_or_else(|| "Hangar".into()),
+        );
         let dropship_countdown = general_section.map_or(DROPSHIP_COUNTDOWN_DEFAULT, |s| {
             s.read_int("DropshipCountdown", DROPSHIP_COUNTDOWN_DEFAULT)
                 .clamp(5, 300)
@@ -3772,6 +3872,7 @@ impl GeneralRules {
                 dropship_start_countdown,
                 dropship_sidebar,
                 dropship_remastered,
+                dropship_remastered_theme,
                 condition_yellow: condition_yellow_native,
                 condition_yellow_terrain: condition_yellow_terrain_native,
                 tibtree_is_passable: tibtree_is_passable_native,
@@ -4197,6 +4298,7 @@ impl GeneralRules {
             dropship_start_countdown,
             dropship_sidebar,
             dropship_remastered,
+            dropship_remastered_theme,
             npatch_enabled,
             ares_enabled,
             kratos_enabled,

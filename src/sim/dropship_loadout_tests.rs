@@ -355,6 +355,48 @@ fn the_style_key_layers_from_rules_to_mode_to_map() {
     assert_eq!(sidebar(&remastered), (false, true, false));
 }
 
+#[test]
+fn remastered_theme_key_reads_five_themes_and_aliases() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::DropshipRemasteredTheme as Theme;
+    let theme = |general: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!("{RULES}[General]\n{general}")))
+            .unwrap()
+            .general
+            .dropship_remastered_theme
+    };
+    assert_eq!(theme(""), Theme::Hangar);
+    assert_eq!(
+        theme("DropshipStyle=Remastered\nDropshipRemasteredTheme=hangar\n"),
+        Theme::Hangar
+    );
+    assert_eq!(theme("DropshipRemasteredTheme=Arctic\n"), Theme::Arctic);
+    assert_eq!(theme("DropshipRemasteredTheme=crimson\n"), Theme::Crimson);
+    assert_eq!(theme("DropshipRemasteredTheme=JUNGLE\n"), Theme::Verdant);
+    assert_eq!(theme("DropshipRemasteredTheme=royal\n"), Theme::Royal);
+    assert_eq!(
+        theme("DropshipRemasteredTheme=not-a-theme\n"),
+        Theme::Hangar
+    );
+    assert_eq!(Theme::ALL.len(), 5);
+    for (i, t) in Theme::ALL.iter().enumerate() {
+        assert_eq!(Theme::from_index(i), *t);
+        assert_eq!(t.index(), i);
+        assert_eq!(t.next(), Theme::ALL[(i + 1) % Theme::ALL.len()]);
+        assert_eq!(Theme::from_ini_value(t.as_str()), *t);
+    }
+    // A mode layer overrides the mod's rules choice, like the style key.
+    let mut layers = RulesLayerStack::new(IniFile::from_str(&format!(
+        "{RULES}[General]\nDropshipStyle=Remastered\nDropshipRemasteredTheme=Arctic\n"
+    )));
+    layers.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str("[General]\nDropshipRemasteredTheme=Crimson\n"),
+    );
+    let merged = RuleSet::from_rules_layers(&layers).unwrap();
+    assert_eq!(merged.general.dropship_remastered_theme, Theme::Crimson);
+}
+
 /// Two human players in a phase, the rules' wait keys from `general`.
 fn phase_world(general: &str) -> (Simulation, RuleSet, InternedId, InternedId) {
     let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
