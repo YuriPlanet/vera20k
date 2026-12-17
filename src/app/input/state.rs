@@ -172,58 +172,9 @@ impl PreparedSavedLocalView {
     }
 }
 
-/// Closed client owner for the battlefield band-box drag state, keeping
-/// `crate::sim::selection::SelectionState` behind private fields on
-/// `MatchInputState`.
-#[derive(Debug, Default)]
-pub struct BandBoxState {
-    inner: crate::sim::selection::SelectionState,
-}
-
-impl BandBoxState {
-    pub fn new() -> Self {
-        Self {
-            inner: crate::sim::selection::SelectionState::new(),
-        }
-    }
-
-    pub fn begin_drag(&mut self, x: f32, y: f32) {
-        self.inner.begin_drag(x, y);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn update_drag(&mut self, x: f32, y: f32) {
-        self.inner.update_drag(x, y);
-    }
-
-    pub fn update_drag_clamped(&mut self, live_x: f32, live_y: f32, clamped: (f32, f32)) {
-        self.inner.update_drag(live_x, live_y);
-        if self.inner.is_band_box_active() {
-            self.inner.drag_current = Some(clamped);
-        }
-    }
-
-    pub fn end_drag(&mut self, x: f32, y: f32) -> crate::sim::selection::SelectAction {
-        self.inner.end_drag(x, y)
-    }
-
-    pub fn cancel_drag(&mut self) {
-        self.inner.cancel_drag();
-    }
-
-    pub fn is_band_box_active(&self) -> bool {
-        self.inner.is_band_box_active()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn is_dragging(&self) -> bool {
-        self.inner.is_dragging()
-    }
-
-    pub fn drag_rect(&self) -> Option<(f32, f32, f32, f32)> {
-        self.inner.drag_rect()
-    }
-}
+#[path = "band_box.rs"]
+mod band_box;
+pub use band_box::{BandBoxState, SelectAction};
 
 /// Only a reconciliation can certify an order for a specific world.
 /// A pending click takes priority over membership from the last tick.

@@ -228,7 +228,7 @@ pub mod trigger_runtime;
 pub mod ext_state;
 pub(crate) use ext_state as ext_modules;
 
-// --- AI, replay, selection, debug ---
+// --- AI, replay, debug ---
 pub mod ai_build_need;
 #[cfg(any(test, feature = "test-support"))] // the team scripts' tests above
 pub use vera20k_sim_world::sim::ai_team_oracle_fixture;
@@ -238,7 +238,6 @@ pub mod commander_bridge;
 pub mod drivers;
 pub(crate) mod naval_base_placement;
 pub mod runtime;
-pub use vera20k_sim_world::sim::selection;
 pub mod skirmish_cheats;
 
 // These unit tests build their own Simulation with private state. Use the same

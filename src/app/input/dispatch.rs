@@ -16,7 +16,7 @@ use crate::app::types::PaintedAnchors;
 use crate::app::input::entity_pick::SelectionMutation;
 #[cfg(test)]
 use crate::sim::command::Command;
-use crate::sim::selection::SelectAction;
+use crate::app::input::state::SelectAction;
 
 #[cfg(all(test, tests_app_input_d_z))]
 #[path = "area_guard_tests.rs"]
@@ -257,8 +257,7 @@ pub fn mask_view_for_silo(
 #[cfg(all(test, tests_app_input_d_z))]
 mod drag_tests {
     use super::clamp_tactical_drag_endpoint;
-    use crate::app::input::state::BandBoxState;
-    use crate::sim::selection::SelectAction;
+    use crate::app::input::state::{BandBoxState, SelectAction};
 
     #[test]
     fn item82_captured_drag_live_and_release_endpoints_stop_at_tactical_rect() {

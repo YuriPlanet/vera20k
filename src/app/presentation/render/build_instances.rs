@@ -113,7 +113,7 @@ pub(super) struct UiInstances {
     pub software_cursor: Vec<SpriteInstance>,
     /// The frame `software_cursor` was built from, whose texture draws it.
     pub software_cursor_draw: Option<crate::app::presentation::ui_overlays::SoftwareCursorDraw>,
-    pub drag: Vec<SpriteInstance>,
+    pub drag: Option<[SpriteInstance; 4]>,
     /// World-surface stores that lie on the ground: drawn before the
     /// buildings and objects, which cover them. The VERA formation line's
     /// dots, then the ferry's circles.
@@ -1529,14 +1529,18 @@ pub(super) fn build_ui_instances(
         settings,
         cursor,
     );
-    let drag = match match_state.match_presentation.atlases().selection_overlay() {
-        Some(o) => o.build_drag_rect_from(
-            match_state.input.selection_state().drag_rect(),
-            match_state.input.camera_x(),
-            match_state.input.camera_y(),
-        ),
-        None => Vec::new(),
-    };
+    let drag = match_state
+        .match_presentation
+        .atlases()
+        .selection_overlay()
+        .and(match_state.input.selection_state().drag_rect())
+        .map(|rect| {
+            crate::render::selection_overlay::SelectionOverlay::drag_edges(
+                rect,
+                match_state.input.camera_x(),
+                match_state.input.camera_y(),
+            )
+        });
     // VERA formation line: its dots, in world pixels, in the Move action
     // line's colour from the palette those lines read. They lie on the
     // ground, with the ferry's circles.

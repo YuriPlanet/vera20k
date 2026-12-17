@@ -57,7 +57,6 @@ pub mod sim {
     pub mod components;
     pub mod flashing_state;
     pub mod limpet_state;
-    pub mod selection;
 
     pub mod anim_class {
         pub mod runtime_state;
