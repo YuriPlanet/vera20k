@@ -13,7 +13,7 @@ use crate::sim::entity_store::{EntityStore, HotStatus, TouchReader};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::pathfinding::{BlockerNeighborCounts, BlockerView, PathGrid};
+use crate::sim::pathfinding::{BlockerNeighborCounts, BlockerSource, BlockerView, PathGrid};
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::touch_log::Touched;
 
@@ -35,7 +35,7 @@ pub struct MovementPassCache {
 struct BlockerPlaneEntry {
     key: BlockerPlaneKey,
     plane: BlockerNeighborCounts,
-    sources: BTreeMap<u64, BlockerPlaneSource>,
+    sources: BTreeMap<u64, BlockerSource>,
     #[cfg(debug_assertions)]
     checked_frame: Option<u32>,
 }
@@ -55,16 +55,18 @@ struct BlockerPlaneKey {
 }
 
 impl BlockerPlaneEntry {
-    fn replace(&mut self, id: u64, now: Option<BlockerPlaneSource>) {
-        if self.sources.get(&id) == now.as_ref() {
-            return;
-        }
-        if let Some(old) = self.sources.remove(&id) {
-            old.remove_from(&mut self.plane);
-        }
-        if let Some(now) = now {
-            now.add_to(&mut self.plane);
-            self.sources.insert(id, now);
+    fn replace(&mut self, id: u64, now: Option<BlockerSource>) {
+        let old = match now {
+            Some(source) => self.sources.insert(id, source),
+            None => self.sources.remove(&id),
+        };
+        if old != now {
+            if let Some(before) = old {
+                before.remove_from(&mut self.plane);
+            }
+            if let Some(after) = now {
+                after.add_to(&mut self.plane);
+            }
         }
     }
 }
@@ -302,43 +304,11 @@ fn blocker_plane_base(
             }
         } else {
             let (x, y) = object.cell();
-            counts.add_single_cell_neighbor_source(x, y);
+            BlockerSource::Cell(x, y).add_to(&mut counts);
         }
     }
 
     counts
-}
-
-/// What one entity adds to the blocker plane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BlockerPlaneSource {
-    Cell(u16, u16),
-    /// A building: its foundation expanded by one cell all round.
-    Building {
-        origin: (u16, u16),
-        size: (u16, u16),
-    },
-}
-
-impl BlockerPlaneSource {
-    fn add_to(self, counts: &mut BlockerNeighborCounts) {
-        match self {
-            Self::Cell(x, y) => counts.add_single_cell_neighbor_source(x, y),
-            Self::Building { origin, size } => {
-                counts.add_building_expanded_foundation(origin.0, origin.1, size.0, size.1)
-            }
-        }
-    }
-
-    /// The exact inverse of [`Self::add_to`]: the counts wrap.
-    fn remove_from(self, counts: &mut BlockerNeighborCounts) {
-        match self {
-            Self::Cell(x, y) => counts.remove_single_cell_neighbor_source(x, y),
-            Self::Building { origin, size } => {
-                counts.remove_building_expanded_foundation(origin.0, origin.1, size.0, size.1)
-            }
-        }
-    }
 }
 
 /// Buildings contribute their foundation and its surrounding ring.
@@ -350,7 +320,7 @@ fn blocker_plane_source(
     interner: &StringInterner,
     rules: &RuleSet,
     retained_foot: bool,
-) -> Option<BlockerPlaneSource> {
+) -> Option<BlockerSource> {
     if retained_foot && entity.category() != EntityCategory::Structure {
         return None;
     }
@@ -371,9 +341,9 @@ fn blocker_plane_source(
             .object_type(entity.type_ref(), rules)
             .map(|obj| obj.foundation.dimensions())
             .unwrap_or((1, 1));
-        Some(BlockerPlaneSource::Building { origin: pos, size })
+        Some(BlockerSource::Building { origin: pos, size })
     } else {
-        Some(BlockerPlaneSource::Cell(pos.0, pos.1))
+        Some(BlockerSource::Cell(pos.0, pos.1))
     }
 }
 

@@ -321,7 +321,7 @@ fn caller_count_bridge_detour(
     // and the plain search takes the shortcut.
     assert_eq!(route(Some(&zero_counts)), Some(ordinary));
     let mut live_counts = BlockerNeighborCounts::new(6, 4);
-    live_counts.add_single_cell_neighbor_source(0, 2);
+    crate::sim::pathfinding::BlockerSource::Cell(0, 2).add_to(&mut live_counts);
     let marked = route(Some(&live_counts)).expect("neighbor escape admits marked bridge detour");
     assert!(
         marked
