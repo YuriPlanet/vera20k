@@ -298,7 +298,25 @@ pub(crate) fn detonate(
             );
         }
         if chance > 0.0
-            && apply_one(
+            && crit_admits(
+                &mut world.scenario_rng,
+                &world.substrate.entities,
+                &world.interner,
+                &world.houses,
+                &world.house_alliances,
+                world.map.resolved_terrain.as_ref(),
+                &run.crit_warheads,
+                rules,
+                warhead,
+                warhead_ref,
+                house,
+                &roll,
+                target_id,
+            )
+        {
+            // `InApplyCrit` is set while the crit applies.
+            run.crit_warheads.push(warhead_ref);
+            let applied = crit_effects(
                 world,
                 run,
                 rules,
@@ -307,12 +325,13 @@ pub(crate) fn detonate(
                 warhead_ref,
                 source_id,
                 house,
-                &roll,
                 target_id,
                 effects,
-            )
-        {
-            active = true;
+            );
+            run.crit_warheads.pop();
+            if applied {
+                active = true;
+            }
         }
     }
     active
@@ -496,41 +515,45 @@ fn has_phobos_ability(rank: VeterancyRank, object: &ObjectType, slot: usize) -> 
     }
 }
 
-/// One `ApplyCrit`: dice, immunity/health/house/cell/techno gates in native
-/// order, then the crit's animations and damage.
-fn apply_one(
-    world: &mut Simulation,
-    run: &mut ReceiverRun<'_>,
+/// Whether one `ApplyCrit` goes through: dice, then the
+/// immunity/health/house/cell/techno gates in native order. The caller
+/// applies an admitted crit's animations and damage ([`crit_effects`]) with
+/// `warhead_ref` among `applying`, the warheads whose crit is being applied.
+fn crit_admits(
+    rng: &mut SimRng,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    alliances: &HouseAlliances,
+    terrain: Option<&ResolvedTerrainGrid>,
+    applying: &[InternedId],
     rules: &RuleSet,
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     warhead: &WarheadType,
     warhead_ref: InternedId,
-    source_id: u64,
     source_house: Option<InternedId>,
     roll: &CritRoll,
     target_id: u64,
-    effects: &mut DeathEffects,
 ) -> bool {
     // `InApplyCrit`: a crit whose own damage detonates this same warhead
     // cannot crit again while the outer apply is running.
-    if run.crit_warheads.contains(&warhead_ref) {
+    if applying.contains(&warhead_ref) {
         return false;
     }
     let crit = &warhead.crit;
     // `ApplyChancePerTarget || !ApplyPerTargetEffectsOnDetonate` picks a fresh
     // draw; the shared buffer otherwise.
     let dice = if roll.per_target {
-        world.scenario_rng.random_double()
+        rng.random_double()
     } else {
         roll.buffer
     };
     if roll.chance < dice {
         return false;
     }
-    let Some((target, target_core)) = world.substrate.entities.get_with_core(target_id) else {
+    let Some((target, target_core)) = entities.get_with_core(target_id) else {
         return false;
     };
-    let target_object = world.interner.object_type(target.type_ref(), rules);
+    let target_object = interner.object_type(target.type_ref(), rules);
     if target_object.is_some_and(|object| object.immune_to_crit()) {
         return false;
     }
@@ -566,14 +589,14 @@ fn apply_one(
             crit.affects_house(),
             source,
             target_owner,
-            &world.houses,
-            &world.house_alliances,
-            &world.interner,
+            houses,
+            alliances,
+            interner,
         ) {
             return false;
         }
     }
-    let land = world.map.resolved_terrain.as_ref().and_then(|terrain| {
+    let land = terrain.and_then(|terrain| {
         terrain
             .cell(target.position.rx(), target.position.ry())
             .and_then(|cell| LandType::from_index(cell.land_type))
@@ -584,31 +607,14 @@ fn apply_one(
     }
     let is_strange_building = target.category() == EntityCategory::Structure
         && target_object.is_some_and(|object| object.is_1x1_with_undeploy());
-    if !techno_eligible(
+    techno_eligible(
         target.category(),
         is_strange_building,
         crit.affects_target(),
-    ) {
-        return false;
-    }
-
-    run.crit_warheads.push(warhead_ref);
-    let applied = crit_effects(
-        world,
-        run,
-        rules,
-        overlay_registry,
-        warhead,
-        warhead_ref,
-        source_id,
-        source_house,
-        target_id,
-        effects,
-    );
-    run.crit_warheads.pop();
-    applied
+    )
 }
 
+/// An admitted crit's animations and damage.
 fn crit_effects(
     world: &mut Simulation,
     run: &mut ReceiverRun<'_>,

@@ -685,7 +685,53 @@ impl crate::sim::world::Simulation {
             .interner
             .object_type(victim.type_ref(), rules)
             .map_or(0, |object| rules.cost_of_with(object, victim_house));
-        self.record_kill_tag_prefix(victim_id, source, context.reborrow());
+        for step in kill_tag_steps(&self.trigger_runtime, victim_id, source, rules.ares()) {
+            match *step {
+                KillTagStep::Raise(kind) => {
+                    if self.substrate.entities.is_object_alive(victim_id) {
+                        self.dispatch_object_tag_event(
+                            victim_id,
+                            kind,
+                            Some(victim_id),
+                            None,
+                            context.reborrow(),
+                        );
+                    }
+                }
+                KillTagStep::AresLostToHouse => {
+                    if let KillSource::House(Some(house)) = source
+                        && self.substrate.entities.is_object_alive(victim_id)
+                    {
+                        self.dispatch_object_ares_event(
+                            victim_id,
+                            85,
+                            Some(crate::sim::trigger_runtime::AresEventSource::House(house)),
+                            context.reborrow(),
+                        );
+                    }
+                }
+                KillTagStep::NonUnitOnly => {
+                    let Some((entity, status)) = self.substrate.entities.get_with_status(victim_id)
+                    else {
+                        break;
+                    };
+                    if !status.is_object_alive() || entity.category() == EntityCategory::Unit {
+                        break;
+                    }
+                }
+                KillTagStep::AresDestroyedByHouse => {
+                    if let KillSource::Techno(Some(destroyer)) = source {
+                        raise_ares_destroyed_by_house(
+                            &self.substrate.entities,
+                            &mut self.substrate.call_follow_ups,
+                            victim_id,
+                            destroyer,
+                        );
+                        self.apply_call_follow_ups(rules, context.effects());
+                    }
+                }
+            }
+        }
         let witness_terminal = matches!(callback, KillCallback::Terminal)
             && self
                 .substrate
@@ -778,88 +824,80 @@ impl crate::sim::world::Simulation {
             },
         );
     }
+}
 
-    /// The common Tag responsibility in E0 and E4. Incoming source pointer
-    /// presence gates6/4/7; Tag source itself is NULL at every original call.
-    /// Only the attached object's live90 byte gates these events, not HP0,
-    /// Terminal or DontScore. Each dispatch may change its owner/lifetime/Tag.
-    fn record_kill_tag_prefix(
-        &mut self,
-        victim: u64,
-        source: KillSource,
-        mut context: crate::sim::world::UninitContext<'_>,
-    ) {
-        if self.trigger_runtime.object_tag(victim).is_none()
-            && !self.trigger_runtime.has_any_module_listener()
-            && !context.rules().ares()
-        {
-            return;
+/// One step of the Tag callbacks E0 and E4 share ahead of the kill record
+/// ([`kill_tag_steps`]), which the world caller takes in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KillTagStep {
+    /// Raise this Tag event on the victim, itself the event's object and
+    /// with no source, while its live byte is set.
+    Raise(i32),
+    /// Ares 3.0 TechnoClass_RegisterLoss_Trigger (10050690, hook 0x7032B0):
+    /// E4 raises 85 with its incoming House after 4 and before the RTTI
+    /// test, so for every class, while the object is alive.
+    AresLostToHouse,
+    /// 702DCE/7032BE query WhatAmI once: Unit1 skips7/48/29, after its
+    /// earlier6/4 callbacks have already returned. Original Unit
+    /// vt7F5C70+2C ->746E20 returns1; Aircraft vt7E22A4+2C ->41C180
+    /// returns2 (the shared multiplayer_checksum RTTI mapping). The steps
+    /// end here for a Unit and for a victim no longer alive.
+    NonUnitOnly,
+    /// Ares 3.0 TechnoClass_RegisterDestruction_Trigger (10050650, hook
+    /// 0x702DD6): past the RTTI test, E0 raises 85 with the destroyer's
+    /// House, read then, before 7.
+    AresDestroyedByHouse,
+}
+
+/// The common Tag responsibility in E0 and E4, as the steps the caller
+/// takes. Incoming source pointer presence gates6/4/7; Tag source itself is
+/// NULL at every original call. Only the attached object's live90 byte
+/// gates these events, not HP0, Terminal or DontScore. Each dispatch may
+/// change its owner/lifetime/Tag, so each step reads the victim again.
+/// Nothing without a Tag on the victim, a Wasm module listener or Ares.
+fn kill_tag_steps(
+    trigger_runtime: &TriggerRuntime,
+    victim: u64,
+    source: KillSource,
+    ares: bool,
+) -> &'static [KillTagStep] {
+    use KillTagStep::{AresDestroyedByHouse, AresLostToHouse, NonUnitOnly, Raise};
+    if trigger_runtime.object_tag(victim).is_none()
+        && !trigger_runtime.has_any_module_listener()
+        && !ares
+    {
+        return &[];
+    }
+    match (source, ares) {
+        (KillSource::Techno(None) | KillSource::House(None), _) => {
+            &[NonUnitOnly, Raise(48), Raise(29)]
         }
-        if source.is_present() {
-            for kind in [6, 4] {
-                if self.substrate.entities.is_object_alive(victim) {
-                    self.dispatch_object_tag_event(
-                        victim,
-                        kind,
-                        Some(victim),
-                        None,
-                        context.reborrow(),
-                    );
-                }
-            }
-        }
-        // Ares 3.0 TechnoClass_RegisterLoss_Trigger (10050690, hook 0x7032B0):
-        // E4 raises 85 with its incoming House after 4 and before the RTTI
-        // test below, so for every class, while the object is alive.
-        if context.rules().ares()
-            && let KillSource::House(Some(house)) = source
-            && self.substrate.entities.is_object_alive(victim)
-        {
-            self.dispatch_object_ares_event(
-                victim,
-                85,
-                Some(crate::sim::trigger_runtime::AresEventSource::House(house)),
-                context.reborrow(),
-            );
-        }
-        //702DCE/7032BE query WhatAmI once: Unit1 skips7/48/29,
-        //after its earlier6/4 callbacks have already returned. Original
-        //Unit vt7F5C70+2C ->746E20 returns1; Aircraft vt7E22A4+2C
-        //->41C180 returns2 (the shared multiplayer_checksum RTTI mapping).
-        let Some((entity, status)) = self.substrate.entities.get_with_status(victim) else {
-            return;
-        };
-        if !status.is_object_alive() || entity.category() == EntityCategory::Unit {
-            return;
-        }
-        // Ares 3.0 TechnoClass_RegisterDestruction_Trigger (10050650, hook
-        // 0x702DD6): past the RTTI test, E0 raises 85 with the destroyer's
-        // House before 7.
-        if context.rules().ares()
-            && let KillSource::Techno(Some(destroyer)) = source
-        {
-            raise_ares_destroyed_by_house(
-                &self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                victim,
-                destroyer,
-            );
-            self.apply_call_follow_ups(context.rules(), context.effects());
-        }
-        for kind in [7, 48, 29] {
-            if kind == 7 && !source.is_present() {
-                continue;
-            }
-            if self.substrate.entities.is_object_alive(victim) {
-                self.dispatch_object_tag_event(
-                    victim,
-                    kind,
-                    Some(victim),
-                    None,
-                    context.reborrow(),
-                );
-            }
-        }
+        (KillSource::Techno(Some(_)), true) => &[
+            Raise(6),
+            Raise(4),
+            NonUnitOnly,
+            AresDestroyedByHouse,
+            Raise(7),
+            Raise(48),
+            Raise(29),
+        ],
+        (KillSource::House(Some(_)), true) => &[
+            Raise(6),
+            Raise(4),
+            AresLostToHouse,
+            NonUnitOnly,
+            Raise(7),
+            Raise(48),
+            Raise(29),
+        ],
+        (KillSource::Techno(Some(_)) | KillSource::House(Some(_)), false) => &[
+            Raise(6),
+            Raise(4),
+            NonUnitOnly,
+            Raise(7),
+            Raise(48),
+            Raise(29),
+        ],
     }
 }
 

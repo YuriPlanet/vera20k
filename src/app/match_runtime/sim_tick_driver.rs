@@ -3897,8 +3897,19 @@ fn finish_simulation_frame(
                         .lasers_mut();
                     if let Some(runtime) = runtime {
                         let rules = &runtime.resources.rules;
+                        let sim = &runtime.simulation;
+                        let dummy = sim.effective_shared_cell_dummy();
                         lasers.update_tracking(frame, |follow| {
-                            runtime.simulation.laser_tracking_update(rules, follow)
+                            crate::sim::combat::laser::laser_tracking_update(
+                                sim.entities(),
+                                sim.interner(),
+                                sim.terrain_objects(),
+                                sim.resolved_terrain(),
+                                &dummy,
+                                sim.session().binary_frame(),
+                                rules,
+                                follow,
+                            )
                         });
                     } else {
                         lasers.update(frame);
