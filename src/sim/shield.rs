@@ -38,7 +38,6 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
 use crate::sim::vision::FogState;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{
     AlphaShapes, ExpiryListeners, FrameChannel, ObjectSubstrate, SimSoundEvent, Simulation,

@@ -2874,13 +2874,13 @@ struct PassOutcome {
 fn sorted_pass(
     pending: &[(u64, WaitingRequest)],
     cursors: &mut [u64; 3],
-    limit: usize,
+    limits: [usize; LANES],
 ) -> PassOutcome {
     let sorted: BTreeMap<_, _> = pending.iter().copied().collect();
     let mut turn = Vec::new();
     let mut retries = BTreeMap::new();
     let mut counts = [0; 3];
-    for lane in 0..3 {
+    for (lane, &limit) in limits.iter().enumerate() {
         let queue: Vec<_> = sorted
             .iter()
             .filter(|&(_, r)| r.repath_turn().unwrap_or(2) == lane)
@@ -2908,18 +2908,12 @@ fn dispatch_pass(
     dispatch: &mut path_schedule::Dispatch,
     mut pending: Vec<path_schedule::Entry>,
     cursors: &mut [u64; 3],
-    limit: usize,
+    limits: [usize; LANES],
 ) -> PassOutcome {
     let mut retries = BTreeMap::new();
     let [urgent, normal, mut fresh] = *cursors;
     let mut repaths = [urgent, normal];
-    let turn = dispatch.take(
-        &mut pending,
-        &mut repaths,
-        &mut fresh,
-        &mut retries,
-        [limit; LANES],
-    );
+    let turn = dispatch.take(&mut pending, &mut repaths, &mut fresh, &mut retries, limits);
     assert!(pending.is_empty());
     *cursors = [repaths[0], repaths[1], fresh];
     let held: BTreeMap<_, _> = dispatch.iter().collect();
@@ -3017,8 +3011,9 @@ fn slot_order_takes_the_turns_of_id_order() {
             }
         }
         let limit = [0, 1, 3, 17, 256][pass % 5];
-        let expected = sorted_pass(&pending, &mut cursors[0], limit);
-        let by_slot = dispatch_pass(&mut slotted, entries, &mut cursors[1], limit);
+        let limits = [limit; LANES];
+        let expected = sorted_pass(&pending, &mut cursors[0], limits);
+        let by_slot = dispatch_pass(&mut slotted, entries, &mut cursors[1], limits);
         let by_id = dispatch_pass(
             &mut unslotted,
             pending
@@ -3027,7 +3022,7 @@ fn slot_order_takes_the_turns_of_id_order() {
                 .map(path_schedule::Entry::from)
                 .collect(),
             &mut cursors[2],
-            limit,
+            limits,
         );
         assert_eq!(by_slot, expected, "pass {pass} sorted by slot");
         assert_eq!(by_id, expected, "pass {pass} sorted by id");
@@ -3208,36 +3203,59 @@ fn ready_answers_keep_apart_ids_that_share_low_bits() {
     assert!(ready.filter.iter().all(|&bits| bits == 0));
 }
 
-/// The parallel slot-range enlist takes the same turns, cursors, retries and
-/// held re-paths as the sorted reference pass. Two workers force the parallel
-/// path for this registration count.
+/// Reuse one dispatch across pool sizes, uneven slot ranges and a serial
+/// pass with a missing hint. The cursor wraps across the whole lane.
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn parallel_slot_enlist_matches_sorted_turns() {
-    let pool = crate::sim::parallel::worker_pool()
-        .num_threads(2)
-        .build()
-        .expect("a worker pool");
-    pool.install(|| {
-        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
-        let mut pending = Vec::with_capacity(5000);
-        let mut entries = Vec::with_capacity(5000);
-        for index in 0..5000usize {
-            let id = 10_000 + index as u64 * 3;
-            let slot = (index * 2 + 5) as u32;
-            let request = any_request(&mut seed);
-            pending.push((id, request));
-            entries.push(path_schedule::Entry::at(id, request, slot));
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut entries = Vec::new();
+    for index in (0..5000u32).rev() {
+        let id = 10_000 + u64::from(index) * 3;
+        let slot = index * 2 + 5;
+        let request = if id == 17_500 {
+            CODE2
+        } else {
+            any_request(&mut seed)
+        };
+        entries.push(path_schedule::Entry::at(id, request, slot));
+    }
+    // A later order wins even when it changes the lane.
+    entries.push(path_schedule::Entry::at(17_500, URGENT, 5_005));
+
+    let mut dispatch = path_schedule::Dispatch::default();
+    for threads in [1, 2, 3, 4] {
+        let pool = crate::sim::parallel::worker_pool()
+            .num_threads(threads)
+            .build()
+            .expect("a worker pool");
+        for (limits, stray) in [
+            ([0, 1, 0], false),
+            (ROUTES_PER_TURN, false),
+            (ROUTES_PER_TURN, true),
+            ([usize::MAX; LANES], false),
+        ] {
+            let mut input = entries.clone();
+            if stray {
+                input.push(path_schedule::Entry::from((
+                    17_500,
+                    WaitingRequest::RetryRecursion,
+                )));
+            }
+            let pending: Vec<_> = input.iter().map(path_schedule::Entry::order).collect();
+            let mut cursors = [24_980, 17_500, 24_900];
+            let mut expected_cursors = cursors;
+            let expected = sorted_pass(&pending, &mut expected_cursors, limits);
+            let actual = pool.install(|| dispatch_pass(&mut dispatch, input, &mut cursors, limits));
+            assert_eq!(
+                actual, expected,
+                "{threads} workers, {limits:?}, stray={stray}"
+            );
+            assert_eq!(cursors, expected_cursors);
+            assert!(dispatch.iter().eq(expected.held));
+            assert_eq!(dispatch.urgency(None, 17_500), (!stray).then_some(2));
         }
-        let initial_cursors = [12_500u64, 18_000, 23_000];
-        let limit = 37usize;
-        let mut expected_cursors = initial_cursors;
-        let expected = sorted_pass(&pending, &mut expected_cursors, limit);
-        let mut actual_cursors = initial_cursors;
-        let mut dispatch = path_schedule::Dispatch::default();
-        let actual = dispatch_pass(&mut dispatch, entries, &mut actual_cursors, limit);
-        assert_eq!(actual, expected);
-        assert_eq!(actual_cursors, expected_cursors);
-    });
+    }
 }
 
 /// Compare dispatch to a sorted ID map across random slotted,
@@ -3314,7 +3332,7 @@ fn dispatch_matches_sorted_map_across_random_passes() {
             path_schedule::locate(&mut entries, store.slot_ids());
         }
 
-        let mut expected = sorted_pass(&pending, &mut cursors, limit);
+        let mut expected = sorted_pass(&pending, &mut cursors, [limit; LANES]);
         let selected = dispatch.take(
             &mut entries,
             &mut repath,
