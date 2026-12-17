@@ -32,18 +32,17 @@ pub struct HotRow {
     mission: MissionCom,
     aux: HotAux,
     events: EventState,
-    animation: Option<Animation>,
 }
 
 impl HotRow {
     #[inline]
-    pub const fn animation(self) -> Option<Animation> {
-        self.animation
+    pub const fn animation(&self) -> Option<Animation> {
+        self.events.animation
     }
 
     /// Initialize a sprite before inserting the constructed row.
     pub(in crate::sim) fn install_animation(&mut self, animation: Animation) {
-        self.animation = Some(animation);
+        self.events.animation = Some(animation);
     }
 
     /// Initial hot component row for a freshly constructed object at
@@ -61,7 +60,6 @@ impl HotRow {
         facing: u8,
     ) -> Self {
         Self {
-            animation: None,
             core: HotCore {
                 status: HotStatus::default(),
                 health: Health::new(actual_health),
@@ -85,6 +83,7 @@ impl HotRow {
                 turret_anim_frame: TurretAnimCounter::default(),
             },
             events: EventState {
+                animation: None,
                 produce_cash: ProduceCash::new(construction_frame),
                 airstrike_tint: AirstrikeTintState::default(),
                 cached_spatial_threat: SpatialThreat::default(),
@@ -125,7 +124,6 @@ impl HotRow {
         animation: Option<Animation>,
     ) -> Self {
         Self {
-            animation,
             core: HotCore {
                 status,
                 health,
@@ -149,6 +147,7 @@ impl HotRow {
                 turret_anim_frame,
             },
             events: EventState {
+                animation,
                 produce_cash,
                 airstrike_tint,
                 cached_spatial_threat,
@@ -168,22 +167,22 @@ impl HotRow {
     }
 
     #[inline]
-    pub(crate) const fn cached_spatial_threat(self) -> SpatialThreat {
+    pub(crate) const fn cached_spatial_threat(&self) -> SpatialThreat {
         self.events.cached_spatial_threat
     }
 
     #[inline]
-    pub(crate) const fn foot_occupation_enabled(self) -> OccupationEnable {
+    pub(crate) const fn foot_occupation_enabled(&self) -> OccupationEnable {
         self.core.foot_occupation_enabled
     }
 
     #[inline]
-    pub const fn foot_occupation_enabled_flag(self) -> bool {
+    pub const fn foot_occupation_enabled_flag(&self) -> bool {
         self.core.foot_occupation_enabled.get()
     }
 
     #[inline]
-    pub const fn ion_blast_lift_pixels(self) -> i8 {
+    pub const fn ion_blast_lift_pixels(&self) -> i8 {
         self.core.ion_blast_lift
     }
 
@@ -203,22 +202,22 @@ impl HotRow {
     }
 
     #[inline]
-    pub const fn is_alive(self) -> bool {
+    pub const fn is_alive(&self) -> bool {
         self.core.health.is_alive()
     }
 
     #[inline]
-    pub const fn mission(self) -> MissionCom {
+    pub const fn mission(&self) -> MissionCom {
         self.mission
     }
 
     #[inline]
-    pub fn current_mission(self) -> MissionType {
+    pub fn current_mission(&self) -> MissionType {
         self.mission.known_current()
     }
 
     #[inline]
-    pub fn effective_mission(self) -> MissionId {
+    pub fn effective_mission(&self) -> MissionId {
         self.mission.effective()
     }
 
@@ -402,9 +401,11 @@ struct HotAux {
     turret_anim_frame: TurretAnimCounter,
 }
 
-/// These change on a shot, a cell crossing, or another discrete event.
+/// Frame-end sprite work and changes on shots, cell crossings and death.
+/// The sprite clock fits beside the smaller counters in this column.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct EventState {
+    animation: Option<Animation>,
     produce_cash: ProduceCash,
     airstrike_tint: AirstrikeTintState,
     cached_spatial_threat: SpatialThreat,
@@ -413,7 +414,11 @@ struct EventState {
     turret_rotate_latch: TurretRotateLatch,
 }
 
-const _: () = assert!(size_of::<HotAux>() <= 64);
+const _: () = {
+    assert!(size_of::<HotAux>() <= 64);
+    assert!(size_of::<EventState>() <= 56);
+    assert!(size_of::<HotRow>() <= 224);
+};
 
 /// The store moves these columns with its ids, including empty slots
 /// until compaction.
@@ -423,18 +428,17 @@ pub(super) struct HotComponents {
     aux: Vec<HotAux>,
     events: Vec<EventState>,
     missions: Vec<MissionCom>,
-    /// Frame-end sprite work tests this column before loading an actor.
-    animations: Vec<Option<Animation>>,
 }
 
 impl HotComponents {
     #[inline]
     pub(super) fn animation(&self, slot: usize) -> Option<Animation> {
-        self.animations[slot]
+        self.events[slot].animation
     }
 
     pub(super) fn sprite_mut(&mut self, slot: usize) -> (&mut Animation, &mut FacingClass) {
-        let anim = self.animations[slot]
+        let anim = self.events[slot]
+            .animation
             .as_mut()
             .expect("checked by the sprite pass");
         (anim, &mut self.core[slot].body_facing)
@@ -444,12 +448,15 @@ impl HotComponents {
         &mut self,
         slot: usize,
     ) -> (&mut HotStatus, Option<&mut Animation>) {
-        (&mut self.core[slot].status, self.animations[slot].as_mut())
+        (
+            &mut self.core[slot].status,
+            self.events[slot].animation.as_mut(),
+        )
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn replace_sprite(&mut self, slot: usize, anim: Option<Animation>) {
-        self.animations[slot] = anim;
+        self.events[slot].animation = anim;
     }
 
     pub(super) fn reserve(&mut self, additional: usize) {
@@ -457,7 +464,6 @@ impl HotComponents {
         self.aux.reserve(additional);
         self.events.reserve(additional);
         self.missions.reserve(additional);
-        self.animations.reserve(additional);
     }
 
     pub(super) fn write(&mut self, edit: Placement, row: HotRow) {
@@ -465,7 +471,6 @@ impl HotComponents {
         edit.write(&mut self.aux, row.aux);
         edit.write(&mut self.events, row.events);
         edit.write(&mut self.missions, row.mission);
-        edit.write(&mut self.animations, row.animation);
     }
 
     #[inline]
@@ -475,7 +480,6 @@ impl HotComponents {
             aux: self.aux[slot],
             events: self.events[slot],
             mission: self.missions[slot],
-            animation: self.animations[slot],
         }
     }
 
@@ -484,7 +488,6 @@ impl HotComponents {
         self.aux[dest] = self.aux[src];
         self.events[dest] = self.events[src];
         self.missions[dest] = self.missions[src];
-        self.animations[dest] = self.animations[src];
     }
 
     pub(super) fn truncate(&mut self, len: usize) {
@@ -492,7 +495,6 @@ impl HotComponents {
         self.aux.truncate(len);
         self.events.truncate(len);
         self.missions.truncate(len);
-        self.animations.truncate(len);
     }
 
     #[inline]
@@ -724,7 +726,7 @@ macro_rules! component {
     ($vis:vis $group:ident.$field:ident: $ty:ty, $write:ident $(, $at:ident)?) => {
         impl HotRow {
             #[inline]
-            $vis const fn $field(self) -> $ty {
+            $vis const fn $field(&self) -> $ty {
                 self.$group.$field
             }
         }

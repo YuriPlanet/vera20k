@@ -616,7 +616,7 @@ pub(crate) fn tick_non_dying_animations(
     entities.for_each_entry_mut(
         |category| matches!(category, Unit | Aircraft),
         |entry| {
-            // Check the narrow column before touching the actor or its clocks.
+            // Skip actors without a sprite clock before loading their other components.
             if !entry.has_animation() {
                 return;
             }

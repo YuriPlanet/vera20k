@@ -90,7 +90,7 @@ fn bolt_source(
     index: i32,
     burst_index: i32,
 ) -> ProjectileCoord {
-    let source_hot = entities.hot_of(source.stable_id());
+    let source_hot = entities.core_of(source.stable_id());
     super::fire_coord::fire_coordinate(
         entities,
         interner,
@@ -100,7 +100,7 @@ fn bolt_source(
         rules,
         &super::fire_coord::FireSource::of_entity(
             source,
-            source_hot.map_or_default(crate::sim::entity_store::HotRow::body_facing),
+            source_hot.map_or_default(crate::sim::entity_store::HotCore::body_facing),
             source_hot.and_then(|hot| hot.attack_target().target()),
         ),
         object,
