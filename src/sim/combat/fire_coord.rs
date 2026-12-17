@@ -643,7 +643,8 @@ fn fly_locomotor_basis(
     frame: u32,
 ) -> glam::Mat4 {
     use crate::map::voxel_pose::{
-        crash_fly_locomotor_matrix, normal_fly_locomotor_matrix, voxel_body_facing,
+        crash_fly_locomotor_matrix, fly_aircraft_attitude_matrix, normal_fly_locomotor_matrix,
+        voxel_body_facing,
     };
     use crate::sim::movement::facing_class::RotationDirection;
     let step = step32_from_facing16(secondary.current(frame));
@@ -670,7 +671,10 @@ fn fly_locomotor_basis(
                 .bits(),
             );
         }
-        return crash_fly_locomotor_matrix(step, angles);
+        return fly_aircraft_attitude_matrix(
+            crash_fly_locomotor_matrix(step, angles),
+            entity.kratos_aircraft_pitch(),
+        );
     }
     let pitch = if pitching {
         obj.fly_pitch_angle_radians()
@@ -686,7 +690,7 @@ fn fly_locomotor_basis(
     } else {
         0.0
     };
-    normal_fly_locomotor_matrix(step, pitch, roll)
+    normal_fly_locomotor_matrix(step, pitch, roll, entity.kratos_aircraft_pitch())
 }
 
 fn fire_coordinate_base<'r>(
@@ -2942,11 +2946,8 @@ mod control_link_port_tests {
                 )
                 .unwrap();
             let actor_target = sim.substrate.entities.attack_target_of(id);
-            let (actor, actor_facing) = sim
-                .substrate
-                .entities
-                .get_mut_with_body_facing(id)
-                .unwrap();
+            let (actor, actor_facing) =
+                sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
             actor.position.put_world_xy([2688, 2688]);
             actor.position.set_exact_z_leptons_for_test(Some(416));
             let pose = crate::sim::movement::ground_pose::position_world_coord(&actor.position);

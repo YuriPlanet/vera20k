@@ -1059,10 +1059,7 @@ impl ObjectType {
     /// Phobos `BuildingRadioLink.SyncOwner`: the type's nullable value, else
     /// `[General]`'s. True keeps the stock take-along. Only a game with Phobos
     /// switched on reads the key; the stock answer is true.
-    pub fn building_radio_link_sync_owner(
-        &self,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> bool {
+    pub fn building_radio_link_sync_owner(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
         if !rules.phobos() {
             return true;
         }
@@ -1209,6 +1206,14 @@ impl ObjectType {
         &self,
     ) -> &crate::rules::kratos_building_range::KratosBuildingRangeData {
         &self.kratos_building_range
+    }
+
+    /// Kratos `AircraftAttitude.*` for this type (aircraft only; other
+    /// categories hold the defaults).
+    pub fn kratos_aircraft_attitude(
+        &self,
+    ) -> &crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeData {
+        &self.kratos_aircraft_attitude
     }
 
     /// Phobos `HealthBar.HidePips=`.

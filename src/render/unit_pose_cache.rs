@@ -184,6 +184,7 @@ enum PoseTiltKey {
     FlyNormal {
         pitch: u32,
         roll: u32,
+        aircraft_pitch: u32,
     },
     Jumpjet([u32; 2]),
     Rocket(u32),
@@ -208,9 +209,14 @@ impl From<PoseTilt> for PoseTiltKey {
     fn from(tilt: PoseTilt) -> Self {
         match tilt {
             PoseTilt::Fly(angles) => Self::Fly(angles.map(f32::to_bits)),
-            PoseTilt::FlyNormal { pitch, roll } => Self::FlyNormal {
+            PoseTilt::FlyNormal {
+                pitch,
+                roll,
+                aircraft_pitch,
+            } => Self::FlyNormal {
                 pitch: pitch.to_bits(),
                 roll: roll.to_bits(),
+                aircraft_pitch: aircraft_pitch.to_bits(),
             },
             PoseTilt::Jumpjet(angles) => Self::Jumpjet(angles.map(f32::to_bits)),
             PoseTilt::Rocket(pitch) => Self::Rocket(pitch.to_bits()),
@@ -1543,7 +1549,11 @@ mod tests {
                 &assets,
                 Some(&battle.rules),
                 &key,
-                PoseTilt::FlyNormal { pitch: 0.0, roll },
+                PoseTilt::FlyNormal {
+                    pitch: 0.0,
+                    roll,
+                    aircraft_pitch: 0.0,
+                },
                 false,
             )
             .expect("stock SPYP VXL accepts a normal positive bank");
@@ -1556,6 +1566,7 @@ mod tests {
                 PoseTilt::FlyNormal {
                     pitch: 0.0,
                     roll: -roll,
+                    aircraft_pitch: 0.0,
                 },
                 false,
             )
@@ -1587,7 +1598,11 @@ mod tests {
                 &assets,
                 Some(&battle.rules),
                 &key,
-                PoseTilt::FlyNormal { pitch, roll },
+                PoseTilt::FlyNormal {
+                    pitch,
+                    roll,
+                    aircraft_pitch: 0.0,
+                },
                 false,
             )
             .expect("stock SPYP VXL accepts a pitched normal-flight matrix");

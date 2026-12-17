@@ -81,7 +81,11 @@ pub enum PoseTilt {
     /// optional type PitchAngle about Y and signed RollAngle about X, after
     /// SecondaryFacing yaw. This is distinct from the crashing arm's X-then-Y
     /// `TechnoClass+0x328/+0x32C` pose.
-    FlyNormal { pitch: f32, roll: f32 },
+    FlyNormal {
+        pitch: f32,
+        roll: f32,
+        aircraft_pitch: f32,
+    },
     /// `JumpjetLocomotionClass`'s `TiltCrashJumpjet=` arm (`0x0054DCC0`), with
     /// the same roll and pitch.
     Jumpjet([f32; 2]),
@@ -1942,7 +1946,15 @@ impl UnitModel {
         }
         let body_tilt = match tilt {
             PoseTilt::Fly(angles) => vxl_raster::BodyTilt::Fly(angles),
-            PoseTilt::FlyNormal { pitch, roll } => vxl_raster::BodyTilt::FlyNormal { pitch, roll },
+            PoseTilt::FlyNormal {
+                pitch,
+                roll,
+                aircraft_pitch,
+            } => vxl_raster::BodyTilt::FlyNormal {
+                pitch,
+                roll,
+                aircraft_pitch,
+            },
             PoseTilt::Jumpjet(angles) => vxl_raster::BodyTilt::Jumpjet {
                 angles,
                 half_sizes: crate::rules::voxel_asset_catalog::voxel_tilt_half_sizes(body.vxl())

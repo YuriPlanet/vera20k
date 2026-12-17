@@ -5,9 +5,9 @@
 //! landing-effect and Display transactions are separate callers, still being
 //! migrated. Native comparisons: tools/spatial_oracle/fly_height.{py,json}.
 
-use super::state::{FlySpeedFacts, MIN_CREEP_SPEED, fly_may_slow};
 #[cfg(any(test, feature = "test-support"))]
 use super::locomotor::AirMovePhase;
+use super::state::{FlySpeedFacts, MIN_CREEP_SPEED, fly_may_slow};
 use crate::sim::components::DriveCoord;
 #[cfg(any(test, feature = "test-support"))]
 use crate::util::fixed_math::SimFixed;
@@ -605,6 +605,11 @@ impl FlyRuntime {
         self.target_height
     }
 
+    /// Fly+0x3C `FlightLevel`, read by Kratos `AircraftAttitude::OnUpdate`.
+    pub fn flight_level(&self) -> i32 {
+        self.target_height
+    }
+
     /// MoveTo4CCEAE..4CCED4. The caller owns admission and the Aircraft
     /// landing-base query (zero for ordinary, non-Carryall aircraft).
     pub fn should_begin_takeoff(
@@ -665,8 +670,8 @@ impl FlyRuntime {
         // Object GetHeight5F5F40 subtracts the current surface. The Fly
         // height step (4CDD0D..4CDFB6) also uses an unattached structural deck
         // once the aircraft's Location reaches it.
-        let on_bridge_surface_z = bridge_deck_z
-            .unwrap_or_else(|| crate::sim::sim_geo::z_at_height(ground_z, 0, true));
+        let on_bridge_surface_z =
+            bridge_deck_z.unwrap_or_else(|| crate::sim::sim_geo::z_at_height(ground_z, 0, true));
         let reached_bridge = !on_bridge && bridge_deck_z.is_some_and(|deck| world_z >= deck);
         let surface_z = if on_bridge || reached_bridge {
             on_bridge_surface_z
@@ -731,7 +736,11 @@ impl FlyRuntime {
         HeightOutput {
             world_z: output_z,
             on_bridge,
-            height: output_z.wrapping_sub(if on_bridge { on_bridge_surface_z } else { ground_z }),
+            height: output_z.wrapping_sub(if on_bridge {
+                on_bridge_surface_z
+            } else {
+                ground_z
+            }),
             descended,
         }
     }

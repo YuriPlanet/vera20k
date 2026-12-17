@@ -60,17 +60,15 @@ pub(in crate::sim::world) use mission_handlers::steady_due_handler;
 pub use mission_handlers::techno_unlimbo_idle_mode;
 #[cfg(any(test, feature = "test-support"))]
 use mission_handlers::*;
-pub(crate) use scan_batch::ScanBatch;
 pub(in crate::sim::world) use scan_batch::ScanAnswer;
+pub(crate) use scan_batch::ScanBatch;
 pub(super) use target_scan::PASSIVE_SCAN_CONSTRUCTION_DELAY_FRAMES;
 pub use target_scan::PassiveScan;
 pub(crate) use target_scan::direct_greatest_threat;
 pub(super) use target_scan::passive_block_acts;
 pub(crate) use target_scan::passive_target_acquire;
 pub(crate) use target_scan::scan as retaliate_and_scan;
-pub(super) use target_scan::{
-    PlannedPassiveScan, commit_planned_passive_scan, plan_passive_scan,
-};
+pub(super) use target_scan::{PlannedPassiveScan, commit_planned_passive_scan, plan_passive_scan};
 pub(crate) use target_scan::{can_fire_at, weapon_at_index};
 
 pub use target_scan::passive_acquire_step;
@@ -2175,6 +2173,15 @@ fn techno_ai_shell(
                 );
                 sim.apply_call_follow_ups(rules, &mut ctx.effects);
             }
+            let frame = sim.session.binary_frame();
+            crate::sim::aircraft::kratos_attitude::on_update(
+                &mut sim.substrate.entities,
+                &sim.interner,
+                sim.map.resolved_terrain.as_ref(),
+                rules,
+                frame,
+                id,
+            );
             if !techno_common_steps(sim, id, rules, ctx.overlay_registry, &mut ctx.effects, None) {
                 return;
             }
@@ -2209,6 +2216,15 @@ fn techno_ai_shell(
             if rules.phobos() {
                 aircraft_guard::aircraft_unlandable_damage(sim, id, rules, ctx);
             }
+            let frame = sim.session.binary_frame();
+            crate::sim::aircraft::kratos_attitude::on_update_end(
+                &mut sim.substrate.entities,
+                &sim.interner,
+                sim.map.resolved_terrain.as_ref(),
+                rules,
+                frame,
+                id,
+            );
         }
     }
 }

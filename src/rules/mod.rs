@@ -128,6 +128,7 @@ pub mod digital_display;
 pub mod insignia_type;
 pub mod invulnerability_rules;
 pub mod kratos_ai_attack_friendlies;
+pub mod kratos_aircraft_attitude;
 pub mod kratos_base_normal;
 pub mod kratos_building_range;
 pub mod kratos_crawling_flh;
@@ -305,6 +306,8 @@ pub mod hunter_seeker;
 pub mod jumpjet_params;
 #[cfg(all(test, tests_rules_a_n))]
 mod kratos_ai_attack_friendlies_tests;
+#[cfg(all(test, tests_rules_a_n))]
+mod kratos_aircraft_attitude_tests;
 #[cfg(all(test, tests_rules_a_n))]
 mod kratos_base_normal_tests;
 #[cfg(all(test, tests_rules_a_n))]

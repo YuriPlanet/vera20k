@@ -325,8 +325,7 @@ pub struct JumpjetFlight {
 }
 
 impl JumpjetFlight {
-    /// See the field.
-    #[cfg(any(test, feature = "test-support"))]
+    /// See the field; Kratos `GetRelativeDir` reads `LocomotionFacing`.
     pub fn facing(&self) -> &FacingClass {
         &self.facing
     }
@@ -1163,10 +1162,7 @@ pub fn update_coordinates_and_altitude(
 }
 
 /// `State3_Translate @ 0x0054BFF0`. Returns the new state.
-pub fn state3_translate(
-    runtime: &mut JumpjetRuntime,
-    host: &mut impl JumpjetFlightHost,
-) -> i32 {
+pub fn state3_translate(runtime: &mut JumpjetRuntime, host: &mut impl JumpjetFlightHost) -> i32 {
     let params = runtime.params.with_speed_factor(host.speed_factor());
     let destination = [
         runtime.destination.x,
@@ -1587,10 +1583,7 @@ pub fn state0_ground(
 }
 
 /// `State1_Ascend @ 0x0054BA30`.
-pub fn state1_ascend(
-    runtime: &mut JumpjetRuntime,
-    host: &mut impl JumpjetFlightHost,
-) -> i32 {
+pub fn state1_ascend(runtime: &mut JumpjetRuntime, host: &mut impl JumpjetFlightHost) -> i32 {
     let destination = [
         runtime.destination.x,
         runtime.destination.y,
@@ -1723,10 +1716,7 @@ pub fn state2_hold(
 }
 
 /// `State4_Descend @ 0x0054C550`.
-pub fn state4_descend(
-    runtime: &mut JumpjetRuntime,
-    host: &mut impl JumpjetFlightHost,
-) -> i32 {
+pub fn state4_descend(runtime: &mut JumpjetRuntime, host: &mut impl JumpjetFlightHost) -> i32 {
     let params = runtime.params.with_speed_factor(host.speed_factor());
     let destination = [
         runtime.destination.x,

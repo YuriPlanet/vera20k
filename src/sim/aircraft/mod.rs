@@ -32,6 +32,9 @@ mod trailer;
 
 #[cfg(all(test, tests_sim_a_b))]
 mod ai_head_tests;
+pub(crate) mod kratos_attitude;
+#[cfg(all(test, tests_sim_a_b))]
+mod kratos_attitude_tests;
 #[cfg(all(test, tests_sim_a_b))]
 mod foot_mission_tests;
 #[cfg(all(test, tests_sim_a_b))]

@@ -1765,6 +1765,8 @@ impl RuleSet {
             crate::rules::kratos_health_text::KratosHealthTextGlobals::from_ini(ini);
         let kratos_building_range_globals =
             crate::rules::kratos_building_range::KratosBuildingRangeGlobals::from_ini(ini);
+        let kratos_aircraft_attitude_globals =
+            crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeGlobals::from_ini(ini);
         let (attach_effect_types, attach_effect_globals) = {
             let attach_effect_types = processed.attach_effect_types().cloned().unwrap_or_default();
             log::info!(
@@ -1890,6 +1892,7 @@ impl RuleSet {
                         &general.jumpjet_defaults,
                         &kratos_health_text_globals,
                         &kratos_building_range_globals,
+                        &kratos_aircraft_attitude_globals,
                     );
                     if category == ObjectCategory::Building {
                         obj.base_plan_type_index = array_index;

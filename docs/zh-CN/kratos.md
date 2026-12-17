@@ -57,6 +57,7 @@ Kratos=yes
 - [移动建造节点](kratos-mobile-base-nodes.md)（`AllowUnitAsBaseNormal`、`AllowJumpjetAsBaseNormal`、`AllowStandAsBaseNormal`、`BaseNormal`、`EligibileForAllyBuilding`）
 - [血量文字](kratos-health-text.md)（`HealthText.*`）
 - [可建造范围](kratos-building-range.md)（`BuildingRange.Mode`、`BuildingRange.Color`、`BuildingRange.Dashed`、`BuildingRange.SHP`、`BuildingRange.ZeroFrameIndex`）
+- [飞行器俯仰与子机起降朝向](kratos-aircraft-attitude.md)（`DisableAircraftAutoPitch`、`SpawnTakingOffDir`、`SpawnLandingDir`）
 
 ## 原作者与项目
 

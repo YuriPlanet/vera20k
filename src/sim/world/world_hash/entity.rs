@@ -13,10 +13,7 @@ use crate::util::state_hasher::FrameHasher;
 /// raw latch/state dword, and signed timer dword is folded explicitly in the
 /// snapshot schema order. Current compatibility projections remain ordinary
 /// named writers until the production authority crosswalk is complete.
-fn hash_mission_com(
-    mission: &crate::sim::mission::MissionCom,
-    hasher: &mut impl Hasher,
-) {
+fn hash_mission_com(mission: &crate::sim::mission::MissionCom, hasher: &mut impl Hasher) {
     mission.current().raw().hash(hasher);
     mission.suspended().raw().hash(hasher);
     mission.queued().raw().hash(hasher);
@@ -672,6 +669,15 @@ pub(super) fn hash_entity(
     if *entity.flight_attitude() != Default::default() {
         0x2e8_u32.hash(hasher);
         entity.flight_attitude().hash(hasher);
+    }
+    if let Some(attitude) = entity.kratos_aircraft_attitude() {
+        if attitude.pitch != 0.0 || attitude.target != 0.0 {
+            0x3a71_u32.hash(hasher);
+            attitude.pitch.to_bits().hash(hasher);
+            attitude.target.to_bits().hash(hasher);
+            attitude.location.hash(hasher);
+            attitude.type_ref.hash(hasher);
+        }
     }
     entity.foot_speed.crate_multiplier().hash(hasher);
     hot.foot_occupation_enabled().get().hash(hasher);
