@@ -75,12 +75,17 @@ unit as invoker and cache its house as `InvokerHouse` (even when the source id
 is null). The invoker house participates in target eligibility — for example
 `AffectsAllies=no` and Ares house checks compare against it — and in damage
 attribution, so an invoker whose house differs from the animation's owner can
-hit a different set of targets. For `Weapon=`, the synthetic detonation keeps
-that cached invoker house even if the live invoker changes house or dies. If
-the invoker has died or no longer exists (including a saved pointer to a Techno
-missing from the loaded entity table), its original house still settles the
-damage and applies Phobos warhead effects; the stale invoker pointer is
-cleared while the cached house remains. The invoker falls back to a living
+hit a different set of targets. For `Weapon=`, the synthetic detonation follows
+Phobos `BulletClass_Detonate`: while the invoker is alive its current owner
+house is used even if it changed after the animation cached `InvokerHouse`;
+only when the invoker is absent or dead does the detonation fall back to the
+cached invoker house (Kratos keeps an explicit source house when the live owner
+is gone, including an explicit null). If the invoker has died or no longer
+exists (including a saved pointer to a Techno missing from the loaded entity
+table), its original house still settles the damage and applies Phobos warhead
+effects — including Ares EMP, AttachEffect and permanent mind-control callbacks;
+the stale invoker pointer is cleared while the cached house remains. The
+invoker falls back to a living
 owner object and then to a building owner's building. With no invoker, damage
 uses the animation owner's house; if the animation has no house, it uses the
 attached object's (or its building's) house.
@@ -113,13 +118,16 @@ Detaching resets the position mode to `default`. Without Phobos the mode stays
   flying unit); an animation attached to terrain stays on the ground layer.
 - `no` — the animation type's own `Layer=` value.
 
-Unattached animations keep the animation type's `Layer=`. With Phobos on, the
-layer is refreshed only by the Jumpjet and Fly `DisplayClass::Submit` wrappers,
-and only while the owner has `HasParachute` (`Object+84`) set; a `Next=` or
-firing-animation type switch that changes `Layer.UseObjectLayer` resubmits the
-animation's layer. Ordinary display submissions — including parachute landing
-in `ObjectClass::AI` — do not refresh attached animation layers, matching
-Phobos `UpdateAttachedAnimLayers`.
+Unattached animations keep the animation type's `Layer=`. An unattached `Next=`
+or firing-animation type switch updates the display entry only when the
+resolved layer differs from the registered one; an unchanged layer keeps its
+same-layer draw order and submission place. With Phobos on, an attached
+animation's layer is refreshed only by the Jumpjet and Fly
+`DisplayClass::Submit` wrappers, and only while the owner has `HasParachute`
+(`Object+84`) set; a `Next=` or firing-animation type switch never bypasses
+that gate. Ordinary display submissions — including parachute landing in
+`ObjectClass::AI` — do not refresh attached animation layers, matching Phobos
+`UpdateAttachedAnimLayers`.
 
 ## Saves
 

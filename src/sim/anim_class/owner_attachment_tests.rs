@@ -1081,7 +1081,6 @@ fn phobos_spawn_attached_anim(
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.map.resolved_terrain,
         &sim.map.shared_cell_dummy,
         &mut sim.map.overlay_grid,
@@ -1094,6 +1093,7 @@ fn phobos_spawn_attached_anim(
             ..runtime_descriptor(type_id, 0)
         },
         coord,
+        Some(&sim.houses),
     )
     .unwrap()
 }
@@ -1526,8 +1526,41 @@ fn visit_anim_at(sim: &mut Simulation, rules: &RuleSet, id: AnimId, frame: u32) 
     sim.visit_anim(id, rules, None, &mut effects).unwrap();
 }
 
+fn phobos_spawn_unattached_display_anim(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    type_id: crate::sim::intern::InternedId,
+    coord: AnimWorldCoord,
+) -> AnimId {
+    spawn_anim_at_world(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        rules,
+        runtime_descriptor(type_id, 0),
+        coord,
+        Some(&sim.houses),
+    )
+    .unwrap()
+}
+
 #[test]
-fn phobos_next_and_firing_anim_type_switches_resubmit_use_object_layer_display() {
+fn phobos_attached_anim_next_and_firing_type_switches_wait_for_has_parachute_wrapper() {
     use crate::rules::art_data::ArtRegistry;
     use crate::rules::ini_parser::IniFile;
     use crate::rules::locomotor_type::LocomotorKind;
@@ -1539,7 +1572,9 @@ fn phobos_next_and_firing_anim_type_switches_resubmit_use_object_layer_display()
         z: 0,
     };
 
-    // Next= switch: A is Layer Top, B uses the owner's AIR layer.
+    // Next= switch: A is Layer Top, B uses the owner's AIR layer. The owner
+    // is a Rocket mover, not a Jumpjet/Fly mover, so Next= must not refresh
+    // the attached layer behind the Phobos HasParachute wrapper gate.
     let art = IniFile::from_str(
         "[A]\nLayer.UseObjectLayer=no\nLayer=Top\nNext=B\nRate=100\nLoopCount=1\n\
          [B]\nLayer.UseObjectLayer=yes\nRate=100\nLoopCount=-1\n",
@@ -1596,11 +1631,14 @@ fn phobos_next_and_firing_anim_type_switches_resubmit_use_object_layer_display()
         sim.substrate.display.layer_of(anim),
         Some(DisplayLayer::TOP)
     );
+    let before_order = sim.substrate.display.submission_order(anim);
+    let before_unshared = sim.substrate.display.unshared_order();
+    let before_draw = sim.display_draw_order(Some(&rules));
     let mut switched = false;
     for step in 1..=20 {
         visit_anim_at(&mut sim, &rules, anim, step * 1000);
-        let anim = sim.anim(anim).expect("anim survives Next");
-        if sim.interner.resolve(anim.type_id) == "B" {
+        let current = sim.anim(anim).expect("anim survives Next");
+        if sim.interner.resolve(current.type_id) == "B" {
             switched = true;
             break;
         }
@@ -1608,12 +1646,34 @@ fn phobos_next_and_firing_anim_type_switches_resubmit_use_object_layer_display()
     assert!(switched, "Next= switches the type");
     assert_eq!(
         sim.substrate.display.layer_of(anim),
+        Some(DisplayLayer::TOP),
+        "Next= must not refresh an attached anim outside the HasParachute wrapper"
+    );
+    assert_eq!(sim.substrate.display.submission_order(anim), before_order);
+    assert_eq!(sim.substrate.display.unshared_order(), before_unshared);
+    assert_eq!(
+        sim.display_draw_order(Some(&rules)),
+        before_draw,
+        "the attached display entry keeps its position after Next="
+    );
+
+    // The Jumpjet/Fly DisplayClass::Submit wrapper still refreshes the
+    // attached layer once HasParachute is set.
+    sim.substrate
+        .entities
+        .get_mut(owner)
+        .unwrap()
+        .set_attached_anim_flag(true);
+    sim.complete_jumpjet_display_process_for_test(owner, DisplayLayer::GROUND, &rules);
+    assert_eq!(
+        sim.substrate.display.layer_of(anim),
         Some(DisplayLayer::AIR),
-        "Next= switch resubmits the display layer for Layer.UseObjectLayer"
+        "the HasParachute wrapper refreshes Layer.UseObjectLayer"
     );
 
     // Firing-anim type switch: the weapon has two facing buckets, A Top and B
-    // UseObjectLayer=yes.
+    // UseObjectLayer=yes. The owner stays on Ground, so the attached anim
+    // waits for the HasParachute wrapper here too.
     let art = IniFile::from_str(
         "[A]\nLayer.UseObjectLayer=no\nLayer=Top\nRate=100\nLoopCount=-1\n\
          [B]\nLayer.UseObjectLayer=yes\nRate=100\nLoopCount=-1\n",
@@ -1685,6 +1745,9 @@ fn phobos_next_and_firing_anim_type_switches_resubmit_use_object_layer_display()
         sim.substrate.display.layer_of(anim),
         Some(DisplayLayer::TOP)
     );
+    let before_order = sim.substrate.display.submission_order(anim);
+    let before_unshared = sim.substrate.display.unshared_order();
+    let before_draw = sim.display_draw_order(Some(&rules));
     sim.substrate
         .entities
         .body_facing_mut_for_test(owner)
@@ -1714,8 +1777,139 @@ fn phobos_next_and_firing_anim_type_switches_resubmit_use_object_layer_display()
     );
     assert_eq!(
         sim.substrate.display.layer_of(anim),
+        Some(DisplayLayer::TOP),
+        "a firing-anim type switch must not refresh an attached layer itself"
+    );
+    assert_eq!(sim.substrate.display.submission_order(anim), before_order);
+    assert_eq!(sim.substrate.display.unshared_order(), before_unshared);
+    assert_eq!(
+        sim.display_draw_order(Some(&rules)),
+        before_draw,
+        "the firing-anim switch keeps the attached display position"
+    );
+    sim.substrate
+        .entities
+        .get_mut(owner)
+        .unwrap()
+        .set_attached_anim_flag(true);
+    sim.complete_jumpjet_display_process_for_test(owner, DisplayLayer::TOP, &rules);
+    assert_eq!(
+        sim.substrate.display.layer_of(anim),
         Some(DisplayLayer::GROUND),
-        "firing-anim type switch resubmits Layer.UseObjectLayer"
+        "the HasParachute wrapper refreshes the firing anim's new layer"
+    );
+}
+
+#[test]
+fn unattached_anim_next_updates_display_only_when_the_layer_changes() {
+    use crate::rules::art_data::ArtRegistry;
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::world::display_layers::DisplayLayer;
+    let art = IniFile::from_str(
+        "[A]\nLayer=Top\nNext=B\nRate=100\nLoopCount=1\n\
+         [B]\nLayer=Top\nRate=100\nLoopCount=-1\n\
+         [C]\nLayer=Top\nNext=D\nRate=100\nLoopCount=1\n\
+         [D]\nLayer=Air\nRate=100\nLoopCount=-1\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str("[General]\nPhobos=yes\n[Animations]\n0=A\n1=B\n2=C\n3=D\n"),
+        &art,
+    )
+    .unwrap();
+    rules.set_phobos_for_test(true);
+    let mut art_registry = ArtRegistry::from_ini(&art);
+    for name in ["A", "B", "C", "D"] {
+        art_registry.bind_anim_frame_count_for_test(name, 8);
+    }
+    rules.install_art_fixture(art_registry);
+    let mut sim = Simulation::with_seed(0);
+    let coord = AnimWorldCoord {
+        x: 2816,
+        y: 2944,
+        z: 0,
+    };
+    let type_a = sim.interner.intern("A");
+    let first = phobos_spawn_unattached_display_anim(&mut sim, &rules, type_a, coord);
+    let second = phobos_spawn_unattached_display_anim(
+        &mut sim,
+        &rules,
+        type_a,
+        AnimWorldCoord {
+            x: coord.x + 32,
+            ..coord
+        },
+    );
+    assert_eq!(
+        sim.substrate.display.layer_of(first),
+        Some(DisplayLayer::TOP)
+    );
+    assert_eq!(
+        sim.substrate.display.layer_of(second),
+        Some(DisplayLayer::TOP)
+    );
+    let first_order = sim.substrate.display.submission_order(first).unwrap();
+    let second_order = sim.substrate.display.submission_order(second).unwrap();
+    assert!(second_order > first_order, "second anim submits later");
+    let unshared = sim.substrate.display.unshared_order();
+    let draw = sim.display_draw_order(Some(&rules));
+    let mut switched = false;
+    for step in 1..=20 {
+        visit_anim_at(&mut sim, &rules, second, step * 1000);
+        if sim.interner.resolve(sim.anim(second).unwrap().type_id) == "B" {
+            switched = true;
+            break;
+        }
+    }
+    assert!(switched, "Next= switches A to B");
+    assert_eq!(
+        sim.substrate.display.layer_of(second),
+        Some(DisplayLayer::TOP),
+        "B stays on the anim's Top layer"
+    );
+    assert_eq!(
+        sim.substrate.display.submission_order(second),
+        Some(second_order),
+        "an unchanged layer must not reorder the same-layer entry"
+    );
+    assert_eq!(
+        sim.substrate.display.submission_order(first),
+        Some(first_order)
+    );
+    assert_eq!(
+        sim.substrate.display.unshared_order(),
+        unshared,
+        "an unchanged layer must not advance the submission counter"
+    );
+    assert_eq!(
+        sim.display_draw_order(Some(&rules)),
+        draw,
+        "an unchanged layer must not reorder the picture"
+    );
+
+    let type_c = sim.interner.intern("C");
+    let moved = phobos_spawn_unattached_display_anim(&mut sim, &rules, type_c, coord);
+    assert_eq!(
+        sim.substrate.display.layer_of(moved),
+        Some(DisplayLayer::TOP)
+    );
+    let old_order = sim.substrate.display.submission_order(moved).unwrap();
+    let mut switched = false;
+    for step in 1..=20 {
+        visit_anim_at(&mut sim, &rules, moved, 100_000 + step * 1000);
+        if sim.interner.resolve(sim.anim(moved).unwrap().type_id) == "D" {
+            switched = true;
+            break;
+        }
+    }
+    assert!(switched, "Next= switches C to D");
+    assert_eq!(
+        sim.substrate.display.layer_of(moved),
+        Some(DisplayLayer::AIR),
+        "a changed layer still updates the display entry"
+    );
+    assert!(
+        sim.substrate.display.submission_order(moved).unwrap() > old_order,
+        "moving to another layer takes a fresh submission place"
     );
 }
 

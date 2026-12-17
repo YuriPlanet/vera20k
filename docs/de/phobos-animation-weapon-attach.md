@@ -83,13 +83,18 @@ die angreifende Einheit; deren Haus wird als `InvokerHouse` zwischengespeichert
 Zielberechtigung mit — etwa `AffectsAllies=no` und Ares-Hausprüfungen
 vergleichen damit — und ebenso an der Schadenszuordnung, sodass ein Verursacher
 mit anderem Haus als der Animationsbesitzer eine andere Zielmenge treffen kann.
-Bei `Weapon=` behält die synthetische Detonation dieses zwischengespeicherte
-Haus, auch wenn der lebende Verursacher das Haus wechselt oder stirbt. Ist der
-Verursacher tot oder nicht mehr vorhanden (auch ein gespeicherter Zeiger auf
-eine im geladenen Entitätenbestand fehlende Techno), wird der Schaden weiterhin
-über sein ursprüngliches Haus abgerechnet und Phobos-Warhead-Effekte werden
-angewendet; der veraltete Verursacherzeiger wird gelöscht, das
-zwischengespeicherte Haus bleibt erhalten.
+Bei `Weapon=` folgt die synthetische Detonation Phobos' `BulletClass_Detonate`:
+Solange der Verursacher lebt, gilt das aktuelle Haus seines Besitzers, auch wenn
+er nach dem Zwischenspeichern von `InvokerHouse` das Haus wechselt; erst wenn
+der Verursacher fehlt oder tot ist, fällt die Detonation auf das
+zwischengespeicherte Verursacherhaus zurück (Kratos behält ein explizites
+Quellhaus, wenn der lebende Besitzer fehlt, einschließlich eines expliziten
+Nullwerts). Ist der Verursacher tot oder nicht mehr vorhanden (auch ein
+gespeicherter Zeiger auf eine im geladenen Entitätenbestand fehlende Techno),
+wird der Schaden weiterhin über sein ursprüngliches Haus abgerechnet und
+Phobos-Warhead-Effekte werden angewendet — einschließlich Ares-EMP-,
+AttachEffect- und PermaMC-Callbacks; der veraltete Verursacherzeiger wird
+gelöscht, das zwischengespeicherte Haus bleibt erhalten.
 Der Verursacher fällt zuerst auf ein lebendes Besitzerobjekt und dann auf das
 Gebäude eines Gebäudebesitzers zurück. Ohne Verursacher nutzt der Schaden das
 Haus des Animationsbesitzers; hat die Animation kein Haus, das Haus des
@@ -125,15 +130,17 @@ bleibt der Modus immer `default`.
   auf der Ground-Ebene.
 - `no` — der eigene `Layer=`-Wert der Animation.
 
-Nicht angehängte Animationen behalten `Layer=` des Animationstyps. Mit
-eingeschaltetem Phobos wird die Ebene nur durch die Jumpjet- und
+Nicht angehängte Animationen behalten `Layer=` des Animationstyps. Ein
+`Next=`- oder Schussanimations-Typwechsel einer nicht angehängten Animation
+aktualisiert den Anzeigeeintrag nur, wenn die aufgelöste Ebene von der
+registrierten abweicht; bei unveränderter Ebene bleiben Zeichenreihenfolge und
+Einreichungsplatz innerhalb der Ebene erhalten. Mit eingeschaltetem Phobos wird
+die Ebene einer angehängten Animation nur durch die Jumpjet- und
 Fly-`DisplayClass::Submit`-Wrapper aktualisiert, und nur solange beim Besitzer
-`HasParachute` (`Object+84`) gesetzt ist; ein Typwechsel durch `Next=` oder
-eine Schussanimation, der die Antwort von `Layer.UseObjectLayer` ändert, reicht
-ebenfalls die Animationsebene neu ein. Gewöhnliche Anzeige-Einreichungen — auch
+`HasParachute` (`Object+84`) gesetzt ist; ein Typwechsel durch `Next=` oder eine
+Schussanimation umgeht dieses Gate nie. Gewöhnliche Anzeige-Einreichungen — auch
 die Fallschirmlandung in `ObjectClass::AI` — aktualisieren angehängte
-Animationsebenen nicht, entsprechend Phobos'
-`UpdateAttachedAnimLayers`.
+Animationsebenen nicht, entsprechend Phobos' `UpdateAttachedAnimLayers`.
 
 ## Speicherstände
 

@@ -447,10 +447,12 @@ impl Simulation {
                     config_handle = handle;
                     config = rules.art().anim_config(config_handle);
                 }
-                // A firing-anim type switch changes the type's Layer and
-                // Layer.UseObjectLayer answer; resubmit so the display list
-                // carries the new layer instead of the firing type's old one.
-                super::submit_anim_display(
+                // A firing-anim type switch may change the type's Layer and
+                // Layer.UseObjectLayer answer. Unattached anims update only
+                // when the resolved layer differs; attached anim layers
+                // refresh only through the Phobos Jumpjet/Fly HasParachute
+                // DisplayClass::Submit wrapper.
+                refresh_anim_display_after_type_switch(
                     &mut self.substrate,
                     &self.interner,
                     self.map.resolved_terrain.as_ref(),
@@ -1108,7 +1110,7 @@ impl Simulation {
                 anim.owner_entity,
                 anim.owner_terrain,
                 anim.building_anim,
-                anim.building_slot.map(|(building, _)| building),
+                anim.building_slot().map(|(building, _)| building),
                 anim.damage_accumulator,
                 anim.phobos_firepower_mult,
             )
@@ -2714,8 +2716,32 @@ pub(super) fn switch_anim_type(
         houses,
     );
     // `Next=` replaces the anim's Type, so its Layer and UseObjectLayer answer
-    // may change; resubmit the display entry for the new type.
-    super::submit_anim_display(substrate, &*interner, resolved_terrain.as_ref(), id, rules);
+    // may change. Unattached anims update only when the resolved layer differs;
+    // an attached anim's layer is refreshed only by the Phobos Jumpjet/Fly
+    // HasParachute DisplayClass::Submit wrapper, never by Next= itself.
+    refresh_anim_display_after_type_switch(
+        substrate,
+        &*interner,
+        resolved_terrain.as_ref(),
+        id,
+        rules,
+    );
+}
+
+fn refresh_anim_display_after_type_switch(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: AnimId,
+    rules: &RuleSet,
+) {
+    let Some(anim) = substrate.anims.get(id) else {
+        return;
+    };
+    if anim.owner_entity.is_some() || anim.owner_terrain.is_some() {
+        return;
+    }
+    super::submit_anim_display(substrate, interner, terrain, id, rules);
 }
 
 /// The damage step's gate (`AnimClass::AI 0x00424513..0x00424532`): the

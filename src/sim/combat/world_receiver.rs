@@ -3915,8 +3915,8 @@ fn warhead_trigger_skips(
 /// `LAB_00469AA4`.
 ///
 /// The area damage's house (`0x00469A5C..0x00469A75`) is the live bullet
-/// owner's: a bullet whose firer has expired (`BulletClass::PointerExpired
-/// @ 0x004684E0` nulled `+0xB0`) damages with no house.
+/// owner's current house; with Phobos or Kratos enabled, a bullet whose firer
+/// has expired falls back to the retained source house instead of no house.
 #[allow(clippy::too_many_arguments)]
 fn emit_detonation_receivers<'r>(
     world: &mut Simulation,
@@ -3990,10 +3990,12 @@ fn emit_detonation_receivers<'r>(
         // 100536E0 raises the ripple first, whatever happens to the target.
         world.ares_apply_ripples([coordinate.x, coordinate.y, coordinate.z], warhead);
         // Parent100536E0 captures OwnerHouse before EMP/tag callbacks. Phobos
-        // substitutes `FirerHouse` only in its own `WarheadTypeExt::Detonate`;
-        // the shared resolver honours the explicit Phobos/Kratos house and
-        // keeps `projectile_id == 0` out of the decision: synthetic animation
-        // weapon detonations carry the AnimId here.
+        // `WarheadTypeExt::Detonate` uses the live owner's house first and
+        // substitutes `FirerHouse` only when the owner is gone; Kratos's
+        // 0x469A75 hook likewise falls back to its saved source house only
+        // when the live owner house is null. The shared resolver keeps
+        // `projectile_id == 0` out of the decision: synthetic animation weapon
+        // detonations carry the AnimId here.
         let source_house = detonation_source_house(
             &world.substrate.entities,
             &world.projectiles,
@@ -4048,6 +4050,7 @@ fn emit_detonation_receivers<'r>(
             world.apply_ares_emp_detonation(
                 coordinate,
                 Some(detonation.source_id),
+                source_house,
                 warhead,
                 rules,
                 run.effects(),
@@ -4182,10 +4185,10 @@ fn emit_detonation_receivers<'r>(
                 return (None, false);
             }
 
-            // `0x00469A69..0x00469A75`: the bullet's live Owner's house;
-            // Phobos keeps `BulletExt::FirerHouse` once the owner is gone;
-            // Kratos' `0x469A75` hook does the same with its saved source
-            // house.
+            // `0x00469A69..0x00469A75`: the bullet's live Owner's current
+            // house; Phobos keeps `BulletExt::FirerHouse` only once the owner
+            // is gone, and Kratos's `0x469A75` hook falls back to its saved
+            // source house only when the live owner house is null.
             let source_house = detonation_source_house(
                 &world.substrate.entities,
                 &world.projectiles,

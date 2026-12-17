@@ -1276,17 +1276,16 @@ fn phobos_dealt_by_invoker_uses_invoker_house_and_survives_a_dead_invoker() {
 }
 
 #[test]
-fn phobos_weapon_path_keeps_cached_invoker_house_when_live_invoker_changes_or_dies() {
+fn phobos_weapon_path_follows_live_invoker_owner_and_uses_cache_when_dead() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let no_allies =
         "AffectsAllies=no\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
     let anim_props = "Damage=10\nDamage.Delay=2\nWeapon=WZAP\nWarhead=WANIM\n";
 
     // The invoker is alive but has changed house after the anim cached its
-    // InvokerHouse. The synthetic Weapon= bullet carries the cached house in
-    // its payload, and the Phobos-shaped Ares CanTargetHouse gate must prefer
-    // it over the live source: a false same-owner reading would let
-    // AffectsOwner=no skip the Russian target.
+    // InvokerHouse. Phobos `BulletClass_Detonate` reads the live owner's house
+    // first, so the Russian target shares its owner and AffectsOwner=no skips
+    // the damage even though the payload carries the cached American house.
     let mut scene = phobos_scene_full(
         anim_props,
         "AnimDamage.DealtByInvoker=yes\n",
@@ -1315,12 +1314,12 @@ fn phobos_weapon_path_keeps_cached_invoker_house_when_live_invoker_changes_or_di
     phobos_visit_at(&mut scene, anim, 1);
     assert_eq!(
         phobos_target_health(&scene),
-        490,
-        "cached InvokerHouse defeats the live invoker's later Russian owner"
+        500,
+        "live invoker's later Russian owner decides the synthetic bullet house"
     );
 
     // The invoker and its owner object are gone; the synthetic bullet has no
-    // source object, but the cached InvokerHouse still settles the damage.
+    // source object, but the cached InvokerHouse settles the damage.
     let mut scene = phobos_scene_full(
         anim_props,
         "AnimDamage.DealtByInvoker=yes\n",
@@ -1389,30 +1388,29 @@ fn phobos_weapon_path_keeps_cached_invoker_house_when_live_invoker_changes_or_di
 #[test]
 fn phobos_weapon_detonation_uses_cached_house_for_ares_callback_with_anim_projectile_id() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let no_allies =
-        "AffectsAllies=no\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
     let weapon_warhead = "CellSpread=1\nPercentAtMax=1\nAffectsAllies=no\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\nIronCurtain.Duration=100\n";
+    let anim_props = "Damage=10\nDamage.Delay=2\nWeapon=WZAP\nWarhead=WANIM\n";
+    let combat = "AnimDamage.DealtByInvoker=yes\nAllowAnimDamageTakeOverByKratos=no\n";
     // Ares, Kratos and Phobos are all switched on. Kratos's anim-damage
     // takeover is disabled so the Phobos AnimClass::AI damage hook runs and
     // emits its synthetic Weapon= detonation; the Ares warhead callback must
-    // still see the cached American InvokerHouse even though projectile_id is
-    // the AnimId and the live invoker changed house.
-    let mut scene = phobos_scene_full(
-        "Damage=10\nDamage.Delay=2\nWeapon=WZAP\nWarhead=WANIM\n",
-        "AnimDamage.DealtByInvoker=yes\nAllowAnimDamageTakeOverByKratos=no\n",
+    // still see the detonation house while projectile_id is the AnimId.
+    let mut live = phobos_scene_full(
+        anim_props,
+        combat,
         900,
         8,
-        no_allies,
+        "",
         -1,
         "Ares=yes\nKratos=yes\n",
         weapon_warhead,
         0,
     );
     assert!(
-        scene.rules.phobos() && scene.rules.ares() && scene.rules.kratos(),
+        live.rules.phobos() && live.rules.ares() && live.rules.kratos(),
         "the hybrid switches are all active in the production RuleSet"
     );
-    let ares_warhead = scene
+    let ares_warhead = live
         .rules
         .warhead("WZAPWH")
         .and_then(|warhead| warhead.ares_rules())
@@ -1422,26 +1420,55 @@ fn phobos_weapon_detonation_uses_cached_house_for_ares_callback_with_anim_projec
         100,
         "Ares IronCurtain.Duration reaches the production warhead"
     );
-    let anim = phobos_spawn_anim_owned_by(&mut scene, true);
-    let firer_house = scene.sim.entities().get(scene.firer).unwrap().owner();
-    let target_house = scene.sim.entities().get(scene.target).unwrap().owner();
-    scene
-        .sim
+    let anim = phobos_spawn_free_anim(&mut live);
+    let firer_house = live.sim.entities().get(live.firer).unwrap().owner();
+    let target_house = live.sim.entities().get(live.target).unwrap().owner();
+    live.sim
         .substrate
-        .set_anim_invoker(anim, Some(scene.firer), Some(firer_house));
-    scene
-        .sim
+        .set_anim_invoker(anim, Some(live.firer), Some(firer_house));
+    live.sim
         .substrate
         .entities
-        .get_mut(scene.firer)
+        .get_mut(live.firer)
         .unwrap()
         .set_owner_for_test(target_house);
-    phobos_visit_at(&mut scene, anim, 1);
-    let frame = scene.sim.session.binary_frame();
-    let victim = scene.sim.entities().get(scene.target).unwrap();
+    phobos_visit_at(&mut live, anim, 1);
+    let frame = live.sim.session.binary_frame();
+    let victim = live.sim.entities().get(live.target).unwrap();
+    assert!(
+        !crate::sim::superweapon::invulnerability::is_invulnerable(victim.invulnerability(), frame),
+        "a live invoker's later Russian owner decides the Ares callback even with \
+         projectile_id set to the AnimId"
+    );
+
+    let mut dead = phobos_scene_full(
+        anim_props,
+        combat,
+        900,
+        8,
+        "",
+        -1,
+        "Ares=yes\nKratos=yes\n",
+        weapon_warhead,
+        0,
+    );
+    let anim = phobos_spawn_free_anim(&mut dead);
+    let firer_house = dead.sim.entities().get(dead.firer).unwrap().owner();
+    dead.sim
+        .substrate
+        .set_anim_invoker(anim, Some(dead.firer), Some(firer_house));
+    assert!(
+        dead.sim
+            .entities_mut_for_test()
+            .remove(dead.firer)
+            .is_some()
+    );
+    phobos_visit_at(&mut dead, anim, 1);
+    let frame = dead.sim.session.binary_frame();
+    let victim = dead.sim.entities().get(dead.target).unwrap();
     assert!(
         crate::sim::superweapon::invulnerability::is_invulnerable(victim.invulnerability(), frame),
-        "Ares callback must see the cached American house even though the synthetic \
-         detonation's projectile_id is the AnimId and the live invoker changed house"
+        "a dead invoker falls back to the cached American house for the Ares callback \
+         even though the synthetic detonation's projectile_id is the AnimId"
     );
 }

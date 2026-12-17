@@ -597,6 +597,14 @@ pub(crate) fn submit_anim_display(
             id,
             rules,
         );
+        // Keep the earlier placement while the resolved layer is unchanged.
+        if substrate
+            .anims
+            .get(id)
+            .is_some_and(|anim| anim.presentation == Some(layer))
+        {
+            return;
+        }
         let order = substrate.display.unshared_order();
         if let Some(anim) = substrate.anims.get_mut(id) {
             anim.presentation = Some(layer);
@@ -604,18 +612,15 @@ pub(crate) fn submit_anim_display(
         }
         return;
     }
-    if let Some(layer) = anim_display_layer(
+    let layer = anim_display_layer(
         &substrate.anims,
         &substrate.entities,
         interner,
         terrain,
         id,
         rules,
-    ) {
-        Simulation::submit_object_display(&mut *substrate, id, layer);
-    } else {
-        substrate.display.remove(id);
-    }
+    );
+    substrate.display.submit_if_layer_changed(id, layer);
 }
 
 impl Simulation {

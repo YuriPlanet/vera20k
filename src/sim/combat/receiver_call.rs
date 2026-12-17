@@ -498,8 +498,12 @@ pub(super) fn resolve_receive_damage_with_input(
     };
     // Installed Ares TechnoClass_ReceiveDamage_Abilities1004A950, at1004AA5F:
     // an Ares-only game lets a live attacker's owner win over arg7 sourceHouse;
-    // with Phobos on, the explicit source house wins, matching
-    // MapClass_DamageArea's `pDecidedHouse` above. CanTargetHouse10051B70
+    // with Phobos on, the resolved source house wins, matching
+    // MapClass_DamageArea's `pDecidedHouse` above. The bullet detonation path
+    // already resolves that house live-owner-first (falling back to the cached
+    // InvokerHouse only once the invoker is gone), while the animation Warhead
+    // path resolves InvokerHouse first as Phobos's AnimClass::AI damage hook
+    // does. CanTargetHouse10051B70
     // replaces the stock ally gate after Poison and before Psychedelic, including
     // ignoreDefenses calls. Reuse the EMP/AttachEffect policy's retained owner.
     // Phobos hooks Ares' `CanTargetHouse` call (`AresBase+0x4AAAA`) out for
