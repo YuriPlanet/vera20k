@@ -684,11 +684,11 @@ pub(crate) struct DropshipScreen {
 }
 
 impl DropshipScreen {
-    /// Opening music theme (`DropshipTheme`). In Remastered the same key is
+    /// Opening music theme: an explicit `DropshipTheme` music value, else
+    /// the active edition's `LOADING` track. In Remastered the same key is
     /// the look setting, so a recognised look value is not played as music.
-    pub(crate) fn opening_music_theme(&self) -> Option<&str> {
-        let theme = self.look.theme.as_deref()?;
-        DropshipRemasteredTheme::plays_as_music(self.remastered, theme).then_some(theme)
+    pub(crate) fn opening_music_theme(&self) -> &str {
+        DropshipRemasteredTheme::screen_music(self.remastered, self.look.theme.as_deref())
     }
 
     pub(crate) fn new(

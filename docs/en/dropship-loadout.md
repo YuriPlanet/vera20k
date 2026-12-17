@@ -277,9 +277,14 @@ style picker on the screen and no key that changes it while the screen is
 open. `Classic` and `Sidebar` ignore the key.
 
 `DropshipTheme` also names the screen's opening music theme in the
-[Look and sound](#look-and-sound) table. With `DropshipStyle=Remastered`, a
-value that is `Auto` or names a look (including the aliases above) chooses the
-look and is not played as music; any other value keeps its music meaning.
+[Look and sound](#look-and-sound) table. When it is absent, empty or `Auto`,
+the loadout screen opens with the active edition's own `LOADING` track:
+RA2 Mode reads its `THEME.INI` loading music and Yuri's Revenge reads its
+`THEMEMD.INI` loading music. With `DropshipStyle=Remastered`, a value that
+names a look (including the aliases above) only chooses the look, so the
+loading music stays on. Any other value plays as the opening music theme.
+When the screen closes, the match takes its music back: the map's
+`[Basic] Theme=` if it sets one, otherwise the normal in-match playlist.
 The older spelling `DropshipRemasteredTheme` is still accepted for the look
 when `DropshipTheme` is absent from the same section.
 
@@ -484,7 +489,7 @@ Phobos numbers them from 0.
 | `DropshipRowLights`, `DropshipRowLightLocation1..4` | `.DGreenList`, `.DGreenListPCX`, `.DGreenAnimationsCount`, `.DGreenLocationN` | `DGREEN1..4.SHP`, none, 4, `371,10` + 50 per row |
 | `DropshipListCameoLocation1..8` | `.SidebarCameosCount`, `.SidebarCameoLocationN` | 8, the TS grid |
 | `DropshipSlotLocation1..15`, `Dropship1SlotLocation1..5` (per dropship) | `.DropshipCameosCount`, `.DropshipN.CameosCount`, `.CameoLocationM`, `.DropshipN.CameoLocationM` | 5, the TS layout |
-| `DropshipTheme` | `.Theme` | none. Opening music theme; in Remastered it is also the look key, see [Remastered themes and backdrops](#remastered-themes-and-backdrops) |
+| `DropshipTheme` | `.Theme` | the active edition's `LOADING` music when absent, empty or `Auto`. Otherwise the screen's opening music theme; in Remastered a value that names a look chooses the look instead (see [Remastered themes and backdrops](#remastered-themes-and-backdrops)) |
 | `DropshipStartEVA` | `.StartEVA` | none |
 | `DropshipBuySound`, `DropshipSellSound`, `DropshipArrowSound`, `DropshipDragSound`, `DropshipDropSound` | `.BuyClickSound`, `.SellClickSound`, `.ArrowsClickSound`, `.StartingDragDropSound`, `.EndingDragDropSound` | `GenericClick`, `SellSound`, `GUITabSound`, none, none |
 

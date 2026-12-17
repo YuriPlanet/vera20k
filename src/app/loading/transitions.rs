@@ -1296,10 +1296,11 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                             sidebar,
                         )
                     });
-                    // `DropshipTheme` and `DropshipStartEVA` when the screen opens.
+                    // `DropshipTheme` music when set, else the edition's
+                    // `LOADING` track, and `DropshipStartEVA` when the screen opens.
                     let (theme, eva) = screen.as_ref().map_or((None, None), |screen| {
                         (
-                            screen.opening_music_theme().map(str::to_owned),
+                            Some(screen.opening_music_theme().to_owned()),
                             screen.look.start_eva.clone(),
                         )
                     });

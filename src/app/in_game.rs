@@ -610,6 +610,17 @@ impl App {
         }
         if previous == InGameMenuState::DropshipLoadout && next != previous {
             match_state.dropship_screen = None;
+            // Leaving the loadout screen: its opening theme (`DropshipTheme`
+            // music when set, else the edition's `LOADING` track) gives way
+            // to the map's own `[Basic] Theme=` or the normal in-match list.
+            if let Some(assets) = process_assets.manager() {
+                let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+                audio.request_scenario_theme(
+                    match_state.map_meta.basic().theme.as_deref(),
+                    assets,
+                    now_ms,
+                );
+            }
         }
         if !previous.is_open() && next.is_open() && !Self::state_machine_admits_modal(match_state) {
             return;

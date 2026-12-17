@@ -137,6 +137,28 @@ impl DropshipRemasteredTheme {
         !(remastered && Self::is_look_value(value))
     }
 
+    /// The music theme a loadout screen opens with when no music theme is
+    /// set: the active edition's `LOADING` track (`THEME.INI` in RA2 Mode,
+    /// `THEMEMD.INI` in Yuri's Revenge).
+    pub const LOADING_MUSIC_THEME: &'static str = "LOADING";
+
+    /// The music theme a loadout screen opens with. An explicit music value
+    /// from `DropshipTheme` wins. An absent, empty or `Auto` value leaves the
+    /// edition's loading music on, and under Remastered so does any value
+    /// that names a look.
+    pub fn screen_music(remastered: bool, configured: Option<&str>) -> &str {
+        match configured {
+            Some(value)
+                if !value.is_empty()
+                    && !Self::is_auto(value)
+                    && Self::plays_as_music(remastered, value) =>
+            {
+                value
+            }
+            _ => Self::LOADING_MUSIC_THEME,
+        }
+    }
+
     /// Display name (also the documentation spelling).
     pub const fn as_str(self) -> &'static str {
         match self {

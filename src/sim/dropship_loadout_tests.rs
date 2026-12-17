@@ -441,6 +441,27 @@ fn remastered_theme_key_selects_faction_looks_and_auto_default() {
         assert!(!Theme::is_look_value(value), "{value}");
     }
     assert!(Theme::plays_as_music(true, "Grinder"));
+    // No music theme set, or Auto, or a Remastered look value: the screen
+    // opens with the edition's own LOADING track. Explicit music still plays.
+    assert_eq!(Theme::LOADING_MUSIC_THEME, "LOADING");
+    for (remastered, value) in [
+        (true, None),
+        (true, Some("Auto")),
+        (true, Some("RedAlert")),
+        (true, Some("Harbor")),
+        (false, None),
+        (false, Some("")),
+        (false, Some("auto")),
+    ] {
+        assert_eq!(
+            Theme::screen_music(remastered, value),
+            "LOADING",
+            "{remastered} {value:?}"
+        );
+    }
+    assert_eq!(Theme::screen_music(true, Some("Grinder")), "Grinder");
+    assert_eq!(Theme::screen_music(false, Some("Grinder")), "Grinder");
+    assert_eq!(Theme::screen_music(false, Some("RedAlert")), "RedAlert");
     // Every look round-trips its display spelling and names its side.
     assert_eq!(Theme::ALL.len(), 10);
     let mut seen = Vec::new();
