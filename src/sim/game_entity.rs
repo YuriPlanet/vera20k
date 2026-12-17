@@ -1,19 +1,8 @@
-//! Unified entity struct replacing hecs ECS components.
+//! Identity, spatial state and sparse attachments of a live actor.
 //!
-//! All 31 former ECS components are fields on `GameEntity`. Always-present
-//! data is stored directly; optional/conditional components use `Option<T>`.
-//! Zero-size markers (Selected, Repairing, VoxelModel/SpriteModel) become bools.
-//!
-//! ## Why plain structs?
-//! - Deterministic iteration (sorted by stable_id) without per-query sorting
-//! - Direct field access (`entity.position`) instead of `world.get::<&Position>(e)`
-//! - No two-phase snapshot patterns needed for simple mutations
-//! - Simpler borrow checker interactions than ECS archetype queries
-//!
-//! ## Dependency rules
-//! - Part of sim/ — depends on map/ (EntityCategory), sim/components, sim/locomotor,
-//!   sim/combat (TarCom), sim/animation, sim/miner, and special movement modules.
-//! - sim/ NEVER depends on render/, ui/, audio/, net/.
+//! The entity store pairs each actor with its per-frame component columns.
+//! Construction produces both parts together. The wire view owns save order
+//! independently of the in-memory layout.
 
 use crate::map::entities::EntityCategory;
 use crate::sim::ammo::TechnoAmmo;
@@ -38,6 +27,9 @@ use crate::sim::superweapon::invulnerability::InvulnerabilityState;
 use crate::sim::temporal::TemporalState;
 use crate::sim::world::SinkingState;
 use crate::util::sparse::{Sparse, SparseDefault};
+
+#[cfg(any(test, feature = "test-support"))]
+mod fixtures;
 
 mod attach_effect;
 mod distributed_fire;
@@ -1876,13 +1868,6 @@ impl GameEntity {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(in crate::sim) fn tracking_facts_mut_for_test(
-        &mut self,
-    ) -> &mut crate::sim::house_tracking::TrackingFacts {
-        &mut self.seldom.tracking_facts
-    }
-
     /// The infantry house-total latches (`Techno+0x438/+0x439`). Only
     /// `sim::house_tracking` can change them; the mutable borrow exists so
     /// that owner can reach the latches stored on the object.
@@ -1914,16 +1899,6 @@ impl GameEntity {
 
     pub(crate) fn existing_disguise_mut(&mut self) -> Option<&mut DisguiseRuntime> {
         self.seldom.disguise.as_mut()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn disguise_mut_for_test(&mut self) -> &mut DisguiseRuntime {
-        self.disguise_mut(0)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn existing_disguise_for_test(&mut self) -> &mut DisguiseRuntime {
-        self.existing_disguise_mut().expect("constructed disguise")
     }
 
     /// The shared signed Techno ammo, including negative/unlimited counts.
@@ -2099,26 +2074,9 @@ impl GameEntity {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn install_ammo_for_test(&mut self, ammo: Option<TechnoAmmo>) {
-        let _ = self.note_names();
-        self.seldom.ammo = ammo;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn chrono_warp_delay_for_test(&self) -> i32 {
-        self.chrono_warp_delay()
-    }
-
     /// Techno+0x284, the Chronosphere warp-in's frames.
     pub(crate) fn chrono_warp_delay(&self) -> i32 {
         self.seldom.chrono_warp_delay.get()
-    }
-
-    /// A fixture's delay.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_chrono_warp_delay(&mut self, frames: i32) {
-        self.seldom.chrono_warp_delay.store(frames);
     }
 }
 
@@ -2187,11 +2145,6 @@ impl GameEntity {
         self.seldom.door.draw_progress(frame)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn door_timer_fields(&self) -> (i32, i32, i32) {
-        self.seldom.door.timer_fields()
-    }
-
     pub fn open_door(&mut self, ticks: u32, frame: u32) {
         self.seldom.door.open(ticks, frame);
     }
@@ -2202,11 +2155,6 @@ impl GameEntity {
 
     pub(crate) fn reverse_door(&mut self, frame: u32) {
         self.seldom.door.reverse(frame);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn advance_door_for_test(&mut self, frame: u32) {
-        self.advance_door(frame)
     }
 
     pub(crate) fn advance_door(&mut self, frame: u32) {
@@ -2253,25 +2201,6 @@ impl GameEntity {
         if let Some(fields) = self.attachments.as_mut() {
             fields.pending_entry.expire(expired);
         }
-    }
-
-    /// A fixture's pending entry.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_pending_entry(&mut self, target: Option<u64>) {
-        match target {
-            Some(building) => {
-                let note = self.note_names();
-                self.install_pending_entry(building, note);
-            }
-            None => self.clear_pending_entry(),
-        }
-    }
-
-    /// The frame this entity was constructed at, used by [`EntityStore::insert`]
-    /// when seeding default SoA hot columns for fixture-constructed entities.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(in crate::sim) fn construction_frame_hint(&self) -> u32 {
-        self.seldom.radar_combat_flash.start_frame().max(0) as u32
     }
 
     /// Read native Doing and shared +F8 for SHP drawing, including actions
@@ -2324,16 +2253,6 @@ impl GameEntity {
         self.building.building_upgrades.power_down(removed_turret)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_building_upgrades_for_test(
-        &mut self,
-        count: i8,
-        types: [Option<InternedId>; 3],
-    ) {
-        self.building.building_upgrades =
-            crate::sim::building_upgrades::BuildingUpgrades::fixture(count, types);
-    }
-
     /// Invalidate the one live Foot path head. Native callers write
     /// Foot+5E0=-1; retained suffix/reference words and the destination
     /// remain intact.
@@ -2346,15 +2265,6 @@ impl GameEntity {
     /// in-cell offset carries the spot (`0x00481180`).
     pub(crate) fn sub_cell(&self) -> Option<u8> {
         self.seldom.sub_cell.get()
-    }
-
-    /// A fixture's spot: held, or released for `None`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_sub_cell_for_test(&mut self, sub_cell: Option<u8>) {
-        match sub_cell {
-            Some(spot) => self.seldom.sub_cell.hold(spot),
-            None => self.seldom.sub_cell.release(),
-        }
     }
 
     /// `TechnoClass::ArchiveTarget` (`Techno+0x218`): the base-defence
@@ -2479,16 +2389,6 @@ impl GameEntity {
             .interval_allows(interval)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn warhead_anim_interval_allows_for_test(&mut self, interval: i32) -> bool {
-        self.warhead_anim_interval_allows(interval)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn warhead_anim_interval_remaining_for_test(&self) -> i32 {
-        self.seldom.wh_anim_remaining_creation_interval.remaining()
-    }
-
     /// Constructor House identity, preserved across ownership transfers and load.
     pub fn initial_owner(&self) -> InternedId {
         self.seldom.initial_owner
@@ -2585,19 +2485,6 @@ impl GameEntity {
         &self.attachments().passenger_role
     }
 
-    /// Install a complete constructor or saved role supplied by a fixture.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_passenger_role_for_test(&mut self, role: PassengerRole) {
-        let _ = self.note_names();
-        *self.attachments_mut().passenger_role = role;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn passenger_role_mut_for_test(&mut self) -> &mut PassengerRole {
-        let _ = self.note_names();
-        &mut self.attachments_mut().passenger_role
-    }
-
     /// The role's own operations (`sim::passenger`) keep its invariants; the
     /// paired garrison and cargo admissions live on that owner. The role
     /// names its carrier, riders and occupants, so the entity is noted for
@@ -2605,30 +2492,6 @@ impl GameEntity {
     pub(crate) fn passenger_role_mut(&mut self) -> &mut PassengerRole {
         let _ = self.note_names();
         &mut self.attachments_mut().passenger_role
-    }
-
-    /// Fixtures install an old-layout bomb into the compatibility map the
-    /// historical writer emits; the live world never calls this.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn seed_legacy_bomb_for_test(&self, bomb: crate::sim::bomb::Bomb) {
-        legacy_bomb_wire::seed(self.stable_id, bomb);
-    }
-
-    /// Fixtures install an old-layout slave manager into the same compatibility
-    /// map; the historical writer and the converter read it back.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn seed_legacy_slave_for_test(
-        &self,
-        manager: crate::sim::slave_manager::SlaveManager,
-    ) {
-        legacy_slave_wire::seed(self.stable_id, manager);
-    }
-
-    /// Fixtures install an old-layout miner into the compatibility map the
-    /// historical writer emits; the live world never calls this.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn seed_legacy_miner_for_test(&self, miner: crate::sim::miner::Miner) {
-        legacy_miner_wire::seed(self.stable_id, miner);
     }
 
     /// The reversible mind-control manager owned by this controller, if any.
@@ -2651,29 +2514,11 @@ impl GameEntity {
         self.attachments_mut().capture_manager = Some(manager);
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_capture_manager_for_test(
-        &mut self,
-        manager: Box<crate::sim::capture_manager::CaptureManagerState>,
-    ) {
-        self.install_capture_manager(manager);
-    }
-
     pub(crate) fn clear_capture_manager(&mut self) {
         let _ = self.note_names();
         if let Some(fields) = self.attachments.as_mut() {
             fields.capture_manager = None;
         }
-    }
-
-    /// Fixtures install an old-layout spawn manager into the same compatibility
-    /// map; the historical writer and the converter read it back.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn seed_legacy_spawn_for_test(
-        &self,
-        manager: crate::sim::spawn_manager::SpawnManagerState,
-    ) {
-        legacy_spawn_wire::seed(self.stable_id, manager);
     }
 
     /// The cloak runtime owned by this entity, if any.
@@ -2693,39 +2538,9 @@ impl GameEntity {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn take_cloak_for_test(&mut self) -> Option<Box<CloakRuntime>> {
-        let _ = self.note_names();
-        self.attachments.as_mut()?.cloak.take()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_cloak_for_test(&mut self, cloak: Option<Box<CloakRuntime>>) {
-        self.install_cloak(cloak);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn cloak_mut_for_test(&mut self) -> Option<&mut CloakRuntime> {
-        let _ = self.note_names();
-        self.attachments.as_mut()?.cloak.as_deref_mut()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn cloak_or_insert_for_test(&mut self, current_frame: i32) -> &mut CloakRuntime {
-        let _ = self.note_names();
-        self.attachments_mut().cloak
-            .get_or_insert_with(|| Box::new(CloakRuntime::new(current_frame)))
-    }
-
     /// A VXL/HVA model (true) or an SHP sprite.
     pub const fn is_voxel(&self) -> bool {
         self.is_voxel
-    }
-
-    /// Install a fixture's model kind.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_is_voxel_for_test(&mut self, is_voxel: bool) {
-        self.is_voxel = is_voxel;
     }
 
     /// The concrete class, fixed at construction.
@@ -2819,51 +2634,6 @@ impl GameEntity {
     }
 }
 
-/// Fixture setup for the identity a constructor or decoder establishes.
-#[cfg(any(test, feature = "test-support"))]
-impl GameEntity {
-    pub fn set_object_group_for_test(&mut self, group: i32) {
-        self.assign_object_group(group);
-    }
-
-    pub fn set_stable_id_for_test(&mut self, stable_id: u64) {
-        self.stable_id = stable_id;
-    }
-
-    /// Supply the building crew producer's retained marker in a UI fixture.
-    pub fn mark_nominal_survivor_for_test(&mut self) {
-        self.mark_nominal_survivor();
-    }
-
-    pub fn set_native_unique_id_for_test(&mut self, native_unique_id: i32) {
-        self.seldom.native_unique_id = native_unique_id;
-    }
-
-    pub(crate) fn set_techno_ctor_random_word_for_test(&mut self, word: u16) {
-        self.seldom.techno_ctor_random_word = word;
-    }
-
-    /// Before insertion only: supply the constructor and current House
-    /// together. A stored entity changes only its current owner through
-    /// [`EntityStore::change_owner`](crate::sim::entity_store::EntityStore::change_owner),
-    /// which keeps the store's owner column.
-    pub fn set_owner_for_test(&mut self, owner: InternedId) {
-        self.owner = owner;
-        self.seldom.initial_owner = owner;
-    }
-
-    pub fn set_type_ref_for_test(&mut self, type_ref: InternedId) {
-        self.type_ref = type_ref;
-    }
-
-    /// Changes only the class tag. A fixture that needs another class's
-    /// private state (a Building's body, an Infantry's runtime) constructs it
-    /// with [`Self::test_default_of_category`] instead.
-    pub fn set_category_for_test(&mut self, category: EntityCategory) {
-        self.category = category;
-    }
-}
-
 impl GameEntity {
     /// Foot `+0x688`; see [`RetargetAfterStop`].
     ///
@@ -2882,12 +2652,6 @@ impl GameEntity {
     /// an EMP cannon's Missile mission aims it.
     pub(crate) fn set_barrel_elevation(&mut self, desired: u16, frame: u32) {
         self.seldom.barrel_elevation.set(desired, frame);
-    }
-
-    /// Install a fixture's barrel elevation.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_barrel_elevation_for_test(&mut self, facing: crate::sim::movement::FacingClass) {
-        self.seldom.barrel_elevation = facing;
     }
 
     /// Whether the barrel elevation still holds its constructor value, which
@@ -2955,11 +2719,6 @@ impl GameEntity {
                 crate::sim::miner::MinerKind::War | crate::sim::miner::MinerKind::Chrono
             )
         })
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn is_useless_for_test(&self) -> bool {
-        self.is_useless()
     }
 
     /// The native Techno+3D0 useless latch read by Repair depots.
@@ -3161,115 +2920,6 @@ impl GameEntity {
             }),
         };
         (entity, hot)
-    }
-
-    /// Explicit zero-word constructor returning both cold entity and initial
-    /// hot SoA row (for tests that need a non-zero initial facing).
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn new_at_frame_with_hot_for_test(
-        stable_id: u64,
-        rx: u16,
-        ry: u16,
-        z: u8,
-        facing: u8,
-        owner: InternedId,
-        health: Health,
-        type_ref: InternedId,
-        category: EntityCategory,
-        veterancy: u16,
-        vision_range: u16,
-        is_voxel: bool,
-        construction_frame: u32,
-    ) -> (Self, crate::sim::entity_store::HotRow) {
-        Self::new_at_frame_from_constructor_word(
-            stable_id,
-            0,
-            rx,
-            ry,
-            z,
-            facing,
-            owner,
-            health,
-            type_ref,
-            category,
-            veterancy,
-            vision_range,
-            is_voxel,
-            construction_frame,
-            0,
-        )
-    }
-
-    /// Explicit zero-word constructor for tests that exercise construction
-    /// frame anchoring without participating in gameplay RNG ownership.
-    /// Returns `(GameEntity, HotRow)` so custom health and facing are preserved
-    /// in the dense SoA columns.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn new_at_frame_for_test(
-        stable_id: u64,
-        rx: u16,
-        ry: u16,
-        z: u8,
-        facing: u8,
-        owner: InternedId,
-        health: Health,
-        type_ref: InternedId,
-        category: EntityCategory,
-        veterancy: u16,
-        vision_range: u16,
-        is_voxel: bool,
-        construction_frame: u32,
-    ) -> (Self, crate::sim::entity_store::HotRow) {
-        Self::new_at_frame_with_hot_for_test(
-            stable_id,
-            rx,
-            ry,
-            z,
-            facing,
-            owner,
-            health,
-            type_ref,
-            category,
-            veterancy,
-            vision_range,
-            is_voxel,
-            construction_frame,
-        )
-    }
-
-    /// Explicit frame-zero constructor for tests that do not exercise
-    /// construction-time Mission timer anchoring. Returns `(GameEntity, HotRow)`
-    /// so custom health and facing are preserved in the dense SoA columns.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn new_at_frame_zero_for_test(
-        stable_id: u64,
-        rx: u16,
-        ry: u16,
-        z: u8,
-        facing: u8,
-        owner: InternedId,
-        health: Health,
-        type_ref: InternedId,
-        category: EntityCategory,
-        veterancy: u16,
-        vision_range: u16,
-        is_voxel: bool,
-    ) -> (Self, crate::sim::entity_store::HotRow) {
-        Self::new_at_frame_for_test(
-            stable_id,
-            rx,
-            ry,
-            z,
-            facing,
-            owner,
-            health,
-            type_ref,
-            category,
-            veterancy,
-            vision_range,
-            is_voxel,
-            0,
-        )
     }
 
     /// ObjectClass `+0x8D` IsFallingDown. `ObjectClass::Paradrop`
@@ -3475,17 +3125,6 @@ impl GameEntity {
             .advance_rate(parachute_cap, free_fall_cap, ares_form);
     }
 
-    /// Put a fixture into a fall where it is, with a FallRate of 0.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_falling_down_for_test(&mut self, falling: bool) {
-        self.fall_mut().set_falling_for_test(falling);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_fall_rate_for_test(&mut self, rate: i32) {
-        self.fall_mut().set_rate_for_test(rate);
-    }
-
     /// Mark a live RadioClass-style contact with another entity.
     ///
     /// First-null slot insert: idempotent, and full slots deny without evicting
@@ -3523,42 +3162,6 @@ impl GameEntity {
         )
     }
 
-    /// Create a minimal entity for testing. Fills sensible defaults for most fields.
-    #[cfg(any(test, feature = "test-support"))]
-    /// Create a minimal test entity with the given owner and type_ref strings.
-    /// Uses a shared test interner via `test_intern()` for consistent IDs.
-    pub fn test_default(stable_id: u64, type_ref: &str, owner: &str, rx: u16, ry: u16) -> Self {
-        Self::test_default_of_category(stable_id, type_ref, owner, rx, ry, EntityCategory::Unit)
-    }
-
-    /// Construct the requested class before its private class state is installed.
-    /// Tests must not turn a Unit into a Building by changing only `category`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn test_default_of_category(
-        stable_id: u64,
-        type_ref: &str,
-        owner: &str,
-        rx: u16,
-        ry: u16,
-        category: EntityCategory,
-    ) -> Self {
-        Self::new_at_frame_zero_for_test(
-            stable_id,
-            rx,
-            ry,
-            0, // z = ground level
-            0, // facing = north
-            crate::sim::intern::test_intern(owner),
-            Health::new(100),
-            crate::sim::intern::test_intern(type_ref),
-            category,
-            0, // veterancy = rookie
-            5, // vision_range = 5 cells
-            true,
-        )
-        .0
-    }
-
     #[inline]
     pub fn is_tethered(&self) -> bool {
         self.seldom.tether.partner().is_some()
@@ -3574,11 +3177,6 @@ impl GameEntity {
 
     pub(crate) fn forget_tether(&mut self, expired: u64) {
         self.seldom.tether.inner.forget(expired);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_tether_for_test(&mut self, partner: Option<u64>) {
-        self.seldom.tether.inner.set_for_test(partner);
     }
 
     #[inline]
@@ -3604,11 +3202,6 @@ impl GameEntity {
 
     pub(crate) fn take_slave_cargo(&mut self) -> Vec<crate::sim::miner::CargoBale> {
         self.seldom.slave.inner.take_cargo()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_slave_for_test(&mut self, link: crate::sim::slave_manager::SlaveLink) {
-        *self.seldom.slave.inner = link;
     }
 
     #[inline]
@@ -3737,23 +3330,11 @@ impl GameEntity {
                 .is_some_and(|leaf| (27..=30).contains(&leaf.doing()))
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn native_crush_immunity_for_test(&self) -> u8 {
-        self.native_crush_immunity()
-    }
-
     /// Techno `+0x2A4`; see [`CrushImmunity`].
     ///
     /// [`CrushImmunity`]: crate::sim::deploy::CrushImmunity
     pub(crate) fn native_crush_immunity(&self) -> u8 {
         self.seldom.native_crush_immunity.get()
-    }
-
-    /// A fixture infantryman's raw crush-immunity byte.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_infantry_deploy_crush_immunity(&mut self, raw: u8) {
-        assert_eq!(self.category, EntityCategory::Infantry);
-        self.seldom.native_crush_immunity = crate::sim::deploy::CrushImmunity::from_raw(raw);
     }
 
     /// Native Building+534 is0, independent of mission status and ready byte.
@@ -3762,14 +3343,6 @@ impl GameEntity {
             .building_body
             .as_ref()
             .is_some_and(|body| body.state() == 0)
-    }
-
-    /// The building's construction body for tests.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn building_body_mut_for_test(
-        &mut self,
-    ) -> Option<&mut crate::sim::building_construction::BuildingBody> {
-        self.building.building_body.as_mut()
     }
 
     /// Native Building+534 is Active (2), Begin_Mode's working body mode
@@ -4181,172 +3754,5 @@ impl GameEntity {
     #[inline]
     pub(crate) fn phobos_disable_weapons(&self) -> bool {
         self.seldom.phobos_attach_effects.stats.disable_weapons
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl GameEntity {
-    /// The infantry state (fear, prone) a fixture reads.
-    pub fn infantry_for_test(&self) -> Option<crate::sim::infantry::InfantryRuntime> {
-        self.infantry
-    }
-
-    /// The infantry state a fixture stages.
-    pub fn infantry_mut_for_test(&mut self) -> Option<&mut crate::sim::infantry::InfantryRuntime> {
-        self.infantry.as_mut()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_infantry_for_test(
-        &mut self,
-        infantry: Option<crate::sim::infantry::InfantryRuntime>,
-    ) {
-        self.infantry = infantry;
-    }
-
-    /// The scenario line's two recruitment bytes, as the authored object's
-    /// construction stores them.
-    pub fn author_recruitable_for_test(&mut self, recruitable_a: bool, recruitable_b: bool) {
-        self.seldom
-            .base_defense_response
-            .author_recruitable(recruitable_a, recruitable_b)
-    }
-
-    /// The spotlight this carrier keeps, if any.
-    pub fn building_light_for_test(&self) -> Option<u64> {
-        self.building.building_light.light()
-    }
-
-    /// [`Self::firepower_multiplier`] for a fixture's assertion.
-    pub fn firepower_multiplier_for_test(&self) -> crate::util::native_x87::NativeF64Bits {
-        self.firepower_multiplier()
-    }
-}
-
-/// Reads and writes of the object's rarely used state, for tests above this
-/// crate.
-#[cfg(any(test, feature = "test-support"))]
-impl GameEntity {
-    pub fn weapon_burst_for_test(&self) -> crate::sim::combat::burst::WeaponBurst {
-        self.seldom.weapon_burst
-    }
-
-    pub fn set_weapon_burst_for_test(
-        &mut self,
-        burst: crate::sim::combat::burst::WeaponBurst,
-    ) {
-        self.seldom.weapon_burst = burst;
-    }
-
-    pub fn tesla_charger_for_test(&self) -> crate::sim::tesla_charging::TeslaCharger {
-        self.seldom.tesla_charger
-    }
-
-    /// The House credited with killing this object.
-    pub fn killer_for_test(&self) -> Option<crate::sim::intern::InternedId> {
-        self.seldom.kill_record.killer()
-    }
-
-    pub fn should_enter_occupiable_for_test(&self) -> bool {
-        self.seldom.building_entry.should_enter_occupiable()
-    }
-
-    pub fn base_defense_cooldown_for_test(&self) -> crate::sim::timer::CdTimer {
-        self.seldom.base_defense_response.cooldown()
-    }
-
-    pub fn set_base_defense_recruitable_for_test(&mut self, a: bool, b: bool) {
-        self.seldom
-            .base_defense_response
-            .set_recruitable_a_for_test(a);
-        self.seldom
-            .base_defense_response
-            .set_recruitable_b_for_test(b);
-    }
-
-    pub fn set_base_defense_cooldown_for_test(&mut self, cooldown: crate::sim::timer::CdTimer) {
-        self.seldom
-            .base_defense_response
-            .set_cooldown_for_test(cooldown);
-    }
-
-    pub fn set_crushable_for_test(&mut self, crushable: bool) {
-        self.seldom
-            .crushable_facts
-            .set_crushable_for_test(crushable);
-    }
-
-    /// The flight attitude's approach toward `angle` (`Fly4CE2E5`).
-    pub fn approach_flight_attitude_for_test(
-        &mut self,
-        distance: i32,
-        slowdown: i32,
-        angle: crate::util::fixed_math::SimFixed,
-    ) {
-        self.flight_attitude_mut().approach(distance, slowdown, angle);
-    }
-
-    pub fn install_infantry_for_test(
-        &mut self,
-        infantry: Option<crate::sim::infantry::InfantryRuntime>,
-    ) {
-        self.infantry = infantry;
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl BuildingPart {
-    pub fn pending_c4_detonation_for_test(&self) -> crate::sim::c4_plant::C4Detonation {
-        self.pending_c4_detonation
-    }
-
-    pub fn building_powered_center_for_test(&self) -> crate::sim::powered_unit::PoweredCenter {
-        self.building_powered_center
-    }
-
-    /// A closed gate, as a gate building's construction leaves it.
-    pub fn install_gate_for_test(&mut self) {
-        self.building_gate = Some(Default::default());
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl Seldom {
-    pub fn drop_credit_for_test(&self) -> &crate::sim::locomotor_lift::DropCredit {
-        &self.drop_credit
-    }
-
-    pub fn drop_credit_mut_for_test(&mut self) -> &mut crate::sim::locomotor_lift::DropCredit {
-        &mut self.drop_credit
-    }
-
-    pub fn sight_refresh_timers_for_test(&self) -> &crate::sim::vision::SightRefreshTimers {
-        &self.sight_refresh_timers
-    }
-
-    pub fn sight_refresh_timers_mut_for_test(
-        &mut self,
-    ) -> &mut crate::sim::vision::SightRefreshTimers {
-        &mut self.sight_refresh_timers
-    }
-
-    pub fn ai_sell_repair_for_test(&self) -> &crate::sim::production::AiSellRepair {
-        &self.ai_sell_repair
-    }
-
-    pub fn weapon_burst_for_test(&self) -> &crate::sim::combat::burst::WeaponBurst {
-        &self.weapon_burst
-    }
-
-    pub fn weapon_burst_mut_for_test(&mut self) -> &mut crate::sim::combat::burst::WeaponBurst {
-        &mut self.weapon_burst
-    }
-
-    pub fn sight_for_test(&self) -> &crate::sim::vision::SightFacts {
-        &self.sight
-    }
-
-    pub fn sight_mut_for_test(&mut self) -> &mut crate::sim::vision::SightFacts {
-        &mut self.sight
     }
 }

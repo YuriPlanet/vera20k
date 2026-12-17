@@ -1855,7 +1855,7 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
             other => panic!("unexpected native owner {other}"),
         };
         let type_ref = sim.intern(&format!("ACTOR{}", actor.id));
-        let (mut entity, mut hot) = GameEntity::new_at_frame_with_hot_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_for_test(
             actor.id,
             0,
             0,

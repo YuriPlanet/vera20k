@@ -602,7 +602,7 @@ impl SuppliedFootFixture {
             }
             supplied_poses.insert(id, pose);
             let hostile = pointer == &setup["candidate"] || extra.is_some();
-            let (mut entity, mut hot) = GameEntity::new_at_frame_with_hot_for_test(
+            let (mut entity, mut hot) = GameEntity::new_at_frame_for_test(
                 id,
                 (placed[0] / 256) as u16,
                 (placed[1] / 256) as u16,

@@ -1457,7 +1457,7 @@ mod tests {
 
     /// Insert a vehicle on the bridge deck at (5,5) with deck_level=3.
     fn spawn_deck_unit(entities: &mut EntityStore) -> u64 {
-        let (mut entity, mut hot) = GameEntity::new_at_frame_with_hot_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_for_test(
             1,
             5,
             5,

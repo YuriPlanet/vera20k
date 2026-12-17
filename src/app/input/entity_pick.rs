@@ -1994,7 +1994,7 @@ mod tests {
         category: EntityCategory,
         selected: bool,
     ) -> (GameEntity, crate::sim::entity_store::HotRow) {
-        let (mut entity, mut hot) = GameEntity::new_at_frame_with_hot_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_for_test(
             id,
             rx,
             ry,

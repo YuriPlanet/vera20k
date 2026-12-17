@@ -127,7 +127,7 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
                 .and_then(|case| case["on_bridge"].as_bool())
                 .unwrap_or(false),
         );
-        victim.set_infantry_for_test(Some(crate::sim::infantry::InfantryRuntime::new()));
+        victim.install_infantry_for_test(Some(crate::sim::infantry::InfantryRuntime::new()));
         if nav {
             victim
                 .navigation
