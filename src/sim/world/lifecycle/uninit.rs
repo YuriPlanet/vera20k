@@ -110,11 +110,7 @@ impl Simulation {
         }
         // ObjectClass::UnInit's first statement (`0x005F65F3`) defuses a
         // carried bomb silently: sold, crushed, erased.
-        Self::bomb_defuse(
-            &mut self.bombs,
-            &mut self.sound_events,
-            stable_id,
-        );
+        Self::bomb_defuse(&mut self.bombs, &mut self.sound_events, stable_id);
         self.notify_pointer_expired(stable_id, context.reborrow());
         self.finish_uninit_kind(stable_id, kind, context);
         queue_uninit_delete(
@@ -1323,6 +1319,12 @@ fn remove_finalized_object(
             substrate.remove_slave_manager(stable_id);
             substrate.remove_miner(stable_id);
             let entity = substrate.entities.remove(stable_id);
+            // Phobos TechnoExt destructor calls AnimExt::InvalidateTechnoPointers
+            // (Ext/Techno/Body.cpp:45-46, Ext/Anim/Body.cpp:488-503): a removed
+            // Techno leaves every anim's Invoker pointer null while its cached
+            // InvokerHouse stays. Entity ids are not reused, so no future object
+            // can stand in for the stale pointer.
+            substrate.anims.invalidate_invoker(stable_id);
             if entity
                 .as_ref()
                 .is_some_and(|entity| entity.category() == EntityCategory::Structure)

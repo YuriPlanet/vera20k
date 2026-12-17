@@ -454,8 +454,11 @@ The `phobos-anim-weapon-attach` fixture is the `phobos-mind-control-threat-delay
 world converted through the Phobos animation weapon and attachment writer's
 migration, layout `0xAD359A08`. It adds `AnimObject`'s cached Phobos firepower
 multiplier and attached-animation position mode. Every earlier world converts
-with a multiplier of `1.0` and the `default` position mode. It is the current
-writer's frozen player save.
+with a multiplier of `1.0` and the `default` position mode. On load, an
+attached animation rederives its position mode from its current type while
+Phobos plays; without Phobos the cached position returns to `default` and the
+multiplier to `1.0`, and an invoker absent from the entity table is cleared
+while its house stays. It is the current writer's frozen player save.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

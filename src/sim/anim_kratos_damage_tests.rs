@@ -991,6 +991,86 @@ fn phobos_anim_weapon_detonates_immediately_and_unknown_weapon_is_a_no_op() {
 }
 
 #[test]
+fn phobos_damage_returns_skip_damage_then_continue() {
+    let mut scene = phobos_scene(
+        "Damage=10\nDamage.Delay=3\nWarhead=KRATWH\n",
+        "",
+        900,
+        8,
+        "",
+    );
+    let anim = phobos_spawn_anim_owned_by(&mut scene, true);
+    let config = scene
+        .rules
+        .art()
+        .anim_runtime_config("KRAT")
+        .expect("KRAT runtime config")
+        .clone();
+    let mut effects = FrameEffects::empty();
+    let (_, skip) = scene.sim.anim_frame_damage_disposition_for_test(
+        anim,
+        &config,
+        &scene.rules,
+        None,
+        &mut effects,
+    );
+    assert!(skip, "delay-not-reached uses Phobos SkipDamage (0x42465D)");
+    assert_eq!(phobos_target_health(&scene), 500);
+    let (_, skip) = scene.sim.anim_frame_damage_disposition_for_test(
+        anim,
+        &config,
+        &scene.rules,
+        None,
+        &mut effects,
+    );
+    assert!(
+        !skip,
+        "a frame that applies damage uses Phobos Continue (0x42464C)"
+    );
+    assert_eq!(phobos_target_health(&scene), 490);
+}
+
+#[test]
+fn phobos_techno_removal_invalidates_invoker_but_keeps_house() {
+    let mut scene = phobos_scene(
+        "Damage=10\nDamage.Delay=2\nWarhead=KRATWH\n",
+        "AnimDamage.DealtByInvoker=yes\n",
+        900,
+        8,
+        "AffectsAllies=no\n",
+    );
+    let anim = phobos_spawn_free_anim(&mut scene);
+    let firer_house = scene.sim.entities().get(scene.firer).unwrap().owner();
+    scene
+        .sim
+        .substrate
+        .set_anim_invoker(anim, Some(scene.firer), Some(firer_house));
+    scene.sim.finalize_and_remove_common_for_test(
+        scene.firer,
+        crate::sim::world::UninitContext::new(&scene.rules),
+        1,
+    );
+    assert!(!scene.sim.entities().contains(scene.firer));
+    let saved = scene.sim.anim(anim).expect("anim survives the Techno");
+    assert_eq!(
+        saved.invoker(),
+        None,
+        "techno destruction clears AnimExt::Invoker like InvalidateTechnoPointers"
+    );
+    assert_eq!(
+        saved.invoker_house(),
+        Some(firer_house),
+        "InvalidateTechnoPointers keeps the cached InvokerHouse"
+    );
+    phobos_visit_at(&mut scene, anim, 1);
+    assert_eq!(
+        phobos_target_health(&scene),
+        490,
+        "the cleared invoker still settles through the cached house"
+    );
+}
+
+#[test]
 fn phobos_dealt_by_invoker_uses_invoker_house_and_survives_a_dead_invoker() {
     // The anim is owned by the target (Russian); with DealtByInvoker off the
     // warhead's AffectsAllies=no skips the target. With the invoker's house

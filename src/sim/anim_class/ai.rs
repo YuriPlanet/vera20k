@@ -108,6 +108,32 @@ impl AnimGates {
     }
 }
 
+/// Result of the animation's damage step: whether receiver callbacks changed
+/// the shared bridge state, and whether the original would skip the
+/// `0x42464C` `ObjectAlive` check (`SkipDamage = 0x42465D` in Phobos
+/// `AnimClass_AI_Damage`) before `Middle` and the boundary tail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AnimDamageStep {
+    bridge_state_changed: bool,
+    skip_object_alive_check: bool,
+}
+
+impl AnimDamageStep {
+    fn resume_at_continue(bridge_state_changed: bool) -> Self {
+        Self {
+            bridge_state_changed,
+            skip_object_alive_check: false,
+        }
+    }
+
+    fn skip_to_middle() -> Self {
+        Self {
+            bridge_state_changed: false,
+            skip_object_alive_check: true,
+        }
+    }
+}
+
 impl Simulation {
     pub fn visit_anim(
         &mut self,
@@ -824,11 +850,12 @@ impl Simulation {
         {
             advance_anim_boundary(anim, config)
         } else {
-            bridge_state_changed = if kratos_damage_candidate {
+            let mut skip_object_alive_check = false;
+            if kratos_damage_candidate {
                 // Kratos 0x424513 hook: `Explosion_Damage()` replaces stock
                 // damage and the Ares Damage.Delay hook, then resumes at
                 // 0x42464C (ObjectAlive check + Middle + boundary).
-                self.kratos_anim_damage(
+                bridge_state_changed = self.kratos_anim_damage(
                     id,
                     config,
                     rules,
@@ -836,14 +863,21 @@ impl Simulation {
                     false,
                     overlay_registry,
                     frame_effects,
-                )
+                );
             } else {
-                self.anim_frame_damage(id, config, rules, overlay_registry, frame_effects)
-            };
+                let step =
+                    self.anim_frame_damage(id, config, rules, overlay_registry, frame_effects);
+                bridge_state_changed = step.bridge_state_changed;
+                skip_object_alive_check = step.skip_object_alive_check;
+            }
             // AnimAI42464C checks only ObjectAlive after receiver callbacks.
             // Ordinary Anim retirement queues retained storage; scalar deletion
             // removes it. Owner expiry's inactive byte is a later-visit gate.
-            if self.anim(id).is_none() || self.substrate.pending_delete.contains_object(&id) {
+            // Phobos's `SkipDamage = 0x42465D` jumps over that check straight
+            // to the Middle path, so only the `Continue` outcome guards here.
+            if !skip_object_alive_check
+                && (self.anim(id).is_none() || self.substrate.pending_delete.contains_object(&id))
+            {
                 return Ok(bridge_state_changed);
             }
             let middle = self
@@ -1032,7 +1066,7 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) -> AnimDamageStep {
         let (
             type_id,
             terrain_owner,
@@ -1048,11 +1082,11 @@ impl Simulation {
             firepower_bits,
         ) = {
             let Some(anim) = self.anim(id) else {
-                return false;
+                return AnimDamageStep::skip_to_middle();
             };
             // Phobos checks IsInert before the accumulator update.
             if anim.no_effects {
-                return false;
+                return AnimDamageStep::skip_to_middle();
             }
             (
                 anim.type_id,
@@ -1085,7 +1119,7 @@ impl Simulation {
             // No accumulator update in this branch, including on skipped
             // loops.
             if !first_damage {
-                return false;
+                return AnimDamageStep::skip_to_middle();
             }
             applied = phobos_round_i32(damage).wrapping_mul(multiplier);
         } else if delay <= 0 || damage < 1.0 {
@@ -1097,19 +1131,19 @@ impl Simulation {
                 store_accumulator(self, accumulator);
             } else {
                 store_accumulator(self, total);
-                return false;
+                return AnimDamageStep::skip_to_middle();
             }
         } else {
             accumulator += 1.0;
             if accumulator < f64::from(delay) {
                 store_accumulator(self, accumulator);
-                return false;
+                return AnimDamageStep::skip_to_middle();
             }
             applied = phobos_round_i32(damage).wrapping_mul(multiplier);
             store_accumulator(self, 0.0);
         }
         if applied <= 0 {
-            return false;
+            return AnimDamageStep::skip_to_middle();
         }
         let dealt_by_invoker = config
             .phobos_damage_dealt_by_invoker
@@ -1191,7 +1225,7 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             id,
         ) else {
-            return false;
+            return AnimDamageStep::skip_to_middle();
         };
         if let Some(weapon_name) = config.phobos_weapon.as_deref() {
             if let Some(weapon) = rules.weapon(weapon_name) {
@@ -1218,9 +1252,12 @@ impl Simulation {
                 );
                 self.apply_call_follow_ups(rules, effects);
             }
-            // Phobos's FindOrAllocate weapon path never falls back to the
-            // animation's own Warhead; a missing/none warhead is a no-op.
-            return false;
+            // Phobos's Weapon FindOrAllocate path never falls back to the
+            // animation's own Warhead. A name with no loaded WeaponType is the
+            // blank allocated weapon (zero Damage, null Warhead/Projectile),
+            // so it has no effect; `Weapon=none` parses to null and reaches
+            // the Warhead branch above.
+            return AnimDamageStep::resume_at_continue(false);
         }
         let fallback = if self.interner.resolve(type_id) == "INVISO" {
             Some(rules.bridge_warheads.c4_name.as_str())
@@ -1235,25 +1272,27 @@ impl Simulation {
                 fallback.and_then(|name| rules.warhead(name).map(|warhead| (name, warhead)))
             });
         let Some((name, warhead)) = resolved else {
-            return false;
+            return AnimDamageStep::skip_to_middle();
         };
         let warhead_ref = self.interner.intern(name);
-        crate::sim::combat::world_receiver::apply_area_damage(
-            self,
-            rules,
-            overlay_registry,
-            crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z),
-            applied,
-            warhead,
-            true,
-            (
-                invoker.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
-                owner_house,
-                warhead_ref,
-            ),
-            effects,
+        AnimDamageStep::resume_at_continue(
+            crate::sim::combat::world_receiver::apply_area_damage(
+                self,
+                rules,
+                overlay_registry,
+                crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z),
+                applied,
+                warhead,
+                true,
+                (
+                    invoker.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
+                    owner_house,
+                    warhead_ref,
+                ),
+                effects,
+            )
+            .bridge_state_changed,
         )
-        .bridge_state_changed
     }
 
     /// AnimClass::AI424513..424647, after the stage/timer commit. Debit the
@@ -1266,14 +1305,14 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) -> AnimDamageStep {
         let ares = rules.ares_form();
         {
             let Some(anim) = self.anim(id) else {
-                return false;
+                return AnimDamageStep::resume_at_continue(false);
             };
             if !deals_frame_damage(config, anim) {
-                return false;
+                return AnimDamageStep::resume_at_continue(false);
             }
         }
         if rules.phobos() {
@@ -1282,7 +1321,7 @@ impl Simulation {
             return self.anim_frame_damage_phobos(id, config, rules, overlay_registry, effects);
         }
         let Some(anim) = self.anim(id) else {
-            return false;
+            return AnimDamageStep::resume_at_continue(false);
         };
         let damage = f64::from_bits(config.damage.bits());
         // 0x00424538..0x0042455E: an owner whose WhatAmI is Terrain (0x24)
@@ -1338,7 +1377,7 @@ impl Simulation {
                 counted < 1.0
             };
             if short {
-                return false;
+                return AnimDamageStep::resume_at_continue(false);
             }
             let whole = if delayed {
                 ares_truncate(damage).wrapping_mul(multiplier)
@@ -1346,7 +1385,7 @@ impl Simulation {
                 ares_truncate(counted)
             };
             if whole < 1 || no_effects {
-                return false;
+                return AnimDamageStep::resume_at_continue(false);
             }
             store(
                 self,
@@ -1378,7 +1417,7 @@ impl Simulation {
                     overlay_registry.is_some(),
                 );
                 self.apply_call_follow_ups(rules, effects);
-                return false;
+                return AnimDamageStep::resume_at_continue(false);
             }
             whole
         } else {
@@ -1386,7 +1425,7 @@ impl Simulation {
             let accumulated = accumulator + increment;
             store(self, accumulated);
             if !(accumulated >= 1.0) || no_effects {
-                return false;
+                return AnimDamageStep::resume_at_continue(false);
             }
             //4245AC..4245D5 consumes Math7C5F00's low signed32 result, including
             // masked conversion/overflow, and subtracts that signed integer.
@@ -1411,7 +1450,7 @@ impl Simulation {
         let Some((name, warhead)) =
             warhead_name.and_then(|name| rules.warhead(name).map(|warhead| (name, warhead)))
         else {
-            return false;
+            return AnimDamageStep::resume_at_continue(false);
         };
         let Some(coord) = anim_absolute_coord(
             &self.substrate.entities,
@@ -1419,25 +1458,42 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             id,
         ) else {
-            return false;
+            return AnimDamageStep::resume_at_continue(false);
         };
         let warhead_ref = self.interner.intern(name);
-        crate::sim::combat::world_receiver::apply_area_damage(
-            self,
-            rules,
-            overlay_registry,
-            crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z),
-            whole,
-            warhead,
-            true,
-            (
-                crate::sim::combat::RAD_NO_ATTACKER,
-                source_house,
-                warhead_ref,
-            ),
-            effects,
+        AnimDamageStep::resume_at_continue(
+            crate::sim::combat::world_receiver::apply_area_damage(
+                self,
+                rules,
+                overlay_registry,
+                crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z),
+                whole,
+                warhead,
+                true,
+                (
+                    crate::sim::combat::RAD_NO_ATTACKER,
+                    source_house,
+                    warhead_ref,
+                ),
+                effects,
+            )
+            .bridge_state_changed,
         )
-        .bridge_state_changed
+    }
+
+    /// Focused test view of the damage step's resume point: `(bridge state
+    /// changed, skips 0x42464C ObjectAlive check)`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn anim_frame_damage_disposition_for_test(
+        &mut self,
+        id: AnimId,
+        config: &AnimTypeRuntimeConfig,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> (bool, bool) {
+        let step = self.anim_frame_damage(id, config, rules, overlay_registry, effects);
+        (step.bridge_state_changed, step.skip_object_alive_check)
     }
 }
 

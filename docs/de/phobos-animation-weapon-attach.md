@@ -80,8 +80,11 @@ bei `DestroyAnim` die zerstörte Einheit und bei Trefferkrit-Animationen bleibt
 es die angreifende Einheit. Der Schaden trifft weiterhin dieselben Ziele und
 Häuser wie zuvor; der Verursacher bestimmt vor allem die Quellseite des
 Schadens, die Effekte und den Feuerkraft-Multiplikator. Ist der Verursacher
-tot oder nicht mehr vorhanden, wird der Schaden weiterhin über sein
-ursprüngliches Haus abgerechnet und Phobos-Warhead-Effekte werden angewendet.
+tot oder nicht mehr vorhanden (auch ein gespeicherter Zeiger auf eine im
+geladenen Entitätenbestand fehlende Techno), wird der Schaden weiterhin über
+sein ursprüngliches Haus abgerechnet und Phobos-Warhead-Effekte werden
+angewendet; der veraltete Verursacherzeiger wird gelöscht, das
+zwischengespeicherte Haus bleibt erhalten.
 Der Verursacher fällt zuerst auf ein lebendes Besitzerobjekt und dann auf das
 Gebäude eines Gebäudebesitzers zurück. Ohne Verursacher nutzt der Schaden das
 Haus des Animationsbesitzers; hat die Animation kein Haus, das Haus des
@@ -118,20 +121,25 @@ bleibt der Modus immer `default`.
 - `no` — der eigene `Layer=`-Wert der Animation.
 
 Nicht angehängte Animationen behalten `Layer=` des Animationstyps. Die Ebene
-wird aktualisiert, wenn die Anzeige des Besitzers erneut eingereicht wird; so
-folgt eine angehängte Animation den Ebenenwechseln des Besitzers.
+wird aktualisiert, wenn die Anzeige des Besitzers erneut eingereicht wird
+(einschließlich normaler, Jumpjet/Fly- und Fallschirm-Landepfade); so folgt
+eine angehängte Animation den Ebenenwechseln des Besitzers.
 
 ## Speicherstände
 
-Angehängte Animationen speichern ihren Positionsmodus und den
-zwischengespeicherten Feuerkraft-Multiplikator. Spielstände älterer Schreiber
-laden mit dem Standard-Positionsmodus und einem Multiplikator von `1.0`; der
+Phobos speichert die Anhängeposition nicht pro Animation; seine Hooks lesen
+`AttachedAnimPosition=` des aktuellen Animationstyps, und sein `AnimExt`
+speichert nur den zwischengespeicherten Feuerkraft-Multiplikator. Beim Laden
+leitet eine angehängte Animation ihre Position aus dem aktuellen Typ ab, wenn
+Phobos aktiv ist; nicht angehängte Animationen und alle ohne Phobos geladenen
+Animationen nutzen `default`. Der gespeicherte Multiplikator bleibt mit Phobos
+erhalten und wird ohne Phobos auf `1.0` zurückgesetzt. Ältere Spielstände ohne
+diese Felder laden mit den Standardwerten (`default` und `1.0`). Der
 eingefrorene Spielstand `phobos-anim-weapon-attach.sav` fixiert dieses Layout
 für die Speicherstand-Kompatibilität.
 
 ## Einschränkungen
 
-Ein unbekannter `Weapon=`-Name bewirkt nichts, statt wie in Phobos eine
-Standardwaffe anzulegen. Die Ebenenaktualisierung angehängter Animationen
-deckt die normalen sowie Jumpjet/Fly-Anzeigepfade des Besitzers ab; der
-Fallschirm-Landepfad behält seine bisherige Einreichung.
+Ein unbekannter `Weapon=`-Name ist ein No-op, statt Phobos' leeren
+Waffentyps anzulegen; wie bei Phobos' leerem Typ verursacht er keinen Schaden
+und fällt nicht auf `Warhead=` zurück.

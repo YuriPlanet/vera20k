@@ -3,6 +3,7 @@
 //! and saves.
 
 use super::*;
+use crate::sim::snapshot::GameSnapshot;
 
 /// A producer's `owner` attaches inside the constructor without Reveal's
 /// own Display submit. Destroy follows the shared SetOwner(NULL) detach
@@ -1262,4 +1263,151 @@ fn phobos_layer_use_object_layer_selects_owner_type_or_ground_layer() {
         );
         assert_eq!(layer, Some(expected), "{prop:?}");
     }
+}
+
+#[test]
+fn phobos_parachute_landing_refreshes_attached_anim_layer() {
+    use crate::rules::locomotor_type::LocomotorKind;
+    use crate::sim::movement::locomotor::LocomotorState;
+    use crate::sim::world::display_layers::DisplayLayer;
+    let (mut sim, rules, owner, type_id) = phobos_attach_scene(
+        "Layer.UseObjectLayer=yes\nAttachedAnimPosition=ground\n",
+        true,
+    );
+    let terrain = crate::map::resolved_terrain::test_retail_clear_grid(64, 64);
+    sim.install_resolved_terrain_for_new_map(terrain);
+    {
+        let entity = sim.substrate.entities.get_mut(owner).unwrap();
+        entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Fly));
+        entity.position.set_exact_z_leptons_for_test(Some(2000));
+    }
+    assert!(
+        crate::sim::movement::parachute_descent::begin_parachute_descent(
+            &mut sim.substrate.entities,
+            owner,
+            2000
+        )
+    );
+    sim.substrate
+        .entities
+        .get_mut(owner)
+        .unwrap()
+        .set_fall_rate_for_test(-3000);
+    sim.substrate
+        .entities
+        .status_mut_for_test(owner)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    let coord = AnimWorldCoord {
+        x: 2816,
+        y: 2944,
+        z: 2000,
+    };
+    let anim = phobos_spawn_attached_anim(&mut sim, &rules, owner, type_id, coord);
+    crate::sim::anim_class::submit_anim_display(
+        &mut sim.substrate,
+        &sim.interner,
+        sim.map.resolved_terrain.as_ref(),
+        anim,
+        &rules,
+    );
+    let before = sim.substrate.display.layer_of(anim);
+    assert_eq!(
+        before,
+        Some(DisplayLayer::TOP),
+        "the Fly owner starts airborne"
+    );
+    sim.object_ai_fall(owner, &rules, None, &mut FrameEffects::default())
+        .unwrap();
+    assert_eq!(
+        sim.substrate.display.layer_of(owner),
+        Some(DisplayLayer::GROUND),
+        "the owner has landed"
+    );
+    assert_eq!(
+        sim.substrate.display.layer_of(anim),
+        Some(DisplayLayer::GROUND),
+        "parachute landing resubmits attached anims through Layer.UseObjectLayer"
+    );
+}
+
+#[test]
+fn phobos_load_normalizes_attachment_position_multiplier_and_stale_invoker() {
+    use crate::rules::art_data::AttachedAnimPosition;
+    use crate::util::native_x87::NativeF64Bits;
+    let coord = AnimWorldCoord {
+        x: 2816,
+        y: 2944,
+        z: 500,
+    };
+    let terrain = crate::map::resolved_terrain::test_retail_clear_grid(64, 64);
+    let (mut sim, rules, owner, type_id) =
+        phobos_attach_scene("AttachedAnimPosition=ground\n", true);
+    sim.install_resolved_terrain_for_new_map(terrain.clone());
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
+    let anim = phobos_spawn_attached_anim(&mut sim, &rules, owner, type_id, coord);
+    assert_eq!(
+        sim.anim(anim).unwrap().phobos_attached_position,
+        AttachedAnimPosition::Ground
+    );
+    let house = sim.substrate.entities.get(owner).unwrap().owner();
+    let half = NativeF64Bits::from_bits(0.5_f64.to_bits());
+    {
+        let saved = sim.substrate.anims.get_mut(anim).unwrap();
+        // Simulate a save whose cached position/multiplier are stale or from
+        // an older field default.
+        saved.phobos_attached_position = AttachedAnimPosition::Default;
+        saved.phobos_firepower_mult = half;
+    }
+    sim.substrate
+        .set_anim_invoker(anim, Some(999_999), Some(house));
+    let bytes = GameSnapshot::save(&sim, 0, rules.simulation_config_hash(), "phobos attach", 0);
+
+    let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
+    restored.restore_after_snapshot_load().unwrap();
+    restored.rebuild_caches_after_load(terrain.clone(), Default::default(), &rules);
+    restored
+        .restore_map_authority_after_snapshot_load(&rules, rules.overlay_registry(), None)
+        .unwrap();
+    let loaded = restored.anim(anim).unwrap();
+    assert_eq!(
+        loaded.phobos_attached_position,
+        AttachedAnimPosition::Ground,
+        "Phobos derives AttachedAnimPosition from the current type on load"
+    );
+    assert_eq!(
+        loaded.phobos_firepower_mult, half,
+        "Phobos saves and restores the cached FirepowerMult"
+    );
+    assert_eq!(
+        loaded.invoker(),
+        None,
+        "a saved invoker absent from the entity table is cleared on load"
+    );
+    assert_eq!(
+        loaded.invoker_house(),
+        Some(house),
+        "cached InvokerHouse survives invoker invalidation"
+    );
+
+    let mut off_rules = rules.clone();
+    off_rules.set_phobos_for_test(false);
+    let mut restored_off = GameSnapshot::load(&bytes).unwrap().sim;
+    restored_off.restore_after_snapshot_load().unwrap();
+    restored_off.rebuild_caches_after_load(terrain, Default::default(), &off_rules);
+    restored_off
+        .restore_map_authority_after_snapshot_load(&off_rules, off_rules.overlay_registry(), None)
+        .unwrap();
+    let loaded_off = restored_off.anim(anim).unwrap();
+    assert_eq!(
+        loaded_off.phobos_attached_position,
+        AttachedAnimPosition::Default,
+        "with Phobos off no saved non-default attachment mode survives"
+    );
+    assert_eq!(
+        loaded_off.phobos_firepower_mult,
+        NativeF64Bits::ONE,
+        "with Phobos off the saved firepower multiplier resets to 1.0"
+    );
 }

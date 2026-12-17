@@ -310,6 +310,28 @@ impl Simulation {
             terrain.or(resolved_terrain.as_ref()),
             Some((rules, interner)),
         );
+        Self::submit_entity_display_layer(
+            interner,
+            substrate,
+            terrain.or(resolved_terrain.as_ref()),
+            id,
+            layer,
+            rules,
+        );
+    }
+
+    /// Submit an entity's already-resolved display layer and, while Phobos
+    /// plays, resubmit its attached anims. Both the ordinary entity display
+    /// path and the parachute landing path use this one owner so
+    /// `Layer.UseObjectLayer=` follows their parent on every layer change.
+    pub(crate) fn submit_entity_display_layer(
+        interner: &StringInterner,
+        substrate: &mut ObjectSubstrate,
+        terrain: Option<&ResolvedTerrainGrid>,
+        id: u64,
+        layer: DisplayLayer,
+        rules: &RuleSet,
+    ) {
         Self::submit_object_display(substrate, id, layer);
         if rules.phobos() {
             // Phobos TechnoExt::UpdateAttachedAnimLayers (hooked after the
@@ -319,11 +341,7 @@ impl Simulation {
             let attached = substrate.anims.attached_anim_ids(id);
             for anim_id in attached {
                 crate::sim::anim_class::submit_anim_display(
-                    substrate,
-                    interner,
-                    terrain.or(resolved_terrain.as_ref()),
-                    anim_id,
-                    rules,
+                    substrate, interner, terrain, anim_id, rules,
                 );
             }
         }

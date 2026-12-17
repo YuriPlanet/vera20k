@@ -38,6 +38,7 @@ use crate::sim::world::delete_anim_alpha_shape;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::notify_anim_pointer_expired;
 use crate::sim::world::{SimSoundEvent, Simulation};
+use crate::util::native_x87::NativeF64Bits;
 
 pub(crate) fn destroy_anim(
     object_placement_scope_depth: u32,
@@ -1071,6 +1072,57 @@ impl Simulation {
     }
 }
 
+impl Simulation {
+    /// Reconcile saved Phobos anim state with the rules the game loads under.
+    ///
+    /// Phobos does not save `AttachedAnimPosition` per animation; its
+    /// `AttachTo` and `_GetCenterCoords` hooks read the current type's
+    /// `AttachedAnimPosition` (`Ext/Anim/Hooks.cpp:377-414`), and
+    /// `AnimExt::Serialize` saves only the cached `FirepowerMult`
+    /// (`Ext/Anim/Body.cpp:438-461`, default 1.0). VERA caches both per anim,
+    /// so after load its attachment mode is rederived from the current type
+    /// (unattached anims and every anim with Phobos off take `default`) and
+    /// the multiplier is kept only while Phobos plays (otherwise 1.0).
+    /// A saved invoker whose Techno is no longer in the entity table is
+    /// cleared like `AnimExt::InvalidateTechnoPointers`, while its cached
+    /// `InvokerHouse` stays.
+    pub(crate) fn restore_phobos_anim_state_after_load(&mut self, rules: &RuleSet) {
+        let phobos = rules.phobos();
+        let ids: Vec<AnimId> = self.substrate.anims.iter().map(|(&id, _)| id).collect();
+        for id in ids {
+            let Some(anim) = self.substrate.anims.get(id) else {
+                continue;
+            };
+            let type_id = anim.type_id;
+            let attached = anim.owner_entity.is_some() || anim.owner_terrain.is_some();
+            let position = if phobos && attached {
+                self.interner.anim_type_config(type_id, rules).map_or(
+                    crate::rules::art_data::AttachedAnimPosition::Default,
+                    |config| config.phobos_attached_anim_position,
+                )
+            } else {
+                crate::rules::art_data::AttachedAnimPosition::Default
+            };
+            let multiply = if phobos {
+                anim.phobos_firepower_mult
+            } else {
+                NativeF64Bits::ONE
+            };
+            let clear_invoker = anim
+                .invoker
+                .is_some_and(|id| self.substrate.entities.get(id).is_none());
+            let invoker_house = anim.invoker_house;
+            if let Some(anim) = self.substrate.anims.get_mut(id) {
+                anim.phobos_attached_position = position;
+                anim.phobos_firepower_mult = multiply;
+            }
+            if clear_invoker {
+                self.substrate.anims.set_invoker(id, None, invoker_house);
+            }
+        }
+    }
+}
+
 impl crate::sim::world::ObjectSubstrate {
     /// Mutation of the retained Anim+198 byte belongs to its instance owner.
     pub(crate) fn set_anim_no_effects(&mut self, id: AnimId, no_effects: bool) {
@@ -1205,15 +1257,10 @@ impl crate::sim::world::ObjectSubstrate {
         invoker: Option<u64>,
         house: Option<InternedId>,
     ) -> bool {
-        let Some(anim) = self.anims.get_mut(id) else {
-            return false;
-        };
-        anim.invoker = invoker;
-        anim.invoker_house = house;
-        true
+        self.anims.set_invoker(id, invoker, house)
     }
 
-    /// Phobos `AnimTypeExt::ProcessDestroyAnims`' death-unit facts
+    /// `Phobos AnimTypeExt::ProcessDestroyAnims`' death-unit facts
     /// (`Ext/AnimType/Body.cpp:55-70`): `FromDeathUnit` and the inherited
     /// facing/turret facts a `CreateUnit` anim consumes.
     pub(crate) fn set_anim_death_facts(

@@ -182,7 +182,16 @@ impl crate::sim::world::Simulation {
             && let Some(layer) = new_layer
         {
             //5F4001..5F400E: resubmit only when the live layer changed.
-            Self::submit_object_display(&mut self.substrate, id, layer);
+            // Attached anims follow the new layer the same way as the
+            // ordinary entity display path.
+            Self::submit_entity_display_layer(
+                &self.interner,
+                &mut self.substrate,
+                self.map.resolved_terrain.as_ref(),
+                id,
+                layer,
+                rules,
+            );
         }
         // Phobos `Hooks.cpp` 1031-1032: the landing hook always reads and clears
         // `OnParachuted`, before the IsABomb test.

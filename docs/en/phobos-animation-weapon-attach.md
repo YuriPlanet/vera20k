@@ -72,8 +72,10 @@ When damage is credited to the invoker, an animation started by a warhead's
 destroyed unit, and critical-hit animations keep their attacking unit. Damage
 is still applied to the same targets and houses as before; the invoker mainly
 selects the damage's source side, effects and firepower multiplier. If the
-invoker has died or no longer exists, its original house still settles the
-damage and applies Phobos warhead effects. The invoker falls back to a living
+invoker has died or no longer exists (including a saved pointer to a Techno
+missing from the loaded entity table), its original house still settles the
+damage and applies Phobos warhead effects; the stale invoker pointer is
+cleared while the cached house remains. The invoker falls back to a living
 owner object and then to a building owner's building. With no invoker, damage
 uses the animation owner's house; if the animation has no house, it uses the
 attached object's (or its building's) house.
@@ -107,18 +109,24 @@ Detaching resets the position mode to `default`. Without Phobos the mode stays
 - `no` — the animation type's own `Layer=` value.
 
 Unattached animations keep the animation type's `Layer=`. The layer is
-refreshed when the owner's display is submitted again, so an attached animation
-follows the owner's layer changes.
+refreshed when the owner's display is submitted again, including the ordinary,
+Jumpjet/Fly and parachute landing paths, so an attached animation follows the
+owner's layer changes.
 
 ## Saves
 
-Attached animations save their position mode and cached firepower multiplier.
-Saves from earlier writers load with the default position mode and a
-multiplier of `1.0`; the frozen player save
-`phobos-anim-weapon-attach.sav` pins this layout for save compatibility.
+Phobos does not save the attachment position per animation; its hooks read the
+current animation type's `AttachedAnimPosition=` and its `AnimExt` saves only
+the cached firepower multiplier. On load, an attached animation rederives its
+position mode from the current type while Phobos plays; unattached animations
+and every animation loaded without Phobos use `default`. The saved multiplier
+is kept while Phobos plays and reset to `1.0` without it. An older save whose
+fields are absent loads with the defaults (`default` and `1.0`). The frozen
+player save `phobos-anim-weapon-attach.sav` pins this layout for save
+compatibility.
 
 ## Limitations
 
-An unknown `Weapon=` name is a no-op rather than creating a default Phobos
-weapon. Attached-animation layer refresh covers the ordinary and jumpjet/fly
-owner display paths; the parachute landing path keeps its existing submission.
+An unknown `Weapon=` name is a no-op rather than allocating Phobos's blank
+weapon type; as with Phobos's empty allocated type, it deals no damage and
+does not fall back to `Warhead=`.
