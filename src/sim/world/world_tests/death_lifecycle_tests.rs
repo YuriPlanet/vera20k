@@ -169,7 +169,7 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
         let health = if id == 11 { 100 } else { 0 };
         assert_eq!(core.health().current(), health, "object {id}");
         assert!(!status.is_object_alive());
-        assert!(!entity.seldom.in_logic_vector.is_member());
+        assert!(!fatal.in_logic_vector(entity.stable_id()));
     }
     assert_eq!(
         fatal.substrate.entities.health(30).unwrap().current(),

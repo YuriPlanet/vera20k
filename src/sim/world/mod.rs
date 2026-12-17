@@ -807,8 +807,6 @@ pub(crate) use sim_navigation_rebuild::rebuild_logic_membership;
 pub use sim_navigation_rebuild::rebuild_zone_grid;
 pub(crate) use sim_object_admission::emit_debris_voxel;
 #[cfg(any(test, feature = "test-support"))]
-pub use sim_object_admission::set_logic_order_for_test;
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) use sim_state_access::assess_power_for_test;
 pub use sim_state_access::bind_shared_cell_dummy;
 #[cfg(any(test, feature = "test-support"))]

@@ -265,7 +265,7 @@ fn inactive_tiberium_anim_lands_before_retirement_without_an_ordinary_trailer() 
     assert!(sim.anims().any(|(_, anim)| {
         sim.interner.resolve(anim.type_id()) == "BOOM"
             && anim.world_coord() == landed
-            && anim.in_logic_vector()
+            && sim.in_logic_vector(anim.stable_id())
     }));
     assert!(
         sim.anims()
@@ -273,6 +273,6 @@ fn inactive_tiberium_anim_lands_before_retirement_without_an_ordinary_trailer() 
     );
     for id in [chunk, marker] {
         assert!(sim.substrate.pending_delete.contains_object(&id));
-        assert!(!sim.anim(id).unwrap().in_logic_vector());
+        assert!(sim.anim(id).is_some() && !sim.in_logic_vector(id));
     }
 }

@@ -567,38 +567,12 @@ pub(crate) fn debug_assert_factory_invariants(production: &ProductionState, tick
 }
 
 impl Simulation {
-    /// Test-only: force the active order and sync membership flags to it.
+    /// Install a complete fixture order with the same indexes as a loaded game.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_logic_order_for_test(&mut self, order: Vec<u64>) {
-        set_logic_order_for_test(
-            &mut self.substrate,
-            &mut self.terrain_objects,
-            &mut self.projectiles,
-            &mut self.waves,
-            self.map.smudge_grid.as_ref(),
-            order,
-        )
+        self.substrate.logic.set_order_for_test(order);
+        self.rebuild_logic_membership();
     }
-}
-
-/// Test-only: force the active order and sync membership flags to it.
-#[cfg(any(test, feature = "test-support"))]
-pub fn set_logic_order_for_test(
-    substrate: &mut crate::sim::world::ObjectSubstrate,
-    terrain_objects: &mut TerrainObjectStore,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
-    smudge_grid: Option<&SmudgeGrid>,
-    order: Vec<u64>,
-) {
-    substrate.logic.set_order_for_test(order);
-    crate::sim::world::sim_navigation_rebuild::rebuild_logic_membership(
-        substrate,
-        terrain_objects,
-        projectiles,
-        waves,
-        smudge_grid,
-    );
 }
 
 impl Simulation {

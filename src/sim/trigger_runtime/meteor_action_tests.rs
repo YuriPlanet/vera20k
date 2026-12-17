@@ -154,7 +154,7 @@ fn action43_drops_retail_meteor01_on_its_waypoint_cell_and_scatters_pebbles() {
     let piece = sim.voxel_anims().get(ids[0]).unwrap();
     assert_eq!(piece.type_id(), meteor);
     assert_eq!(piece.owner_house(), None);
-    assert!(piece.in_logic_vector());
+    assert!(sim.in_logic_vector(piece.stable_id()));
     // Unlimbo749794 and Bounce4397E0 both take the raised launch start.
     assert_eq!(piece.world_coord(), piece.bounce().position_leptons());
     assert!(piece.world_coord().z > 0);

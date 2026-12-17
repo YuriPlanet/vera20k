@@ -1844,7 +1844,7 @@ mod tests {
         let (unit, unit_status) = sim.substrate.entities.get_with_status(1).unwrap();
         assert_eq!(unit.bunker.link(), BunkerLink::Installed(2));
         assert!(
-            unit.seldom.in_logic_vector.is_member(),
+            sim.in_logic_vector(unit.stable_id()),
             "install leaves the unit active"
         );
         assert!(unit_status.is_object_alive());

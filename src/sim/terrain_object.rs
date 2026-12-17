@@ -2473,7 +2473,7 @@ mod tests {
         seed_one_at(&mut sim_on, &rules_on, "ANIMTREE", (2, 2));
         let id = sim_on.terrain_objects.cell_index()[&(2, 2)];
         assert!(
-            sim_on.terrain_objects.objects()[&id].in_logic_vector(),
+            sim_on.in_logic_vector(id),
             "Phobos IsAnimated=yes non-spawner terrain must join LogicVector on unlimbo"
         );
         assert!(sim_on.substrate.logic.contains(id));
@@ -2508,7 +2508,7 @@ mod tests {
         seed_one_at(&mut sim_off, &rules_off, "ANIMTREE", (2, 2));
         let id_off = sim_off.terrain_objects.cell_index()[&(2, 2)];
         assert!(
-            !sim_off.terrain_objects.objects()[&id_off].in_logic_vector(),
+            !sim_off.in_logic_vector(id_off),
             "stock YR must keep non-spawner terrain out of LogicVector"
         );
         assert!(!sim_off.substrate.logic.contains(id_off));

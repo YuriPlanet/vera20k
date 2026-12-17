@@ -118,7 +118,11 @@ fn debris_contact_matches_original_tree_damage_gates_radius_and_retirement() {
             "{label}"
         );
         assert_eq!(tree.is_live(), row["alive"] == 1, "{label}");
-        assert_eq!(tree.in_logic_vector(), row["in_logic"] == 1, "{label}");
+        assert_eq!(
+            sim.in_logic_vector(tree.stable_id()),
+            row["in_logic"] == 1,
+            "{label}"
+        );
         assert_eq!(
             sim.substrate.raw_cell_occupation.ground_bits(10, 20),
             row["occupation"].as_u64().unwrap() as u8,

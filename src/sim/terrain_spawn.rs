@@ -2081,7 +2081,7 @@ mod tests {
             zero.native_unique_id(),
             Some(before_id.wrapping_add(1) as i32)
         );
-        assert!(zero.object_alive() && !zero.is_live() && !zero.in_logic_vector());
+        assert!(zero.object_alive() && !zero.is_live() && !sim.in_logic_vector(zero.stable_id()));
         assert_eq!(
             zero.health(),
             rules

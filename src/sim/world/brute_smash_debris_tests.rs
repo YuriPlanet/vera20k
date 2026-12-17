@@ -244,7 +244,7 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
                         None,
                         "Bullet passes a null debris owner"
                     );
-                    assert!(piece.in_logic_vector() && !piece.marked_for_deletion());
+                    assert!(sim.in_logic_vector(piece.stable_id()) && !piece.marked_for_deletion());
                     assert!(
                         piece.duration() > 0
                             && piece.duration() <= rules.voxel_anim_type(tire_id).duration
@@ -281,7 +281,7 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
                 assert_eq!(anim.owner_house(), None);
                 assert_eq!(anim.attached_bullet(), None);
                 assert!(
-                    anim.in_logic_vector(),
+                    sim.in_logic_vector(anim.stable_id()),
                     "constructor admits each piece to live Logic"
                 );
                 let config = rules
@@ -842,7 +842,7 @@ fn compare_native_smashing_tail(retired: bool, typed: bool) {
             );
             assert_eq!(json!(anim.z_adjust()), expected["z_adjust"], "{context}");
             assert_eq!(
-                json!(anim.in_logic_vector()),
+                json!(world.in_logic_vector(anim.stable_id())),
                 expected["logic_registered"],
                 "{context}"
             );
@@ -914,7 +914,7 @@ fn compare_native_smashing_tail(retired: bool, typed: bool) {
                 );
                 assert_eq!(json!(piece.duration()), native["duration"], "{context}");
                 assert_eq!(
-                    json!(piece.in_logic_vector()),
+                    json!(world.in_logic_vector(piece.stable_id())),
                     native["logic_registered"],
                     "{context}"
                 );
@@ -1123,7 +1123,7 @@ fn original_fatal_mtnk_tires_precede_the_concrete_death_anim_identity() {
             json!(prior["marked"] == 1)
         );
         assert_eq!(
-            json!(entity.seldom.in_logic_vector.is_member()),
+            json!(world.in_logic_vector(entity.stable_id())),
             prior["logic_registered"]
         );
         assert!(world.voxel_anims().iter().next().is_none() && world.anims().next().is_none());
@@ -1231,7 +1231,10 @@ fn original_fatal_mtnk_tires_precede_the_concrete_death_anim_identity() {
                 "{context}: logical owner maps to the supplied native source house"
             );
             assert_eq!(json!(piece.duration()), native["duration"]);
-            assert_eq!(json!(piece.in_logic_vector()), native["logic_registered"]);
+            assert_eq!(
+                json!(world.in_logic_vector(piece.stable_id())),
+                native["logic_registered"]
+            );
             assert_eq!(
                 json!(piece.marked_for_deletion()),
                 native["marked_for_deletion"]
@@ -1273,7 +1276,10 @@ fn original_fatal_mtnk_tires_precede_the_concrete_death_anim_identity() {
             assert_eq!(json!(anim.draw_flags()), native["draw_flags"]);
             assert_eq!(json!(anim.z_adjust()), native["z_adjust"]);
             assert_eq!(anim.bounce().is_some(), native["is_bouncing"] == 1);
-            assert_eq!(json!(anim.in_logic_vector()), native["logic_registered"]);
+            assert_eq!(
+                json!(world.in_logic_vector(anim.stable_id())),
+                native["logic_registered"]
+            );
             let layers: Vec<_> = world
                 .display_layers()
                 .layer_of(**id)

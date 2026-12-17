@@ -98,7 +98,10 @@ fn assert_state(sim: &Simulation, id: u64, expected: &Value) {
         system.done_spawning,
         native["time_to_die"].as_bool().unwrap()
     );
-    assert_eq!(system.in_logic_vector, native["logic"].as_bool().unwrap());
+    assert_eq!(
+        sim.in_logic_vector(system.stable_id()),
+        native["logic"].as_bool().unwrap()
+    );
     assert_eq!(
         system.particles.len(),
         native["particle_count"].as_u64().unwrap() as usize

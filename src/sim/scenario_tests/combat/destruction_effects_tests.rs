@@ -676,7 +676,7 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
             );
             assert!(retained_status.is_object_alive());
             assert!(!retained_status.in_limbo());
-            assert!(retained.seldom.in_logic_vector.is_member());
+            assert!(sim.in_logic_vector(ship));
             assert!(!sim.test_parts().substrate.pending_delete.contains_object(&ship));
             assert!(
                 !retained_status.cell_marked(),
@@ -757,7 +757,7 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
                 repeat["losses"]
             );
             assert!(!retained_status.cell_marked());
-            assert!(retained.seldom.in_logic_vector.is_member());
+            assert!(sim.in_logic_vector(ship));
             for (stream, rng) in [
                 ("main", sim.test_parts().main_rng.native_state_hex()),
                 ("scenario", sim.test_parts().scenario_rng.native_state_hex()),
@@ -780,16 +780,13 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
                 &mut crate::sim::world::FrameEffects::default()
             ));
             assert_eq!(sim.test_parts().houses[&owner].stats().units_lost(), 3);
-            assert!(sim.test_parts().substrate.pending_delete.contains_object(&ship));
             assert!(
-                !sim.test_parts().substrate
-                    .entities
-                    .get(ship)
-                    .unwrap()
-                    .seldom
-                    .in_logic_vector
-                    .is_member()
+                sim.test_parts()
+                    .substrate
+                    .pending_delete
+                    .contains_object(&ship)
             );
+            assert!(sim.entities().contains(ship) && !sim.in_logic_vector(ship));
         } else {
             assert_eq!(
                 played,

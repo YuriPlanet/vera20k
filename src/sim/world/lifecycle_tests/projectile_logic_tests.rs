@@ -10,8 +10,6 @@ use crate::sim::world::lifecycle::register_terrain_object;
 use crate::sim::world::lifecycle::unregister_live_object;
 use crate::sim::world::sim_object_admission::admit_projectile;
 use crate::sim::world::sim_object_admission::admit_wave;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 
 fn gsi_05_04_guided_projectile(
     source_id: u64,
@@ -164,7 +162,7 @@ fn homing_ground_impact_reaches_damage_and_cleanup_through_runtime_frame() {
             let bullet = runtime.simulation.projectiles.get(id).expect(
                 "crossing below ground does not trigger the OLD-height predicate until next visit",
             );
-            assert!(bullet.in_logic_vector());
+            assert!(runtime.simulation.in_logic_vector(bullet.id()));
             // Native ground_old1 uses level6; this fixture uses level2.
             let row = &native["rows"][0];
             assert_eq!(row["input"]["name"], "ground_old1_level_no_acceleration");
@@ -398,28 +396,13 @@ fn gsi_05_02_mixed_fixture() -> (Simulation, [u64; 6]) {
         projectile_id,
         particle_id,
     ];
-    set_logic_order_for_test(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        mixed.to_vec(),
-    );
+    sim.set_logic_order_for_test(mixed.to_vec());
     (sim, mixed)
 }
 
 #[test]
 fn gsi_05_02_mixed_six_family_order_roundtrips_and_dispatches_every_slot() {
     let (sim, mixed) = gsi_05_02_mixed_fixture();
-    let [
-        terrain_id,
-        wave_id,
-        entity_id,
-        anim_id,
-        projectile_id,
-        particle_id,
-    ] = mixed;
     let bytes = GameSnapshot::save(&sim, 0, 0, "logic-membership", 0);
     let mut restored = GameSnapshot::load(&bytes)
         .expect("mixed Logic snapshot")
@@ -429,48 +412,19 @@ fn gsi_05_02_mixed_six_family_order_roundtrips_and_dispatches_every_slot() {
         .expect("mixed Logic identities restore");
 
     assert_eq!(restored.live_object_order_snapshot(), mixed);
-    assert!(
-        restored
-            .terrain_objects
-            .objects()
-            .get(&terrain_id)
-            .unwrap()
-            .in_logic_vector()
-    );
-    assert!(
-        restored
-            .substrate
-            .entities
-            .get(entity_id)
-            .unwrap()
-            .seldom
-            .in_logic_vector
-            .is_member()
-    );
-    assert!(restored.waves.get(wave_id).unwrap().in_logic_vector());
-    assert!(
-        restored
-            .substrate
-            .anims
-            .get(anim_id)
-            .unwrap()
-            .in_logic_vector()
-    );
-    assert!(
-        restored
-            .projectiles
-            .get(projectile_id)
-            .unwrap()
-            .in_logic_vector()
-    );
-    assert!(
-        restored
-            .substrate
-            .particle_systems
-            .get(particle_id)
-            .unwrap()
-            .in_logic_vector()
-    );
+    use crate::sim::world::ObjectKind;
+    for (id, kind) in mixed.into_iter().zip([
+        ObjectKind::Terrain,
+        ObjectKind::Wave,
+        ObjectKind::Entity,
+        ObjectKind::Anim,
+        ObjectKind::Projectile,
+        ObjectKind::ParticleSystem,
+    ]) {
+        assert!(restored.in_logic_vector(id));
+        assert_eq!(restored.object_stores_for_test().kind_of(id), Some(kind));
+        assert_eq!(restored.substrate.logic.kind_of(id), Some(kind));
+    }
 
     let rules = gsi_05_02_rules();
     let mut visited = Vec::new();
@@ -538,7 +492,7 @@ fn substrate_registration_and_removal_dispatch_is_order_identical() {
     assert_eq!(sim.live_object_order_snapshot(), mixed);
 
     // First-match compacting erase from the middle: relative order of the
-    // survivors is preserved and only the removed object's flag is repaired.
+    // survivors is preserved, and all objects remain stored.
     assert!(unregister_live_object(
         &mut sim.substrate,
         &mut sim.terrain_objects,
@@ -551,40 +505,12 @@ fn substrate_registration_and_removal_dispatch_is_order_identical() {
         sim.live_object_order_snapshot(),
         vec![terrain_id, entity_id, anim_id, projectile_id, particle_id]
     );
-    assert!(!sim.waves.get(wave_id).unwrap().in_logic_vector());
-    assert!(
-        sim.terrain_objects
-            .objects()
-            .get(&terrain_id)
-            .unwrap()
-            .in_logic_vector()
-    );
-    assert!(
-        sim.substrate
-            .entities
-            .get(entity_id)
-            .unwrap()
-            .seldom
-            .in_logic_vector
-            .is_member()
-    );
-    assert!(sim.substrate.anims.get(anim_id).unwrap().in_logic_vector());
-    assert!(
-        sim.projectiles
-            .get(projectile_id)
-            .unwrap()
-            .in_logic_vector()
-    );
-    assert!(
-        sim.substrate
-            .particle_systems
-            .get(particle_id)
-            .unwrap()
-            .in_logic_vector()
-    );
+    for id in mixed {
+        assert!(sim.object_stores_for_test().get(id).is_some());
+        assert_eq!(sim.in_logic_vector(id), id != wave_id);
+    }
 
-    // The flag gates a second removal; re-registration tail-appends rather
-    // than restoring the old slot.
+    // Removing again fails. A new registration goes at the end.
     assert!(!unregister_live_object(
         &mut sim.substrate,
         &mut sim.terrain_objects,
@@ -613,7 +539,7 @@ fn substrate_registration_and_removal_dispatch_is_order_identical() {
             wave_id
         ]
     );
-    assert!(sim.waves.get(wave_id).unwrap().in_logic_vector());
+    assert!(sim.in_logic_vector(wave_id));
 
     // The retire subset dispatches through the same classifier: Terrain /
     // Bullet / Wave retire; Entity and Anim do not.
@@ -621,7 +547,7 @@ fn substrate_registration_and_removal_dispatch_is_order_identical() {
     assert!(!sim.retire_non_entity_object(anim_id, crate::sim::world::UninitContext::default()));
     assert!(sim.retire_non_entity_object(terrain_id, crate::sim::world::UninitContext::default()));
     assert!(sim.substrate.pending_delete.contains_object(&terrain_id));
-    assert!(!sim.live_object_order_snapshot().contains(&terrain_id));
+    assert!(!sim.in_logic_vector(terrain_id));
 
     sim.object_stores_for_test().debug_assert_membership();
 }
@@ -686,7 +612,7 @@ fn gsi_05_02_lethal_terrain_unregisters_and_inactive_slot_cannot_roundtrip() {
     );
     let terrain = &sim.terrain_objects.objects()[&terrain_id];
     assert_eq!(terrain.lifecycle(), TerrainObjectLifecycle::Destroyed);
-    assert!(!terrain.in_logic_vector());
+    assert!(!sim.in_logic_vector(terrain_id));
     assert!(sim.live_object_order_snapshot().is_empty());
     assert_eq!(sim.substrate.pending_delete.object_ids(), vec![terrain_id]);
 
@@ -699,14 +625,7 @@ fn gsi_05_02_lethal_terrain_unregisters_and_inactive_slot_cannot_roundtrip() {
         .expect("inactive terrain remains outside Logic");
     assert!(restored.live_object_order_snapshot().is_empty());
 
-    set_logic_order_for_test(
-        &mut restored.substrate,
-        &mut restored.terrain_objects,
-        &mut restored.projectiles,
-        &mut restored.waves,
-        restored.map.smudge_grid.as_ref(),
-        vec![terrain_id],
-    );
+    restored.set_logic_order_for_test(vec![terrain_id]);
     assert_eq!(
         restored.restore_after_snapshot_load(),
         Err(SnapshotRestoreError::InactiveLogicIdentity {
@@ -786,7 +705,7 @@ fn gsi_05_04_high_flying_source_and_target_become_explicit_null() {
     let projectile = sim.projectiles.get(projectile_id).unwrap();
     assert_eq!(projectile.source_id(), crate::sim::combat::RAD_NO_ATTACKER);
     assert_eq!(projectile.target(), ProjectileTarget::None);
-    assert!(projectile.in_logic_vector());
+    assert!(sim.in_logic_vector(projectile.id()));
     assert!(sim.lifecycle_test_events.iter().any(|event| {
         *event
             == LifecycleTestEvent::ProjectilePointerExpiredVisited {

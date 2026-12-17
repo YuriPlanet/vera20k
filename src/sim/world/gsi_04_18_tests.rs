@@ -612,14 +612,7 @@ fn shroud_current_sight_live_foot_timer_keeps_viewer_histories_and_snapshot() {
         CdTimer::started(104, 15)
     );
     sim.session.set_binary_frame_for_test(119);
-    set_logic_order_for_test(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        vec![2],
-    );
+    sim.set_logic_order_for_test(vec![2]);
     sim.advance_live_object_pass(
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None,

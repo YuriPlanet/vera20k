@@ -50,8 +50,6 @@ use crate::sim::timer::CdTimer;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
-#[cfg(all(test, tests_sim_c_g))]
-use crate::sim::world::DeferredDeleteQueue;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -1408,16 +1406,9 @@ mod tests {
         rules
     }
 
-    /// The anim's un-init ran: out of the logic vector, awaiting deletion
-    /// (or already deleted by a later tick).
-    fn anim_uninited(
-        anims: &AnimStore,
-        pending_delete: &DeferredDeleteQueue,
-        id: crate::sim::anim_class::AnimId,
-    ) -> bool {
-        anims
-            .get(id)
-            .is_none_or(|anim| !anim.in_logic_vector() && pending_delete.contains_object(&id))
+    fn anim_uninited(sim: &Simulation, id: crate::sim::anim_class::AnimId) -> bool {
+        sim.anim(id).is_none()
+            || (!sim.in_logic_vector(id) && sim.substrate.pending_delete.contains_object(&id))
     }
 
     /// The disc's live DrainAnim: DISKRAY, owned by the disc.
@@ -1668,11 +1659,7 @@ mod tests {
         );
         assert_eq!(disc.drain.target, Some(refinery));
         assert_eq!(disc.drain.anim, Some(anim), "the ray loops while linked");
-        assert!(!anim_uninited(
-            &sim.substrate.anims,
-            &sim.substrate.pending_delete,
-            anim
-        ));
+        assert!(!anim_uninited(&sim, anim));
         assert!(
             credits(&sim.houses, americans) < 5_000,
             "the link keeps draining after the mission drops"
@@ -1809,7 +1796,7 @@ mod tests {
         run_ticks(&mut sim, &rules, 16);
         assert_eq!(sim.entities().get(disk).unwrap().drain.target(), None);
         assert!(
-            anim_uninited(&sim.substrate.anims, &sim.substrate.pending_delete, ray),
+            anim_uninited(&sim, ray),
             "leaving the building removes the ray"
         );
     }
@@ -1876,11 +1863,7 @@ mod tests {
         let (disc, disc_status) = sim.entities().get_with_status(disk).unwrap();
         assert!(disc_status.is_warped_out(), "the fixture keeps the disc warped");
         assert_eq!(disc.drain.anim, None);
-        assert!(anim_uninited(
-            &sim.substrate.anims,
-            &sim.substrate.pending_delete,
-            stray
-        ));
+        assert!(anim_uninited(&sim, stray));
     }
 
     /// `UnitClass::AI @ 0x007361B3`: every 16th frame the disc re-checks the
@@ -1967,10 +1950,7 @@ mod tests {
             sim.substrate.entities.get(disk).unwrap().drain.target,
             Some(plant)
         );
-        assert!(
-            !anim_uninited(&sim.substrate.anims, &sim.substrate.pending_delete, anim),
-            "the ray loops while linked"
-        );
+        assert!(!anim_uninited(&sim, anim), "the ray loops while linked");
 
         // Stop_Drain (`0x0070FE50`) un-inits the ray first.
         move_disc(
@@ -1987,11 +1967,7 @@ mod tests {
             None
         );
         assert_eq!(sim.entities().get(disk).unwrap().drain.anim, None);
-        assert!(anim_uninited(
-            &sim.substrate.anims,
-            &sim.substrate.pending_delete,
-            anim
-        ));
+        assert!(anim_uninited(&sim, anim));
 
         // `0x007361E9`: a ray left without a DrainTarget goes on the next
         // UnitClass::AI, whatever the frame.
@@ -2054,11 +2030,7 @@ mod tests {
             &rules,
         );
         assert_eq!(sim.entities().get(disk).unwrap().drain.anim, None);
-        assert!(anim_uninited(
-            &sim.substrate.anims,
-            &sim.substrate.pending_delete,
-            stray
-        ));
+        assert!(anim_uninited(&sim, stray));
 
         // The victim's expiry drops both halves and the drainer's ray.
         move_disc(
@@ -2108,11 +2080,7 @@ mod tests {
         sim.uninit_with_rules(plant, &rules);
         assert_eq!(sim.entities().get(disk).unwrap().drain.target, None);
         assert_eq!(sim.entities().get(disk).unwrap().drain.anim, None);
-        assert!(anim_uninited(
-            &sim.substrate.anims,
-            &sim.substrate.pending_delete,
-            anim
-        ));
+        assert!(anim_uninited(&sim, anim));
 
         // So does the drainer's.
         let plant = sim
@@ -2160,11 +2128,7 @@ mod tests {
             sim.substrate.entities.get(plant).unwrap().drain.draining_me,
             None
         );
-        assert!(anim_uninited(
-            &sim.substrate.anims,
-            &sim.substrate.pending_delete,
-            anim
-        ));
+        assert!(anim_uninited(&sim, anim));
     }
 
     #[test]

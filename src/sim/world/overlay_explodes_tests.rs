@@ -122,7 +122,7 @@ fn queued_retail_mtnk_ground_attack_reaches_exploding_rock() {
         bullet |= sim.projectiles().iter().any(|(_, projectile)| {
             projectile.source_id() == tank
                 && projectile.target() == ProjectileTarget::Cell { rx: 12, ry: 12 }
-                && projectile.in_logic_vector()
+                && sim.in_logic_vector(projectile.id())
         });
         if sim
             .overlay_grid()
@@ -345,7 +345,7 @@ fn retail_barrel_death_checks_cardinal_overlay_before_arming_its_death_fuse() {
     );
     assert_eq!(fire.draw_flags(), 0x600);
     assert_eq!(fire.z_adjust(), 0);
-    assert!(fire.in_logic_vector());
+    assert!(sim.in_logic_vector(fire.stable_id()));
 }
 
 #[test]

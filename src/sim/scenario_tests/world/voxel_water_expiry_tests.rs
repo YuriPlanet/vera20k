@@ -177,7 +177,7 @@ fn retail_tsunami_harv_tire_water_expiry_constructs_wake_then_first_splash() {
         let piece = sim.voxel_anims().get(id).unwrap();
         assert_eq!(piece.type_id(), tire_id);
         assert_eq!(piece.duration(), 150);
-        assert!(piece.in_logic_vector());
+        assert!(sim.in_logic_vector(piece.stable_id()));
         assert_eq!(sim.display_layers().layer_of(id), Some(DisplayLayer::AIR));
     }
     for frame in 1..=44 {
@@ -196,7 +196,7 @@ fn retail_tsunami_harv_tire_water_expiry_constructs_wake_then_first_splash() {
     assert_eq!(piece.duration(), 0, "natural Water contact at frame44");
     assert!(!piece.marked_for_deletion());
     assert_eq!(piece.world_coord(), glam::IVec3::new(19972, 28836, 0));
-    assert!(piece.in_logic_vector());
+    assert!(sim.in_logic_vector(piece.stable_id()));
     assert_eq!(
         sim.resolved_terrain()
             .unwrap()
@@ -258,7 +258,7 @@ fn retail_tsunami_harv_tire_water_expiry_constructs_wake_then_first_splash() {
         assert_eq!(anim.owner_house(), None);
         assert_eq!(anim.remap(), None);
         assert_eq!(anim.attached_bullet(), None);
-        assert!(anim.in_logic_vector());
+        assert!(sim.in_logic_vector(anim.stable_id()));
         assert_eq!(logic.iter().filter(|&&member| member == *id).count(), 1);
         assert_eq!(
             sim.display_layers().layer_of(*id),

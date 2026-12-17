@@ -1407,7 +1407,10 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
                 state["spark_spawn_frames"]
             );
             assert_eq!(json!(system.done_spawning()), state["time_to_die"]);
-            assert_eq!(json!(system.in_logic_vector()), state["logic"]);
+            assert_eq!(
+                json!(world.in_logic_vector(system.stable_id())),
+                state["logic"]
+            );
             assert_eq!(json!(system.particles().len()), state["particle_count"]);
             assert!(system.alive() && !system.in_limbo() && system.particles().is_empty());
             assert!(

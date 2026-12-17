@@ -1433,7 +1433,7 @@ fn destroy_releases_report_before_optional_stop_sound_once() {
     // The retained physical identity cannot be revealed before the drain.
     assert!(!sim.anim(id).unwrap().runtime.inactive);
     assert_eq!(sim.substrate.pending_delete.object_ids(), vec![id]);
-    assert!(!sim.anim(id).unwrap().in_logic_vector);
+    assert!(sim.anim(id).is_some() && !sim.in_logic_vector(id));
     assert_eq!(sim.display_layers().layer_of(id), None);
     assert!(!sim.reveal_anim(id, &rules, true));
     sim.process_pending_delete();

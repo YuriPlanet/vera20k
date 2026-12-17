@@ -8,8 +8,6 @@ use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
 use crate::sim::world::retain_process_state_for_load;
 use crate::sim::world::rng_state;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::set_logic_order_for_test;
 
 #[test]
 fn restore_validates_references_then_rebuilds_logic_particles_and_cells() {
@@ -52,14 +50,7 @@ fn restore_validates_references_then_rebuilds_logic_particles_and_cells() {
         .seldom
         .spark_particle_system
         .set_for_test(Some(particle_id));
-    set_logic_order_for_test(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        vec![particle_id, entity_id],
-    );
+    sim.set_logic_order_for_test(vec![particle_id, entity_id]);
 
     let bytes = GameSnapshot::save_validated(&sim, 7, 8, "Restore fixture", 9);
     let mut restored = GameSnapshot::load_validated(&bytes, 7, 8, "RESTORE.MAP")
@@ -73,24 +64,8 @@ fn restore_validates_references_then_rebuilds_logic_particles_and_cells() {
         restored.live_object_order_snapshot(),
         vec![particle_id, entity_id]
     );
-    assert!(
-        restored
-            .substrate
-            .particle_systems
-            .get(particle_id)
-            .expect("particle system")
-            .in_logic_vector()
-    );
-    assert!(
-        restored
-            .substrate
-            .entities
-            .get(entity_id)
-            .expect("entity")
-            .seldom
-            .in_logic_vector
-            .is_member()
-    );
+    assert!(restored.in_logic_vector(particle_id));
+    assert!(restored.in_logic_vector(entity_id));
     assert!(
         restored
             .substrate

@@ -473,14 +473,7 @@ fn mission_host_counter_changes_state_hash() {
         .entities
         .insert(GameEntity::test_default(1, "E1", "Americans", 3, 3));
     sim.interner = crate::sim::intern::test_interner();
-    set_logic_order_for_test(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        vec![1],
-    );
+    sim.set_logic_order_for_test(vec![1]);
     let before = sim.state_hash();
     sim.object_ai_stage(None);
     let after = sim.state_hash();

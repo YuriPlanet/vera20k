@@ -28,8 +28,6 @@ use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_frame_upkeep::prepare_unit_voice_visits;
 use crate::sim::world::sim_frame_upkeep::record_unit_voice_visit;
 use crate::sim::world::sim_navigation_rebuild::rebuild_logic_membership;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 
 /// Build a test entity of a specific category (`test_default` makes a Unit).
 fn entity_of(id: u64, category: EntityCategory) -> GameEntity {
@@ -1131,14 +1129,7 @@ fn save_load_round_trip_trusts_serialized_mission() {
             fixture.ai_counter = 9;
         },
     );
-    set_logic_order_for_test(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        vec![1],
-    );
+    sim.set_logic_order_for_test(vec![1]);
     // Native in-scenario load resets Scenario RNG; isolate MissionCom
     // persistence by comparing against that same post-load baseline.
     sim.scenario_rng = crate::sim::rng::SimRng::new(0);

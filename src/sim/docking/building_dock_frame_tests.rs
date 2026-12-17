@@ -20,8 +20,6 @@ use crate::sim::mission::MissionType;
 use crate::sim::occupancy::BUILDING_OCCUPATION_BIT;
 use crate::sim::world::Simulation;
 use crate::sim::world::intern_rule_type_ids;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::set_logic_order_for_test;
 
 fn linked(sim: &Simulation, depot: u64, tank: u64) -> bool {
     sim.substrate
@@ -207,7 +205,7 @@ fn constructed_depot_waiters_take_the_freed_slot_in_live_logic_order() {
             }
         }
         let (building, building_status) = sim.substrate.entities.get_with_status(depot).unwrap();
-        assert!(building_status.cell_marked() && building.seldom.in_logic_vector.is_member());
+        assert!(building_status.cell_marked() && sim.in_logic_vector(building.stable_id()));
         // Constructors register the starting tanks before the later depot.
         // The second case explicitly changes only the prepared Logic order,
         // proving that stable IDs/storage order do not decide admission.
@@ -216,14 +214,7 @@ fn constructed_depot_waiters_take_the_freed_slot_in_live_logic_order() {
             let second = order.iter().position(|id| *id == tanks[1]).unwrap();
             let third = order.iter().position(|id| *id == tanks[2]).unwrap();
             order.swap(second, third);
-            set_logic_order_for_test(
-                &mut sim.substrate,
-                &mut sim.terrain_objects,
-                &mut sim.projectiles,
-                &mut sim.waves,
-                sim.map.smudge_grid.as_ref(),
-                order,
-            );
+            sim.set_logic_order_for_test(order);
         }
         let waiter_order = if reverse_waiter_visits {
             [tanks[2], tanks[1]]

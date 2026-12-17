@@ -215,7 +215,11 @@ pub(in crate::sim) fn assert_state(sim: &Simulation, id: AnimId, expected: &Valu
         "anim_count": sim.anims().count(),
     });
     assert_eq!(&actual, expected, "{context}");
-    assert_eq!(anim.in_logic_vector, !retired, "{context} Logic membership");
+    assert_eq!(
+        sim.in_logic_vector(id),
+        !retired,
+        "{context} Logic membership"
+    );
     assert_eq!(
         sim.display_layers().layer_of(id).is_some(),
         !retired,

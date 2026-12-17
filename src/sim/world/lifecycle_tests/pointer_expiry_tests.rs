@@ -377,7 +377,7 @@ fn completed_empty_smoke_limbo_clears_every_matching_techno_before_late_drain() 
     let system = sim.substrate.particle_systems.get(4).unwrap();
     assert!(!system.alive());
     assert!(system.in_limbo());
-    assert!(!system.in_logic_vector());
+    assert!(!sim.in_logic_vector(system.stable_id()));
     assert_eq!(sim.substrate.pending_delete.object_ids(), vec![4]);
     assert_eq!(sim.substrate.display.layer_of(4), None);
     let visited = sim

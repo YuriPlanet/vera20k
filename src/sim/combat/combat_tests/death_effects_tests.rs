@@ -89,7 +89,7 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
     let target_status = target_core.status();
     assert_eq!(target_core.health().current(), 1);
     assert!(target_status.is_object_alive() && !target_status.in_limbo());
-    assert!(target.seldom.in_logic_vector.is_member() && target_status.cell_marked());
+    assert!(sim.in_logic_vector(target.stable_id()) && target_status.cell_marked());
     assert!(
         !target.seldom.selection.is_selected(),
         "ObjectClass::Detach_All(1) deselects before detach"
@@ -192,7 +192,7 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
         target.building.pending_c4_detonation.pending(),
         Some(original_pending)
     );
-    assert!(target_status.is_object_alive() && target.seldom.in_logic_vector.is_member());
+    assert!(target_status.is_object_alive() && sim.in_logic_vector(target.stable_id()));
     assert!(sim.substrate.occupancy.contains_entity(8, 5, target_id));
     assert!(!sim.substrate.pending_delete.contains_object(&target_id));
     assert_eq!(sim.houses[&victim_owner].stats().buildings_lost(), 2);

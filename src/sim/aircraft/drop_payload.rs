@@ -1232,9 +1232,7 @@ mod tests {
             );
             assert!(!passenger.is_falling_down());
             assert!(passenger_status.is_object_alive() && passenger_status.in_limbo());
-            assert!(
-                !passenger_status.cell_marked() && !passenger.seldom.in_logic_vector.is_member()
-            );
+            assert!(!passenger_status.cell_marked() && !sim.in_logic_vector(passenger.stable_id()));
             assert_eq!(
                 passenger.seldom.discovery.discovered_by_current_house(),
                 human

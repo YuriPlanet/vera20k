@@ -234,7 +234,7 @@ fn assert_live_projectile_restore_continuation(
         .expect("save contains the already-moved live Bullet")
         .clone();
     assert_ne!(saved_shell.position(), saved_shell.launch_origin());
-    assert!(saved_shell.in_logic_vector());
+    assert!(scenario.sim().in_logic_vector(saved_shell.id()));
     assert_eq!(
         scenario.sim().display_layers().layer_of(projectile_id),
         Some(DisplayLayer::AIR)

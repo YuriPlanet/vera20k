@@ -214,9 +214,7 @@ fn held_infantry_survives_launch(name: &str) {
         );
         assert!(!status.is_dying());
         assert!(
-            status.in_limbo()
-                && !status.cell_marked()
-                && !object.seldom.in_logic_vector.is_member()
+            status.in_limbo() && !status.cell_marked() && !sim.in_logic_vector(object.stable_id())
         );
     }
     assert!(
@@ -280,7 +278,7 @@ fn animated_mutation_victim_retires(explosion: bool) {
             .is_none(),
         "Doing owns the Infantry pose",
     );
-    assert!(object_status.cell_marked() && object.seldom.in_logic_vector.is_member());
+    assert!(object_status.cell_marked() && sim.in_logic_vector(object.stable_id()));
     launch_command(&mut sim, &rules, "GM", 5, 5);
     // InfDeath 9's admitted arm UnInits the victim inside its receiver
     // (`0x005185F1`); no death sequence keeps a corpse.
@@ -323,7 +321,7 @@ fn infantry_effect_only_cleanup_follows_recursive_deaths() {
     assert_eq!(uninit_order, [child, parent]);
     for id in [parent, child] {
         let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
-        assert!(status.in_limbo() && !entity.seldom.in_logic_vector.is_member());
+        assert!(status.in_limbo() && !sim.in_logic_vector(entity.stable_id()));
     }
     sim.advance_tick(&[], Some(&rules), None, None, 100);
     assert!(!sim.substrate.entities.contains(parent));

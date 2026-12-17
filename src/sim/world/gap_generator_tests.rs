@@ -563,14 +563,7 @@ pub fn gap_operational_power_loss_views() -> Vec<(
         *runtime = runtime.clone().with_phase_for_test(
             crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_TRANSLATE,
         );
-        set_logic_order_for_test(
-            &mut live.substrate,
-            &mut live.terrain_objects,
-            &mut live.projectiles,
-            &mut live.waves,
-            live.map.smudge_grid.as_ref(),
-            order,
-        );
+        live.set_logic_order_for_test(order);
         live.advance_live_object_pass(
             &rules,
             None,

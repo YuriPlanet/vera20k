@@ -337,7 +337,7 @@ fn fatal_coil_bolt_releases_navigation_before_the_next_logic_reader() {
         "fatal receiver already unmarked"
     );
     assert!(
-        !victim.seldom.in_logic_vector.is_member(),
+        !sim.in_logic_vector(victim.stable_id()),
         "fatal receiver already left Logic"
     );
     for &(x, y) in &cells {

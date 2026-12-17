@@ -3561,7 +3561,7 @@ mod slot_tests {
             None
         );
         assert!(sim.substrate.pending_delete.contains_object(&anim));
-        assert!(!sim.anim(anim).unwrap().in_logic_vector());
+        assert!(sim.anim(anim).is_some() && !sim.in_logic_vector(anim));
         sim.process_pending_delete();
         assert!(sim.anim(anim).is_none());
         assert_eq!(
@@ -3596,7 +3596,7 @@ mod slot_tests {
         let anim = sim.anim(anim_id).expect("slot survives Building UnInit");
         assert_eq!(anim.owner_entity(), None);
         assert_eq!(anim.building_slot(), Some((id, 3)));
-        assert!(anim.in_logic_vector());
+        assert!(sim.in_logic_vector(anim.stable_id()));
         assert!(!anim.runtime().inactive);
         assert_eq!(sim.logic_order(), before_logic);
         assert_eq!(
