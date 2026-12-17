@@ -109,7 +109,6 @@ const COMBAT_WORLD_TAKERS: &[(&str, usize)] = &[
     ("sim/combat/world_receiver.rs", 16),
     ("sim/combat/world_receiver/area_damage.rs", 1),
     ("sim/ext_modules/projectiles.rs", 1),
-    ("sim/ext_state/projectiles.rs", 1),
     ("sim/world/bridge_damage_dispatch.rs", 5),
     ("sim/world/combat_phase.rs", 1),
     ("sim/world/damage_consequences.rs", 1),
