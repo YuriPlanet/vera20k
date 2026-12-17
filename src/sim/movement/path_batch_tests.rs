@@ -390,6 +390,7 @@ fn a_redirected_repath_counts_its_redirects_expansions() {
         let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
         sim.movement_pass_cache.blocker_plane(
             &mut sim.substrate.entities,
+            None,
             &grid,
             sim.map.resolved_terrain.as_ref(),
             &sim.terrain_objects,

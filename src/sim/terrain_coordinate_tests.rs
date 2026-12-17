@@ -122,7 +122,7 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
     let checksum = sim.retail_multiplayer_checksum().unwrap();
     assert_eq!(checksum.value, expected.value());
     assert_eq!(checksum.diagnostic_rng_sample, draws.next_u32());
-    let plane = crate::sim::movement::bump_crush::build_blocker_neighbor_counts_with_overlays(
+    let plane = crate::sim::movement::blockers::rebuild_counts(
         &sim.substrate.entities,
         8,
         8,

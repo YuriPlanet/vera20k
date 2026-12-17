@@ -148,6 +148,7 @@ mod walk_step;
 
 // --- Movement-related modules (public API) ---
 pub mod air_movement;
+pub(crate) mod blockers;
 pub mod bump_crush;
 pub mod drive_track;
 pub use vera20k_sim_world::sim::movement::facing_class;
