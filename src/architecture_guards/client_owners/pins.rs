@@ -39,7 +39,7 @@ pub(super) const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/online_driver/wol.rs", 22),
     ("app/persistence/commands.rs", 3),
     ("app/shell_capture_driver.rs", 3),
-    ("app/shell_driver.rs", 59),
+    ("app/shell_driver.rs", 53),
     ("app/shell_driver/exit.rs", 5),
     ("app/shell_wol_driver/live_service.rs", 3),
     ("app/shell_wol_driver/live_service/events.rs", 1),
@@ -57,7 +57,7 @@ pub(super) const APP_STATE_TAKERS: &[(&str, usize)] = &[
 /// Each client file's count of closures and callback types over AppState.
 #[rustfmt::skip]
 pub(super) const APP_STATE_CLOSURES: &[(&str, usize)] = &[
-    ("app/handler.rs", 28),
+    ("app/handler.rs", 21),
     ("app/lan_service_driver/mod.rs", 1),
     ("app/online_driver/lan.rs", 2),
     ("app/online_driver/setup.rs", 2),

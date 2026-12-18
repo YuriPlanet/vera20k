@@ -56,6 +56,8 @@ pub(crate) enum ShellExitThen {
     PlaySelectedMovie,
     /// Options opens.
     OpenLauncherOptions,
+    /// The game quits: settings are saved and the quit cascade starts.
+    ConfirmQuit,
     /// Options closes with this result.
     CommitLauncherOptions(LauncherParentResult),
     /// Options closes and the update check opens.
@@ -224,6 +226,24 @@ impl ShellExitThen {
                 &state.audio,
                 &state.settings,
             ),
+            Self::ConfirmQuit => {
+                let rules_source = state.frontend.chrome.rules_source();
+                App::confirm_quit(
+                    &state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &state.diag,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.settings,
+                )
+            }
             Self::CommitLauncherOptions(result) => App::commit_launcher_options_result(
                 &mut state.platform,
                 &state.config,
