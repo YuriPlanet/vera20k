@@ -17,9 +17,7 @@ use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::net::global::GlobalMessage;
-use crate::net::lan_messages::{
-    LanMessage, LanMessageKind, LanNamedMessage, LanPayload, LanSessionProof,
-};
+use crate::net::lan_messages::{LanMessage, LanMessageKind, LanNamedMessage, LanPayload};
 use crate::net::reliable::LAN_PRODUCT_ID;
 
 pub(crate) mod cooperative;
@@ -83,16 +81,6 @@ pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()>
             Err(error)
         }
     }
-}
-
-pub(super) fn local_control_proof(state: &mut AppState) -> anyhow::Result<LanSessionProof> {
-    verify_setup_agreement(state)?;
-    state
-        .match_state
-        .lan_service
-        .as_ref()
-        .ok_or_else(closed_visit)?
-        .agreed_proof()
 }
 
 /// Android: close the lobby's sockets and open new ones on the network the
@@ -1208,8 +1196,12 @@ fn receive(
                 now,
             )?;
         }
-        LanPayload::JoinConfirm => lobby::confirm_join(state, incoming.source, &message, now)?,
-        LanPayload::CancelJoin => lobby::cancel_join(state, incoming.source, &message)?,
+        LanPayload::JoinConfirm => {
+            lobby::join(state, incoming.source, &message, lobby::JoinPacket::Confirm { now })?
+        }
+        LanPayload::CancelJoin => {
+            lobby::join(state, incoming.source, &message, lobby::JoinPacket::Cancel)?
+        }
         LanPayload::JoinCanceled => {
             let proof = message
                 .session_proof()?
@@ -1314,7 +1306,7 @@ fn receive(
         }
         LanPayload::ParticipantDetails(fields) => {
             if state.frontend.network_setup_protocol.is_some() {
-                lobby::accept_participant(state, incoming.source, &message, fields)?;
+                lobby::join(state, incoming.source, &message, lobby::JoinPacket::Details(fields))?;
             } else {
                 let mut sounds = UiSounds::default();
                 setup_room::observe_participant(
