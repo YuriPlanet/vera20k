@@ -143,24 +143,11 @@ fn paint_box_into(
         ..GuiStyle::default()
     };
     let (scale, covered) = (parts.scale, look.covered);
-    let body_start = paint.texts.len();
     if let Some(body) = body_node(gui, root) {
         paint_gui_into(
             paint, ime, bit_font, shell_art, dialogs, rules, strings, atlas, gui, body, scale,
             covered, style,
         );
-    }
-    if parts.natural_wrap
-        && let Some(atlas) = atlas
-        && let Some(white) = atlas.white_pixel
-        && let Some(rect) = body_text_scrim(&paint.texts[body_start..], bit_font.raster(), parts)
-    {
-        let depth = (look.depths.background + look.depths.button) * 0.5;
-        paint.draw(Material::Controls, |out, _| {
-            out.push(crate::render::shell_paint::wide_shade(
-                white, rect, 0.58, depth,
-            ));
-        });
     }
     // Only the box's own buttons, each once: a host's dialog may hold more
     // (a list, the verify's boxes), and the hidden IDOK may share an id.
@@ -179,48 +166,6 @@ fn paint_box_into(
             );
         }
     }
-}
-
-/// Subtle dark backing behind a natural-wrap notice's text: full body width
-/// with symmetric padding, top pinned to the body, bottom hugging the last
-/// drawn line without crowding the buttons.
-fn body_text_scrim(
-    texts: &[ShellTextDraw],
-    raster: TextRaster,
-    parts: &BoxParts,
-) -> Option<RectPx> {
-    if raster.scale <= 0.0 {
-        return None;
-    }
-    let mut max_y = f32::NEG_INFINITY;
-    for text in texts {
-        for instance in &text.instances {
-            let y1 = (instance.position[1] + instance.size[1] - raster.origin[1]) / raster.scale
-                + raster.camera[1];
-            max_y = max_y.max(y1);
-        }
-    }
-    if !max_y.is_finite() {
-        return None;
-    }
-    let scale = parts.scale.factor();
-    let pad_x = (8.0 * scale).round() as i32;
-    let pad_y = (6.0 * scale).round() as i32;
-    let inset = (10.0 * scale).round() as i32;
-    let left = (parts.body.x - pad_x).max(parts.dialog.x + inset);
-    let right = (parts.body.x + parts.body.w + pad_x).min(parts.dialog.x + parts.dialog.w - inset);
-    let top = (parts.body.y - pad_y).max(parts.dialog.y + inset);
-    let bottom_limit = parts
-        .buttons
-        .iter()
-        .map(|(_, rect)| rect.y)
-        .min()
-        .map_or(parts.dialog.y + parts.dialog.h - inset, |button_y| {
-            button_y - pad_y
-        });
-    let bottom = ((max_y.ceil() as i32) + pad_y).min(bottom_limit);
-    let (w, h) = (right - left, bottom - top);
-    (w > 0 && h > 0).then_some(RectPx::new(left, top, w, h))
 }
 
 /// `shell_box` on `parts` from its widgets in `tree`, `pressed` telling
@@ -536,90 +481,31 @@ mod tests {
         assert_eq!(texts[0].scissor.x + texts[0].scissor.w, dialog_left);
     }
 
-    #[test]
-    fn readable_notice_draws_unsqueezed_text_with_bounded_scrim() {
-        let glyphs: Vec<_> = (0x20u16..0x7fu16).map(|cp| (cp, 6)).collect();
-        let font = crate::render::bit_font::tests::make_test_font(&glyphs, 4);
-        let body = "Loading Failed\n\nrulesmd.ini: Included file 'rules_minimap_terrain_colors.ini' is missing";
-        let shell_box = ShellBox::readable_notice(body.into(), "OK".into());
-        let parts = skirmish_parts(&shell_box, (800, 600));
-
-        let ime = ImeState::default();
-        let shell_art = ShellArt::default();
-        let mut dialogs = DialogController::default();
-        let root = dialogs
-            .gui_mut()
-            .create(vera20k_gui::NodeKind::Dialog, None)
-            .unwrap();
-        crate::ui::shell::page::ensure_built(dialogs.gui_mut(), root, || shell_box.nodes());
-        shell_box.sync(dialogs.gui_mut(), root, &parts);
-        let strings = Strings::new(None);
-        let draw = paint_shell_box(
-            &ime,
-            &font,
-            &shell_art,
-            &dialogs,
-            None,
-            &strings,
-            None,
-            Some((dialogs.gui(), root)),
-            &shell_box,
-            &parts,
-            |_| false,
-            BoxLook::new(
-                None,
-                ModalDepths {
-                    background: 0.00050,
-                    button: 0.00045,
-                    text: 0.00040,
-                },
-            ),
-        );
-        let scrim = body_text_scrim(&draw.text[..1], font.raster(), &parts).expect("scrim rect");
-        let ok = parts.button(0);
-        assert_eq!(scrim.x, parts.dialog.x + 16);
-        assert_eq!(scrim.x + scrim.w, parts.dialog.x + parts.dialog.w - 16);
-        assert_eq!(scrim.y, parts.dialog.y + 18);
-        assert!(scrim.y + scrim.h <= ok.y - 6);
-        assert!(scrim.h < parts.body.h, "short notice scrim hugs its lines");
-
-        let line_count = draw.text[0]
+    fn first_line_width(draw: &ModalDraw) -> f32 {
+        let first_y = draw.text[0].instances[0].position[1];
+        let first_line: Vec<_> = draw.text[0]
             .instances
             .iter()
-            .map(|inst| inst.position[1].round() as i32)
-            .collect::<std::collections::BTreeSet<_>>()
-            .len();
-        assert!(line_count >= 3, "expected header, blank row, and wrapped detail");
-        assert!(body_text_scrim(&[], font.raster(), &parts).is_none());
+            .filter(|g| (g.position[1] - first_y).abs() < 6.0)
+            .collect();
+        let left = first_line
+            .iter()
+            .map(|g| g.position[0])
+            .fold(f32::INFINITY, f32::min);
+        let right = first_line
+            .iter()
+            .map(|g| g.position[0] + g.size[0])
+            .fold(f32::NEG_INFINITY, f32::max);
+        right - left
+    }
 
-        // Non-native raster coordinates map back cleanly and tall content clamps above OK.
-        let scaled_parts = crate::app::frontend::shell_layout::shell_box_parts_at(
-            (1920, 1080),
-            &shell_box,
-        );
-        let scaled_raster = TextRaster {
-            scale: 2.0,
-            origin: [16.0, 24.0],
-            camera: [4.0, 8.0],
-        };
-        let overflow_y = (scaled_parts.dialog.y + scaled_parts.dialog.h + 40) as f32;
-        let overflow = [ShellTextDraw {
-            instances: vec![SpriteInstance {
-                position: scaled_raster.point([scaled_parts.body.x as f32, overflow_y]),
-                size: [12.0 * scaled_raster.scale, 16.0 * scaled_raster.scale],
-                ..Default::default()
-            }],
-            scissor: crate::render::shell_text::ScissorRect::default(),
-        }];
-        let clamped = body_text_scrim(&overflow, scaled_raster, &scaled_parts).expect("clamped");
-        let pad_y = (6.0 * scaled_parts.scale.factor()).round() as i32;
-        assert_eq!(clamped.y + clamped.h, scaled_parts.button(0).y - pad_y);
-        assert!(clamped.w > 0 && clamped.h > 0);
-
-        // With a real vector font (squeezing active), retail 0xCE squeezes the
-        // long diagnostic whereas readable_notice keeps natural glyph widths.
+    #[test]
+    fn readable_notice_draws_unsqueezed_text() {
         let vector_font = crate::render::bit_font::tests::make_vector_test_font();
         let long_body = "Loading Failed\n\nIncludeMissing in rulesmd.ini: Included file 'rules_minimap_terrain_colors.ini' is missing (chain: rulesmd.ini -> rules_minimap_terrain_colors.ini)";
+        let ime = ImeState::default();
+        let shell_art = ShellArt::default();
+        let strings = Strings::new(None);
         let measure_first_line_w = |shell_box: &ShellBox| -> f32 {
             let parts = skirmish_parts(shell_box, (800, 600));
             let mut dialogs = DialogController::default();
@@ -650,21 +536,7 @@ mod tests {
                     },
                 ),
             );
-            let first_y = draw.text[0].instances[0].position[1];
-            let first_line: Vec<_> = draw.text[0]
-                .instances
-                .iter()
-                .filter(|g| (g.position[1] - first_y).abs() < 6.0)
-                .collect();
-            let left = first_line
-                .iter()
-                .map(|g| g.position[0])
-                .fold(f32::INFINITY, f32::min);
-            let right = first_line
-                .iter()
-                .map(|g| g.position[0] + g.size[0])
-                .fold(f32::NEG_INFINITY, f32::max);
-            right - left
+            first_line_width(&draw)
         };
         let retail_w = measure_first_line_w(&ShellBox::notice(long_body.into(), "OK".into()));
         let natural_w =
@@ -677,7 +549,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a wgpu adapter and RA2_DIR retail assets"]
-    fn readable_notice_gpu_renders_unsqueezed_over_scrim() {
+    fn readable_notice_gpu_renders_unsqueezed_on_original_art() {
         use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
         use crate::assets::fnt_file::FntFile;
         use crate::render::batch::{BatchRenderer, DepthAxis};
@@ -735,13 +607,8 @@ mod tests {
         let ime = ImeState::default();
         let shell_art = ShellArt::default();
         let strings = Strings::new(None);
-        let out_dir = std::env::var_os("VERA20K_NOTICE_SCREENSHOT_DIR").map(std::path::PathBuf::from);
-        if let Some(dir) = &out_dir {
-            std::fs::create_dir_all(dir).expect("create screenshot output dir");
-        }
 
-        let mut render_case =
-            |name: &str, shell_box: &ShellBox, noto: bool| -> (ModalDraw, BoxParts, Vec<u8>) {
+        let mut render_case = |name: &str, shell_box: &ShellBox, noto: bool| -> ModalDraw {
                 bit_font.set_noto(noto);
                 bit_font.begin_frame(gpu.device(), &batch);
                 let parts = skirmish_parts(shell_box, (800, 600));
@@ -832,70 +699,32 @@ mod tests {
                 let bgra = readback
                     .finish(gpu.device(), submission, std::time::Duration::from_secs(10))
                     .expect("finish readback");
-                if let Some(dir) = &out_dir {
-                    let pad = 20i32;
-                    let x0 = (parts.dialog.x - pad).max(0) as u32;
-                    let y0 = (parts.dialog.y - pad).max(0) as u32;
-                    let x1 = (parts.dialog.x + parts.dialog.w + pad).min(800) as u32;
-                    let y1 = (parts.dialog.y + parts.dialog.h + pad).min(600) as u32;
-                    let (cw, ch) = (x1 - x0, y1 - y0);
-                    let mut ppm = format!("P6\n{cw} {ch}\n255\n").into_bytes();
-                    ppm.reserve((cw * ch * 3) as usize);
-                    for y in y0..y1 {
-                        for x in x0..x1 {
-                            let i = ((y * 800 + x) * 4) as usize;
-                            ppm.extend_from_slice(&[bgra[i + 2], bgra[i + 1], bgra[i]]);
-                        }
-                    }
-                    std::fs::write(dir.join(format!("{name}.ppm")), ppm).expect("write ppm");
-                }
-                (draw, parts, bgra)
+                assert_eq!(bgra.len(), 800 * 600 * 4);
+                draw
             };
 
         let old_body = "Loading Failed\n\nIncludeMissing in rulesmd.ini: Included file 'rules_minimap_terrain_colors.ini' is missing (chain: rulesmd.ini -> rules_minimap_terrain_colors.ini)";
         let new_body = "Loading Failed\n\nrulesmd.ini: Included file 'rules_minimap_terrain_colors.ini' is missing";
-        let long_body = "Loading Failed\n\nrulesmd.ini: Included file 'rules_minimap_terrain_colors.ini' is missing (rulesmd.ini -> rules_visuals.ini -> rules_minimap_terrain_colors.ini)\n\nCheck that the full mod folder was extracted cleanly into your Mods directory before starting a match.";
-        let short_body = "Could not save the selected game edition.";
 
-        let (before_draw, _, before_bgra) =
-            render_case("before_classic", &ShellBox::notice(old_body.into(), "OK".into()), false);
-        let (after_draw, after_parts, after_bgra) = render_case(
+        let before_draw = render_case("before_classic", &ShellBox::notice(old_body.into(), "OK".into()), false);
+        let after_draw = render_case(
             "after_classic",
             &ShellBox::readable_notice(new_body.into(), "OK".into()),
             false,
         );
-        render_case(
+        let _ = render_case(
             "after_modern",
             &ShellBox::readable_notice(new_body.into(), "OK".into()),
             true,
         );
-        render_case(
-            "after_long_classic",
-            &ShellBox::readable_notice(long_body.into(), "OK".into()),
-            false,
-        );
-        render_case(
-            "after_short_classic",
-            &ShellBox::readable_notice(short_body.into(), "OK".into()),
-            false,
-        );
 
-        let is_scrim = |s: &SpriteInstance| {
-            (s.alpha - 0.58).abs() < 0.01 && (s.depth - 0.000475).abs() < 1e-6
-        };
-        assert!(!before_draw.sprites.iter().any(is_scrim));
-        assert_eq!(after_draw.sprites.iter().filter(|s| is_scrim(s)).count(), 1);
-
-        // Verify the scrim genuinely darkens background pixels behind the body.
-        let sample_x = (after_parts.dialog.x + 360) as usize;
-        let sample_y = (after_parts.dialog.y + 30) as usize;
-        let idx = (sample_y * 800 + sample_x) * 4;
-        let luma = |buf: &[u8]| u32::from(buf[idx]) + u32::from(buf[idx + 1]) + u32::from(buf[idx + 2]);
+        // No extra scrim/panel sprites: pure original background + OK button.
+        assert_eq!(after_draw.sprites.len(), before_draw.sprites.len());
+        let before_w = first_line_width(&before_draw);
+        let after_w = first_line_width(&after_draw);
         assert!(
-            luma(&after_bgra) < luma(&before_bgra),
-            "scrim should darken background behind notice text ({} vs {})",
-            luma(&after_bgra),
-            luma(&before_bgra)
+            after_w > before_w * 1.10,
+            "retail GAME.FNT heading should stay unsqueezed ({after_w:.1}px vs {before_w:.1}px)"
         );
     }
 }

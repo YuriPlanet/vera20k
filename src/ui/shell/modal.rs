@@ -28,7 +28,8 @@ pub const MESSAGE_BOX_H: i32 = 326;
 
 /// The wait box's template, whose body is centred (`0x5B2` is SS_CENTER).
 pub const WAIT_TEMPLATE: &str = "0xC4";
-/// VERA's readable notice box: full-panel natural-wrap body above OK.
+/// VERA's readable notice box: `0xCE`'s retail margins and OK button with a
+/// taller natural-wrap body.
 pub const NOTICE_TEMPLATE: &str = "0xCE.Notice";
 /// VERA's Esc menu: the three-button template, its buttons in a footer.
 pub const FOOTER_TEMPLATE: &str = "0x121.Footer";
@@ -264,8 +265,9 @@ impl ShellBox {
         Self::message(body, ok, String::new(), String::new())
     }
 
-    /// VERA's OK-only notice (`0xCE`) laid out over the full panel with
-    /// natural wrapping so longer prose and diagnostics never squeeze.
+    /// VERA's OK-only notice (`0xCE`) keeping retail margins and OK button
+    /// placement while extending body height with natural wrapping so longer
+    /// prose and diagnostics never squeeze.
     pub fn readable_notice(body: String, ok: String) -> Self {
         Self::notice(body, ok).template(NOTICE_TEMPLATE)
     }
@@ -1136,19 +1138,28 @@ mod tests {
     }
 
     #[test]
-    fn readable_notice_uses_full_panel_without_changing_dialog_id() {
+    fn readable_notice_keeps_retail_margins_and_dialog_id() {
         let notice = ShellBox::readable_notice("Detail".into(), "OK".into());
         assert_eq!(notice.dialog, DialogResourceId(0xCE));
         let parts = notice.parts(800, 600, geom::RETAIL_SCALE);
+        let retail = ShellBox::notice("Detail".into(), "OK".into());
+        let retail_parts = retail.parts(800, 600, geom::RETAIL_SCALE);
+
         assert!(parts.natural_wrap);
         assert!(!parts.centred);
-        assert_eq!(parts.body, RectPx::new(parts.dialog.x + 24, parts.dialog.y + 24, 403, 240));
+        assert!(!retail_parts.natural_wrap);
+        assert_eq!(parts.dialog, retail_parts.dialog);
+        assert_eq!(
+            (parts.body.x, parts.body.y, parts.body.w),
+            (retail_parts.body.x, retail_parts.body.y, retail_parts.body.w)
+        );
+        assert_eq!(parts.body.h, 208);
+        assert_eq!(
+            parts.rect_of(control::OK),
+            retail_parts.rect_of(control::OK)
+        );
         let ok = parts.rect_of(control::OK).unwrap();
-        assert_eq!(ok, RectPx::new(parts.dialog.x + 301, parts.dialog.y + 277, 126, 25));
         assert!(parts.body.y + parts.body.h < ok.y);
-
-        let retail = ShellBox::notice("Detail".into(), "OK".into());
-        assert!(!retail.parts(800, 600, geom::RETAIL_SCALE).natural_wrap);
 
         let mut gui = vera20k_gui::Gui::new(16);
         let root = gui.create(vera20k_gui::NodeKind::Dialog, None).unwrap();
