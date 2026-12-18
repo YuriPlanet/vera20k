@@ -116,7 +116,7 @@ pub(crate) use vera20k_sim_world::sim::world::ares_prism_forwarding_state::AresP
 pub(crate) use vera20k_sim_world::sim::world::sinking_state::SinkingState;
 pub mod edge_cell;
 mod gap_generator;
-pub(crate) use gap_generator::GapGeneratorRuntime;
+pub(crate) use gap_generator::{GapGeneratorRuntime, create_building_gap_on_grand_opening};
 mod house_base;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod house_cheer_tests;
@@ -174,6 +174,7 @@ mod playfield_membership;
 mod rally_cell_input;
 mod rocket_flight;
 pub use frame_error::FrameAdvanceError;
+pub use crate::sim::vehicle_theft::StockVehicleThiefAction;
 pub use world_orders::EngineerBuildingAction;
 pub use world_orders::HealArmKeys;
 pub use world_orders::InfiltrateAction;
@@ -1859,6 +1860,10 @@ impl ObjectSubstrate {
 #[cfg(all(test, any(tests_sim_world_t_z, tests_sim_world_p_s, tests_sim_t_z)))]
 #[path = "world_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(all(test, tests_sim_world_t_z))]
+#[path = "tanya_c4_path_tests.rs"]
+mod tanya_c4_path_tests;
 
 #[cfg(all(test, tests_sim_world_p_s))]
 #[path = "smudge_integration_tests.rs"]

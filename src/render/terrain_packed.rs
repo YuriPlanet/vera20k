@@ -7,7 +7,10 @@
 //! transaction's snapshot ([`warp_param`]).
 
 use super::batching::{TerrainBatches, TerrainCommand};
-use super::{LiveTail, PackedSurface, Tail, TerrainBatchStats, TerrainDrawRenderer, piece_scissor};
+use super::{
+    InstanceChunkBuffer, LiveTail, PackedSurface, Tail, Targets, TerrainBatchStats,
+    TerrainDrawRenderer, ndc_rect_layout, piece_scissor, pixel_rect_ndc,
+};
 use crate::render::batch::{
     BatchRenderer, CameraUniform, SPRITE_INSTANCE_ATTRIBUTES, SpriteInstance,
 };
@@ -49,8 +52,7 @@ pub struct PackedComposite<'a> {
     pub render_z: RenderZPolicy,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy)]
 struct Params {
     rect: [u32; 4],
     selector: u32,
@@ -60,12 +62,29 @@ struct Params {
     /// The camera's zoom: a warp's offsets and parities are in world pixels,
     /// `zoom`-sized blocks of the target (`docs/en/zoom-one-pass.md`).
     zoom: f32,
-    /// The camera's integer target-pixel subpixel offset (`CameraUniform::subpixel_offset`).
-    subpixel_offset: [f32; 2],
-    _pad: [f32; 2],
+    /// The camera's vertical integer target-pixel offset (`CameraUniform::subpixel_offset[1]`).
+    subpixel_offset_y: f32,
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 48);
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct PackedResolveInstance {
+    rect: [f32; 4],
+    selector: u32,
+    warp: u32,
+    reads_depth: u32,
+    zoom: f32,
+    subpixel_offset_y: f32,
+}
+
+const PACKED_RESOLVE_ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+    0 => Float32x4,
+    1 => Uint32,
+    2 => Uint32,
+    3 => Uint32,
+    4 => Float32,
+    5 => Float32,
+];
 
 pub(super) struct Stencil {
     words: wgpu::TextureView,
@@ -86,7 +105,6 @@ pub(super) fn packed_source() -> String {
 
 pub(super) struct PackedSpriteGpu {
     device: wgpu::Device,
-    queue: wgpu::Queue,
     shp: wgpu::RenderPipeline,
     mask: wgpu::RenderPipeline,
     ui: wgpu::RenderPipeline,
@@ -96,9 +114,10 @@ pub(super) struct PackedSpriteGpu {
     resolve_write: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     stencil: Option<Stencil>,
-    uniform_chunks: Vec<wgpu::Buffer>,
-    uniform_slot: usize,
-    uniform_stride: u64,
+    transaction_bind_group: Option<wgpu::BindGroup>,
+    resolve_instances: InstanceChunkBuffer<PackedResolveInstance>,
+    read_scratch: Vec<PackedResolveInstance>,
+    write_scratch: Vec<PackedResolveInstance>,
     batches: TerrainBatches<usize>,
 }
 
@@ -134,7 +153,7 @@ impl PackedSpriteGpu {
         let source_targets = [
             target(wgpu::TextureFormat::R32Uint),
             target(wgpu::TextureFormat::R32Uint),
-            kept(wgpu::TextureFormat::R32Uint),
+            kept(wgpu::TextureFormat::R16Uint),
             kept(wgpu::TextureFormat::R32Uint),
         ];
         let source_targets = &source_targets[..if webgl { 2 } else { 4 }];
@@ -192,16 +211,6 @@ impl PackedSpriteGpu {
             },
             count: None,
         };
-        let params = wgpu::BindGroupLayoutEntry {
-            binding: 4,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: true,
-                min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<Params>() as u64),
-            },
-            count: None,
-        };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Packed destination transaction"),
             entries: &[
@@ -209,7 +218,6 @@ impl PackedSpriteGpu {
                 texture(1, wgpu::TextureSampleType::Uint),
                 texture(2, wgpu::TextureSampleType::Uint),
                 texture(3, wgpu::TextureSampleType::Uint),
-                params,
             ],
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -226,22 +234,30 @@ impl PackedSpriteGpu {
             bind_group_layouts: &[],
             immediate_size: 0,
         });
-        let full_screen = |entry,
-                           layout: &wgpu::PipelineLayout,
-                           targets: &[Option<wgpu::ColorTargetState>],
-                           depth_stencil| {
+        let clear_buffers = [Some(ndc_rect_layout())];
+        let resolve_buffers = [Some(wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<PackedResolveInstance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &PACKED_RESOLVE_ATTRIBUTES,
+        })];
+        let rect_pass = |vertex_entry,
+                         fragment_entry,
+                         layout: &wgpu::PipelineLayout,
+                         buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
+                         targets: &[Option<wgpu::ColorTargetState>],
+                         depth_stencil| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("Packed stencil reset / resolve"),
                 layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[],
+                    entry_point: Some(vertex_entry),
+                    buffers,
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some(entry),
+                    entry_point: Some(fragment_entry),
                     targets,
                     compilation_options: Default::default(),
                 }),
@@ -263,7 +279,6 @@ impl PackedSpriteGpu {
         };
         Self {
             device: device.clone(),
-            queue: queue.clone(),
             shp: raster(
                 &format!(
                     "{}\n{}",
@@ -300,31 +315,71 @@ impl PackedSpriteGpu {
                 batch.unit_atlas_bind_group_layout(),
                 batch.voxel_palette_bind_group_layout(),
             ),
-            clear: full_screen("fs_clear", &clear_layout, source_targets, None),
-            resolve_read: full_screen(
+            clear: rect_pass(
+                "vs_clear",
+                "fs_clear",
+                &clear_layout,
+                &clear_buffers,
+                source_targets,
+                None,
+            ),
+            resolve_read: rect_pass(
+                "vs_resolve",
                 "fs_resolve",
                 &pipeline_layout,
+                &resolve_buffers,
                 &[target(format)],
                 depth(false),
             ),
-            resolve_write: full_screen(
+            resolve_write: rect_pass(
+                "vs_resolve",
                 "fs_resolve",
                 &pipeline_layout,
+                &resolve_buffers,
                 &[target(format)],
                 depth(true),
             ),
             layout,
             stencil: None,
-            uniform_chunks: Vec::new(),
-            uniform_slot: 0,
-            uniform_stride: u64::from(device.limits().min_uniform_buffer_offset_alignment)
-                .max(std::mem::size_of::<Params>() as u64),
+            transaction_bind_group: None,
+            resolve_instances: InstanceChunkBuffer::new(
+                device,
+                queue,
+                "Packed resolve instances",
+                1024,
+            ),
+            read_scratch: Vec::new(),
+            write_scratch: Vec::new(),
             batches: TerrainBatches::default(),
         }
     }
 
-    pub(super) fn prepare(&mut self, size: wgpu::Extent3d) {
-        self.stencil = Some(self.create_stencil(size));
+    pub(super) fn prepare(&mut self, size: wgpu::Extent3d, targets: &Targets) {
+        let stencil = self.create_stencil(size);
+        let bind_group = self.create_transaction_bind_group(targets, &stencil);
+        self.stencil = Some(stencil);
+        self.transaction_bind_group = Some(bind_group);
+    }
+
+    pub(super) fn create_transaction_bind_group(
+        &self,
+        targets: &Targets,
+        stencil: &Stencil,
+    ) -> wgpu::BindGroup {
+        let view = |binding, view| wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::TextureView(view),
+        };
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Packed transaction"),
+            layout: &self.layout,
+            entries: &[
+                view(0, &targets.words),
+                view(1, &targets.depth),
+                view(2, &stencil.words),
+                view(3, &stencil.candidates),
+            ],
+        })
     }
 
     pub(super) fn create_stencil(&self, size: wgpu::Extent3d) -> Stencil {
@@ -351,36 +406,7 @@ impl PackedSpriteGpu {
     }
 
     pub(super) fn begin_frame(&mut self) {
-        // The previous frame has been submitted before prepare. Queue writes
-        // execute after that submission and before this frame's commands.
-        // Within a frame every slot is unique, including 128-pass continuations.
-        // wgpu 27 api/queue.rs write_buffer execution-order contract:
-        // https://github.com/gfx-rs/wgpu/blob/v27.0.1/wgpu/src/api/queue.rs
-        self.uniform_slot = 0;
-    }
-
-    /// Write `params` to this frame's next uniform slot: its chunk of
-    /// `uniform_chunks` and dynamic offset.
-    fn uniform_slot(&mut self, params: Params) -> (usize, u32) {
-        const SLOTS: usize = 128;
-        let chunk = self.uniform_slot / SLOTS;
-        let offset = (self.uniform_slot % SLOTS) as u64 * self.uniform_stride;
-        if chunk == self.uniform_chunks.len() {
-            self.uniform_chunks
-                .push(self.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("Packed frame uniform slots"),
-                    size: self.uniform_stride * SLOTS as u64,
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                }));
-        }
-        self.queue.write_buffer(
-            &self.uniform_chunks[chunk],
-            offset,
-            bytemuck::bytes_of(&params),
-        );
-        self.uniform_slot += 1;
-        (chunk, offset as u32)
+        self.resolve_instances.begin_frame();
     }
 }
 
@@ -448,11 +474,11 @@ impl TerrainDrawRenderer {
         Some(read_halo(rect, size.width, self.camera.zoom))
     }
 
-    /// Pixel-local composites commute only when their complete conservative
-    /// rectangles are disjoint, whatever their selectors and Z policies: each
-    /// resolves its own pixels with its own parameters. Reuse the
-    /// destination-edit tile scheduler; a warp's neighbour reads remain strict
-    /// sequential fences. The last transaction's resolve is left as the tail.
+    /// Composites commute whenever their full read/write rectangles (including a
+    /// warp's right-hand read halo, [`Self::packed_footprint`]) are disjoint,
+    /// whatever their selectors and Z policies: each resolves its own pixels
+    /// with its own parameters. Reuse the destination-edit tile scheduler; the
+    /// last transaction's resolve is left as the tail.
     pub fn draw_packed_span(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -466,23 +492,35 @@ impl TerrainDrawRenderer {
         let mut batches = std::mem::take(&mut self.packed.batches);
         let mut stats = TerrainBatchStats::default();
         let mut tail = None;
-        let mut cursor = 0;
         let mut members = Vec::new();
-        while cursor < composites.len() {
-            let first = &composites[cursor];
-            if first.pieces.is_empty() {
-                cursor += 1;
+        let grid_size = self.target_size();
+        batches.begin_span(grid_size);
+        for (index, composite) in composites.iter().enumerate() {
+            let Some(rect) = self.packed_footprint(composite, tactical) else {
                 continue;
-            }
-            if !packed_joins_waves(first) {
+            };
+            if !batches.push(TerrainCommand::new(index, rect)) {
+                self.flush_packed_waves(
+                    encoder,
+                    color,
+                    depth,
+                    batch,
+                    buffer,
+                    composites,
+                    tactical,
+                    &batches,
+                    &mut members,
+                    &mut stats,
+                    &mut tail,
+                );
                 stats.accumulate(self.packed_transaction(
                     encoder,
                     color,
                     depth,
                     buffer,
                     &[Member {
-                        pieces: &first.pieces,
-                        render_z: first.render_z,
+                        pieces: &composite.pieces,
+                        render_z: composite.render_z,
                     }],
                     Some(tactical),
                     self.camera,
@@ -490,56 +528,68 @@ impl TerrainDrawRenderer {
                     None,
                     &mut tail,
                 ));
-                cursor += 1;
-                continue;
+                batches.begin_span(grid_size);
             }
-            batches.begin_span([
-                self.camera.screen_size[0] as u32,
-                self.camera.screen_size[1] as u32,
-            ]);
-            let mut end = cursor;
-            while let Some(composite) = composites.get(end) {
-                if !composite.pieces.is_empty() {
-                    if !packed_joins_waves(composite) {
-                        break;
-                    }
-                    if let Some(rect) = composite_rect(&composite.pieces, self.camera, tactical) {
-                        assert!(batches.push(TerrainCommand::new(end, rect)));
-                    }
-                }
-                end += 1;
-            }
-            for wave in batches.waves() {
-                members.clear();
-                members.extend(wave.map(|command| {
-                    let composite = &composites[command.draw];
-                    Member {
-                        pieces: &composite.pieces,
-                        render_z: composite.render_z,
-                    }
-                }));
-                stats.accumulate(self.packed_transaction(
-                    encoder,
-                    color,
-                    depth,
-                    buffer,
-                    &members,
-                    Some(tactical),
-                    self.camera,
-                    batch.camera_bind_group(),
-                    None,
-                    &mut tail,
-                ));
-            }
-            stats.tile_dependencies += batches.stats().tile_dependencies;
-            cursor = end;
         }
+        self.flush_packed_waves(
+            encoder,
+            color,
+            depth,
+            batch,
+            buffer,
+            composites,
+            tactical,
+            &batches,
+            &mut members,
+            &mut stats,
+            &mut tail,
+        );
         self.packed.batches = batches;
         #[cfg(any(test, feature = "test-support", feature = "perf"))]
         if stats.waves > 0 {
             self.packed_stats.stages += 1;
         }
         (stats, tail.map(|resolve| LiveTail(Tail::Packed(resolve))))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn flush_packed_waves<'p, 'a>(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        color: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        batch: &BatchRenderer,
+        buffer: &wgpu::Buffer,
+        composites: &'p [PackedComposite<'a>],
+        tactical: [u32; 4],
+        batches: &TerrainBatches<usize>,
+        members: &mut Vec<Member<'p, 'a>>,
+        stats: &mut TerrainBatchStats,
+        tail: &mut Option<PackedResolve>,
+    ) {
+        for wave in batches.waves() {
+            members.clear();
+            members.extend(wave.map(|command| {
+                let composite = &composites[command.draw];
+                Member {
+                    pieces: &composite.pieces,
+                    render_z: composite.render_z,
+                }
+            }));
+            stats.accumulate(self.packed_transaction(
+                encoder,
+                color,
+                depth,
+                buffer,
+                members,
+                Some(tactical),
+                self.camera,
+                batch.camera_bind_group(),
+                None,
+                tail,
+            ));
+        }
+        stats.tile_dependencies += batches.stats().tile_dependencies;
     }
 
     pub fn draw_packed_composite(
@@ -718,8 +768,7 @@ impl TerrainDrawRenderer {
                 ),
                 reads_depth: u32::from(member.render_z != RenderZPolicy::None),
                 zoom: camera.zoom,
-                subpixel_offset: camera.subpixel_offset,
-                _pad: [0.0; 2],
+                subpixel_offset_y: camera.subpixel_offset[1],
             };
             // Selector0 is the original opaque copy (494B60), also used when
             // a signed candidate cannot be compared as a wrapped hardware depth.
@@ -736,10 +785,47 @@ impl TerrainDrawRenderer {
         if let Some(previous) = tail.take() {
             passes += self.resolve_packed(encoder, color, depth, &previous);
         }
-        let slots: Vec<_> = transactions
-            .iter()
-            .map(|&(_, params, _)| self.packed.uniform_slot(params))
-            .collect();
+        let surface_size = [size.width, size.height];
+        let any_warp = transactions.iter().any(|&(_, params, _)| params.warp != 0);
+        let (snap_chunk, snap_range) = self.push_ndc_rects(
+            surface_size,
+            transactions.iter().map(|&(_, params, _)| {
+                if params.warp == 0 {
+                    params.rect
+                } else {
+                    read_halo(params.rect, size.width, params.zoom)
+                }
+            }),
+        );
+        let (clear_chunk, clear_range) = if any_warp {
+            self.push_ndc_rects(
+                surface_size,
+                transactions.iter().map(|&(_, params, _)| params.rect),
+            )
+        } else {
+            (snap_chunk, snap_range.clone())
+        };
+        self.packed.read_scratch.clear();
+        self.packed.write_scratch.clear();
+        for &(_, params, writes) in &transactions {
+            let instance = PackedResolveInstance {
+                rect: pixel_rect_ndc(params.rect, surface_size).bounds,
+                selector: params.selector,
+                warp: params.warp,
+                reads_depth: params.reads_depth,
+                zoom: params.zoom,
+                subpixel_offset_y: params.subpixel_offset_y,
+            };
+            if writes {
+                self.packed.write_scratch.push(instance);
+            } else {
+                self.packed.read_scratch.push(instance);
+            }
+        }
+        let resolve_read = (!self.packed.read_scratch.is_empty())
+            .then(|| self.packed.resolve_instances.push(&self.packed.read_scratch));
+        let resolve_write = (!self.packed.write_scratch.is_empty())
+            .then(|| self.packed.resolve_instances.push(&self.packed.write_scratch));
         let packed = &self.packed;
         let targets = surface
             .map(|surface| &surface.targets)
@@ -750,38 +836,15 @@ impl TerrainDrawRenderer {
                 .as_ref()
                 .expect("packed source after prepare")
         });
-        let view = |binding, view| wgpu::BindGroupEntry {
-            binding,
-            resource: wgpu::BindingResource::TextureView(view),
-        };
-        // One binding per uniform chunk the members' slots lie in; slots are
-        // handed out in order, so a chunk's members are adjacent.
-        let mut bindings: Vec<(usize, wgpu::BindGroup)> = Vec::new();
-        for &(chunk, _) in &slots {
-            if bindings.last().is_some_and(|&(last, _)| last == chunk) {
-                continue;
-            }
-            let params = wgpu::BindGroupEntry {
-                binding: 4,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: &packed.uniform_chunks[chunk],
-                    offset: 0,
-                    size: wgpu::BufferSize::new(std::mem::size_of::<Params>() as u64),
-                }),
-            };
-            let transaction = packed.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("Packed transaction"),
-                layout: &packed.layout,
-                entries: &[
-                    view(0, &targets.words),
-                    view(1, &targets.depth),
-                    view(2, &stencil.words),
-                    view(3, &stencil.candidates),
-                    params,
-                ],
+        let binding = surface
+            .map(|surface| surface.packed_bind_group.clone())
+            .unwrap_or_else(|| {
+                packed
+                    .transaction_bind_group
+                    .as_ref()
+                    .expect("packed bind group after prepare")
+                    .clone()
             });
-            bindings.push((chunk, transaction));
-        }
         let attachment = |view| {
             Some(wgpu::RenderPassColorAttachment {
                 view,
@@ -793,51 +856,89 @@ impl TerrainDrawRenderer {
                 },
             })
         };
+        let source_clip = scaled(tactical);
+        let source_clip = [
+            source_clip[0].min(size.width),
+            source_clip[1].min(size.height),
+            source_clip[2].min(size.width.saturating_sub(source_clip[0])),
+            source_clip[3].min(size.height.saturating_sub(source_clip[1])),
+        ];
         // Snapshot read halo as well as stores. No other family or parent can
         // run between this snapshot and its packed resolve.
         let snapshot = |pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline| {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &targets.source, &[]);
-            for &(_, params, _) in &transactions {
-                let [x, y, width, height] = if params.warp == 0 {
-                    params.rect
-                } else {
-                    read_halo(params.rect, size.width, params.zoom)
-                };
-                pass.set_scissor_rect(x, y, width, height);
-                pass.draw(0..3, 0..1);
-            }
+            pass.set_vertex_buffer(0, self.rects.buffer(snap_chunk).slice(..));
+            pass.draw(0..6, snap_range.clone());
         };
         let source = |pass: &mut wgpu::RenderPass<'_>| {
             pass.set_pipeline(&packed.clear);
-            for &(_, params, _) in &transactions {
-                let [x, y, width, height] = params.rect;
-                pass.set_scissor_rect(x, y, width, height);
-                pass.draw(0..3, 0..1);
-            }
+            pass.set_vertex_buffer(0, self.rects.buffer(clear_chunk).slice(..));
+            pass.draw(0..6, clear_range.clone());
             pass.set_vertex_buffer(0, buffer.slice(..));
             pass.set_bind_group(0, camera_group, &[]);
+            pass.set_scissor_rect(
+                source_clip[0],
+                source_clip[1],
+                source_clip[2],
+                source_clip[3],
+            );
+            let mut bound_kind: Option<PackedSpriteKind> = None;
+            let mut bound_source: Option<*const wgpu::BindGroup> = None;
+            let mut bound_material: Option<*const wgpu::BindGroup> = None;
             for &(pieces, params, _) in &transactions {
-                for piece in pieces {
-                    let Some(clip) = piece_scissor(piece.instance, camera, tactical).map(scaled)
-                    else {
+                let mut i = 0;
+                while i < pieces.len() {
+                    let piece = &pieces[i];
+                    if piece_scissor(piece.instance, camera, tactical).is_none() {
+                        i += 1;
                         continue;
-                    };
+                    }
                     assert_eq!(
                         piece.instance.draw_state.native_selector_bits(),
                         params.selector,
                         "one parent has one native selector"
                     );
-                    pass.set_pipeline(match piece.kind {
-                        PackedSpriteKind::Shp => &packed.shp,
-                        PackedSpriteKind::Voxel => &packed.voxel,
-                        PackedSpriteKind::IndexMask => &packed.mask,
-                        PackedSpriteKind::UiPalette => &packed.ui,
-                    });
-                    pass.set_bind_group(1, piece.source, &[]);
-                    pass.set_bind_group(2, piece.material, &[]);
-                    pass.set_scissor_rect(clip[0], clip[1], clip[2], clip[3]);
-                    pass.draw(0..6, piece.index..piece.index + 1);
+                    let src_ptr = piece.source as *const wgpu::BindGroup;
+                    let mat_ptr = piece.material as *const wgpu::BindGroup;
+                    let start = piece.index;
+                    let mut count = 1u32;
+                    while let Some(next) = pieces.get(i + count as usize) {
+                        if next.kind == piece.kind
+                            && std::ptr::eq(next.source, piece.source)
+                            && std::ptr::eq(next.material, piece.material)
+                            && next.index == start + count
+                            && piece_scissor(next.instance, camera, tactical).is_some()
+                        {
+                            assert_eq!(
+                                next.instance.draw_state.native_selector_bits(),
+                                params.selector,
+                                "one parent has one native selector"
+                            );
+                            count += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if bound_kind != Some(piece.kind) {
+                        pass.set_pipeline(match piece.kind {
+                            PackedSpriteKind::Shp => &packed.shp,
+                            PackedSpriteKind::Voxel => &packed.voxel,
+                            PackedSpriteKind::IndexMask => &packed.mask,
+                            PackedSpriteKind::UiPalette => &packed.ui,
+                        });
+                        bound_kind = Some(piece.kind);
+                    }
+                    if bound_source != Some(src_ptr) {
+                        pass.set_bind_group(1, piece.source, &[]);
+                        bound_source = Some(src_ptr);
+                    }
+                    if bound_material != Some(mat_ptr) {
+                        pass.set_bind_group(2, piece.material, &[]);
+                        bound_material = Some(mat_ptr);
+                    }
+                    pass.draw(0..6, start..start + count);
+                    i += count as usize;
                 }
             }
         };
@@ -868,14 +969,10 @@ impl TerrainDrawRenderer {
             }
         }
         *tail = Some(PackedResolve {
-            members: transactions
-                .iter()
-                .zip(&slots)
-                .map(|(&(_, params, writes), &(chunk, offset))| {
-                    (params.rect, chunk, offset, writes)
-                })
-                .collect(),
-            bindings,
+            surface_size,
+            binding,
+            resolve_read,
+            resolve_write,
             #[cfg(any(test, feature = "test-support", feature = "perf"))]
             tactical: surface.is_none(),
         });
@@ -920,25 +1017,17 @@ impl TerrainDrawRenderer {
         resolve: &PackedResolve,
     ) {
         let packed = &self.packed;
-        let mut bound = None;
-        for &(rect, chunk, uniform_offset, writes) in &resolve.members {
-            if bound != Some(writes) {
-                pass.set_pipeline(if writes {
-                    &packed.resolve_write
-                } else {
-                    &packed.resolve_read
-                });
-                bound = Some(writes);
-            }
-            let (_, binding) = resolve
-                .bindings
-                .iter()
-                .find(|&&(bound, _)| bound == chunk)
-                .expect("every slot's chunk is bound");
-            pass.set_bind_group(0, binding, &[uniform_offset]);
-            let [x, y, width, height] = rect;
-            pass.set_scissor_rect(x, y, width, height);
-            pass.draw(0..3, 0..1);
+        pass.set_scissor_rect(0, 0, resolve.surface_size[0], resolve.surface_size[1]);
+        pass.set_bind_group(0, &resolve.binding, &[]);
+        if let Some((chunk, ref range)) = resolve.resolve_read {
+            pass.set_pipeline(&packed.resolve_read);
+            pass.set_vertex_buffer(0, packed.resolve_instances.buffer(chunk).slice(..));
+            pass.draw(0..6, range.clone());
+        }
+        if let Some((chunk, ref range)) = resolve.resolve_write {
+            pass.set_pipeline(&packed.resolve_write);
+            pass.set_vertex_buffer(0, packed.resolve_instances.buffer(chunk).slice(..));
+            pass.draw(0..6, range.clone());
         }
     }
 }
@@ -947,11 +1036,10 @@ impl TerrainDrawRenderer {
 /// scratch passes: in a pass of its own or first in the next pass over them
 /// (`LiveTail`). Nothing else may draw the scratch before it.
 pub(super) struct PackedResolve {
-    /// Per member, in order: its rectangle, uniform chunk and dynamic
-    /// offset, and whether it writes Z.
-    members: Vec<([u32; 4], usize, u32, bool)>,
-    /// One transaction binding per uniform chunk the members' slots lie in.
-    bindings: Vec<(usize, wgpu::BindGroup)>,
+    surface_size: [u32; 2],
+    binding: wgpu::BindGroup,
+    resolve_read: Option<(usize, std::ops::Range<u32>)>,
+    resolve_write: Option<(usize, std::ops::Range<u32>)>,
     /// True for tactical world draws (excluded for sidebar packed layers).
     #[cfg(any(test, feature = "test-support", feature = "perf"))]
     tactical: bool,
@@ -962,16 +1050,6 @@ pub(super) struct PackedResolve {
 struct Member<'p, 'a> {
     pieces: &'p [PackedCompositePiece<'a>],
     render_z: RenderZPolicy,
-}
-
-/// Whether a non-empty composite may share a wave with others in
-/// [`TerrainDrawRenderer::draw_packed_span`], whatever its native selector
-/// and Z policy: a warp reads its neighbours' words, so it replays alone.
-pub fn packed_joins_waves(composite: &PackedComposite<'_>) -> bool {
-    composite
-        .pieces
-        .first()
-        .is_some_and(|piece| !warps(piece.instance, composite.render_z))
 }
 
 /// Whether this draw's leaf reads the word `warp` to its right. Selector bit 8

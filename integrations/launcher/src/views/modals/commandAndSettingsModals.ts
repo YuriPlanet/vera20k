@@ -17,7 +17,7 @@ import {
 } from "../../backend/tauriBridge";
 import type { BackdropMode } from "../../earth/spinningEarth";
 import { clampAudioVolume, type AudioCueKind } from "../../features/audioCues";
-import { formatPresencePreview, parseDeepLinkUrl } from "../../features/invites";
+import { findDeepLinkInText, formatPresencePreview } from "../../features/invites";
 import { clampMenuMusicVolume, getMenuMusicPlaylist, type MenuMusicController } from "../../features/menuMusic";
 import { openTextPromptModal } from "../../features/modals";
 import { openSettingsModal, type SettingsTab } from "../../features/settingsModal";
@@ -456,11 +456,11 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
             placeholder: 'vera20k://join/Friday%20Night%204v4  or  vera20k://seed/VR1-8P-SNW-4242',
             confirmLabel: L('Open', '打开', 'Öffnen', 'เปิด', 'Mở'),
             cancelLabel: tr().modals.cancel,
-            maxLength: 512,
+            maxLength: 2048,
             openModal,
             closeModal,
             onSubmit: (val) => {
-              const parsed = parseDeepLinkUrl(val);
+              const parsed = findDeepLinkInText(val);
               if (!parsed) {
                 showToast(
                   L('Invalid vera20k:// invite link', '无效的 vera20k:// 邀请链接', 'Ungültiger vera20k://-Einladungslink', 'ลิงก์คำเชิญ vera20k:// ไม่ถูกต้อง', 'Liên kết mời vera20k:// không hợp lệ'),
@@ -714,7 +714,7 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
     const renderItems = (q: string) => {
       const trimmed = q.trim();
       const needle = trimmed.toLowerCase();
-      const dynamicLink = parseDeepLinkUrl(trimmed);
+      const dynamicLink = findDeepLinkInText(trimmed);
       const dynamicItems: { label: string; hint: string; fn: () => void; silentClick?: boolean; i: number }[] = dynamicLink
         ? [
             {

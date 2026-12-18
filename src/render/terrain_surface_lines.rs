@@ -1036,24 +1036,21 @@ impl TerrainDrawRenderer {
         color: &wgpu::TextureView,
         ranges: &[SurfaceLineBatch],
     ) {
-        let Some(targets) = &self.targets else {
+        if self.targets.is_none() {
             return;
-        };
-        let chunks = &self.surface_lines.batches;
+        }
         let mut longest = 0;
         for range in ranges {
             assert!(range.end <= self.surface_lines.active);
             longest = longest.max(range.end - range.start);
         }
+        let target_size = self.target_size();
         for chunk in 0..longest {
-            let drawn = || {
-                ranges
-                    .iter()
-                    .filter_map(move |range| chunks[range.start..range.end].get(chunk))
-                    .filter(|chunk| chunk.scissor[2] != 0 && chunk.scissor[3] != 0)
-            };
-            let Some([x, y, w, h]) = drawn()
-                .map(|chunk| chunk.scissor)
+            let Some([x, y, w, h]) = ranges
+                .iter()
+                .filter_map(|range| self.surface_lines.batches[range.start..range.end].get(chunk))
+                .filter(|c| c.scissor[2] != 0 && c.scissor[3] != 0)
+                .map(|c| c.scissor)
                 .reduce(super::packed::union)
             else {
                 continue;
@@ -1069,7 +1066,32 @@ impl TerrainDrawRenderer {
                     },
                 })
             };
-            {
+            self.rect_scratch.clear();
+            for range in ranges {
+                if let Some(c) = self.surface_lines.batches[range.start..range.end]
+                    .get(chunk)
+                    .filter(|c| c.scissor[2] != 0 && c.scissor[3] != 0)
+                {
+                    self.rect_scratch.extend(
+                        c.snapshot
+                            .iter()
+                            .map(|&rect| super::pixel_rect_ndc(rect, target_size)),
+                    );
+                }
+            }
+            let (rect_chunk, rect_range) = self.rects.push(&self.rect_scratch);
+            let targets = self
+                .targets
+                .as_ref()
+                .expect("surface line draw after prepare");
+            let chunks = &self.surface_lines.batches;
+            let drawn = || {
+                ranges
+                    .iter()
+                    .filter_map(move |range| chunks[range.start..range.end].get(chunk))
+                    .filter(|c| c.scissor[2] != 0 && c.scissor[3] != 0)
+            };
+            if !rect_range.is_empty() {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("Surface line shared color/Z snapshot"),
                     color_attachments: &[attachment(&targets.words), attachment(&targets.depth)],
@@ -1080,13 +1102,8 @@ impl TerrainDrawRenderer {
                 });
                 pass.set_pipeline(&self.snapshot_pipeline);
                 pass.set_bind_group(0, &targets.source, &[]);
-                // Only the tiles each chunk's blends read (`SnapshotCover`).
-                for chunk in drawn() {
-                    for &[x, y, w, h] in &chunk.snapshot {
-                        pass.set_scissor_rect(x, y, w, h);
-                        pass.draw(0..3, 0..1);
-                    }
-                }
+                pass.set_vertex_buffer(0, self.rects.buffer(rect_chunk).slice(..));
+                pass.draw(0..6, rect_range.clone());
             }
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1108,7 +1125,8 @@ impl TerrainDrawRenderer {
                     pass.draw(0..6, 0..chunk.count);
                 }
             }
-            self.submission.note_closed_passes(encoder, 2);
+            self.submission
+                .note_closed_passes(encoder, 1 + usize::from(!rect_range.is_empty()));
         }
     }
 }

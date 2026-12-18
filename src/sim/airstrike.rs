@@ -582,12 +582,9 @@ pub(crate) fn airstrike_pointer_expired(
             .map_or(true, |core| {
                 !core.status().is_object_alive() || core.health().current() < 1
             });
-    // A target pointer becoming invalid calls the strike off and plays the
-    // abort voice (`AirstrikeClass_PointerGotInvalid_AirstrikeAbortSound`,
-    // hook `0x41D5AE`) just as the owner's own expiry does. Copy the few
-    // manager fields the sound needs so the immutable manager borrow ends
-    // before `airstrike_sound` reads the entity store.
-    let abort_sound = m.active() && (owner == expired || target_expired);
+    // Only the designator expiring while an airstrike is active plays the abort
+    // voice; target expiry cancels the sortie silently.
+    let abort_sound = m.active() && owner == expired;
     let abort_first = m.aircraft().first().copied();
     let abort_house = substrate.entities.get(owner).map(|entity| entity.owner());
     if abort_sound

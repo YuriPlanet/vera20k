@@ -367,9 +367,13 @@ impl TerrainDrawRenderer {
         encoder: &mut wgpu::CommandEncoder,
         color: &wgpu::TextureView,
     ) {
-        let Some(targets) = &self.targets else {
+        if self.targets.is_none() || self.ion_blasts.prepared.is_empty() {
             return;
-        };
+        }
+        let target_size = self.target_size();
+        let blast_reads: Vec<[u32; 4]> = self.ion_blasts.prepared.iter().map(|b| b.read).collect();
+        let (rect_chunk, rect_range) = self.push_ndc_rects(target_size, blast_reads);
+        let targets = self.targets.as_ref().expect("ion blast draw after prepare");
         let gpu = &self.ion_blasts;
         let (Some(binding), Some(instances)) = (&gpu.binding, &gpu.instances) else {
             return;
@@ -395,11 +399,11 @@ impl TerrainDrawRenderer {
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-                let [x, y, w, h] = blast.read;
-                pass.set_scissor_rect(x, y, w, h);
                 pass.set_pipeline(&self.snapshot_pipeline);
                 pass.set_bind_group(0, &targets.source, &[]);
-                pass.draw(0..3, 0..1);
+                pass.set_vertex_buffer(0, self.rects.buffer(rect_chunk).slice(..));
+                let slot = rect_range.start + index as u32;
+                pass.draw(0..6, slot..slot + 1);
             }
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

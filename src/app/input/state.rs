@@ -130,45 +130,22 @@ impl PreparedSavedLocalView {
         input: &mut MatchInputState,
         sidebar: &mut crate::ui::sidebar::gadget_flash::SidebarGadgetState,
     ) {
+        input.reset_transient_world_state();
         input
             .view_bookmarks
             .restore_saved_cells(self.saved.view_bookmarks());
         let modes = self.saved.modes();
-        // ClearScene6370B0 clears active YR Q at AC4CF4. Mouse raw load can
-        // restore legacy Display+11B3, a different byte. Do not use the saved
-        // VERA bit to reactivate the producer or emit a new PLANCOMMIT.
-        input.planning.reset();
         sidebar.repair_mode_on = modes.repair;
         sidebar.sell_mode_on = modes.sell;
-        // The raw Display load restores Power (+0x11B2) too; VERA's save has
-        // no power byte (the residual in sim::snapshot::saved_local_view), so
-        // the outgoing world's mode ends here.
+        // Saved cursor modes do not persist power-toggle mode, so clear any
+        // outgoing world's mode.
         sidebar.power_mode_on = false;
         sidebar.command_bar_closed = modes.command_bar_closed;
         input.targeting_mode = self.targeting;
-        input.armed_super_weapon_building.clear();
-        input.skirmish_spawn = None;
-        // The preview is derived from the cursor; the next tactical frame
-        // recomputes it. RESIDUAL: the BandBoxLeftUp retry copy (+1190..+1198)
-        // loads raw and MouseLoad 0x005BDF70 never swizzles it, so natively it
-        // keeps stale pointers after a load; VERA drops it, so no retry survives.
-        input.building_placement_preview = None;
-        input.saved_building_placement = None;
-        // The foundation latch (+0x1174/+0x1181) is in the same Display body.
         input.foundation_latch = FoundationLatch::from_saved(modes.foundation);
         let (order, pending, follow) = self.saved.into_local_input();
         input.replace_selection_order(order, pending);
         input.follow_target = follow;
-        // ClearScene685640 and PostLoad6851D2 call734210, which resets the
-        // last team slot to -1 and rewinds both click clocks. None has the
-        // same next-press behavior without persisting a wall-clock Instant.
-        // Original reset witnesses: saved_game_layout.json/postload_clock_reset.
-        input.last_control_group_press = None;
-        // VERA right-click orders: the double-click chain must not pair a
-        // click from before the load with one after it.
-        input.last_selection_click = None;
-        input.build_repeat = Default::default();
-        input.reset_cheer_clock();
     }
 }
 
@@ -357,6 +334,12 @@ impl ArmedSuperWeaponBuilding {
 
     pub fn clear(&mut self) {
         self.armed = None;
+    }
+
+    pub fn clear_if(&mut self, building_id: u64) {
+        if self.armed.as_ref().is_some_and(|(_, bid)| *bid == building_id) {
+            self.armed = None;
+        }
     }
 }
 
@@ -1629,36 +1612,49 @@ impl MatchInputState {
             }
             LifecycleOutput::ObjectPointerExpired { stable_id } => {
                 self.building_placement_pointer_expired(stable_id);
+                self.armed_super_weapon_building.clear_if(stable_id);
+                if self.follow_target == Some(stable_id) {
+                    self.follow_target = None;
+                }
             }
             _ => {}
         }
         false
     }
 
-    /// New-scenario installation discards references into the outgoing world.
-    pub fn reset_targeting_for_new_world(&mut self) {
+    /// Discards all outgoing-world transient orders, latches, and entity-id
+    /// caches. Shared by both new-world installation and saved-game restore so
+    /// neither path can leak state from the previous world.
+    fn reset_transient_world_state(&mut self) {
         self.reset_cheer_clock();
-        // The command bar's attack-move mode is the match's.
         self.attack_move_mode = false;
+        self.queued_order_mode = crate::app::types::OrderMode::Move;
+        self.touch_force_fire = false;
         self.planning.reset();
         self.formation_line = Default::default();
         self.move_together_key = None;
         self.formation_locks.clear();
-        // Its building ids and frames belong to the world that ended.
         self.auto_repair = Default::default();
-        // Its factory ids and counts belong to the world that ended.
         self.primary_rotation = Default::default();
-        // These VERA orders belong to this match, even when the next world
-        // reuses the same object ids or has the same buildable types.
         self.ferry = Default::default();
         self.guard_zone = Default::default();
         self.build_repeat = Default::default();
         self.skirmish_spawn = None;
-        // The double-click chain belongs to the outgoing tactical view.
+        self.armed_super_weapon_building.clear();
+        self.last_control_group_press = None;
         self.last_selection_click = None;
-        self.targeting_mode = None;
         self.building_placement_preview = None;
         self.saved_building_placement = None;
+        self.building_placement_submits = (0, None);
+        self.category_navigation.clear_candidates();
+    }
+
+    /// New-scenario installation discards all references into the outgoing world.
+    pub fn reset_targeting_for_new_world(&mut self) {
+        self.reset_transient_world_state();
+        self.follow_target = None;
+        self.foundation_latch = Default::default();
+        self.targeting_mode = None;
     }
 
     pub fn building_placement_view(&self) -> BuildingPlacementInputView<'_> {
@@ -1988,5 +1984,78 @@ mod pause_resync_tests {
         input.note_minimap_drag();
         assert!(input.begin_minimap_press(MouseButton::Left));
         assert!(!input.take_minimap_drag(), "cleared on fresh press");
+    }
+
+    #[test]
+    fn new_world_reset_and_pointer_expiry_clear_all_outgoing_world_references() {
+        let mut input = MatchInputState::new(Default::default());
+        input.set_follow_target(Some(42));
+        input.foundation_latch = FoundationLatch::from_saved(Some(((8, 9), true)));
+        input.armed_super_weapon_building.arm("NukeSpecial", Some(77));
+        input.record_control_group_press(Some((2, crate::util::time::Instant::now())));
+        input.toggle_attack_move_mode();
+        input.touch_force_fire = true;
+        input.move_together_key = Some(KeyCode::KeyG);
+        input.formation_locks.lock(&[(10, (5, 5)), (11, (6, 5))]);
+        input.ferry.add(crate::app::input::ferry::FerryRoute::new(
+            10,
+            (5, 5),
+            (12, 12),
+            1,
+            0,
+        ));
+        input.auto_repair.orders(&[77], 1, 20);
+
+        // Pointer expiry drops matching armed SW provider and follow target.
+        input.apply_lifecycle_output(
+            &crate::sim::world::LifecycleOutput::ObjectPointerExpired { stable_id: 77 },
+            None,
+        );
+        assert_eq!(input.armed_super_weapon_building.take_for("NukeSpecial"), None);
+        assert_eq!(input.follow_target(), Some(42));
+        input.apply_lifecycle_output(
+            &crate::sim::world::LifecycleOutput::ObjectPointerExpired { stable_id: 42 },
+            None,
+        );
+        assert_eq!(input.follow_target(), None);
+
+        // Re-arm and confirm new-world reset wipes outgoing world fields while
+        // preserving process-lifetime category-navigation latches.
+        input.set_follow_target(Some(42));
+        input.armed_super_weapon_building.arm("NukeSpecial", Some(77));
+        input.building_placement_submits = (3, Some("GAPOWR".to_owned()));
+        input
+            .category_navigation_mut()
+            .seed_for_test(vec![99], Some(2), Some(1));
+        input.reset_targeting_for_new_world();
+
+        assert_eq!(input.follow_target(), None);
+        assert_eq!(input.foundation_latch.saved(), None);
+        assert_eq!(input.armed_super_weapon_building.take_for("NukeSpecial"), None);
+        assert_eq!(input.building_placement_submits(), (0, None));
+        assert_eq!(input.last_control_group_press(), None);
+        assert!(!input.attack_move_mode());
+        assert_eq!(input.queued_order_mode(), crate::app::types::OrderMode::Move);
+        assert!(!input.touch_force_fire());
+        assert_eq!(input.move_together_key, None);
+        assert!(!input.formation_locks.is_one_formation(&[10, 11]));
+        assert!(!input.ferry.armed());
+        assert!(!input.ferry.has_routes());
+        assert_eq!(input.auto_repair.orders(&[77], 2, 20), vec![77]);
+        let (candidates, health_cat, vet_cat) = input.category_navigation().navigation_view();
+        assert!(
+            candidates.is_empty(),
+            "outgoing-world category candidates must clear on reset"
+        );
+        assert_eq!(
+            health_cat,
+            Some(2),
+            "process-lifetime health category latch must survive world reset"
+        );
+        assert_eq!(
+            vet_cat,
+            Some(1),
+            "process-lifetime veterancy category latch must survive world reset"
+        );
     }
 }

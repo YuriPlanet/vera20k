@@ -12,9 +12,12 @@
 @group(1) @binding(0) var shadow_counts: texture_2d<f32>;
 
 @vertex
-fn vs_main(@builtin(vertex_index) vertex: u32) -> @builtin(position) vec4f {
-    let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
-    return vec4f(p[vertex], 0.0, 1.0);
+fn vs_main(@builtin(vertex_index) vertex: u32, @location(0) rect: vec4f) -> @builtin(position) vec4f {
+    let corners = array<vec2f, 6>(
+        vec2f(rect.x, rect.y), vec2f(rect.z, rect.y), vec2f(rect.x, rect.w),
+        vec2f(rect.x, rect.w), vec2f(rect.z, rect.y), vec2f(rect.z, rect.w),
+    );
+    return vec4f(corners[vertex], 0.0, 1.0);
 }
 
 @fragment

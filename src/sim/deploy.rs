@@ -78,6 +78,7 @@ pub(crate) fn issue_order(
             status.is_object_alive()
                 && !status.in_limbo()
             && e.seldom.tether.partner().is_none()
+            && e.emp_remaining() <= 0
             // Event9 has no occupant/cargo gate. Selection730B28 owns the
             // garrison D admission; an accepted Building event may be empty.
             && (matches!(e.category(), EntityCategory::Structure | EntityCategory::Infantry)
@@ -90,9 +91,8 @@ pub(crate) fn issue_order(
     }) {
         return false;
     }
-    // Event9 checks the current cell's slope before the Techno70C620 terrain
-    // projection query. It does not test health/dying. EMP504 has no active
-    // state producer in this engine yet.
+    // Deploy checks the current cell's slope before the terrain projection
+    // query. It does not test health/dying, and active EMP is gated above.
     if crate::sim::movement::ground_pose::event_hidden_flat_cell(
         &sim.substrate.entities,
         sim.map.resolved_terrain.as_ref(),

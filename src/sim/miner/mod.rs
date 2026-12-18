@@ -44,6 +44,10 @@ mod factory_miss_tests;
 mod no_ore_rescan_tests;
 
 #[cfg(all(test, tests_sim_h_o))]
+#[path = "refinery_loss_tests.rs"]
+mod refinery_loss_tests;
+
+#[cfg(all(test, tests_sim_h_o))]
 #[path = "refinery_reach_tests.rs"]
 mod refinery_reach_tests;
 

@@ -488,6 +488,11 @@ pub fn render_game<S>(
         .upload(&state.renderer.batch_renderer, state.renderer.gpu.queue());
     for layer in &mut world.object_layers {
         object_extras::defer_health_to_frame(layer, world_camera.camera_pos, z);
+        object_extras::prepare_status_batches(
+            layer,
+            world_camera,
+            state.renderer.terrain_draw_renderer.stage_tile_grid_mut(),
+        );
     }
     let after_world = render_started.map(|_| Instant::now());
     #[cfg(feature = "perf")]
@@ -1606,7 +1611,7 @@ fn upload_to_gpu(
         state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
-    let (mut tooltip_fill, mut tooltip_border, mut tooltip_text) =
+    let (mut tooltip_fill, mut tooltip_border, mut tooltip_text, tooltip_sticky) =
         crate::app::input::tooltips::build_tooltip_instances(
             state.renderer,
             state.frontend.screen,
@@ -1614,6 +1619,13 @@ fn upload_to_gpu(
             rules,
             &mut tooltip_hud,
         );
+    if let Some([w, h]) = tooltip_sticky {
+        state
+            .match_state
+            .match_presentation
+            .tooltips_mut()
+            .record_sticky_size(w, h);
+    }
     state
         .match_state
         .match_presentation

@@ -430,9 +430,13 @@ impl Simulation {
             rules,
         );
         self.apply_call_follow_ups(rules, effects);
-        if matches!(
+        if !matches!(
             kind,
-            LocomotorKind::Fly | LocomotorKind::Rocket | LocomotorKind::Hover
+            LocomotorKind::Drive
+                | LocomotorKind::Ship
+                | LocomotorKind::Walk
+                | LocomotorKind::Jumpjet
+                | LocomotorKind::Teleport
         ) {
             return;
         }

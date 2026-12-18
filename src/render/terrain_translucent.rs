@@ -500,6 +500,8 @@ pub(super) struct TranslucentShpGpu {
     pipeline: wgpu::RenderPipeline,
     records: UniformWindows,
     batches: TranslucentBatches,
+    scratch_records: Vec<TranslucentRecord>,
+    disjoint_records: Vec<TranslucentRecord>,
 }
 
 impl TranslucentShpGpu {
@@ -575,6 +577,8 @@ impl TranslucentShpGpu {
             pipeline,
             records,
             batches: TranslucentBatches::default(),
+            scratch_records: Vec::with_capacity(WINDOW),
+            disjoint_records: Vec::with_capacity(WINDOW),
         }
     }
 
@@ -692,7 +696,8 @@ impl TerrainDrawRenderer {
         if batches.wave_count == 0 {
             return stats;
         }
-        let mut scratch_records = Vec::with_capacity(WINDOW);
+        let mut scratch_records = std::mem::take(&mut self.translucent.scratch_records);
+        let mut disjoint_records = std::mem::take(&mut self.translucent.disjoint_records);
         for wave_idx in 0..batches.wave_count {
             let win_ids = &batches.wave_windows[wave_idx];
             let active_windows = win_ids
@@ -706,9 +711,12 @@ impl TerrainDrawRenderer {
                 stats.passes +=
                     self.flush_tail(encoder, color, depth, previous, batch, atlas, buffer);
             }
-            // Snapshot each window's bounding box once (windows within one wave
-            // cover compact connected clusters, avoiding redundant per-puff
-            // fullscreen-triangle snapshot overdraw).
+            // Snapshot each window's bounding box in one instanced draw.
+            let target_size = self.target_size();
+            let (rect_chunk, rect_range) = self.push_ndc_rects(
+                target_size,
+                active_windows.clone().map(|win_id| batches.windows[win_id].bounds),
+            );
             {
                 let targets = self
                     .targets
@@ -735,11 +743,8 @@ impl TerrainDrawRenderer {
                 });
                 pass.set_pipeline(&self.snapshot_pipeline);
                 pass.set_bind_group(0, &targets.source, &[]);
-                for win_id in active_windows.clone() {
-                    let [x, y, width, height] = batches.windows[win_id].bounds;
-                    pass.set_scissor_rect(x, y, width, height);
-                    pass.draw(0..3, 0..1);
-                }
+                pass.set_vertex_buffer(0, self.rects.buffer(rect_chunk).slice(..));
+                pass.draw(0..6, rect_range);
             }
             self.submission.note_closed_passes(encoder, 1);
             stats.passes += 1;
@@ -749,7 +754,7 @@ impl TerrainDrawRenderer {
             // up to WINDOW draws so each batch renders in one instanced draw
             // call; replaying windows keep their own exact slot numbering.
             let mut resolved_windows = Vec::new();
-            let mut disjoint_records: Vec<TranslucentRecord> = Vec::new();
+            disjoint_records.clear();
             let mut disjoint_atlas: Option<usize> = None;
             let flush_disjoint = |records_gpu: &mut UniformWindows,
                                   resolved: &mut Vec<ResolvedWindow>,
@@ -831,6 +836,8 @@ impl TerrainDrawRenderer {
                 windows: resolved_windows,
             })));
         }
+        self.translucent.scratch_records = scratch_records;
+        self.translucent.disjoint_records = disjoint_records;
         stats
     }
 
@@ -850,6 +857,8 @@ impl TerrainDrawRenderer {
         if let Some(previous) = tail.take() {
             passes += self.flush_tail(encoder, color, depth, previous, batch, atlas, buffer);
         }
+        let target_size = self.target_size();
+        let (rect_chunk, rect_range) = self.push_ndc_rects(target_size, [single.rect]);
         {
             let targets = self
                 .targets
@@ -876,9 +885,8 @@ impl TerrainDrawRenderer {
             });
             pass.set_pipeline(&self.snapshot_pipeline);
             pass.set_bind_group(0, &targets.source, &[]);
-            let [x, y, width, height] = single.rect;
-            pass.set_scissor_rect(x, y, width, height);
-            pass.draw(0..3, 0..1);
+            pass.set_vertex_buffer(0, self.rects.buffer(rect_chunk).slice(..));
+            pass.draw(0..6, rect_range);
         }
         self.submission.note_closed_passes(encoder, 1);
         passes += 1;

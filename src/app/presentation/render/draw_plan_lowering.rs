@@ -438,6 +438,31 @@ pub(crate) struct FrameHealthBar {
     pub fills: std::ops::Range<u32>,
 }
 
+/// One pairwise-disjoint wave of plain status sub-layers whose instances are
+/// compacted contiguously in `ObjectLayerPass::extras_instances`.
+#[derive(Default)]
+pub(crate) struct StatusBatch {
+    pub rank: std::ops::Range<u32>,
+    pub backgrounds: std::ops::Range<u32>,
+    pub fills: std::ops::Range<u32>,
+    pub scale: std::ops::Range<u32>,
+    pub self_heal: std::ops::Range<u32>,
+}
+
+/// One replay step in the late Extras sweep (`object_extras::draw_object_extras`).
+pub(crate) enum ExtrasDrawOp {
+    /// Replay `ObjectLayerPass::extras_runs[index]` directly.
+    Run(usize),
+    /// Replay one pairwise-disjoint wave of plain status runs.
+    Batch(StatusBatch),
+}
+
+/// One pairwise-disjoint wave of deferred zoomed frame health bars.
+pub(crate) struct FrameHealthBatch {
+    pub backgrounds: std::ops::Range<u32>,
+    pub fills: std::ops::Range<u32>,
+}
+
 /// One native layer output: exact integer parent order plus flat GPU instances.
 #[derive(Default)]
 pub(crate) struct ObjectLayerPass {
@@ -462,9 +487,15 @@ pub(crate) struct ObjectLayerPass {
     pub extras_lines: Vec<crate::render::surface_line::SurfaceLine>,
     pub extras_instances: Vec<SpriteInstance>,
     pub extras_runs: Vec<ObjectExtrasRun>,
+    /// Optional compacted replay plan over `extras_runs` built before upload
+    /// (`object_extras::prepare_status_batches`). When empty, replay walks
+    /// `extras_runs` directly.
+    pub extras_batches: Vec<ExtrasDrawOp>,
     /// Wheel-zoom health commands removed from both world Extras visits.
     /// Indices still refer to the single `extras_instances` upload.
     pub frame_health: Vec<FrameHealthBar>,
+    /// Optional pairwise-disjoint waves over `frame_health` built before upload.
+    pub frame_health_batches: Vec<FrameHealthBatch>,
     /// Aligned with `instances`; retained for executable ordering checks.
     #[cfg(test)]
     pub owners: Vec<DrawId>,
