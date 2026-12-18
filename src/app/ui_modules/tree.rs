@@ -887,9 +887,18 @@ impl UiTree {
         ));
         self.made[source as usize] += 1;
         for value in init {
-            if source == Source::Player && node_prop(value.prop)? == Some(NodeProp::Dismissable) {
-                self.remove_subtree(gui, node);
-                return Ok((0, Status::Refused));
+            if source == Source::Player {
+                match node_prop(value.prop) {
+                    Ok(Some(NodeProp::Dismissable)) => {
+                        self.remove_subtree(gui, node);
+                        return Ok((0, Status::Refused));
+                    }
+                    Ok(_) => {}
+                    Err(invalid) => {
+                        self.remove_subtree(gui, node);
+                        return Err(invalid);
+                    }
+                }
             }
             if let Err(invalid) = self.write(gui, serial, value.prop, value.value, None) {
                 self.remove_subtree(gui, node);
@@ -2748,6 +2757,22 @@ mod tests {
             (0, Status::Refused)
         );
         assert_eq!(tree.made[Source::Player as usize], 0);
+
+        // Invalid init property for Player rolls back the created node and `made` count.
+        assert!(
+            tree.create(
+                &mut gui,
+                Source::Player,
+                MapUi::Full,
+                node_kind::TEXT,
+                0,
+                &[NodeInit { prop: -1, value: 0 }],
+            )
+            .is_err()
+        );
+        assert_eq!(tree.made[Source::Player as usize], 0);
+        assert!(gui.roots(Layer::Overlay).is_empty());
+        assert!(tree.table.records.is_empty());
 
         // Player cannot set Dismissable on an existing node either.
         let (own, status) = tree

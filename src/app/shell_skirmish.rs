@@ -133,7 +133,7 @@ fn apply_skirmish_copilot_selection(
             .iter()
             .any(|candidate| candidate.eq_ignore_ascii_case(&file));
     settings.choose_copilot(file);
-    if skirmish_shell.shows_copilot_menu()
+    if SkirmishShellState::COPILOT_UI_VISIBLE
         && is_installed
         && !settings.copilot().is_empty()
         && !settings.automation_allowed()

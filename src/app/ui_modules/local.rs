@@ -250,12 +250,14 @@ impl LocalState {
     }
 
     /// Stops queuing events for a retired or unloaded source and drops its
-    /// unread backlog.
+    /// unread backlog, registered hotkeys, and rate-limit state.
     pub(crate) fn deactivate(&mut self, source: Source) {
         self.active[source as usize] = false;
         self.pending[source as usize].clear();
+        self.hotkeys[source as usize].clear();
         self.unit_orders[source as usize].clear();
         self.house_orders[source as usize].clear();
+        self.messages[source as usize].sent.clear();
     }
 
     /// Drops tracked in-flight client orders (catch-up or frame rewind).
@@ -2096,6 +2098,33 @@ mod tests {
         assert!(local.pending[Source::Mod as usize].is_empty());
         local.observe_selection(&[1, 2]);
         assert!(local.pending[Source::Mod as usize].is_empty());
+    }
+
+    #[test]
+    fn deactivated_source_releases_hotkeys_so_key_down_no_longer_consumes_them() {
+        let mut local = LocalState::new();
+        assert_eq!(
+            local.register_hotkey(Source::Player, "cp_toggle", "Ctrl+Alt+K"),
+            Ok(Status::Ok)
+        );
+        assert_eq!(
+            local.register_hotkey(Source::Mod, "mod_action", "Ctrl+Alt+J"),
+            Ok(Status::Ok)
+        );
+        assert!(local.key_down("Ctrl+Alt+K"));
+        assert_eq!(local.pending[Source::Player as usize].len(), 1);
+
+        local.deactivate(Source::Player);
+        assert!(local.pending[Source::Player as usize].is_empty());
+        assert_eq!(local.hotkey_id(Source::Player, "cp_toggle"), (-1, Status::NotFound));
+        assert!(
+            !local.key_down("Ctrl+Alt+K"),
+            "deactivated source's hotkeys must not continue swallowing keys"
+        );
+        assert!(local.pending[Source::Player as usize].is_empty());
+        // Other active sources keep their hotkeys intact.
+        assert!(local.key_down("Ctrl+Alt+J"));
+        assert_eq!(local.pending[Source::Mod as usize].len(), 1);
     }
 
     #[test]
