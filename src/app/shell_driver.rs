@@ -2122,9 +2122,19 @@ impl App {
             return;
         }
 
+        let encrypted = crate::util::content_crypt::installed()
+            && (state
+                .process_assets
+                .manager()
+                .is_some_and(|assets| assets.has_encrypted_content())
+                || state
+                    .frontend
+                    .mods
+                    .active()
+                    .is_some_and(|active| crate::app::mods::mod_has_encrypted_files(&active.dir)));
         state
             .exit
-            .ask_restart(crate::app::restart::Restart::Edition);
+            .ask_restart(crate::app::restart::Restart::Edition { encrypted });
         let rules_source = state.frontend.chrome.rules_source();
         Self::start_quit_cascade(
             &state.platform,

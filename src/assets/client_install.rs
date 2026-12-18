@@ -547,28 +547,15 @@ struct ClientSection {
 
 impl ClientIni {
     fn read(path: &Path) -> Result<Self, String> {
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let bytes = {
-            use std::io::Read;
-            let mut bytes = Vec::new();
-            file_system::File::open(path)
-                .and_then(|file| {
-                    file.take((MAX_INI_BYTES + 1) as u64)
-                        .read_to_end(&mut bytes)
-                })
-                .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
-            bytes
-        };
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        // At most a byte past the limit, as on the desktop, and not a whole
-        // file the page keeps.
-        let bytes = file_system::read_range(path, 0, MAX_INI_BYTES + 1)
-            .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
-        let bytes = crate::util::content_crypt::decrypt_read(path, bytes, Some(MAX_INI_BYTES as u64))
-            .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
-        if bytes.len() > MAX_INI_BYTES {
-            return Err(format!("Client catalog exceeds 4 MiB: {}", path.display()));
-        }
+        let bytes = crate::util::content_crypt::read_bounded(path, MAX_INI_BYTES as u64).map_err(
+            |error| {
+                if error.kind() == std::io::ErrorKind::FileTooLarge {
+                    format!("Client catalog exceeds 4 MiB: {}", path.display())
+                } else {
+                    format!("Cannot read {}: {error}", path.display())
+                }
+            },
+        )?;
         let text = String::from_utf8_lossy(&bytes);
         let mut ini = Self::default();
         let mut section = String::new();

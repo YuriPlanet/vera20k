@@ -64,10 +64,13 @@ pub fn resolve(path: &Path) -> Option<PathBuf> {
     .map(|(_, path)| path)
 }
 
+const MAX_HD_PICTURE_BYTES: u64 = 64 * 1024 * 1024;
+
 /// The picture named `path` (a PNG, or its WebP twin's first frame, as
 /// [`resolve`] finds it) as RGBA when it is `size` pixels, else `None`.
 pub fn read_picture(path: &Path, size: [u32; 2]) -> Option<Vec<u8>> {
-    let bytes = crate::util::content_crypt::decode(std::fs::read(resolve(path)?).ok()?, None).ok()?;
+    let bytes =
+        crate::util::content_crypt::read_bounded(&resolve(path)?, MAX_HD_PICTURE_BYTES).ok()?;
     if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
         let header = crate::assets::picture_file::PictureHeader::read(&bytes).ok()?;
         if [header.width, header.height] != size {

@@ -225,12 +225,19 @@ fn take_content_decoder() -> Option<Vec<u8>> {
     .filter(|bytes| !bytes.is_empty())
 }
 
-/// Installs a handed-over content decoder; a failure is logged, and an
-/// encrypted file then does not open.
-fn install_content_decoder(bytes: &[u8]) -> Result<(), String> {
+/// Installs a handed-over content decoder once at startup; a failure is logged,
+/// and an encrypted file then does not open.
+fn install_content_decoder_once(bytes: &[u8]) -> Result<(), String> {
     let handoff = vera20k::util::content_crypt::Handoff::read_from(&mut &bytes[..])
         .map_err(|error| format!("content decoder: {error}"))?;
-    vera20k::app::content_decoder::install(handoff)
+    vera20k::app::content_decoder::install_once(handoff)
+}
+
+/// Installs or replaces the content decoder between headless commands.
+fn install_content_decoder_replacing(bytes: &[u8]) -> Result<(), String> {
+    let handoff = vera20k::util::content_crypt::Handoff::read_from(&mut &bytes[..])
+        .map_err(|error| format!("content decoder: {error}"))?;
+    vera20k::app::content_decoder::install_replacing(handoff)
 }
 
 /// What the launcher that started this activity asked for
@@ -483,7 +490,7 @@ pub extern "system" fn Java_org_vera20k_VeraHeadless_nativeSetContentDecoder<'lo
     let result = env
         .convert_byte_array(&handoff)
         .map_err(|error| format!("handoff: {error}"))
-        .and_then(|bytes| install_content_decoder(&bytes));
+        .and_then(|bytes| install_content_decoder_replacing(&bytes));
     if let Err(message) = result {
         let _ = env.throw_new("java/lang/RuntimeException", message);
     }
@@ -1183,7 +1190,7 @@ fn android_main(app: AndroidApp) {
     vera20k::entry::log_banner(log_path.as_deref());
     // Before anything reads a mod or a map.
     if let Some(bytes) = take_content_decoder()
-        && let Err(error) = install_content_decoder(&bytes)
+        && let Err(error) = install_content_decoder_once(&bytes)
     {
         log::error!("{error}");
     }

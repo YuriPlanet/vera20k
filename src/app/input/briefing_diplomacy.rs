@@ -101,9 +101,11 @@ pub fn prepare(
     let text = |key| strings.text(key);
     let briefing = match loaded_map_source {
         Some(LoadedMapSource::Loose { path, .. }) => {
-            crate::util::content_crypt::read(path).ok().and_then(|bytes| {
-                crate::map::basic::briefing_text_with_csf(&bytes, strings.table())
-            })
+            crate::util::content_crypt::read_bounded(path, crate::map::map_file::MAX_MAP_FILE_BYTES)
+                .ok()
+                .and_then(|bytes| {
+                    crate::map::basic::briefing_text_with_csf(&bytes, strings.table())
+                })
         }
         _ => None,
     }
