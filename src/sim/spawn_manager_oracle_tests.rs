@@ -10,10 +10,15 @@
 
 use std::collections::VecDeque;
 
+use crate::rules::missile_spawn::MissileFamily;
+use crate::sim::timer::CdTimer;
+
 use serde_json::{Value, json};
 
 use super::*;
 use crate::rules::missile_spawn::MissileSpawnRules;
+
+use vera20k_sim_world::sim::spawn_manager_state::pointer_expired;
 
 const OWNER: u64 = 1;
 const CHILD_BASE: u64 = 100;
@@ -142,29 +147,31 @@ impl<'a> Replay<'a> {
             .as_array()
             .unwrap()
             .iter()
-            .map(|node| SpawnSlot {
-                spawn: reference(&node["unit"]),
-                state: slot_state(int(&node["status"])),
-                timer: timer(&node["timer"]),
-                is_missile_spawn: int(&node["missile"]) == 1,
+            .map(|node| {
+                SpawnSlot::for_test(
+                    reference(&node["unit"]),
+                    slot_state(int(&node["status"])),
+                    timer(&node["timer"]),
+                    int(&node["missile"]) == 1,
+                )
             })
             .collect();
         let target = |value: &Value| reference(value).map(TargetKind::Entity);
-        let manager = SpawnManagerState {
-            spawn_type: crate::sim::intern::StringInterner::default().intern("SPAWN"),
-            missile_family: family,
-            regen_rate: int(&manager["regen"]) as u32,
-            reload_rate: int(&manager["reload"]) as u32,
-            kamikaze_wait_frames: family
+        let manager = SpawnManagerState::with_all_for_test(
+            crate::sim::intern::StringInterner::default().intern("SPAWN"),
+            family,
+            int(&manager["regen"]) as u32,
+            int(&manager["reload"]) as u32,
+            family
                 .map(|family| missile_rules.kamikaze_wait_frames(family))
                 .unwrap_or(0),
             slots,
-            update_timer: timer(&manager["update_timer"]),
-            spawn_timer: timer(&manager["spawn_timer"]),
-            current_target: target(&manager["target"]),
-            queued_target: target(&manager["new_target"]),
-            mode: mode_of(int(&manager["status"])),
-        };
+            timer(&manager["update_timer"]),
+            timer(&manager["spawn_timer"]),
+            target(&manager["target"]),
+            target(&manager["new_target"]),
+            mode_of(int(&manager["status"])),
+        );
         let owner = input["owner"].as_object().unwrap().clone();
         let children: Vec<Child> = input["children"]
             .as_array()
@@ -244,20 +251,20 @@ impl<'a> Replay<'a> {
         let manager = &self.manager;
         let pair = |timer: CdTimer| json!([timer.start_frame(), timer.duration()]);
         json!({
-            "status": match manager.mode {
+            "status": match manager.mode() {
                 SpawnManagerMode::Idle => 0,
                 SpawnManagerMode::Launching => 1,
                 SpawnManagerMode::Returning => 2,
             },
-            "target": target_name(manager.current_target),
-            "new_target": target_name(manager.queued_target),
-            "update_timer": pair(manager.update_timer),
-            "spawn_timer": pair(manager.spawn_timer),
-            "nodes": manager.slots.iter().map(|slot| json!({
-                "unit": name(slot.spawn),
-                "status": status_of(slot.state),
-                "timer": pair(slot.timer),
-                "missile": i32::from(slot.is_missile_spawn),
+            "target": target_name(manager.current_target()),
+            "new_target": target_name(manager.queued_target()),
+            "update_timer": pair(manager.update_timer()),
+            "spawn_timer": pair(manager.spawn_timer()),
+            "nodes": manager.slots().iter().map(|slot| json!({
+                "unit": name(slot.spawn()),
+                "status": status_of(slot.state()),
+                "timer": pair(slot.timer()),
+                "missile": i32::from(slot.is_missile_spawn()),
             })).collect::<Vec<_>>(),
             "kamikaze_timer": [self.kamikaze_timer.0, self.kamikaze_timer.1],
             "owner_burst": self.owner_burst,
@@ -301,7 +308,7 @@ impl SpawnQuery for Replay<'_> {
 
 impl SpawnFill for Replay<'_> {
     fn pool_is_spawn_missile(&self) -> bool {
-        self.manager_ref().missile_family.is_some()
+        self.manager_ref().missile_family().is_some()
     }
 
     fn create_child(&mut self) -> Option<u64> {

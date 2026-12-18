@@ -3,9 +3,9 @@
 //! Issue the dirty notifications in candidate order. The actual writes
 //! then touch disjoint chunks of the store, before post-movement reads.
 
-use super::{EntitySlot, EntityStore, FacingClass, GameEntity};
-use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use super::{EntitySlot, EntityStore, GameEntity};
 use crate::sim::components::{FootPathRuntime, FootSpeedState, Position};
+use crate::sim::movement::FacingClass;
 use crate::sim::movement::locomotor::LocomotorState;
 
 pub(crate) struct GroundPoseMut<'a> {
@@ -34,7 +34,6 @@ const EMPTY_EDIT: u32 = u32::MAX;
 struct Chunk<'a> {
     actors: &'a mut [Option<GameEntity>],
     cores: &'a mut [super::HotCore],
-    summaries: &'a mut [super::SteadySummary],
     edits: &'a mut [u32],
 }
 
@@ -90,10 +89,10 @@ impl<'a> GroundSteps<'a> {
         debug_assert_ne!(step, EMPTY_EDIT);
         let index = slot.index();
         debug_assert!(entities.slot_matches(slot));
-        debug_assert_eq!(entities.cols.ids[index], id);
+        debug_assert_eq!(entities.cols.slots.ids()[index], id);
         debug_assert_eq!(self.edits[index], EMPTY_EDIT);
         entities.note_hand_out_without_expiry(id, index);
-        entities.wake_slot_preserving_steady(index);
+        entities.cols.rest.wake_preserving_steady(index);
         self.edits[index] = step;
         self.count += 1;
     }
@@ -101,7 +100,6 @@ impl<'a> GroundSteps<'a> {
     pub(crate) fn publish(
         mut self,
         entities: &mut EntityStore,
-        terrain: Option<&ResolvedTerrainGrid>,
         apply: impl Fn(GroundPoseMut<'_>, u32) + Sync,
     ) {
         if self.count == 0 {
@@ -115,12 +113,10 @@ impl<'a> GroundSteps<'a> {
             .entities
             .chunks_mut(CHUNK)
             .zip(cols.hot.ground_cores_mut().chunks_mut(CHUNK))
-            .zip(cols.steady_summaries.chunks_mut(CHUNK))
             .zip(self.edits[..self.slot_count].chunks_mut(CHUNK))
-            .map(|(((actors, cores), summaries), edits)| Chunk {
+            .map(|((actors, cores), edits)| Chunk {
                 actors,
                 cores,
-                summaries,
                 edits,
             })
             .collect();
@@ -137,9 +133,6 @@ impl<'a> GroundSteps<'a> {
                 let core = &mut chunk.cores[index];
                 let pose = GroundPoseMut::borrow(actor, core.ground_facing_mut());
                 apply(pose, step);
-                if chunk.summaries[index].is_valid() {
-                    chunk.summaries[index].sync_pure_ground_pose(actor, core.status(), terrain);
-                }
             }
         };
         if self.count < 768 {

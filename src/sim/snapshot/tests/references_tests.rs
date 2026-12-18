@@ -8,8 +8,6 @@ use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
 use crate::sim::world::retain_process_state_for_load;
 use crate::sim::world::rng_state;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::set_logic_order_for_test;
 
 #[test]
 fn restore_validates_references_then_rebuilds_logic_particles_and_cells() {
@@ -52,14 +50,7 @@ fn restore_validates_references_then_rebuilds_logic_particles_and_cells() {
         .seldom
         .spark_particle_system
         .set_for_test(Some(particle_id));
-    set_logic_order_for_test(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        vec![particle_id, entity_id],
-    );
+    sim.set_logic_order_for_test(vec![particle_id, entity_id]);
 
     let bytes = GameSnapshot::save_validated(&sim, 7, 8, "Restore fixture", 9);
     let mut restored = GameSnapshot::load_validated(&bytes, 7, 8, "RESTORE.MAP")
@@ -73,24 +64,8 @@ fn restore_validates_references_then_rebuilds_logic_particles_and_cells() {
         restored.live_object_order_snapshot(),
         vec![particle_id, entity_id]
     );
-    assert!(
-        restored
-            .substrate
-            .particle_systems
-            .get(particle_id)
-            .expect("particle system")
-            .in_logic_vector()
-    );
-    assert!(
-        restored
-            .substrate
-            .entities
-            .get(entity_id)
-            .expect("entity")
-            .seldom
-            .in_logic_vector
-            .is_member()
-    );
+    assert!(restored.in_logic_vector(particle_id));
+    assert!(restored.in_logic_vector(entity_id));
     assert!(
         restored
             .substrate
@@ -131,6 +106,30 @@ fn restore_validates_references_then_rebuilds_logic_particles_and_cells() {
             .system(),
         Some(particle_id)
     );
+}
+
+#[test]
+fn restore_reports_the_first_bad_turn_in_file_order() {
+    use crate::sim::game_entity::GameEntity;
+    let mut sim = Simulation::new();
+    let id = sim.substrate.allocate_stable_id();
+    sim.substrate
+        .entities
+        .insert(GameEntity::test_default(id, "MTNK", "Americans", 5, 6));
+    let missing = id + 1;
+    for (order, expected) in [
+        (
+            vec![id, missing, id],
+            SnapshotRestoreError::MissingLogicIdentity { object_id: missing },
+        ),
+        (
+            vec![id, id, missing],
+            SnapshotRestoreError::DuplicateLogicIdentity { object_id: id },
+        ),
+    ] {
+        sim.substrate.logic.set_order_for_test(order);
+        assert_eq!(sim.restore_after_snapshot_load(), Err(expected));
+    }
 }
 
 #[test]
@@ -570,8 +569,8 @@ fn gsi_17_03_reference_fixture() -> (Simulation, Gsi1703Ids) {
     manager.set_current_target_for_test(Some(TargetKind::Entity(target)));
     manager.set_queued_target_for_test(Some(TargetKind::Entity(target)));
     manager.set_mode_for_test(SpawnManagerMode::Launching);
-    parent_entity.install_spawn_manager(Box::new(manager));
     sim.substrate.entities.insert(parent_entity);
+    sim.substrate.spawn_managers.install(parent, manager);
 
     let mut child_entity = GameEntity::test_default(child, "HORNET", "AMERICANS", 2, 1);
     child_entity
@@ -628,10 +627,8 @@ fn gsi_17_03_each_spawn_and_projectile_pointer_role_must_resolve_atomically() {
         let (source_registry, source_id, field) = match role {
             MissingRole::SpawnSlot => {
                 sim.substrate
-                    .entities
-                    .get_mut(ids.parent)
-                    .unwrap()
-                    .spawn_manager_mut_for_test()
+                    .spawn_managers
+                    .get_mut_for_test(ids.parent)
                     .unwrap()
                     .slots_mut_for_test()[0]
                     .set_spawn_for_test(Some(9_999));
@@ -639,10 +636,8 @@ fn gsi_17_03_each_spawn_and_projectile_pointer_role_must_resolve_atomically() {
             }
             MissingRole::CurrentTarget => {
                 sim.substrate
-                    .entities
-                    .get_mut(ids.parent)
-                    .unwrap()
-                    .spawn_manager_mut_for_test()
+                    .spawn_managers
+                    .get_mut_for_test(ids.parent)
                     .unwrap()
                     .set_current_target_for_test(Some(crate::sim::combat::TargetKind::Entity(
                         9_999,
@@ -651,10 +646,8 @@ fn gsi_17_03_each_spawn_and_projectile_pointer_role_must_resolve_atomically() {
             }
             MissingRole::QueuedTarget => {
                 sim.substrate
-                    .entities
-                    .get_mut(ids.parent)
-                    .unwrap()
-                    .spawn_manager_mut_for_test()
+                    .spawn_managers
+                    .get_mut_for_test(ids.parent)
                     .unwrap()
                     .set_queued_target_for_test(Some(crate::sim::combat::TargetKind::Entity(
                         9_999,
@@ -728,10 +721,8 @@ fn gsi_17_03_null_and_cell_reference_forms_need_no_object_identity() {
     let (mut sim, ids) = gsi_17_03_reference_fixture();
     let manager = sim
         .substrate
-        .entities
-        .get_mut(ids.parent)
-        .unwrap()
-        .spawn_manager_mut_for_test()
+        .spawn_managers
+        .get_mut_for_test(ids.parent)
         .unwrap();
     for slot in manager.slots_mut_for_test() {
         slot.set_spawn_for_test(None);

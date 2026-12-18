@@ -36,8 +36,6 @@ use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::retask::queue_order_mission;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::bump_crush;
-use crate::sim::movement::foot_mark::foot_mark_put;
-use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::foot_mark::foot_pick_up;
 use crate::sim::movement::foot_mark::foot_place_down;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
@@ -58,7 +56,6 @@ use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::ObjectSubstrate;
-use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::terrain_cell_level;
 use crate::sim::world::unlimbo_class_entry;
@@ -68,23 +65,7 @@ use crate::sim::world::{
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::direction_tables::{dir_from_facing16, round_facing16_to_8};
 
-/// `UnitClass+0x6E4`: the passengers a transport's Unload keeps aboard.
-/// `UnitClass::Mission_Unload @ 0x0073D630` state 0 writes it
-/// (`0x0073D830`/`0x0073D83C`: a `TurretCount > 0` transport keeps one unless
-/// it carries exactly one) and state 3's `cargo > keep` gate reads it
-/// (`0x0073D8C3`). Zero for every other object; hashed only when non-zero.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct UnloadKeep {
-    count: u32,
-}
-
-impl UnloadKeep {
-    /// The passengers kept aboard.
-    pub(crate) const fn count(self) -> u32 {
-        self.count
-    }
-}
+pub(crate) use vera20k_sim_world::sim::transport_unload_state::UnloadKeep;
 
 /// `DAT_008458D0`: `[4, 5, 6, 7, 0, 1, 2, 3]` — the octant the transport
 /// turns to so that its REAR faces the chosen exit cell.
@@ -298,7 +279,7 @@ fn pick_exit_octant(
 }
 
 /// The passenger's own `Can_Enter_Cell` (vtable `+0x1AC`,
-/// [`Simulation::foot_can_enter`]) at one exit-scan cell, called with no
+/// [`EntryReadContext::foot_can_enter`]) at one exit-scan cell, called with no
 /// previous cell and mode 1; zero is "may enter". Mode 1 changes no answer
 /// ([`EntryQueryMode`](crate::sim::movement::infantry_entry::EntryQueryMode)).
 /// The scans pass:
@@ -338,7 +319,7 @@ fn passenger_can_enter(
     };
     let cell = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain)
         .lookup((cell.0 as i16, cell.1 as i16));
-    foot_can_enter(
+    crate::sim::world::entry_reads(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
@@ -356,11 +337,9 @@ fn passenger_can_enter(
         resolved_terrain,
         overlays,
         ares_firestorm,
-        passenger_id,
-        cell,
-        args,
         rules,
     )
+    .foot_can_enter(passenger_id, cell, args)
     .is_ok_and(|code| code == 0)
 }
 
@@ -1534,8 +1513,10 @@ pub(crate) fn unit_mission_unload(
                     });
                 if let Some((entity, mut hot)) = sim.substrate.entities.hot_slot_mut(id) {
                     if turreted {
-                        entity.seldom.transport_unload_keep_count.count =
-                            if cargo == 1 { 0 } else { 1 };
+                        entity
+                            .seldom
+                            .transport_unload_keep_count
+                            .keep(if cargo == 1 { 0 } else { 1 });
                     }
                     //73D86C dispatches the active ILocomotion+4C owner.
                     // Jumpjet's (`0x0054B6E0`) snaps the body. VERA
@@ -1762,41 +1743,9 @@ pub(crate) fn mission_unload(
             } else if is_carryall(&sim.substrate.entities, &sim.interner, id, rules) {
                 // `0x004154E7..0x00415500`: a Carryall sets its cargo down
                 // between its Mark(UP) and Mark(DOWN).
-                foot_mark_remove(
-                    sim.playfield_bounds(),
-                    &mut sim.substrate,
-                    &sim.interner,
-                    &mut sim.lifecycle_test_events,
-                    &mut sim.map.zone_grid,
-                    &mut sim.map.path_grid,
-                    &sim.map.structure_navigation_cells,
-                    &mut sim.map.resolved_terrain,
-                    &mut sim.map.overlay_grid,
-                    id,
-                    rules,
-                    overlay_registry,
-                );
+                sim.foot_mark_remove(id, rules, overlay_registry);
                 sim.carryall_unload(id, rules, overlay_registry, effects);
-                foot_mark_put(
-                    sim.playfield_bounds(),
-                    sim.object_placement_scope_depth(),
-                    &mut sim.substrate,
-                    &sim.interner,
-                    &sim.session,
-                    &sim.fog,
-                    &mut sim.lifecycle_test_events,
-                    &mut sim.houses,
-                    &mut sim.map.zone_grid,
-                    &mut sim.map.path_grid,
-                    &sim.map.structure_navigation_cells,
-                    &mut sim.map.resolved_terrain,
-                    &mut sim.map.overlay_grid,
-                    &mut sim.power_states,
-                    &sim.trigger_runtime,
-                    id,
-                    rules,
-                    overlay_registry,
-                );
+                sim.foot_mark_put(id, rules, overlay_registry);
             } else {
                 let ejected = eject_from_aircraft(sim, rules, overlay_registry, id, effects);
                 // `0x00415544..0x00415548`: one that left is no Carryall's
@@ -2101,16 +2050,7 @@ fn eject_from_aircraft(
                 rules,
             ) == crate::sim::radio::RadioResponse::Roger
             {
-                crate::sim::radio::transmit_object_message_to_contact(
-                    &mut sim.substrate,
-                    &sim.interner,
-                    &sim.house_alliances,
-                    &sim.houses,
-                    &sim.ares_tunnels,
-                    &sim.terrain_objects,
-                    sim.map.resolved_terrain.as_ref(),
-                    sim.session.binary_frame(),
-                    &mut sim.lifecycle_test_events,
+                sim.transmit_object_message_to_contact(
                     aircraft_id,
                     crate::sim::radio::RadioMessage::TetherBack,
                     rules,

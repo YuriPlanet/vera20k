@@ -5,7 +5,7 @@
 //! Thin bridge in `vera20k-sim` for VERA AI's commander (`vera20k-sim-commander`).
 //!
 //! Owns the composition-root slots (`CommanderDriverSlot`,
-//! `CommanderProfilesSlot`, `KillWitnesses`), kill-witness accounting run
+//! `CommanderProfilesSlot`), the commander's tally of enemy losses
 //! during the object pass, and the small `player_can_build` / `is_refinery`
 //! checks used by `ai_unit_choice`. All commander planning and army logic
 //! lives above `vera20k-sim` in `vera20k-sim-commander`.
@@ -595,47 +595,24 @@ pub fn civilian_house(sim: &Simulation, rules: &RuleSet) -> Option<InternedId> {
     crate::sim::world::civilian_side_house(&sim.interner, &sim.houses, rules)
 }
 
-/// Whether `viewer` can see `entity` itself once its cell is in sight: a
-/// computer house tracks sight from its own units and has no client shroud
-/// plane.
-pub fn object_visible_on_known_cell(
-    sim: &Simulation,
+/// Classify a contact once before distributing the survey or loss report.
+/// Only concealed contacts need the individual observer's detection.
+pub fn needs_identification(entity: &GameEntity, invisible: bool) -> bool {
+    invisible || entity.cloak().is_some() || entity.active_disguise().is_some()
+}
+
+pub fn identified_by(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &crate::sim::vision::FogState,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
     entity: &GameEntity,
     rules: &RuleSet,
     viewer: InternedId,
 ) -> bool {
     crate::sim::world::object_visible_on_known_cell(
-        &sim.interner,
-        &sim.session,
-        &sim.fog,
-        &sim.house_alliances,
-        entity,
-        rules,
-        viewer,
-    )
-}
-
-/// The circle a hostile gap generator shrouds on a computer house's map.
-#[derive(Debug, Clone, Copy)]
-pub struct HostileGap(crate::sim::vision::GapGeneratorSource);
-
-impl HostileGap {
-    /// Whether the circle covers cell (`x`, `y`).
-    pub fn covers(self, x: i32, y: i32) -> bool {
-        self.0.covers(x, y)
-    }
-}
-
-/// The live gap `entity` shrouds on `viewer`'s map when it is hostile to
-/// `viewer`: the operating state, centre and radius a player's map uses.
-pub fn hostile_gap(
-    sim: &Simulation,
-    entity: &GameEntity,
-    viewer: InternedId,
-    rules: &RuleSet,
-) -> Option<HostileGap> {
-    sim.hostile_gap_for_viewer(entity, viewer, rules)
-        .map(HostileGap)
+        interner, session, fog, alliances, entity, rules, viewer,
+    ) && !entity.is_disguised_to(viewer, Some(fog), Some(alliances), interner)
 }
 
 /// Whether object `id` belongs to a team (`FootClass+0x5D4`).
@@ -651,534 +628,85 @@ pub fn infantry_deploying(entity: &GameEntity) -> bool {
         .is_some_and(|leaf| leaf.doing() == crate::sim::movement::infantry_action::DO_DEPLOY)
 }
 
-/// An enemy object's terminal death that active VERA AI commanders can
-/// fairly see as itself on a cell they know ([`kill_seen_by_commanders`]).
-/// Each of them credits it if one of its objects has the cell in sight, or
-/// its un-gapped Spy Satellite shows it ([`credit_witnessed_kills`]).
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct WitnessedKill {
-    victim: u64,
-    cell: (u16, u16),
-    cost: i64,
-    building: bool,
-    /// The commanders that see the death, in house order.
-    witnesses: Vec<InternedId>,
-    /// How many commander objects had fallen in the pass when it died
-    /// ([`KillWitnesses::fall`]); those that fell after it saw it.
-    fallen_before: usize,
-}
-
-/// An active commander's object with a `Sight=` that died in the object
-/// pass, where it fell: it saw the deaths the pass kept before its own.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct FallenSight {
-    owner: InternedId,
-    cell: (u16, u16),
-    sight: i32,
-}
-
-/// The deaths the live object pass leaves for its end (VERA-only,
-/// sim-scale). A commander credits a death that one of its objects has in
-/// sight; asking that as each death happened walked every object of the
-/// match once per death. The pass asks for all of its deaths together as it
-/// ends, in one walk, from where the objects then stand
-/// (`Simulation::advance_live_object_pass`), and from where the commanders'
-/// objects that died in the pass after a death fell. Who saw the dead object
-/// as itself is still decided as it dies. Outside the pass a death is
-/// credited as it happens. Never saved or hashed: the pass ends with none.
-#[derive(Debug, Clone, Default)]
-pub struct KillWitnesses {
-    batching: bool,
-    kills: Vec<WitnessedKill>,
-    fallen: Vec<FallenSight>,
-}
-
-impl KillWitnesses {
-    /// Keep the deaths from here until [`Self::take`].
-    pub(crate) fn begin(&mut self) {
-        debug_assert!(
-            !self.batching && self.kills.is_empty() && self.fallen.is_empty(),
-            "one pass keeps deaths at a time"
-        );
-        self.batching = true;
-    }
-
-    /// Stop keeping deaths, and hand over those kept and the commanders'
-    /// objects that fell among them.
-    pub(crate) fn take(&mut self) -> (Vec<WitnessedKill>, Vec<FallenSight>) {
-        self.batching = false;
-        (
-            std::mem::take(&mut self.kills),
-            std::mem::take(&mut self.fallen),
-        )
-    }
-
-    /// Keep `kill` for the end of the pass, or hand it back outside one.
-    pub(crate) fn keep(&mut self, mut kill: WitnessedKill) -> Option<WitnessedKill> {
-        if !self.batching {
-            return Some(kill);
-        }
-        kill.fallen_before = self.fallen.len();
-        self.kills.push(kill);
-        None
-    }
-
-    /// Inside the pass, keep where `victim` falls if it is an active
-    /// commander's object outside limbo with a `Sight=`: it saw the deaths
-    /// kept before its own, though the pass's end no longer finds it.
-    pub(crate) fn fall(
-        &mut self,
-        entities: &EntityStore,
-        interner: &StringInterner,
-        houses: &Houses,
-        rules: &RuleSet,
-        victim: u64,
-    ) {
-        if !self.batching {
-            return;
-        }
-        let Some((victim, status)) = entities.get_with_status(victim) else {
-            return;
-        };
-        let owner = victim.owner();
-        if status.in_limbo()
-            || !houses
-                .get(&owner)
-                .is_some_and(|house| !house.is_defeated() && house.plays_commander())
-        {
-            return;
-        }
-        let sight = interner
-            .object_type(victim.type_ref(), rules)
-            .map_or(0, |ty| ty.sight.max(0));
-        if sight > 0 {
-            self.fallen.push(FallenSight {
-                owner,
-                cell: (victim.position.rx(), victim.position.ry()),
-                sight,
-            });
-        }
-    }
-}
-
-/// An enemy object's actual terminal death, at the moment it occurs, as the
-/// active VERA AI commanders that can fairly see it see it (cloak, submerge
-/// and disguise respected): none for Original AI, VERA Normal/Easy, sales,
-/// morphs (`MCV`/`SMIN`), or mind-control owner changes.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "narrow owner inputs so record_kill does not hand the whole Simulation"
-)]
-pub(crate) fn kill_seen_by_commanders(
+/// Commanders observe terminal enemy losses across the map. A hidden or
+/// disguised unit still needs detection. Sales, conversions and temporary
+/// changes of allegiance are not losses.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn report_enemy_loss(
     entities: &EntityStore,
     interner: &StringInterner,
-    house_alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
     session: &ScenarioSession,
     fog: &crate::sim::vision::FogState,
-    houses: &Houses,
+    houses: &mut Houses,
     rules: &RuleSet,
-    victim_id: u64,
-) -> Option<WitnessedKill> {
-    use crate::map::entities::EntityCategory;
-
-    let commanders: Vec<InternedId> = houses
-        .order()
-        .iter()
-        .copied()
-        .filter(|id| {
-            houses
-                .get(id)
-                .is_some_and(|house| !house.is_defeated() && house.plays_commander())
-        })
-        .collect();
-    if commanders.is_empty() {
-        return None;
+    id: u64,
+) {
+    if !houses.values().any(|house| house.plays_commander()) {
+        return;
     }
-    let (victim, status) = entities.get_with_status(victim_id)?;
+    let Some((victim, status)) = entities.get_with_status(id) else {
+        return;
+    };
+    let building = victim.category() == crate::map::entities::EntityCategory::Structure;
     if status.in_limbo()
         || victim.tracking_facts().dont_score()
-        || (victim.category() == EntityCategory::Structure && victim.building_loss_index() == -1)
+        || (building && victim.building_loss_index() == -1)
+        || houses
+            .get(&victim.owner())
+            .is_none_or(|house| house.multiplay_passive())
     {
-        return None;
+        return;
     }
-    let victim_ty = interner.object_type(victim.type_ref(), rules)?;
-    if victim_ty.insignificant || victim_ty.wall {
-        return None;
-    }
-    let cost = i64::from(victim_ty.cost.max(0));
-    if cost <= 0 {
-        return None;
-    }
-    let victim_owner = victim.owner();
-    if houses
-        .get(&victim_owner)
-        .is_none_or(|house| house.multiplay_passive())
-    {
-        return None;
-    }
-    // The commanders that may witness the death: enemies of its owner that
-    // see its cell and see it as itself. Nothing below writes what these
-    // read: a witness changes only its own memory and army.
-    let witnesses: Vec<InternedId> = commanders
-        .into_iter()
-        .filter(|&owner| {
-            victim_owner != owner
-                && !house_alliances.is_allied(interner, owner, victim_owner)
-                && crate::sim::world::object_visible_on_known_cell(
-                    interner,
-                    session,
-                    fog,
-                    house_alliances,
-                    victim,
-                    rules,
-                    owner,
-                )
-                && !victim.is_disguised_to(owner, Some(fog), Some(house_alliances), interner)
-        })
-        .collect();
-    (!witnesses.is_empty()).then(|| WitnessedKill {
-        victim: victim_id,
-        cell: (victim.position.rx(), victim.position.ry()),
-        cost,
-        building: victim.category() == EntityCategory::Structure,
-        witnesses,
-        fallen_before: 0,
-    })
-}
-
-/// Each witness of each of `kills`, in order, credits the death when one of
-/// its live objects outside limbo has the cell within its `Sight=`, or one
-/// of its `fallen` that fell after the death had it within its own, or,
-/// with fog of war off, its Spy Satellite shows the cell outside an enemy's
-/// gap. A credited death leaves its memory, counts as destroyed, and moves
-/// its advancing wave's progress on when it fell near the wave.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "narrow owner inputs so record_kill does not hand the whole Simulation"
-)]
-pub(crate) fn credit_witnessed_kills(
-    entities: &EntityStore,
-    interner: &StringInterner,
-    house_alliances: &crate::sim::house_diplomacy::HouseAlliances,
-    session: &ScenarioSession,
-    houses: &mut Houses,
-    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    power_states: &crate::sim::power_system::PowerStates,
-    rules: &RuleSet,
-    kills: &[WitnessedKill],
-    fallen: &[FallenSight],
-) {
-    use crate::map::entities::EntityCategory;
-
-    let frame = session.binary_frame();
-    let fog_of_war = session.game_options().fog_of_war;
-    // One death asks one walk of the witnesses' objects; several share one
-    // walk and its buckets ([`SightIndex`]).
-    let index = match kills {
-        [] => return,
-        [_] => None,
-        _ => Some(SightIndex::of(entities, interner, rules, kills)),
+    let Some(ty) = interner.object_type(victim.type_ref(), rules) else {
+        return;
     };
-    // Lazy-collected live gap-generator structures for Spy Satellite checks,
-    // scanned at most once per pass instead of once per (kill × witness).
-    let mut gap_structures: Option<Vec<&GameEntity>> = None;
-    for kill in kills {
-        let death_cell = kill.cell;
-        let unit_sees = match &index {
-            Some(index) => kill
-                .witnesses
-                .iter()
-                .map(|&owner| index.sees(owner, death_cell))
-                .collect(),
-            None => witnesses_with_sight(entities, interner, rules, &kill.witnesses, death_cell),
+    if ty.insignificant || ty.wall || ty.cost <= 0 {
+        return;
+    }
+    let cell = (victim.position.rx(), victim.position.ry());
+    let cost = i64::from(ty.cost);
+    let check = needs_identification(victim, ty.invisible || (building && ty.invisible_in_game));
+    for (&owner, house) in houses.iter_mut() {
+        if !house.plays_commander()
+            || house.is_defeated()
+            || alliances.is_allied(interner, owner, victim.owner())
+            || (check && !identified_by(interner, session, fog, alliances, victim, rules, owner))
+        {
+            continue;
+        }
+        let Some(commander) = house.vera_commander_mut() else {
+            continue;
         };
-        let fell_after = fallen.get(kill.fallen_before..).unwrap_or_default();
-        for (&owner, &unit_sees) in kill.witnesses.iter().zip(&unit_sees) {
-            let unit_sees = unit_sees
-                || fell_after.iter().any(|source| {
-                    source.owner == owner
-                        && sight_reaches(source.cell, death_cell, source.sight, rules.ares())
-                });
-            // Without an object of its own that sees the death, a commander
-            // still sees it by its spy satellite, which shows the map when
-            // fog of war is off, unless an enemy's gap covers the cell.
-            let satellite = !fog_of_war
-                && houses
-                    .get(&owner)
-                    .is_some_and(|house| house.spy_sat_active());
-            if !unit_sees {
-                if !satellite {
-                    continue;
-                }
-                let gaps = gap_structures.get_or_insert_with(|| {
-                    entities
-                        .live_slots()
-                        .filter(|slot| {
-                            slot.category() == EntityCategory::Structure
-                                && !slot.status().in_limbo()
-                                && slot.hot().is_alive()
-                        })
-                        .filter_map(|slot| slot.entity())
-                        .filter(|entity| {
-                            interner
-                                .object_type(entity.type_ref(), rules)
-                                .is_some_and(|ty| ty.gap_generator)
-                        })
-                        .collect()
-                });
-                let gapped = gaps.iter().any(|&entity| {
-                    entity.owner() != owner
-                        && crate::sim::world::hostile_gap_for_viewer(
-                            entities,
-                            interner,
-                            house_alliances,
-                            power_states,
-                            resolved_terrain,
-                            frame,
-                            entity,
-                            owner,
-                            rules,
-                        )
-                        .is_some_and(|gap| {
-                            gap.covers(i32::from(death_cell.0), i32::from(death_cell.1))
-                        })
-                });
-                if gapped {
-                    continue;
-                }
-            }
-            let near_wave = houses
-                .get(&owner)
-                .and_then(|house| house.vera_commander())
-                .is_some_and(|commander| {
-                    commander.army.mode == Mode::Advance && {
-                        let (mut sx, mut sy, mut n) = (0i64, 0i64, 0i64);
-                        for &id in &commander.army.wave {
-                            if let Some((unit, core)) = entities.get_with_core(id)
-                                && core.is_alive()
-                                && !core.status().in_limbo()
-                                && unit.owner() == owner
-                            {
-                                sx += i64::from(unit.position.rx());
-                                sy += i64::from(unit.position.ry());
-                                n += 1;
-                            }
-                        }
-                        n > 0 && {
-                            let center = ((sx / n) as u16, (sy / n) as u16);
-                            distance_sq(death_cell, center) <= PROGRESS_CELLS * PROGRESS_CELLS
-                        }
-                    }
-                });
-            if let Some(commander) = houses
-                .get_mut(&owner)
-                .and_then(|house| house.vera_commander_mut())
+        commander.memory.objects.remove(&id);
+        commander.memory.destroyed += cost;
+        if !building {
+            commander.memory.destroyed_units += cost;
+        }
+        let army = &mut commander.army;
+        if army.mode != Mode::Advance {
+            continue;
+        }
+        let (mut sx, mut sy, mut count) = (0i64, 0i64, 0i64);
+        for &member in &army.wave {
+            if let Some((unit, core)) = entities.get_with_core(member)
+                && core.is_alive()
+                && !core.status().in_limbo()
+                && unit.owner() == owner
             {
-                commander.memory.objects.remove(&kill.victim);
-                commander.memory.destroyed += kill.cost;
-                if !kill.building {
-                    commander.memory.destroyed_units += kill.cost;
-                }
-                if near_wave {
-                    commander.army.progress_frame = frame;
-                    commander.army.progress_destroyed = commander.memory.destroyed;
-                }
+                sx += i64::from(unit.position.rx());
+                sy += i64::from(unit.position.ry());
+                count += 1;
+            }
+        }
+        if count > 0 {
+            let center = ((sx / count) as u16, (sy / count) as u16);
+            if distance_sq(cell, center) <= PROGRESS_CELLS * PROGRESS_CELLS {
+                army.progress_frame = session.binary_frame();
+                army.progress_destroyed = commander.memory.destroyed;
             }
         }
     }
-}
-
-/// Test a flat sight footprint without visiting every cell. Ares rings
-/// advance on the longer axis plus half the shorter axis, then apply
-/// the reveal walk's distance cut.
-#[inline]
-pub fn sight_reaches(source: (u16, u16), cell: (u16, u16), radius: i32, ares: bool) -> bool {
-    if !ares {
-        return distance_sq(source, cell) <= radius.saturating_mul(radius);
-    }
-    let radius = i32::from(crate::sim::vision::sight_radius(radius, true));
-    let dx = i32::from(source.0.abs_diff(cell.0));
-    let dy = i32::from(source.1.abs_diff(cell.1));
-    radius > 0
-        && dx.max(dy) + dx.min(dy) / 2 <= radius
-        && distance_sq(source, cell) < (radius + 1).pow(2)
-}
-
-/// Where the witnesses of several deaths have objects that see, from one
-/// walk of their objects: each witness's live objects outside limbo with a
-/// `Sight=`, in buckets of [`SightIndex::BUCKET`] cells a side. A cell asks
-/// the witness's sources in its own bucket and the eight around it, and its
-/// sources that see further than a bucket's side one by one, so it answers
-/// as a walk of the witness's objects does.
-struct SightIndex {
-    ares: bool,
-    /// The witnesses, sorted, each with its buckets (`rows[by][bx]`) and its
-    /// far-seeing sources.
-    owners: Vec<(InternedId, SightBuckets)>,
-}
-
-#[derive(Default)]
-struct SightBuckets {
-    rows: Vec<Vec<Vec<((u16, u16), i32)>>>,
-    far: Vec<((u16, u16), i32)>,
-}
-
-impl SightIndex {
-    const BUCKET: u16 = 16;
-
-    fn of(
-        entities: &EntityStore,
-        interner: &StringInterner,
-        rules: &RuleSet,
-        kills: &[WitnessedKill],
-    ) -> Self {
-        let mut owners: Vec<InternedId> = kills
-            .iter()
-            .flat_map(|kill| kill.witnesses.iter().copied())
-            .collect();
-        owners.sort_unstable();
-        owners.dedup();
-        let position = |owner: InternedId| owners.binary_search(&owner).ok();
-        let sources = entities.par_filter_map_of_owners(
-            |owner| position(owner).is_some(),
-            |id, entity| {
-                if entities
-                    .core_of(id)
-                    .is_none_or(|core| !core.is_alive() || core.status().in_limbo())
-                {
-                    return None;
-                }
-                let sight = interner
-                    .object_type(entity.type_ref(), rules)
-                    .map_or(0, |ty| ty.sight.max(0));
-                if sight <= 0 {
-                    return None;
-                }
-                Some((
-                    position(entity.owner())?,
-                    (entity.position.rx(), entity.position.ry()),
-                    sight,
-                ))
-            },
-        );
-        let mut buckets: Vec<SightBuckets> = std::iter::repeat_with(SightBuckets::default)
-            .take(owners.len())
-            .collect();
-        for (owner, cell, sight) in sources {
-            let buckets = &mut buckets[owner];
-            if sight > i32::from(Self::BUCKET) {
-                buckets.far.push((cell, sight));
-                continue;
-            }
-            let (bx, by) = (
-                usize::from(cell.0 / Self::BUCKET),
-                usize::from(cell.1 / Self::BUCKET),
-            );
-            if buckets.rows.len() <= by {
-                buckets.rows.resize_with(by + 1, Vec::new);
-            }
-            let row = &mut buckets.rows[by];
-            if row.len() <= bx {
-                row.resize_with(bx + 1, Vec::new);
-            }
-            row[bx].push((cell, sight));
-        }
-        Self {
-            ares: rules.ares(),
-            owners: owners.into_iter().zip(buckets).collect(),
-        }
-    }
-
-    /// Whether one of `owner`'s sources has `cell` within its sight.
-    fn sees(&self, owner: InternedId, cell: (u16, u16)) -> bool {
-        let Ok(found) = self
-            .owners
-            .binary_search_by_key(&owner, |&(owner, _)| owner)
-        else {
-            return false;
-        };
-        let buckets = &self.owners[found].1;
-        let reaches =
-            |&(source, sight): &((u16, u16), i32)| sight_reaches(source, cell, sight, self.ares);
-        let (bx, by) = (
-            usize::from(cell.0 / Self::BUCKET),
-            usize::from(cell.1 / Self::BUCKET),
-        );
-        buckets
-            .rows
-            .iter()
-            .take(by + 2)
-            .skip(by.saturating_sub(1))
-            .any(|row| {
-                row.iter()
-                    .take(bx + 2)
-                    .skip(bx.saturating_sub(1))
-                    .flatten()
-                    .any(reaches)
-            })
-            || buckets.far.iter().any(reaches)
-    }
-}
-
-/// For each of `witnesses`, in its order, whether it has a live object
-/// outside limbo whose `Sight=` reaches `death_cell`.
-///
-/// One walk of the objects answers every witness, and the worker pool shares
-/// it (VERA-only, sim-scale; answers unchanged): a kill in the scale battle
-/// has some 27 witnesses, a walk of its 23,000 objects for each of them took
-/// a quarter of the simulation thread's frame, and one walk on that thread
-/// alone still took a twelfth. Whether a witness sees does not depend on
-/// which of its objects is found first, so neither does the answer.
-fn witnesses_with_sight(
-    entities: &EntityStore,
-    interner: &StringInterner,
-    rules: &RuleSet,
-    witnesses: &[InternedId],
-    death_cell: (u16, u16),
-) -> Vec<bool> {
-    let mut by_owner: Vec<(InternedId, usize)> = witnesses
-        .iter()
-        .enumerate()
-        .map(|(index, &owner)| (owner, index))
-        .collect();
-    by_owner.sort_unstable();
-    debug_assert!(
-        by_owner.windows(2).all(|pair| pair[0].0 != pair[1].0),
-        "a house witnesses a death once"
-    );
-    let witness = |owner: InternedId| {
-        by_owner
-            .binary_search_by_key(&owner, |&(owner, _)| owner)
-            .ok()
-            .map(|found| by_owner[found].1)
-    };
-    let seeing = entities.par_filter_map_of_owners(
-        |owner| witness(owner).is_some(),
-        |id, entity| {
-            if entities
-                .core_of(id)
-                .is_none_or(|core| !core.is_alive() || core.status().in_limbo())
-            {
-                return None;
-            }
-            let sight = interner
-                .object_type(entity.type_ref(), rules)
-                .map_or(0, |ty| ty.sight.max(0));
-            let reaches = sight > 0
-                && sight_reaches(
-                    (entity.position.rx(), entity.position.ry()),
-                    death_cell,
-                    sight,
-                    rules.ares(),
-                );
-            reaches.then(|| witness(entity.owner())).flatten()
-        },
-    );
-    let mut sees = vec![false; witnesses.len()];
-    for index in seeing {
-        sees[index] = true;
-    }
-    sees
 }
 
 /// Setups and readings the commander's tests use; sim keeps the routines
@@ -1406,7 +934,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extended_sight_agrees_for_spawned_scout_and_witnesses() {
+    fn extended_sight_still_limits_the_players_map() {
         use crate::sim::arena_fixture::{OPEN_PLAYFIELD, clear_ground_ini, rival_arena_with_size};
 
         let mut rules = RuleSet::from_ini(&clear_ground_ini(
@@ -1435,216 +963,14 @@ mod tests {
             ((94, 63), false),
             ((85, 83), false),
         ];
-        let kills = cells.map(|(cell, _)| WitnessedKill {
-            victim: 0,
-            cell,
-            cost: 1,
-            building: false,
-            witnesses: vec![owner],
-            fallen_before: 0,
-        });
-        let index = SightIndex::of(&sim.substrate.entities, &sim.interner, &rules, &kills);
         for (cell, visible) in cells {
             assert_eq!(coverage.cells.contains(&cell), visible);
             assert_eq!(sim.fog.is_cell_visible(owner, cell.0, cell.1), visible);
-            assert_eq!(index.sees(owner, cell), visible);
-            assert_eq!(
-                witnesses_with_sight(
-                    &sim.substrate.entities,
-                    &sim.interner,
-                    &rules,
-                    &[owner],
-                    cell
-                ),
-                [visible]
-            );
         }
-        assert!(!sight_reaches((0, 0), (257, 0), i32::MAX, true));
     }
 
-    /// `witnesses_with_sight`'s one walk, and a [`SightIndex`] of several
-    /// deaths' witnesses, answer each witness as a walk of the objects for that
-    /// witness alone did: a live object of its own outside limbo whose `Sight=`
-    /// reaches the death cell, and nothing else. The index finds sources across
-    /// its buckets' edges and corners, and those that see further than a bucket.
     #[test]
-    fn sight_walks_and_indexes_answer_as_a_walk_per_witness() {
-        use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
-
-        let rules = RuleSet::from_ini(&clear_ground_ini(
-            "[Countries]\n0=Americans\n1=Russians\n\
-         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [VehicleTypes]\n0=MTNK\n1=BLND\n2=SPYV\n\
-         [MTNK]\nStrength=300\nCost=700\nSpeed=7\nSight=8\nOwner=Americans,Russians\n\
-         [BLND]\nStrength=300\nCost=700\nSpeed=7\nSight=0\nOwner=Americans,Russians\n\
-         [SPYV]\nStrength=300\nCost=700\nSpeed=7\nSight=20\nOwner=Americans,Russians\n",
-        ))
-        .unwrap();
-        let mut sim = rival_arena_with_size(&rules, 91, 64);
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
-        let russians = sim.interner.get("Russians").unwrap();
-        let americans = sim.interner.get("Americans").unwrap();
-
-        // Russians: a tank eight cells north of (30, 30), its Sight= reaching it
-        // exactly, and a blind tank beside it. Americans: a dead tank and a tank
-        // in limbo beside (30, 30), a blind tank on it, and a live tank nine
-        // cells east.
-        let _ = sim
-            .spawn_object("MTNK", "Russians", 30, 22, 0, &rules)
-            .unwrap();
-        let _ = sim
-            .spawn_object("BLND", "Russians", 31, 30, 0, &rules)
-            .unwrap();
-        let dead = sim
-            .spawn_object("MTNK", "Americans", 29, 30, 0, &rules)
-            .unwrap();
-        let limbo = sim
-            .spawn_object("MTNK", "Americans", 30, 31, 0, &rules)
-            .unwrap();
-        let _ = sim
-            .spawn_object("BLND", "Americans", 30, 30, 0, &rules)
-            .unwrap();
-        let far = sim
-            .spawn_object("MTNK", "Americans", 39, 30, 0, &rules)
-            .unwrap();
-        // For the index: an American that sees 20 cells, further than its
-        // buckets' side, and a Russian tank by the corner of four buckets.
-        let _ = sim
-            .spawn_object("SPYV", "Americans", 10, 55, 0, &rules)
-            .unwrap();
-        let _ = sim
-            .spawn_object("MTNK", "Russians", 33, 47, 0, &rules)
-            .unwrap();
-        sim.substrate
-            .entities
-            .health_mut_for_test(dead)
-            .unwrap()
-            .set_for_test(0);
-        sim.substrate
-            .entities
-            .status_mut_for_test(limbo)
-            .unwrap()
-            .lifecycle_mut_for_test()
-            .set_in_limbo_for_test(true);
-
-        let sees_alone = |sim: &Simulation, owner: InternedId, cell: (u16, u16)| {
-            sim.substrate.entities.iter_with_core().any(|(_, entity, core)| {
-                if !core.is_alive() || core.status().in_limbo() || entity.owner() != owner {
-                    return false;
-                }
-                let sight = sim
-                    .interner
-                    .object_type(entity.type_ref(), &rules)
-                    .map_or(0, |ty| ty.sight.max(0));
-                sight > 0
-                    && distance_sq((entity.position.rx(), entity.position.ry()), cell)
-                        <= sight * sight
-            })
-        };
-        let cells = [
-            (30, 30),
-            (39, 30),
-            (47, 30),
-            (30, 22),
-            (5, 5),
-            (25, 45),
-            (30, 55),
-            (31, 55),
-            (29, 49),
-            (40, 47),
-            (0, 0),
-            (63, 63),
-        ];
-        let check = |sim: &Simulation| {
-            for witnesses in [
-                vec![russians, americans],
-                vec![americans, russians],
-                vec![americans],
-                vec![russians],
-            ] {
-                // One index for every cell's death, as at a pass's end.
-                let kills: Vec<WitnessedKill> = cells
-                    .iter()
-                    .map(|&cell| WitnessedKill {
-                        victim: 0,
-                        cell,
-                        cost: 1,
-                        building: false,
-                        witnesses: witnesses.clone(),
-                        fallen_before: 0,
-                    })
-                    .collect();
-                let index = SightIndex::of(&sim.substrate.entities, &sim.interner, &rules, &kills);
-                for cell in cells {
-                    let sees = witnesses_with_sight(
-                        &sim.substrate.entities,
-                        &sim.interner,
-                        &rules,
-                        &witnesses,
-                        cell,
-                    );
-                    let alone: Vec<bool> = witnesses
-                        .iter()
-                        .map(|&owner| sees_alone(sim, owner, cell))
-                        .collect();
-                    assert_eq!(sees, alone, "cell {cell:?}, witnesses {witnesses:?}");
-                    let indexed: Vec<bool> = witnesses
-                        .iter()
-                        .map(|&owner| index.sees(owner, cell))
-                        .collect();
-                    assert_eq!(
-                        indexed, alone,
-                        "indexed: cell {cell:?}, witnesses {witnesses:?}"
-                    );
-                }
-                for owner in [russians, americans] {
-                    if !witnesses.contains(&owner) {
-                        assert!(
-                            cells.iter().all(|&cell| !index.sees(owner, cell)),
-                            "the index answers for its witnesses only"
-                        );
-                    }
-                }
-            }
-        };
-        let both = |sim: &Simulation, cell| {
-            witnesses_with_sight(
-                &sim.substrate.entities,
-                &sim.interner,
-                &rules,
-                &[americans, russians],
-                cell,
-            )
-        };
-        check(&sim);
-        // The cases are the ones meant: only the far tank sees for the
-        // Americans, at its own cell and eight cells east, and the Russians'
-        // tank sees (30, 30) at its Sight='s edge. The far-seeing American sees
-        // (30, 55) at its edge and not a cell further, and the Russian tank by
-        // the buckets' corner sees across it.
-        assert_eq!(both(&sim, (39, 30)), vec![true, false]);
-        assert_eq!(both(&sim, (47, 30)), vec![true, false]);
-        assert_eq!(both(&sim, (30, 30)), vec![false, true]);
-        assert_eq!(both(&sim, (30, 55)), vec![true, false]);
-        assert_eq!(both(&sim, (31, 55)), vec![false, false]);
-        assert_eq!(both(&sim, (29, 49)), vec![true, true]);
-        assert_eq!(both(&sim, (40, 47)), vec![false, true]);
-        sim.substrate
-            .entities
-            .health_mut_for_test(far)
-            .unwrap()
-            .set_for_test(0);
-        check(&sim);
-        assert_eq!(both(&sim, (39, 30)), vec![false, false]);
-        assert_eq!(both(&sim, (30, 30)), vec![false, true]);
-    }
-
-    /// Three commanders witness the same deaths, each by its own lights: one by an
-    /// object of its own in sight, one by its spy satellite unless an enemy's gap
-    /// covers the cell, and one with neither not at all.
-    #[test]
-    fn witness_kill_answers_each_commander_by_its_own_sight() {
+    fn vera_and_adaptive_see_remote_losses_through_gaps_but_exclude_allies() {
         use crate::rules::vera_ai::AiProfile;
         use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
         use crate::sim::combat::{KillCallback, KillSource};
@@ -1664,6 +990,7 @@ mod tests {
         ))
         .unwrap();
         let mut sim = rival_arena_with_size(&rules, 73, 64);
+        sim.fog = crate::sim::vision::FogState::new(64, 64);
         sim.intern_rule_type_ids(&rules);
         sim.resolve_type_handles(&rules);
         for name in ["Confederation", "Africans"] {
@@ -1676,7 +1003,12 @@ mod tests {
         for owner in [sighted, satellite, blind] {
             let house = sim.houses.get_mut(&owner).unwrap();
             house.set_difficulty_for_test(HouseDifficulty::Hard);
-            house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+            let profile = if owner == blind {
+                AiProfile::Adaptive
+            } else {
+                AiProfile::Vera
+            };
+            house.play_ai_profile(profile, &rules, 0, 0);
             assert!(house.plays_commander());
         }
         sim.houses
@@ -1685,7 +1017,7 @@ mod tests {
             .set_spy_sat_active_for_test(true);
         // The Russians' tank sees (52, 50) at its Sight='s edge, inside the
         // Americans' gap; (10, 55) is far from it and from the gap.
-        let watcher = sim
+        let _watcher = sim
             .spawn_object("MTNK", "Russians", 52, 42, 0, &rules)
             .unwrap();
         let _ = sim
@@ -1700,10 +1032,17 @@ mod tests {
                     .destroyed
             })
         };
-        let kill = |sim: &mut Simulation, cell: (u16, u16), frame: u32| {
+        let kill = |sim: &mut Simulation, cell: (u16, u16), frame: u32, cloaked: bool| {
             let tank = sim
                 .spawn_object("MTNK", "Americans", cell.0, cell.1, 0, &rules)
                 .unwrap();
+            if cloaked {
+                let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(frame as i32);
+                cloak.set_state_for_test(2);
+                sim.entity_mut_for_test(tank)
+                    .unwrap()
+                    .install_cloak(Some(Box::new(cloak)));
+            }
             sim.session.set_binary_frame_for_test(frame);
             sim.record_the_kill_by_warhead(
                 tank,
@@ -1715,83 +1054,32 @@ mod tests {
             sim.substrate.entities.remove(tank);
         };
 
-        kill(&mut sim, (52, 50), 100);
-        assert_eq!(
-            destroyed(&sim),
-            [700, 0, 0],
-            "in the gap: only the commander whose tank sees the death counts it"
-        );
-        kill(&mut sim, (10, 55), 110);
-        assert_eq!(
-            destroyed(&sim),
-            [700, 700, 0],
-            "out of sight and gap: only the commander with a spy satellite counts it"
-        );
-        // Inside the object pass two such deaths, on cells beside those, wait
-        // for its end, and then count as they did one at a time, from one walk
-        // of the witnesses' objects.
-        sim.kill_witnesses.begin();
-        kill(&mut sim, (52, 49), 120);
-        kill(&mut sim, (11, 55), 130);
-        assert_eq!(
-            destroyed(&sim),
-            [700, 700, 0],
-            "nothing counts before the end"
-        );
-        let (kills, fallen) = sim.kill_witnesses.take();
-        assert_eq!(kills.len(), 2);
-        assert!(fallen.is_empty());
-        credit_witnessed_kills(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.house_alliances,
-            &sim.session,
-            &mut sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            &sim.power_states,
+        kill(&mut sim, (52, 50), 100, false);
+        assert_eq!(destroyed(&sim), [700; 3]);
+        sim.session.game_options_mut_for_test().fog_of_war = true;
+        kill(&mut sim, (10, 55), 110, false);
+        assert_eq!(destroyed(&sim), [1400; 3]);
+        sim.install_house_alliances(
+            crate::sim::house_diplomacy::HouseAllianceAdmission::Admitted(
+                crate::map::houses::HouseAllianceMap::from([(
+                    "AFRICANS".to_string(),
+                    ["AMERICANS".to_string()].into(),
+                )]),
+            ),
             &rules,
-            &kills,
-            &fallen,
         );
-        assert_eq!(destroyed(&sim), [1400, 1400, 0]);
-        kill(&mut sim, (52, 48), 140);
-        assert_eq!(
-            destroyed(&sim),
-            [2100, 1400, 0],
-            "after the pass a death counts as it happens"
-        );
-        // The Russians' tank sees a death in the pass and then falls itself: it
-        // saw that death from where it fell, and not the one after its own.
-        sim.kill_witnesses.begin();
-        kill(&mut sim, (52, 47), 150);
-        sim.session.set_binary_frame_for_test(155);
-        sim.record_the_kill_by_warhead(
-            watcher,
-            KillSource::Techno(None),
-            KillCallback::Terminal,
-            -1,
-            UninitContext::new(&rules),
-        );
-        sim.substrate.entities.remove(watcher);
-        kill(&mut sim, (52, 46), 160);
-        let (kills, fallen) = sim.kill_witnesses.take();
-        assert_eq!(fallen.len(), 1, "the Russians' tank fell in the pass");
-        credit_witnessed_kills(
-            &sim.substrate.entities,
+        assert!(sim.house_alliances.is_allied(
             &sim.interner,
-            &sim.house_alliances,
-            &sim.session,
-            &mut sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            &sim.power_states,
-            &rules,
-            &kills,
-            &fallen,
-        );
-        assert_eq!(
-            destroyed(&sim)[0],
-            2800,
-            "the fallen tank saw the death before its own and not the one after"
-        );
+            blind,
+            sim.interner.get("Americans").unwrap()
+        ));
+        kill(&mut sim, (51, 49), 120, false);
+        assert_eq!(destroyed(&sim), [2100, 2100, 1400]);
+        // A satellite cannot identify a cloaked unit on its own.
+        sim.fog.sensors_add_at(sighted, (17, 53), 3);
+        assert!(sim.fog.has_sensor_for_house(sighted, 17, 53));
+        assert!(!sim.fog.has_sensor_for_house(satellite, 17, 53));
+        kill(&mut sim, (17, 53), 130, true);
+        assert_eq!(destroyed(&sim), [2800, 2100, 1400]);
     }
 }

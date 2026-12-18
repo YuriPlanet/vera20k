@@ -555,6 +555,7 @@ impl App {
             state.frontend.chrome.screen(),
             &state.match_state.sim_runtime,
             state.match_state.live_network.as_ref(),
+            state.match_state.paused(),
             &mut state.match_state.network_quality,
         );
         result
@@ -1537,7 +1538,7 @@ impl App {
         }
         let frame = sim.session().binary_frame();
         let frontier = live.committed_frontier();
-        if let Some((timing, recovering)) =
+        if let Some(inputs) =
             crate::app::match_runtime::sim_tick_driver::online_pacing_inputs(
                 platform,
                 frame_step,
@@ -1549,8 +1550,8 @@ impl App {
                 Instant::now(),
                 frame,
                 frontier,
-                timing,
-                recovering,
+                inputs.timing,
+                inputs.recovery.is_some(),
             )
         {
             return None;
@@ -4528,7 +4529,7 @@ impl App {
                 session.complete(
                     &state.platform,
                     &state.config,
-                    &state.renderer,
+                    &mut state.renderer,
                     &state.shell_art,
                     &frontend,
                     &state.dialogs,

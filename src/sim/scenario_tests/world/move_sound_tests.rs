@@ -151,17 +151,22 @@ fn npatch_a_magnetron_lifted_unit_plays_no_move_sounds_with(npatch: bool, fix: b
     sim.test_parts_mut().session
         .set_binary_frame_for_test(timeline["steps"][0]["frame"].as_u64().unwrap() as u32);
     sim.test_parts_mut().sound_events.clear_for_test();
-    { let __tp = sim.test_parts_owners_mut(); Simulation::tick_move_sound_after_process(
-        &*__tp.interner,
-        &*__tp.session,
-        __tp.main_rng,
-        __tp.substrate,
-        __tp.sound_events,
-        &*__tp.houses,
-        id,
-        body_before,
-        &rules,
-    ) };
+    {
+        let __tp = sim.test_parts_owners_mut();
+        Simulation::tick_after_motion(
+            &*__tp.interner,
+            &*__tp.session,
+            __tp.main_rng,
+            __tp.substrate,
+            __tp.sound_events,
+            &*__tp.houses,
+            id,
+            body_before,
+            false,
+            None,
+            &rules,
+        )
+    };
     assert!(
         sim.test_parts().sound_events.iter().all(|event| {
             !matches!(
@@ -244,42 +249,30 @@ fn visit(sim: &mut Simulation, rules: &RuleSet, id: u64, step: &Value, context: 
     sim.test_parts_mut().session
         .set_binary_frame_for_test(step["frame"].as_u64().unwrap() as u32);
     sim.test_parts_mut().sound_events.clear_for_test();
-    let body_before = sim.test_parts_mut().substrate.entities.body_frame_counter(id).unwrap().get();
-    let object = rules.object("SQD").unwrap();
+    let body_before = sim
+        .test_parts_mut()
+        .substrate
+        .entities
+        .body_frame_counter(id)
+        .unwrap()
+        .get();
     let (_, draws) = crate::sim::rng::trace_draws(|| {
-        let entities = sim.entities();
-        let (entity, status) = entities.get_with_status(id).unwrap();
-        let due = crate::sim::animation::foot_body_frame_due(
-            entity,
-            status,
-            entities.body_facing(id).unwrap(),
-            entities.attack_target_of(id).is_some(),
-            crate::sim::movement::SpeedRules::new(rules, &sim.test_parts().interner, &sim.test_parts().houses),
-            crate::sim::animation::FootBodyCadence {
-                walk_rate: object.walk_rate,
-                idle_rate: object.idle_rate,
-            },
-            object.hover_attack,
-            object.deploy_to_land,
-            0,
-            None,
-            sim.test_parts().session.binary_frame(),
-        );
-        crate::sim::animation::tick_foot_body_frame_counter(
-            sim.test_parts_mut().substrate.entities.body_frame_counter_mut(id).unwrap(),
-            due,
-        );
-        { let __tp = sim.test_parts_owners_mut(); Simulation::tick_move_sound_after_process(
-            &*__tp.interner,
-            &*__tp.session,
-            __tp.main_rng,
-            __tp.substrate,
-            __tp.sound_events,
-            &*__tp.houses,
-            id,
-            body_before,
-            rules,
-        ) };
+        {
+            let __tp = sim.test_parts_owners_mut();
+            Simulation::tick_after_motion(
+                &*__tp.interner,
+                &*__tp.session,
+                __tp.main_rng,
+                __tp.substrate,
+                __tp.sound_events,
+                &*__tp.houses,
+                id,
+                body_before,
+                true,
+                None,
+                rules,
+            )
+        };
     });
     assert_eq!(
         actor_state(sim, id),

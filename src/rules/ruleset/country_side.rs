@@ -582,6 +582,67 @@ impl RuleSet {
                 .unwrap_or(self.general.debris_conventional)
     }
 
+    /// Phobos `WarheadTypeExt::Parasite.CullingTarget`: victim classes that
+    /// take the parasite's instant-kill culling arm. The default is
+    /// `AffectedTarget::Infantry`, matching the stock `WhatAmI() == 0xF`
+    /// check; with the Phobos switch off the authored key is ignored.
+    pub fn parasite_culling_target_for(
+        &self,
+        warhead: &WarheadType,
+    ) -> crate::rules::phobos_crit::AffectedTarget {
+        if self.phobos() {
+            warhead.parasite_culling_target()
+        } else {
+            crate::rules::phobos_crit::AffectedTarget::INFANTRY
+        }
+    }
+
+    /// Phobos `Parasite.DisableParticleSystem`: the warhead's nullable value,
+    /// then `[CombatDamage]`, defaulting to false. The whole feature is off
+    /// while the Phobos switch is off.
+    pub fn parasite_disable_particle_system_for(&self, warhead: &WarheadType) -> bool {
+        self.phobos()
+            && warhead
+                .parasite_disable_particle_system()
+                .unwrap_or(self.combat_damage.parasite_disable_particle_system)
+    }
+
+    /// Phobos `Parasite.ParticleSystem`: the warhead's registered system,
+    /// then `[CombatDamage] DefaultSparkSystem`. With the Phobos switch off
+    /// the stock default remains.
+    pub fn parasite_particle_system_for<'a>(&'a self, warhead: &'a WarheadType) -> Option<&'a str> {
+        if self.phobos()
+            && let Some(name) = warhead.parasite_particle_system()
+        {
+            return Some(name);
+        }
+        self.combat_damage.default_spark_system.as_deref()
+    }
+
+    /// Phobos `Parasite.GrappleAnim`: the warhead's nullable animation, then
+    /// `[AudioVisual] Parasite.GrappleAnim`, then the stock `SQDG`. An authored
+    /// `none` suppresses the animation; an unregistered name is skipped as
+    /// `AnimTypeClass::FindIndex` returns -1. With the Phobos switch off only
+    /// the stock `SQDG` is consulted.
+    pub fn parasite_grapple_anim_for<'a>(&'a self, warhead: &'a WarheadType) -> Option<&'a str> {
+        let default = || {
+            self.has_anim_type(crate::rules::effect_asset_catalog::SQUID_GRAPPLE_ANIM)
+                .then_some(crate::rules::effect_asset_catalog::SQUID_GRAPPLE_ANIM)
+        };
+        let chosen = if !self.phobos() {
+            default()
+        } else {
+            match warhead.parasite_grapple_anim() {
+                Some(anim) => anim,
+                None => match self.general.parasite_grapple_anim.as_ref() {
+                    Some(anim) => anim.as_deref(),
+                    None => default(),
+                },
+            }
+        };
+        chosen.filter(|name| self.has_anim_type(name))
+    }
+
     /// Phobos `InfantryAutoDeploy`, resolved the way `InfantryClass::
     /// Approach_Target`'s hook resolves it: the TechnoType's own value, then
     /// `[General]`, defaulting to `false` (the retail YR behaviour). `true`

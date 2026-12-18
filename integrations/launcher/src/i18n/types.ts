@@ -511,6 +511,8 @@ export interface Translations {
     playersVsAi: string;
     aiTeamsN: (n: number) => string;
     freeForAll: string;
+    westEast: string;
+    northSouth: string;
     fillEasyAi: string;
     fillNormalAi: string;
     fillHardAi: string;
@@ -529,6 +531,8 @@ export interface Translations {
       fewAi: (n: number) => string;
       noFreeTeam: string;
       modeNeedsTeams: string;
+      mapStartsNeeded: string;
+      startsAligned: string;
     };
   };
   maps: Record<string, { name: string; author: string; desc: string }>;

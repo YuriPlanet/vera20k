@@ -627,7 +627,7 @@ mod tests {
         editor.set_search("crate".into(), str::to_owned);
         assert_eq!(editor.rows().len(), 2);
         assert!(editor.rows().iter().all(|row| !row.is_heading()));
-        editor.set_search("RightClickOrders".into(), str::to_owned);
+        editor.set_search("MinimapBeacons".into(), str::to_owned);
         assert_eq!(editor.rows().len(), 1);
         assert!(
             editor
@@ -645,16 +645,48 @@ mod tests {
     }
 
     #[test]
+    fn global_preferences_only_offer_visibility_in_the_editor() {
+        use OptionsControlKey::*;
+        let options = RetailOptionsProfile::default();
+        let session = SessionOptions::default();
+        let mut editor = PlayProfiles::default();
+        editor.open(None, None, &options, PlayProfilesReturn::Options);
+        for key in [
+            RightClickOrders,
+            MouseWheelZoom,
+            ScrollWheelQueue,
+            ShiftQueue,
+            WideMainMenu,
+        ] {
+            let element = UiElement::Options(key);
+            editor.set_search(key.as_str().into(), str::to_owned);
+            assert_eq!(editor.rows(), &[ProfileRow::Control(element, None)]);
+            for index in 0..=1 {
+                editor.select(index);
+                for edit in [ProfileEdit::Next, ProfileEdit::Previous, ProfileEdit::Reset] {
+                    assert!(editor.draft_edit(0, edit, &options, &session).is_none());
+                }
+                let (draft, change) = editor
+                    .draft_edit(0, ProfileEdit::Visibility, &options, &session)
+                    .unwrap();
+                assert_eq!(change, EditChange::VisibilityOnly);
+                assert!(draft.settings.is_empty());
+                assert_eq!(profile_menu_plan(&draft).shows(element), index == 0);
+            }
+        }
+    }
+
+    #[test]
     fn inactive_values_preview_the_personal_baseline_and_respect_explicit_settings() {
         let mut editor = PlayProfiles::default();
         let mut options = RetailOptionsProfile::default();
         let session = SessionOptions::default();
         options.tick_box(
-            crate::ui::main_menu_dialogs::options::LauncherCheckboxId::RightClickOrders,
+            crate::ui::main_menu_dialogs::options::LauncherCheckboxId::MinimapBeacons,
             true,
         );
         editor.open(None, None, &options, PlayProfilesReturn::Options);
-        let spec = setting_spec("RightClickOrders").unwrap();
+        let spec = setting_spec("MinimapBeacons").unwrap();
         let mut copy = editor
             .editing()
             .unwrap()

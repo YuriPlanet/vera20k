@@ -163,7 +163,7 @@ fn harvest_mission_step(
             snap.state,
             snap.rx,
             snap.ry,
-            snap.miner.cargo.len(),
+            snap.miner.cargo().len(),
             sim.substrate
                 .entities
                 .stage(snap.entity_id)

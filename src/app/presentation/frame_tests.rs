@@ -17,70 +17,74 @@ fn the_draw_record_stays_under_its_ceiling() {
     target_pointer_width = "64",
     not(any(feature = "phobos", feature = "debug-tools"))
 ))]
-// 824 since an SHP Unit's draw reads three more of its fields: the body's
-// current facing (`shp_body_facing`), the Foot occupation enable and
-// IsOnCarryall. Four bytes of state, one alignment step of the record.
-// 832 since the modules' looks and status amounts (`ModuleFacts`):
-// one pointer, the facts themselves boxed for the few objects that have any.
-// The Phobos shield (#5835) and AttachEffects (#5880) share one boxed record.
-// Custom insignia's current weapon slot and transport cargo also live in
-// `ModuleFacts`, so an object without them keeps the record's old size.
-// 856 since the upgrade crate levels by kind (`upgrades`, seven u16, read
-// for the symbols under every drawn unit): 14 bytes and the alignment.
-const CEILING: usize = 856;
+// Keep uncommon looks out of the hot record. A locomotor contributes one pose.
+const CEILING: usize = 352;
 
-/// A record is found by its stable id and a missing id is not.
 #[test]
-fn a_frame_finds_records_by_id() {
-    use crate::map::entities::EntityCategory;
-    use crate::sim::{combat::Health, game_entity::GameEntity};
-
+fn the_frame_captures_motion_only_for_the_traced_actor() {
+    use crate::app::match_runtime::sim_host::SimHost;
+    use crate::app::presentation::frame_cache::PresentationFrameCache;
+    use crate::sim::game_entity::GameEntity;
     let mut sim = Simulation::new();
-    let owner = sim.intern("Americans");
-    let tank = sim.intern("MTNK");
-    for id in [3, 7, 20] {
-        sim.entities_mut_for_test()
-            .insert_pair(GameEntity::new_at_frame_zero_for_test(
-                id,
-                10 + id as u16,
+    let mut unit = GameEntity::test_default(7, "MTNK", "Americans", 5, 6);
+    *sim.interner_mut_for_test() = crate::sim::intern::test_interner();
+    unit.locomotor = Some(
+        crate::sim::movement::locomotor::LocomotorState::for_test_kind(
+            crate::rules::locomotor_type::LocomotorKind::Drive,
+        ),
+    );
+    sim.entities_mut_for_test().insert(unit);
+    let mut host = SimHost::without_drivers_for_test();
+    host.install(Some(SimRuntime::from_simulation(sim)));
+    let mut cache = PresentationFrameCache::default();
+    let first = cache.frame(&host).unwrap();
+    assert!(first.traced.is_none());
+    cache.request(&host, false, false, Some(7));
+    let frame = cache.frame(&host).unwrap();
+    let (id, observation) = frame.traced.as_ref().unwrap();
+    assert_eq!((*id, observation.actor_type.as_str()), (7, "MTNK"));
+    assert_eq!(observation.locomotor.as_deref(), Some("Drive"));
+    cache.request(&host, false, false, Some(8));
+    assert!(cache.frame(&host).unwrap().traced.is_none());
+    assert!(frame.traced.is_some());
+}
+
+#[test]
+fn a_picture_keeps_the_shield_points_and_recovery_decision() {
+    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+    for (points, respawn, bar) in [(23, 0, true), (0, 1, true), (0, 0, false)] {
+        let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[VehicleTypes]\n0=TEST\n[TEST]\nStrength=200\nShieldType=S\n\
+             [ShieldTypes]\n0=S\n[S]\nStrength=100\nInitialStrength={points}\nRespawn={respawn}\n"
+        )))
+        .unwrap();
+        let mut sim = Simulation::new();
+        let owner = sim.intern("Americans");
+        sim.houses_mut_for_test()
+            .register(crate::sim::house_state::HouseState::new(
+                owner, 0, None, true, 0, 10,
+            ));
+        let id = sim
+            .construct_object_limbo_at_height(
+                "TEST",
+                "Americans",
+                10,
                 10,
                 0,
                 0,
-                owner,
-                Health::new(100),
-                tank,
-                EntityCategory::Unit,
-                0,
-                5,
-                false,
-            ));
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .unwrap();
+        let record = ObjectRecord::of_test_sim(&sim, &rules, id);
+        sim.entities_mut_for_test().remove(id).unwrap();
+        let (shield, ty) = record.shield(&rules).unwrap();
+        assert_eq!(ty.strength(), 100);
+        assert_eq!(
+            (shield.hp, shield.active, shield.shows_bar),
+            (points, points > 0, bar)
+        );
     }
-    let frame = PresentationFrame::of_test(&sim, crate::rules::ruleset::RuleSet::empty_for_test());
-    for id in [3, 7, 20] {
-        let record = frame.object(id).expect("captured");
-        assert_eq!(record.stable_id(), id);
-        assert!(!record.has_deploy_anim());
-        assert!(record.answers.phobos.is_none());
-        assert!(record.phobos_attach_effects().is_empty());
-        assert!(record.shield().is_none());
-    }
-    assert!(frame.object(8).is_none() && frame.object(21).is_none());
-}
-
-/// The slot index answers as a search of every id does: for ids in a dense
-/// run and far apart, and for ids before, between and past them.
-#[test]
-fn the_slot_index_answers_as_a_search_of_every_id() {
-    let ids = [5, 6, 7, 8, 300, 301, 4_000, 1_000_000];
-    let index = SlotIndex::of(&ids);
-    for id in [
-        0, 4, 5, 8, 9, 300, 302, 4_000, 999_999, 1_000_000, 1_000_001,
-    ] {
-        assert_eq!(index.slot(&ids, id), ids.binary_search(&id).ok(), "id {id}");
-    }
-    assert_eq!(index.slot(&ids, u64::MAX), None);
-    assert_eq!(SlotIndex::of(&[]).slot(&[], 5), None);
-    assert_eq!(SlotIndex::of(&[9]).slot(&[9], 9), Some(0));
 }
 
 /// The building walk lists exactly the Structure records, in stable-id
@@ -116,12 +120,40 @@ fn a_frame_lists_its_buildings_in_id_order() {
                 false,
             ));
     }
+    for (id, group) in [(3, 9), (20, 0), (25, 9)] {
+        sim.entities_mut_for_test()
+            .get_mut_for_test(id)
+            .unwrap()
+            .set_object_group_for_test(group);
+    }
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    sim.entities_mut_for_test()
+        .get_mut_for_test(20)
+        .unwrap()
+        .foot_speed
+        .stack_speed_crate(1.5);
     let frame = PresentationFrame::of_test(&sim, crate::rules::ruleset::RuleSet::empty_for_test());
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    assert_eq!(
+        frame.upgraded().map(|r| r.stable_id()).collect::<Vec<_>>(),
+        [20]
+    );
     let buildings: Vec<u64> = frame
         .structures()
         .map(|record| record.stable_id())
         .collect();
     assert_eq!(buildings, [7, 25]);
+    assert_eq!(frame.control_groups(), &sim.projected_control_groups());
+    assert_eq!(frame.control_groups()[0], [3, 25]);
+    assert_eq!(frame.control_groups()[1], [20]);
+    use crate::render::snapshot::SnapshotObject;
+    for record in frame.objects() {
+        let actor = sim.entities().get(record.stable_id()).unwrap();
+        let size = (actor.category() == EntityCategory::Structure)
+            .then(|| actor.seldom.type_facts.foundation().dimensions())
+            .map(|(w, h)| (u32::from(w), u32::from(h)));
+        assert_eq!(record.radar_foundation(), size);
+    }
 }
 
 /// The local player's build-area providers survive the presentation copy's
@@ -149,7 +181,8 @@ fn build_area_providers_survive_the_presentation_copy() {
     let owner = sim.intern("Americans");
     let other = sim.intern("Russians");
     let kind = sim.intern("GACNST");
-    sim.session_mut_for_test().set_current_house_for_test(Some(owner));
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(owner));
     let (mut yard, hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         10,
@@ -167,7 +200,8 @@ fn build_area_providers_survive_the_presentation_copy() {
     yard.seldom
         .type_facts
         .set_foundation_for_test("2x2".to_owned().into());
-    sim.entities_mut_for_test().insert_with_hot_for_test(yard, hot);
+    sim.entities_mut_for_test()
+        .insert_with_hot_for_test(yard, hot);
     sim.add_entity_occupancy(1);
 
     let expected = sim.build_area_provider_cells(&rules, owner);
@@ -181,18 +215,27 @@ fn build_area_providers_survive_the_presentation_copy() {
     let inactive = cache.frame(&host).unwrap();
     assert!(inactive.build_area_provider_cells(owner).is_empty());
 
-    cache.capture_build_area(&host, true);
+    cache.request(&host, true, false, None);
     let frame = cache.frame(&host).unwrap();
     assert_eq!(frame.build_area_provider_cells(owner), expected);
     assert!(frame.build_area_provider_cells(other).is_empty());
     let prep = cache.prepare_lend(&mut host);
     assert!(host.lend_prepared(Box::new(|_| Box::new(())), prep));
-    assert_eq!(cache.frame(&host).unwrap().build_area_provider_cells(owner), expected);
+    assert_eq!(
+        cache.frame(&host).unwrap().build_area_provider_cells(owner),
+        expected
+    );
     assert!(host.take_job_result().is_some());
 
-    cache.capture_build_area(&host, false);
+    cache.request(&host, false, false, None);
     host.write_sim(crate::app::match_runtime::sim_host::SimWrite::Command);
-    assert!(cache.frame(&host).unwrap().build_area_provider_cells(owner).is_empty());
+    assert!(
+        cache
+            .frame(&host)
+            .unwrap()
+            .build_area_provider_cells(owner)
+            .is_empty()
+    );
 }
 
 /// The line walks visit exactly the records that can draw a tactical line
@@ -210,7 +253,7 @@ fn a_frame_lists_the_objects_that_can_draw_a_line() {
     let owner = sim.intern("Americans");
     let tank = sim.intern("MTNK");
     for id in [3, 7, 12, 20, 25] {
-        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             10 + id as u16,
             10,
@@ -225,11 +268,11 @@ fn a_frame_lists_the_objects_that_can_draw_a_line() {
             false,
         );
         match id {
-            7 => entity.seldom.selection.set_selected_for_test(true),
+            7 => hot.set_selected_for_test(true),
             12 => entity.set_capture_manager_for_test(Box::new(
                 CaptureManagerState::with_victims_for_test(1, false, &[25]),
             )),
-            25 => entity.seldom.mind_control = MindControlLink::controlled_by_for_test(12),
+            25 => *entity.seldom.mind_control = MindControlLink::controlled_by_for_test(12),
             _ => {}
         }
         sim.entities_mut_for_test().insert_pair((entity, hot));
@@ -247,7 +290,8 @@ fn a_frame_lists_the_objects_that_can_draw_a_line() {
     assert!(detected.may_draw_a_line());
     let mut designating = frame.object(20).expect("captured").clone();
     let origin = crate::sim::components::DriveCoord { x: 0, y: 0, z: 0 };
-    designating.place.airstrike_designation = Some(AirstrikeDesignation {
+    assert!(!designating.details.is_stored());
+    designating.details.airstrike_designation = Some(AirstrikeDesignation {
         coords: [origin; 2],
         color: [0; 3],
     });
@@ -354,7 +398,10 @@ fn ares_alpha_shapes_capture_visibility_and_facing_frame_for_presentation_copy()
         .cloak()
         .expect("cloak state");
     assert_eq!(cloak.state(), 1, "vehicle is actively cloaking");
-    assert!(cloak.depth() > 0, "cloak progress has left normal visibility");
+    assert!(
+        cloak.depth() > 0,
+        "cloak progress has left normal visibility"
+    );
 
     let binary_frame = sim.session().binary_frame();
     sim.entities_mut_for_test()
@@ -364,11 +411,10 @@ fn ares_alpha_shapes_capture_visibility_and_facing_frame_for_presentation_copy()
     {
         let mut disguise = DisguiseRuntime::new(binary_frame);
         disguise.acquire(binary_frame, None, None);
-        sim.entities_mut_for_test()
+        *sim.entities_mut_for_test()
             .get_mut_for_test(disguised)
             .unwrap()
-            .seldom
-            .disguise = Some(disguise);
+            .disguise_mut_for_test() = disguise;
     }
     assert!(
         !sim.entities()
@@ -424,7 +470,8 @@ fn translucent_fog_concealment_captures_multi_cell_building_fog_for_presentation
     let viewer = sim.intern("Americans");
     let enemy = sim.intern("Russians");
     let ally = sim.intern("French");
-    sim.session_mut_for_test().set_current_house_for_test(Some(viewer));
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(viewer));
     sim.session_mut_for_test()
         .game_options_mut_for_test()
         .fog_of_war = true;
@@ -452,10 +499,34 @@ fn translucent_fog_concealment_captures_multi_cell_building_fog_for_presentation
             ))
     };
     let enemy_unit = insert(&mut sim, 1, 3, 3, enemy, "HTNK", EntityCategory::Unit);
-    let enemy_bldg = insert(&mut sim, 5, 3, 3, enemy, "NAPOWR", EntityCategory::Structure);
-    let own_bldg = insert(&mut sim, 2, 3, 3, viewer, "GAPOWR", EntityCategory::Structure);
+    let enemy_bldg = insert(
+        &mut sim,
+        5,
+        3,
+        3,
+        enemy,
+        "NAPOWR",
+        EntityCategory::Structure,
+    );
+    let own_bldg = insert(
+        &mut sim,
+        2,
+        3,
+        3,
+        viewer,
+        "GAPOWR",
+        EntityCategory::Structure,
+    );
     let ally_bldg = insert(&mut sim, 3, 3, 3, ally, "GAPOWR", EntityCategory::Structure);
-    let big_enemy = insert(&mut sim, 4, 6, 6, enemy, "NACNST", EntityCategory::Structure);
+    let big_enemy = insert(
+        &mut sim,
+        4,
+        6,
+        6,
+        enemy,
+        "NACNST",
+        EntityCategory::Structure,
+    );
     sim.entities_mut_for_test()
         .get_mut_for_test(big_enemy)
         .unwrap()
@@ -488,20 +559,40 @@ fn translucent_fog_concealment_captures_multi_cell_building_fog_for_presentation
 
     let frame = cache.frame(&host).expect("captured frame");
     assert!(
-        frame.object(enemy_unit).unwrap().seen.translucent_fog_concealed,
+        frame
+            .object(enemy_unit)
+            .unwrap()
+            .seen
+            .translucent_fog_concealed,
         "enemy unit outside current sight is concealed"
     );
     assert!(
-        frame.object(enemy_bldg).unwrap().seen.translucent_fog_concealed,
+        frame
+            .object(enemy_bldg)
+            .unwrap()
+            .seen
+            .translucent_fog_concealed,
         "fogged enemy building at explored cell is concealed"
     );
     assert!(
-        !frame.object(own_bldg).unwrap().seen.translucent_fog_concealed
-            && !frame.object(ally_bldg).unwrap().seen.translucent_fog_concealed,
+        !frame
+            .object(own_bldg)
+            .unwrap()
+            .seen
+            .translucent_fog_concealed
+            && !frame
+                .object(ally_bldg)
+                .unwrap()
+                .seen
+                .translucent_fog_concealed,
         "own and allied buildings are never concealed"
     );
     assert!(
-        !frame.object(big_enemy).unwrap().seen.translucent_fog_concealed,
+        !frame
+            .object(big_enemy)
+            .unwrap()
+            .seen
+            .translucent_fog_concealed,
         "2x2 enemy building stays visible while any footprint cell is explored and unfogged"
     );
 
@@ -515,7 +606,11 @@ fn translucent_fog_concealment_captures_multi_cell_building_fog_for_presentation
     host.ensure_presentation_copy();
     let frame = cache.frame(&host).expect("recaptured frame");
     assert!(
-        frame.object(big_enemy).unwrap().seen.translucent_fog_concealed,
+        frame
+            .object(big_enemy)
+            .unwrap()
+            .seen
+            .translucent_fog_concealed,
         "2x2 enemy building conceals once every footprint cell is fogged"
     );
 
@@ -531,10 +626,26 @@ fn translucent_fog_concealment_captures_multi_cell_building_fog_for_presentation
     cache.ensure_frame(&mut host);
     host.ensure_presentation_copy();
     let frame = cache.frame(&host).expect("recaptured frame after defeat");
-    assert!(!frame.object(enemy_unit).unwrap().seen.translucent_fog_concealed);
-    assert!(!frame.object(enemy_bldg).unwrap().seen.translucent_fog_concealed);
     assert!(
-        frame.object(big_enemy).unwrap().seen.translucent_fog_concealed,
+        !frame
+            .object(enemy_unit)
+            .unwrap()
+            .seen
+            .translucent_fog_concealed
+    );
+    assert!(
+        !frame
+            .object(enemy_bldg)
+            .unwrap()
+            .seen
+            .translucent_fog_concealed
+    );
+    assert!(
+        frame
+            .object(big_enemy)
+            .unwrap()
+            .seen
+            .translucent_fog_concealed,
         "ground shroud at shrouded anchor cell still conceals after FogOfWar drops"
     );
 }

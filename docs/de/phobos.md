@@ -88,6 +88,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Laser-Z-Anpassung](phobos-laser-z-adjust.md) (`[AudioVisual] LaserZAdjust`, `[WeaponType] LaserZAdjust`)
 - [Landeanimationen und Drehung beim Absturz](phobos-fly-landing-and-crash-spin.md)
 - [Steigflug und Drehung von Jumpjets](phobos-jumpjet-climb.md)
+- [Sprengkopf-Overrides für Jumpjet-Eigenschaften](phobos-jumpjet-overrides.md)
 - [Ziel beim Bewegen beibehalten](phobos-keep-target-on-move.md)
 - [Sprengkopfanimationen](phobos-warhead-animation.md)
 - [Sprengkopf-Auslösebedingungen](phobos-warhead-trigger-conditions.md) (Gesundheitsgrenzen, Rang, neutrale Ziele und `EffectsRequireVerses`)
@@ -171,6 +172,9 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Screen-Shake nur lokal](phobos-local-screen-shake.md) (`ShakeIsLocal` pro Sprengkopf und weltweit)
 - [Trümmeranimationen und -grenzen für Sprengköpfe](phobos-warhead-debris-anims.md) (`DebrisAnims`, `Debris.Conventional`, `DebrisTypes.Limit` und `DebrisMinimums` pro Sprengkopf sowie global `Debris.Conventional`)
 - [Kippamplituden für Sprengköpfe](phobos-rocker-amplitude.md) (`Rocker.AmplitudeMultiplier` und `Rocker.AmplitudeOverride` pro Sprengkopf)
+- [Sprengkopf-Overrides für Jumpjet-Eigenschaften](phobos-jumpjet-overrides.md) (neun nullbare `Jumpjet*`-Tasten pro Sprengkopf, angewendet beim Jumpjet-Anheben der Magnetron-Art)
+- [Parasiten-Grapple und Partikel-Overrides](phobos-parasite-grapple.md) (`Parasite.GrappleAnim`, `Parasite.ParticleSystem`, `Parasite.DisableParticleSystem` und `Parasite.CullingTarget`, global und pro Sprengkopf)
+- [Temporal-Schaden und Psychedelic-Stapelung](phobos-temporal-psychedelic.md) (`Temporal.ApplyVersus`, `Temporal.ApplyMultiplier`, `Damage.Deployed` und `Psychedelic.StackingMode`, global und pro Sprengkopf)
 - [Frachtflugzeug-Flag](phobos-is-a-loaner.md) (`IsALoaner` pro AircraftType ersetzt die Originalentscheidung bei UnLimbo)
 - [Airstrike flare](phobos-airstrike-flare.md) (`LaserTargetColor` und `AirstrikeLineColor` pro TechnoType und die Zeilentiefenkorrektur)
 - [AttachEffect](phobos-attach-effect.md) (`[AttachEffectTypes]` Katalog, Sprengkopf- und TechnoType-Anhängelisten, Stat-Multiplikatoren, Tönung, Ablegebedingungen, Waffen ablaufen/vergelten/reflektieren und die waffenseitigen Tore)
@@ -190,6 +194,12 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Waffenkampf-Schlüssel](phobos-weapon-keys.md) (`ROF.RandomDelay`-Bereich, `DiskLaser.Radius`, `Bolt.Disable1..3`/`Bolt.Arcs` und `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`)
 - [Sprengkopf-Blitzregeln und Kampflicht](phobos-warhead-combat-light.md) (`[AudioVisual]` und pro Sprengkopf `CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`, dazu `CombatLightChance` und `CLIsBlack`)
 - [FireOnce-Reset, Ladegeschwindigkeit des Ladeturms und Auswurf von Flugzeugpassagieren](phobos-fireonce-charge-kick.md) (`FireOnce.ResetSequence`, `ChargeTurret.Delays` und `KickOutPassengers` mit `[General] AircraftWeapon.KickOutPassengers`)
+- [Verzögerte automatische Angriffe auf ferngesteuerte Einheiten](phobos-mind-control-threat-delay.md) (`[General]` und pro Warhead `MindControl.ThreatDelay`)
+- [Nonprovocative-Warheads](phobos-nonprovocative-warheads.md) (`[Warhead] Nonprovocative`)
+- [Berserk auf Verbündete](phobos-allow-berzerk-on-allies.md) (`[CombatDamage] AllowBerzerkOnAllies`)
+- [Feuer-Kinderanimationen und Trümmer-Wasseraufprall](phobos-anim-fire-and-water.md) (`SmallFire*`/`LargeFire*` für `Scorch=`/`Flamer=`, `FireAnimDisallowedLandTypes`, `ConstrainFireAnimsToCellSpots`, `AttachFireAnimsToParent` sowie `ExplodeOnWater`, `Warhead.Detonate`, `WakeAnim`, `SplashAnims*` und `ExtraShadow`)
+- [Animationswaffen, Schaden und Anhängen](phobos-animation-weapon-attach.md) (`Animation.Weapon=`, Phobos-`Damage.*`-Schlüssel, `AttachedAnimPosition=` und `Layer.UseObjectLayer=`)
+- [Krater-Erzzerstörung und unabhängiger Animationsbericht](phobos-anim-crater-sound.md) (`[General] AnimCraterDestroyTiberium`, `Crater.DestroyTiberium` pro Animation und `DetachedReport`)
 
 <a id="reference-only"></a>
 ## Nur zur Referenz

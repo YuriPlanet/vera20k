@@ -198,25 +198,33 @@ Left:
 ## Status: phase 1 camera
 
 - **One zoom model.** `ViewDistanceTier`, `cycle_view_distance` and replay's
-  `apply_zoom` are gone; `camera::wheel_zoom(input, lines)` serves the live
+  `apply_zoom` are gone; `camera::wheel_zoom` serves the live
   wheel (with `MouseWheelZoom=` on, cursor over the battlefield) and replay
   alike. Each notch multiplies `zoom_target` by 2^(1/4) (four notches double
   it); trackpad pixel deltas already arrive as fractional lines (`/ 30`,
   clamped to ±3), so they zoom by the same factor per line.
-- **Anchor: the cursor.** The world point under the cursor stays under it while
-  `animate_zoom` eases (`ZOOM_EASE` 0.35 a frame, snap at 0.002), as a 3D
-  camera dollies toward its aim. The cursor and the stored camera share the
+- **Motion** A critically damped spring moves in log scale. From rest it
+  covers 90% of the distance in about 140 ms. Further clicks carry the
+  current velocity. Each event advances the previous target to its own
+  timestamp, even when several arrive between draws. A reverse click that
+  would still leave the camera moving
+  the wrong way starts from the displayed scale. Live play, replay and
+  spectator catch-up use elapsed time. Exact capture polls use 16 ms steps.
+  Loading a view or pinching sets the distance directly and clears momentum.
+- **Anchor** The world point under the cursor stays there as the camera moves
+  unless it reaches a map limit. The cursor and the stored camera share the
   frame's corner, so `cursor / zoom + camera` is that point in any layout.
   The resets (middle button, wheel zoom turned off, a capture's `wheel_zoom`,
   HD art's start) ease around the battlefield's centre
   (`ease_zoom_around`), the middle button and turning it off back to 1.
-- **Range** `MIN_ZOOM` 0.5 ..= `MAX_ZOOM` 4 (was 0.25..4 for replays and
-  tiers 2/3..2 live), continuous. `constrain_zoom_to_texture` still raises
-  the minimum so `frame / zoom` fits one A texture (only above a
-  `limit / 2` frame). Saved games keep their float zoom: any positive zoom up
-  to 4 loads (replays and the HD capture zoom reached 0.25) and the restore
-  clamps it into the range; the options only store the `MouseWheelZoom=` bool, so there
-  is no tier to migrate.
+- **Range** The wheel and touch pinch stop one notch past the point where
+  the playable map fits the tactical viewport. On the limiting axis the map
+  fills about 84% of the view. A small map never forces a zoom above 1.
+  The absolute range is 1/128 to 4. The camera checks the current playable
+  rectangle, including after loading a save, resizing the viewport or a
+  mission expanding the map. A fully visible axis stays centred. At other
+  distances below 1 a pan can expose a narrow border. The game masks the
+  space beyond the map in black after the world layers and before the HUD.
 - **Input stays in frame pixels / wheel zoom.** Every CPU screen-world
   conversion (`screen_point_to_world`, band box, spawn pointer, planning
   points, touch pan) is `frame_px / zoom_level + camera`, correct at any
@@ -226,15 +234,15 @@ Left:
   camera maps world `w` to window `origin + (w - camera) * zoom_level * scale`
   with `camera` = `input.camera_*` (world at the frame's corner) and
   `origin`, `scale` the same `ZoomGeometry` the cursor uses.
-- **A plane.** Sized `ceil(frame / zoom_level)`; it must keep being given the
-  frame size and the wheel zoom (the clamp's pair), not the window and the
-  product, or the float ratio can land one texel over the texture limit the
-  clamp checked (an assert). During an ease the plane is reallocated each
-  frame its size changes, as with the tiers.
-- **Tools.** `presentation.wheel_zoom` takes any view distance 0.25..2
-  (1 / the zoom range); old profiles' 0.8, 1, 1.25, 1.5 keep working. The
-  capture eases to it around the centre and checks it settled.
-  `VERA20K_HD_CAPTURE_ZOOM` clamps to 50..400.
+- **A plane.** The shroud normally keeps a texel per world pixel. Below
+  0.5 effective zoom, or when that plane would exceed the GPU's texture
+  limit, the compositor samples the visible world at the output pixel
+  centres. Cells and glows share the world camera's grid and the plane stays
+  the size of the composition. This also keeps full-map views on a single
+  texture on smaller GPUs.
+- **Tools.** `presentation.wheel_zoom` takes the reciprocal of the requested
+  zoom. The capture checks the settled distance against the request.
+  `VERA20K_HD_CAPTURE_ZOOM` remains a separate HD art aid at 50..400%.
 
 ## Status: phase 2 HD art
 
@@ -421,7 +429,7 @@ draw samples the level its camera needs, at every zoom (1 and below too).
 
 - **One page.** A sprite-atlas picture page is `picture_atlas::PicturePage`:
   premultiplied encoded colour with mip levels down to one texel per game
-  pixel plus `ZOOM_OUT_LEVELS` (1, for `MIN_ZOOM` 0.5), its level-0 index
+  pixel plus `ZOOM_OUT_LEVELS` (1, reused for distant views), its level-0 index
   plane and, with house-colour frames, its house layer. 1x art's page is
   its game pixels with the zoom-out level. Pages of one page scale each,
   `PAGE_GAP` (2) empty game pixels around every frame, sides a multiple of

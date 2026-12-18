@@ -41,7 +41,7 @@
 //! a zero displacement holds the mover where it is. A step into another cell
 //! checks that cell only (not the cells crossed, as RFC 9's projectile
 //! rule): it must be on the map, the mover must not be on a bridge deck,
-//! and its own Can_Enter_Cell (`Simulation::mover_can_enter`, the Unit
+//! and its own Can_Enter_Cell (`EntryReadContext::mover_can_enter`, the Unit
 //! `0x0073F0A0` / Infantry `0x0051BF90` receiver with the locomotor check)
 //! must answer 0 (free). Otherwise the mover stays (and a push ends). An
 //! accepted step lifts the mover's mark (Mark(UP)), writes the Location
@@ -116,7 +116,6 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
-use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::complete_pending_order;
 use crate::sim::movement::foot_current_coordinate;
 use crate::sim::movement::foot_mark::foot_mark_put;
@@ -134,7 +133,6 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
-use crate::sim::world::mover_can_enter;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation};
 
 /// The longest `Push`, in leptons (eight cells).
@@ -326,33 +324,7 @@ impl Simulation {
                 return Ok(None);
             };
             if step.flags & MoveStep::STOP != 0 {
-                assign_null_destination(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    self.map.zone_grid.as_ref(),
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    self.map.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.ares_tunnels,
-                    &self.trigger_runtime,
-                    id,
-                    rules,
-                );
+                self.assign_null_destination(id, rules);
                 self.apply_call_follow_ups(rules, effects);
             }
             if step.flags & MoveStep::FACING != 0
@@ -495,7 +467,7 @@ fn module_ground_step(
         if !on_map || on_bridge {
             return stay;
         }
-        let entry = mover_can_enter(
+        let entry = crate::sim::world::entry_reads(
             playfield_bounds,
             object_placement_scope.depth(),
             &substrate.occupancy,
@@ -513,11 +485,13 @@ fn module_ground_step(
             map.resolved_terrain.as_ref(),
             map.overlay_grid.as_ref(),
             ares_firestorm,
+            rules,
+        )
+        .mover_can_enter(
             id,
             to_cell,
             InfantryEntryArgs::REPAIR,
             EntryQueryMode::CheckLocomotor,
-            rules,
         );
         if entry != Ok(0) {
             return stay;

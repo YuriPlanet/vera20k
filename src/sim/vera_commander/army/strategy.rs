@@ -264,11 +264,7 @@ pub(in super::super) fn assess(
     if plan.approach == Approach::LastStand {
         return;
     }
-    let strength = |ty, hp: i32| {
-        profiles.get(ty).map_or(0, |p| {
-            i64::from(p.cost.max(0)) * i64::from(hp.clamp(0, p.hp.max(1))) / i64::from(p.hp.max(1))
-        })
-    };
+    let strength = |ty, hp| profiles.get(ty).map_or(0, |p| p.value(hp));
     let mut outlook = Outlook {
         repulsed: state.distrust >= 20 || !state.stalled.is_empty(),
         ..Default::default()
@@ -321,7 +317,6 @@ pub(in super::super) fn assess(
     }
     for ally in &view.allies {
         if near_base(view, ally.cell)
-            && view.sight.sees(ally.cell)
             && let Some(p) = profiles.get(ally.type_id)
             && p.kind.fights()
         {
@@ -339,11 +334,27 @@ pub(in super::super) fn assess(
             }
         }
     }
+    // An army can include units from several houses. Resolve its owners
+    // once instead of looking up every member for every enemy building.
+    let mut deployments = BTreeMap::<_, Vec<_>>::new();
+    for group in &state.groups {
+        if group.value < 2500 || view.frame.saturating_sub(group.seen) > 150 {
+            continue;
+        }
+        for id in &group.members {
+            if let Some(unit) = memory.objects.get(id) {
+                let places = deployments.entry(unit.owner).or_default();
+                if places.last() != Some(&group.cell) {
+                    places.push(group.cell);
+                }
+            }
+        }
+    }
     for contact in memory.objects.values() {
         let Some(p) = profiles.get(contact.type_id) else {
             continue;
         };
-        let value = strength(contact.type_id, contact.hp);
+        let value = p.value(contact.hp);
         if p.kind.fights() {
             outlook.enemy += value;
         } else if p.kind == Kind::Defense {
@@ -352,16 +363,10 @@ pub(in super::super) fn assess(
             outlook.intact_front = true;
             if view.frame.saturating_sub(contact.seen) < 300
                 && !outlook.exposed
-                && state.groups.iter().any(|g| {
-                    g.value >= 2500
-                        && view.frame.saturating_sub(g.seen) <= 150
-                        && distance_sq(g.cell, contact.cell) > 40 * 40
-                        && g.members.iter().any(|id| {
-                            memory
-                                .objects
-                                .get(id)
-                                .is_some_and(|c| c.owner == contact.owner)
-                        })
+                && deployments.get(&contact.owner).is_some_and(|places| {
+                    places
+                        .iter()
+                        .any(|&cell| distance_sq(cell, contact.cell) > 40 * 40)
                 })
             {
                 outlook.exposed = enemy_near(memory, profiles, contact.cell, 12, true).value < 1500;

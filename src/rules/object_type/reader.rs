@@ -91,6 +91,47 @@ impl ObjectType {
         category: ObjectCategory,
         jumpjet_defaults: &JumpjetDefaults,
     ) -> Self {
+        Self::from_ini_section_with_health_text_defaults(
+            id,
+            section,
+            category,
+            jumpjet_defaults,
+            &crate::rules::kratos_health_text::KratosHealthTextGlobals::default(),
+        )
+    }
+
+    /// Includes the game's `[AudioVisual] HealthText.*` defaults beneath this
+    /// section's per-type Kratos `HealthText` overrides.
+    pub fn from_ini_section_with_health_text_defaults(
+        id: &str,
+        section: &IniSection,
+        category: ObjectCategory,
+        jumpjet_defaults: &JumpjetDefaults,
+        health_text_globals: &crate::rules::kratos_health_text::KratosHealthTextGlobals,
+    ) -> Self {
+        Self::from_ini_section_with_kratos_defaults(
+            id,
+            section,
+            category,
+            jumpjet_defaults,
+            health_text_globals,
+            &crate::rules::kratos_building_range::KratosBuildingRangeGlobals::default(),
+            &crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeGlobals::default(),
+        )
+    }
+
+    /// Includes the game's `[AudioVisual] HealthText.*`,
+    /// `BuildingRange.*` and `AircraftAttitude.*` defaults beneath this
+    /// section's per-type Kratos overrides.
+    pub fn from_ini_section_with_kratos_defaults(
+        id: &str,
+        section: &IniSection,
+        category: ObjectCategory,
+        jumpjet_defaults: &JumpjetDefaults,
+        health_text_globals: &crate::rules::kratos_health_text::KratosHealthTextGlobals,
+        building_range_globals: &crate::rules::kratos_building_range::KratosBuildingRangeGlobals,
+        aircraft_attitude_globals: &crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeGlobals,
+    ) -> Self {
         let armor = section.read_string("Armor", "none", 0x80);
         let (locomotor, locomotor_alias) =
             crate::rules::locomotor_type::resolve_installed_kind_with_alias(
@@ -99,6 +140,16 @@ impl ObjectType {
         // `TechnoTypeClass::ReadINI` reads `Organic=` into `+0xD97`; the
         // InfantryType constructor stores 1 and the other classes 0.
         let organic = section.read_bool("Organic", category == ObjectCategory::Infantry);
+        // Stock BuildingType keys; Kratos extends them to non-buildings with
+        // its own defaults (BaseNormal defaults to Eligible, both false).
+        let (base_normal, eligibile_for_ally_building) = if category == ObjectCategory::Building {
+            (
+                section.read_bool("BaseNormal", true),
+                section.read_bool("EligibileForAllyBuilding", false),
+            )
+        } else {
+            crate::rules::kratos_base_normal::read_type_fields(section)
+        };
         // BuildingTypeReadINI46492E; the same value sizes the Phobos docking
         // direction vector below.
         let number_of_docks = section.read_int("NumberOfDocks", 1);
@@ -308,6 +359,9 @@ impl ObjectType {
             health_bar_hide: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("HealthBar.Hide", false)
             }),
+            kratos_health_text: health_text_globals.read_type(section, category),
+            kratos_building_range: building_range_globals.read_type(section, category),
+            kratos_aircraft_attitude: aircraft_attitude_globals.read_type(section, category),
             health_bar_hide_pips: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("HealthBar.HidePips", false)
             }),
@@ -865,8 +919,8 @@ impl ObjectType {
             adjacent: section.read_int("Adjacent", 3),
             protect_with_wall: section.read_bool("ProtectWithWall", false),
             wants_extra_space: section.read_bool("WantsExtraSpace", false),
-            base_normal: section.read_bool("BaseNormal", true),
-            eligibile_for_ally_building: section.read_bool("EligibileForAllyBuilding", false),
+            base_normal,
+            eligibile_for_ally_building,
             crewed: section.read_bool("Crewed", false),
             // Constructor empty vectors and -1 scalars: RuleSet's fixed
             // SOUNDMD binder owns the selection, order and feedback voice

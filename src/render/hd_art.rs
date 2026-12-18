@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use super::batch::{BatchRenderer, BatchTexture};
 use super::hd_loader::HdLoader;
 use super::overlay_atlas::OverlayAtlas;
-use super::sprite_atlas::{ShpSpriteEntry, ShpSpriteKey, SpriteAtlas, SpriteAtlasPage};
+use super::sprite_atlas::{ShpSpriteEntry, ShpSpriteKey, SpriteAtlas};
 use super::tile_atlas::TileAtlas;
 
 /// Native pixels per side of an SHP HD page at most; its twin is twice that.
@@ -111,7 +111,7 @@ pub fn pack_subdir(name: &str) -> Option<PathBuf> {
 }
 
 fn load_reference_palette(dir: &Path) -> Option<Vec<u8>> {
-    let bytes = std::fs::read(dir.join("reference.pal")).ok()?;
+    let bytes = crate::util::content_crypt::decode(std::fs::read(dir.join("reference.pal")).ok()?, None).ok()?;
     if bytes.len() < 768 {
         return None;
     }
@@ -548,12 +548,12 @@ impl ShpHd {
         &self,
         device: &wgpu::Device,
         batch: &BatchRenderer,
-        pages: &mut [SpriteAtlasPage],
+        pages: &mut [BatchTexture],
         palette_rows: &wgpu::TextureView,
     ) {
         for hd in &self.pages {
             if let Some(page) = pages.get_mut(hd.atlas_page) {
-                page.texture.bind_group =
+                page.bind_group =
                     batch.create_shp_hd_binding(device, palette_rows, &hd.indices, &hd.twin);
             }
         }
@@ -572,7 +572,7 @@ impl ShpHd {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
-        pages: &mut Vec<SpriteAtlasPage>,
+        pages: &mut Vec<BatchTexture>,
         palette_rows: &wgpu::TextureView,
         lookup: impl Fn(&ShpSpriteKey) -> Option<(ShpSpriteEntry, Vec<u8>)>,
     ) {
@@ -670,7 +670,7 @@ impl ShpHd {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
-        pages: &mut Vec<SpriteAtlasPage>,
+        pages: &mut Vec<BatchTexture>,
         palette_rows: &wgpu::TextureView,
         hash: u64,
         art: Option<Vec<u8>>,
@@ -720,7 +720,7 @@ impl ShpHd {
         &mut self,
         device: &wgpu::Device,
         batch: &BatchRenderer,
-        pages: &mut Vec<SpriteAtlasPage>,
+        pages: &mut Vec<BatchTexture>,
         palette_rows: &wgpu::TextureView,
         width: u32,
         height: u32,
@@ -767,14 +767,12 @@ impl ShpHd {
         let twin = create_twin_texture(device, "HD art twin", [self.side * 2; 2])
             .create_view(&Default::default());
         let atlas_page = pages.len();
-        pages.push(SpriteAtlasPage {
-            texture: BatchTexture {
-                bind_group: batch.create_shp_hd_binding(device, palette_rows, &indices, &twin),
-                view: indices.clone(),
-                source_indices: indices.clone(),
-                width: self.side,
-                height: self.side,
-            },
+        pages.push(BatchTexture {
+            bind_group: batch.create_shp_hd_binding(device, palette_rows, &indices, &twin),
+            view: indices.clone(),
+            source_indices: indices.clone(),
+            width: self.side,
+            height: self.side,
         });
         log::info!(
             "HD art page {} (sprite atlas page {atlas_page}, {}x{})",

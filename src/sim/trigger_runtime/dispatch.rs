@@ -281,7 +281,7 @@ impl Simulation {
         while let Some(slot) = ordinal {
             if let Some(&tag) = self.trigger_runtime.logic_tags.get(slot) {
                 let repeating = self.trigger_runtime.tag(tag).is_some_and(|live| {
-                    self.trigger_runtime.definitions.tag_types[live.type_index].repeat == 2
+                    self.trigger_runtime.tables().tag_types[live.type_index].repeat == 2
                 });
                 let raised = self.dispatch_live_tag_event(
                     tag,
@@ -605,11 +605,11 @@ impl Simulation {
         let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref()) else {
             return;
         };
-        let trigger_count = self.trigger_runtime.definitions.trigger_types.len();
+        let trigger_count = self.trigger_runtime.tables().trigger_types.len();
         let has_event24 = match self.trigger_runtime.has_event24_cache {
             Some((len, has)) if len == trigger_count => has,
             _ => {
-                let has = self.trigger_runtime.definitions.any_trigger_has_event(24);
+                let has = self.trigger_runtime.tables().any_trigger_has_event(24);
                 self.trigger_runtime.has_event24_cache = Some((trigger_count, has));
                 has
             }
@@ -728,7 +728,7 @@ impl Simulation {
                 };
                 if !self
                     .trigger_runtime
-                    .definitions
+                    .tables()
                     .has_event(live.type_index, kind)
                 {
                     continue;
@@ -770,7 +770,7 @@ impl Simulation {
         {
             let attached = self.trigger_runtime.tag(tag).and_then(|live| {
                 self.trigger_runtime
-                    .definitions
+                    .tables()
                     .has_event(live.type_index, 24)
                     .then_some(live.attached_cell)
             });
@@ -888,9 +888,7 @@ pub(super) fn trigger_action_context(
         incoming_house: resolve_trigger_house(
             interner,
             houses,
-            triggers.definitions.trigger_types[type_index]
-                .owner
-                .as_deref(),
+            triggers.tables().trigger_types[type_index].owner.as_deref(),
             rules,
         ),
     }
@@ -954,7 +952,7 @@ impl<'a, 'frame> TriggerDispatch<'a, 'frame> {
             input,
             ..
         } = cursor;
-        let count = self.world.trigger_runtime.definitions.trigger_types[type_index]
+        let count = self.world.trigger_runtime.tables().trigger_types[type_index]
             .actions
             .len();
         for ordinal in cursor.ordinal..count {
@@ -979,7 +977,7 @@ impl<'a, 'frame> TriggerDispatch<'a, 'frame> {
             // the copy means moving `RuntimeEvent::retained_house` out of
             // `RuntimeDefinitions`, which changes the saved snapshot layout
             // and the order `hash_definitions` feeds the state hash.
-            let action = self.world.trigger_runtime.definitions.trigger_types[type_index].actions
+            let action = self.world.trigger_runtime.tables().trigger_types[type_index].actions
                 [ordinal]
                 .clone();
             #[cfg(any(test, feature = "dev-overlays"))]
@@ -1215,7 +1213,7 @@ impl Simulation {
         if self.buildup_bypass_active() || tag.pending || tag.dispatch_guard {
             return false;
         }
-        let repeat = self.trigger_runtime.definitions.tag_types[tag.type_index].repeat;
+        let repeat = self.trigger_runtime.tables().tag_types[tag.type_index].repeat;
         self.trigger_runtime.tags[index]
             .as_mut()
             .expect("the Tag was read live just above")
@@ -1367,7 +1365,7 @@ impl Simulation {
                         .trigger(live)
                         .expect("a live Tag chains only live Triggers")
                         .type_index;
-                    if trigger_runtime.definitions.trigger_types[typ]
+                    if trigger_runtime.tables().trigger_types[typ]
                         .events
                         .iter()
                         .any(|e| events.contains(&e.condition.kind) && e.condition.value == index)

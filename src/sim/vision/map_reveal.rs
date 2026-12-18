@@ -209,7 +209,7 @@ impl FogState {
     pub(crate) fn store_map_transition(
         &mut self,
         owner: InternedId,
-        cells: Vec<(u16, u16)>,
+        cells: impl IntoIterator<Item = (u16, u16)>,
         transition: MapTransition,
     ) {
         self.note_map(owner);

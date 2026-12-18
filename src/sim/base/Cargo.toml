@@ -3,7 +3,7 @@ name = "vera20k-sim-base"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "Cycle-free simulation substrates: RNG, interner, timers, parallel pool, game options, value primitives and the views the interface reads"
+description = "Simulation values, clocks, names, game options and client views"
 publish = false
 # The manifest sits in `src/sim/base/` and declares each leaf module at its
 # original `src/sim/<name>.rs` path inside `pub mod sim`, so backtraces, RNG
@@ -24,30 +24,37 @@ sim-base = ["sim"]
 
 [features]
 # Browser builds; forwarded by the crates above.
-wasm = ["vera20k-util/wasm", "vera20k-rules/wasm", "vera20k-map/wasm"]
-wasm-threads = ["wasm", "vera20k-util/wasm-threads", "dep:rayon"]
+wasm = [
+    "vera20k-util/wasm",
+    "vera20k-rules/wasm",
+    "vera20k-map/wasm",
+    "vera20k-sim-execution/wasm",
+]
+wasm-threads = ["wasm", "vera20k-util/wasm-threads", "vera20k-sim-execution/wasm-threads"]
 telemetry = ["vera20k-util/telemetry"]
-test-support = ["vera20k-util/test-support", "vera20k-rules/test-support", "vera20k-map/test-support"]
+test-support = [
+    "vera20k-util/test-support",
+    "vera20k-rules/test-support",
+    "vera20k-map/test-support",
+    "vera20k-sim-execution/test-support",
+    "dep:serde_json",
+]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
 tests-sim-base = []
 
 [dependencies]
+vera20k-sim-execution = { path = "../execution" }
+vera20k-sim-storage = { path = "../storage" }
 vera20k-util = { path = "../../util" }
 vera20k-rules = { path = "../../rules" }
 vera20k-map = { path = "../../map" }
-log = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, optional = true }
 thiserror = { workspace = true }
 
-[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
-rayon = "1.11"
-
-[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
-rayon = { version = "1.11", optional = true, features = ["web_spin_lock"] }
-
 [dev-dependencies]
+vera20k-sim-execution = { path = "../execution", features = ["test-support"] }
 vera20k-util = { path = "../../util", features = ["test-support"] }
 vera20k-rules = { path = "../../rules", features = ["test-support"] }
 vera20k-map = { path = "../../map", features = ["test-support"] }

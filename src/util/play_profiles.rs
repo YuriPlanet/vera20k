@@ -167,6 +167,7 @@ pub enum SkirmishControlKey {
     SuperweaponLimit,
     TechLevel,
     UpgradeCrateLimit,
+    ProductionQueueLimit,
     Bases,
     FogOfWar,
     MultiEngineer,
@@ -186,10 +187,11 @@ pub enum SkirmishControlKey {
 
 impl SkirmishControlKey {
     /// Every control Skirmish Game Options knows how to display, in canonical order.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::SuperweaponLimit,
         Self::TechLevel,
         Self::UpgradeCrateLimit,
+        Self::ProductionQueueLimit,
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
@@ -230,6 +232,7 @@ impl SkirmishControlKey {
             Self::SuperweaponLimit => "SuperweaponLimit",
             Self::TechLevel => "TechLevel",
             Self::UpgradeCrateLimit => "UpgradeCrateLimit",
+            Self::ProductionQueueLimit => "ProductionQueueLimit",
             Self::Bases => "Bases",
             Self::FogOfWar => "FogOfWar",
             Self::MultiEngineer => "MultiEngineer",
@@ -258,7 +261,10 @@ impl SkirmishControlKey {
     pub const fn is_slider(self) -> bool {
         matches!(
             self,
-            Self::SuperweaponLimit | Self::TechLevel | Self::UpgradeCrateLimit
+            Self::SuperweaponLimit
+                | Self::TechLevel
+                | Self::UpgradeCrateLimit
+                | Self::ProductionQueueLimit
         )
     }
 
@@ -267,6 +273,7 @@ impl SkirmishControlKey {
             Self::SuperweaponLimit => "VERA:SuperweaponLimit",
             Self::TechLevel => "VERA:TechLevel",
             Self::UpgradeCrateLimit => "VERA:UpgradeCrateLimit",
+            Self::ProductionQueueLimit => "VERA:ProductionQueueLimit",
             Self::Bases => "VERA:Bases",
             Self::FogOfWar => "VERA:FogOfWar",
             Self::MultiEngineer => "VERA:MultiEngineer",
@@ -290,6 +297,7 @@ impl SkirmishControlKey {
             Self::SuperweaponLimit => "VERA:SuperweaponLimitHelp",
             Self::TechLevel => "VERA:TechLevelHelp",
             Self::UpgradeCrateLimit => "VERA:UpgradeCrateLimitHelp",
+            Self::ProductionQueueLimit => "VERA:ProductionQueueLimitHelp",
             Self::Bases => "VERA:BasesHelp",
             Self::FogOfWar => "VERA:FogOfWarHelp",
             Self::MultiEngineer => "VERA:MultiEngineerHelp",
@@ -347,11 +355,14 @@ pub enum OptionsControlKey {
     SkipIntro,
     /// `Show String Keys` checkbox on the `General` page.
     ShowStringKeys,
+    RightClickOrders,
+    MouseWheelZoom,
+    ScrollWheelQueue,
 }
 
 impl OptionsControlKey {
     /// Canonical list of all optional Main Menu → Options pages and controls.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 19] = [
         Self::EnhancementsPage,
         Self::ExperimentalPage,
         Self::ExtensionsPage,
@@ -368,6 +379,9 @@ impl OptionsControlKey {
         Self::VeraIcon,
         Self::SkipIntro,
         Self::ShowStringKeys,
+        Self::RightClickOrders,
+        Self::MouseWheelZoom,
+        Self::ScrollWheelQueue,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -388,6 +402,9 @@ impl OptionsControlKey {
             Self::VeraIcon => "VeraIcon",
             Self::SkipIntro => "SkipIntro",
             Self::ShowStringKeys => "ShowStringKeys",
+            Self::RightClickOrders => "RightClickOrders",
+            Self::MouseWheelZoom => "MouseWheelZoom",
+            Self::ScrollWheelQueue => "ScrollWheelQueue",
         }
     }
 
@@ -416,6 +433,9 @@ impl OptionsControlKey {
             Self::VeraIcon => "VERA:VeraIcon",
             Self::SkipIntro => "VERA:SkipIntro",
             Self::ShowStringKeys => "VERA:ShowStringKeys",
+            Self::RightClickOrders => "VERA:RightClickOrders",
+            Self::MouseWheelZoom => "VERA:MouseWheelZoom",
+            Self::ScrollWheelQueue => "VERA:ScrollWheelQueue",
         }
     }
 
@@ -437,6 +457,9 @@ impl OptionsControlKey {
             Self::VeraIcon => "VERA:VeraIconHelp",
             Self::SkipIntro => "VERA:SkipIntroHelp",
             Self::ShowStringKeys => "VERA:ShowStringKeysHelp",
+            Self::RightClickOrders => "VERA:RightClickOrdersHelp",
+            Self::MouseWheelZoom => "VERA:MouseWheelZoomHelp",
+            Self::ScrollWheelQueue => "VERA:ScrollWheelQueueHelp",
         }
     }
 }
@@ -646,6 +669,7 @@ impl UiElement {
         Self::Rule(SkirmishControlKey::SuperweaponLimit),
         Self::Rule(SkirmishControlKey::TechLevel),
         Self::Rule(SkirmishControlKey::UpgradeCrateLimit),
+        Self::Rule(SkirmishControlKey::ProductionQueueLimit),
         Self::Rule(SkirmishControlKey::Bases),
         Self::Rule(SkirmishControlKey::FogOfWar),
         Self::Rule(SkirmishControlKey::MultiEngineer),
@@ -677,6 +701,9 @@ impl UiElement {
         Self::Options(OptionsControlKey::VeraIcon),
         Self::Options(OptionsControlKey::SkipIntro),
         Self::Options(OptionsControlKey::ShowStringKeys),
+        Self::Options(OptionsControlKey::RightClickOrders),
+        Self::Options(OptionsControlKey::MouseWheelZoom),
+        Self::Options(OptionsControlKey::ScrollWheelQueue),
         Self::Lobby(LobbyElement::TeamMenu),
         Self::Lobby(LobbyElement::SeatMenu),
         Self::Lobby(LobbyElement::Setups),
@@ -782,6 +809,7 @@ const MATCH_OPTIONS_ELEMENTS: &[UiElement] = &[
 const VERA_RULES_ELEMENTS: &[UiElement] = &[
     UiElement::Rule(SkirmishControlKey::SuperweaponLimit),
     UiElement::Rule(SkirmishControlKey::UpgradeCrateLimit),
+    UiElement::Rule(SkirmishControlKey::ProductionQueueLimit),
     UiElement::Rule(SkirmishControlKey::ExtraUpgradeCrates),
     UiElement::Rule(SkirmishControlKey::TerrainDeformation),
     UiElement::Rule(SkirmishControlKey::FixOriginalBugs),
@@ -835,6 +863,9 @@ const ENHANCEMENTS_ELEMENTS: &[UiElement] = &[
     UiElement::Options(OptionsControlKey::OriginalShape),
     UiElement::Options(OptionsControlKey::RenderInterpolation),
     UiElement::Options(OptionsControlKey::ShiftQueue),
+    UiElement::Options(OptionsControlKey::RightClickOrders),
+    UiElement::Options(OptionsControlKey::MouseWheelZoom),
+    UiElement::Options(OptionsControlKey::ScrollWheelQueue),
     UiElement::Options(OptionsControlKey::BuildingProductionQueue),
 ];
 
@@ -1072,6 +1103,18 @@ impl MenuPlan {
     }
 }
 
+/// Skirmish queue sizes include the active build. Zero preserves the game rules.
+/// Profiles, the slider and the rules layer all use the same steps.
+pub const PRODUCTION_QUEUE_LIMITS: [i32; 6] = [0, 50, 100, 250, 500, 1000];
+
+pub fn admitted_production_queue_limit(total: i32) -> i32 {
+    if PRODUCTION_QUEUE_LIMITS.contains(&total) {
+        total
+    } else {
+        0
+    }
+}
+
 /// Allowed value domain of a portable setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingKind {
@@ -1082,6 +1125,8 @@ pub enum SettingKind {
     OffOrRange { min: i32, max: i32 },
     /// `0` (Off) or `2..=(1 << max_exp)` (displayed as powers of two on sliders).
     Pow2OrOff { max_exp: u8 },
+    /// Ordered numeric choices. Save the number rather than the slider position.
+    Steps(&'static [i32]),
     /// Fixed set of canonical choice tokens.
     Choice { options: &'static [&'static str] },
 }
@@ -1163,9 +1208,9 @@ const LEFT_SW_SCALE_OPTIONS: &[&str] = &["75", "100"];
 
 /// Canonical allowlist of every portable setting a Play Profile may store.
 ///
-/// Machine-local paths, online credentials, display/audio hardware picks,
-/// interface language, mod selection, and keyboard bindings are intentionally
-/// omitted so shared profiles are always safe to import.
+/// A profile may show or hide a control without storing its value. Mouse
+/// controls, Shift-click batching, widescreen menus and zoom stay in VERA.INI
+/// alongside device choices, language and key bindings.
 pub const SETTING_SPECS: &[SettingSpec] = &[
     // --- Skirmish / Gameplay rules ---
     SettingSpec {
@@ -1197,6 +1242,16 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         kind: SettingKind::Pow2OrOff { max_exp: 10 },
         default: SettingDefault::Int(0),
         skirmish_control: Some(SkirmishControlKey::UpgradeCrateLimit),
+    },
+    SettingSpec {
+        key: "ProductionQueueLimit",
+        label_key: "VERA:ProductionQueueLimit",
+        help_key: "VERA:ProductionQueueLimitHelp",
+        category: SettingCategory::SkirmishRules,
+        scope: SettingScope::Skirmish,
+        kind: SettingKind::Steps(&PRODUCTION_QUEUE_LIMITS),
+        default: SettingDefault::Int(0),
+        skirmish_control: Some(SkirmishControlKey::ProductionQueueLimit),
     },
     SettingSpec {
         key: "ExtraUpgradeCrates",
@@ -1611,16 +1666,6 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         skirmish_control: None,
     },
     SettingSpec {
-        key: "WideMainMenu",
-        label_key: "VERA:WideMainMenu",
-        help_key: "VERA:WideMainMenuHelp",
-        category: SettingCategory::Visuals,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
         key: "OriginalShape",
         label_key: "VERA:OriginalShape",
         help_key: "VERA:OriginalShapeHelp",
@@ -1702,49 +1747,9 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
     },
     // --- Controls ---
     SettingSpec {
-        key: "ShiftQueue",
-        label_key: "VERA:ShiftQueue",
-        help_key: "VERA:ShiftQueueHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
-        key: "RightClickOrders",
-        label_key: "VERA:RightClickOrders",
-        help_key: "VERA:RightClickOrdersHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
         key: "MinimapBeacons",
         label_key: "VERA:MinimapBeacons",
         help_key: "VERA:MinimapBeaconsHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
-        key: "MouseWheelZoom",
-        label_key: "VERA:MouseWheelZoom",
-        help_key: "VERA:MouseWheelZoomHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
-        key: "ScrollWheelQueue",
-        label_key: "VERA:ScrollWheelQueue",
-        help_key: "VERA:ScrollWheelQueueHelp",
         category: SettingCategory::Controls,
         scope: SettingScope::Local,
         kind: SettingKind::Bool,
@@ -1827,6 +1832,9 @@ pub struct PlayProfile {
     /// Preserved on JSON round-trip for forward compatibility; v1 does not
     /// silently overwrite `<settings_dir>/veraui.ini`.
     pub hud_layout: Option<String>,
+    /// For recognizing an unchanged mod on upgrade. Never serialized or copied
+    /// into a personal profile.
+    pub legacy_mod_fingerprint: Option<String>,
 }
 
 /// Errors produced when decoding or encoding external profile files or share codes.
@@ -2039,21 +2047,25 @@ fn is_windows_reserved_stem(stem: &str) -> bool {
     )
 }
 
+fn normalize_bool(raw: &serde_json::Value) -> Option<SettingValue> {
+    match raw {
+        serde_json::Value::Bool(v) => Some(SettingValue::Bool(*v)),
+        serde_json::Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "yes" | "true" | "1" | "on" => Some(SettingValue::Bool(true)),
+            "no" | "false" | "0" | "off" => Some(SettingValue::Bool(false)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Normalize one candidate JSON value against its allowlisted [`SettingSpec`].
 pub fn normalize_setting_value(
     spec: &SettingSpec,
     raw: &serde_json::Value,
 ) -> Option<SettingValue> {
     match spec.kind {
-        SettingKind::Bool => match raw {
-            serde_json::Value::Bool(v) => Some(SettingValue::Bool(*v)),
-            serde_json::Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
-                "yes" | "true" | "1" | "on" => Some(SettingValue::Bool(true)),
-                "no" | "false" | "0" | "off" => Some(SettingValue::Bool(false)),
-                _ => None,
-            },
-            _ => None,
-        },
+        SettingKind::Bool => normalize_bool(raw),
         SettingKind::Int { min, max } => {
             let n = json_to_i64(raw)?;
             let clamped = n.clamp(i64::from(min), i64::from(max)) as i32;
@@ -2077,6 +2089,10 @@ pub fn normalize_setting_value(
                 n.min(ceiling) as i32
             };
             Some(SettingValue::Int(value))
+        }
+        SettingKind::Steps(steps) => {
+            let value = i32::try_from(json_to_i64(raw)?).ok()?;
+            steps.contains(&value).then_some(SettingValue::Int(value))
         }
         SettingKind::Choice { options } => {
             let token = match raw {
@@ -2159,6 +2175,11 @@ pub fn cycle_setting_value(spec: &SettingSpec, current: &SettingValue) -> Settin
             };
             SettingValue::Int(next)
         }
+        SettingKind::Steps(steps) => {
+            let now = current.as_int().unwrap_or(0);
+            let next = steps.iter().find(|&&n| n > now).or_else(|| steps.first());
+            SettingValue::Int(next.copied().unwrap_or(now))
+        }
         SettingKind::Choice { options } => {
             let now = current.as_choice().unwrap_or("");
             let index = options
@@ -2206,6 +2227,15 @@ pub fn cycle_setting_value_backward(spec: &SettingSpec, current: &SettingValue) 
             };
             SettingValue::Int(prev)
         }
+        SettingKind::Steps(steps) => {
+            let now = current.as_int().unwrap_or(0);
+            let next = steps
+                .iter()
+                .rev()
+                .find(|&&n| n < now)
+                .or_else(|| steps.last());
+            SettingValue::Int(next.copied().unwrap_or(now))
+        }
         SettingKind::Choice { options } => {
             let now = current.as_choice().unwrap_or("");
             let len = options.len().max(1);
@@ -2237,6 +2267,7 @@ impl PlayProfile {
             superweapon_limits: None,
             visible: VisibleControls::default(),
             hud_layout: None,
+            legacy_mod_fingerprint: None,
         }
     }
 
@@ -2278,6 +2309,7 @@ impl PlayProfile {
         settings.insert("UpgradeSymbols".to_owned(), SettingValue::Bool(false));
         settings.insert("ExtraUpgradeCrates".to_owned(), SettingValue::Bool(false));
         settings.insert("UpgradeCrateLimit".to_owned(), SettingValue::Int(0));
+        settings.insert("ProductionQueueLimit".to_owned(), SettingValue::Int(0));
         settings.insert("SuperweaponLimit".to_owned(), SettingValue::Int(0));
         settings.insert("TerrainDeformation".to_owned(), SettingValue::Bool(false));
         settings.insert("FixOriginalBugs".to_owned(), SettingValue::Bool(false));
@@ -2302,6 +2334,7 @@ impl PlayProfile {
             superweapon_limits: Some(BTreeMap::new()),
             visible: VisibleControls::default(),
             hud_layout: None,
+            legacy_mod_fingerprint: None,
         }
     }
 
@@ -2344,6 +2377,7 @@ impl PlayProfile {
                 hide: BTreeSet::new(),
             },
             hud_layout: None,
+            legacy_mod_fingerprint: None,
         }
     }
 
@@ -2380,6 +2414,7 @@ impl PlayProfile {
             copy.author.clear();
         }
         copy.built_in_preset = false;
+        copy.legacy_mod_fingerprint = None;
         copy
     }
 
@@ -2399,13 +2434,13 @@ impl PlayProfile {
     /// Unknown or machine-local setting keys are dropped; valid keys are clamped
     /// to their allowlisted domain.
     pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, ProfileError> {
-        Self::parse_json_bytes(bytes, false, "Imported Profile")
+        Self::parse_json_bytes(bytes, false, None)
     }
 
     /// Strict parser for clipboard JSON imports: refuses bare `{"version":1}`
     /// objects that carry neither a profile name nor any recognized settings.
     pub fn from_clipboard_json_bytes(bytes: &[u8]) -> Result<Self, ProfileError> {
-        Self::parse_json_bytes(bytes, true, "Imported Profile")
+        Self::parse_json_bytes(bytes, true, None)
     }
 
     /// Parse and validate a mod-shipped `veraprofile.json` as a read-only preset.
@@ -2420,7 +2455,7 @@ impl PlayProfile {
         } else {
             fallback.as_str()
         };
-        let mut profile = Self::parse_json_bytes(bytes, false, fallback_name)?;
+        let mut profile = Self::parse_json_bytes(bytes, false, Some(fallback_name))?;
         profile.id = MOD_PROFILE_ID.to_owned();
         profile.built_in_preset = true;
         Ok(profile)
@@ -2429,7 +2464,7 @@ impl PlayProfile {
     fn parse_json_bytes(
         bytes: &[u8],
         require_payload: bool,
-        fallback_name: &str,
+        mod_fallback: Option<&str>,
     ) -> Result<Self, ProfileError> {
         if bytes.len() > MAX_PROFILE_BYTES {
             return Err(ProfileError::TooLarge);
@@ -2528,13 +2563,13 @@ impl PlayProfile {
         }
 
         let name = if raw_name.is_empty() {
-            fallback_name.to_owned()
+            mod_fallback.unwrap_or("Imported Profile").to_owned()
         } else {
             raw_name
         };
 
         let id = slugify_id(&name);
-        Ok(Self {
+        let mut profile = Self {
             id,
             name,
             description,
@@ -2544,7 +2579,37 @@ impl PlayProfile {
             superweapon_limits,
             visible,
             hud_layout,
-        })
+            legacy_mod_fingerprint: None,
+        };
+        if mod_fallback.is_some() {
+            profile.legacy_mod_fingerprint = profile.previous_mod_fingerprint(&wire.settings);
+        }
+        Ok(profile)
+    }
+
+    /// Older versions counted these five booleans in a mod's fingerprint.
+    /// Reconstruct only that fingerprint, without admitting the values to the
+    /// active settings, the editor, or share codes.
+    fn previous_mod_fingerprint(
+        &self,
+        raw: &BTreeMap<String, serde_json::Value>,
+    ) -> Option<String> {
+        use OptionsControlKey::*;
+        let mut previous = None;
+        for (key, value) in raw {
+            if let Some(
+                key @ (RightClickOrders | MouseWheelZoom | ScrollWheelQueue | ShiftQueue
+                | WideMainMenu),
+            ) = OptionsControlKey::parse(key)
+                && let Some(value) = normalize_bool(value)
+            {
+                previous
+                    .get_or_insert_with(|| self.clone())
+                    .settings
+                    .insert(key.as_str().to_owned(), value);
+            }
+        }
+        previous.map(|profile| profile.overlay_fingerprint())
     }
 
     /// Encode this profile as a compact `VP1-…` share code for clipboard exchange.
@@ -2761,6 +2826,7 @@ pub fn read_bounded_bytes(path: &Path, limit: usize) -> io::Result<Option<Vec<u8
         let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0).min(limit));
         file.take((limit as u64).saturating_add(1))
             .read_to_end(&mut bytes)?;
+        let bytes = crate::util::content_crypt::decode(bytes, Some(limit as u64))?;
         if bytes.len() > limit {
             return Ok(None);
         }
@@ -2769,6 +2835,7 @@ pub fn read_bounded_bytes(path: &Path, limit: usize) -> io::Result<Option<Vec<u8
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     {
         let bytes = crate::util::file_system::read(path)?;
+        let bytes = crate::util::content_crypt::decode(bytes, Some(limit as u64))?;
         if bytes.len() > limit {
             return Ok(None);
         }
@@ -3400,6 +3467,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn production_queue_limit_cycles_over_exact_totals_and_round_trips() {
+        let spec = setting_spec("ProductionQueueLimit").unwrap();
+        let mut current = spec.default.to_value();
+        assert_eq!(current, SettingValue::Int(0));
+        for total in [50, 100, 250, 500, 1000, 0] {
+            let next = cycle_setting_value(spec, &current);
+            assert_eq!(next, SettingValue::Int(total));
+            assert_eq!(cycle_setting_value_backward(spec, &next), current);
+            assert_eq!(
+                normalize_setting_value(spec, &serde_json::json!(total)),
+                Some(next.clone())
+            );
+            current = next;
+        }
+        for invalid in [-1, 1, 29, 30, 75, 1001, i32::MAX] {
+            assert_eq!(
+                normalize_setting_value(spec, &serde_json::json!(invalid)),
+                None
+            );
+        }
+        let mut profile = PlayProfile::skirmish_sandbox_preset()
+            .duplicate_as("Long queues", "queue-test".to_owned());
+        profile
+            .settings
+            .insert(spec.key.into(), SettingValue::Int(250));
+        let copy =
+            PlayProfile::from_json_bytes(profile.to_json_pretty().unwrap().as_bytes()).unwrap();
+        assert_eq!(copy.settings.get(spec.key), Some(&SettingValue::Int(250)));
+    }
+
+    #[test]
     fn json_and_share_code_round_trip_preserve_settings_visibility_and_layout() {
         let mut profile = PlayProfile::skirmish_sandbox_preset().duplicate_as(
             "Map Snipers",
@@ -3602,6 +3700,56 @@ mod tests {
         let code = parsed.to_share_code().unwrap();
         let decoded = PlayProfile::from_share_code(&code).unwrap();
         assert_eq!(decoded.visible, parsed.visible);
+    }
+
+    #[test]
+    fn old_profiles_discard_global_values_but_round_trip_their_visibility() {
+        let old = br#"{
+            "version":1,"name":"Custom",
+            "settings":{"RightClickOrders":true,"MouseWheelZoom":false,"ScrollWheelQueue":true,
+                "ShiftQueue":true,"WideMainMenu":true,"Zoom":150,"MinimapBeacons":true},
+            "visible":{"groups":["enhancements","general"],
+                "hide":["options:RightClickOrders","options:MouseWheelZoom","options:ScrollWheelQueue",
+                    "options:ShiftQueue","options:WideMainMenu"]}
+        }"#;
+        let mut profile = PlayProfile::from_json_bytes(old).unwrap();
+        assert_eq!(profile.settings.len(), 1);
+        assert_eq!(profile.settings["MinimapBeacons"], SettingValue::Bool(true));
+        assert_eq!(
+            PlayProfile::from_mod_json_bytes(old, "Mod")
+                .unwrap()
+                .settings,
+            profile.settings
+        );
+        for key in [
+            "RightClickOrders",
+            "MouseWheelZoom",
+            "ScrollWheelQueue",
+            "ShiftQueue",
+            "WideMainMenu",
+        ] {
+            assert!(setting_spec(key).is_none());
+            assert!(!profile.set_setting(key, SettingValue::Bool(true)));
+            let element = UiElement::Options(OptionsControlKey::parse(key).unwrap());
+            assert!(profile.visible.hide.contains(&element));
+            // Even a manually constructed profile cannot export these values.
+            profile
+                .settings
+                .insert(key.into(), SettingValue::Bool(true));
+        }
+        assert!(setting_spec("Zoom").is_none());
+        for key in [
+            "ColorVisionMode",
+            "HouseColorStrength",
+            "OriginalShape",
+            "SmoothOnlineMenus",
+        ] {
+            assert!(setting_spec(key).is_some(), "{key}");
+        }
+        let shared = PlayProfile::from_share_code(&profile.to_share_code().unwrap()).unwrap();
+        assert_eq!(shared.visible, profile.visible);
+        assert_eq!(shared.settings.len(), 1);
+        assert_eq!(shared.settings["MinimapBeacons"], SettingValue::Bool(true));
     }
 
     #[test]

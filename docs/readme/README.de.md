@@ -44,7 +44,10 @@ Spielst du auf einem HarmonyOS-PC? Probier die inoffizielle [HRA20K-Portierung](
 
 ## Aktueller Stand
 
-Gefechte, LAN- und Online-Partien funktionieren, und VERA20K hat schon Funktionen, die das Original nie hatte, etwa Formationsbefehle, Geländeverformung und einen RA2-Modus. Mods und Karten können außerdem mit [Wasm-Modulen](../en/wasm-modules/guide.md) eigenen Code mitbringen. Die Kampagnen sind noch nicht fertig. Als Nächstes wollen wir sie fertigstellen, große Schlachten auch auf älteren PCs flüssig laufen lassen und neue Spielmodi und Funktionen einbauen. Außerdem wollen wir Fehler beheben, den Zufallskartengenerator verbessern und die Oberfläche überarbeiten, vor allem für den Mehrspielermodus.
+- **Gefecht und Mehrspieler:** Offline-Gefechte (bis zu 120 Spieler), LAN- und Online-Partien (bis zu 30 Spieler), mit Schnellspiel, Ranglistenspielen, Zuschauermodus, Wiederholungen und geteilten Armeen.
+- **Kampagnen:** Allein und im Koop spielbar, auch wenn einzelne Missionen noch Tests und Fehlerbehebungen brauchen.
+- **Plattformen:** Windows, macOS, Linux und Android sowie ein optionaler Desktop-Launcher und eine [Browser-Vorschau](../en/wasm.md).
+- **Über das Original hinaus:** VERA AI, verbesserte Wegfindung, Formationsbefehle, [brüchige Eisflächen](../en/ts-ice.md), erweiterte Zufallskarten, ein experimenteller Red-Alert-2-Modus und [Wasm-Module](../en/wasm-modules/guide.md).
 
 ## Mitmachen
 

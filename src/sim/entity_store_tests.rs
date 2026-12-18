@@ -1,7 +1,75 @@
 //! Tests for the entity store: its walks, columns, sleep and pass stamps.
 
-use super::*;
-use crate::sim::game_entity::GameEntity;
+use super::{EntitySlot, EntityStore, HotRow, RestDecision, RestState};
+use crate::map::entities::EntityCategory;
+use crate::sim::estimated_health::EstimatedHealth;
+use crate::sim::game_entity::{GameEntity, GameEntityWireRef};
+use crate::sim::touch_log::Touched;
+use crate::sim::world::MoveSoundState;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[test]
+fn selection_membership_follows_live_slots_and_never_wakes_an_actor() {
+    let mut store = store_of([8, 2, 5, 11]);
+    store.take_looks();
+    store.take_expiry_touches_for_test();
+    let marks = store.sleep_marks_for_test(8);
+    assert_eq!(store.set_selected_without_waking(42, true), None);
+    assert_eq!(store.set_selected_without_waking(8, true), Some(true));
+    assert_eq!(store.set_selected_without_waking(8, true), Some(false));
+    store.set_selected_for_test(2, true);
+    store.set_selected_for_test(5, true);
+    let mut removed = Vec::new();
+    store.deselect_where_without_waking(|id| id == 5, |id| removed.push(id));
+    assert_eq!(removed, [2, 8]);
+    assert_eq!(store.sleep_marks_for_test(8), marks);
+    assert_eq!(store.take_looks(), Touched::Ids(Vec::new()));
+    assert_eq!(
+        store.take_expiry_touches_for_test(),
+        Touched::Ids(Vec::new())
+    );
+
+    store.set_selected_for_test(11, true);
+    store.remove(5);
+    assert!(!store.is_selected(5));
+    assert!(store.selected_ids().eq([11]));
+    store.insert(make_entity(5));
+    assert!(!store.is_selected(5));
+    store.insert(make_entity(3));
+    store.set_selected_for_test(3, true);
+    store.remove(2);
+    store.compact();
+    assert!(store.selected_ids().eq([3, 11]));
+    assert!(store.hot_of(3).unwrap().is_selected());
+    assert!(store.hot_of(11).unwrap().is_selected());
+    store.insert(make_entity(11));
+    assert!(store.selected_ids().eq([3]));
+    let restored: EntityStore = crate::util::save_codec::deserialize(&save(&store)).unwrap();
+    assert!(restored.selected_ids().eq([3]));
+}
+
+#[test]
+fn picture_records_and_their_index_share_live_slots_across_holes() {
+    let mut store = EntityStore::new();
+    for id in (1..=12).rev() {
+        let entity = GameEntity::test_default(id, "MTNK", "Americans", 5, 5);
+        store.insert_pair((entity, HotRow::constructed(id as u32, 100 + id as i32)));
+    }
+    let mut picture = (Vec::new(), Vec::new());
+    for removed in [None, Some(4), Some(9)] {
+        if let Some(id) = removed {
+            store.remove(id);
+        }
+        picture = store.par_map(picture, |id, entity, hot| ((entity.stable_id(), *hot), id));
+        let (records, index) = &picture;
+        let expected = store
+            .iter_with_hot()
+            .map(|(id, _, row)| (id, row))
+            .collect::<Vec<_>>();
+        assert_eq!(records, &expected);
+        assert!(index.iter().copied().eq(records.iter().map(|&(id, _)| id)));
+    }
+}
 
 /// The descending cursor visits what a copy of the ids taken at its
 /// start would, in the same order: an entity removed before its turn is
@@ -34,7 +102,10 @@ fn the_descending_cursor_walks_as_a_snapshot_would() {
             store.insert(GameEntity::test_default(200, "MTNK", "Americans", 5, 5));
         }
     }
-    assert!(store.cols.ids.len() < 100, "the walk crossed a compaction");
+    assert!(
+        store.slot_ids().len() < 100,
+        "the walk crossed a compaction"
+    );
     let expected: Vec<u64> = (80..=100).rev().chain([1]).collect();
     assert_eq!(visited, expected);
 }
@@ -120,6 +191,78 @@ fn make_entity(id: u64) -> GameEntity {
 }
 
 #[test]
+fn resting_decisions_follow_live_rows_and_recheck_only_pending_or_woken_work() {
+    let mut store = store_of([1, 2, 3]);
+    store.insert(GameEntity::test_default_of_category(
+        4,
+        "GI",
+        "Americans",
+        5,
+        6,
+        EntityCategory::Infantry,
+    ));
+    store.insert(GameEntity::test_default_of_category(
+        5,
+        "TOWER",
+        "Americans",
+        6,
+        6,
+        EntityCategory::Structure,
+    ));
+    store.remove(2);
+    store.refresh_resting_marks(false, |rows, slot, quiet, steady| {
+        assert!(quiet && !steady);
+        let quiet = match rows.id_at_slot(slot).unwrap() {
+            1 => RestState::Ready(true),
+            3 => RestState::Blocked,
+            other => panic!("unexpected quiet check for {other}"),
+        };
+        Some(RestDecision {
+            quiet,
+            ..Default::default()
+        })
+    });
+    assert!(store.is_locomotor_resting(1));
+    assert!(!store.is_quiet(3));
+
+    store.compact();
+    store.refresh_resting_marks(true, |rows, slot, quiet, steady| {
+        assert!(steady && !quiet);
+        match rows.id_at_slot(slot).unwrap() {
+            1 | 4 => Some(RestDecision::STEADY),
+            3 => None,
+            other => panic!("unexpected steady check for {other}"),
+        }
+    });
+    assert!(store.is_quiet(1) && store.is_steady(1));
+    assert!(store.is_steady(4) && !store.is_quiet(4));
+    assert!(!store.is_steady(3));
+    store.refresh_resting_marks(true, |rows, slot, quiet, steady| {
+        assert_eq!(
+            (rows.id_at_slot(slot), quiet, steady),
+            (Some(3), false, true)
+        );
+        Some(RestDecision {
+            steady: RestState::Blocked,
+            ..Default::default()
+        })
+    });
+    store.refresh_resting_marks(true, |_, _, _, _| panic!("every decision is cached"));
+    store.wake(3);
+    store.refresh_resting_marks(true, |rows, slot, quiet, steady| {
+        assert_eq!(
+            (rows.id_at_slot(slot), quiet, steady),
+            (Some(3), true, true)
+        );
+        Some(RestDecision {
+            quiet: RestState::Ready(false),
+            ..RestDecision::STEADY
+        })
+    });
+    assert!(store.is_quiet(3) && store.is_steady(3) && !store.is_locomotor_resting(3));
+}
+
+#[test]
 fn sparse_and_paged_ids_survive_slot_moves_and_removal() {
     let mut store = EntityStore::new();
     let ids = [1, 63, 64, 65, 128, 1 << 24, (1 << 32) + 1, u64::MAX];
@@ -180,7 +323,7 @@ fn hiding_building_wakes_only_actors_centred_in_the_changed_cells() {
         .set_foundation_for_test("3x3".into());
     store.insert(structure);
     store.sleep_until(6, 100, 1);
-    store.owe_visit(6);
+    store.count_mission_ai_visit(6);
     let visits = store.mission_ai_counter(6);
     store.begin_pass();
 
@@ -219,52 +362,21 @@ fn hiding_building_wakes_only_actors_centred_in_the_changed_cells() {
     assert!(store.is_steady(5), "the removal offset runs only on entry");
 }
 
-/// The owner walk on the worker pool picks what the owner walk on this
-/// thread selects, in the same ascending order: only the owners kept,
-/// an owner change seen, removed entities passed over.
+/// The owner column used by the commander's sight check sees ownership
+/// changes and skips removed entities.
 #[test]
-fn par_filter_map_of_owners_picks_as_values_of_owners() {
+fn live_slots_track_owner_changes_and_removals() {
     let mut store = EntityStore::new();
-    for id in 1..=40 {
-        store.insert(make_entity(id));
-    }
     let russians = crate::sim::intern::test_intern("Russians");
-    for id in (3..=40).step_by(3) {
-        store.change_owner(id, russians);
-    }
-    store.remove(9);
-    store.remove(10);
-    let here: Vec<u64> = store
-        .values_of_owners(|_, owner| owner == russians)
-        .map(GameEntity::stable_id)
-        .collect();
-    let pooled = store.par_filter_map_of_owners(
-        |owner| owner == russians,
-        |id, entity| {
-            assert_eq!(entity.owner(), russians);
-            Some(id)
-        },
-    );
-    assert_eq!(pooled, here);
-    assert_eq!(pooled, [3, 6, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39]);
-
-    // A store big enough for the worker pool answers the same way.
-    let mut big = EntityStore::new();
-    let last = OWNER_WALK_POOLED_FROM as u64 + 100;
-    for id in 1..=last {
-        big.insert(make_entity(id));
+    for id in 1..=4_200 {
+        store.insert(make_entity(id));
         if id % 7 == 0 {
-            big.change_owner(id, russians);
+            store.change_owner(id, russians);
         }
     }
-    big.remove(14);
-    let here: Vec<u64> = big
-        .values_of_owners(|_, owner| owner == russians)
-        .map(GameEntity::stable_id)
-        .collect();
-    let pooled = big.par_filter_map_of_owners(|owner| owner == russians, |id, _| Some(id));
-    assert_eq!(pooled, here);
-    assert_eq!(pooled.len() as u64, last / 7 - 1);
+    store.remove(14);
+    let ids = store.live_slots().filter(|row| row.owner() == russians).map(|row| row.id());
+    assert!(ids.eq((7..=4_200).step_by(7).filter(|&id| id != 14)));
 }
 
 /// A save writes the store as the former `BTreeMap` storage did, so the
@@ -281,12 +393,13 @@ fn saved_form_is_the_ordered_map_form() {
     store.set_air_membership(2, Some(12), 31);
     store.estimated_health_mut(4).unwrap().debit(17);
     store.last_fire_frame_mut(7).unwrap().set_for_test(99);
+    store.set_selected_for_test(4, true);
     let map: BTreeMap<u64, GameEntityWireRef<'_>> = [2, 4, 7]
         .into_iter()
         .map(|id| {
             (
                 id,
-                GameEntityWireRef::from_parts(store.get(id).unwrap(), store.hot_of(id).unwrap(), 0),
+                GameEntityWireRef::from_parts(store.get(id).unwrap(), store.hot_of(id).unwrap()),
             )
         })
         .collect();
@@ -294,7 +407,11 @@ fn saved_form_is_the_ordered_map_form() {
     assert_eq!(saved, crate::util::save_codec::serialize(&map).unwrap());
     let restored: EntityStore = crate::util::save_codec::deserialize(&saved).unwrap();
     assert_eq!(restored.keys_sorted(), [2, 4, 7]);
-    assert_eq!(restored.cols.techno_registry, [2, 4, 7]);
+    assert!(restored.selected_ids().eq([4]));
+    assert_eq!(
+        registry_ids(&restored, EntityStore::techno_registry_at),
+        [2, 4, 7]
+    );
     for id in [2, 4, 7] {
         assert_eq!(restored.owner_of(id), Some(store.get(id).unwrap().owner()));
         assert_eq!(restored.hot_of(id), store.hot_of(id));
@@ -319,6 +436,10 @@ fn saved_form_is_the_ordered_map_form() {
     );
 }
 
+fn registry_ids(store: &EntityStore, at: fn(&EntityStore, usize) -> Option<u64>) -> Vec<u64> {
+    (0..=store.len()).map_while(|i| at(store, i)).collect()
+}
+
 #[test]
 fn building_registry_tracks_class_replacement_removal_clone_and_restore() {
     let mut store = EntityStore::new();
@@ -335,12 +456,12 @@ fn building_registry_tracks_class_replacement_removal_clone_and_restore() {
         .lifecycle_mut_for_test()
         .set_object_alive_for_test(false);
     assert_eq!(
-        store.cols.building_registry,
+        registry_ids(&store, EntityStore::building_registry_at),
         [3, 7],
         "UnInit does not remove a class row"
     );
     store.insert(make_entity(3));
-    assert_eq!(store.cols.building_registry, [7]);
+    assert_eq!(registry_ids(&store, EntityStore::building_registry_at), [7]);
     let mut replacement = make_entity(2);
     replacement.set_category_for_test(EntityCategory::Structure);
     store.insert(replacement);
@@ -352,18 +473,17 @@ fn building_registry_tracks_class_replacement_removal_clone_and_restore() {
         crate::util::save_codec::deserialize(&crate::util::save_codec::serialize(&store).unwrap())
             .unwrap();
     assert_eq!(
-        restored.cols.building_registry,
-        store.cols.building_registry
+        registry_ids(&restored, EntityStore::building_registry_at),
+        registry_ids(&store, EntityStore::building_registry_at)
     );
     assert_eq!(
-        store.clone().cols.building_registry,
-        store.cols.building_registry
+        registry_ids(&store.clone(), EntityStore::building_registry_at),
+        registry_ids(&store, EntityStore::building_registry_at)
     );
 }
 
 #[test]
 fn infantry_registry_retains_uninit_compacts_and_rebuilds_after_restore() {
-    use crate::map::entities::EntityCategory;
     let mut store = EntityStore::new();
     for id in [1, 2, 3] {
         let mut e = make_entity(id);
@@ -390,17 +510,29 @@ fn infantry_registry_retains_uninit_compacts_and_rebuilds_after_restore() {
     assert_eq!(store.infantry_registry_at(2), Some(4));
     // Replacement through the store updates category membership too.
     store.insert(make_entity(3));
-    assert_eq!(store.cols.infantry_registry, [2, 4]);
+    assert_eq!(
+        registry_ids(&store, EntityStore::infantry_registry_at),
+        [2, 4]
+    );
     let restored: EntityStore =
         serde_json::from_str(&serde_json::to_string(&store).unwrap()).unwrap();
-    assert_eq!(restored.cols.infantry_registry, [2, 4]);
+    assert_eq!(
+        registry_ids(&restored, EntityStore::infantry_registry_at),
+        [2, 4]
+    );
     assert_eq!(restored.infantry_registry_at(2), None);
-    assert_eq!(store.cols.foot_registry, [2, 3, 4]);
-    assert_eq!(restored.cols.foot_registry, store.cols.foot_registry);
+    assert_eq!(
+        registry_ids(&store, EntityStore::foot_registry_at),
+        [2, 3, 4]
+    );
+    assert_eq!(
+        registry_ids(&restored, EntityStore::foot_registry_at),
+        registry_ids(&store, EntityStore::foot_registry_at)
+    );
     let mut building = make_entity(3);
     building.set_category_for_test(EntityCategory::Structure);
     store.insert(building);
-    assert_eq!(store.cols.foot_registry, [2, 4]);
+    assert_eq!(registry_ids(&store, EntityStore::foot_registry_at), [2, 4]);
 }
 
 /// The store's saved form.
@@ -421,20 +553,13 @@ fn store_of(ids: impl IntoIterator<Item = u64>) -> EntityStore {
 
 /// What `store` reads by id for each of `ids`: the entity's slot,
 /// saved cold record, hot SoA row, and sleep cell's marks.
-fn reads(store: &EntityStore, ids: &[u64]) -> Vec<Option<(usize, String, HotRow, [u32; 5])>> {
+fn reads(store: &EntityStore, ids: &[u64]) -> Vec<Option<(usize, String, HotRow, [u32; 4])>> {
     ids.iter()
         .map(|&id| {
             let (slot, entity) = store.get_in_slot(id)?;
             assert!(std::ptr::eq(store.get(id)?, entity));
             let hot = store.hot_of(id)?;
-            let cell = store.cell(id)?;
-            let marks = [
-                cell.wake_at,
-                cell.owed,
-                cell.note.into(),
-                cell.fit_until,
-                cell.marks.into(),
-            ];
+            let marks = store.sleep_marks_for_test(id)?;
             Some((slot, serde_json::to_string(entity).unwrap(), hot, marks))
         })
         .collect()
@@ -447,8 +572,8 @@ fn logged(store: &mut EntityStore) -> [BTreeSet<u64>; 3] {
         Touched::All => panic!("a log of ids"),
     };
     [
-        set(store.take_touched(TouchReader::BlockerPlane)),
-        set(store.take_touched(TouchReader::ExpiryListeners)),
+        set(store.take_blocker_sources(false)),
+        set(store.take_expiry_touches_for_test()),
         set(store.take_looks()),
     ]
 }
@@ -513,7 +638,7 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     store.unit_death_counter_mut(1).unwrap().set_for_test(3);
     *store.estimated_health_mut(1).unwrap() = EstimatedHealth::from_raw(77);
     store
-        .turret_rotation_latch_mut(1)
+        .turret_rotation_latch_mut_for_test(1)
         .unwrap()
         .set_for_test(true);
     store.last_fire_frame_mut(1).unwrap().set_for_test(99);
@@ -540,12 +665,12 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     assert!(store.written_this_pass(2));
     assert!(store.sleeps_until(2).is_none());
 
-    // Mutating hot columns on a sleeping slot with owed visits settles them,
-    // and dual entity+hot mutators update both sides cleanly.
+    // A counter started during sleep remains visible across unrelated writes.
     store.sleep_until(3, 80, 1);
-    store.owe_visit(3);
-    store.owe_visit(3);
     let visits_before = store.mission(3).unwrap().ai_counter();
+    store.count_mission_ai_visit(3);
+    store.count_mission_ai_visit(3);
+    assert_eq!(store.mission(3).unwrap().ai_counter(), visits_before + 2);
     store.focus(3);
     store.body_frame_counter_mut(3).unwrap().set_for_test(33);
     store.last_fire_frame_mut(3).unwrap().set_for_test(333);
@@ -553,7 +678,6 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     store.lift_by_ion_blast(3, -6);
     store.flashing_mut(3).unwrap().start(11);
     assert!(store.sleeps_until(3).is_none());
-    assert_eq!(store.owed_visits(3), 0);
     assert_eq!(
         store.mission(3).unwrap().ai_counter(),
         visits_before + 2
@@ -689,7 +813,14 @@ fn generational_slots_reject_removal_replacement_compaction_and_reuse() {
     store.advance_turret_anim_frame_at_slot(slot30_before, 30);
     assert_eq!(store.turret_anim_frame_at(slot30_after).frame(), 1);
     assert_eq!(store.turret_anim_frame_at(slot40).frame(), 0);
-    store.publish_resting_marks_at_slot(slot30_before, 30, Some(true), true, false, false, None);
+    store.publish_resting_marks_at_slot(
+        slot30_before,
+        30,
+        RestDecision {
+            quiet: RestState::Ready(true),
+            ..RestDecision::STEADY
+        },
+    );
     assert!(store.is_quiet_at(slot30_after));
     assert!(store.is_steady_at(slot30_after));
     assert!(store.is_locomotor_resting_at(slot30_after));
@@ -732,14 +863,14 @@ fn generational_slots_reject_removal_replacement_compaction_and_reuse() {
     // `focus_slot` and `focused_slot` stay in sync across stale handles,
     // replacement, removal, and compaction.
     store.focus_slot(slot40_before_shift, 40);
-    assert_eq!(store.focused_slot(40), Some(slot40_after_shift));
+    assert_eq!(store.slot_of(40), Some(slot40_after_shift));
     store.focus_slot(slot25, 25);
-    assert_eq!(store.focused_slot(25), Some(slot25));
+    assert_eq!(store.slot_of(25), Some(slot25));
     store.insert(GameEntity::test_default(25, "MTNK", "Americans", 9, 9));
-    let slot25_replaced = store.focused_slot(25).expect("focused replaced 25");
+    let slot25_replaced = store.slot_of(25).expect("focused replaced 25");
     assert_ne!(slot25_replaced, slot25);
     store.remove(25);
-    assert_eq!(store.focused_slot(25), None);
+    assert_eq!(store.slot_of(25), None);
 
     // `Clone` and `Deserialize` both yield valid generational handles.
     let cloned = store.clone();
@@ -756,29 +887,29 @@ fn generational_slots_reject_removal_replacement_compaction_and_reuse() {
 #[test]
 fn touch_logs_name_each_handed_out_id_once_per_take() {
     let mut store = store_of(1..=8);
-    store.take_touched(TouchReader::BlockerPlane);
-    store.take_touched(TouchReader::ExpiryListeners);
+    store.take_blocker_sources(false);
+    store.take_expiry_touches_for_test();
     for id in [3, 5, 3, 3, 8, 5, 3] {
         store.get_mut(id);
     }
     assert_eq!(
-        store.take_touched(TouchReader::ExpiryListeners),
+        store.take_expiry_touches_for_test(),
         Touched::Ids(vec![3, 5, 8])
     );
     assert_eq!(
-        store.take_touched(TouchReader::BlockerPlane),
+        store.take_blocker_sources(false),
         Touched::Ids(vec![3, 5, 8])
     );
     for id in [5, 3, 5] {
         store.get_mut(id);
     }
     assert_eq!(
-        store.take_touched(TouchReader::ExpiryListeners),
+        store.take_expiry_touches_for_test(),
         Touched::Ids(vec![5, 3])
     );
 
     let mut store = store_of(1..=300);
-    store.take_touched(TouchReader::ExpiryListeners);
+    store.take_expiry_touches_for_test();
     let mut written = BTreeSet::new();
     let mut next_id = 301;
     let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
@@ -808,7 +939,7 @@ fn touch_logs_name_each_handed_out_id_once_per_take() {
                 next_id += 1;
             }
             _ => {
-                let Touched::Ids(ids) = store.take_touched(TouchReader::ExpiryListeners) else {
+                let Touched::Ids(ids) = store.take_expiry_touches_for_test() else {
                     panic!("step {step}: a log of ids");
                 };
                 let logged: BTreeSet<u64> = ids.iter().copied().collect();
@@ -821,17 +952,17 @@ fn touch_logs_name_each_handed_out_id_once_per_take() {
 
 /// Warming by slot is a hint (`util::prefetch`): it hands nothing out, wakes
 /// nothing, looks nothing up and notes nothing in the logs, so the store reads
-/// and saves as before, its sleeper, owed visits and marks included. A slot
+/// and saves as before, its sleeper, visit count and marks included. A slot
 /// whose object is gone, or one past the end, warms nothing.
 #[test]
 fn warming_by_slot_reads_and_wakes_nothing() {
     let ids = [2, 3, 5, 8];
     let mut store = store_of(ids);
     store.sleep_until(5, 50, 1);
-    store.owe_visit(5);
+    store.count_mission_ai_visit(5);
     store.set_quiet(8);
-    store.take_touched(TouchReader::BlockerPlane);
-    store.take_touched(TouchReader::ExpiryListeners);
+    store.take_blocker_sources(false);
+    store.take_expiry_touches_for_test();
     store.take_looks();
     let slots: Vec<_> = ids
         .iter()
@@ -843,8 +974,8 @@ fn warming_by_slot_reads_and_wakes_nothing() {
         for &slot in slots {
             store.warm_at_slot(slot);
             store.warm_movement_at(slot);
-            store.warm_steady_count_at(slot, false);
-            store.warm_steady_count_at(slot, true);
+            store.warm_with_slot_hint(Some(slot), store.id_at_slot(slot).unwrap_or(5));
+            store.warm_with_slot_hint(None, 8);
         }
     }
     warm_all(&store, &slots);
@@ -857,17 +988,14 @@ fn warming_by_slot_reads_and_wakes_nothing() {
     let left = [2, 5, 8];
     let before = (reads(&store, &left), save(&store));
     let counts = (store.hand_outs(), store.lookups_for_test());
-    warm_all(
-        &store,
-        &[slots[1], EntitySlot::new(u32::MAX, NonZeroU32::MIN)],
-    );
+    warm_all(&store, &[slots[1], store_of(1..=5).slot_of(5).unwrap()]);
     assert_eq!((store.hand_outs(), store.lookups_for_test()), counts);
     assert_eq!((reads(&store, &left), save(&store)), before);
     assert_eq!(logged(&mut store), <[BTreeSet<u64>; 3]>::default());
 }
 
 /// One hand-out for a visit's counter step and stage tick leaves the
-/// store as the two calls did: the entities, owed visits settled, sleep
+/// store as the two calls did: the entities, visits counted, sleep
 /// cells and their stamps, and the touch logs.
 #[test]
 fn counting_a_visit_and_ticking_its_stage_at_once_matches_the_two_calls() {
@@ -875,13 +1003,13 @@ fn counting_a_visit_and_ticking_its_stage_at_once_matches_the_two_calls() {
     for stage in [None, Some(7)] {
         let mut apart = store_of(ids);
         apart.sleep_until(5, 50, 1);
-        apart.owe_visit(5);
-        apart.owe_visit(5);
+        apart.count_mission_ai_visit(5);
+        apart.count_mission_ai_visit(5);
         apart.set_quiet(8);
         let mut once = apart.clone();
         for store in [&mut apart, &mut once] {
-            store.take_touched(TouchReader::BlockerPlane);
-            store.take_touched(TouchReader::ExpiryListeners);
+            store.take_blocker_sources(false);
+            store.take_expiry_touches_for_test();
             store.take_looks();
             store.begin_pass();
         }
@@ -981,26 +1109,27 @@ fn slot_hint_helpers_validate_removal_replacement_shift_and_compaction() {
 }
 
 #[test]
-fn dense_stage_and_owed_visit_columns_preserve_wire_and_settle_on_wake() {
+fn mission_visits_are_current_through_sleep_save_compaction_and_wake() {
     let mut store = store_of([10, 20, 30]);
+    let s10 = store.slot_of(10).unwrap();
     store.restart_native_stage(20, 4, 12, 3);
     let s20 = store.slot_of(20).unwrap();
     let hand_outs_before = store.hand_outs();
 
-    // Pure dense steady commit increments owed visits and ticks stage without
+    // Pure dense steady commit counts visits and ticks stage without
     // handing out or waking the cold GameEntity.
     store.count_visit_and_tick_stage_at_slot(s20, 20, Some(15));
     store.count_visit_and_tick_stage_at_slot(s20, 20, Some(18));
     assert_eq!(store.hand_outs(), hand_outs_before);
     assert_eq!(store.mission_ai_counter(20), Some(2));
-    assert_eq!(store.mission(20).unwrap().ai_counter(), 0);
+    assert_eq!(store.mission(20).unwrap().ai_counter(), 2);
     assert_eq!(store.stage(20).unwrap().value(), 6);
 
-    // Reverting one visit decrements owed cleanly before any cold wake.
-    store.unowe_visit(20);
+    // Reverting one visit updates the counter before any cold wake.
+    store.undo_probe_visit(20);
     assert_eq!(store.mission_ai_counter(20), Some(1));
 
-    // Serialization preserves both the dense stage and settled ai_counter.
+    // Serialization preserves both the dense stage and current ai_counter.
     let bytes = save(&store);
     let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
     assert_eq!(restored.stage(20), store.stage(20));
@@ -1014,7 +1143,7 @@ fn dense_stage_and_owed_visit_columns_preserve_wire_and_settle_on_wake() {
     assert_ne!(s20_after.index(), s20.index());
     assert_eq!(store.stage_at(s20_after).value(), 6);
 
-    // Waking via get_mut settles awake owed visits into dense MissionCom.
+    // Waking via get_mut preserves the dense mission count.
     let _ = store.get_mut(20).unwrap();
     assert_eq!(store.mission(20).unwrap().ai_counter(), 1);
     assert_eq!(store.mission_ai_counter(20), Some(1));
@@ -1022,33 +1151,40 @@ fn dense_stage_and_owed_visit_columns_preserve_wire_and_settle_on_wake() {
     // Direct-slot estimated health recovery works with valid and stale slots.
     store.debit_estimated_health(20, 25);
     assert_eq!(store.estimated_health(20).unwrap().get(), 75);
-    let moved = store.apply_estimated_health_recover_at_slot(s20, 20, 100, 4);
-    assert!(moved);
-    assert!(store.estimated_health(20).unwrap().get() > 75);
+    store.debit_estimated_health(30, 20);
+    let other = store.estimated_health(30);
+    assert!(store.recover_estimated_health(20, Some(s20), 4));
+    assert_eq!(store.estimated_health(20).unwrap().get(), 76);
+    assert!(!store.recover_estimated_health(20, Some(s20_after), 8));
+    assert!(store.recover_estimated_health(20, None, 12));
+    assert_eq!(store.estimated_health(20).unwrap().get(), 77);
+    assert!(!store.recover_estimated_health(10, Some(s10), 12));
+    assert_eq!(store.estimated_health(20).unwrap().get(), 77);
+    assert_eq!(store.estimated_health(30), other);
 
-    // Accumulate awake owed visits, enter sleep, accrue sleeping owed visits,
-    // then wake via a wake_marks_only hot mutator: sleep/fit marks clear while
-    // total owed visits survive untouched until a cold wake settles them.
+    // Wakes caused by either a stage tick or a mutable handout leave the
+    // visited mission count untouched.
     let s30 = store.slot_of(30).unwrap();
     store.count_visit_and_tick_stage_at_slot(s30, 30, None);
-    store.fit_to_sleep(30, 50);
-    assert_eq!(store.cell(30).unwrap().fit_until, 51);
-    store.sleep_until(30, 100, 7);
-    store.owe_visit(30);
-    store.owe_visit(30);
+    store.record_sleep_after_turn_at_slot(s30, 30, 50, Some((100, 7)));
+    assert_eq!(store.fit_until_for_test(30), 51);
+    assert!(store.sleeps_until(30).is_none());
+    store.record_sleep_after_turn_at_slot(s30, 30, 51, Some((100, 7)));
+    store.count_mission_ai_visit(30);
+    store.count_mission_ai_visit(30);
     assert_eq!(store.sleeps_until_at(s30), Some((100, 7)));
     assert_eq!(store.mission_ai_counter(30), Some(3));
     store.tick_native_stage_at_slot(s30, 30, 10);
     assert_eq!(store.sleeps_until_at(s30), None);
-    assert_eq!(store.cell(30).unwrap().fit_until, 0);
+    assert_eq!(store.fit_until_for_test(30), 0);
     assert_eq!(store.mission_ai_counter(30), Some(3));
-    assert_eq!(store.mission(30).unwrap().ai_counter(), 0);
+    assert_eq!(store.mission(30).unwrap().ai_counter(), 3);
     // While awake (wake_at == 0), fit_until is preserved when a cold wake
-    // settles owed visits.
-    store.fit_to_sleep(30, 120);
+    // preserves the count.
+    store.record_sleep_after_turn_at_slot(s30, 30, 120, Some((200, 1)));
     let _ = store.get_mut(30).unwrap();
     assert_eq!(store.mission(30).unwrap().ai_counter(), 3);
-    assert_eq!(store.cell(30).unwrap().fit_until, 121);
+    assert_eq!(store.fit_until_for_test(30), 121);
 }
 
 #[test]
@@ -1056,8 +1192,8 @@ fn non_expiry_slot_mutations_notify_blocker_plane_without_flooding_expiry_listen
     let mut store = EntityStore::new();
     store.insert(GameEntity::test_default(10, "MTNK", "Americans", 2, 2));
     store.insert(GameEntity::test_default(20, "E1", "Americans", 3, 3));
-    let _ = store.take_touched(TouchReader::BlockerPlane);
-    let _ = store.take_touched(TouchReader::ExpiryListeners);
+    let _ = store.take_blocker_sources(false);
+    let _ = store.take_expiry_touches_for_test();
 
     let s10 = store.slot_of(10).unwrap();
     let s20 = store.slot_of(20).unwrap();
@@ -1067,20 +1203,17 @@ fn non_expiry_slot_mutations_notify_blocker_plane_without_flooding_expiry_listen
     store.apply_pure_infantry_turn_at_slot(s20, 20, 10, false, true, None, None);
 
     assert_eq!(
-        store.take_touched(TouchReader::BlockerPlane),
+        store.take_blocker_sources(false),
         Touched::Ids(vec![10, 20])
     );
     assert_eq!(
-        store.take_touched(TouchReader::ExpiryListeners),
+        store.take_expiry_touches_for_test(),
         Touched::Ids(Vec::new())
     );
 
     // Ordinary get_mut still notifies ExpiryListeners.
     let _ = store.get_mut(10).unwrap();
-    assert_eq!(
-        store.take_touched(TouchReader::ExpiryListeners),
-        Touched::Ids(vec![10])
-    );
+    assert_eq!(store.take_expiry_touches_for_test(), Touched::Ids(vec![10]));
 }
 
 #[test]
@@ -1151,75 +1284,59 @@ fn in_place_replacement_across_categories_updates_all_registries_and_layout_vers
 }
 
 #[test]
-fn steady_summary_survives_steady_preserving_updates_and_clears_on_wake() {
-    use crate::rules::ini_parser::IniFile;
-    use crate::rules::ruleset::RuleSet;
-
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\n",
-    ))
-    .unwrap();
-    let obj = rules.object("MTNK").unwrap();
-
+fn movement_keeps_resting_marks_and_reads_the_current_pose() {
     let mut store = EntityStore::new();
     let entity = GameEntity::test_default(10, "MTNK", "Americans", 2, 2);
     store.insert(entity);
     store.health_mut_for_test(10).unwrap().set_for_test(300);
 
     let slot = store.slot_of(10).unwrap();
-    let summary = SteadySummary::of(
-        store.get_slot(slot).unwrap(),
-        store.hot_at(slot),
-        obj,
-        None,
+    assert_eq!(store.health_at(slot).current(), 300);
+    assert!(!store.status_at(slot).on_bridge());
+    store.publish_resting_marks_at_slot(
+        slot,
+        10,
+        RestDecision {
+            quiet: RestState::Ready(true),
+            ..RestDecision::STEADY
+        },
     );
-    assert!(summary.is_valid());
-    assert_eq!(summary.health(), 300);
-    assert!(!summary.is_hurt());
-    assert!(!summary.on_bridge());
-    assert!(!summary.may_be_high_or_offmap());
-
-    store.publish_resting_marks_at_slot(slot, 10, Some(true), true, false, false, Some(summary));
     assert!(store.is_steady_at(slot));
     assert!(store.is_quiet_at(slot));
-    assert_eq!(store.steady_summary_at(slot), summary);
 
-    // Pure steady commits preserve STEADY + SteadySummary while clearing QUIET.
     store.count_visit_and_tick_stage_at_slot(slot, 10, Some(5));
     assert!(store.is_steady_at(slot));
     assert!(!store.is_quiet_at(slot));
-    assert!(store.steady_summary_at(slot).is_valid());
 
-    // Dispatch epilogue updates SteadySummary::dispatch_timer in place.
+    // A scan deadline and a mission deadline advance independently.
+    store.begin_pass();
+    store.complete_steady_scan(slot, 10, 10, 7, false);
+    assert_eq!(store.passive_scan_at(slot).last_scan_frame(), 10);
+    assert!(!store.passive_scan_at(slot).timer().due(16));
+    assert!(store.passive_scan_at(slot).timer().due(17));
+    assert!(store.written_this_pass_at(slot));
+
     store.write_steady_dispatch_epilogue_at_slot(slot, 10, 12, 15);
     assert!(store.is_steady_at(slot));
-    assert_eq!(
-        store.steady_summary_at(slot).dispatch_timer(),
-        store.mission_at(slot).dispatch_timer()
-    );
+    let deadline = store.mission_at(slot).dispatch_timer();
+    assert!(!deadline.due(26));
+    assert!(deadline.due(27));
 
-    // Pure ground move onto a bridge syncs on_bridge and may_be_high_or_offmap.
-    store.with_steady_preserving_mut_hot_at_slot(slot, 10, true, None, |_e, mut hot| {
-        hot.status_mut().on_bridge_mut().store(true);
+    store.edit_movement(slot, 10, true, |_, mut hot| {
+        hot.on_bridge_mut().store(true);
     });
     assert!(store.is_steady_at(slot));
-    assert!(store.steady_summary_at(slot).on_bridge());
-    assert!(store.steady_summary_at(slot).may_be_high_or_offmap());
-
-    // Non-preserving move clears STEADY and invalidates SteadySummary.
-    store.with_steady_preserving_mut_at_slot(slot, 10, false, None, |_| {});
+    assert!(store.status_at(slot).on_bridge());
+    store.edit_movement(slot, 10, false, |_, _| {});
     assert!(!store.is_steady_at(slot));
-    assert!(!store.steady_summary_at(slot).is_valid());
-
-    // wake_all also clears SteadySummary.
-    store.publish_resting_marks_at_slot(slot, 10, None, true, false, false, Some(summary));
-    assert!(store.steady_summary_at(slot).is_valid());
+    store.publish_resting_marks_at_slot(slot, 10, RestDecision::STEADY);
+    assert!(store.is_steady_at(slot));
     store.wake_all();
     assert!(!store.is_steady_at(slot));
-    assert!(!store.steady_summary_at(slot).is_valid());
+}
 
-    // Extreme wrapping coordinates (65536 cells = wraps to 0i16 if truncated)
-    // must report `may_be_high_or_offmap == true` and NEVER stamp the Dummy.
+#[test]
+fn checking_extreme_coordinates_leaves_the_shared_cell_untouched() {
     let terrain = crate::map::resolved_terrain::test_grid(
         8,
         8,
@@ -1239,13 +1356,15 @@ fn steady_summary_survives_steady_preserving_updates_and_clears_on_wake() {
             y: 128,
             z: 0,
         });
-    let offmap_summary = SteadySummary::of(
-        &offmap,
-        offmap_hot,
-        obj,
-        Some(&terrain),
-    );
-    assert!(offmap_summary.may_be_high_or_offmap());
+    let (_, stamped) = terrain.shared_cell_dummy().detached_stamps(|| {
+        crate::sim::movement::air_movement::is_high_flying(
+            &offmap,
+            offmap_hot.status(),
+            Some(&terrain),
+            None,
+        )
+    });
+    assert!(stamped);
     assert_eq!(terrain.dummy_cell_requested_coord(), (-9, -9));
 }
 
@@ -1274,4 +1393,115 @@ fn entity_store_round_trips_seldom_door_and_boxed_rocking_and_low_bridge_tube() 
     assert_eq!(got.rocking(), orig.rocking());
     assert_eq!(got.low_bridge_tube_state(), orig.low_bridge_tube_state());
     assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn animation_survives_replacement_holes_compaction_and_restore() {
+    use crate::rules::animation_sequence::SequenceKind;
+    use crate::sim::animation::Animation;
+    let mut store = store_of([1, 21, 100, 8, 41]);
+    let mut animation = Animation::new(SequenceKind::Attack);
+    animation.set_frame_index_for_test(3);
+    animation.set_elapsed_frames_for_test(15);
+    store.set_animation_for_test(100, Some(animation));
+    store.set_animation_for_test(41, Some(Animation::new(SequenceKind::Stand)));
+    store.insert(make_entity(41));
+    store.remove(8);
+    store.insert(make_entity(4));
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(save(&restored), bytes);
+    store.compact();
+    assert_eq!(save(&store), bytes);
+    for copy in [&store, &restored] {
+        let saved = copy.hot_of(100).unwrap().animation().unwrap();
+        assert_eq!(saved.sequence(), SequenceKind::Attack);
+        assert_eq!(saved.frame_index(), 3);
+        assert_eq!(saved.elapsed_frames(), 15);
+        assert!(copy.hot_of(41).unwrap().animation().is_none());
+    }
+}
+
+#[test]
+fn conditional_clock_edits_look_up_once_and_leave_refused_rows_asleep() {
+    let mut store = store_of([1, 2]);
+    for id in [1, 2] {
+        store.sleep_until(id, 50, 0);
+    }
+    store.begin_pass();
+    store.take_blocker_sources(false);
+    store.take_expiry_touches_for_test();
+    let count = store.lookups_for_test().0;
+    assert!(store.airstrike_tint_mut_if(1, |_| false).is_none());
+    assert!(store.unit_firing_counter_mut_if(2, |_| true).is_some());
+    assert_eq!(store.lookups_for_test().0 - count, 2);
+    assert_eq!(store.sleeping_count(), 1);
+    assert!(!store.written_this_pass(1));
+    assert!(store.written_this_pass(2));
+    for changes in [
+        store.take_blocker_sources(false),
+        store.take_expiry_touches_for_test(),
+    ] {
+        assert_eq!(changes, Touched::Ids(vec![]));
+    }
+
+    assert!(store.get_mut_with_health(1).is_some());
+    assert_eq!(store.sleeping_count(), 0);
+    for changes in [
+        store.take_blocker_sources(false),
+        store.take_expiry_touches_for_test(),
+    ] {
+        assert_eq!(changes, Touched::Ids(vec![1]));
+    }
+}
+
+#[test]
+fn pass_wrap_clears_stamps_and_new_rows_inherit_the_current_pass() {
+    let mut store = store_of([1, 3]);
+    store.begin_pass();
+    store.get_mut(1);
+    assert!(store.written_this_pass(1));
+    for _ in 1..=u16::MAX {
+        store.begin_pass();
+    }
+    assert_eq!(store.current_pass(), 1);
+    assert!(store.unchanged_in_pass(1));
+    store.insert(make_entity(2));
+    assert!(store.written_this_pass(2));
+    store.remove(1);
+    store.compact();
+    assert!(store.written_this_pass(2));
+    assert!(store.unchanged_in_pass(3));
+    assert_eq!(store.clone().current_pass(), 0);
+}
+
+#[test]
+fn the_blocker_filter_never_filters_pointer_expiry_or_unclassified_edits() {
+    let mut store = EntityStore::new();
+    store.insert(GameEntity::test_default(3, "MTNK", "Americans", 2, 2));
+    store.insert(GameEntity::test_default_of_category(
+        5,
+        "GAPOWR",
+        "Americans",
+        2,
+        3,
+        EntityCategory::Structure,
+    ));
+    assert_eq!(store.take_blocker_sources(true), Touched::All);
+    assert_eq!(store.take_expiry_touches_for_test(), Touched::All);
+    let before = store.hand_outs();
+    for id in [3, 5, 3] {
+        let _ = store.get_mut(id).unwrap();
+    }
+    assert_eq!(store.hand_outs() - before, 3);
+    assert_eq!(store.take_blocker_sources(false), Touched::Ids(vec![5]));
+    assert_eq!(
+        store.take_expiry_touches_for_test(),
+        Touched::Ids(vec![3, 5])
+    );
+    let _ = store.get_mut(3).unwrap();
+    assert_eq!(store.take_blocker_sources(true), Touched::Ids(vec![3]));
+    store.remove(3);
+    assert_eq!(store.take_blocker_sources(true), Touched::Ids(vec![3]));
+    assert_eq!(store.take_expiry_touches_for_test(), Touched::Ids(vec![3]));
 }

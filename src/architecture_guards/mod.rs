@@ -831,7 +831,8 @@ fn engine_per_client_reads_have_pinned_callers() {
         (
             "owned_by_current_house",
             &[
-                ("sim/cloak_disguise.rs", 13),
+                ("sim/cloak_disguise.rs", 2),
+                ("sim/cloak_disguise_state.rs", 11),
                 ("sim/combat/greatest_threat.rs", 1),
                 ("sim/game_entity.rs", 3),
                 ("sim/miner/ore_scan.rs", 1),
@@ -841,8 +842,8 @@ fn engine_per_client_reads_have_pinned_callers() {
                 // (`alpha_shape_draws`) asks.
                 ("sim/world/alpha_shape.rs", 1),
                 ("sim/world/camera_home.rs", 1),
-                ("sim/world/lifecycle.rs", 7),
                 ("sim/world/lifecycle/discovery.rs", 2),
+                ("sim/world/lifecycle_state.rs", 7),
                 ("sim/world/object_entry.rs", 1),
             ],
         ),
@@ -855,9 +856,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/power_system.rs", 2),
                 ("sim/production/production_tech.rs", 1),
                 ("sim/trigger_runtime/events.rs", 1),
-                ("sim/world/lifecycle.rs", 5),
-                ("sim/world/lifecycle/discovery.rs", 6),
+                ("sim/world/lifecycle/discovery.rs", 3),
                 ("sim/world/lifecycle/reveal.rs", 1),
+                ("sim/world/lifecycle_state.rs", 6),
                 ("sim/world/shroud_refresh.rs", 1),
                 ("sim/world/sim_frame_upkeep.rs", 1),
                 ("sim/world/world_commands/selection.rs", 1),
@@ -3433,9 +3434,8 @@ fn mutable_handouts_and_setters_are_owner_operations() {
              entries, and fixtures reach it through art_entry_mut_for_test",
         ),
         ("sim/anim_class/store.rs", "get_mut", ANIM_OBJECT),
-        ("sim/anim_class/store.rs", "values_mut", ANIM_OBJECT),
         (
-            "sim/game_entity.rs",
+            "sim/game_entity/attachments.rs",
             "damage_fires_mut",
             "DamageFires' fields are private to the `sim::anim_class` module, whose parts are \
              separate files: `pub(super)` reaches only that module, so the handout opens \
@@ -3483,7 +3483,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ("util/synced.rs", "iter_mut", SHARED),
         ("util/synced.rs", "index_mut", SHARED),
         (
-            "util/dense_id_map.rs",
+            "sim/storage/dense_id_map.rs",
             "live_chunks_mut",
             "generic dense ascending-ID container. Disjoint chunks stay with the owning animation store",
         ),
@@ -3491,16 +3491,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "sim/entity_store/components.rs",
             "ground_cores_mut",
             "private to the entity store. Its ground motion pass splits the column alongside disjoint actor rows",
-        ),
-        (
-            "sim/entity_store/components.rs",
-            "aux_mut_slice",
-            "private to the entity store. Its parallel Phase 1 clock commit writes disjoint slot buckets",
-        ),
-        (
-            "sim/entity_store/components.rs",
-            "cohorts_mut",
-            "private to the entity store. Its parallel Phase 3 bucket commit writes disjoint slot ranges",
         ),
         (
             "sim/combat/parallel_fire/changes.rs",
@@ -3513,26 +3503,22 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "module-private reusable worker page slice filled in parallel and drained within one Phase 1 pass",
         ),
         (
-            "sim/world/techno_ai/scan_batch.rs",
-            "active_slots_mut",
-            "crate-private reusable patrol scan scratch slice filled in parallel and consumed within one team pass",
-        ),
-        (
-            "util/dense_id_map.rs",
+            "sim/storage/dense_id_map.rs",
             "get_mut",
             "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
         ),
         (
-            "util/dense_id_map.rs",
+            "sim/storage/dense_id_map.rs",
             "iter_mut",
             "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
         ),
         (
-            "util/dense_id_map.rs",
+            "sim/storage/dense_id_map.rs",
             "values_mut",
             "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
         ),
         ("util/sparse.rs", "deref_mut", SPARSE),
+        ("util/sparse.rs", "stored_mut", SPARSE),
         (
             "util/sync.rs",
             "get_mut",
@@ -3549,9 +3535,9 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "transient pass-scoped compaction guard keeping live-pass EntitySlot handles valid until tick end",
         ),
         (
-            "sim/slave_manager.rs",
+            "sim/slave_manager_state.rs",
             "set_owner",
-            "closed SlaveSlot owner write updating both the seldom slave link and GameEntity's seldom_fire_flags mask",
+            "the slave manager owns the link between a worker and its master",
         ),
         (
             "map/resolved_terrain/deformation.rs",
@@ -3668,13 +3654,13 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "AI_Manage_Build_Queue's mode: 2 for a harvester (0x004FE109), 1 for a building (0x004FE3AB)",
         ),
         (
-            "sim/aircraft/carryall.rs",
+            "sim/aircraft/carryall_state.rs",
             "set",
             "Foot+0x424, written by the pickup (0x00417297), the drop (0x00416C66) and an \
              ordinary aircraft unload (0x00415548)",
         ),
         (
-            "sim/building_entry.rs",
+            "sim/building_entry_state.rs",
             "set_nearest_occupiable_seek",
             "Ares writes the +0x691 seek latch with its scan's answer (0x10046A8B/0x10046ACC)",
         ),
@@ -3832,12 +3818,12 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "the zone grid's derived bridge redirect table, rebuilt at zone build and bridge repair",
         ),
         (
-            "sim/rocking/mod.rs",
+            "sim/rocking/rocking_state.rs",
             "set_vel_sideways_native",
             "Techno+330, written by CaptureManager (0x00471C78)",
         ),
         (
-            "sim/rocking/mod.rs",
+            "sim/rocking/rocking_state.rs",
             "set_vel_forwards_native",
             "Techno+334, replaced by Drive (0x004B19F7)",
         ),
@@ -3897,13 +3883,13 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "TAction 76 stores the signed +0x90 dword unchanged (0x006DF364)",
         ),
         (
-            "sim/vehicle_theft.rs",
+            "sim/vehicle_theft_state.rs",
             "set_killed_from_owner",
             "Ares copies the new owner's MultiplayPassive into the driver-killed flag \
              (0x100456E8..0x100456F5)",
         ),
         (
-            "sim/vehicle_theft.rs",
+            "sim/vehicle_theft_state.rs",
             "set_vehicle_seek",
             "the Ares vehicle-seek latch (Ext+0xB0), written by its scan and by script actions \
              64/67 (dispatcher 0x1003A110)",

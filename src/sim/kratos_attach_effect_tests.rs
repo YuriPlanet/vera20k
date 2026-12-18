@@ -514,6 +514,7 @@ fn kratos_fire_error(
     crate::sim::combat::fire_error_world::FireSubject {
         occupancy: &sim.substrate.occupancy,
         entities: &sim.substrate.entities,
+        spawn_managers: &sim.substrate.spawn_managers,
         bombs: &sim.bombs,
         voxel_anims: &sim.substrate.voxel_anims,
         interner: &sim.interner,
@@ -1620,14 +1621,18 @@ fn animation_idle_remove_in_cloak_hides_and_respawns() {
     ));
     sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
     assert_eq!(sim.anims().count(), 1, "idle animation shows while visible");
-    sim.substrate.install_cloak_state(target, 10, true);
+    sim.substrate.entities.install_cloak_state(target, 10, true);
     sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
     assert_eq!(
         sim.anims().count(),
         0,
         "cloaking kills the idle animation with RemoveInCloak"
     );
-    sim.substrate.remove_cloak(target);
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .install_cloak(None);
     sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
     assert_eq!(
         sim.anims().count(),
@@ -1661,7 +1666,7 @@ fn animation_translucent_in_cloak_fades_and_restores_idle_anim() {
             .draw_runtime()
             .kratos_translucent
     );
-    sim.substrate.install_cloak_state(target, 10, true);
+    sim.substrate.entities.install_cloak_state(target, 10, true);
     sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
     assert!(
         sim.substrate
@@ -1672,7 +1677,11 @@ fn animation_translucent_in_cloak_fades_and_restores_idle_anim() {
             .kratos_translucent,
         "cloaking with RemoveInCloak=no turns the idle anim translucent"
     );
-    sim.substrate.remove_cloak(target);
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .install_cloak(None);
     sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
     assert!(
         !sim.substrate
@@ -2737,11 +2746,7 @@ fn host_gift_force_mission_queues_guard_and_inherits_selection() {
          Host.Delay=0\nHost.ForceMission=Guard\n",
     );
     sim.entities_mut_for_test()
-        .get_mut(target)
-        .unwrap()
-        .seldom
-        .selection
-        .select();
+        .set_selected_for_test(target, true);
     let attached = sim.kratos_ae_attach_one(
         target,
         "HostBox",
@@ -2766,14 +2771,7 @@ fn host_gift_force_mission_queues_guard_and_inherits_selection() {
         mission.queued().known() == Some(crate::rules::mission_data::MissionType::Guard)
             || mission.current().known() == Some(crate::rules::mission_data::MissionType::Guard)
     );
-    assert!(
-        sim.entities()
-            .get(gift)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected()
-    );
+    assert!(sim.entities().is_selected(gift));
 }
 
 #[test]
@@ -2886,19 +2884,8 @@ fn deselect_effect_deselects_a_selected_host() {
     let (mut sim, rules, _firer, target) =
         scene("", "[Unselect]\nDuration=-1\nSelect.Disable=yes\n");
     sim.entities_mut_for_test()
-        .get_mut(target)
-        .unwrap()
-        .seldom
-        .selection
-        .select();
-    assert!(
-        sim.entities()
-            .get(target)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected()
-    );
+        .set_selected_for_test(target, true);
+    assert!(sim.entities().is_selected(target));
     let attached = sim.kratos_ae_attach_one(
         target,
         "Unselect",
@@ -2912,12 +2899,7 @@ fn deselect_effect_deselects_a_selected_host() {
     ));
     sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
     assert!(
-        !sim.entities()
-            .get(target)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected(),
+        !sim.entities().is_selected(target),
         "Select.Disable deselects the host"
     );
 }
@@ -4774,21 +4756,9 @@ fn stand_virtual_unit_refuses_selection_and_select_to_master_selects_master() {
         !try_select_stand(&mut sim, &rules, stand),
         "a VirtualUnit stand refuses selection"
     );
+    assert!(!sim.entities().is_selected(stand));
     assert!(
-        !sim.entities()
-            .get(stand)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected()
-    );
-    assert!(
-        sim.entities()
-            .get(firer)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected(),
+        sim.entities().is_selected(firer),
         "SelectToMaster redirects the selection to its master"
     );
 }
@@ -4802,21 +4772,9 @@ fn stand_virtual_unit_no_makes_the_stand_selectable() {
     let stand = spawn_test_stand(&mut sim, &rules, firer);
     assert!(sim.can_select_object(stand, &rules));
     assert!(try_select_stand(&mut sim, &rules, stand));
+    assert!(sim.entities().is_selected(stand));
     assert!(
-        sim.entities()
-            .get(stand)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected()
-    );
-    assert!(
-        !sim.entities()
-            .get(firer)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected(),
+        !sim.entities().is_selected(firer),
         "without SelectToMaster the master is not selected"
     );
 }

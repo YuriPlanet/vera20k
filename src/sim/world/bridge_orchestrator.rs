@@ -97,7 +97,6 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
@@ -808,7 +807,6 @@ fn spawn_hut_walker_pre_destroy_effects(
                 &mut host.sim.lifecycle_test_events,
                 &mut host.sim.sound_events,
                 &mut host.sim.projectiles,
-                &mut host.sim.waves,
                 &mut host.sim.map.resolved_terrain,
                 &host.sim.map.shared_cell_dummy,
                 &mut host.sim.map.overlay_grid,
@@ -920,7 +918,6 @@ pub(super) fn blow_up_bridge_cell_fallout(
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.houses,
         &mut sim.map,
         &sim.bridge_explosions,
@@ -956,7 +953,6 @@ fn publish_bridge_cell_fallout(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     map: &mut WorldMap,
     bridge_explosions: &Vec<crate::sim::intern::InternedId>,
@@ -1009,7 +1005,6 @@ fn publish_bridge_cell_fallout(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         &mut map.resolved_terrain,
         &map.shared_cell_dummy,
         &mut map.overlay_grid,
@@ -1054,7 +1049,6 @@ fn spawn_bridge_debris(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
@@ -1105,7 +1099,6 @@ fn spawn_bridge_debris(
                 lifecycle_test_events,
                 sounds,
                 projectiles,
-                waves,
                 resolved_terrain,
                 shared_cell_dummy,
                 overlay_grid,
@@ -1114,6 +1107,7 @@ fn spawn_bridge_debris(
                 alpha_shapes,
                 rules,
                 spawn,
+                None,
             );
         }
         // Native does not guard an empty MetallicDebris vector before indexing.
@@ -1135,7 +1129,6 @@ fn spawn_bridge_debris(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -1144,6 +1137,7 @@ fn spawn_bridge_debris(
             alpha_shapes,
             rules,
             spawn,
+            None,
         );
     }
 }
@@ -1188,7 +1182,6 @@ fn construct_bridge_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
@@ -1197,6 +1190,7 @@ fn construct_bridge_anim(
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     spawn: BridgeAnimSpawn,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     if let Err(error) = spawn_anim_at_world(
         object_placement_scope_depth,
@@ -1211,7 +1205,6 @@ fn construct_bridge_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -1221,6 +1214,7 @@ fn construct_bridge_anim(
         rules,
         spawn.descriptor,
         spawn.coord,
+        houses,
     ) {
         // The loader binds both resolved lists, including registered types
         // without ART such as retail's truncated final MetallicDebris token D.
@@ -1248,7 +1242,6 @@ fn spawn_walker_bridge_explosion(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
@@ -1284,7 +1277,6 @@ fn spawn_walker_bridge_explosion(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -1293,6 +1285,7 @@ fn spawn_walker_bridge_explosion(
         alpha_shapes,
         rules,
         bridge_anim_spawn(bridge_explosions[slot], coord, delay),
+        None,
     );
 }
 
@@ -1457,7 +1450,7 @@ mod tests {
 
     /// Insert a vehicle on the bridge deck at (5,5) with deck_level=3.
     fn spawn_deck_unit(entities: &mut EntityStore) -> u64 {
-        let (mut entity, mut hot) = GameEntity::new_at_frame_with_hot_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_for_test(
             1,
             5,
             5,
@@ -1975,7 +1968,6 @@ mod tests {
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
             &mut sim.map.overlay_grid,

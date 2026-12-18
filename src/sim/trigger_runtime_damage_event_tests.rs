@@ -457,7 +457,10 @@ fn crash_stops_when_a_real_tag_action_uninits_before_or_during_record_kill() {
             "event{kind}: a callback removal still accepts Crash"
         );
         let (entity, core) = sim.entities().get_with_core(victim).unwrap();
-        assert!(!core.status().is_object_alive(), "event{kind}: real C4/UnInit");
+        assert!(
+            !core.status().is_object_alive(),
+            "event{kind}: real C4/UnInit"
+        );
         assert_eq!(core.health().current(), 0);
         assert!(
             !entity.crash.is_crashing(),
@@ -503,7 +506,7 @@ fn damage_event_predicates_match_original_discrete_controls() {
                 case["raw"].as_str().unwrap()
             ),
         );
-        let typ = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
+        let typ = sim.trigger_runtime.tag_type_for_test("TAG").unwrap();
         let tag = shared_trigger_tag(
             &sim.session,
             &mut sim.scenario_rng,
@@ -512,7 +515,7 @@ fn damage_event_predicates_match_original_discrete_controls() {
         );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let trigger_type = sim.trigger_runtime.trigger(live).unwrap().type_index;
-        let events = &sim.trigger_runtime.definitions.trigger_types[trigger_type].events;
+        let events = &sim.trigger_runtime.tables().trigger_types[trigger_type].events;
         assert_eq!(events.len(), 1, "{name}: counted event reader");
         assert_eq!(
             events[0].condition.kind,
@@ -536,8 +539,9 @@ fn damage_event_predicates_match_original_discrete_controls() {
         );
         // Represent the supplied native sentinel by a distinct retained Rust
         // identity. Neither representation may be replaced by actor/House.
-        sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house =
-            Some(houses[2]);
+        sim.trigger_runtime
+            .definitions
+            .retain_house(trigger_type, 0, Some(houses[2]));
         sim.trigger_runtime.triggers[live].as_mut().unwrap().timer = timer(&case["timer_before"]);
         install_rng_boundary(&mut sim, &corpus["predicate_rng"]["full_seed31"]);
         let mut persistence = integer(&case["initial_persistence"]) != 0;
@@ -583,7 +587,7 @@ fn damage_event_predicates_match_original_discrete_controls() {
         );
         assert_eq!(case["event54"], case["event54_before"], "{name}");
         assert_eq!(
-            sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house,
+            sim.trigger_runtime.tables().trigger_types[trigger_type].events[0].retained_house,
             Some(houses[2]),
             "{name}: retained House"
         );
@@ -614,7 +618,7 @@ fn damage_event_single_register_history_matches_original() {
         "[Triggers]\nDAMAGE=Country0,<none>,Damage,0,1,1,1,0\n\
          [Tags]\nTAG=2,Damage,DAMAGE\n[Events]\nDAMAGE=1,38,0,0\n",
     );
-    let typ = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
+    let typ = sim.trigger_runtime.tag_type_for_test("TAG").unwrap();
     let tag = shared_trigger_tag(
         &sim.session,
         &mut sim.scenario_rng,
@@ -639,7 +643,7 @@ fn damage_event_single_register_history_matches_original() {
         assert_eq!(row["prior"]["event_house"], 0);
         assert!(before.retained_house.is_none());
         assert!(
-            sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0]
+            sim.trigger_runtime.tables().trigger_types[trigger_type].events[0]
                 .retained_house
                 .is_none()
         );
@@ -673,7 +677,7 @@ fn damage_event_single_register_history_matches_original() {
         assert!(after.retained_house.is_none(), "{name}: live House");
         assert_eq!(row["event_house"], 0);
         assert!(
-            sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0]
+            sim.trigger_runtime.tables().trigger_types[trigger_type].events[0]
                 .retained_house
                 .is_none(),
             "{name}: shared event House"
@@ -684,5 +688,99 @@ fn damage_event_single_register_history_matches_original() {
             corpus["predicate_rng"]["full_after"],
             "{name}: all three complete native RNG states"
         );
+    }
+}
+
+#[test]
+fn phobos_nonprovocative_suppresses_attacked_tag_events_but_keeps_damage_tags() {
+    use crate::sim::combat::world_receiver::{ReceiverRun, commit_entities};
+    use crate::sim::combat::{EntityDamageEvent, ReceiverCallFlags};
+    use crate::sim::trigger_runtime::tests::event_ingress_fixture_with_rules;
+
+    let hit = |nonprovocative: bool, ares: bool| -> (Vec<i32>, i32) {
+        let (mut sim, mut rules, _, houses) = event_ingress_fixture_with_rules("");
+        rules.set_phobos_for_test(true);
+        rules.set_ares_for_test(ares);
+        if nonprovocative {
+            rules
+                .warhead_mut("SA")
+                .unwrap()
+                .set_nonprovocative_for_test(true);
+        }
+        install_event_ingress_map(
+            &mut sim,
+            &rules,
+            "[Triggers]\nATTACKED=Country0,<none>,Attacked,0,1,1,1,0\n\
+             SOURCE=Country0,<none>,Source,0,1,1,1,0\n\
+             [Tags]\nATTACKTAG=2,Attacked,ATTACKED\n\
+             [Events]\nATTACKED=1,6,0,0\nSOURCE=1,44,0,0\n\
+             [Actions]\nATTACKED=1,28,0,6,0,0,0,0,A\nSOURCE=1,28,0,44,0,0,0,0,A\n",
+        );
+        let target = spawn_event_ingress_unit(&mut sim, &rules, houses[1], (15, 15));
+        let attacker = spawn_event_ingress_unit(&mut sim, &rules, houses[0], (14, 15));
+        sim.attach_object_trigger_tag_for_test(target, Some("ATTACKTAG"));
+        crate::sim::trigger_runtime::clear_tag_dispatch_trace_for_test(&mut sim.trigger_runtime);
+        let attacker_owner = sim.substrate.entities.get(attacker).unwrap().owner();
+        let warhead = sim.interner.intern("SA");
+        let event = EntityDamageEvent::direct_receiver(
+            target,
+            10,
+            0,
+            attacker,
+            Some(attacker_owner),
+            warhead,
+            ReceiverCallFlags {
+                ignore_defenses: false,
+                arg6: false,
+            },
+        );
+        commit_entities(
+            &mut sim,
+            &mut ReceiverRun::default(),
+            &[event],
+            None,
+            &rules,
+            None,
+            &mut Vec::new(),
+        );
+        let kinds = crate::sim::trigger_runtime::tag_dispatch_trace_for_test(&sim.trigger_runtime)
+            .iter()
+            .map(|(_, kind)| *kind)
+            .collect();
+        let health = sim.substrate.entities.health(target).unwrap().current();
+        (kinds, health)
+    };
+
+    for ares in [false, true] {
+        let (control, control_health) = hit(false, ares);
+        assert_eq!(control_health, 90);
+        for expected in [6, 38, 41, 44] {
+            assert!(
+                control.contains(&expected),
+                "control ares={ares} dispatches {expected}: {control:?}"
+            );
+        }
+        if ares {
+            for expected in [83, 84] {
+                assert!(
+                    control.contains(&expected),
+                    "Ares attacked trigger {expected} is raised: {control:?}"
+                );
+            }
+        }
+        let (nonprovocative, nonprovocative_health) = hit(true, ares);
+        assert_eq!(nonprovocative_health, 90);
+        for kept in [38, 41] {
+            assert!(
+                nonprovocative.contains(&kept),
+                "actual-damage tag {kept} still runs: {nonprovocative:?}"
+            );
+        }
+        for blocked in [6, 44, 83, 84] {
+            assert!(
+                !nonprovocative.contains(&blocked),
+                "Nonprovocative blocks attacked tag {blocked}: {nonprovocative:?}"
+            );
+        }
     }
 }

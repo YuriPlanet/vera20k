@@ -262,11 +262,7 @@ pub(crate) fn fixture(input: &Value) -> (Simulation, RuleSet) {
         );
         assert!(manager.is_some());
         if let Some(manager) = manager {
-            sim.substrate
-                .entities
-                .get_mut(BLOCKER)
-                .unwrap()
-                .install_spawn_manager(manager);
+            sim.substrate.spawn_managers.install(BLOCKER, *manager);
         }
     }
     // Native lists the one blocker in each supplied cell; a cell other than
@@ -367,6 +363,7 @@ fn find_attack_cell_matches_original_searches() {
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
                 &sim.substrate.entities,
+                &sim.substrate.spawn_managers,
                 &sim.substrate.voxel_anims,
                 &sim.interner,
                 &sim.terrain_objects,
@@ -414,6 +411,7 @@ fn find_attack_cell_ignores_the_asking_aircrafts_own_reservation() {
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,

@@ -3,13 +3,13 @@
 use super::{CloakRuntime, CloakStepTimer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct StartCloakingResult {
+pub struct StartCloakingResult {
     pub transitioned: bool,
     pub play_sound: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct StartUncloakingResult {
+pub struct StartUncloakingResult {
     pub transitioned: bool,
     pub play_sound: bool,
 }
@@ -19,7 +19,7 @@ impl CloakRuntime {
     /// and three, performs the state/timer writes first, then plays the exact
     /// current coordinate only when the boolean sound-suppression argument is
     /// zero.
-    pub(crate) fn start_cloaking(
+    pub fn start_cloaking(
         &mut self,
         now: i32,
         speed: i32,
@@ -44,7 +44,7 @@ impl CloakRuntime {
     /// `TechnoClass::StartUncloaking @ 0x007036C0`. Native's boolean argument
     /// is a sound-suppression flag: zero plays RulesClass+0x6A0 through
     /// `VocClass::PlayAt @ 0x007509E0`, one performs only the state writes.
-    pub(crate) fn start_uncloaking(
+    pub fn start_uncloaking(
         &mut self,
         now: i32,
         speed: i32,

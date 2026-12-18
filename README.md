@@ -43,7 +43,10 @@ On a HarmonyOS PC? Try the unofficial [HRA20K port](https://github.com/IChuJianI
 
 ## Status
 
-Skirmish, LAN and online matches work, and VERA20K already has features the original never had, such as formation orders, terrain deformation and a Red Alert 2 mode. Mods and maps can also add their own code with [Wasm modules](docs/en/wasm-modules/guide.md). The campaigns aren't finished yet. Next we want to finish them, make big battles run well on older PCs and add new game modes and features. We also want to fix bugs, improve the random map generator and make the UI better, especially for multiplayer.
+- **Skirmish and multiplayer:** Offline Skirmish (up to 120 players), LAN and online matches (up to 30 players), with Quick Match, ranked play, spectating, replays and shared armies.
+- **Campaigns:** Playable solo and in co-op, though individual missions still need testing and fixes.
+- **Platforms:** Windows, macOS, Linux and Android, plus an optional desktop launcher and a [browser preview](docs/en/wasm.md).
+- **Beyond the original:** VERA AI, improved pathfinding, formation orders, [breakable ice sheets](docs/en/ts-ice.md), expanded random maps, an experimental Red Alert 2 mode and [Wasm modules](docs/en/wasm-modules/guide.md).
 
 ## Contributing
 

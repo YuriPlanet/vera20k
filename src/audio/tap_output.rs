@@ -177,6 +177,40 @@ struct Shared {
 /// both players must mix into the same source for the tap to be the real mix.
 static OUTPUT: OnceLock<Mutex<Option<Shared>>> = OnceLock::new();
 
+/// ALSA can default to 44.1 kHz on a 48 kHz PipeWire graph. Resampling
+/// our 512-frame periods there can leave the output in repeated underruns
+/// (RustAudio/cpal#1250). Keep the selected device, channels and format.
+fn open_linux_output<T, R>(
+    default: &cpal::SupportedStreamConfig,
+    ranges: impl FnOnce() -> R,
+    mut open: impl FnMut(&cpal::SupportedStreamConfig) -> Result<T, String>,
+) -> Result<T, String>
+where
+    R: IntoIterator<Item = cpal::SupportedStreamConfigRange>,
+{
+    if default.sample_rate() == 44_100
+        && let Some(preferred) = ranges().into_iter().find_map(|range| {
+            if range.channels() != default.channels()
+                || range.sample_format() != default.sample_format()
+            {
+                return None;
+            }
+            if let cpal::SupportedBufferSize::Range { min, max } = *range.buffer_size()
+                && !(min..=max).contains(&PERIOD_FRAMES)
+            {
+                return None;
+            }
+            range.try_with_sample_rate(48_000)
+        })
+    {
+        match open(&preferred) {
+            Ok(output) => return Ok(output),
+            Err(error) => log::warn!("Could not open 48 kHz audio ({error}), retrying at 44.1 kHz"),
+        }
+    }
+    open(default)
+}
+
 impl Shared {
     fn start(choice: Option<cpal::DeviceId>) -> Result<Self, String> {
         // The Options pick or the system default (`[VERA] AudioOutput=`,
@@ -187,6 +221,24 @@ impl Shared {
         let supported = device
             .default_output_config()
             .map_err(|error| format!("output config: {error}"))?;
+        let open =
+            |config: &cpal::SupportedStreamConfig| Self::start_stream(&device, &health, config);
+        if cfg!(target_os = "linux") {
+            open_linux_output(
+                &supported,
+                || device.supported_output_configs().into_iter().flatten(),
+                open,
+            )
+        } else {
+            open(&supported)
+        }
+    }
+
+    fn start_stream(
+        device: &cpal::Device,
+        health: &crate::audio::output_health::OutputHealth,
+        supported: &cpal::SupportedStreamConfig,
+    ) -> Result<Self, String> {
         let sample_rate = supported.sample_rate();
         let channels = supported.channels();
         let format = supported.sample_format();
@@ -344,6 +396,114 @@ fn open_tap(_choice: Option<cpal::DeviceId>) -> Option<SharedOutput> {
 #[cfg(all(test, tests_audio))]
 mod tests {
     use super::*;
+    use cpal::{SampleFormat, SupportedBufferSize, SupportedStreamConfigRange};
+
+    fn stereo(min: u32, max: u32) -> SupportedStreamConfigRange {
+        SupportedStreamConfigRange::new(
+            2,
+            min,
+            max,
+            SupportedBufferSize::Unknown,
+            SampleFormat::F32,
+        )
+    }
+
+    #[test]
+    fn linux_prefers_48khz_for_a_matching_output_even_in_a_separate_range() {
+        let default = stereo(44_100, 44_100).with_sample_rate(44_100);
+        for ranges in [
+            vec![stereo(8_000, 192_000)],
+            vec![stereo(44_100, 44_100), stereo(48_000, 48_000)],
+        ] {
+            let config =
+                open_linux_output(&default, || ranges, |config| Ok(config.clone())).unwrap();
+            assert_eq!(config.sample_rate(), 48_000);
+            assert_eq!(config.channels(), default.channels());
+            assert_eq!(config.sample_format(), default.sample_format());
+        }
+    }
+
+    #[test]
+    fn linux_keeps_the_default_if_no_compatible_48khz_period_is_available() {
+        let default = stereo(44_100, 44_100).with_sample_rate(44_100);
+        let only = |channels, format, size| {
+            SupportedStreamConfigRange::new(channels, 48_000, 48_000, size, format)
+        };
+        for ranges in [
+            vec![],
+            vec![stereo(44_100, 44_100)],
+            vec![only(1, SampleFormat::F32, SupportedBufferSize::Unknown)],
+            vec![only(2, SampleFormat::I16, SupportedBufferSize::Unknown)],
+            vec![only(
+                2,
+                SampleFormat::F32,
+                SupportedBufferSize::Range {
+                    min: 1024,
+                    max: 4096,
+                },
+            )],
+        ] {
+            let result = open_linux_output(&default, || ranges, |c| Ok(c.sample_rate()));
+            assert_eq!(result, Ok(44_100));
+        }
+    }
+
+    #[test]
+    fn linux_retries_the_original_rate_when_an_advertised_rate_fails_to_open() {
+        let range = stereo(44_100, 48_000);
+        let default = range.with_sample_rate(44_100);
+        let mut attempts = Vec::new();
+        let result = open_linux_output(
+            &default,
+            || [range],
+            |config| {
+                attempts.push(config.sample_rate());
+                if config == &default {
+                    Ok(())
+                } else {
+                    Err("busy".to_owned())
+                }
+            },
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(attempts, [48_000, 44_100]);
+    }
+
+    #[test]
+    fn linux_uses_a_matching_i16_output_and_propagates_the_last_failure() {
+        let range = SupportedStreamConfigRange::new(
+            2,
+            44_100,
+            48_000,
+            SupportedBufferSize::Range { min: 128, max: 512 },
+            SampleFormat::I16,
+        );
+        let default = range.with_sample_rate(44_100);
+        let mut attempts = Vec::new();
+        let result = open_linux_output(
+            &default,
+            || [range],
+            |config| {
+                attempts.push(config.sample_rate());
+                Err::<(), _>(format!("refused {}", config.sample_rate()))
+            },
+        );
+        assert_eq!(attempts, [48_000, 44_100]);
+        assert_eq!(result, Err("refused 44100".to_owned()));
+    }
+
+    #[test]
+    fn linux_leaves_other_device_defaults_alone() {
+        for rate in [48_000, 96_000] {
+            let default = stereo(8_000, 192_000).with_sample_rate(rate);
+            let result = open_linux_output(
+                &default,
+                || -> Vec<SupportedStreamConfigRange> { panic!("unexpected device query") },
+                |config| Ok(config.sample_rate()),
+            );
+            assert_eq!(result, Ok(rate));
+        }
+    }
 
     #[test]
     fn ring_returns_frames_in_order_and_drops_when_full() {

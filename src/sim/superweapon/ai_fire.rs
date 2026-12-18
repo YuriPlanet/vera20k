@@ -983,32 +983,15 @@ fn potential_targets(
     mask: crate::rules::superweapon_targeting::TargetMask,
 ) -> impl Iterator<Item = &GameEntity> {
     use crate::rules::superweapon_targeting::TargetMask as T;
-    let entities = entity_store;
     let buildings = mask.intersects(T::BUILDING);
-    let feet = mask.intersects(T::INFANTRY) || mask.intersects(T::UNIT);
-    let array = if buildings && !feet {
-        1
-    } else if buildings || !feet {
-        0
-    } else if mask.intersects(T::INFANTRY) && !mask.intersects(T::UNIT) {
-        2
-    } else {
-        3
-    };
-    let count = match array {
-        1 => entities.building_registry_len(),
-        2 => entities.infantry_registry_len(),
-        3 => entities.foot_registry_len(),
-        _ => entities.techno_registry_len(),
-    };
-    (0..count)
-        .filter_map(move |index| match array {
-            1 => entities.building_registry_at(index),
-            2 => entities.infantry_registry_at(index),
-            3 => entities.foot_registry_at(index),
-            _ => entities.techno_registry_at(index),
-        })
-        .filter_map(move |id| entities.get(id))
+    let infantry = mask.intersects(T::INFANTRY);
+    let units = mask.intersects(T::UNIT);
+    entity_store.values_filtered(move |category| match (buildings, infantry, units) {
+        (true, false, false) => category == EntityCategory::Structure,
+        (false, true, false) => category == EntityCategory::Infantry,
+        (false, _, true) => category.is_foot(),
+        _ => true,
+    })
 }
 
 /// The MultiMissile arm (`0x00509968..0x005099E6`), also
@@ -1873,10 +1856,7 @@ fn genetic_mutator_target(
             .is_some_and(|object| object.category() == EntityCategory::Infantry),
         CellObjectMember::Terrain(_) => false,
     };
-    let centres = (0..entities.infantry_registry_len())
-        .rev()
-        .filter_map(|index| entities.infantry_registry_at(index))
-        .filter_map(|id| entities.get(id));
+    let centres = entities.values_of_category(EntityCategory::Infantry).rev();
     densest_spread_cell(
         playfield_bounds,
         entities,

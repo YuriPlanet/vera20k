@@ -2,7 +2,7 @@
 //!
 //! Manages animation sequences (stand, walk, attack, die) for SHP sprite entities.
 //! Each entity with an `Animation` component has a current sequence, frame index,
-//! and reached-frame counter. The `tick_animations()` function advances frames and
+//! and reached-frame counter. The sprite pass advances frames and
 //! follows each completed sequence's transition.
 //!
 //! ## SHP frame layout
@@ -29,14 +29,18 @@
 //!   rules-owned sequence vocabulary below.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
-use std::collections::BTreeMap;
-
 // Immutable sequence vocabulary and catalog construction are rules-owned
 // (`rules::animation_sequence`, F04); sim re-exports the types so runtime
 // consumers and serialized components keep their existing paths.
 pub use crate::rules::animation_sequence::{
     FacingSlots, FootBodyCadence, LoopMode, SequenceDef, SequenceKind, SequenceSet,
     default_building_sequences, default_infantry_sequences,
+};
+
+pub(crate) use vera20k_sim_world::sim::animation_state::snap_completion_facing;
+pub use vera20k_sim_world::sim::animation_state::{
+    Animation, BodyFrameCounter, UnitDeathCounter, UnitFiringCounter, advance_animation,
+    tick_foot_body_frame_counter,
 };
 
 /// Facing-to-frame-slot table for infantry bodies, transcribed from the
@@ -86,98 +90,11 @@ pub fn infantry_facing_slot(facing: u8) -> u16 {
     INFANTRY_FACING_SLOT_TABLE[infantry_facing_step32(facing)] as u16
 }
 
-/// Per-entity animation state component.
-///
-/// Attach to any entity that should animate. The `tick_animations()` system
-/// reads and updates this each frame. The render loop reads `sequence` and
-/// `frame_index` to select the correct SHP frame via `resolve_shp_frame()`.
-/// Only this module writes it. Its native counterpart has not been traced
-/// (#1593).
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
-pub struct Animation {
-    /// Currently playing sequence.
-    sequence: SequenceKind,
-    /// Current frame within the sequence (0 to frame_count - 1).
-    /// Infantry draws from its private native Stage and Doing instead.
-    frame_index: u16,
-    /// Reached native frames accumulated since the last image advance.
-    elapsed_frames: u16,
-    /// True if a HoldLast sequence has reached its final frame.
-    finished: bool,
-}
-
-impl Animation {
-    /// Create a new Animation starting at frame 0 of the given sequence.
-    pub fn new(sequence: SequenceKind) -> Self {
-        Self {
-            sequence,
-            frame_index: 0,
-            elapsed_frames: 0,
-            finished: false,
-        }
-    }
-
-    /// The playing sequence.
-    pub fn sequence(&self) -> SequenceKind {
-        self.sequence
-    }
-
-    /// The frame within the sequence.
-    pub fn frame_index(&self) -> u16 {
-        self.frame_index
-    }
-
-    /// Reached native frames since the last image advance.
-    pub fn elapsed_frames(&self) -> u16 {
-        self.elapsed_frames
-    }
-
-    /// A HoldLast sequence reached its last frame.
-    pub fn finished(&self) -> bool {
-        self.finished
-    }
-
-    /// Switch to a different sequence, resetting frame and timing.
-    /// No-op if already playing the requested sequence.
-    pub fn switch_to(&mut self, sequence: SequenceKind) {
-        if self.sequence != sequence {
-            self.sequence = sequence;
-            self.frame_index = 0;
-            self.elapsed_frames = 0;
-            self.finished = false;
-        }
-    }
-
-    /// Install a fixture's sequence.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_sequence_for_test(&mut self, sequence: SequenceKind) {
-        self.sequence = sequence;
-    }
-
-    /// Install a fixture's frame.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_frame_index_for_test(&mut self, frame_index: u16) {
-        self.frame_index = frame_index;
-    }
-
-    /// Install a fixture's elapsed frames.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_elapsed_frames_for_test(&mut self, elapsed_frames: u16) {
-        self.elapsed_frames = elapsed_frames;
-    }
-
-    /// Install a fixture's HoldLast end.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_finished_for_test(&mut self, finished: bool) {
-        self.finished = finished;
-    }
-}
-
 fn sequence_set_for_type<'a>(
-    sequences: &'a BTreeMap<String, SequenceSet>,
-    rules: &crate::rules::ruleset::RuleSet,
+    rules: &'a crate::rules::ruleset::RuleSet,
     type_name: &str,
 ) -> Option<&'a SequenceSet> {
+    let sequences = rules.animation_sequences();
     sequences.get(type_name).or_else(|| {
         let canonical = rules.object(type_name)?.id.as_str();
         sequences.get(canonical)
@@ -280,127 +197,6 @@ fn resolve_shp_frame_parts(
     start.wrapping_add(direction).wrapping_add(within)
 }
 
-/// `FootClass+0x538`, the persistent body-animation counter. Unit SHP and
-/// Unit/Aircraft voxel drawing reduce it against the selected model's frame count.
-/// MoveSound also consumes its delta; this is serialized and hashed state. It
-/// advances on absolute binary-frame cadence in `FootClass::AI`
-/// (`0x004DA886..0x004DAA01`, [`tick_foot_body_frame_counter`]) and never
-/// resets on a visual transition or deployment. It is a native dword, so the
-/// increment wraps.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct BodyFrameCounter {
-    value: u32,
-}
-
-impl BodyFrameCounter {
-    /// The counter.
-    pub const fn get(self) -> u32 {
-        self.value
-    }
-
-    /// `FootClass::AI`'s increment.
-    fn advance(&mut self) {
-        self.value = self.value.wrapping_add(1);
-    }
-
-    /// Install a fixture's counter.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_for_test(&mut self, value: u32) {
-        self.value = value;
-    }
-}
-
-/// UnitClass+6C0. Original7353E0 constructs -1; successful Unit741421
-/// seeds the signed-byte ART FiringFrames countdown. Unit7363C9 advances it
-/// before Foot AI. A limboed parasite has no Logic visit and retains the value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct UnitFiringCounter {
-    value: i32,
-}
-
-impl Default for UnitFiringCounter {
-    fn default() -> Self {
-        Self { value: -1 }
-    }
-}
-
-impl UnitFiringCounter {
-    /// Native signed countdown; -1 selects the non-firing body branch.
-    pub const fn get(self) -> i32 {
-        self.value
-    }
-
-    fn advance(&mut self) {
-        self.value = self.value.wrapping_sub(1).max(-1);
-    }
-
-    /// Whether the countdown moves: every value but the resting -1, which
-    /// [`tick_unit_firing_counter`] leaves as it is.
-    pub(crate) const fn counting(self) -> bool {
-        self.value != -1
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    /// Install an original comparison or persistence fixture's raw counter.
-    pub fn set_for_test(&mut self, value: i32) {
-        self.value = value;
-    }
-}
-
-/// UnitClass+6D8, the art `DeathFrames=` counter. The constructor stores -1
-/// (`0x00735416`); a lethal hit on a type with `DeathFrames=` above zero
-/// starts it at 0 (`UnitClass::ReceiveDamage`, `0x00737DB1..0x00737DBF`), and
-/// `UnitClass::AI` counts it (`0x0073635B..0x0073637D`) until the count passes
-/// `MaxDeathCounter=`. While it runs the Unit's vt+0x37C (`0x00746C90`)
-/// answers yes and its SHP body draws death frames (`0x0073C6AD`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct UnitDeathCounter {
-    value: i32,
-}
-
-impl Default for UnitDeathCounter {
-    fn default() -> Self {
-        Self { value: -1 }
-    }
-}
-
-impl UnitDeathCounter {
-    pub const fn get(self) -> i32 {
-        self.value
-    }
-
-    /// Every value but the constructor's -1.
-    pub(crate) const fn running(self) -> bool {
-        self.value != -1
-    }
-
-    /// `0x00737DB1..0x00737DBF`: the first lethal hit starts the count, a
-    /// later one leaves it. Returns whether this hit started it.
-    pub(crate) fn start(&mut self) -> bool {
-        if self.value != -1 {
-            return false;
-        }
-        self.value = 0;
-        true
-    }
-
-    /// `0x00736366..0x0073637D`: store the next count and answer whether the
-    /// one before it had reached `max` (a signed compare).
-    pub(crate) fn advance(&mut self, max: i32) -> bool {
-        let old = self.value;
-        self.value = old.wrapping_add(1);
-        max <= old
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_for_test(&mut self, value: i32) {
-        self.value = value;
-    }
-}
-
 /// Admitted Unit7363C9..7363DE, before Hunt/Ready/Foot AI. Entry lifecycle,
 /// Tube and Temporal gates belong to the existing Unit AI caller.
 pub(crate) fn tick_unit_firing_counter(counter: &mut UnitFiringCounter) {
@@ -412,44 +208,16 @@ pub(crate) fn tick_unit_firing_counter(counter: &mut UnitFiringCounter) {
 /// arm remains unrepresented with the existing fire-error reader; this writer
 /// covers the represented, unsynchronized Unit types, not that dormant arm.
 pub(crate) fn commit_unit_firing_counter(counter: &mut UnitFiringCounter, firing_frames: i8) {
-    if firing_frames > 0 {
-        counter.value = i32::from(firing_frames) * 2 - 1;
-    }
+    counter.seed(firing_frames);
 }
 
-/// Advance the persistent Foot body counter at FootClass's post-Process
-/// point for the current absolute binary frame.
-///
-/// `due` is [`foot_body_frame_due`] for this entity, this frame and this
-/// state: the counter advances once when the frame is due and changes
-/// nothing otherwise. The caller owns the predicate, so one frame asks it
-/// once and the counter keeps its native dword wrap.
-///
-/// The same Foot entry is reached by Unit73647B, Infantry51BC9F and
-/// Aircraft414DA3. Only the HoverAttack arm asks for a Unit; the ordinary
-/// moving/idle/DeployToLand arms serve every Foot. Original concrete-class
-/// controls: tools/spatial_oracle/unit_simple_deploy.json.
-pub fn tick_foot_body_frame_counter(counter: &mut BodyFrameCounter, due: bool) {
-    if due {
-        counter.advance();
-    }
-}
-
-/// Whether [`tick_foot_body_frame_counter`] advances `entity`'s counter at
-/// `binary_frame`; otherwise it changes nothing.
-///
-/// The moving branch deliberately does not guard a zero `WalkRate`: retail
-/// feeds that raw signed value to IDIV, making zero invalid content. `IdleRate`
-/// is different — zero is its documented branch-off switch and performs no
-/// division.
-///
-/// `air_rate` is the type's Ares `AirRate` (0 in a stock game).
-pub fn foot_body_frame_due(
+/// Body and sound use the same motion sample taken after the locomotor ran.
+/// A positive height can override the ordinary rates for Ares or deployment.
+pub(crate) fn foot_body_frame_due(
     entity: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
-    body_facing: crate::sim::movement::FacingClass,
     has_attack_target: bool,
-    rules: crate::sim::movement::SpeedRules<'_>,
+    moving: bool,
     cadence: FootBodyCadence,
     hover_attack: bool,
     deploy_to_land: bool,
@@ -457,45 +225,13 @@ pub fn foot_body_frame_due(
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     binary_frame: u32,
 ) -> bool {
-    foot_body_frame_due_cached(
-        entity,
-        status,
-        body_facing,
-        has_attack_target,
-        rules,
-        cadence,
-        hover_attack,
-        deploy_to_land,
-        air_rate,
-        terrain,
-        binary_frame,
-    )
-    .0
-}
-
-/// [`foot_body_frame_due`] also returning `is_moving_now` when evaluated so
-/// the immediately following `plan_move_sound_with_facts` never re-evaluates it.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn foot_body_frame_due_cached(
-    entity: &crate::sim::game_entity::GameEntity,
-    status: crate::sim::entity_store::HotStatus,
-    body_facing: crate::sim::movement::FacingClass,
-    has_attack_target: bool,
-    rules: crate::sim::movement::SpeedRules<'_>,
-    cadence: FootBodyCadence,
-    hover_attack: bool,
-    deploy_to_land: bool,
-    air_rate: i32,
-    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    binary_frame: u32,
-) -> (bool, Option<bool>) {
     if !entity.category().is_foot()
         || status.is_dying()
         || !status.is_object_alive()
         || status.in_limbo()
         || entity.is_falling_down()
     {
-        return (false, None);
+        return false;
     }
 
     if entity.locomotor.is_none()
@@ -503,61 +239,25 @@ pub(crate) fn foot_body_frame_due_cached(
         || status.is_warped_out()
         || entity.is_warping_in()
     {
-        return (false, None);
+        return false;
     }
-    // Ares 3.0 FootClass_Update_AnimRate (100493D0, hook 0x4DA8B2), past the
-    // same warp and locomotor-swap refusals: a nonzero `AirRate` alone
-    // decides an airborne (GetHeight > 0) Foot's step.
-    if air_rate != 0
-        && crate::sim::movement::air_movement::current_fly_height(
-            entity,
-            status.on_bridge(),
-            terrain,
-        ) > 0
-    {
-        return ((binary_frame as i32).wrapping_rem(air_rate) == 0, None);
+    // A zero divisor never advances a rate, including malformed WalkRate.
+    let due = |rate: i32| rate != 0 && (binary_frame as i32).wrapping_rem(rate) == 0;
+    let above_ground = || {
+        crate::sim::movement::air_movement::current_fly_height(entity, status.on_bridge(), terrain)
+            > 0
+    };
+    if air_rate != 0 && above_ground() {
+        return due(air_rate);
     }
-    // Foot4DA886..4DAA01: the same+538 feeds SHP and voxel drawing.
-    // HoverAttack is Type+390, not TurretSpins. Native deploy6E0 only
-    // excludes that hover-attack walk arm; it does not suppress IdleRate.
-    if cadence.walk_rate > 0
-        && cadence.idle_rate >= 0
-        && (binary_frame as i32) % cadence.walk_rate != 0
-        && (cadence.idle_rate == 0 || (binary_frame as i32) % cadence.idle_rate != 0)
-    {
-        // Neither cadence arm can advance the counter, so the moving and
-        // HoverAttack reads cannot change the answer.
-        return (
-            deploy_to_land
-                && crate::sim::movement::air_movement::current_fly_height(
-                    entity,
-                    status.on_bridge(),
-                    terrain,
-                ) > 0,
-            None,
-        );
-    }
-    let moving = crate::sim::movement::motion_query::is_moving_now(
-        entity,
-        body_facing,
-        rules,
-        binary_frame,
-    );
     let walking = moving
-        || (entity.category() == crate::map::entities::EntityCategory::Unit
+        || (hover_attack
             && has_attack_target
-            && hover_attack
+            && entity.category() == crate::map::entities::EntityCategory::Unit
             && !entity.is_fully_deployed());
-    let due = (walking && (binary_frame as i32) % cadence.walk_rate == 0)
-        || (cadence.idle_rate != 0 && !moving && (binary_frame as i32) % cadence.idle_rate == 0)
-        // GetHeight (vt+0x1C8) at `0x004DA9CD`.
-        || (deploy_to_land
-            && crate::sim::movement::air_movement::current_fly_height(
-                entity,
-                status.on_bridge(),
-                terrain,
-            ) > 0);
-    (due, Some(moving))
+    (walking && due(cadence.walk_rate))
+        || (!moving && due(cadence.idle_rate))
+        || (deploy_to_land && air_rate == 0 && above_ground())
 }
 
 /// The facing bucket an SHP Unit's body draws (`UnitClass::Draw_Body_And_Turret`
@@ -636,249 +336,56 @@ pub fn resolve_shp_vehicle_body_frame(
     u16::try_from(vehicle_block_frame(def, slot, i32::from(frame_index))).ok()
 }
 
-/// Advance a single animation by one reached native gameplay frame.
-///
-/// Returns `Some(SequenceKind)` if the sequence completed with a `TransitionTo`
-/// loop mode, indicating the caller should switch to that sequence. Otherwise None.
-pub fn advance_animation(
-    anim: &mut Animation,
-    def: &SequenceDef,
-    game_options: &crate::sim::game_options::GameOptions,
-) -> Option<SequenceKind> {
-    let frame_delay = if def.normalized {
-        game_options.normalized_anim_delay(def.frame_delay)
-    } else {
-        def.frame_delay
-    };
-    if anim.finished || frame_delay == 0 || def.frame_count == 0 {
-        return None;
-    }
-
-    anim.elapsed_frames = anim.elapsed_frames.saturating_add(1);
-
-    while anim.elapsed_frames >= frame_delay {
-        anim.elapsed_frames -= frame_delay;
-        anim.frame_index += 1;
-
-        if anim.frame_index >= def.frame_count {
-            match def.loop_mode {
-                LoopMode::Loop => {
-                    anim.frame_index = 0;
-                }
-                LoopMode::HoldLast => {
-                    anim.frame_index = def.frame_count.saturating_sub(1);
-                    anim.finished = true;
-                    anim.elapsed_frames = 0;
-                    return None;
-                }
-                LoopMode::TransitionTo(next) => {
-                    anim.frame_index = 0;
-                    anim.elapsed_frames = 0;
-                    return Some(next);
-                }
-            }
-        }
-    }
-
-    None
-}
-
-/// Advance all animated entities by one reached native gameplay frame.
-///
-/// 1. Dying entities: only advance the death animation. Returns IDs of
-///    dying entities whose death animation has finished.
-/// 2. Advances frame timing for each entity's current sequence, following a
-///    completed sequence's `TransitionTo`.
-///
-/// `sequences` maps type_id → SequenceSet for frame timing lookup.
-/// Entities whose type_id isn't in the map are skipped (no animation advance).
-fn tick_animations_impl(
+/// Living sprite animations run at frame end. The object scheduler alone
+/// advances dying actors, allowing their removal during the scheduled turn.
+pub(crate) fn tick_non_dying_animations(
     entities: &mut crate::sim::entity_store::EntityStore,
-    sequences: &BTreeMap<String, SequenceSet>,
     rules: &crate::rules::ruleset::RuleSet,
     game_options: &crate::sim::game_options::GameOptions,
     interner: &crate::sim::intern::StringInterner,
     binary_frame: u32,
-    tick_dying: bool,
-) -> Vec<u64> {
-    let mut dying_finished: Vec<u64> = Vec::new();
-    // Only a Unit or an Aircraft is built with an Animation
-    // (`world_spawn::construction`), and an Infantry leaves below whatever it
-    // holds, so the frame-end step reads those two classes alone (VERA-only,
-    // results unchanged). The whole-store walk also reports dying objects
-    // that hold none.
-    let animated = |category| {
-        matches!(
-            category,
-            crate::map::entities::EntityCategory::Unit
-                | crate::map::entities::EntityCategory::Aircraft
-        )
-    };
-    debug_assert!(
-        tick_dying
-            || !crate::sim::touch_log::live_read_check_enabled()
-            || entities
-                .values_of_category(crate::map::entities::EntityCategory::Structure)
-                .all(|entity| entity.animation.is_none()),
-        "a Structure holds an Animation the frame-end step would not advance"
-    );
-    #[cfg(debug_assertions)]
-    if !tick_dying {
-        entities.debug_assert_animation_column_matches(animated);
-    }
-    let mut completion_facings: Vec<(u64, u8)> = Vec::new();
-    let visit = |entry: crate::sim::entity_store::EntryMut<'_>| {
-            let id = entry.id();
+) {
+    use crate::map::entities::EntityCategory::{Aircraft, Unit};
+
+    entities.for_each_entry_mut(
+        |category| matches!(category, Unit | Aircraft),
+        |entry| {
+            // Skip actors without a sprite clock before loading their other components.
+            if !entry.has_animation() {
+                return;
+            }
             let status = entry.status();
             let entity = entry.get();
-            if status.is_dying() && !tick_dying {
-                return;
-            }
-            // The stage steps in TechnoClass::AI_Update (`0x006FAC4D`), which a
-            // warped object never reaches (`GameEntity::ai_frozen`): its pose holds.
-            if !status.is_dying() && entity.ai_frozen(status) {
-                return;
-            }
-            // Its Doing's sequence, which its actions restart and whose stage
-            // steps in its own turn (`sim::movement::infantry_action`); this
-            // frame-end clock leaves it.
-            if crate::sim::movement::infantry_action::doing_owns_sequence(entity) {
-                return;
-            }
-            if entity.animation.is_none() {
-                // Dying entity with no animation → ready for despawn.
-                if status.is_dying() {
-                    dying_finished.push(id);
-                }
-                return;
-            }
-            let entity = entry.into_mut();
-            let type_ref = entity.type_ref();
-            let category = entity.category();
-            let anim = entity
-                .animation
-                .as_mut()
-                .expect("an animated entity was just read");
-
-            // Dying entities: only advance the death animation, skip all transitions.
-            if status.is_dying() {
-                if anim.finished {
-                    dying_finished.push(id);
-                    return;
-                }
-                let Some(seq_set) =
-                    sequence_set_for_type(sequences, rules, interner.resolve(type_ref))
-                else {
-                    dying_finished.push(id);
-                    return;
-                };
-                let Some(def) = seq_set.get(&anim.sequence) else {
-                    dying_finished.push(id);
-                    return;
-                };
-                advance_animation(anim, def, game_options);
-                if anim.finished {
-                    dying_finished.push(id);
-                }
-                return;
-            }
-
-            // Infantry never enters this cascade: Doing/Stage is its only
-            // sequence clock. Motion does not switch the sequence either: the Unit
-            // SHP draw picks Walk or Stand by the locomotor's Is_Moving (vt+0x10 at
-            // `0x0073C696`, `resolve_shp_vehicle_body_frame`).
-            let seq_set = sequence_set_for_type(sequences, rules, interner.resolve(type_ref));
-
-            // Advance frame timing.
-            let Some(set) = seq_set else {
-                return;
-            };
-            let Some(def) = set.get(&anim.sequence) else {
-                return;
-            };
-
-            // UnitClass SHP Stand/Walk images are selected from Foot's persistent
-            // body counter at draw time. Do not advance a second relative clock or
-            // reset cadence when the generic visual sequence changes.
-            if category == crate::map::entities::EntityCategory::Unit
-                && set.shp_vehicle_cadence().is_some()
-                && matches!(anim.sequence, SequenceKind::Stand | SequenceKind::Walk)
+            if status.is_dying()
+                || entity.ai_frozen(status)
+                || crate::sim::movement::infantry_action::doing_owns_sequence(entity)
             {
                 return;
             }
 
+            let type_ref = entity.type_ref();
+            let category = entity.category();
+            let (anim, facing) = entry.into_sprite_mut();
+            let Some(set) = sequence_set_for_type(rules, interner.resolve(type_ref)) else {
+                return;
+            };
+            let Some(def) = set.get(&anim.sequence()) else {
+                return;
+            };
+            // Unit Stand and Walk images use the persistent body counter.
+            if category == Unit
+                && set.shp_vehicle_cadence().is_some()
+                && matches!(anim.sequence(), SequenceKind::Stand | SequenceKind::Walk)
+            {
+                return;
+            }
             if let Some(next) = advance_animation(anim, def, game_options) {
-                if let Some(facing) = def.completion_facing {
-                    completion_facings.push((id, facing));
+                if let Some(target) = def.completion_facing {
+                    snap_completion_facing(facing, target, binary_frame);
                 }
                 anim.switch_to(next);
             }
-    };
-    if tick_dying {
-        entities.for_each_entry_mut(|_| true, visit);
-    } else {
-        entities.for_each_animated_entry_mut(animated, visit);
-    }
-    for (id, facing) in completion_facings {
-        if let Some(body_facing) = entities.body_facing_mut(id) {
-            snap_completion_facing(body_facing, facing, binary_frame);
-        }
-    }
-
-    dying_finished
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn tick_animations(
-    entities: &mut crate::sim::entity_store::EntityStore,
-    sequences: &BTreeMap<String, SequenceSet>,
-    game_options: &crate::sim::game_options::GameOptions,
-    interner: &crate::sim::intern::StringInterner,
-    binary_frame: u32,
-) -> Vec<u64> {
-    tick_animations_impl(
-        entities,
-        sequences,
-        crate::rules::ruleset::RuleSet::empty_for_test(),
-        game_options,
-        interner,
-        binary_frame,
-        true,
-    )
-}
-
-/// `InfantryClass::DoType_Sequencer @ 0x00520AE0` (`0x00520CEB..0x00520D16`):
-/// a completed action's facing hint turns the body before the next or default
-/// action, through `FacingClass::UpdateFacing` (`FacingClass::snap`).
-/// Takes the body facing, which the cascade borrows beside its animation.
-pub(crate) fn snap_completion_facing(
-    body_facing: &mut crate::sim::movement::FacingClass,
-    facing: u8,
-    binary_frame: u32,
-) {
-    body_facing.snap(u16::from(facing) << 8, binary_frame);
-}
-
-/// Advance only living entity animations. Dying animation completion is owned
-/// by that object's live scheduler turn so UnInit can compact the LogicVector
-/// before the scheduler cursor advances.
-///
-pub(crate) fn tick_non_dying_animations(
-    entities: &mut crate::sim::entity_store::EntityStore,
-    sequences: &BTreeMap<String, SequenceSet>,
-    rules: &crate::rules::ruleset::RuleSet,
-    game_options: &crate::sim::game_options::GameOptions,
-    interner: &crate::sim::intern::StringInterner,
-    binary_frame: u32,
-) {
-    let _ = tick_animations_impl(
-        entities,
-        sequences,
-        rules,
-        game_options,
-        interner,
-        binary_frame,
-        false,
+        },
     );
 }
 
@@ -888,25 +395,24 @@ pub(crate) fn tick_non_dying_animations(
 /// VERA-only: steps a death sequence kept in the store while an object is
 /// marked dying (`TerminalLifetime`).
 pub(crate) fn tick_dying_animation(
-    entity: &mut crate::sim::game_entity::GameEntity,
+    animation: Option<&mut Animation>,
     sequence_set: Option<&SequenceSet>,
     game_options: &crate::sim::game_options::GameOptions,
-    _binary_frame: u32,
 ) -> bool {
-    let Some(anim) = entity.animation.as_mut() else {
+    let Some(anim) = animation else {
         return true;
     };
-    if anim.finished {
+    if anim.finished() {
         return true;
     }
     let Some(seq_set) = sequence_set else {
         return true;
     };
-    let Some(def) = seq_set.get(&anim.sequence) else {
+    let Some(def) = seq_set.get(&anim.sequence()) else {
         return true;
     };
     advance_animation(anim, def, game_options);
-    anim.finished
+    anim.finished()
 }
 
 #[cfg(all(test, tests_sim_a_b))]

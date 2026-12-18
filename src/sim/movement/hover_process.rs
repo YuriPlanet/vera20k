@@ -85,7 +85,6 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::WorldMap;
-use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
@@ -183,7 +182,7 @@ pub(crate) fn hover_move_to(
     }
     //514E66: Is_Moving_Now is moving with a nonzero request. A Foot already
     //moving to a head keeps it; one without a head (514EA1) takes the request.
-    let moving_now = hover.ready_state().is_moving_now();
+    let moving_now = hover.is_moving_now();
     if moving_now && hover.head().is_some() {
         return HoverMoveTo::Done;
     }
@@ -892,33 +891,7 @@ impl Simulation {
             {
                 return Ok(Arrival::Return);
             }
-            assign_null_destination(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
-                id,
-                rules,
-            );
+            self.assign_null_destination(id, rules);
             self.apply_call_follow_ups(rules, effects);
             self.substrate.hover_halt(id);
         } else if code != 0 {
@@ -1427,33 +1400,7 @@ impl Simulation {
             if let Some(entity) = self.substrate.entities.get_mut(id) {
                 hover_stop_moving(entity);
             }
-            assign_null_destination(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
-                id,
-                rules,
-            );
+            self.assign_null_destination(id, rules);
             self.apply_call_follow_ups(rules, effects);
             return Ok(());
         }
@@ -2035,7 +1982,7 @@ fn hover_can_enter(
         ground_pose::position_world_coord(&entity.position),
         status.on_bridge(),
     );
-    foot_can_enter(
+    crate::sim::world::entry_reads(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
@@ -2053,6 +2000,9 @@ fn hover_can_enter(
         resolved_terrain,
         overlays,
         ares_firestorm,
+        rules,
+    )
+    .foot_can_enter(
         id,
         terrain.native_cell_identity(cell),
         InfantryEntryArgs {
@@ -2060,7 +2010,6 @@ fn hover_can_enter(
             height,
             previous_cell: None,
         },
-        rules,
     )
     .map_err(|cause| hover_error(session.binary_frame(), session.tick(), id, cause))
 }
@@ -2152,33 +2101,7 @@ impl Simulation {
                     rules,
                 );
                 self.apply_call_follow_ups(rules, effects);
-                assign_null_destination(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    self.map.zone_grid.as_ref(),
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    self.map.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.ares_tunnels,
-                    &self.trigger_runtime,
-                    id,
-                    rules,
-                );
+                self.assign_null_destination(id, rules);
                 self.apply_call_follow_ups(rules, effects);
             }
             return Ok(7);
@@ -2460,33 +2383,7 @@ impl Simulation {
                     if let Some(entity) = self.substrate.entities.get_mut(id) {
                         hover_stop_moving(entity);
                     }
-                    assign_null_destination(
-                        self.playfield_bounds(),
-                        self.playfield_size_height(),
-                        self.object_placement_scope_depth(),
-                        &mut self.substrate,
-                        &mut self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.debug_tools,
-                        &mut self.scenario_rng,
-                        &self.fog,
-                        &self.house_alliances,
-                        &mut self.lifecycle_test_events,
-                        &mut self.sound_events,
-                        &*self.team_script_vm,
-                        &self.houses,
-                        self.map.zone_grid.as_ref(),
-                        &self.map.path_grid,
-                        &self.map.resolved_terrain,
-                        &self.map.shared_cell_dummy,
-                        self.map.overlay_grid.as_ref(),
-                        &self.ares_firestorm,
-                        &self.ares_tunnels,
-                        &self.trigger_runtime,
-                        id,
-                        rules,
-                    );
+                    self.assign_null_destination(id, rules);
                     self.apply_call_follow_ups(rules, effects);
                     return Ok(7);
                 }

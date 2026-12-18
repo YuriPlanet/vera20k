@@ -305,8 +305,7 @@ impl BattleOpening {
                 let id = self.mcv.context("selected MCV")?;
                 let selected = simulation(capture.owners().match_state.sim_runtime)?
                     .entities()
-                    .get(id)
-                    .is_some_and(|e| e.seldom.selection.is_selected());
+                    .is_selected(id);
                 if selected {
                     if host {
                         chat_key(
@@ -1826,7 +1825,7 @@ impl BattleOpening {
                                         .is_some_and(|h| h.get() == crew_strength)
                                     && crew_core.is_alive()
                                     && !crew_core.status().in_limbo()
-                                    && sim.logic_order().contains(&id)
+                                    && sim.in_logic_vector(id)
                                     && sim.display_layers().layer_of(id).is_some()
                                     && sim.occupancy().contains_entity(
                                         crew.position.rx(),
@@ -1908,7 +1907,7 @@ impl BattleOpening {
                         && observation
                             .head
                             .is_some_and(|head| !sim.entities().contains(head)
-                                && !sim.logic_order().contains(&head)
+                                && !sim.in_logic_vector(head)
                                 && sim.display_layers().layer_of(head).is_none()
                                 && !sim.object_is_pending_delete(head))
                         && !current.in_logic
@@ -2955,7 +2954,7 @@ fn sale_snapshot(
             .copied()
             .filter(|&(x, y)| sim.occupancy().contains_entity(x, y, producer))
             .collect(),
-        in_logic: sim.logic_order().contains(&producer),
+        in_logic: sim.in_logic_vector(producer),
         display_layer: sim
             .display_layers()
             .layer_of(producer)
@@ -2974,7 +2973,7 @@ fn sale_crew_snapshot(sim_runtime: &SimHost, id: u64, frame: u32) -> Result<Valu
         "estimated_health":sim.entities().estimated_health(id).map_or(0,|h|h.get()),"nominal":entity.is_nominal_survivor(),
         "in_limbo":hot.status().in_limbo(),"alive":hot.is_alive(),"position":entity.position,
         "mission":mission.current().raw(),"queued_mission":mission.queued().raw(),
-        "destination":entity.navigation.nav_com(),"in_logic":sim.logic_order().contains(&id),
+        "destination":entity.navigation.nav_com(),"in_logic":sim.in_logic_vector(id),
         "display_layer":sim.display_layers().layer_of(id).map(|layer|layer.index()),
         "occupied":sim.occupancy().contains_entity(entity.position.rx(),entity.position.ry(),id),
         "walk":gi_rally_snapshot(entity,mission,frame)}),

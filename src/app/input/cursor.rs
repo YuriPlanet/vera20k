@@ -90,6 +90,14 @@ impl CursorVisibility {
             self.level = 0;
         }
     }
+
+    /// Main-menu loads have no in-game `State_Machine` exit to reconcile a
+    /// depth left by the previous scenario. Start from the visible menu depth
+    /// and apply the restored Scenario lock.
+    pub fn reconcile_for_loaded_scenario(&mut self, locked: bool) {
+        self.reset();
+        self.apply_input_lock(locked, false);
+    }
 }
 
 /// What the cursor's action reads, once per draw: the selection in order
@@ -254,7 +262,7 @@ fn find_cursor_feedback_kind(
     if facts.over_left_sw_bar {
         return Some(CursorFeedbackKind::Default);
     }
-    if facts.over_super_timer_toggle {
+    if facts.over_super_timer_toggle || super::camera::cursor_outside_map(input, sim_runtime) {
         return Some(CursorFeedbackKind::Default);
     }
     if input.skirmish_spawn().is_some()
@@ -266,6 +274,7 @@ fn find_cursor_feedback_kind(
             facts.camera_world.sidebar_layout_spec,
             settings,
             facts.pointer_over_chrome,
+            sim_runtime,
         )
         .is_some()
     {

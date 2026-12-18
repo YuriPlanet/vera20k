@@ -152,13 +152,11 @@ fn emit(
     ];
     let viewport = [camera[0], camera[1], 800.0, 600.0];
     let local_owner = sim.session().current_house();
-    let viewer = local_owner.map(|owner| sim.interner().resolve(owner));
     let mut observer = super::super::helpers::observer_draw_context(
         sim.client_world(),
         building,
-        viewer,
         local_owner,
-        Some(rules),
+        rules,
     );
     observer.drawn_voxel = Some(false);
     let material = DrawState::for_building_slot_anims(
@@ -195,10 +193,10 @@ fn emit(
             sim,
             &frame,
             record,
-            crate::app::presentation::instances::TacticalAdmission {
-                corner: camera,
-                size: [800.0, 600.0],
-            },
+            crate::app::presentation::instances::LocalTacticalView::from_corner_size(
+                camera,
+                [800.0, 600.0],
+            ),
         ),
         &mut super::super::overlays::AnimTypeArts::new(rules, atlas),
         &|_| 0,

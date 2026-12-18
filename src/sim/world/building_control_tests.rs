@@ -87,7 +87,7 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
     // Rust objects in limbo; this comparison starts after that lifecycle.
     if input["mind_controlled"] == true {
         // Prepared native +2C0 pointer control. This does not execute capture.
-        actor.seldom.mind_control = MindControlLink::controlled_by_for_test(ACTOR + 1);
+        *actor.seldom.mind_control = MindControlLink::controlled_by_for_test(ACTOR + 1);
     }
     sim.substrate.entities.insert(actor);
     sim.substrate
@@ -118,6 +118,7 @@ fn building_command_capability_matches_native_rally_and_redeploy_gates() {
         assert_eq!(
             techno_player_controllable(
                 &sim.substrate.entities,
+                &sim.substrate.spawn_managers,
                 &sim.interner,
                 &sim.session,
                 &sim.houses,
@@ -155,6 +156,7 @@ fn construction_yard_redeploy_follows_the_admitted_rule() {
     let (mut sim, rules) = fixture(&row["input"]);
     assert!(techno_player_controllable(
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.interner,
         &sim.session,
         &sim.houses,
@@ -169,6 +171,7 @@ fn construction_yard_redeploy_follows_the_admitted_rule() {
     install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, policy);
     assert!(!techno_player_controllable(
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.interner,
         &sim.session,
         &sim.houses,
@@ -250,6 +253,7 @@ fn building_mission_only_selection_uses_native_virtual_control_admission() {
             assert_eq!(
                 can_select_object(
                     &sim.substrate.entities,
+                    &sim.substrate.spawn_managers,
                     &sim.interner,
                     &sim.session,
                     &sim.fog,
@@ -263,15 +267,7 @@ fn building_mission_only_selection_uses_native_virtual_control_admission() {
                     .unwrap(),
                 "mission_only={mission_only}, {input}"
             );
-            assert!(
-                !sim.substrate
-                    .entities
-                    .get(ACTOR)
-                    .unwrap()
-                    .seldom
-                    .selection
-                    .is_selected()
-            );
+            assert!(!sim.substrate.entities.hot_of(ACTOR).unwrap().is_selected());
             compared += 1;
         }
     }

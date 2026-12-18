@@ -177,7 +177,17 @@ fn a_computer_mcv_deploy_turns_the_computers_paranoid() {
 fn gather_when_mcv_deploy_no_leaves_the_ground_force_alone() {
     use crate::sim::mission::{MissionId, MissionType};
 
-    for (general, gathers) in [("", true), ("GatherWhenMCVDeploy=no\n", false)] {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::house_state::HouseDifficulty;
+
+    for (profile, general, gathers) in [
+        (AiProfile::Original, "", true),
+        (AiProfile::Original, "GatherWhenMCVDeploy=no\n", false),
+        (AiProfile::Adaptive, "", false),
+        (AiProfile::Vera, "", false),
+        (AiProfile::Adaptive, "GatherWhenMCVDeploy=yes\n", true),
+        (AiProfile::Adaptive, "GatherWhenMCVDeploy=no\n", false),
+    ] {
         let text = recalc_mcv_text("0,0,0")
             .replacen("[General]\n", &format!("[General]\n{general}"), 1)
             .replace("[InfantryTypes]\n", "[InfantryTypes]\n0=E1\n")
@@ -187,12 +197,20 @@ fn gather_when_mcv_deploy_no_leaves_the_ground_force_alone() {
             &IniFile::from_str(MCV_ART),
         )
         .expect("deploy regroup fixture");
-        assert_eq!(rules.phobos(), !gathers, "{general}");
+        assert_eq!(rules.phobos(), !general.is_empty(), "{general}");
         let mut sim = deploy_sim(&rules);
         sim.session.set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
         );
         add_house(&mut sim, "Americans", false);
+        let owner = sim.interner.get("Americans").unwrap();
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(profile, &rules, 0, 0);
+        assert_eq!(
+            house.commander_controls_units(&rules),
+            profile != AiProfile::Original
+        );
         let mcv = sim
             .spawn_object("AMCV", "Americans", 20, 22, 128, &rules)
             .expect("spawn MCV");

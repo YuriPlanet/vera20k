@@ -1,6 +1,7 @@
 // Transport only: every binary WS message is one unchanged UDP datagram to the
 // listed relay its upgrade path names, or one the lobby names. Optional LAN
 // signaling lives in signal.mjs and never carries game datagrams.
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import dgram from 'node:dgram';
@@ -26,7 +27,8 @@ export const LIMITS = Object.freeze({
 // src/app/shell_wol/live_service/http.rs). The lobby's trust headers, such as
 // vera-gateway-key and vera-client-address, come only from this gateway.
 const FORWARDED_HEADERS = Object.freeze(['authorization', 'content-type', 'vera-version',
-  'vera-build', 'vera-quick-match', 'vera-host-handover', 'vera-watch-ai', 'vera-all-games', 'vera-password-watch', 'vera-language', 'vera-changes']);
+  'vera-build', 'vera-relay-federation', 'vera-quick-match', 'vera-host-handover', 'vera-watch-ai',
+  'vera-all-games', 'vera-password-watch', 'vera-language', 'vera-changes']);
 
 // Normalize a browser request path before matching and forwarding it upstream:
 // reject malformed %-escapes, encoded separators/NUL, backslashes, and empty
@@ -190,6 +192,17 @@ function readLobbyRelays(upstream, lobbyKey, forwarding, reads) {
     request.on('error', () => finish(null));
     request.end(body);
   });
+}
+
+// The lobby can run one of the game's relay probes without a browser
+// origin. Its short-lived signature authorizes this exact primary route.
+// The usual route allowlist, connection and traffic limits still apply.
+function lobbyProbe(req, key, now) {
+  if (!key || req.headers.origin !== undefined || !req.url.startsWith('/game/primary/')) return false;
+  const signed = /^(\d{1,12})\.([0-9a-f]{64})$/.exec(req.headers['vera-relay-probe'] ?? '');
+  if (!signed || Math.abs(Math.floor(now / 1000) - Number(signed[1])) > 30) return false;
+  const mac = createHmac('sha256', key).update('VERA20k relay probe v1\0' + req.url + '\0' + signed[1]).digest();
+  return timingSafeEqual(mac, Buffer.from(signed[2], 'hex'));
 }
 
 const loopback = address => /^(::ffff:)?127\./.test(address ?? '') || address === '::1';
@@ -460,7 +473,8 @@ export function createGateway({
     const relay = routeOf(req.url);
     const network = networkOf(req);
     // Only an admissible upgrade spends the gateway's handshake budget.
-    if (closing || !allowed.has(req.headers.origin) || !relay || network === null
+    if (closing || !relay || network === null
+      || (!allowed.has(req.headers.origin) && !lobbyProbe(req, lobbyKey, now()))
       || networkSockets.full(network) || closeSockets.size >= LIMITS.connections || !handshakes()) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;

@@ -30,10 +30,14 @@ mod ares_warhead_effects;
 mod attack_target;
 pub(crate) mod base_defense_response;
 pub use vera20k_sim_world::sim::combat::burst;
+
+pub(crate) use vera20k_sim_world::sim::combat::combat_state::health_in_threshold;
+
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod burst_tests;
 pub mod cell_spread;
 pub mod combat_aoe;
+pub mod damage_text;
 pub(crate) mod combat_targeting;
 pub mod combat_weapon;
 pub(crate) mod crit;
@@ -43,7 +47,6 @@ pub(crate) mod damage;
 mod damage_incoming;
 mod death_plan;
 pub mod destruction_effects;
-pub use destruction_effects::aircraft_death_explosion;
 pub(crate) mod detonation_anim;
 mod effects;
 pub mod electric_bolt;
@@ -121,6 +124,8 @@ mod garrison_oracle_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod homing_shipyard_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
+mod jumpjet_override_tests;
+#[cfg(all(test, tests_sim_combat_d_z))]
 mod kratos_warhead_money_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod phobos_turret_recoil_tests;
@@ -179,6 +184,7 @@ pub use receiver_call::{
     BaseDefenseResponseCallSite, EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags,
     receiver_divisors,
 };
+pub(crate) use receiver_call::current_armor_multiplier;
 pub use receiver_call::{DamageWriteback, TerrainDamageEvent};
 pub(crate) use receiver_health::BerserkState;
 pub use record_kill::{KillCallback, KillRecord, KillSource};
@@ -212,7 +218,7 @@ use receiver_call::{
     postmortem_duration_for_event, receiver_anger_delta,
 };
 use shrapnel::emit_projectile_shrapnel;
-use techno_death::{ConcreteDeathSmudgePlan, throw_debris_for_death};
+use techno_death::ConcreteDeathSmudgePlan;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use attack_target::{
@@ -296,45 +302,7 @@ pub(crate) use projectile_delivery::ares_inviso_obstacle;
 pub(crate) use projectile_delivery::ares_shrapnel_flak_placement;
 pub(crate) use techno_death::building_death_announcement;
 
-/// One Unit's post-Foot Facing slot output for this tick — the write half of
-/// `UnitClass::Facing_Update @ 0x00736990` plus the `Fire_At_Target @
-/// 0x00736DF0` case-2 hull turn, carried from the combat read window to
-/// `unit_post::apply_unit_facing`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct UnitFacingUpdate {
-    pub entity_id: u64,
-    /// Turret (`+0x3A0`) destination. `None` means native calls no `Set` on the
-    /// turret this frame — the difference between holding an aim and swinging
-    /// back to the hull.
-    pub turret_destination: Option<u16>,
-    /// Apply the native `TurretSpins` arm after the optional arm-A aim Set.
-    /// The writer samples the barrel's Current and performs this second Set.
-    pub turret_spins: bool,
-    /// Hull (`+0x388`) destination. Set by `Fire_At_Target` case 2 when a
-    /// TURRETLESS vehicle is refused for facing while stationary, and by the
-    /// `Facing_Update` arm-A mid-arc pin.
-    pub hull_destination: Option<u16>,
-    /// True when `turret_destination` is arm B's idle return (`Set` at
-    /// `0x00736BDD`), which native runs AFTER the `+0x6AF` store at
-    /// `0x00736B16`; false for arm A's aim `Set` at `0x00736A89`, which runs
-    /// before it. `apply_unit_facing` commits the latch between the two.
-    pub turret_destination_is_idle_return: bool,
-}
-
-impl UnitFacingUpdate {
-    fn from_facing_update(
-        entity_id: u64,
-        update: crate::sim::movement::turret::FacingUpdate,
-    ) -> Self {
-        Self {
-            entity_id,
-            turret_destination: update.turret_destination,
-            turret_spins: update.turret_spins,
-            hull_destination: update.hull_destination,
-            turret_destination_is_idle_return: update.turret_destination_is_idle_return,
-        }
-    }
-}
+pub use crate::sim::movement::turret::UnitFacingUpdate;
 
 /// TechnoClass vt+0x80, whether an object counts as a vehicle, by its class:
 /// a Unit that is not `NonVehicle=` (`0x00746400`, UnitType `+0xE1B`), a
@@ -420,23 +388,6 @@ pub struct CombatEmit {
 pub(crate) struct LogicProjectileCommit {
     pub(crate) effects: DeathEffects,
     pub(crate) under_attack_events: Vec<UnderAttackEvent>,
-}
-
-/// `TechnoExt::IsHealthInThreshold` (`Ext/Techno/Body.cpp:752..759`): the
-/// interval `(above, below]`, `above` inclusive at non-positive health; a
-/// non-positive-health, zero-strength object matches unconditionally. A
-/// positive health over a zero strength is the native `inf` and misses every
-/// finite bound.
-pub(crate) fn health_in_threshold(health: i32, strength: i32, above: f64, below: f64) -> bool {
-    if health <= 0 && strength == 0 {
-        return true;
-    }
-    let ratio = f64::from(health) / f64::from(strength);
-    (if ratio > 0.0 {
-        ratio > above
-    } else {
-        ratio >= above
-    }) && ratio <= below
 }
 
 /// Phobos `EnumFunctions::CanTargetVeterancy` (`EnumFunctions.cpp:18`): the

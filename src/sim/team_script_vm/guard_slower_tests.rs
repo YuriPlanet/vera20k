@@ -8,7 +8,6 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
-use crate::sim::world::mover_can_enter;
 
 #[test]
 fn retail_guard_slower_center_keeps_yuri_within_stray() {
@@ -78,7 +77,7 @@ fn retail_guard_slower_center_falls_back_when_infantry_cannot_enter_water() {
     assert_eq!(state.closest_member, Some(actors[0]));
     assert_eq!(state.zone, Some(TeamTarget::Object(actors[0])));
     assert_ne!(
-        mover_can_enter(
+        crate::sim::world::entry_reads(
             sim.playfield_bounds(),
             sim.object_placement_scope_depth(),
             sim.occupancy(),
@@ -96,11 +95,13 @@ fn retail_guard_slower_center_falls_back_when_infantry_cannot_enter_water() {
             sim.resolved_terrain(),
             sim.overlay_grid(),
             sim.ares_firestorm(),
+            &rules
+        )
+        .mover_can_enter(
             actors[0],
             (14, 10),
             InfantryEntryArgs::REPAIR,
-            EntryQueryMode::CheckLocomotor,
-            &rules,
+            EntryQueryMode::CheckLocomotor
         )
         .unwrap(),
         0

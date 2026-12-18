@@ -137,3 +137,29 @@ only in `src-tauri/Cargo.toml` (and its `Cargo.lock` entry); the release
 refuses to start when it differs from the game's. To try a branch's
 installers, unsigned, run Desktop Launcher (`launcher.yml`) by hand with
 `bundle` set.
+
+### Optional launcher counts
+
+Settings → Launcher → Updates contains an opt-in switch, off by default for
+both new and existing configurations. It takes effect after saving. Turning
+it off also stops new sends in the current process if the save fails. An
+already submitted request can still finish.
+
+With consent, the native launcher sends a fixed event label to VERA20k for
+opens, update check and installer outcomes, and exits of managed online games.
+Replays, watching and offline games are excluded. It sends no account, game
+or device identifier, log, path, version or error string. The service sees
+the connection address for ordinary delivery and rate limiting. The event
+body is empty. Reports have a three-second timeout, no redirects, no retry
+and no local queue. A custom lobby never receives these events.
+
+The operator sees voluntary event totals. A restart or installer handoff
+does not confirm installation. A fallback handoff can follow a failed
+automatic update. Shutdown may interrupt the last delivery, especially
+during self-update. Failed online exits include controlled
+errors. Known fatal process signals and Windows exceptions count separately.
+These events cannot establish a crash rate for all players. Collection
+requires the lobby's separate launcher reporting switch.
+
+Separately, online sign-in includes the OS family alongside the game version
+so operators can compare connection and launch outcomes across platforms.

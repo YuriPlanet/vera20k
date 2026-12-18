@@ -469,13 +469,15 @@ const LOBBY_LOST_POLLS: u8 = 6;
 /// too, since a browser cannot set the User-Agent released games name it in.
 /// The browser's gateway forwards only the headers it lists
 /// (tools/wasm/gateway/server.mjs).
-fn sign_in_headers(build_version: &str, changes: &str) -> [(&'static str, String); 9] {
+fn sign_in_headers(build_version: &str, changes: &str) -> [(&'static str, String); 10] {
     [
         (
             "Vera-Version",
             crate::app::lobby_http::CLIENT_VERSION.to_owned(),
         ),
         ("Vera-Build", build_version.to_owned()),
+        // Both transports carry the signed roster in every relay CONFIRM.
+        ("Vera-Relay-Federation", "1".to_owned()),
         ("Vera-Quick-Match", "1".to_owned()),
         ("Vera-Host-Handover", "1".to_owned()),
         ("Vera-Watch-AI", "1".to_owned()),
@@ -1038,10 +1040,8 @@ impl Client {
         let response = if let Some(body) = body {
             let mut request = self.agent.post(&url).header("User-Agent", USER_AGENT);
             if path == "/v1/sessions" {
-                // Its relay CONFIRM carries a federation roster. A browser
-                // game does not say so, and its gateway would not forward it
-                // (FORWARDED_HEADERS), so its matches stay on one relay.
-                request = request.header("Vera-Relay-Federation", "1");
+                // The gateway already identifies browser sessions to the lobby.
+                request = request.header("Vera-Platform", std::env::consts::OS);
                 for (name, value) in sign_in_headers(&self.build_version, &self.changes) {
                     request = request.header(name, value);
                 }
@@ -1858,17 +1858,23 @@ mod tests {
             watch_banned.command_failure("watch"),
             CommandFailure::Rejected(crate::app::services_protocol::WATCH_BANNED)
         );
-        // Sign-in headers advertise Vera-All-Games and Vera-Password-Watch.
-        assert!(
-            sign_in_headers("0.5.0:test", "en")
-                .iter()
-                .any(|(name, value)| *name == "Vera-All-Games" && *value == "1")
-        );
-        assert!(
-            sign_in_headers("0.5.0:test", "en")
-                .iter()
-                .any(|(name, value)| *name == "Vera-Password-Watch" && *value == "1")
-        );
+    }
+
+    #[test]
+    fn sign_in_headers_advertise_federation_and_watch_support_on_both_transports() {
+        let headers = sign_in_headers("0.5.0:test", "en");
+        for capability in [
+            "Vera-Relay-Federation",
+            "Vera-All-Games",
+            "Vera-Password-Watch",
+        ] {
+            assert!(
+                headers
+                    .iter()
+                    .any(|(name, value)| *name == capability && value == "1"),
+                "missing {capability}"
+            );
+        }
     }
 
     type LobbyRequests = Vec<(String, Value)>;
@@ -2019,6 +2025,14 @@ mod tests {
         drop(requests);
         worker.join().unwrap();
         let seen = close_lobby(address, lobby);
+        let os = format!("vera-platform: {}", std::env::consts::OS);
+        for (head, _) in &seen {
+            assert_eq!(
+                head.lines().any(|line| line.eq_ignore_ascii_case(&os)),
+                request_path(head) == "/v1/sessions",
+                "only sign-in advertises the platform"
+            );
+        }
         let held: Vec<_> = seen
             .iter()
             .filter_map(|(_, body)| body["request_id"].as_str().zip(Some(&body["payload"])))

@@ -4,13 +4,13 @@
 use super::*;
 
 #[test]
-fn live_column_digests_match_individual_reads_with_holes_and_unsettled_clocks() {
+fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks() {
     let mut sim = Simulation::new();
     let store = &mut sim.substrate.entities;
     for id in 1..=4224 {
         store.insert(GameEntity::test_default(id, "MTNK", "Americans", 8, 8));
         if id % 3 == 0 {
-            store.owe_visit(id);
+            store.count_mission_ai_visit(id);
         }
     }
     for id in (1..=4224).step_by(59) {
@@ -22,14 +22,14 @@ fn live_column_digests_match_individual_reads_with_holes_and_unsettled_clocks() 
         .map(|entity| {
             let id = entity.stable_id();
             let mut hasher = FrameHasher::new();
-            hash_entity_owed(
+            hash_entity(
                 entity,
                 store.hot_of(id).unwrap(),
                 &sim.substrate.slave_managers,
+                &sim.substrate.spawn_managers,
                 &sim.substrate.miners,
                 &sim.bombs,
                 sim.session.binary_frame(),
-                store.owed_visits(id),
                 &mut hasher,
             );
             if sim.session.execution_topology().is_lockstep() {
@@ -1752,25 +1752,13 @@ mod particle_hash_tests {
 
     fn insert_system(
         substrate: &mut crate::sim::world::ObjectSubstrate,
-        terrain_objects: &mut crate::sim::terrain_object::TerrainObjectStore,
         lifecycle_test_events: &mut crate::sim::world::gated::LifecycleTestEvents,
-        projectiles: &mut crate::sim::projectile::ProjectileStore,
-        waves: &mut crate::sim::wave::WaveStore,
-        smudge_grid: Option<&crate::sim::smudge_grid::SmudgeGrid>,
         mut system: ParticleSystem,
     ) -> u64 {
         let id = substrate.allocate_stable_id();
         system.set_stable_id_for_test(id);
         substrate.particle_systems.insert(system);
-        crate::sim::world::lifecycle::reveal_particle_system(
-            substrate,
-            terrain_objects,
-            lifecycle_test_events,
-            projectiles,
-            waves,
-            smudge_grid,
-            id,
-        );
+        crate::sim::world::lifecycle::reveal_particle_system(substrate, lifecycle_test_events, id);
         id
     }
 
@@ -1785,15 +1773,7 @@ mod particle_hash_tests {
         let mut sim = Simulation::new();
         let mut system = fake_system(IVec3::ZERO);
         system.particles_mut_for_test().push(particle);
-        insert_system(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
-            system,
-        );
+        insert_system(&mut sim.substrate, &mut sim.lifecycle_test_events, system);
         sim.state_hash()
     }
 
@@ -1817,15 +1797,7 @@ mod particle_hash_tests {
 
     fn hash_with_system(system: ParticleSystem) -> u64 {
         let mut sim = Simulation::new();
-        insert_system(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.lifecycle_test_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
-            system,
-        );
+        insert_system(&mut sim.substrate, &mut sim.lifecycle_test_events, system);
         sim.state_hash()
     }
 
@@ -2118,25 +2090,57 @@ mod building_anim_slot_hash_tests {
 
         // 1. Default shield (None) vs active shield vs damaged shield all hash differently.
         let base_hash = sim.state_hash();
-        sim.substrate
-            .entities
-            .get_mut(1)
-            .unwrap()
-            .seldom
-            .shield = Some(Box::new(ShieldState::new("S1".to_owned(), 100, 100)));
+        sim.substrate.entities.get_mut(1).unwrap().seldom.shield =
+            Some(Box::new(ShieldState::new("S1".to_owned(), 100, 100)));
         let shielded_hash = sim.state_hash();
-        assert_ne!(base_hash, shielded_hash, "Phobos shield must fold into state_hash");
-        sim.substrate
-            .entities
-            .get_mut(1)
-            .unwrap()
-            .seldom
-            .shield = Some(Box::new(ShieldState::new("S1".to_owned(), 100, 40)));
+        assert_ne!(
+            base_hash, shielded_hash,
+            "Phobos shield must fold into state_hash"
+        );
+        sim.substrate.entities.get_mut(1).unwrap().seldom.shield =
+            Some(Box::new(ShieldState::new("S1".to_owned(), 100, 40)));
         assert_ne!(
             shielded_hash,
             sim.state_hash(),
             "Phobos shield HP mutation must fold into state_hash"
         );
+
+        // Parked shield state also folds in; clearing it returns to the
+        // active-only stream without changing the payload.
+        let damaged_shield_hash = sim.state_hash();
+        sim.substrate.entities.get_mut(1).unwrap().seldom.shield = None;
+        let unshielded_hash = sim.state_hash();
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .seldom
+            .saved_shield = Some(Box::new(ShieldState::new("S1".to_owned(), 100, 100)));
+        let parked_shield_hash = sim.state_hash();
+        assert_ne!(
+            unshielded_hash, parked_shield_hash,
+            "parked Phobos shield must fold into state_hash"
+        );
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .seldom
+            .saved_shield = Some(Box::new(ShieldState::new("S1".to_owned(), 100, 40)));
+        assert_ne!(
+            parked_shield_hash,
+            sim.state_hash(),
+            "parked Phobos shield HP mutation must fold into state_hash"
+        );
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .seldom
+            .saved_shield = None;
+        sim.substrate.entities.get_mut(1).unwrap().seldom.shield =
+            Some(Box::new(ShieldState::new("S1".to_owned(), 100, 40)));
+        assert_eq!(sim.state_hash(), damaged_shield_hash);
 
         // 2. phobos_placement mutation folds into state_hash.
         let before_placed = sim.state_hash();
@@ -2239,8 +2243,10 @@ mod infantry_hash_tests {
 
     fn hash_with_animation(category: EntityCategory, animation: Option<Animation>) -> u64 {
         let mut sim = Simulation::new();
-        let (mut entity, hot) = hash_entity(&mut sim.interner, category);
-        entity.animation = animation;
+        let (entity, mut hot) = hash_entity(&mut sim.interner, category);
+        if let Some(animation) = animation {
+            hot.install_animation(animation);
+        }
         sim.substrate.entities.insert_pair((entity, hot));
         sim.state_hash()
     }

@@ -28,7 +28,7 @@
 //! load) takes the name path until the next cover rebuilds the column.
 //! Debug builds compare every
 //! table answer with the name path
-//! ([`live_read_check_enabled`](crate::sim::touch_log::live_read_check_enabled)).
+//! ([`live_read_check_enabled`](crate::sim::live_read_check_enabled)).
 //! A derived cache: never serialized or hashed; a load rebuilds it.
 //!
 //! ## Dependency rules
@@ -42,7 +42,7 @@ use crate::rules::ruleset::{ProjectileHandle, RuleSet, TypeHandle, WarheadHandle
 use crate::rules::warhead_type::WarheadType;
 use crate::rules::weapon_type::WeaponType;
 use crate::sim::intern::{InternedId, StringInterner};
-use crate::sim::touch_log::live_read_check_enabled;
+use crate::sim::live_read_check_enabled;
 
 /// The class arrays, in the order [`TypeHandleTable`] keeps each id's
 /// indexes and handles in them ([`class_slot`]).

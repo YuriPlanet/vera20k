@@ -436,7 +436,7 @@ fn restore130_after_owner_transfer_matches_native_blocked_and_cleared_cells() {
         Simulation::retain_initial_house_technos(&sim.substrate, &mut sim.houses);
         assert_eq!(initial_techno_state(&sim, &[id]), case["captured"]);
 
-        let tag_type = sim.trigger_runtime.definitions.tag_type("OWNER").unwrap();
+        let tag_type = sim.trigger_runtime.tag_type_for_test("OWNER").unwrap();
         let tag = shared_trigger_tag(
             &sim.session,
             &mut sim.scenario_rng,
@@ -446,7 +446,7 @@ fn restore130_after_owner_transfer_matches_native_blocked_and_cleared_cells() {
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let action = sim
             .trigger_runtime
-            .definitions
+            .tables()
             .trigger_types
             .iter()
             .find(|typ| typ.id == "OWNER_0")
@@ -474,7 +474,7 @@ fn restore130_after_owner_transfer_matches_native_blocked_and_cleared_cells() {
         assert_eq!(case["clear_rng_unchanged"], true);
         assert_eq!(initial_techno_state(&sim, &[id]), case["before_restore"]);
 
-        let tag_type = sim.trigger_runtime.definitions.tag_type("RESTORE").unwrap();
+        let tag_type = sim.trigger_runtime.tag_type_for_test("RESTORE").unwrap();
         let tag = shared_trigger_tag(
             &sim.session,
             &mut sim.scenario_rng,
@@ -484,7 +484,7 @@ fn restore130_after_owner_transfer_matches_native_blocked_and_cleared_cells() {
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let action = sim
             .trigger_runtime
-            .definitions
+            .tables()
             .trigger_types
             .iter()
             .find(|typ| typ.id == "RESTORE_0")

@@ -1090,7 +1090,7 @@ fn cancelled_constructor_building_runs_shared_destructor_without_uninit() {
                 .unwrap()
         );
         assert!(building_status.in_limbo() && !building_status.cell_marked());
-        assert!(!building.seldom.in_logic_vector.is_member());
+        assert!(!sim.in_logic_vector(building.stable_id()));
         if control["input"]["equal_sample_control"] == true {
             // Same isolated health-sampling rung as the native equality control;
             // a held product receives no normal AI turn.

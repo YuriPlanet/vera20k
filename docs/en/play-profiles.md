@@ -68,9 +68,23 @@ accessible. Android also keeps touch controls available.
 
 ## Portable vs. global settings
 
-Only explicitly allowlisted gameplay, HUD, visual, and control preferences live inside
-a Play Profile. Machine-local and account settings always stay global in `VERA.INI` and
-`Account.json` and are never exported into or overwritten by an imported profile:
+**Right-Click Orders**, **Mouse Wheel Zoom**, **Mouse Wheel Unit Queue**,
+**Shift-Click Batch Queue** and **Widescreen Menus** each have one setting
+across profiles. Change them in **Options**. In the profile editor, use
+**In menus** to show or hide each control. Its **Value** cell stays empty.
+Hiding a control leaves its behavior unchanged.
+
+The **Zoom** level is also global and stays available on the main Options
+screen. Mouse Wheel Zoom determines whether you can zoom with the wheel.
+If a profile shows individual mouse controls and hides the Enhancements
+page, those controls appear under **UI Options** on the main screen.
+
+Older profiles and share codes keep their menu choices. The game ignores
+any saved values for these five preferences and keeps your current settings.
+Color Vision, Team Color Strength, Original 4:3 Shape and Smooth Online Menus
+can still have different values in each profile.
+
+Other global settings stay in `VERA.INI` and `Account.json`. They include
 
 - Game, settings, and install folders (`GameDir`, `SettingsDir`, `InstallDir`,
   `InstallId`).
@@ -102,6 +116,21 @@ using the same JSON v1 format (export or copy any `<slug>.veraprofile.json` from
   and 128 KiB limit as imported profiles — a mod can never change your game folder,
   account, display/audio devices, language, hotkeys, or `veraui.ini` through it. It is
   also client-only and excluded from multiplayer mod file digests.
+
+## Longer production queues
+
+In offline **Skirmish**, select **Advanced → Game Options → Longer Queues**.
+Choose 50, 100, 250, 500 or 1,000 orders per queue, including the active build.
+For example, 50 lets you train one unit and line up 49 more. Turn on
+**Building Production Queue** separately to queue structures. With
+[per-factory queues](multi-factory-production.md), each factory contributes
+its own capacity.
+
+**Off** (the default) keeps the game’s limit. A mod that disables queuing or
+already allows more keeps its setting. Map and mode overrides still apply.
+The profile saves the selected total as `ProductionQueueLimit` under `[VERA]`
+in `VERA.INI`, with 0 for Off. This choice leaves campaign and multiplayer
+rules and the Shift-click batch size unchanged.
 
 ## Online and multiplayer matches
 

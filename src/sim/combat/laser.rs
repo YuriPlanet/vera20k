@@ -244,7 +244,7 @@ fn laser_follow(
                 interner,
             )
             .map_or_else(Flh::default, |record| record.flh);
-            let source_hot = entities.hot_of(source.stable_id());
+            let source_hot = entities.core_of(source.stable_id());
             let world = super::fire_coord::fire_coordinate(
                 entities,
                 interner,
@@ -254,7 +254,7 @@ fn laser_follow(
                 rules,
                 &super::fire_coord::FireSource::of_entity(
                     source,
-                    source_hot.map_or_default(crate::sim::entity_store::HotRow::body_facing),
+                    source_hot.map_or_default(crate::sim::entity_store::HotCore::body_facing),
                     source_hot.and_then(|hot| hot.attack_target().target()),
                 ),
                 object,
@@ -402,7 +402,7 @@ pub(crate) fn create_with_options<'w>(
             (from, 0)
         } else {
             let object = interner.object_type(source.type_ref(), rules)?;
-            let source_hot = entities.hot_of(source.stable_id());
+            let source_hot = entities.core_of(source.stable_id());
             let from = super::fire_coord::fire_coordinate(
                 entities,
                 interner,
@@ -412,7 +412,7 @@ pub(crate) fn create_with_options<'w>(
                 rules,
                 &super::fire_coord::FireSource::of_entity(
                     source,
-                    source_hot.map_or_default(crate::sim::entity_store::HotRow::body_facing),
+                    source_hot.map_or_default(crate::sim::entity_store::HotCore::body_facing),
                     source_hot.and_then(|hot| hot.attack_target().target()),
                 ),
                 object,

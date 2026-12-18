@@ -173,7 +173,7 @@ fn chrono_warp_surfaces_a_fully_cloaked_sub() {
     // The surviving live `ShouldUncloak` arm in stock data once EMP is excluded:
     // `vt+0x1D4`/`vt+0x1D8` WarpIn/WarpOut. `StartUncloaking(0)` owns the cue.
     let (mut sim, rules, id) = spawned_sub();
-    sim.substrate.update_cloak(id, |cloak| {
+    sim.substrate.entities.update_cloak(id, |cloak| {
         cloak.establish_unlimbo_fully_cloaked();
     });
     let (entity, status) = sim
@@ -323,7 +323,7 @@ fn a_sensors_neighbour_asks_its_own_house_about_the_mover() {
         .get(id)
         .map(|entity| (entity.position.rx(), entity.position.ry()))
         .unwrap();
-    sim.substrate.update_cloak(id, |cloak| {
+    sim.substrate.entities.update_cloak(id, |cloak| {
         cloak.establish_unlimbo_fully_cloaked();
     });
     sim.spawn_object_at_height("DEST", "Americans", cell.0 + 1, cell.1, 0, 0, &rules)
@@ -412,7 +412,7 @@ fn the_sensors_neighbour_pick_is_nearest_to_the_cell_origin_not_lowest_id() {
             .get(id)
             .map(|entity| (entity.position.rx(), entity.position.ry()))
             .unwrap();
-        sim.substrate.update_cloak(id, |cloak| {
+        sim.substrate.entities.update_cloak(id, |cloak| {
             cloak.establish_unlimbo_fully_cloaked();
         });
 

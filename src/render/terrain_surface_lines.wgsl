@@ -6,21 +6,20 @@
 // Signed shifts use WGSL arithmetic shift: https://www.w3.org/TR/WGSL/#bit-expr
 @group(0) @binding(0) var old_words: texture_2d<u32>;
 @group(0) @binding(1) var old_depth: texture_2d<u32>;
-// `a_sample` is the logical pixel whose A the operation reads, two i16.
+// The A address stays in full world pixels even on a large overview.
 struct Operation {
-    z: u32, strength: i32, rgb: u32, a_sample: u32, mode: u32,
+    z: u32, strength: i32, rgb: u32, a_x: i32, a_y: i32, mode: u32,
     destination_weight: i32, gate_x: i32, gate_y: i32,
     source_x: i32, source_y: i32,
 };
 @group(1) @binding(0) var<storage, read> operations: array<Operation>;
-// ShroudBuffer's plane, composed earlier in the frame. The logical surface
-// frame and the plane share the floored camera, so a logical pixel is its
-// plane pixel. A disabled source, or a pixel off the plane, reads 127.
+// The same plane the sprites read, addressed from logical surface pixels.
 @group(2) @binding(0) var surface_a_plane: texture_2d<f32>;
 @group(2) @binding(1) var<uniform> surface_a_source: TacticalASource;
-fn surface_a(sample: u32) -> u32 {
-    if surface_a_source.enabled == 0u { return 127u; }
-    let pixel = vec2i(bitcast<i32>(sample << 16u) >> 16u, bitcast<i32>(sample) >> 16u);
+fn surface_a(op: Operation) -> u32 {
+    if surface_a_source.scale == 0.0 { return 127u; }
+    let sample = vec2i(op.a_x, op.a_y);
+    let pixel = vec2i(floor((vec2f(sample) + vec2f(0.5)) * surface_a_source.scale));
     if any(pixel < vec2i(0)) || any(pixel >= vec2i(textureDimensions(surface_a_plane))) {
         return 127u;
     }
@@ -89,14 +88,14 @@ fn fs_main(input: Output) -> @location(0) vec4f {
         //same strict Z and displaced read (Draw_Laser 7609E0's source is the
         //pixel itself, hooks 760BC2/760DE2), then each channel becomes
         //ch + added + ((ch * scale) >> 16), clamped to 0..255. The CPU folds
-        //the pixel intensity into added (rgb, a_sample, gate_y) and scale
+        //the pixel intensity into added (rgb, a_x, gate_y) and scale
         //(strength, destination_weight, gate_x).
         if op.mode == 11u {
             if op.z < old_z {
                 let source = textureLoad(old_words,vec2i(op.source_x,op.source_y),0).r;
                 let channel = vec3i(i32((source >> 11u) & 31u) << 3u,
                     i32((source >> 5u) & 63u) << 2u, i32(source & 31u) << 3u);
-                let added = vec3i(bitcast<i32>(op.rgb), bitcast<i32>(op.a_sample), op.gate_y);
+                let added = vec3i(bitcast<i32>(op.rgb), op.a_x, op.gate_y);
                 let scale = vec3i(op.strength, op.destination_weight, op.gate_x);
                 let lit = clamp(channel + added + ((channel * scale) >> vec3u(16u)),
                     vec3i(0), vec3i(255));
@@ -110,7 +109,7 @@ fn fs_main(input: Output) -> @location(0) vec4f {
         //strength/destination_weight/source_x); A and the current Z are
         //available only at this retained Display slot.
         if op.mode == 6u {
-            let a = surface_a(op.a_sample);
+            let a = surface_a(op);
             if a != 0u && bitcast<i32>(op.z) < i32(old_z) {
                 word = point_word(vec3i(op.strength, op.destination_weight, op.source_x), a);
                 touched = true;
@@ -125,7 +124,7 @@ fn fs_main(input: Output) -> @location(0) vec4f {
         }
         //Foot4DC340's drained dashes store only where A is nonzero, no Z.
         if op.mode == 10u {
-            if surface_a(op.a_sample) != 0u {
+            if surface_a(op) != 0u {
                 word = op.rgb;
                 touched = true;
             }
@@ -139,7 +138,7 @@ fn fs_main(input: Output) -> @location(0) vec4f {
         //4BBCA0 never reads A; every other store skips a zero A.
         var alpha = 127u;
         if op.mode != 8u {
-            alpha = surface_a(op.a_sample);
+            alpha = surface_a(op);
             if alpha == 0u { continue; }
         }
         if op.mode == 5u {

@@ -78,6 +78,8 @@ impl Scene {
         assert_eq!(selected.weapon.id, "HoverMissile");
         let target = self.world.substrate.entities.get(self.target).unwrap();
         let shot = world_fire::AdmittedFire {
+            prepared: None,
+            attacker_override: None,
             snap: build_attacker_snapshot(
                 actor,
                 self.world
@@ -153,7 +155,7 @@ fn retail_ifv_first_logic_visit_uses_live_shipyard_target_offset() {
         scene.visit(id);
         let bullet = scene.world.projectiles.get(id).unwrap();
         assert!(
-            bullet.in_logic_vector(),
+            scene.world.in_logic_vector(bullet.id()),
             "first guided visit is nonterminal"
         );
         assert_eq!(
@@ -275,7 +277,7 @@ fn guided_mode_one_snap_keeps_get_coords_before_the_impact_ladder() {
         .get(id)
         .expect("late delete retains the fired Bullet");
     assert!(
-        !bullet.in_logic_vector(),
+        !scene.world.in_logic_vector(bullet.id()),
         "mode-one detonation retires this visit"
     );
     assert_eq!(

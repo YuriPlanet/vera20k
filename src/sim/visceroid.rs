@@ -50,30 +50,11 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
 use crate::sim::world::first_ground_cell_object;
-use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::util::direction::DIRECTION_DELTAS;
 
-/// UnitClass `+0x6D4` `IdleWanderDirection`: the direction a visceroid's
-/// wander last took, -1 for none (constructor `0x00735410`). Only
-/// [`Simulation::unit_update_visceroid`] writes it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct IdleWander {
-    direction: i32,
-}
-
-impl Default for IdleWander {
-    fn default() -> Self {
-        Self { direction: -1 }
-    }
-}
-
-impl IdleWander {
-    pub(crate) fn hash_state(&self, hasher: &mut impl std::hash::Hasher) {
-        std::hash::Hash::hash(&self.direction, hasher);
-    }
-}
+pub(crate) use vera20k_sim_world::sim::visceroid_state::IdleWander;
 
 /// `UnitClass::UpdateVisceroid @ 0x00737180` for the Unit `id`; see the
 /// module doc.
@@ -188,7 +169,7 @@ pub(crate) fn unit_update_visceroid(
     if entity.navigation.nav_com().is_some() || entities.attack_target_of(id).is_some() {
         return;
     }
-    let kept = entity.seldom.idle_wander.direction;
+    let kept = entity.seldom.idle_wander.direction();
     let direction = if kept == -1 || rng.next_range_i32_inclusive(0, 2) == 0 {
         let direction = rng.next_range_i32_inclusive(0, 7);
         set_idle_wander(&mut *entities, id, direction);
@@ -306,12 +287,13 @@ fn wander_cell_admits(
         ),
         previous_cell: Some(cells.lookup(narrow(cell))),
     };
-    foot_can_enter(
+    crate::sim::world::entry_reads(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,
@@ -323,11 +305,9 @@ fn wander_cell_admits(
         resolved_terrain,
         overlays,
         ares_firestorm,
-        id,
-        cells.lookup(narrow(target)),
-        args,
         rules,
     )
+    .foot_can_enter(id, cells.lookup(narrow(target)), args)
     .is_ok_and(|code| code == 0)
 }
 
@@ -419,7 +399,7 @@ pub(crate) fn ares_visceroid_merge(
 
 fn set_idle_wander(entities: &mut EntityStore, id: u64, direction: i32) {
     if let Some(entity) = entities.get_mut(id) {
-        entity.seldom.idle_wander.direction = direction;
+        entity.seldom.idle_wander.turn_to(direction);
     }
 }
 

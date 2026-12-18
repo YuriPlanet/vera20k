@@ -69,7 +69,6 @@ use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::cell_rect::cell_passability_map;
@@ -82,7 +81,6 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::mega_mission::mega_mission;
-use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::force_track;
 use crate::sim::movement::{ground_pose, target_cell_coord};
 use crate::sim::occupancy::OccupancyGrid;
@@ -96,7 +94,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
@@ -113,7 +110,6 @@ use crate::sim::world::techno_select;
 use crate::sim::world::terrain_cell_level;
 use crate::sim::world::unlimbo_alpha_shape;
 use crate::sim::world::unlimbo_class_entry;
-use crate::sim::world::unregister_non_entity_object;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, Simulation,
     UninitContext,
@@ -432,33 +428,7 @@ impl Simulation {
             ) {
                 self.raise_module_event(rules, effects, event);
             }
-            assign_null_destination(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
-                owner,
-                rules,
-            );
+            self.assign_null_destination(owner, rules);
             self.apply_call_follow_ups(rules, effects);
         }
         crate::sim::world::enter_idle_mode(
@@ -488,6 +458,7 @@ fn parasite_rejoin_team(call_follow_ups: &mut CallFollowUps, teams: &dyn TeamRos
 /// event and tail the caller applies when its call returns.
 fn parasite_reselect(
     entities: &mut EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -515,6 +486,7 @@ fn parasite_reselect(
     }
     techno_select(
         entities,
+        spawn_managers,
         call_follow_ups,
         interner,
         session,
@@ -584,23 +556,43 @@ impl Simulation {
             .parasite_class_mut()
             .unwrap()
             .arm_damage_timer(frame, rof);
+        let (victim_category, victim_is_strange_building) =
+            match self.substrate.entities.get(victim) {
+                Some(entity) => {
+                    let category = entity.category();
+                    let is_strange = category == EntityCategory::Structure
+                        && self
+                            .interner
+                            .type_handle(entity.type_ref(), rules)
+                            .is_some_and(|handle| {
+                                rules.object_by_handle(handle).is_1x1_with_undeploy()
+                            });
+                    (category, is_strange)
+                }
+                None => return,
+            };
         let Some((victim_entity, victim_hot)) = self.substrate.entities.hot_slot_mut(victim) else {
             return;
         };
         victim_entity.parasite_mut().arm_paralysis(frame, paralyzes);
-        let infantry = victim_entity.category() == EntityCategory::Infantry;
+        let culling = super::crit::techno_eligible(
+            victim_category,
+            victim_is_strange_building,
+            rules.parasite_culling_target_for(warhead),
+        );
         let location = ground_pose::position_world_coord(&victim_entity.position);
         let raw = victim_hot.body_facing().current(frame);
-        let (amount, ignore_defenses) = if infantry {
-            // 0x0062A0AF: an Infantry victim takes its own current Health,
-            // ignoring defenses: one bite kills unless ReceiveDamage refuses.
+        let (amount, ignore_defenses) = if culling {
+            // 0x0062A0AF: the stock infantry victim takes its own current
+            // Health, ignoring defenses: one bite kills unless ReceiveDamage
+            // refuses. Phobos `Parasite.CullingTarget` (0x62A0AA) widens or
+            // narrows the admitted classes; the default is Infantry.
             (victim_hot.health().current(), true)
         } else {
-            if let Some(system) = rules
-                .combat_damage
-                .default_spark_system
-                .as_deref()
-                .and_then(|name| rules.ps_type_id_by_name(name))
+            if !rules.parasite_disable_particle_system_for(warhead)
+                && let Some(system) = rules
+                    .parasite_particle_system_for(warhead)
+                    .and_then(|name| rules.ps_type_id_by_name(name))
             {
                 spawn_particle_system(
                     &mut self.substrate,
@@ -609,9 +601,7 @@ impl Simulation {
                     &mut self.native_unique_ids,
                     &mut self.lifecycle_test_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     self.map.resolved_terrain.as_ref(),
-                    self.map.smudge_grid.as_ref(),
                     &mut self.alpha_shapes,
                     system,
                     glam::IVec3::new(location.x, location.y, location.z),
@@ -648,30 +638,7 @@ impl Simulation {
                         z,
                     )
                 };
-                if let Err(error) = spawn_anim_at_world(
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &mut self.terrain_objects,
-                    &self.ore_growth_config,
-                    &mut self.ore_growth_state,
-                    &self.session,
-                    &mut self.scenario_rng,
-                    &mut self.native_unique_ids,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    &mut self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    &mut self.map.overlay_grid,
-                    &mut self.map.smudge_grid,
-                    &mut self.dirty_cells,
-                    &mut self.alpha_shapes,
-                    rules,
-                    descriptor,
-                    world,
-                ) {
+                if let Err(error) = self.spawn_anim_at_world(rules, descriptor, world) {
                     log::debug!("parasite bite anim [{name}] did not construct: {error}");
                 }
             }
@@ -887,6 +854,7 @@ impl Simulation {
         if placed {
             parasite_reselect(
                 &mut self.substrate.entities,
+                &self.substrate.spawn_managers,
                 &mut self.substrate.call_follow_ups,
                 &self.interner,
                 &self.session,
@@ -907,7 +875,9 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             self.parasite_released_owner_orders(owner, true, rules, effects);
             if let Some(entity) = self.substrate.entities.get_mut(owner) {
-                entity.parasite_mut().arm_paralysis(frame, rof.wrapping_mul(3));
+                entity
+                    .parasite_mut()
+                    .arm_paralysis(frame, rof.wrapping_mul(3));
             }
             // ExitUnit62A7E0..62A84B, before clearing the victim fields.
             reset_parasite_grapple(
@@ -960,14 +930,16 @@ fn npatch_air_eject(
     rules: &RuleSet,
 ) -> bool {
     rules.keeps_air_parasite_eject_aloft()
-        && entities.get_with_status(victim).is_some_and(|(victim, status)| {
-            crate::sim::movement::air_movement::is_high_flying(
-                victim,
-                status,
-                map.resolved_terrain.as_ref(),
-                Some((rules, interner)),
-            )
-        })
+        && entities
+            .get_with_status(victim)
+            .is_some_and(|(victim, status)| {
+                crate::sim::movement::air_movement::is_high_flying(
+                    victim,
+                    status,
+                    map.resolved_terrain.as_ref(),
+                    Some((rules, interner)),
+                )
+            })
 }
 
 impl Simulation {
@@ -1040,43 +1012,42 @@ impl Simulation {
         // 0x62A2F8): a non-naval Unit or an Infantry owner whose victim is
         // at least two levels up (GetHeight 208) drops from the victim's
         // Location as a bomb (+0x8D, +0x8F).
-        let coords = if rules.ares() && !air_eject {
-            let terrain = self.map.resolved_terrain.as_ref();
-            let falls =
-                self.substrate
-                    .entities
-                    .get(owner)
-                    .is_some_and(|eater| match eater.category() {
+        let coords =
+            if rules.ares() && !air_eject {
+                let terrain = self.map.resolved_terrain.as_ref();
+                let falls = self.substrate.entities.get(owner).is_some_and(|eater| {
+                    match eater.category() {
                         EntityCategory::Unit => self
                             .object_type(eater.type_ref(), rules)
                             .is_some_and(|object| !object.naval),
                         EntityCategory::Infantry => true,
                         _ => false,
-                    });
-            let drop = self
-                .substrate
-                .entities
-                .get_with_status(victim)
-                .filter(|&(victim, status)| {
-                    falls
-                        && crate::sim::movement::air_movement::current_fly_height(
-                            victim,
-                            status.on_bridge(),
-                            terrain,
-                        ) >= 2 * crate::util::lepton::LEPTONS_PER_LEVEL as i32
-                })
-                .map(|(victim, status)| {
-                    ground_pose::object_location(victim, status.on_bridge(), terrain)
+                    }
                 });
-            if drop.is_some()
-                && let Some(eater) = self.substrate.entities.get_mut(owner)
-            {
-                eater.begin_bomb_fall();
-            }
-            drop.or(coords)
-        } else {
-            coords
-        };
+                let drop = self
+                    .substrate
+                    .entities
+                    .get_with_status(victim)
+                    .filter(|&(victim, status)| {
+                        falls
+                            && crate::sim::movement::air_movement::current_fly_height(
+                                victim,
+                                status.on_bridge(),
+                                terrain,
+                            ) >= 2 * crate::util::lepton::LEPTONS_PER_LEVEL as i32
+                    })
+                    .map(|(victim, status)| {
+                        ground_pose::object_location(victim, status.on_bridge(), terrain)
+                    });
+                if drop.is_some()
+                    && let Some(eater) = self.substrate.entities.get_mut(owner)
+                {
+                    eater.begin_bomb_fall();
+                }
+                drop.or(coords)
+            } else {
+                coords
+            };
         // 0x0062A2F8..0x0062A379: the 0xA8E7AC bracket around Unlimbo
         // (vt+0xD8): the class half, then the Reveal, which snaps the body
         // to the direction (`0x006F6DAA`).
@@ -1127,6 +1098,7 @@ impl Simulation {
             } else {
                 parasite_reselect(
                     &mut self.substrate.entities,
+                    &self.substrate.spawn_managers,
                     &mut self.substrate.call_follow_ups,
                     &self.interner,
                     &self.session,
@@ -1225,7 +1197,9 @@ fn parasite_release_coords(
         return Some(coords);
     }
     let frame = binary_frame;
-    let raw = substrate.entities.body_facing_current_at(victim_slot, frame);
+    let raw = substrate
+        .entities
+        .body_facing_current_at(victim_slot, frame);
     let victim_cell = (
         victim_entity.position.rx() as i16,
         victim_entity.position.ry() as i16,
@@ -1556,11 +1530,15 @@ pub(crate) fn prepare_limbo_launch(
     // of a human player's house (IsHumanPlayer 0x0050B6F0, 0x006FF786)
     // jumping an Infantry target.
     let reselect = object.reselect_if_limboed
-        && entity.seldom.selection.is_selected()
+        && entities.is_selected(firer)
         && house_is_human_player(session, houses, entity.owner())
         && target_infantry;
     if reselect {
-        entities.get_mut(firer).unwrap().parasite_mut().mark_limbo_reselect();
+        entities
+            .get_mut(firer)
+            .unwrap()
+            .parasite_mut()
+            .mark_limbo_reselect();
     }
     // 0x006FF7A3..0x006FF7E9: a RejoinTeamIfLimboed= Foot jumping an
     // Infantry target remembers its team (+0x434) before the firer's
@@ -1583,7 +1561,6 @@ pub(crate) fn finish_limbo_launch(
     terrain_objects: &mut TerrainObjectStore,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &WorldMap,
     alpha_shapes: &mut AlphaShapes,
@@ -1619,14 +1596,7 @@ pub(crate) fn finish_limbo_launch(
     if parasite && let Some(bullet) = bullet {
         let flat = substrate.display.layer_of(bullet)
             == Some(crate::sim::world::display_layers::DisplayLayer::SURFACE);
-        if unregister_non_entity_object(
-            substrate,
-            terrain_objects,
-            projectiles,
-            waves,
-            map.smudge_grid.as_ref(),
-            bullet,
-        ) {
+        if substrate.withdraw_non_actor(bullet) {
             projectiles.set_owner(bullet, firer);
             Simulation::construct_bullet_scheme(
                 interner,
@@ -1636,16 +1606,8 @@ pub(crate) fn finish_limbo_launch(
                 bullet,
                 rules,
             );
-            let registered = register_projectile(
-                substrate,
-                terrain_objects,
-                lifecycle_test_events,
-                projectiles,
-                waves,
-                map.smudge_grid.as_ref(),
-                bullet,
-                flat,
-            );
+            let registered =
+                register_projectile(substrate, lifecycle_test_events, projectiles, bullet, flat);
             debug_assert!(registered);
             unlimbo_alpha_shape(
                 &substrate.entities,

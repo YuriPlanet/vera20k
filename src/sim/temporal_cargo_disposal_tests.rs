@@ -169,7 +169,7 @@ impl Scene {
         });
         assert!(self.0.simulation.entities().in_limbo(child));
         let child = self.actor(child);
-        assert!(!child.seldom.in_logic_vector.is_member());
+        assert!(!self.0.simulation.in_logic_vector(child.stable_id()));
     }
 
     fn cargo(&self, reactor: u64) -> &[u64] {
@@ -192,10 +192,10 @@ impl Scene {
     fn remaining(&self, cleg: u64) -> i32 {
         self.actor(cleg)
             .temporal()
-            .link
+            .link()
             .as_ref()
             .expect("actual Temporal owner")
-            .warp_remaining
+            .warp_remaining()
     }
 
     fn start_warp(&mut self, reactor: u64) -> u64 {

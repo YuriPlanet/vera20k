@@ -2,12 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
 
-//! Paged per-source sight cache indexed by entity stable ID.
-//!
-//! Replaces a flat `BTreeMap<(u64, InternedId), SightSource>` so per-arrival
-//! sight refreshes perform O(1) page indexing with zero per-source heap
-//! allocations for single-viewer games while preserving deterministic
-//! `(id, viewer)` save order and state hashing.
+//! Each source retains one ordered row of viewers in the same paged
+//! index used by team membership. A single viewer fits in the row.
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -18,10 +14,8 @@ use serde::{Deserialize, Serialize};
 use super::SightSource;
 use crate::sim::intern::InternedId;
 
-const PAGE_BITS: u32 = 6;
-const PAGE_LEN: usize = 1 << PAGE_BITS;
-/// Cap the page directory at 2 MiB on 64-bit hosts (covers IDs up to 16M).
-const PAGE_LIMIT: u64 = 1 << 18;
+use crate::sim::paged_index::PagedIndex;
+use smallvec::SmallVec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SightSourceSlot {
@@ -32,254 +26,17 @@ struct SightSourceSlot {
     has_admission: bool,
 }
 
-#[derive(Debug, Clone, Default)]
-enum SourceSightEntry {
-    #[default]
-    Empty,
-    /// Single-viewer fast path: inline with no heap allocation.
-    One(SightSourceSlot),
-    /// Multiple viewers, kept sorted ascending by `viewer` (`len() >= 2`).
-    Many(Vec<SightSourceSlot>),
-}
+type Viewers = SmallVec<[SightSourceSlot; 1]>;
 
-impl SourceSightEntry {
-    #[inline]
-    fn is_empty(&self) -> bool {
-        matches!(self, Self::Empty)
-    }
-
-    #[inline]
-    fn count(&self) -> usize {
-        match self {
-            Self::Empty => 0,
-            Self::One(_) => 1,
-            Self::Many(slots) => slots.len(),
-        }
-    }
-
-    #[inline]
-    fn get(&self, viewer: InternedId) -> Option<&SightSourceSlot> {
-        match self {
-            Self::Empty => None,
-            Self::One(slot) => (slot.viewer == viewer).then_some(slot),
-            Self::Many(slots) => slots
-                .binary_search_by_key(&viewer, |slot| slot.viewer)
-                .ok()
-                .map(|index| &slots[index]),
-        }
-    }
-
-    #[inline]
-    fn get_mut(&mut self, viewer: InternedId) -> Option<&mut SightSourceSlot> {
-        match self {
-            Self::Empty => None,
-            Self::One(slot) => (slot.viewer == viewer).then_some(slot),
-            Self::Many(slots) => slots
-                .binary_search_by_key(&viewer, |slot| slot.viewer)
-                .ok()
-                .map(|index| &mut slots[index]),
-        }
-    }
-
-    /// Retain `source` for `viewer` unless an existing slot is already latched.
-    /// Returns `(published, inserted_new_slot)`.
-    #[inline]
-    fn retain_if_unlatched(&mut self, viewer: InternedId, source: SightSource) -> (bool, bool) {
-        match self {
-            Self::Empty => {
-                *self = Self::One(SightSourceSlot {
-                    viewer,
-                    source,
-                    has_admission: false,
-                });
-                (true, true)
-            }
-            Self::One(existing) => {
-                if existing.viewer == viewer {
-                    if existing.source.latched {
-                        return (false, false);
-                    }
-                    existing.source = source;
-                    (true, false)
-                } else {
-                    let first = *existing;
-                    let second = SightSourceSlot {
-                        viewer,
-                        source,
-                        has_admission: false,
-                    };
-                    let slots = if first.viewer < viewer {
-                        vec![first, second]
-                    } else {
-                        vec![second, first]
-                    };
-                    *self = Self::Many(slots);
-                    (true, true)
-                }
-            }
-            Self::Many(slots) => match slots.binary_search_by_key(&viewer, |slot| slot.viewer) {
-                Ok(index) => {
-                    if slots[index].source.latched {
-                        return (false, false);
-                    }
-                    slots[index].source = source;
-                    (true, false)
-                }
-                Err(index) => {
-                    slots.insert(
-                        index,
-                        SightSourceSlot {
-                            viewer,
-                            source,
-                            has_admission: false,
-                        },
-                    );
-                    (true, true)
-                }
-            },
-        }
-    }
-
-    /// Overwrite or insert `source` for `viewer` (used by the fused non-admitted
-    /// refresh path). Returns `true` if a new viewer slot was inserted.
-    #[inline]
-    fn upsert_source(&mut self, viewer: InternedId, source: SightSource) -> bool {
-        match self {
-            Self::Empty => {
-                *self = Self::One(SightSourceSlot {
-                    viewer,
-                    source,
-                    has_admission: false,
-                });
-                true
-            }
-            Self::One(existing) => {
-                if existing.viewer == viewer {
-                    existing.source = source;
-                    false
-                } else {
-                    let first = *existing;
-                    let second = SightSourceSlot {
-                        viewer,
-                        source,
-                        has_admission: false,
-                    };
-                    let slots = if first.viewer < viewer {
-                        vec![first, second]
-                    } else {
-                        vec![second, first]
-                    };
-                    *self = Self::Many(slots);
-                    true
-                }
-            }
-            Self::Many(slots) => match slots.binary_search_by_key(&viewer, |slot| slot.viewer) {
-                Ok(index) => {
-                    slots[index].source = source;
-                    false
-                }
-                Err(index) => {
-                    slots.insert(
-                        index,
-                        SightSourceSlot {
-                            viewer,
-                            source,
-                            has_admission: false,
-                        },
-                    );
-                    true
-                }
-            },
-        }
-    }
-
-    #[inline]
-    fn can_fast_refresh_unadmitted(&self, owner: InternedId) -> bool {
-        match self {
-            Self::Empty => true,
-            Self::One(slot) => {
-                !slot.has_admission && (!slot.source.latched || slot.source.owner == owner)
-            }
-            Self::Many(slots) => slots
-                .iter()
-                .all(|slot| !slot.has_admission && (!slot.source.latched || slot.source.owner == owner)),
-        }
-    }
-
-    #[inline]
-    fn viewers(&self) -> SourceSightViewers<'_> {
-        let inner = match self {
-            Self::Empty => SourceSightViewersInner::Empty,
-            Self::One(slot) => SourceSightViewersInner::One(Some(slot.viewer)),
-            Self::Many(slots) => SourceSightViewersInner::Many(slots.iter()),
-        };
-        SourceSightViewers(inner)
-    }
-
-    #[inline]
-    fn for_each_slot(&self, mut f: impl FnMut(&SightSourceSlot)) {
-        match self {
-            Self::Empty => {}
-            Self::One(slot) => f(slot),
-            Self::Many(slots) => {
-                for slot in slots {
-                    f(slot);
-                }
-            }
-        }
-    }
-}
-
-enum SourceSightViewersInner<'a> {
-    Empty,
-    One(Option<InternedId>),
-    Many(std::slice::Iter<'a, SightSourceSlot>),
-}
-
-pub(super) struct SourceSightViewers<'a>(SourceSightViewersInner<'a>);
-
-impl Iterator for SourceSightViewers<'_> {
-    type Item = InternedId;
-
-    #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        match &mut self.0 {
-            SourceSightViewersInner::Empty => None,
-            SourceSightViewersInner::One(viewer) => viewer.take(),
-            SourceSightViewersInner::Many(iter) => iter.next().map(|slot| slot.viewer),
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-struct SightPage {
-    entries: [SourceSightEntry; PAGE_LEN],
-    live: u8,
-}
-
-impl SightPage {
-    fn new() -> Box<Self> {
-        Box::new(Self {
-            entries: std::array::from_fn(|_| SourceSightEntry::Empty),
-            live: 0,
-        })
-    }
-}
-
-/// Paged store of per-client cached sight sources keyed by `(source_id, viewer)`.
 #[derive(Debug, Clone, Default)]
 pub(super) struct SightSourceTable {
-    pages: Vec<Option<Box<SightPage>>>,
-    /// Ordered fallback for very large stable IDs (`id >= PAGE_LIMIT << PAGE_BITS`).
-    sparse: BTreeMap<u64, SourceSightEntry>,
-    /// Total number of `(source_id, viewer)` pairs stored.
+    rows: PagedIndex<Viewers>,
     len: usize,
 }
 
 impl SightSourceTable {
-    #[inline]
     pub(super) fn is_empty(&self) -> bool {
-        self.len == 0
+        self.rows.is_empty()
     }
 
     #[cfg(test)]
@@ -288,221 +45,154 @@ impl SightSourceTable {
     }
 
     pub(super) fn clear(&mut self) {
-        self.pages.clear();
-        self.sparse.clear();
+        self.rows.clear();
         self.len = 0;
     }
 
     #[inline]
-    fn entry(&self, id: u64) -> Option<&SourceSightEntry> {
-        let page = id >> PAGE_BITS;
-        if page >= PAGE_LIMIT {
-            return self.sparse.get(&id);
-        }
-        let block = self.pages.get(page as usize)?.as_ref()?;
-        let entry = &block.entries[id as usize & (PAGE_LEN - 1)];
-        (!entry.is_empty()).then_some(entry)
+    fn row(&self, id: u64) -> &[SightSourceSlot] {
+        self.rows.get(&id).map_or(&[], Viewers::as_slice)
     }
 
     #[inline]
-    fn entry_mut(&mut self, id: u64) -> Option<&mut SourceSightEntry> {
-        let page = id >> PAGE_BITS;
-        if page >= PAGE_LIMIT {
-            return self.sparse.get_mut(&id);
-        }
-        let block = self.pages.get_mut(page as usize)?.as_mut()?;
-        let entry = &mut block.entries[id as usize & (PAGE_LEN - 1)];
-        (!entry.is_empty()).then_some(entry)
+    fn slot(&self, id: u64, viewer: InternedId) -> Option<&SightSourceSlot> {
+        self.row(id).iter().find(|slot| slot.viewer == viewer)
     }
 
     #[inline]
-    fn entry_or_create(&mut self, id: u64) -> (&mut SourceSightEntry, Option<&mut u8>) {
-        let page = id >> PAGE_BITS;
-        if page >= PAGE_LIMIT {
-            return (self.sparse.entry(id).or_default(), None);
-        }
-        let page = page as usize;
-        if self.pages.len() <= page {
-            self.pages.resize_with(page + 1, || None);
-        }
-        let block = self.pages[page].get_or_insert_with(SightPage::new);
-        let entry = &mut block.entries[id as usize & (PAGE_LEN - 1)];
-        (entry, Some(&mut block.live))
+    fn update_viewer<R>(
+        &mut self,
+        id: u64,
+        viewer: InternedId,
+        edit: impl FnOnce(&mut SightSourceSlot) -> R,
+    ) -> Option<R> {
+        self.rows.update(id, |row| {
+            row.iter_mut().find(|slot| slot.viewer == viewer).map(edit)
+        })?
     }
 
     #[inline]
     pub(super) fn get(&self, id: u64, viewer: InternedId) -> Option<SightSource> {
-        self.entry(id)?.get(viewer).map(|slot| slot.source)
+        self.slot(id, viewer).map(|slot| slot.source)
     }
 
     #[inline]
     pub(super) fn has_admission(&self, id: u64, viewer: InternedId) -> bool {
-        self.entry(id)
-            .and_then(|entry| entry.get(viewer))
-            .is_some_and(|slot| slot.has_admission)
+        self.slot(id, viewer).is_some_and(|slot| slot.has_admission)
     }
 
-    /// Sets the derived `has_admission` flag for `(id, viewer)`. Returns `true`
-    /// when `(id, viewer)` exists in this table.
-    #[inline]
     pub(super) fn set_has_admission(&mut self, id: u64, viewer: InternedId, has: bool) -> bool {
-        let Some(slot) = self.entry_mut(id).and_then(|entry| entry.get_mut(viewer)) else {
-            return false;
-        };
-        slot.has_admission = has;
-        true
+        self.update_viewer(id, viewer, |slot| slot.has_admission = has)
+            .is_some()
     }
 
-    /// Retain `source` for `(id, viewer)` unless already latched.
-    /// Returns `(published, inserted_new_slot)`.
-    #[inline]
+    /// Count a new entry once, whether loaded, revealed or moved.
+    fn publish(
+        &mut self,
+        id: u64,
+        viewer: InternedId,
+        source: SightSource,
+        replace_latched: bool,
+    ) -> bool {
+        let new = SightSourceSlot {
+            viewer,
+            source,
+            has_admission: false,
+        };
+        self.rows
+            .update(id, |row| {
+                match row.binary_search_by_key(&viewer, |slot| slot.viewer) {
+                    Ok(i) if !replace_latched && row[i].source.latched => return false,
+                    Ok(i) => row[i].source = source,
+                    Err(i) => {
+                        row.insert(i, new);
+                        self.len += 1;
+                    }
+                }
+                true
+            })
+            .unwrap_or_else(|| {
+                self.rows.insert(id, Viewers::from_buf([new]));
+                self.len += 1;
+                true
+            })
+    }
+
     pub(super) fn retain_if_unlatched(
         &mut self,
         id: u64,
         viewer: InternedId,
         source: SightSource,
-    ) -> (bool, bool) {
-        let (entry, live) = self.entry_or_create(id);
-        let was_empty = entry.is_empty();
-        let (published, inserted) = entry.retain_if_unlatched(viewer, source);
-        if inserted {
-            if was_empty && let Some(live) = live {
-                *live += 1;
-            }
-            self.len += 1;
-        }
-        (published, inserted)
+    ) -> bool {
+        self.publish(id, viewer, source, false)
     }
 
-    /// Overwrite or insert `source` for `(id, viewer)` on the fused non-admitted
-    /// refresh path. Returns `true` if a new viewer slot was inserted.
-    #[inline]
-    pub(super) fn upsert_source(
+    pub(super) fn clear_latch(&mut self, id: u64, viewer: InternedId) -> Option<SightSource> {
+        self.update_viewer(id, viewer, |slot| {
+            std::mem::take(&mut slot.source.latched).then_some(slot.source)
+        })?
+    }
+
+    /// Replacing the source alone is safe only when no map needs a
+    /// release. A previous client may still hold this particular source.
+    pub(super) fn refresh_unadmitted(
         &mut self,
         id: u64,
-        viewer: InternedId,
-        source: SightSource,
+        clients: &[InternedId],
+        owner: InternedId,
+        geometry: impl FnOnce() -> super::SightGeometry,
     ) -> bool {
-        let (entry, live) = self.entry_or_create(id);
-        let was_empty = entry.is_empty();
-        let inserted = entry.upsert_source(viewer, source);
-        if inserted {
-            if was_empty && let Some(live) = live {
-                *live += 1;
+        if self.row(id).iter().any(|slot| {
+            slot.has_admission
+                || (slot.source.latched && slot.source.owner != owner)
+                || !clients.contains(&slot.viewer)
+        }) {
+            return false;
+        }
+        if !clients.is_empty() {
+            let mut source = SightSource::from(geometry());
+            source.owner = owner;
+            for &viewer in clients {
+                self.publish(id, viewer, source, true);
             }
-            self.len += 1;
         }
-        inserted
+        true
     }
 
-    #[inline]
-    pub(super) fn clear_latch(&mut self, id: u64, viewer: InternedId) -> Option<SightSource> {
-        let slot = self.entry_mut(id)?.get_mut(viewer)?;
-        if !slot.source.latched {
-            return None;
-        }
-        slot.source.latched = false;
-        Some(slot.source)
-    }
-
-    /// Whether every cached entry for `id` has no derived admission and (if
-    /// latched) matches `owner`, so a non-admitted refresh can skip release.
-    #[inline]
-    pub(super) fn can_fast_refresh_unadmitted(&self, id: u64, owner: InternedId) -> bool {
-        self.entry(id)
-            .is_none_or(|entry| entry.can_fast_refresh_unadmitted(owner))
-    }
-
-    #[inline]
-    pub(super) fn viewers(&self, id: u64) -> SourceSightViewers<'_> {
-        self.entry(id)
-            .map_or(SourceSightViewers(SourceSightViewersInner::Empty), SourceSightEntry::viewers)
+    pub(super) fn viewers(&self, id: u64) -> impl Iterator<Item = InternedId> + '_ {
+        self.row(id).iter().map(|slot| slot.viewer)
     }
 
     pub(super) fn remove_source(&mut self, id: u64) -> bool {
-        let page = id >> PAGE_BITS;
-        if page >= PAGE_LIMIT {
-            if let Some(removed) = self.sparse.remove(&id) {
-                let mut had_admission = false;
-                removed.for_each_slot(|slot| had_admission |= slot.has_admission);
-                self.len -= removed.count();
-                return had_admission;
-            }
-            return false;
-        }
-        let Some(page_slot) = self.pages.get_mut(page as usize) else {
+        let Some(row) = self.rows.remove(&id) else {
             return false;
         };
-        let Some(block) = page_slot.as_mut() else {
-            return false;
-        };
-        let slot = &mut block.entries[id as usize & (PAGE_LEN - 1)];
-        if slot.is_empty() {
-            return false;
-        }
-        let removed = std::mem::take(slot);
-        let mut had_admission = false;
-        removed.for_each_slot(|slot| had_admission |= slot.has_admission);
-        self.len -= removed.count();
-        block.live -= 1;
-        if block.live == 0 {
-            *page_slot = None;
-        }
-        had_admission
+        self.len -= row.len();
+        row.iter().any(|slot| slot.has_admission)
     }
 
-    pub(super) fn for_each_viewer(&self, mut f: impl FnMut(InternedId)) {
-        for block in self.pages.iter().flatten() {
-            for entry in &block.entries {
-                entry.for_each_slot(|slot| f(slot.viewer));
-            }
-        }
-        for entry in self.sparse.values() {
-            entry.for_each_slot(|slot| f(slot.viewer));
-        }
-    }
-
-    /// Visits every `((id, viewer), source)` pair in ascending `(id, viewer)` order.
-    fn for_each_ordered(&self, mut f: impl FnMut((u64, InternedId), SightSource)) {
-        for (page, block) in self.pages.iter().enumerate() {
-            let Some(block) = block else { continue };
-            let base = (page * PAGE_LEN) as u64;
-            for (offset, entry) in block.entries.iter().enumerate() {
-                if !entry.is_empty() {
-                    let id = base + offset as u64;
-                    entry.for_each_slot(|slot| f((id, slot.viewer), slot.source));
-                }
-            }
-        }
-        for (&id, entry) in &self.sparse {
-            entry.for_each_slot(|slot| f((id, slot.viewer), slot.source));
-        }
+    fn ordered(&self) -> impl Iterator<Item = ((u64, InternedId), SightSource)> + '_ {
+        self.rows
+            .ordered()
+            .flat_map(|(id, row)| row.iter().map(move |slot| ((id, slot.viewer), slot.source)))
     }
 }
 
 impl Hash for SightSourceTable {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.len.hash(state);
-        self.for_each_ordered(|key, source| {
+        for (key, source) in self.ordered() {
             key.hash(state);
             source.hash(state);
-        });
+        }
     }
 }
 
 impl Serialize for SightSourceTable {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(self.len))?;
-        let mut error: Option<S::Error> = None;
-        self.for_each_ordered(|key, source| {
-            if error.is_none()
-                && let Err(err) = map.serialize_entry(&key, &source)
-            {
-                error = Some(err);
-            }
-        });
-        if let Some(err) = error {
-            return Err(err);
+        for (key, source) in self.ordered() {
+            map.serialize_entry(&key, &source)?;
         }
         map.end()
     }
@@ -513,7 +203,7 @@ impl<'de> Deserialize<'de> for SightSourceTable {
         let raw = BTreeMap::<(u64, InternedId), SightSource>::deserialize(deserializer)?;
         let mut table = Self::default();
         for ((id, viewer), source) in raw {
-            table.upsert_source(id, viewer, source);
+            table.publish(id, viewer, source, true);
         }
         Ok(table)
     }
@@ -536,7 +226,7 @@ mod tests {
     fn roundtrip_and_hash_match_btreemap_across_pages_and_high_ids() {
         let mut table = SightSourceTable::default();
         let mut map = BTreeMap::new();
-        let high = PAGE_LIMIT << PAGE_BITS;
+        let high = 1u64 << 24;
         let samples = [
             (high + 9, 2, source(1, 10, 11, 5, true)),
             (1, 3, source(1, 2, 3, 6, true)),
@@ -547,7 +237,7 @@ mod tests {
         ];
         for (id, viewer_idx, src) in samples {
             let viewer = InternedId::from_index(viewer_idx);
-            table.upsert_source(id, viewer, src);
+            table.publish(id, viewer, src, true);
             map.insert((id, viewer), src);
         }
         assert_eq!(table.len(), map.len());
@@ -558,7 +248,8 @@ mod tests {
         let map_bytes = crate::util::save_codec::serialize(&map).unwrap();
         let table_bytes = crate::util::save_codec::serialize(&table).unwrap();
         assert_eq!(table_bytes, map_bytes);
-        let restored: SightSourceTable = crate::util::save_codec::deserialize(&table_bytes).unwrap();
+        let restored: SightSourceTable =
+            crate::util::save_codec::deserialize(&table_bytes).unwrap();
         assert_eq!(restored.len(), map.len());
         for (&(id, viewer), &src) in &map {
             assert_eq!(restored.get(id, viewer), Some(src));
@@ -585,13 +276,12 @@ mod tests {
         let mut slow = super::super::FogState::new(32, 32);
 
         for (step, (x, y, radius)) in [(5, 6, 4), (6, 6, 4), (7, 7, 6)].into_iter().enumerate() {
-            assert!(fast.can_fast_refresh_unadmitted(42, owner_a), "step {step}");
             let geom = super::super::SightGeometry {
                 owner: owner_a,
                 origin: (x, y, 0),
                 radius,
             };
-            fast.fast_refresh_unadmitted_source_sight(42, &viewers, owner_a, geom);
+            assert!(fast.refresh_unadmitted_sight(42, &viewers, owner_a, || geom));
 
             for &viewer in &viewers {
                 slow.clear_source_sight_latch(42, viewer);
@@ -606,7 +296,7 @@ mod tests {
         }
 
         // Changing owner on a latched source must fall back to the full release path.
-        assert!(!fast.can_fast_refresh_unadmitted(42, owner_b));
+        assert!(!fast.refresh_unadmitted_sight(42, &viewers, owner_b, || unreachable!()));
 
         // Retaining an admission marks `has_admission`, forcing full release.
         let admission = super::super::SightAdmission {
@@ -617,8 +307,41 @@ mod tests {
             cells: vec![(7, 7)],
         };
         fast.retain_sight_admission(42, viewers[0], admission, false);
-        assert!(!fast.can_fast_refresh_unadmitted(42, owner_a));
+        assert!(!fast.refresh_unadmitted_sight(42, &viewers, owner_a, || unreachable!()));
         assert!(fast.abandon_sight_admission(42, viewers[0]).is_some());
-        assert!(fast.can_fast_refresh_unadmitted(42, owner_a));
+        assert!(fast.refresh_unadmitted_sight(42, &viewers, owner_a, || {
+            super::super::SightGeometry {
+                owner: owner_a,
+                origin: (8, 8, 0),
+                radius: 6,
+            }
+        }));
+    }
+
+    #[test]
+    fn only_a_source_held_by_a_departed_viewer_needs_a_release() {
+        let owner = InternedId::from_index(1);
+        let ally = InternedId::from_index(2);
+        let mut fog = super::super::FogState::new(32, 32);
+        let geometry = |x| super::super::SightGeometry {
+            owner,
+            origin: (x, 5, 0),
+            radius: 3,
+        };
+        assert!(fog.refresh_unadmitted_sight(1, &[], owner, || unreachable!()));
+        assert!(fog.refresh_unadmitted_sight(1, &[owner, ally], owner, || geometry(7)));
+        assert!(fog.refresh_unadmitted_sight(2, &[owner], owner, || geometry(8)));
+        let bytes = crate::util::save_codec::serialize(&fog).unwrap();
+        let mut loaded: super::super::FogState =
+            crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert!(!loaded.refresh_unadmitted_sight(1, &[owner], owner, || unreachable!()));
+        assert!(!loaded.refresh_unadmitted_sight(1, &[], owner, || unreachable!()));
+        assert_eq!(loaded.source_sight(1, owner), fog.source_sight(1, owner));
+        assert_eq!(loaded.source_sight(1, ally), fog.source_sight(1, ally));
+        assert!(loaded.refresh_unadmitted_sight(2, &[owner], owner, || geometry(9)));
+        assert_ne!(loaded.source_sight(2, owner), fog.source_sight(2, owner));
+        assert!(loaded.source_sight(2, ally).is_none());
+        loaded.journal();
+        assert!(!loaded.refresh_unadmitted_sight(2, &[owner], owner, || unreachable!()));
     }
 }

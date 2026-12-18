@@ -17,7 +17,7 @@ use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::{RectPx, SHELL_BASE_H, SHELL_BASE_W, ShellAlign, ShellScale};
 use crate::ui::shell::page::{self, PageCue, PageEvent};
-use crate::util::play_profiles::SkirmishControlKey;
+use crate::util::play_profiles::{PRODUCTION_QUEUE_LIMITS, SkirmishControlKey};
 use vera20k_gui::shell::trackbar::TrackbarRange;
 
 use super::SkirmishShellLayout;
@@ -187,6 +187,8 @@ pub fn upgrade_crate_limit_text(limit: u16) -> String {
 pub struct MatchRules {
     /// 0 while off, else 2 up ([`admitted_superweapon_limit`]).
     pub superweapon_limit: u8,
+    /// Total orders per production queue, or zero to follow the rules.
+    pub production_queue_limit: i32,
     pub terrain_deformation: bool,
     pub fix_original_bugs: bool,
     pub unit_rebalance: bool,
@@ -248,13 +250,15 @@ pub enum GameOptionsSlider {
     SuperweaponLimit,
     TechLevel,
     UpgradeCrateLimit,
+    ProductionQueueLimit,
 }
 
 impl GameOptionsSlider {
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 4] = [
         Self::SuperweaponLimit,
         Self::TechLevel,
         Self::UpgradeCrateLimit,
+        Self::ProductionQueueLimit,
     ];
 
     pub fn range(self) -> TrackbarRange {
@@ -262,6 +266,9 @@ impl GameOptionsSlider {
             Self::SuperweaponLimit => SUPERWEAPON_LIMIT_RANGE,
             Self::TechLevel => TECH_LEVEL_RANGE,
             Self::UpgradeCrateLimit => UPGRADE_CRATE_LIMIT_RANGE,
+            Self::ProductionQueueLimit => {
+                TrackbarRange::new(0, PRODUCTION_QUEUE_LIMITS.len() as i32 - 1, 1)
+            }
         }
     }
 }
@@ -295,10 +302,11 @@ pub enum GameOptionsControl {
 }
 
 /// Every control in paint order.
-const CONTROLS: [GameOptionsControl; 22] = [
+const CONTROLS: [GameOptionsControl; 23] = [
     GameOptionsControl::Slider(GameOptionsSlider::SuperweaponLimit),
     GameOptionsControl::Slider(GameOptionsSlider::TechLevel),
     GameOptionsControl::Slider(GameOptionsSlider::UpgradeCrateLimit),
+    GameOptionsControl::Slider(GameOptionsSlider::ProductionQueueLimit),
     GameOptionsControl::Bases,
     GameOptionsControl::FogOfWar,
     GameOptionsControl::MultiEngineer,
@@ -326,6 +334,7 @@ const fn slider_label_id(slider: GameOptionsSlider) -> i32 {
         GameOptionsSlider::SuperweaponLimit => 5,
         GameOptionsSlider::TechLevel => 11,
         GameOptionsSlider::UpgradeCrateLimit => 13,
+        GameOptionsSlider::ProductionQueueLimit => 27,
     }
 }
 
@@ -339,6 +348,9 @@ impl GameOptionsControl {
             SkirmishControlKey::TechLevel => Self::Slider(GameOptionsSlider::TechLevel),
             SkirmishControlKey::UpgradeCrateLimit => {
                 Self::Slider(GameOptionsSlider::UpgradeCrateLimit)
+            }
+            SkirmishControlKey::ProductionQueueLimit => {
+                Self::Slider(GameOptionsSlider::ProductionQueueLimit)
             }
             SkirmishControlKey::Bases => Self::Bases,
             SkirmishControlKey::FogOfWar => Self::FogOfWar,
@@ -372,6 +384,7 @@ impl GameOptionsControl {
             Self::HarvesterTruce => 10,
             Self::NoHarvesterAutoAttack => 12,
             Self::Slider(GameOptionsSlider::UpgradeCrateLimit) => 14,
+            Self::Slider(GameOptionsSlider::ProductionQueueLimit) => 28,
             Self::ExtraUpgradeCrates => 15,
             Self::FixOriginalBugs => 16,
             Self::Pathfinding => 18,
@@ -440,6 +453,9 @@ impl GameOptionsControl {
             Self::Slider(GameOptionsSlider::SuperweaponLimit) => SUPERWEAPON_LIMIT_LABEL,
             Self::Slider(GameOptionsSlider::TechLevel) => TECH_LEVEL_LABEL,
             Self::Slider(GameOptionsSlider::UpgradeCrateLimit) => UPGRADE_CRATE_LIMIT_LABEL,
+            Self::Slider(GameOptionsSlider::ProductionQueueLimit) => {
+                SkirmishControlKey::ProductionQueueLimit.label_key()
+            }
             Self::Bases => BASES_LABEL,
             Self::FogOfWar => FOG_OF_WAR_LABEL,
             Self::MultiEngineer => MULTI_ENGINEER_LABEL,
@@ -468,6 +484,9 @@ impl GameOptionsControl {
             Self::Slider(GameOptionsSlider::SuperweaponLimit) => SUPERWEAPON_LIMIT_HELP,
             Self::Slider(GameOptionsSlider::TechLevel) => TECH_LEVEL_HELP,
             Self::Slider(GameOptionsSlider::UpgradeCrateLimit) => UPGRADE_CRATE_LIMIT_HELP,
+            Self::Slider(GameOptionsSlider::ProductionQueueLimit) => {
+                SkirmishControlKey::ProductionQueueLimit.help_key()
+            }
             Self::Bases => BASES_HELP,
             Self::FogOfWar => FOG_OF_WAR_HELP,
             Self::MultiEngineer => MULTI_ENGINEER_HELP,
@@ -660,6 +679,10 @@ impl GameOptionsBox {
             GameOptionsSlider::UpgradeCrateLimit => {
                 upgrade_crate_limit_position(self.rules.session.upgrade_crate_limit)
             }
+            GameOptionsSlider::ProductionQueueLimit => PRODUCTION_QUEUE_LIMITS
+                .iter()
+                .position(|&total| total == self.rules.production_queue_limit)
+                .unwrap_or_default() as i32,
         }
     }
 
@@ -673,6 +696,10 @@ impl GameOptionsBox {
             GameOptionsSlider::UpgradeCrateLimit => {
                 upgrade_crate_limit_text(self.rules.session.upgrade_crate_limit)
             }
+            GameOptionsSlider::ProductionQueueLimit => match self.rules.production_queue_limit {
+                0 => crate::i18n::tr(SUPERWEAPON_LIMIT_OFF),
+                total => total.to_string(),
+            },
         }
     }
 
@@ -694,6 +721,12 @@ impl GameOptionsBox {
             GameOptionsSlider::UpgradeCrateLimit => {
                 let limit = upgrade_crate_limit_at(value);
                 std::mem::replace(&mut self.rules.session.upgrade_crate_limit, limit) != limit
+            }
+            GameOptionsSlider::ProductionQueueLimit => {
+                let Some(&total) = PRODUCTION_QUEUE_LIMITS.get(value as usize) else {
+                    return false;
+                };
+                std::mem::replace(&mut self.rules.production_queue_limit, total) != total
             }
         }
     }
@@ -1056,6 +1089,8 @@ pub struct GameOptionsLayout {
     pub tech_level: RectPx,
     pub upgrade_crate_limit_label: RectPx,
     pub upgrade_crate_limit: RectPx,
+    pub production_queue_limit_label: RectPx,
+    pub production_queue_limit: RectPx,
     /// [`GameOptionsControl::CHECKBOXES`]' canonical default rects below 2 sliders.
     pub checkboxes: [RectPx; GameOptionsControl::CHECKBOXES.len()],
     /// Canonical default checkboxes tightened directly below 1 top slider (e.g. Default profile).
@@ -1127,9 +1162,8 @@ impl GameOptionsLayout {
     /// Game Options (`MultiplayerSetupLayout::move_options_into_popup`): the
     /// shell's 451x326 menu box on the page's content, the sliders' labels
     /// and sliders in the room's two columns, gamemd's session checkboxes
-    /// on the left with Pathfinding below, the rest on the right, the Upgrade
-    /// Crate Limit slider below both columns when all 3 sliders are shown, and
-    /// OK between the two pager buttons.
+    /// on the left with Pathfinding below, and the rest on the right. The
+    /// last two sliders sit below both columns, above the pager and OK.
     pub fn over(page: &SkirmishShellLayout) -> Self {
         let scale = page.content_scale();
         // The retail page sits in its own window; a fitted one is the
@@ -1167,6 +1201,8 @@ impl GameOptionsLayout {
             tech_level: popup(215, 60, 129, 21),
             upgrade_crate_limit_label: popup(24, 212, 185, 17),
             upgrade_crate_limit: popup(215, 210, 129, 21),
+            production_queue_limit_label: popup(24, 242, 185, 17),
+            production_queue_limit: popup(215, 240, 129, 21),
             checkboxes: [
                 left(0),
                 left(1),
@@ -1284,6 +1320,10 @@ impl GameOptionsLayout {
             (self.superweapon_limit, self.superweapon_limit_label),
             (self.tech_level, self.tech_level_label),
             (self.upgrade_crate_limit, self.upgrade_crate_limit_label),
+            (
+                self.production_queue_limit,
+                self.production_queue_limit_label,
+            ),
         ];
         let sliders = open.page_sliders();
         let slider_count = sliders.len();
@@ -1337,6 +1377,7 @@ impl GameOptionsLayout {
             GameOptionsSlider::SuperweaponLimit => self.superweapon_limit,
             GameOptionsSlider::TechLevel => self.tech_level,
             GameOptionsSlider::UpgradeCrateLimit => self.upgrade_crate_limit,
+            GameOptionsSlider::ProductionQueueLimit => self.production_queue_limit,
         }
     }
 
@@ -1346,6 +1387,7 @@ impl GameOptionsLayout {
             GameOptionsSlider::SuperweaponLimit => self.superweapon_limit_label,
             GameOptionsSlider::TechLevel => self.tech_level_label,
             GameOptionsSlider::UpgradeCrateLimit => self.upgrade_crate_limit_label,
+            GameOptionsSlider::ProductionQueueLimit => self.production_queue_limit_label,
         }
     }
 }
@@ -1570,6 +1612,50 @@ mod tests {
         open.mouse_down(bar.x + 1, row);
         open.mouse_up(bar.x + 1, row);
         assert_eq!(open.rules().session.upgrade_crate_limit, 0);
+    }
+
+    #[test]
+    fn production_queue_limit_fits_on_the_first_page_and_saves_the_total() {
+        let layout = layout();
+        let slider = GameOptionsSlider::ProductionQueueLimit;
+        let mut open = Open::all_visible(MatchRules::default());
+        let shown = layout.placement_for(open.1.game_options().unwrap());
+        let bar = shown.slider_rect(slider).unwrap();
+        let label = shown.slider_label_rect(slider).unwrap();
+        assert!(layout.upgrade_crate_limit.y + layout.upgrade_crate_limit.h <= bar.y);
+        assert!(label.x + label.w <= bar.x);
+        assert!(bar.y + bar.h <= layout.page_text.y);
+        let y = bar.y + bar.h - 4;
+        open.at(Pointer::Move, bar.x + 1, y);
+        assert_eq!(
+            hovered(open.0.gui()),
+            Some(GameOptionsControl::Slider(slider))
+        );
+        for (x, total) in [(bar.x + bar.w - 51, 1000), (bar.x + 1, 0)] {
+            open.mouse_down(x, y);
+            open.mouse_up(x, y);
+            assert_eq!(open.rules().production_queue_limit, total);
+            assert!(!open.rules().building_production_queue);
+        }
+        let mut just_queue = GameOptionsBox::with_visible(
+            MatchRules::default(),
+            vec![SkirmishControlKey::ProductionQueueLimit],
+        );
+        assert_eq!(
+            layout.placement_for(&just_queue).slider_rect(slider),
+            Some(layout.superweapon_limit)
+        );
+        for (position, &total) in PRODUCTION_QUEUE_LIMITS.iter().enumerate() {
+            just_queue.set_slider_value(slider, position as i32);
+            assert_eq!(just_queue.rules.production_queue_limit, total);
+            assert_eq!(just_queue.slider_value(slider), position as i32);
+            if total != 0 {
+                assert_eq!(just_queue.slider_text(slider), total.to_string());
+            }
+        }
+        assert!(!just_queue.set_slider_value(slider, -1));
+        assert!(!just_queue.set_slider_value(slider, i32::MAX));
+        assert_eq!(just_queue.rules.production_queue_limit, 1000);
     }
 
     #[test]

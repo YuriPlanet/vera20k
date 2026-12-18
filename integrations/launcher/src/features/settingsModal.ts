@@ -46,6 +46,7 @@ export interface SettingsModalContext {
     pauseBackdropInGame: boolean;
     uiScale: number;
     autoCheckUpdates: boolean;
+    shareLauncherCounts: boolean;
     discordRpcEnabled: boolean;
     discordAppId: string | null;
     audioCuesEnabled: boolean;
@@ -90,6 +91,7 @@ export interface SettingsModalContext {
   onOpenFolder: (path: string, createDir?: boolean) => Promise<void>;
   onOpenUpdates: () => void;
   onToggleAutoCheckUpdates: (enabled: boolean) => void;
+  onToggleLauncherCounts: (enabled: boolean) => void;
   onConfigureDiscordRpc: (enabled: boolean, appId: string | null) => Promise<void>;
   onTestAudioCue: (kind: AudioCueKind) => void;
   onSyncMenuMusic: () => void;
@@ -709,6 +711,16 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           <input id="ln-auto-updates" type="checkbox" ${ctx.engine.autoCheckUpdates ? 'checked' : ''} class="accent-[#3698ff]" />
           <span class="settings-note">${esc(L('Check for updates automatically on startup', '启动时自动静默检查新版本', 'Beim Start automatisch nach Updates suchen', 'ตรวจหาอัปเดตอัตโนมัติเมื่อเปิดลอนเชอร์', 'Tự động kiểm tra bản mới khi khởi động'))}</span>
         </label>
+        <label class="flex items-start gap-2 text-[#c8e4ff] cursor-pointer">
+          <input id="ln-launcher-counts" type="checkbox" ${ctx.engine.shareLauncherCounts ? 'checked' : ''} class="accent-[#3698ff] mt-1" />
+          <span class="settings-note">${esc(L(
+            'Share launcher opens, update outcomes and online game exit types with VERA20k. Optional. No account or device ID is sent.',
+            '自愿向 VERA20k 分享启动器打开、更新结果及在线游戏退出类型。不含账号或设备标识。',
+            'Launcher-Starts, Update-Ergebnisse und die Art des Online-Spielendes mit VERA20k teilen. Freiwillig, ohne Konto- oder Gerätekennung.',
+            'เลือกแชร์การเปิดลอนเชอร์ ผลการอัปเดต และประเภทการออกจากเกมออนไลน์กับ VERA20k ไม่มีรหัสบัญชีหรืออุปกรณ์',
+            'Tùy chọn chia sẻ lượt mở, kết quả cập nhật và kiểu thoát trò chơi trực tuyến với VERA20k. Không gửi ID tài khoản hay thiết bị.'
+          ))}</span>
+        </label>
       </div>
       ${
         ctx.onOpenCredits
@@ -1056,6 +1068,9 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
     });
     root.querySelector('#ln-auto-updates')?.addEventListener('change', (e) => {
       ctx.onToggleAutoCheckUpdates((e.target as HTMLInputElement).checked);
+    });
+    root.querySelector('#ln-launcher-counts')?.addEventListener('change', (e) => {
+      ctx.onToggleLauncherCounts((e.target as HTMLInputElement).checked);
     });
     const applyDiscordInputs = async () => {
       const cb = root.querySelector('#ln-discord-rpc') as HTMLInputElement | null;

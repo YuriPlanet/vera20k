@@ -213,7 +213,7 @@ fn capacity_and_future_type_input_survive_snapshot_and_affect_hash() {
         .get_mut(future)
         .unwrap()
         .tracking_facts_mut_for_test()
-        .storage_capacity = 0;
+        .set_storage_capacity_for_test(0);
     assert_ne!(
         restored.state_hash(),
         hash,

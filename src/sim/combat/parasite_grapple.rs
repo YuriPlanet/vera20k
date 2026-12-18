@@ -38,8 +38,6 @@ use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53 as X, X87Value};
 use crate::util::retail_trig::TrigTable;
 
-
-
 /// Shared AttachTo/ExitUnit/grapple cleanup. Delete broadcasts expiry before
 /// the held pointer and invalidation latch clear (62A7E0..62A84B).
 pub(crate) fn reset_parasite_grapple(
@@ -165,7 +163,6 @@ fn start_grapple_roll(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -183,7 +180,9 @@ fn start_grapple_roll(
         .get_mut(owner)
         .and_then(|entity| entity.parasite_class_mut())
     {
-        state.grapple_mut().enter_phase(if choice == 0 { 3 } else { 2 });
+        state
+            .grapple_mut()
+            .enter_phase(if choice == 0 { 3 } else { 2 });
     }
     crate::sim::world::Simulation::advance_grapple_stage(session, &mut *substrate, owner, victim);
     grapple_wakes(
@@ -199,7 +198,6 @@ fn start_grapple_roll(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -257,7 +255,9 @@ impl Simulation {
         }) {
             self.parasite_exit_unit(owner, rules, effects);
             if let Some(source) = self.substrate.entities.get_mut(owner) {
-                source.parasite_mut().end_paralysis(self.session.binary_frame());
+                source
+                    .parasite_mut()
+                    .end_paralysis(self.session.binary_frame());
             }
             return;
         }
@@ -280,40 +280,21 @@ impl Simulation {
         match phase {
             0 => {
                 self.substrate.write_grapple_roll(victim, SimFixed::ZERO);
-                let name = crate::rules::effect_asset_catalog::SQUID_GRAPPLE_ANIM;
-                // Lookup-only427CB0, not a factory creating an unknown type.
-                let anim = if rules.anim_type_names.contains(name) {
+                // Phobos `ParasiteClass_AI_GrippleAnim` hooks gamemd
+                // `ParasiteClass::UpdateSquidGrapple` (0x6297F0; hook at
+                // 0x6298CC): the warhead's nullable animation, then
+                // `[AudioVisual] Parasite.GrappleAnim`, then the stock SQDG.
+                // Lookup-only 427CB0 (`findIndex`), not a factory creating an
+                // unknown type.
+                let name = rules.parasite_grapple_anim_for(warhead);
+                let anim = if let Some(name) = name {
                     let type_id = self.interner.intern(name);
                     let (rx, ry, sx, sy, z) = origin.to_cell_sub_z();
                     let descriptor = AnimClassSpawnDescriptor {
                         draw_flags: 0x600,
                         ..AnimClassSpawnDescriptor::new(type_id, rx, ry, sx, sy, z)
                     };
-                    spawn_anim_at_world(
-                        self.object_placement_scope_depth(),
-                        &mut self.substrate,
-                        &mut self.interner,
-                        &mut self.terrain_objects,
-                        &self.ore_growth_config,
-                        &mut self.ore_growth_state,
-                        &self.session,
-                        &mut self.scenario_rng,
-                        &mut self.native_unique_ids,
-                        &mut self.lifecycle_test_events,
-                        &mut self.sound_events,
-                        &mut self.projectiles,
-                        &mut self.waves,
-                        &mut self.map.resolved_terrain,
-                        &self.map.shared_cell_dummy,
-                        &mut self.map.overlay_grid,
-                        &mut self.map.smudge_grid,
-                        &mut self.dirty_cells,
-                        &mut self.alpha_shapes,
-                        rules,
-                        descriptor,
-                        origin,
-                    )
-                    .ok()
+                    self.spawn_anim_at_world(rules, descriptor, origin).ok()
                 } else {
                     None
                 };
@@ -338,7 +319,6 @@ impl Simulation {
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
                         &mut self.projectiles,
-                        &mut self.waves,
                         &mut self.map.resolved_terrain,
                         &self.map.shared_cell_dummy,
                         &mut self.map.overlay_grid,
@@ -392,7 +372,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -451,7 +430,6 @@ impl Simulation {
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
                         &mut self.projectiles,
-                        &mut self.waves,
                         &mut self.map.resolved_terrain,
                         &self.map.shared_cell_dummy,
                         &mut self.map.overlay_grid,
@@ -550,7 +528,6 @@ fn grapple_wakes(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -596,7 +573,6 @@ fn grapple_wakes(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -608,6 +584,7 @@ fn grapple_wakes(
             0,
             0,
             rules,
+            None,
         );
     }
 }
@@ -625,7 +602,6 @@ fn grapple_splashes(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -668,7 +644,6 @@ fn grapple_splashes(
                 lifecycle_test_events,
                 sounds,
                 projectiles,
-                waves,
                 resolved_terrain,
                 shared_cell_dummy,
                 overlay_grid,
@@ -680,6 +655,7 @@ fn grapple_splashes(
                 2,
                 -10,
                 rules,
+                None,
             );
         }
     }
@@ -698,7 +674,6 @@ fn spawn_grapple_effect(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -710,6 +685,7 @@ fn spawn_grapple_effect(
     delay: i32,
     z_adjust: i32,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let type_id = interner.intern(name);
     let (rx, ry, sx, sy, z) = position.to_cell_sub_z();
@@ -732,7 +708,6 @@ fn spawn_grapple_effect(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -742,6 +717,7 @@ fn spawn_grapple_effect(
         rules,
         descriptor,
         position,
+        houses,
     ) {
         log::debug!("grapple effect [{name}] did not construct: {error}");
     }
@@ -933,7 +909,9 @@ impl Simulation {
             rules,
         );
         if let Some(source) = self.substrate.entities.get_mut(owner) {
-            source.parasite_mut().end_paralysis(self.session.binary_frame());
+            source
+                .parasite_mut()
+                .end_paralysis(self.session.binary_frame());
         }
     }
 }

@@ -144,6 +144,7 @@ fn original_object_cell_queries_keep_physical_aliases_and_dummy_fields() {
         let subject = FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            spawn_managers: &sim.substrate.spawn_managers,
             bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
@@ -188,7 +189,11 @@ fn original_object_cell_queries_keep_physical_aliases_and_dummy_fields() {
             row.input.name
         );
         assert_eq!(
-            subject.entities.status(subject.firer.stable_id()).unwrap().cell_marked(),
+            subject
+                .entities
+                .status(subject.firer.stable_id())
+                .unwrap()
+                .cell_marked(),
             row.input.marked != 0
         );
     }
@@ -271,6 +276,7 @@ fn original_early_fire_error_retains_cell_between_temporal_and_lifted_gates() {
         let subject = FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            spawn_managers: &sim.substrate.spawn_managers,
             bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
@@ -375,6 +381,7 @@ fn original_cell_center_query_reads_the_retained_receiver_coordinate() {
         let subject = FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            spawn_managers: &sim.substrate.spawn_managers,
             bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,

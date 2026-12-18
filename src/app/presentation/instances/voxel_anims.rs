@@ -22,7 +22,7 @@
 
 use glam::IVec3;
 
-use super::helpers::{TacticalAdmission, projection_admitted};
+use super::helpers::LocalTacticalView;
 use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::draw_plan_lowering::{
@@ -132,7 +132,7 @@ fn piece_palette(
 /// What every piece of one frame shares.
 struct DebrisView<'a> {
     terrain: &'a ResolvedTerrainGrid,
-    admission: TacticalAdmission,
+    admission: LocalTacticalView,
     axis: DepthAxis,
 }
 
@@ -143,7 +143,7 @@ impl DebrisView<'_> {
     fn admits(&self, piece: &VoxelAnimObject) -> bool {
         let location = piece.world_coord();
         let (x, y) = absolute_leptons_to_screen(location.x, location.y, location.z);
-        projection_admitted([x, y], self.admission)
+        self.admission.contains_world_point([x, y])
     }
 }
 
@@ -151,13 +151,17 @@ impl DebrisView<'_> {
 /// visits the members in Display order.
 pub(crate) fn voxel_anim_visitor<'a>(
     platform: &'a PlatformState,
-    renderer: &'a RendererState,
+    renderer: &RendererState,
     screen: &'a GameScreen,
     match_state: PresentationMatch<'a>,
     process_assets: &'a ProcessAssets,
     settings: &'a RetailOptionsProfile,
     order: &'a NativeDisplayOrder,
-) -> Option<impl FnMut(&mut PlannedObjects, u64) + 'a> {
+) -> Option<
+    impl FnMut(&mut crate::app::renderer_state::UnitFrameCaches, &mut PlannedObjects, u64)
+    + 'a
+    + use<'a>,
+> {
     let (Some(rt), Some(assets)) = (
         match_state.sim_runtime.presentation(),
         process_assets.manager(),
@@ -172,23 +176,65 @@ pub(crate) fn voxel_anim_visitor<'a>(
     let rules = &rt.resources.rules;
     let view = DebrisView {
         terrain,
-        admission: TacticalAdmission::of_state(platform, renderer, screen, match_state, settings),
+        admission: super::helpers::tactical_admission(
+            platform,
+            renderer,
+            screen,
+            match_state,
+            settings,
+        ),
         axis: super::helpers::depth_axis(&match_state.match_presentation),
     };
     let presentation = match_state.match_presentation;
-    Some(move |objects: &mut PlannedObjects, id: u64| {
-        // A piece off the view is passed by before its type, palette and
-        // floor are looked up.
-        let Some(piece) = sim.voxel_anims().get(id).filter(|piece| view.admits(piece)) else {
-            return;
-        };
-        let kind = rules.voxel_anim_type(piece.type_id());
-        // VERA-only, experimental (docs/en/picture-model-art.md): a type whose
-        // own `Image=` art declares `Model=`, or that shares a part of a
-        // type whose art does, draws the model and its shadow and has no
-        // VXL; a refused model draws nothing.
-        if let Some(debris) = rules.voxel_anim_declared_model(piece.type_id()) {
-            let Some(declared) = debris.model.as_ref() else {
+    Some(
+        move |caches: &mut crate::app::renderer_state::UnitFrameCaches,
+              objects: &mut PlannedObjects,
+              id: u64| {
+            // A piece off the view is passed by before its type, palette and
+            // floor are looked up.
+            let Some(piece) = sim.voxel_anims().get(id).filter(|piece| view.admits(piece)) else {
+                return;
+            };
+            let kind = rules.voxel_anim_type(piece.type_id());
+            // VERA-only, experimental (docs/en/picture-model-art.md): a type whose
+            // own `Image=` art declares `Model=`, or that shares a part of a
+            // type whose art does, draws the model and its shadow and has no
+            // VXL; a refused model draws nothing.
+            if let Some(debris) = rules.voxel_anim_declared_model(piece.type_id()) {
+                let Some(declared) = debris.model.as_ref() else {
+                    return;
+                };
+                let palette = piece_palette(
+                    piece,
+                    kind,
+                    sim,
+                    presentation.effective_house_color_map(),
+                    presentation.effects().lighting().grid(),
+                );
+                let remap_row = palette.0;
+                voxel_anim_draw_instance(
+                    id,
+                    piece,
+                    kind,
+                    palette,
+                    &view,
+                    order,
+                    objects,
+                    |section, matrix| {
+                        super::model_art::voxel_anim_model_entry(
+                            caches.models_mut(),
+                            rules,
+                            declared,
+                            debris.shared,
+                            section,
+                            matrix,
+                            remap_row,
+                        )
+                    },
+                );
+                return;
+            }
+            let Some(model) = rules.voxel_anim_model(piece.type_id()) else {
                 return;
             };
             let palette = piece_palette(
@@ -198,7 +244,6 @@ pub(crate) fn voxel_anim_visitor<'a>(
                 presentation.effective_house_color_map(),
                 presentation.effects().lighting().grid(),
             );
-            let remap_row = palette.0;
             voxel_anim_draw_instance(
                 id,
                 piece,
@@ -207,66 +252,34 @@ pub(crate) fn voxel_anim_visitor<'a>(
                 &view,
                 order,
                 objects,
+                // VoxelAnimClass draws uncached in the style 0xB43180 holds: its
+                // shadow renders, then its body (`0x00749CBE`, `0x00749DA8`).
                 |section, matrix| {
-                    super::model_art::voxel_anim_model_entry(
-                        renderer.unit_frame.models(),
-                        rules,
-                        declared,
-                        debris.shared,
+                    let (cache, images) = caches.voxels();
+                    let depth_tested = images.part_style(false);
+                    let (body, shadow) =
+                        cache.render_tumble(assets, model, section, matrix, depth_tested, None)?;
+                    if let Some(shadow) = shadow {
+                        images.render_shadow(None, false, 0, shadow.native_size());
+                    }
+                    let page =
+                        |entry: UnitSpriteEntry| (ObjectTexture::UnitPosePage(entry.page), entry);
+                    if !images.render_part(false, body.native_size()).stale {
+                        return Some((page(body), shadow.map(page)));
+                    }
+                    let (body, _) = cache.render_tumble(
+                        assets,
+                        model,
                         section,
                         matrix,
-                        remap_row,
-                    )
+                        true,
+                        Some(images.depth_map()),
+                    )?;
+                    Some((page(body), shadow.map(page)))
                 },
             );
-            return;
-        }
-        let Some(model) = rules.voxel_anim_model(piece.type_id()) else {
-            return;
-        };
-        let palette = piece_palette(
-            piece,
-            kind,
-            sim,
-            presentation.effective_house_color_map(),
-            presentation.effects().lighting().grid(),
-        );
-        voxel_anim_draw_instance(
-            id,
-            piece,
-            kind,
-            palette,
-            &view,
-            order,
-            objects,
-            // VoxelAnimClass draws uncached in the style 0xB43180 holds: its
-            // shadow renders, then its body (`0x00749CBE`, `0x00749DA8`).
-            |section, matrix| {
-                let mut images = presentation.voxel_images_mut();
-                let mut cache = renderer.unit_frame.poses().borrow_mut();
-                let depth_tested = images.part_style(false);
-                let (body, shadow) =
-                    cache.render_tumble(assets, model, section, matrix, depth_tested, None)?;
-                if let Some(shadow) = shadow {
-                    images.render_shadow(None, false, 0, shadow.native_size());
-                }
-                let page =
-                    |entry: UnitSpriteEntry| (ObjectTexture::UnitPosePage(entry.page), entry);
-                if !images.render_part(false, body.native_size()).stale {
-                    return Some((page(body), shadow.map(page)));
-                }
-                let (body, _) = cache.render_tumble(
-                    assets,
-                    model,
-                    section,
-                    matrix,
-                    true,
-                    Some(images.depth_map()),
-                )?;
-                Some((page(body), shadow.map(page)))
-            },
-        );
-    })
+        },
+    )
 }
 
 /// One admitted piece's draw ([`DebrisView::admits`]). Display membership is

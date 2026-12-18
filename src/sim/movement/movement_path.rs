@@ -309,7 +309,7 @@ mod tests {
                 zone_grid: None,
                 resolved_terrain: None,
                 playfield_bounds: None,
-                blocker_neighbor_counts: Some(&counts),
+                blocker_neighbor_counts: Some(counts.view(None)),
             },
             &witness,
             true,

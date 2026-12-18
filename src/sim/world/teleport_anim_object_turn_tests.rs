@@ -354,14 +354,11 @@ fn teleport_target_loss_and_pointer_expiry_match_native_controls() {
             shot.target = ProjectileTarget::Entity(1);
             admit_projectile(
                 &mut sim.substrate,
-                &mut sim.terrain_objects,
                 &mut sim.lifecycle_outputs,
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 sim.map.resolved_terrain.as_ref(),
                 &sim.map.shared_cell_dummy,
-                sim.map.smudge_grid.as_ref(),
                 sim.session.binary_frame(),
                 99,
                 shot,

@@ -35,8 +35,6 @@ use crate::sim::occupancy::CellListInsertion;
 use crate::sim::rng::SimRng;
 use crate::sim::world::display_layers::DisplayLayer;
 use crate::sim::world::infantry_death::begin_infantry_death_sequence;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::util::fixed_math::SimFixed;
 
@@ -602,7 +600,7 @@ impl SuppliedFootFixture {
             }
             supplied_poses.insert(id, pose);
             let hostile = pointer == &setup["candidate"] || extra.is_some();
-            let (mut entity, mut hot) = GameEntity::new_at_frame_with_hot_for_test(
+            let (mut entity, mut hot) = GameEntity::new_at_frame_for_test(
                 id,
                 (placed[0] / 256) as u16,
                 (placed[1] / 256) as u16,
@@ -631,15 +629,15 @@ impl SuppliedFootFixture {
                 .position
                 .set_exact_z_leptons_for_test(Some(placed[2]));
             let status = hot.status_mut_for_test();
-            status
-                .lifecycle_mut_for_test()
-                .set_in_limbo_for_test(if pointer == &setup["candidate"] {
+            status.lifecycle_mut_for_test().set_in_limbo_for_test(
+                if pointer == &setup["candidate"] {
                     input["candidate_live"] != true
                 } else if let Some(extra) = extra {
                     input["greatest_threat"]["extra_live"][extra["label"].as_str().unwrap()] != true
                 } else {
                     false
-                });
+                },
+            );
             if let Some(control) =
                 row["inactive_candidate_readback"]
                     .as_array()
@@ -675,7 +673,9 @@ impl SuppliedFootFixture {
                     .lifecycle_mut_for_test()
                     .set_object_alive_for_test(control["alive"] != 0);
             }
-            status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
             status.set_in_playfield_for_test(true);
             entity.locomotor = Some(LocomotorState::from_object_type(object, 0));
             if infantry {
@@ -685,18 +685,18 @@ impl SuppliedFootFixture {
                 let before = &row["before"];
                 hot.mission_mut_for_test()
                     .apply_test_fixture(MissionTestFixture {
-                    current: MissionId::from_raw(signed(&before["mission"])),
-                    suspended: MissionId::NONE,
-                    queued: MissionId::from_raw(signed(&before["queued"])),
-                    movement_bypass_latch: 0,
-                    handler_state: signed(&before["status"]) as u32,
-                    mission_start_frame: 0,
-                    ai_counter: signed(&before["visit"]) as u32,
-                    dispatch_timer: MissionDispatchTimer::from_raw(
-                        signed(&before["dispatch"][0]),
-                        signed(&before["dispatch"][1]),
-                    ),
-                });
+                        current: MissionId::from_raw(signed(&before["mission"])),
+                        suspended: MissionId::NONE,
+                        queued: MissionId::from_raw(signed(&before["queued"])),
+                        movement_bypass_latch: 0,
+                        handler_state: signed(&before["status"]) as u32,
+                        mission_start_frame: 0,
+                        ai_counter: signed(&before["visit"]) as u32,
+                        dispatch_timer: MissionDispatchTimer::from_raw(
+                            signed(&before["dispatch"][0]),
+                            signed(&before["dispatch"][1]),
+                        ),
+                    });
                 let target = |pointer: &Value| supplied_target(&pointers, &cells, pointer);
                 entity.set_archive_target(target(&before["archive"]));
                 // The oracle writes raw NavCom without Move_To. A supplied
@@ -908,19 +908,16 @@ impl SuppliedFootFixture {
             );
             Simulation::submit_object_display(&mut sim.substrate, id, DisplayLayer::GROUND);
         }
-        set_logic_order_for_test(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
-            logic,
-        );
+        sim.set_logic_order_for_test(logic);
         // The original row writes pose/layer controls AFTER Unlimbo. They do
         // not reinsert Display or relocate the native Cell lists. In
         // particular a NullCoord archive keeps its original Display slot.
         for (id, pose) in supplied_poses {
-            let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(id).unwrap();
+            let (entity, status) = sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(id)
+                .unwrap();
             entity.position.set_rx_for_test((pose[0] / 256) as u16);
             entity.position.set_ry_for_test((pose[1] / 256) as u16);
             entity
@@ -1151,7 +1148,11 @@ pub(in crate::sim::world::techno_ai) fn assert_foot_projection(
         "{name}: archive"
     );
     assert_eq!(
-        fixture.sim.substrate.entities.attack_target_of(fixture.actor),
+        fixture
+            .sim
+            .substrate
+            .entities
+            .attack_target_of(fixture.actor),
         fixture.target(&expected["target"]),
         "{name}: TarCom"
     );

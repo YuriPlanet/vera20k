@@ -182,7 +182,7 @@ fn all_change_house_dispatch_matches_original_selector_controls() {
                 row["read"]["raw"].as_str().unwrap(),
             ),
         );
-        let tag_type = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
+        let tag_type = sim.trigger_runtime.tag_type_for_test("TAG").unwrap();
         let tag = shared_trigger_tag(
             &sim.session,
             &mut sim.scenario_rng,
@@ -197,7 +197,7 @@ fn all_change_house_dispatch_matches_original_selector_controls() {
             index.as_u64().map(|index| houses[index as usize])
         });
         let typ = sim.trigger_runtime.trigger(live).unwrap().type_index;
-        let action = sim.trigger_runtime.definitions.trigger_types[typ].actions[0].clone();
+        let action = sim.trigger_runtime.tables().trigger_types[typ].actions[0].clone();
         let result = sim.apply_live_trigger_action(
             &action,
             TriggerActionContext {
@@ -272,7 +272,7 @@ fn action128_retail_foots_use_reverse_shared_sweep_and_finish_the_warp() {
     );
     sim.session.install_waypoints(&map.waypoints);
     let source = trigger_type_index(&sim, "SHIFT");
-    let action = sim.trigger_runtime.definitions.trigger_types[source].actions[0].clone();
+    let action = sim.trigger_runtime.tables().trigger_types[source].actions[0].clone();
     assert_eq!(action.entry.waypoint_index, Some(15));
     let (other_entity, other_status) = sim.substrate.entities.get_with_status(other).unwrap();
     let before_other = crate::sim::movement::ground_pose::object_get_coords(
@@ -421,7 +421,7 @@ fn action128_skips_only_passengers_with_a_transporter() {
     );
     sim.session.install_waypoints(&map.waypoints);
     let source = trigger_type_index(&sim, "SHIFT");
-    let action = sim.trigger_runtime.definitions.trigger_types[source].actions[0].clone();
+    let action = sim.trigger_runtime.tables().trigger_types[source].actions[0].clone();
     assert!(sim.apply_live_trigger_action(
         &action,
         TriggerActionContext {
@@ -722,7 +722,7 @@ fn advance_trigger_frame(
     if sim.map.resolved_terrain.is_none()
         && sim
             .trigger_runtime
-            .definitions
+            .tables()
             .trigger_types
             .iter()
             .any(|typ| {
@@ -879,8 +879,9 @@ fn destroyed_house_predicates_match_original_independent_signed_counters() {
         );
         let live = sim.trigger_runtime.trigger_order[0];
         let type_index = sim.trigger_runtime.trigger(live).unwrap().type_index;
-        sim.trigger_runtime.definitions.trigger_types[type_index].events[0].retained_house =
-            Some(houses[1]);
+        sim.trigger_runtime
+            .definitions
+            .retain_house(type_index, 0, Some(houses[1]));
         let timer_before = sim.trigger_runtime.trigger(live).unwrap().timer;
         let mut persistence = false;
         sim.session.set_binary_frame_for_test(123);
@@ -924,7 +925,7 @@ fn destroyed_house_predicates_match_original_independent_signed_counters() {
             timer_before
         );
         assert_eq!(
-            sim.trigger_runtime.definitions.trigger_types[type_index].events[0].retained_house,
+            sim.trigger_runtime.tables().trigger_types[type_index].events[0].retained_house,
             Some(houses[1]),
             "9/11 do not replace Event+54: {case}"
         );
@@ -1132,7 +1133,7 @@ fn parsed_map_trigger_flags_gate_production_frames_and_survive_restore() {
     assert!(
         original
             .trigger_runtime
-            .definitions
+            .tables()
             .trigger_types
             .iter()
             .filter(|t| !t.enabled || !t.admits_difficulty(1))
@@ -1317,7 +1318,7 @@ fn dispatch_typed_trigger_reference(kind: i32, target_enabled: bool) -> Simulati
     ));
     let mut sim = Simulation::new();
     install_map_triggers(&mut sim, &map);
-    for tag in 0..sim.trigger_runtime.definitions.tag_types.len() {
+    for tag in 0..sim.trigger_runtime.tables().tag_types.len() {
         construct_trigger_tag(
             &sim.session,
             &mut sim.scenario_rng,
@@ -1326,7 +1327,7 @@ fn dispatch_typed_trigger_reference(kind: i32, target_enabled: bool) -> Simulati
         );
     }
     let source = trigger_type_index(&sim, "SOURCE");
-    let action = sim.trigger_runtime.definitions.trigger_types[source].actions[0].clone();
+    let action = sim.trigger_runtime.tables().trigger_types[source].actions[0].clone();
     sim.apply_live_trigger_action(
         &action,
         trigger_action_context(

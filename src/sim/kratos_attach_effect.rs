@@ -384,7 +384,7 @@ pub struct KratosAeState {
     /// Reverse link stored on a spawned Stand: `TechnoStatus::pMyMaster` and
     /// `MyStandData` (`Stand.cpp:48..52`), needed by damage sharing, ammo,
     /// command and selection hooks that receive the stand object.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub stand_link: Option<KratosAeStandLink>,
     #[serde(default)]
     pub delay_timers: Vec<KratosAeDelayTimer>,
@@ -407,10 +407,10 @@ pub struct KratosAeState {
     /// recruits this object; the next `OnFire` clears its target.
     #[serde(default)]
     pub attack_beacon_recruited: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub simulate_bursts: Vec<KratosAeSimulateBurst>,
     /// `AttachEffect::_locationMarks`, newest first.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub stand_train_marks: Vec<KratosAeTrainMark>,
     /// `AttachEffect::_lastLocation`: last position seen by `MarkLocation`.
     #[serde(default)]
@@ -6058,7 +6058,12 @@ impl Simulation {
         }
         self.update_kratos_simulate_bursts(id, rules, effects);
         let frame = self.session.binary_frame();
-        let host_cloaked = self.substrate.cloaks.is_cloaked_or_changing(id);
+        let host_cloaked = self
+            .substrate
+            .entities
+            .get(id)
+            .and_then(|entity| entity.cloak())
+            .is_some_and(|cloak| cloak.is_cloaked_or_changing());
         let host_power_off = self.substrate.entities.get(id).is_some_and(|entity| {
             let owner = entity.owner();
             let low_power = self
@@ -6104,10 +6109,15 @@ impl Simulation {
         self.apply_call_follow_ups(rules, effects);
         // `TechnoStatus::OnUpdate_Deselect` clears an active selection while
         // the `Select.Disable` state is alive.
-        if let Some(entity) = self.substrate.entities.get_mut(id)
-            && entity.kratos_ae_stats().deselect
+        if self
+            .substrate
+            .entities
+            .get(id)
+            .is_some_and(|entity| entity.kratos_ae_stats().deselect)
         {
-            entity.seldom.selection.deselect();
+            self.substrate
+                .entities
+                .set_selected_without_waking(id, false);
         }
     }
 
@@ -6443,6 +6453,7 @@ impl Simulation {
         let subject = FireSubject {
             occupancy: &self.substrate.occupancy,
             entities: &self.substrate.entities,
+            spawn_managers: &self.substrate.spawn_managers,
             bombs: &self.bombs,
             voxel_anims: &self.substrate.voxel_anims,
             interner: &self.interner,
@@ -7078,12 +7089,7 @@ impl Simulation {
                 .hot_of(id)
                 .map(|hot| hot.current_mission())
         });
-        let host_selected = source_id.is_some_and(|id| {
-            self.substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.seldom.selection.is_selected())
-        });
+        let host_selected = source_id.is_some_and(|id| self.substrate.entities.is_selected(id));
         let facing_byte = ((i32::from(facing) + 0x800) >> 12) as u8 & 0x1F;
         // `ReleaseGifts`: `RandomRange > 0` enumerates CellSpread offsets and
         // picks one per attempt; `RandomRange <= 0` releases on the host cell.
@@ -7174,9 +7180,9 @@ impl Simulation {
                 self.kratos_apply_gift_inheritance(gift_id, data, source_id, rules);
                 self.kratos_attach_gift_effects(gift_id, data, Some(owner), source_id, rules);
                 if host_selected {
-                    if let Some(entity) = self.substrate.entities.get_mut(gift_id) {
-                        entity.seldom.selection.select();
-                    }
+                    self.substrate
+                        .entities
+                        .set_selected_without_waking(gift_id, true);
                 }
                 let forced = crate::rules::mission_data::MissionType::from_map_name(
                     data.force_mission.trim(),

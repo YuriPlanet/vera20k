@@ -185,7 +185,7 @@ fn fixture(row: &Value, owner_type: &str, unread_mission: Option<i64>) -> Option
     }
     entity.locomotor = Some(locomotor);
     let current_target = target(int(&state["current_target"]))?;
-    entity.seldom.mega_mission = mega_mission(state, unread_mission)?;
+    *entity.seldom.mega_mission = mega_mission(state, unread_mission)?;
     let entity_id = entity.stable_id();
     sim.substrate
         .entities
@@ -394,8 +394,8 @@ fn mega_mission_bodies_match_the_original_rows() {
                     // stands for an object MegaDestination, which the slice
                     // compares by pointer (`0x004D9B35..0x004D9B3D`).
                     DESTINATION_A => {
-                        if mega.destination == Some(TargetKind::Cell(CELL_A.0, CELL_A.1)) {
-                            mega.destination = Some(TargetKind::Entity(DESTINATION_OBJECT));
+                        if mega.destination() == Some(TargetKind::Cell(CELL_A.0, CELL_A.1)) {
+                            mega.head_for(Some(TargetKind::Entity(DESTINATION_OBJECT)));
                         }
                         DESTINATION_OBJECT
                     }
@@ -501,7 +501,7 @@ fn extended_aircraft_holds_at_arrival_target_handler() {
             EntityCategory::Aircraft,
         );
         entity.set_type_ref_for_test(type_ref);
-        entity.seldom.mega_mission = MegaMission::attack_move(destination);
+        *entity.seldom.mega_mission = MegaMission::attack_move(destination);
         sim.substrate.entities.insert(entity);
         sim.substrate
             .entities
@@ -511,6 +511,7 @@ fn extended_aircraft_holds_at_arrival_target_handler() {
         let step = foot_arrival_step(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,

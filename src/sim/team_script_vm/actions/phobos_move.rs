@@ -656,12 +656,12 @@ impl SimTeamPhobosMove for Simulation {
             let candidate = (cell.0 as i16, cell.1 as i16);
             last_candidate = Some(candidate);
             if self
+                .entry_reads(rules)
                 .mover_can_enter(
                     target_id,
                     candidate,
                     crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
                     crate::sim::movement::infantry_entry::EntryQueryMode::SkipLocomotor,
-                    rules,
                 )
                 .is_ok_and(|code| code == 0)
             {

@@ -21,44 +21,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 
-/// Building `+0x544`, the actual health `BuildingClass::AI` last sampled
-/// for its House's power. The constructor (`0x0043B78F`) and a successful
-/// ordinary Unlimbo (`0x00440D2D`) reset it to zero ([`Self::reset`]). The
-/// sample (`0x00440042..0x00440074`, [`Self::sample`]) stores a changed
-/// health and has the owning House reassess its power. A repair changes
-/// actual health without invalidating the House; the next sample does, and
-/// any other native dirty writer can expose that live health through an
-/// earlier House assessment.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct PowerHealthSample(i32);
-
-impl PowerHealthSample {
-    /// The sampled health.
-    pub(crate) const fn get(self) -> i32 {
-        self.0
-    }
-
-    /// Whether [`Self::sample`] of `current` changes the sample.
-    pub(crate) const fn differs(self, current: i32) -> bool {
-        self.0 != current
-    }
-
-    /// Sample `current`: answers whether it changed, which invalidates the
-    /// owning House's power.
-    pub(crate) fn sample(&mut self, current: i32) -> bool {
-        if !self.differs(current) {
-            return false;
-        }
-        self.0 = current;
-        true
-    }
-
-    /// The constructor's and Unlimbo's reset to zero.
-    pub(crate) fn reset(&mut self) {
-        self.0 = 0;
-    }
-}
+pub(crate) use vera20k_sim_world::sim::power_system_state::PowerHealthSample;
 
 /// Per-House power totals retained until native House+5778 is invalidated.
 /// Original gamemd.exe exposes these same retained
@@ -559,7 +522,7 @@ pub(crate) fn building_power_drain(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OperationalFacts {
     /// Building `+0x660` online latch and the retained charger charge levels
-    /// (`BuildingCharge::operational_charge_levels`): stock counts one per
+    /// (`tesla_charging::operational_charge_levels`): stock counts one per
     /// charger, Phobos sums each charger's `ElectricAssaultLevel`.
     pub online: bool,
     pub tesla_chargers: i32,

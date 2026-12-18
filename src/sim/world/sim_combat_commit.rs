@@ -35,7 +35,6 @@ use super::damage_consequences;
 use super::techno_ai;
 use super::{CallFollowUp, Teardown};
 use crate::map::resolved_terrain::SharedCellDummy;
-use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::ares_tiberium::overlay_chain_reacts;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::light_sources::publish_cell_lighting_levels;
@@ -43,7 +42,6 @@ use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::particles::spawn::maintain_damage_smoke_after_receive;
 use crate::sim::power_system::PowerStates;
-use crate::sim::projectile::ProjectileStore;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::vision::FogState;
 use crate::sim::wave::ActiveWaveLinks;
@@ -141,11 +139,9 @@ impl Simulation {
                     &mut self.native_unique_ids,
                     &mut self.lifecycle_test_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &self.effect_anims,
                     &self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
-                    self.map.smudge_grid.as_ref(),
                     &mut self.alpha_shapes,
                     stable_id,
                     state,
@@ -284,7 +280,6 @@ impl Simulation {
                         &mut self.sound_events,
                         &mut self.lighting_sources,
                         &mut self.projectiles,
-                        &mut self.waves,
                         &self.houses,
                         &mut self.map,
                         &mut self.dirty_cells,
@@ -401,35 +396,16 @@ impl Simulation {
         let crate::sim::combat::CombatEmit {
             effects,
             fire_events,
-            // The receiver already committed these inline before returning.
-            damage_events: _,
-            remove_attack: _,
-            spawn_target_updates,
-            drain_links,
+            // The receiver has already committed the other effects.
+            ..
         } = emit;
-        let finished_run = run.finish();
-        if !effects.despawned_ids.is_empty()
-            || !effects.immediate_uninit_ids.is_empty()
-            || effects.structure_destroyed
-            || effects.bridge_state_changed
-            || !effects.explosion_effects.is_empty()
-            || !pings.is_empty()
-            || !finished_run.is_empty()
-            || !spawn_target_updates.is_empty()
-            || !drain_links.is_empty()
-        {
-            self.fire_answers.note_visit_cross_write();
-        }
         let receipt = damage_consequences::DamageConsequences::live_fire(
             effects,
             pings,
-            finished_run,
+            run.finish(),
             fire_events,
         )
         .commit(self, rules, frame_effects);
-        if receipt.structure_destroyed || receipt.bridge_state_changed {
-            self.fire_answers.note_visit_cross_write();
-        }
         #[cfg(any(test, feature = "test-support"))]
         if let Some(id) = observed_direct {
             crate::sim::combat::receiver_fixture::observe_fire_visit(self, id, "return");
@@ -471,35 +447,15 @@ impl Simulation {
         detonations: &[crate::sim::projectile::ProjectileDetonation],
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        self.commit_logic_projectile_detonations_with_areas(
-            rules,
-            overlay_registry,
-            detonations,
-            Vec::new(),
-            frame_effects,
-        )
-    }
-
-    /// [`Self::commit_logic_projectile_detonations`] with area receivers a
-    /// worker gathered ahead: one entry per detonation, in order.
-    pub(crate) fn commit_logic_projectile_detonations_with_areas(
-        &mut self,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        detonations: &[crate::sim::projectile::ProjectileDetonation],
-        prepared_areas: Vec<Option<crate::sim::combat::combat_aoe::PreparedArea>>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
         if detonations.is_empty() {
             return false;
         }
         let mut run =
             crate::sim::combat::world_receiver::ReceiverRun::default().with_effects(frame_effects);
-        let commit = crate::sim::combat::world_receiver::commit_projectiles_with_areas(
+        let commit = crate::sim::combat::world_receiver::commit_projectiles(
             self,
             &mut run,
             detonations,
-            prepared_areas,
             rules,
             overlay_registry,
         );
@@ -536,7 +492,6 @@ pub(crate) fn commit_fired_wave(
     fog: &FogState,
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
-    projectiles: &mut ProjectileStore,
     waves: &mut WaveStore,
     active_wave_links: &mut ActiveWaveLinks,
     houses: &Houses,
@@ -575,7 +530,6 @@ pub(crate) fn commit_fired_wave(
             fog,
             alliances,
             lifecycle_test_events,
-            projectiles,
             waves,
             active_wave_links,
             houses,
@@ -675,7 +629,6 @@ pub(super) fn admit_fired_wave(
     fog: &FogState,
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
-    projectiles: &mut ProjectileStore,
     waves: &mut WaveStore,
     active_wave_links: &mut ActiveWaveLinks,
     houses: &Houses,
@@ -706,6 +659,7 @@ pub(super) fn admit_fired_wave(
     let context = wave_update_context(
         &substrate.occupancy,
         &substrate.entities,
+        &substrate.spawn_managers,
         bombs,
         &substrate.voxel_anims,
         interner,
@@ -725,11 +679,8 @@ pub(super) fn admit_fired_wave(
     let terminal = wave.initialize(context, map.resolved_terrain.as_ref());
     admit_wave(
         &mut *substrate,
-        &mut *terrain_objects,
         &mut *lifecycle_test_events,
-        &mut *projectiles,
         &mut *waves,
-        map.smudge_grid.as_ref(),
         stable_id,
         wave,
     );
@@ -762,7 +713,6 @@ impl Simulation {
             &self.fog,
             &self.house_alliances,
             &mut self.lifecycle_test_events,
-            &mut self.projectiles,
             &mut self.waves,
             &mut self.active_wave_links,
             &self.houses,
@@ -792,7 +742,6 @@ impl Simulation {
             &self.fog,
             &self.house_alliances,
             &mut self.lifecycle_test_events,
-            &mut self.projectiles,
             &mut self.waves,
             &mut self.active_wave_links,
             &self.houses,
@@ -1354,30 +1303,7 @@ impl Simulation {
                         // next attempt selects its type. This matters
                         // when the selected AnimType consumes Scenario
                         // RNG for RandomRate during construction.
-                        let _ = spawn_anim_at_world(
-                            self.object_placement_scope_depth(),
-                            &mut self.substrate,
-                            &mut self.interner,
-                            &mut self.terrain_objects,
-                            &self.ore_growth_config,
-                            &mut self.ore_growth_state,
-                            &self.session,
-                            &mut self.scenario_rng,
-                            &mut self.native_unique_ids,
-                            &mut self.lifecycle_test_events,
-                            &mut self.sound_events,
-                            &mut self.projectiles,
-                            &mut self.waves,
-                            &mut self.map.resolved_terrain,
-                            &self.map.shared_cell_dummy,
-                            &mut self.map.overlay_grid,
-                            &mut self.map.smudge_grid,
-                            &mut self.dirty_cells,
-                            &mut self.alpha_shapes,
-                            rules,
-                            descriptor,
-                            world_coord,
-                        );
+                        let _ = self.spawn_anim_at_world(rules, descriptor, world_coord);
                     }
                 }
 
@@ -1836,6 +1762,7 @@ impl Simulation {
                         FireSubject {
                             occupancy: &sim.substrate.occupancy,
                             entities: &sim.substrate.entities,
+                            spawn_managers: &sim.substrate.spawn_managers,
                             bombs: &sim.bombs,
                             voxel_anims: &sim.substrate.voxel_anims,
                             interner: &sim.interner,

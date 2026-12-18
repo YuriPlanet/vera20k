@@ -399,6 +399,7 @@ pub fn sync_process_assets_from_options(
     process_assets.set_terrain_deformation(options.terrain_deformation());
     process_assets.set_fix_original_bugs(options.fix_original_bugs());
     process_assets.set_unit_rebalance(options.unit_rebalance());
+    process_assets.set_production_queue_limit(options.production_queue_limit());
     process_assets.set_retail_pathfinding(options.retail_pathfinding());
     process_assets.set_building_production_queue(options.building_production_queue());
     process_assets.set_original_ai(options.original_ai());
@@ -720,10 +721,19 @@ pub fn reconcile_startup_profile(
     if !context_changed
         && on_mod_profile
         && let Some(mod_preset) = shipped
-        && baseline.applied_mod_fingerprint.as_deref()
-            == Some(mod_preset.overlay_fingerprint().as_str())
+        && let Some(previous) = baseline.applied_mod_fingerprint.as_deref()
     {
-        return Ok(None);
+        let current = mod_preset.overlay_fingerprint();
+        if previous == current {
+            return Ok(None);
+        }
+        // Only the list of portable settings changed. Retire the old hash
+        // without applying unrelated mod defaults over the player's edits.
+        if mod_preset.legacy_mod_fingerprint.as_deref() == Some(previous) {
+            baseline.applied_mod_fingerprint = Some(current);
+            save_baseline(settings_dir, &baseline)?;
+            return Ok(None);
+        }
     }
 
     let original_baseline = baseline.clone();
@@ -1525,6 +1535,7 @@ pub fn read_live_setting(
 ) -> Option<SettingValue> {
     Some(match key {
         "SuperweaponLimit" => SettingValue::Int(i32::from(options.superweapon_limit())),
+        "ProductionQueueLimit" => SettingValue::Int(options.production_queue_limit()),
         "TechLevel" => SettingValue::Int(skirmish.tech_level.clamp(1, 10)),
         "UpgradeCrateLimit" => SettingValue::Int(i32::from(skirmish.upgrade_crate_limit)),
         "ExtraUpgradeCrates" => SettingValue::Bool(skirmish.extra_upgrade_crates),
@@ -1575,7 +1586,6 @@ pub fn read_live_setting(
             SettingValue::Choice(color_vision_to_choice(options.color_vision()).to_owned())
         }
         "YROriginalStyle" => SettingValue::Bool(options.box_ticked(C::YrOriginalStyle)),
-        "WideMainMenu" => SettingValue::Bool(options.wide_main_menu()),
         "OriginalShape" => SettingValue::Bool(options.original_shape()),
         "RenderInterpolation" => SettingValue::Bool(options.render_interpolation()),
         "SmoothOnlineMenus" => SettingValue::Bool(options.box_ticked(C::SmoothOnlineMenus)),
@@ -1584,11 +1594,7 @@ pub fn read_live_setting(
         "CustomEndGameBanner" => SettingValue::Bool(options.custom_end_game_banner()),
         "CustomEndGameScore" => SettingValue::Bool(options.custom_end_game_score()),
         "CustomEndGameMovie" => SettingValue::Bool(options.custom_end_game_movie()),
-        "ShiftQueue" => SettingValue::Bool(options.shift_queue()),
-        "RightClickOrders" => SettingValue::Bool(options.right_click_orders()),
         "MinimapBeacons" => SettingValue::Bool(options.minimap_beacons()),
-        "MouseWheelZoom" => SettingValue::Bool(options.mouse_wheel_zoom()),
-        "ScrollWheelQueue" => SettingValue::Bool(options.scroll_wheel_queue()),
         _ => return None,
     })
 }
@@ -1647,6 +1653,11 @@ pub fn write_live_setting(
                     options.retail_pathfinding(),
                     options.box_ticked(C::AllowCheats),
                 );
+            }
+        }
+        "ProductionQueueLimit" => {
+            if let Some(total) = value.as_int() {
+                options.set_production_queue_limit(total);
             }
         }
         "UnitRebalance" => {
@@ -1781,7 +1792,6 @@ pub fn write_live_setting(
             }
         }
         "YROriginalStyle" => tick(options, C::YrOriginalStyle, value),
-        "WideMainMenu" => tick(options, C::WideMainMenu, value),
         "OriginalShape" => tick(options, C::OriginalShape, value),
         "RenderInterpolation" => tick(options, C::RenderInterpolation, value),
         "SmoothOnlineMenus" => tick(options, C::SmoothOnlineMenus, value),
@@ -1790,11 +1800,7 @@ pub fn write_live_setting(
         "CustomEndGameBanner" => tick(options, C::CustomEndGameBanner, value),
         "CustomEndGameScore" => tick(options, C::CustomEndGameScore, value),
         "CustomEndGameMovie" => tick(options, C::CustomEndGameMovie, value),
-        "ShiftQueue" => tick(options, C::ShiftQueue, value),
-        "RightClickOrders" => tick(options, C::RightClickOrders, value),
         "MinimapBeacons" => tick(options, C::MinimapBeacons, value),
-        "MouseWheelZoom" => tick(options, C::MouseWheelZoom, value),
-        "ScrollWheelQueue" => tick(options, C::ScrollWheelQueue, value),
         _ => {}
     }
 }
@@ -1972,6 +1978,24 @@ mod tests {
         assert_eq!(reloaded.color_vision(), ColorVisionMode::Deuteranopia);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn production_queue_limit_can_be_saved_and_reset_from_a_basic_profile() {
+        let mut options = RetailOptionsProfile::default();
+        let mut skirmish = SessionOptions::default();
+        let key = "ProductionQueueLimit";
+        for total in [0, 100, 500, 0] {
+            let value = SettingValue::Int(total);
+            write_live_setting(key, &value, &mut options, &mut skirmish);
+            assert_eq!(read_live_setting(key, &options, &skirmish), Some(value));
+            let visible = visible_skirmish_controls(None, None, &options, &skirmish);
+            assert_eq!(
+                visible.contains(&SkirmishControlKey::ProductionQueueLimit),
+                total != 0
+            );
+            assert!(!options.building_production_queue());
+        }
     }
 
     #[test]
@@ -2452,15 +2476,95 @@ mod tests {
     }
 
     #[test]
+    fn upgrading_an_unchanged_mod_preserves_manual_edits_but_accepts_later_updates() {
+        let dir = temp_dir("mod-global-controls-upgrade");
+        let mut options = RetailOptionsProfile::default();
+        options.set_active_profile_id(MOD_PROFILE_ID);
+        options.choose_health_bars(HealthBarMode::Always);
+        options.tick_box(C::RightClickOrders, true);
+        options.commit_settings(&dir).unwrap();
+        let original = std::fs::read(profile_file::path(&dir)).unwrap();
+
+        // Construct the fingerprint written when these were portable booleans.
+        let mut old = PlayProfile::from_mod_json_bytes(
+            br#"{"version":1,"settings":{"HealthBars":"Original"}}"#,
+            "Mod",
+        )
+        .unwrap();
+        for (key, enabled) in [
+            ("RightClickOrders", false),
+            ("MouseWheelZoom", true),
+            ("ScrollWheelQueue", false),
+            ("ShiftQueue", true),
+            ("WideMainMenu", false),
+        ] {
+            old.settings.insert(key.into(), SettingValue::Bool(enabled));
+        }
+        let old_hash = old.overlay_fingerprint();
+        let baseline = ProfileBaseline {
+            last_mod: Some("example".into()),
+            mod_profiles: [("example".into(), MOD_PROFILE_ID.into())]
+                .into_iter()
+                .collect(),
+            applied_keys: old.settings.keys().cloned().collect(),
+            applied_mod_fingerprint: Some(old_hash.clone()),
+            ..Default::default()
+        };
+        save_baseline(&dir, &baseline).unwrap();
+        let shipped = PlayProfile::from_mod_json_bytes(
+            br#"{"version":1,"settings":{"HealthBars":"Original",
+                "rightclickorders":"OFF","MouseWheelZoom":true,"ScrollWheelQueue":false,
+                "ShiftQueue":"yes","WideMainMenu":"0"}}"#,
+            "Mod",
+        )
+        .unwrap();
+        assert_eq!(shipped.legacy_mod_fingerprint.as_ref(), Some(&old_hash));
+        assert_eq!(shipped.settings.len(), 1);
+        assert!(
+            shipped
+                .duplicate_as("Mine", "mine".into())
+                .legacy_mod_fingerprint
+                .is_none()
+        );
+        let current_hash = shipped.overlay_fingerprint();
+        assert_ne!(current_hash, old_hash);
+        let ctx = ActiveModProfile::new("Example", Some(shipped));
+        for _ in 0..2 {
+            assert_eq!(
+                reconcile_startup_profile(&dir, Some(&ctx), &mut options).unwrap(),
+                None
+            );
+            assert_eq!(options.health_bars(), HealthBarMode::Always);
+            assert!(options.right_click_orders());
+            assert_eq!(std::fs::read(profile_file::path(&dir)).unwrap(), original);
+            assert_eq!(
+                load_baseline(&dir).applied_mod_fingerprint.as_ref(),
+                Some(&current_hash)
+            );
+        }
+
+        let changed = PlayProfile::from_mod_json_bytes(
+            br#"{"version":1,"settings":{"HealthBars":"AllUnitsNotFull","RightClickOrders":false}}"#,
+            "Mod",
+        )
+        .unwrap();
+        let updated = ActiveModProfile::new("Example", Some(changed));
+        reconcile_startup_profile(&dir, Some(&updated), &mut options).unwrap();
+        assert_eq!(options.health_bars(), HealthBarMode::AlwaysExceptFull);
+        assert!(options.right_click_orders());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn mod_profile_update_preserves_non_default_personal_baseline_and_external_edits() {
         let dir = temp_dir("mod-update-baseline-and-fingerprint");
         let mut options = RetailOptionsProfile::default();
         // Non-default personal settings NOT in Mod A v1:
-        options.tick_box(C::RightClickOrders, true);
+        options.tick_box(C::MinimapBeacons, true);
         options.set_superweapon_limits([("NukeSpecial".to_owned(), 0u8)].into_iter().collect());
         options.commit_settings(&dir).unwrap();
 
-        // Launch Mod A v1 (overrides only HealthBars): personal RightClickOrders & NukeSpecial stay untouched.
+        // Launch Mod A v1 (overrides only HealthBars): personal MinimapBeacons & NukeSpecial stay untouched.
         let mod_a_v1 = PlayProfile::from_mod_json_bytes(
             br#"{"version":1,"name":"Mod A","settings":{"HealthBars":"Original"}}"#,
             "Mod A",
@@ -2469,7 +2573,7 @@ mod tests {
         let ctx_v1 = ActiveModProfile::new("ModA", Some(mod_a_v1));
         reconcile_startup_profile(&dir, Some(&ctx_v1), &mut options).unwrap();
         assert_eq!(options.active_profile_id(), MOD_PROFILE_ID);
-        assert!(options.right_click_orders());
+        assert!(options.box_ticked(C::MinimapBeacons));
         assert_eq!(options.superweapon_limits().get("NukeSpecial"), Some(&0));
 
         // External VERA.INI edit while veraprofile.json is UNCHANGED is NOT clobbered on relaunch.
@@ -2481,15 +2585,15 @@ mod tests {
         );
         assert_eq!(options.health_bars(), HealthBarMode::Always);
 
-        // Mod A updates to v2, newly overriding RightClickOrders=false and superweapon_limits={}:
-        // player's pre-override RightClickOrders=true and NukeSpecial=0 MUST be captured into baseline!
+        // Mod A updates to v2, newly overriding MinimapBeacons=false and superweapon_limits={}:
+        // player's pre-override MinimapBeacons=true and NukeSpecial=0 MUST be captured into baseline!
         let mod_a_v2 = PlayProfile::from_mod_json_bytes(
             br#"{
                 "version": 1,
                 "name": "Mod A",
                 "settings": {
                     "HealthBars": "Original",
-                    "RightClickOrders": false
+                    "MinimapBeacons": false
                 },
                 "superweapon_limits": {}
             }"#,
@@ -2499,13 +2603,13 @@ mod tests {
         let ctx_v2 = ActiveModProfile::new("ModA", Some(mod_a_v2));
         reconcile_startup_profile(&dir, Some(&ctx_v2), &mut options).unwrap();
         assert_eq!(options.active_profile_id(), MOD_PROFILE_ID);
-        assert!(!options.right_click_orders());
+        assert!(!options.box_ticked(C::MinimapBeacons));
         assert!(options.superweapon_limits().is_empty());
 
-        // Returning to Vanilla MUST restore BOTH RightClickOrders=true AND NukeSpecial=0!
+        // Returning to Vanilla MUST restore BOTH MinimapBeacons=true AND NukeSpecial=0!
         reconcile_startup_profile(&dir, None, &mut options).unwrap();
         assert_eq!(options.active_profile_id(), DEFAULT_PROFILE_ID);
-        assert!(options.right_click_orders());
+        assert!(options.box_ticked(C::MinimapBeacons));
         assert_eq!(options.superweapon_limits().get("NukeSpecial"), Some(&0));
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -2798,6 +2902,76 @@ mod tests {
     }
 
     #[test]
+    fn global_preferences_survive_legacy_overrides_copies_and_profile_switches() {
+        use crate::ui::main_menu_dialogs::options::Zoom;
+        use crate::util::play_profiles::{baseline_file_path, profiles_dir};
+        let dir = temp_dir("global-controls");
+        let mut options = RetailOptionsProfile::default();
+        let mut session = SessionOptions::default();
+        let toggles = [
+            ("RightClickOrders", C::RightClickOrders),
+            ("MouseWheelZoom", C::MouseWheelZoom),
+            ("ScrollWheelQueue", C::ScrollWheelQueue),
+            ("ShiftQueue", C::ShiftQueue),
+            ("WideMainMenu", C::WideMainMenu),
+        ];
+        // An older version may have remembered previous values for all five.
+        std::fs::create_dir_all(profiles_dir(&dir)).unwrap();
+        std::fs::write(baseline_file_path(&dir), br#"{
+            "settings":{"RightClickOrders":false,"MouseWheelZoom":false,"ScrollWheelQueue":false,
+                        "ShiftQueue":false,"WideMainMenu":false,"Zoom":100},
+            "applied_keys":["RightClickOrders","MouseWheelZoom","ScrollWheelQueue","ShiftQueue","WideMainMenu","Zoom"]
+        }"#).unwrap();
+        assert!(load_baseline(&dir).is_empty());
+
+        for on in [true, false] {
+            let before = options.clone();
+            for (_, id) in toggles {
+                options.tick_box(id, on);
+            }
+            let zoom = if on { Zoom::Percent(150) } else { Zoom::Auto };
+            options.choose_zoom(zoom);
+            assert!(!sync_external_options_edits_into_active_profile_mut(
+                &dir,
+                None,
+                &before,
+                &mut options
+            ));
+            assert!(!sync_options_edits_into_active_profile_mut(
+                &dir,
+                None,
+                &mut options
+            ));
+            let mut copy = PlayProfile::advanced_profile().duplicate_as("My menus", "mine".into());
+            snapshot_live_overrides_into_copy(&mut copy, &options, &session);
+            for (key, _) in toggles {
+                assert!(!copy.settings.contains_key(key));
+                assert!(read_live_setting(key, &options, &session).is_none());
+                copy.settings.insert(key.into(), SettingValue::Bool(!on));
+            }
+            assert!(!copy.settings.contains_key("Zoom"));
+            copy.settings.insert("Zoom".into(), SettingValue::Int(200));
+            apply_portable_settings(&copy, &mut options, &mut session);
+            for target in [
+                PlayProfile::advanced_profile(),
+                PlayProfile::default_profile(),
+            ] {
+                switch_active_profile(&dir, None, &target, &mut options, &mut session).unwrap();
+                let saved =
+                    RetailOptionsLoad::from_settings(&dir, &RetailStartupOptions::default())
+                        .retained_profile;
+                for (key, id) in toggles {
+                    assert_eq!(options.box_ticked(id), on, "{key}");
+                    assert_eq!(saved.box_ticked(id), on, "{key}");
+                }
+                assert_eq!(saved.zoom(), zoom);
+                assert_eq!(saved.active_profile_id(), target.id);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn basic_and_advanced_switch_without_forking_or_changing_live_settings() {
         let dir = temp_dir("basic-advanced");
         let mut options = RetailOptionsProfile::default();
@@ -2985,7 +3159,7 @@ mod tests {
         let mut options = RetailOptionsProfile::default();
         let mut session = SessionOptions::default();
         switch_active_profile(&dir, None, &copy, &mut options, &mut session).unwrap();
-        options.tick_box(C::RightClickOrders, true);
+        options.tick_box(C::MinimapBeacons, true);
         let before = options.clone();
         let original = load_baseline(&dir);
         let initial_session = session;
@@ -2999,7 +3173,7 @@ mod tests {
             },
             EditChange::UnsetSetting { key: "FogOfWar" },
             EditChange::UnsetSetting {
-                key: "RightClickOrders",
+                key: "MinimapBeacons",
             },
         ] {
             let mut draft = copy.clone();
@@ -3041,7 +3215,7 @@ mod tests {
             &mut draft,
             true,
             EditChange::SetSetting {
-                key: "RightClickOrders",
+                key: "MinimapBeacons",
                 value: SettingValue::Bool(true),
             },
             &mut options,
@@ -3049,7 +3223,7 @@ mod tests {
         )
         .unwrap();
         assert!(outcome.cloned && outcome.applied_live);
-        assert!(options.right_click_orders());
+        assert!(options.box_ticked(C::MinimapBeacons));
         assert_eq!(options.active_profile_id(), draft.id);
         let saved = read_saved_skirmish_session(&dir);
         assert_eq!(saved.tech_level, 4);

@@ -28,43 +28,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::world::Simulation;
 use crate::sim::world::entity_object_type;
 
-/// TechnoExt+18 JammerClass: LastScan and Registered ("jammed anything").
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
-)]
-struct RadarJammer {
-    last_scan: i32,
-    registered: bool,
-}
-
-/// One object's radar-jam state: its own JammerClass and, for a Building,
-/// BuildingExt+40 RegisteredJammers in registration order.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct RadarJamState {
-    jammer: Option<RadarJammer>,
-    registered_jammers: Vec<u64>,
-}
-
-impl RadarJamState {
-    /// A Radar/SpySat building some jammer has registered with.
-    pub(crate) fn is_jammed(&self) -> bool {
-        !self.registered_jammers.is_empty()
-    }
-
-    /// Whether this entity currently holds an active jammer record.
-    pub(crate) fn has_active_jammer(&self) -> bool {
-        self.jammer.is_some()
-    }
-
-    pub(crate) fn is_default(&self) -> bool {
-        self.jammer.is_none() && self.registered_jammers.is_empty()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn registered_jammers(&self) -> &[u64] {
-        &self.registered_jammers
-    }
-}
+pub(crate) use vera20k_sim_world::sim::radar_jammer_state::RadarJamState;
 
 /// JammerClass::ScanInterval: Update scans when more than 29 frames passed.
 const SCAN_INTERVAL: i32 = 30;
@@ -86,7 +50,7 @@ pub(crate) fn update_ares_radar_jammer(
         return;
     };
     if status.is_offline() {
-        if entity.seldom.ares.radar_jam.jammer.is_some() {
+        if entity.seldom.ares.radar_jam.has_active_jammer() {
             unjam_all(entities, power_states, id);
         }
         return;
@@ -99,11 +63,11 @@ pub(crate) fn update_ares_radar_jammer(
     let frame = binary_frame as i32;
     let on_bridge = status.on_bridge();
     let entity = entities.get_mut(id).expect("same jammer");
-    let jammer = entity.seldom.ares.radar_jam.jammer.get_or_insert_default();
-    if frame.wrapping_sub(jammer.last_scan) < SCAN_INTERVAL {
+    let jammer = entity.seldom.ares.radar_jam.install_jammer();
+    if frame.wrapping_sub(jammer.last_scan()) < SCAN_INTERVAL {
         return;
     }
-    jammer.last_scan = frame;
+    jammer.stamp_scan(frame);
     let owner = entity.owner();
     let location =
         crate::sim::movement::ground_pose::object_location(entity, on_bridge, terrain);
@@ -152,26 +116,18 @@ fn jam(entities: &mut EntityStore, power_states: &mut PowerStates, jammer: u64, 
     let Some(target) = entities.get_mut(building) else {
         return;
     };
-    if target
-        .seldom
-        .ares
-        .radar_jam
-        .registered_jammers
-        .contains(&jammer)
-    {
+    let Some(first) = target.seldom.ares.radar_jam.register(jammer) else {
         return;
-    }
-    target.seldom.ares.radar_jam.registered_jammers.push(jammer);
-    let first = target.seldom.ares.radar_jam.registered_jammers.len() == 1;
+    };
     let owner = target.owner();
     if first {
         power_states.house_mut(owner).recheck_radar();
     }
     if let Some(state) = entities
         .get_mut(jammer)
-        .and_then(|entity| entity.seldom.ares.radar_jam.jammer.as_mut())
+        .and_then(|entity| entity.seldom.ares.radar_jam.jammer_mut())
     {
-        state.registered = true;
+        state.mark_registered();
     }
 }
 
@@ -181,23 +137,11 @@ fn unjam(entities: &mut EntityStore, power_states: &mut PowerStates, jammer: u64
     let Some(target) = entities.get_mut(building) else {
         return;
     };
-    let Some(index) = target
-        .seldom
-        .ares
-        .radar_jam
-        .registered_jammers
-        .iter()
-        .position(|&registered| registered == jammer)
-    else {
+    // A building no jammer registered with keeps its sparse slot empty.
+    if !target.seldom.ares.radar_jam.is_jammed() {
         return;
-    };
-    target
-        .seldom
-        .ares
-        .radar_jam
-        .registered_jammers
-        .remove(index);
-    if target.seldom.ares.radar_jam.registered_jammers.is_empty() {
+    }
+    if target.seldom.ares.radar_jam.unregister(jammer) {
         let owner = target.owner();
         power_states.house_mut(owner).recheck_radar();
     }
@@ -208,14 +152,13 @@ fn unjam(entities: &mut EntityStore, power_states: &mut PowerStates, jammer: u64
 pub(crate) fn unjam_all(entities: &mut EntityStore, power_states: &mut PowerStates, jammer: u64) {
     let Some(state) = entities
         .get_mut(jammer)
-        .and_then(|entity| entity.seldom.ares.radar_jam.jammer.as_mut())
+        .and_then(|entity| entity.seldom.ares.radar_jam.jammer_mut())
     else {
         return;
     };
-    if !state.registered {
+    if !state.release() {
         return;
     }
-    state.registered = false;
     // Unjam neither adds nor removes an object nor changes a category, so
     // the Structures listed first are the ones the walk would reach.
     let buildings = entities.ids_of_categories(|category| category == EntityCategory::Structure);
@@ -232,7 +175,7 @@ pub(crate) fn remove_radar_jammer(
 ) {
     unjam_all(entities, power_states, jammer);
     if let Some(entity) = entities.get_mut(jammer) {
-        entity.seldom.ares.radar_jam.jammer = None;
+        entity.seldom.ares.radar_jam.remove_jammer();
     }
 }
 
@@ -241,7 +184,7 @@ pub(crate) fn remove_radar_jammer(
 /// scan.
 pub(crate) fn clear_registered_jammers(entities: &mut EntityStore, building: u64) {
     if let Some(entity) = entities.get_mut(building) {
-        entity.seldom.ares.radar_jam.registered_jammers.clear();
+        entity.seldom.ares.radar_jam.forget_registered();
     }
 }
 

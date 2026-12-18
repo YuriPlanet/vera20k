@@ -119,8 +119,6 @@ pub(crate) struct Situation {
     pub naval_reach: bool,
     /// A building an engineer should take, if one is wanted.
     pub wants_engineer: bool,
-    /// The opening scout has not yet located the opposing base.
-    pub finding: bool,
     /// Transports carry the land army over the water.
     pub ferry: bool,
     /// How many more transports it wants.
@@ -213,12 +211,18 @@ pub(crate) struct Planned {
 
 /// The enemy the factories plan against, from what the commander knows.
 pub(crate) fn planning_enemy(
+    view: &View,
     memory: &Memory,
     profiles: &Profiles,
     tuning: &BrainTuning,
     sim: &Simulation,
 ) -> Planned {
-    let mut planned = Planned::default();
+    let mut planned = Planned {
+        whole: view.formation.force.clone(),
+        units: view.formation.force.clone(),
+        vehicles: view.formation.vehicles,
+        ..Planned::default()
+    };
     for object in memory.objects.values() {
         let Some(profile) = profiles.get(object.type_id) else {
             continue;
@@ -623,15 +627,10 @@ pub(crate) fn plan_with_roster(
     let base = edges(army, situation, profiles);
     let money = crate::sim::credit_income::available_money(sim.houses(), owner);
     let want_notes = super::logging_enabled();
-    // Keep a cheap, fast replacement ready so that losing the opening
-    // scout does not pull another tank out of the formation.
-    let quick_scout =
-        |p: &Profile| p.kind == Kind::Infantry && p.speed >= 6 && p.cost <= 300 && !p.parasite;
     let is_siege_breaker = |profile: &Profile| {
         (profile.siege_range >= 8 || profile.drains_buildings) && profile.rate_vs_buildings() > 0
     };
     let drone = |profile: &Profile| profile.parasite && !profile.naval;
-    let mut has_quick_scout = false;
     let mut aa_cover_cost: i64 = 0;
     let mut line_vehicle_cost: i64 = 0;
     let mut air_wing_cost: i64 = 0;
@@ -644,9 +643,6 @@ pub(crate) fn plan_with_roster(
             continue;
         };
         let c = i64::from(p.cost);
-        if quick_scout(p) {
-            has_quick_scout = true;
-        }
         if p.hits_air() && !p.airport_bound {
             aa_cover_cost += c;
         }
@@ -669,13 +665,6 @@ pub(crate) fn plan_with_roster(
             drones += 1;
         }
     }
-    let wants_scout = tuning.next_gen
-        && tuning.cheap_scout
-        && situation.land_reach
-        && situation.finding
-        && view.frame < 9000
-        && money >= 1000
-        && !has_quick_scout;
     let needs_cover = tuning.next_gen
         && situation.enemy_air.value >= 1200
         && aa_cover_cost * 2 < situation.enemy_air.value;
@@ -800,7 +789,6 @@ pub(crate) fn plan_with_roster(
         // carrier infantry counts in, and whether that is a free seat.
         let mut scored: Vec<(i128, i32, InternedId, Option<InternedId>, bool)> = Vec::new();
         let mut engineer = None;
-        let mut scout = None;
         let mut spy = None;
         let mut detector = None;
         let mut repairer = None;
@@ -900,9 +888,6 @@ pub(crate) fn plan_with_roster(
             }
             if !can_build_obj(object) {
                 continue;
-            }
-            if wants_scout && quick_scout(profile) {
-                scout.get_or_insert(index as i32);
             }
             let cost = cost_of(sim.interner(), sim.houses(), owner, object, rules);
             scratch_with.clone_from(army);
@@ -1103,7 +1088,6 @@ pub(crate) fn plan_with_roster(
             .chain(engineer)
             .chain(spy)
             .chain(detector)
-            .chain(scout)
             .chain(repairer)
             .chain(transport)
             .chain(lift)

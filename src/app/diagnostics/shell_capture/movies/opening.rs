@@ -1135,7 +1135,7 @@ impl OpeningCapture {
     pub(super) fn receipt(
         &self,
         platform: &PlatformState,
-        renderer: &RendererState,
+        renderer: &mut RendererState,
         frontend: &ShellFrontendView<'_>,
         match_state: &ShellMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -1186,7 +1186,7 @@ impl OpeningCapture {
                     "health": hot.health().current(), "mission": format!("{:?}", hot.mission()),
                     "group": entity.object_group(),
                     "target": format!("{:?}", hot.attack_target()),
-                    "spawn_manager": entity.spawn_manager(),
+                    "spawn_manager": sim.spawn_manager(id),
                 })
                 }).collect::<Vec<_>>())
             } else { None },

@@ -1,6 +1,6 @@
 //! CellClass overlay shadow stencils and high-bridge bodies.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::pal_file::Palette;
@@ -136,7 +136,9 @@ pub fn build_bridge_atlas(
     // Tactical CellContent6D6D10 at6D70BC..6D719F admits every stored
     // overlay with a nonempty shadow rect, including ordinary rocks. Original
     // GetShadowRect47FDE0 / DrawOverlayShadow47F510 have no Wall filter.
-    let names: HashSet<_> = overlay_names.values().collect();
+    // Stable positions on the page keep fractional zoom from sampling
+    // different bridge texels between launches.
+    let names: BTreeSet<_> = overlay_names.values().collect();
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let mut rendered = Vec::new();
     // The browser build's: bodies cropped to their drawn texels and sprites
@@ -183,12 +185,13 @@ pub fn build_bridge_atlas(
         } else {
             theater_palette
         };
-        let mut keys = HashSet::new();
+        // Each (kind, frame) occurs once. Preserve that order for the pack.
+        let mut keys = Vec::new();
         if body_names.contains(name.as_str()) {
             // DrawOverlay47F6A0 passes the body frame to CC_Draw_Shape;
             // GetFrameBounds69E7E9 bounds it by the whole SHP count.
             for frame in 0..shp.frames.len().min(256) {
-                keys.insert(BridgeAtlasKey {
+                keys.push(BridgeAtlasKey {
                     name: name.clone(),
                     frame: frame as u16,
                     kind: BridgeFrameKind::Body,
@@ -208,7 +211,7 @@ pub fn build_bridge_atlas(
             (shp.frames.len() - shp.frames.len() / 2).min(256)
         };
         for frame in 0..frame_count {
-            keys.insert(BridgeAtlasKey {
+            keys.push(BridgeAtlasKey {
                 name: name.clone(),
                 frame: frame as u16,
                 kind: BridgeFrameKind::Shadow,

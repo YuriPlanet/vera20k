@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import http from 'node:http';
 import dgram from 'node:dgram';
 import { once } from 'node:events';
@@ -43,7 +44,8 @@ async function fixture(t, { otherRelays = [], lobbyRelays = () => ({ status: 404
         return;
       }
       requests.push({ path: req.url, method: req.method, auth: req.headers.authorization,
-        build: req.headers['vera-build'], cookie: req.headers.cookie, address: req.headers['vera-client-address'],
+        build: req.headers['vera-build'], federation: req.headers['vera-relay-federation'],
+        cookie: req.headers.cookie, address: req.headers['vera-client-address'],
         key: req.headers['vera-gateway-key'], body: Buffer.concat(chunks) });
       if (req.url === '/v1/oversize') { res.end(Buffer.alloc(LIMITS.responseBytes + 1)); return; }
       res.writeHead(409, { 'content-type': 'application/json' });
@@ -96,13 +98,15 @@ test('lobby HTTP remains byte-for-byte, bounded and restricted to its configured
   assert.equal(await response.text(), '{"error":{"code":"map_pending"}}');
   // Without the lobby key the gateway names no client address.
   assert.deepEqual(requests[0], { path: '/v1/commands?after=2', method: 'POST', auth: 'Bearer test-token',
-    build: '0.3.6:ab:0000', cookie: undefined, address: undefined, key: undefined, body: Buffer.from(body) });
+    build: '0.3.6:ab:0000', federation: undefined, cookie: undefined, address: undefined, key: undefined, body: Buffer.from(body) });
   // What a browser game's sign-in sends (sign_in_headers in the game).
-  const signIn = 'Content-Type, Vera-Version, Vera-Build, Vera-Quick-Match, Vera-Host-Handover, Vera-Watch-AI, Vera-All-Games, Vera-Password-Watch, Vera-Language';
+  const signIn = 'Content-Type, Vera-Version, Vera-Build, Vera-Relay-Federation, Vera-Quick-Match, Vera-Host-Handover, ' +
+    'Vera-Watch-AI, Vera-All-Games, Vera-Password-Watch, Vera-Language, Vera-Changes';
   const preflight = await fetch(`${base}/v1/sessions`, { method: 'OPTIONS', headers: {
     origin, 'access-control-request-method': 'POST', 'access-control-request-headers': signIn,
   } });
   assert.equal(preflight.status, 204);
+  assert.ok(preflight.headers.get('access-control-allow-headers').split(', ').includes('vera-relay-federation'));
   assert.match(preflight.headers.get('access-control-allow-headers'), /^authorization, content-type, vera-version/);
   assert.equal((await fetch(`${base}/v1/events`, { headers: { origin: 'https://foreign.example' } })).status, 403);
   // The lobby trusts this header only from the gateway itself.
@@ -112,6 +116,17 @@ test('lobby HTTP remains byte-for-byte, bounded and restricted to its configured
   assert.equal((await fetch(`${base}/v1/commands`, { method: 'POST', body: Buffer.alloc(LIMITS.requestBytes + 1) })).status, 413);
   assert.equal(requests.length, 1);
   await assert.rejects(async () => { const oversized = await fetch(`${base}/v1/oversize`); await oversized.arrayBuffer(); });
+});
+
+test('the gateway forwards federation only when the signing-in game advertises it', { timeout: 10000 }, async t => {
+  const { base, requests } = await fixture(t);
+  for (const extra of [{ 'Vera-Relay-Federation': '1' }, {}]) {
+    const response = await fetch(base + '/v1/sessions', {
+      method: 'POST', headers: { origin, 'content-type': 'application/json', ...extra }, body: '{}',
+    });
+    assert.equal(response.status, 409); // The upstream fixture's response.
+  }
+  assert.deepEqual(requests.map(request => request.federation), ['1', undefined]);
 });
 
 test('with the lobby key, the lobby learns each player\'s own address, which requests cannot name', { timeout: 10000 }, async t => {
@@ -182,6 +197,35 @@ test('each WS channel has a stable isolated UDP port, preserves binary boundarie
 const refused = ws => new Promise((resolve, reject) => {
   ws.on('open', () => reject(new Error('upgrade accepted')));
   ws.on('error', error => (/403/.test(error.message) ? resolve() : reject(error)));
+});
+
+test('a signed, originless lobby probe uses only its current listed primary route', { timeout: 10000 }, async t => {
+  const lobbyKey = 'g'.repeat(32), now = 100000;
+  const { base, udp, relay } = await fixture(t, { lobbyKey, now: () => now * 1000, otherRelays: ['127.0.0.1:1'] });
+  const primary = '/game/primary/' + relay;
+  const sign = (path, at) => at + '.' + createHmac('sha256', lobbyKey)
+    .update('VERA20k relay probe v1\0' + path + '\0' + at).digest('hex');
+  const connect = (path, signature, origin) => {
+    const ws = new WebSocket(base.replace('http:', 'ws:') + path, { origin, headers: { 'vera-relay-probe': signature } });
+    t.after(() => ws.terminate());
+    return ws;
+  };
+  const signed = sign(primary, now);
+  await refused(connect(primary, signed, 'https://other.example'));
+  await refused(connect(primary, 'bad'));
+  await refused(connect(primary, sign(primary, now - 31)));
+  await refused(connect(primary, sign(primary, now + 31)));
+  await refused(connect('/game/primary/127.0.0.1:1', signed));
+  for (const path of ['/game/alternate/' + relay, '/game/primary/127.0.0.1:2'])
+    await refused(connect(path, sign(path, now)));
+  const ws = connect(primary, signed);
+  await once(ws, 'open');
+  const arrived = once(udp, 'message');
+  ws.send(Buffer.from([1, 2]));
+  const [message, rinfo] = await arrived;
+  assert.deepEqual([...message], [1, 2]);
+  udp.send(Buffer.from([3]), rinfo.port, rinfo.address);
+  assert.deepEqual([...(await once(ws, 'message'))[0]], [3]);
 });
 
 test('each socket reaches the listed relay its grant names; others are refused', { timeout: 10000 }, async t => {

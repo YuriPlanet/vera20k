@@ -33,7 +33,7 @@ fn parse_env(text: &str) -> Option<(bool, bool)> {
 }
 
 /// `VERA20K_HD_CAPTURE_ZOOM=<percent>` holds the wheel zoom at that percent
-/// (the wheel's range, 50 to 400) for this process. Tactical captures have no wheel gesture;
+/// (50 to 400 for HD captures) for this process. Tactical captures have no wheel gesture;
 /// this lets them show the HD art. Presentation only: the camera's zoom never
 /// reaches the simulation.
 pub fn capture_zoom() -> Option<f32> {
@@ -44,7 +44,7 @@ pub fn capture_zoom() -> Option<f32> {
             .trim()
             .parse()
             .ok()?;
-        // `app::input::camera::{MIN_ZOOM, MAX_ZOOM}`; `render` stays below `app`.
+        // The HD capture helper only needs one octave below native size.
         Some((percent / 100.0).clamp(0.5, 4.0))
     })
 }

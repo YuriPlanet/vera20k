@@ -60,7 +60,7 @@ fn unit_z_adjust_in_runtime_on_bridge(
     world_z: Option<i32>,
 ) -> i32 {
     with_record_on_bridge(runtime, entity, on_bridge, |world, record| {
-        super::unit_z_adjust_in(
+        super::unit_z_adjust(
             world,
             record,
             unloading_body,
@@ -241,11 +241,11 @@ fn frame_with_entities(
 #[test]
 fn kratos_stand_get_z_adjustment_uses_master_and_building_terms() {
     let mut runtime = runtime_with(|resources| {
-        resources
-            .rules
-            .replace_art_registry_for_test(crate::rules::art_data::ArtRegistry::from_ini(
-                &IniFile::from_str("[FACTORY]\nActiveAnim=TOWER\nActiveAnimZAdjust=-32\n"),
-            ));
+        resources.rules.replace_art_registry_for_test(
+            crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(
+                "[FACTORY]\nActiveAnim=TOWER\nActiveAnimZAdjust=-32\n",
+            )),
+        );
     });
     set_live_level(&mut runtime, (3, 3), 4);
     let mut master = entity(&mut runtime, "TANK", EntityCategory::Unit);
@@ -265,9 +265,9 @@ fn kratos_stand_get_z_adjustment_uses_master_and_building_terms() {
     let master_record = frame.object(2).unwrap();
     let stand_record = frame.object(1).unwrap();
     let train_record = frame.object(3).unwrap();
-    let master_z = super::unit_z_adjust_in(world, master_record, false, None);
-    let stand_z = super::unit_z_adjust_in(world, stand_record, false, None);
-    let train_z = super::unit_z_adjust_in(world, train_record, false, None);
+    let master_z = super::unit_z_adjust(world, master_record, false, None);
+    let stand_z = super::unit_z_adjust(world, stand_record, false, None);
+    let train_z = super::unit_z_adjust(world, train_record, false, None);
     assert_eq!(stand_z, master_z);
     assert_ne!(
         train_z, master_z,
@@ -291,13 +291,13 @@ fn kratos_stand_get_z_adjustment_uses_master_and_building_terms() {
     let building_record = frame.object(4).unwrap();
     let below_record = frame.object(1).unwrap();
     let above_record = frame.object(5).unwrap();
-    let building_z = super::unit_z_adjust_in(world, building_record, false, None);
+    let building_z = super::unit_z_adjust(world, building_record, false, None);
     assert_eq!(
-        super::unit_z_adjust_in(world, below_record, false, None),
+        super::unit_z_adjust(world, below_record, false, None),
         building_z.wrapping_add(3)
     );
     assert_eq!(
-        super::unit_z_adjust_in(world, above_record, false, None),
+        super::unit_z_adjust(world, above_record, false, None),
         building_z
             .wrapping_sub(adjust_for_z_standard(128))
             .wrapping_sub(32)
@@ -473,19 +473,21 @@ fn interpolated_voxel_split_waits_for_the_displayed_bridge_cell() {
     let record = frame.object(id).unwrap();
     // The leading part of this step is adjacent to the bridge. Its trailing
     // part is one cell farther away and keeps the ordinary blit.
+    let world = super::DepthWorld {
+        runtime: host.presentation(),
+        frame: Some(&frame),
+    };
     assert!(super::unit_bridge_split(
-        &host,
-        Some(&frame),
+        world,
         record,
         true,
-        [edge + 1, y, 0]
+        Some([edge + 1, y, 0])
     ));
     assert!(!super::unit_bridge_split(
-        &host,
-        Some(&frame),
+        world,
         record,
         true,
-        [edge - 1, y, 0]
+        Some([edge - 1, y, 0])
     ));
 }
 

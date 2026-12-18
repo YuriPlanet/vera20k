@@ -16,6 +16,7 @@
 mod can_build;
 mod factory_ai;
 mod factory_lifecycle;
+mod factory_restore;
 mod factory_world;
 use vera20k_sim_production::sim::production::{
     demand, live_rules, production_types, routing, scheduler,
@@ -59,14 +60,15 @@ pub use self::factory_lifecycle::enqueue_by_type;
 pub(crate) use self::factory_lifecycle::enqueue_selected;
 pub(crate) use self::factory_lifecycle::production_selection;
 pub(crate) use self::factory_lifecycle::settle_abandoned;
-pub use self::factory_lifecycle::{FactoryRestoreError, ready_building_entity_for_owner};
+pub use self::factory_lifecycle::ready_building_entity_for_owner;
 pub use self::factory_lifecycle::ProductionCancellation;
 #[cfg(any(test, feature = "test-support"))]
 pub use self::factory_lifecycle::cancel_production_for_owner;
 pub(crate) use self::factory_lifecycle::{
     finish_factory_queue_abandon, finish_house_abandon_note,
 };
-pub use self::factory_lifecycle::{suspend_production, validate_restored_factory_state};
+pub use self::factory_lifecycle::suspend_production;
+pub use self::factory_restore::FactoryRestoreError;
 pub use self::live_rules::{LiveProductionRules, LiveWrite};
 pub use self::per_factory::{
     cancel_demand, factories_able_to_take, next_taker, next_taker_from_available,
@@ -83,6 +85,7 @@ pub use self::production_placement::{
     BuildAreaProviders, build_area_foundation_cells, build_area_origin_cells_from_providers,
     build_area_reach_cells, is_within_build_area, placement_preview_for_owner_with_overlays,
 };
+pub(crate) use self::production_placement::entity_provides_build_area_for_owner;
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::sim) use self::production_queue::house_for_test;
 pub use self::production_queue::{
@@ -158,7 +161,7 @@ pub(in crate::sim) use self::factory_lifecycle::{
     abandon_house_factories, cancel_production_notes, delete_building_factory,
     detach_building_category_cancel, plan_building_production_detach, queue_factory_update,
     recalculate_strips, recheck_commander_orders, refresh_factory_rates_for_house,
-    update_single_factory_queue,
+    step_factories_for_frame, update_single_factory_queue,
 };
 pub use self::production_queue::exit_produced_object;
 pub use crate::sim::ai_base_building::BuildingExit;

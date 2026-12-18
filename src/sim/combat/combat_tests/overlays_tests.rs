@@ -189,7 +189,6 @@ fn vehicle_on_overlay(
         .mover_facts_mut_for_test(veh_id)
         .unwrap()
         .set_regular_crusher_for_test(obj.crusher);
-    sim.substrate.entities.rebuild_class_registries();
     sim
 }
 
@@ -434,7 +433,6 @@ fn crushed_wall_detaches_its_attacker_with(fix: bool) {
         .attack_target_mut_for_test(3)
         .unwrap()
         .set_for_test(Some(TargetKind::Cell(5, 5)));
-    sim.substrate.entities.rebuild_class_registries();
 
     sim.per_cell_process(
         2,

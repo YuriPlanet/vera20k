@@ -702,7 +702,7 @@ impl Simulation {
             51 => {
                 //6DEF9B calls the incoming House's577C90 map transition,
                 //then returns AL1 independently of the void service result.
-                self.trigger_reshroud_map(context.incoming_house, rules);
+                self.house_maps().reshroud(context.incoming_house, rules);
             }
             113 => {
                 //6DF848 selects +90 through the retained live House selector,
@@ -1430,7 +1430,7 @@ impl Simulation {
                 // removes matching teams, releasing rather than killing members.
                 let type_id = self
                     .interner
-                    .intern(&self.trigger_runtime.definitions.team_types[team]);
+                    .intern(&self.trigger_runtime.tables().team_types[team]);
                 self.destroy_teams_of_type(type_id, rules);
             }
             104 => {
@@ -1440,7 +1440,7 @@ impl Simulation {
                 if let Some(DefinitionReference::Team(team)) = reference {
                     let team_id = self
                         .interner
-                        .intern(&self.trigger_runtime.definitions.team_types[team]);
+                        .intern(&self.trigger_runtime.tables().team_types[team]);
                     self.flash_teams_of_type(team_id, value.unwrap_or(0));
                 }
             }
@@ -1450,7 +1450,7 @@ impl Simulation {
                 };
                 let team_id = self
                     .interner
-                    .intern(&self.trigger_runtime.definitions.team_types[team]);
+                    .intern(&self.trigger_runtime.tables().team_types[team]);
                 if action.kind == 4 {
                     return self.trigger_create_team(team_id, rules).is_some();
                 }
@@ -1550,7 +1550,6 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.lighting_sources,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &self.houses,
                     &mut self.map,
                     &mut self.dirty_cells,
@@ -1830,9 +1829,7 @@ impl Simulation {
                     &mut self.native_unique_ids,
                     &mut self.lifecycle_test_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     self.map.resolved_terrain.as_ref(),
-                    self.map.smudge_grid.as_ref(),
                     &mut self.alpha_shapes,
                     index,
                     waypoint as i32,
@@ -1911,7 +1908,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -1920,6 +1916,7 @@ impl Simulation {
                     &mut self.alpha_shapes,
                     rules,
                     waypoint as i32,
+                    Some(&self.houses),
                 );
             }
             98 => {
@@ -1956,7 +1953,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.houses,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
@@ -1983,9 +1979,7 @@ impl Simulation {
                     &mut self.native_unique_ids,
                     &mut self.lifecycle_test_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &self.map.resolved_terrain,
-                    self.map.smudge_grid.as_ref(),
                     &mut self.alpha_shapes,
                     rules,
                     index,
@@ -2009,7 +2003,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -2040,7 +2033,6 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.combat_light_requests,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.houses,
                     &self.effect_anims,
                     &mut self.map.resolved_terrain,
@@ -2082,7 +2074,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -2146,7 +2137,7 @@ impl Simulation {
                         {
                             match action.kind {
                                 ACTION_ENABLE_TRIGGER => {
-                                    if self.trigger_runtime.definitions.trigger_types[target]
+                                    if self.trigger_runtime.tables().trigger_types[target]
                                         .admits_difficulty(difficulty)
                                     {
                                         self.trigger_runtime.triggers[live]
@@ -2351,7 +2342,7 @@ impl Simulation {
                 // No matching live Team leaves the previous bubble unchanged;
                 // an absent Type or an empty first Team instead clears it.
                 let actor = if let Some(DefinitionReference::Team(index)) = reference {
-                    let name = &self.trigger_runtime.definitions.team_types[index];
+                    let name = &self.trigger_runtime.tables().team_types[index];
                     let Some(team_type) = self.interner.get(name) else {
                         return false;
                     };
@@ -2522,7 +2513,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,

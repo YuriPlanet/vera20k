@@ -26,12 +26,9 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::cell_contact::uncloak_contacts_at_cell;
 use crate::sim::movement::foot_approach::object_crushable_by_unit;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
-use crate::sim::movement::foot_mark::foot_mark_put;
-use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::movement::nav_list::handle_navigation_list;
 use crate::sim::movement::track_fresh::scatter_blocked_track_list;
-use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::movement::tube_movement::track_tube_head;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
@@ -45,7 +42,7 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::cell_objects;
 use crate::sim::world::cell_overlay;
 use crate::sim::world::entity_object_type;
-use crate::sim::world::foot_can_enter;
+
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::next_cell_object;
 use crate::sim::world::{FrameEffects, Simulation};
@@ -1028,20 +1025,7 @@ impl Simulation {
         let selected_cell = cell(coord);
         let crossing = old != selected_cell;
         if crossing {
-            foot_mark_remove(
-                self.playfield_bounds(),
-                &mut self.substrate,
-                &self.interner,
-                &mut self.lifecycle_test_events,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &self.map.structure_navigation_cells,
-                &mut self.map.resolved_terrain,
-                &mut self.map.overlay_grid,
-                id,
-                rules,
-                registry,
-            );
+            self.foot_mark_remove(id, rules, registry);
             observe(self, id, TrackWorldEvent::MarkRemove);
         }
         // A same-cell SetLocation runs with Marked cleared: the paid point
@@ -1127,28 +1111,7 @@ impl Simulation {
         if let Some(marked) = saved_marked {
             self.substrate.replace_foot_marked_byte(id, marked);
         }
-        if crossing
-            && foot_mark_put(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.houses,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &self.map.structure_navigation_cells,
-                &mut self.map.resolved_terrain,
-                &mut self.map.overlay_grid,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                id,
-                rules,
-                registry,
-            )
-        {
+        if crossing && self.foot_mark_put(id, rules, registry) {
             observe(self, id, TrackWorldEvent::MarkPut);
         }
         if let Some(target) = pre_entry_cell {
@@ -1290,44 +1253,6 @@ pub(super) fn track_occupation_cleared(
         .collect()
 }
 
-/// Pure RawTrack occupation handoff coordinate for a non-reversed turning track
-/// whose cursor has not yet passed `occupation_handoff_point_index`.
-pub(super) fn track_handoff_coord(
-    family: TrackFamily,
-    state: &TrackProgress,
-    retained_head: DriveCoord,
-    current_z: i32,
-) -> Option<DriveCoord> {
-    if state.reversed() || state.turn_index() == -1 {
-        return None;
-    }
-    let index = usize::try_from(state.turn_index()).ok()?;
-    if family == TrackFamily::Ship && index >= 64 {
-        return None;
-    }
-    let turn = super::drive_track::turn_track_at(index)?;
-    if turn.normal_track == 0 {
-        return None;
-    }
-    let raw = super::drive_track::raw_track_meta(turn.normal_track)?;
-    if raw.occupation_handoff_point_index < 0
-        || state.cursor() >= i32::from(raw.occupation_handoff_point_index)
-    {
-        return None;
-    }
-    let point = super::drive_track::raw_track_points(turn.normal_track)
-        .get(raw.occupation_handoff_point_index as usize)?;
-    let (x, y, _) =
-        super::drive_track::transform_track_point(point.x, point.y, point.facing, turn.flags);
-    Some(DriveCoord {
-        // Transform4B47E2/E5 reloads class head after the crate
-        // receiver; Apply's final mark still uses supplied XYZ.
-        x: retained_head.x.wrapping_add(i32::from(x)),
-        y: retained_head.y.wrapping_add(i32::from(y)),
-        z: current_z,
-    })
-}
-
 impl Simulation {
     /// The coordinates Apply_Track_Occupation_Mode marks or clears for
     /// `supplied`, in its order: the RawTrack handoff point while the turn
@@ -1345,7 +1270,8 @@ impl Simulation {
         if supplied == (DriveCoord { x: 0, y: 0, z: 0 }) {
             return [None, None];
         }
-        let handoff = track_handoff_coord(family, &state, retained_head, current.z);
+        let handoff =
+            super::track_process::track_handoff_coord(family, &state, retained_head, current.z);
         [handoff, Some(supplied)]
     }
 
@@ -1397,24 +1323,7 @@ impl Simulation {
             );
             (height, cells.lookup(target))
         };
-        let code = foot_can_enter(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.substrate.slave_managers,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.fog,
-            &self.house_alliances,
-            &*self.team_script_vm,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
+        let code = self.entry_reads(rules).foot_can_enter(
             id,
             native,
             super::infantry_entry::InfantryEntryArgs {
@@ -1422,7 +1331,6 @@ impl Simulation {
                 height,
                 previous_cell: None,
             },
-            rules,
         )?;
         //4B1C44..4B1C4D: the jump table 0x4B2608 over codes 0..6.
         match code {
@@ -1665,7 +1573,7 @@ impl Simulation {
             &mut self.houses,
             &mut self.power_states,
             id,
-            rules.ares_form(),
+            rules.refreshes_temporal_factories(),
         );
         let refreshed = foot_refresh_mega_mission(
             &mut self.substrate,
@@ -1832,16 +1740,7 @@ impl Simulation {
                 && location.y == centre(location.y)
                 && location.z == 0
             {
-                crate::sim::radio::transmit_object_message_to_contact(
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.house_alliances,
-                    &self.houses,
-                    &self.ares_tunnels,
-                    &self.terrain_objects,
-                    self.map.resolved_terrain.as_ref(),
-                    self.session.binary_frame(),
-                    &mut self.lifecycle_test_events,
+                self.transmit_object_message_to_contact(
                     id,
                     crate::sim::radio::RadioMessage::Break,
                     rules,
@@ -1967,33 +1866,7 @@ impl Simulation {
             // before its queue gate. Use the shared concrete setter owners,
             // including retained burst, movement, and Teleporter side effects.
             let _ = self.assign_target_represented(id, None, rules, effects);
-            assign_null_destination(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
-                id,
-                rules,
-            );
+            self.assign_null_destination(id, rules);
             self.apply_call_follow_ups(rules, effects);
         }
         // 0x00738C9D..0x00738CF8: a Unit on Enter (`+0xAC`) whose radio

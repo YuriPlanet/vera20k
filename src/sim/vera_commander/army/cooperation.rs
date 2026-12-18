@@ -31,16 +31,6 @@ fn partners<'a>(
     })
 }
 
-/// A scout announces its destination, never what it found there.
-pub(super) fn scout_routes(sim: &Simulation, view: &View) -> BTreeSet<(u16, u16)> {
-    partners(sim, view.owner)
-        .filter(|(_, army)| {
-            army.scout.is_some() && view.frame.saturating_sub(army.scout_frame) <= 90
-        })
-        .map(|(_, army)| army.scout_cell)
-        .collect()
-}
-
 /// Concentrate on a front that an ally is already pressing. Only targets
 /// the listener independently knows about can become attack orders. A
 /// front with two armies already committed can look after itself.
@@ -64,26 +54,6 @@ pub(super) fn offensive(sim: &Simulation, view: &View) -> Option<(InternedId, (u
                 .any(|&(other, site)| other != ally && distance_sq(cell, site) <= 16 * 16)
         })
         .min_by_key(|(_, cell)| distance_sq(view.base_center, *cell))
-}
-
-/// Meet an allied advance at a public start when that fits the search.
-/// A distant partner should not pull the army clear across the map.
-/// This is a place to investigate, never permission to target an object.
-pub(super) fn rendezvous(
-    base: (u16, u16),
-    front: (u16, u16),
-    unchecked: &[(u16, u16)],
-) -> Option<(u16, u16)> {
-    let nearest = unchecked
-        .iter()
-        .map(|&s| isqrt(distance_sq(base, s)))
-        .min()?;
-    let limit = (nearest + 36).min(100);
-    unchecked
-        .iter()
-        .copied()
-        .filter(|&s| distance_sq(s, front) <= 16 * 16 && distance_sq(base, s) <= limit * limit)
-        .min_by_key(|&s| (distance_sq(s, front), s))
 }
 
 const REQUEST_FRAMES: u32 = 900;
@@ -319,16 +289,6 @@ pub(super) fn reinforce_team<'a>(
 #[cfg(all(test, tests_sim_commander))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn next_gen_rendezvous_requires_a_nearby_unchecked_start() {
-        let home = (10, 10);
-        let unchecked = [(40, 10), (48, 60), (140, 50)];
-        assert_eq!(rendezvous(home, (52, 65), &unchecked), Some((48, 60)));
-        assert_eq!(rendezvous(home, (140, 50), &unchecked), None);
-        assert_eq!(rendezvous(home, (71, 45), &unchecked), None);
-        assert_eq!(rendezvous(home, (52, 65), &[]), None);
-    }
 
     #[test]
     fn next_gen_skips_relief_that_cannot_reach_the_fight_in_time() {

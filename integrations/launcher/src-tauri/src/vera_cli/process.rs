@@ -800,10 +800,8 @@ pub fn spawn_engine_managed_with_room(
     let spawn_ini_owned = spawn_ini_text.map(String::from);
 
     std::thread::spawn(move || {
-        let exit_code = match child.wait() {
-            Ok(status) => status.code().unwrap_or(1),
-            Err(_) => 1,
-        };
+        let status = child.wait().ok();
+        let exit_code = status.as_ref().and_then(|s| s.code()).unwrap_or(1);
 
         let was_stopped = running_clone.release_and_take_stopped(pid);
         let report_bytes = fs::read(work_dir_clone.join("spawn_result.json")).ok();
@@ -874,6 +872,11 @@ pub fn spawn_engine_managed_with_room(
 
         let is_failure =
             !was_stopped && (result_str == "failed" || !COMPLETED_EXITS.contains(&exit_code));
+        if mode_owned == "online" && !watch {
+            if let Some(counts) = app_clone.try_state::<crate::launcher_counts::Counts>() {
+                counts.online_exit(was_stopped, is_failure, result_str == "disconnected", status);
+            }
+        }
         let log_tail = if is_failure {
             crate::diagnostics::save_failure_snapshot(
                 pid,

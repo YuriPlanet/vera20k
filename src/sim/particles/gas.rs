@@ -23,9 +23,7 @@ use crate::sim::occupancy::CellObjectMember;
 use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
-use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::cell_objects;
@@ -45,9 +43,7 @@ pub(crate) fn initialize_gas_cloud_system(
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     terrain: Option<&ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
 ) -> Option<u64> {
@@ -62,9 +58,7 @@ pub(crate) fn initialize_gas_cloud_system(
         native_unique_ids_slot,
         lifecycle_test_events,
         projectiles,
-        waves,
         terrain,
-        smudge_grid,
         alpha_shapes,
         kind,
         IVec3::new(0xA80, 0xA80, 0),
@@ -95,9 +89,7 @@ pub(crate) fn spawn_gas_particle(
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     terrain: Option<&ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     kind: ParticleTypeId,
     coords: IVec3,
@@ -110,9 +102,7 @@ pub(crate) fn spawn_gas_particle(
         &mut *native_unique_ids_slot,
         &mut *lifecycle_test_events,
         &mut *projectiles,
-        &mut *waves,
         terrain,
-        smudge_grid,
         &mut *alpha_shapes,
         rules,
     )?;
@@ -188,11 +178,7 @@ pub(super) fn tick_system(
     } else {
         None
     };
-    let Some(walk) = sim
-        .substrate
-        .particle_systems
-        .take_reverse_walk(system, |_| true)
-    else {
+    let Some(walk) = sim.substrate.particle_systems.take_walk(system, |_| true) else {
         return;
     };
     let mut remaining = walk.as_slice();
@@ -216,9 +202,10 @@ pub(super) fn tick_system(
                 rules,
             );
         }
-        let Some((&(index, id), rest)) = remaining.split_first() else {
+        let Some((&id, rest)) = remaining.split_last() else {
             break;
         };
+        let index = rest.len();
         remaining = rest;
         let Some(mut p) = sim.particle_systems().particle_for_tick(system, index, id) else {
             continue;
@@ -478,13 +465,14 @@ fn animate(p: &mut Particle, pt: &ParticleType) {
 /// Only child state and the parent's random stream are writable here.
 fn advance_local(
     particles: &mut [Particle],
-    remaining: &mut &[(usize, u64)],
+    remaining: &mut &[u64],
     flight: Option<&flight::Batch>,
     rng: &mut SimRng,
     frame: u32,
     rules: &RuleSet,
 ) {
-    while let Some((&(index, id), rest)) = remaining.split_first() {
+    while let Some((&id, rest)) = remaining.split_last() {
+        let index = rest.len();
         let Some(p) = particles.get_mut(index).filter(|p| p.stable_id() == id) else {
             break;
         };
@@ -526,87 +514,84 @@ fn apply_damage(
     // GetCellAt (0x00565738..0x00565754) truncates toward zero; the shift
     // differs only at a negative coordinate, which no gas particle reaches.
     let cell = ((p.coords.x >> 8) as u16, (p.coords.y >> 8) as u16);
-    let ares = rules.ares_form();
-    if ares {
-        let range = f64::from_bits(pt.ares_damage_range.bits());
-        if range > 0.0 {
-            let mut items = [(CellObjectMember::Entity(0), (0u16, 0u16)); 256];
-            let count = gather_in_range(
-                p,
-                range,
-                sim.entities(),
-                &sim.substrate.occupancy,
-                &sim.terrain_objects,
-                sim.map.resolved_terrain.as_ref(),
-                &mut items,
-            );
-            for &(member, cell) in &items[..count] {
-                let alive = match member {
-                    CellObjectMember::Entity(id) => sim
-                        .entities()
-                        .core_of(id)
-                        .is_some_and(|core| core.status().is_object_alive() && core.is_alive()),
-                    CellObjectMember::Terrain(id) => sim
-                        .terrain_objects
-                        .objects()
-                        .get(&id)
-                        .is_some_and(|e| e.is_live() && e.health() > 0),
-                };
-                let Some(at) =
-                    member_position(sim.entities(), &sim.terrain_objects, member).filter(|_| alive)
-                else {
-                    continue;
-                };
-                let distance = adjust_for_z_standard(
-                    p.coords
-                        .y
-                        .wrapping_sub(at.y)
-                        .wrapping_abs()
-                        .wrapping_add(p.coords.x.wrapping_sub(at.x).wrapping_abs()),
-                );
-                match member {
-                    CellObjectMember::Entity(id) => {
-                        sim.commit_direct_damage_receiver(
-                            rules,
-                            context.registry(),
-                            EntityDamageEvent::direct_receiver(
-                                id,
-                                pt.damage,
-                                distance,
-                                RAD_NO_ATTACKER,
-                                owner_house,
-                                warhead,
-                                ReceiverCallFlags {
-                                    ignore_defenses: false,
-                                    arg6: false,
-                                },
-                            ),
-                            context.effects(),
-                        );
-                    }
-                    CellObjectMember::Terrain(id) => {
-                        sim.commit_direct_terrain_damage_receiver(
-                            rules,
-                            context.registry(),
-                            TerrainDamageEvent {
-                                damage_writeback: None,
-                                stable_id: id,
-                                rx: cell.0,
-                                ry: cell.1,
-                                damage: pt.damage,
-                                distance_leptons: distance,
-                                warhead_ref: warhead,
-                                near_center_ic_isolation_eligible: false,
-                            },
-                            false,
-                            context.effects(),
-                        );
-                    }
-                }
-            }
-
+    let mut hit = |sim: &mut Simulation, member, cell: (u16, u16), source: Option<u64>| {
+        let Some((coords, true)) = member_position(sim.entities(), &sim.terrain_objects, member)
+        else {
             return;
+        };
+        let distance = adjust_for_z_standard(
+            p.coords
+                .x
+                .wrapping_sub(coords.x)
+                .wrapping_abs()
+                .wrapping_add(p.coords.y.wrapping_sub(coords.y).wrapping_abs()),
+        );
+        // Ares can attribute a hit in the current cell to the system owner.
+        let (attacker, owner_house) = match source
+            .filter(|_| rules.particles_name_techno_attacker())
+            .and_then(|id| sim.entities().get(id).map(|techno| (id, techno.owner())))
+        {
+            Some((id, house)) => (id, Some(house)),
+            None => (RAD_NO_ATTACKER, owner_house),
+        };
+        match member {
+            CellObjectMember::Entity(id) => {
+                sim.commit_direct_damage_receiver(
+                    rules,
+                    context.registry(),
+                    EntityDamageEvent::direct_receiver(
+                        id,
+                        pt.damage,
+                        distance,
+                        attacker,
+                        owner_house,
+                        warhead,
+                        ReceiverCallFlags {
+                            ignore_defenses: false,
+                            arg6: false,
+                        },
+                    ),
+                    context.effects(),
+                );
+            }
+            CellObjectMember::Terrain(id) => {
+                // Terrain damage still carries no attacker for Ares Culling.
+                sim.commit_direct_terrain_damage_receiver(
+                    rules,
+                    context.registry(),
+                    TerrainDamageEvent {
+                        damage_writeback: None,
+                        stable_id: id,
+                        rx: cell.0,
+                        ry: cell.1,
+                        damage: pt.damage,
+                        distance_leptons: distance,
+                        warhead_ref: warhead,
+                        near_center_ic_isolation_eligible: false,
+                    },
+                    false,
+                    context.effects(),
+                );
+            }
         }
+    };
+
+    let range = f64::from_bits(pt.ares_damage_range.bits());
+    if rules.ares_form() && range > 0.0 {
+        let mut items = [(CellObjectMember::Entity(0), (0u16, 0u16)); 256];
+        let count = gather_in_range(
+            p,
+            range,
+            sim.entities(),
+            &sim.substrate.occupancy,
+            &sim.terrain_objects,
+            sim.map.resolved_terrain.as_ref(),
+            &mut items,
+        );
+        for &(member, cell) in &items[..count] {
+            hit(sim, member, cell, None);
+        }
+        return;
     }
     let mut current = cell_objects(
         &sim.substrate.occupancy,
@@ -616,7 +601,7 @@ fn apply_damage(
     )
     .next();
     while let Some(member) = current {
-        //62C293 captures NextObject before its synchronous damage callback.
+        // Capture the next member before damage can change the cell.
         let next = {
             let mut members = cell_objects(
                 &sim.substrate.occupancy,
@@ -627,106 +612,31 @@ fn apply_damage(
             members.find(|candidate| *candidate == member);
             members.next()
         };
-        let coords = match member {
-            CellObjectMember::Entity(id) => sim
-                .entities()
-                .get_with_core(id)
-                .filter(|(_, core)| core.status().is_object_alive() && core.is_alive())
-                .map(|(e, _)| crate::sim::movement::ground_pose::position_world_coord(&e.position)),
-            CellObjectMember::Terrain(id) => sim
-                .terrain_objects
-                .objects()
-                .get(&id)
-                .filter(|e| e.is_live() && e.health() > 0)
-                .map(|e| {
-                    let c = e.world_coord();
-                    crate::sim::components::DriveCoord {
-                        x: c.x,
-                        y: c.y,
-                        z: c.z,
-                    }
-                }),
-        };
-        if let Some(coords) = coords {
-            let distance = adjust_for_z_standard(
-                p.coords
-                    .x
-                    .wrapping_sub(coords.x)
-                    .wrapping_abs()
-                    .wrapping_add(p.coords.y.wrapping_sub(coords.y).wrapping_abs()),
-            );
-            // Ares 3.0 ParticleClass_Update_Gas (1005CFE0, hook 0x62C2ED):
-            // a Techno system owner is the attacker and its house the source.
-            let (attacker, owner_house) = match owner
-                .filter(|_| rules.particles_name_techno_attacker())
-                .and_then(|id| sim.entities().get(id).map(|techno| (id, techno.owner())))
-            {
-                Some((id, house)) => (id, Some(house)),
-                None => (RAD_NO_ATTACKER, owner_house),
-            };
-            match member {
-                CellObjectMember::Entity(id) => {
-                    sim.commit_direct_damage_receiver(
-                        rules,
-                        context.registry(),
-                        EntityDamageEvent::direct_receiver(
-                            id,
-                            pt.damage,
-                            distance,
-                            attacker,
-                            owner_house,
-                            warhead,
-                            ReceiverCallFlags {
-                                ignore_defenses: false,
-                                arg6: false,
-                            },
-                        ),
-                        context.effects(),
-                    );
-                }
-                CellObjectMember::Terrain(id) => {
-                    // RESIDUAL: under Ares, hook 0x62C2ED (1005CFE0) also
-                    // passes the attacker to a tree, which Ares Culling (hook
-                    // 0x5F5456) reads; the terrain receiver takes none, so a
-                    // Culling= Wood= gas warhead never culls one. Mod data only.
-                    sim.commit_direct_terrain_damage_receiver(
-                        rules,
-                        context.registry(),
-                        TerrainDamageEvent {
-                            damage_writeback: None,
-                            stable_id: id,
-                            rx: cell.0,
-                            ry: cell.1,
-                            damage: pt.damage,
-                            distance_leptons: distance,
-                            warhead_ref: warhead,
-                            near_center_ic_isolation_eligible: false,
-                        },
-                        // 0x0062C2DC..0x0062C300 push IgnoreDefenses = 0.
-                        false,
-                        context.effects(),
-                    );
-                }
-            }
-        }
+        hit(sim, member, cell, owner);
         current = next;
     }
 }
 
+/// Gathering uses position alone. Check life again when each hit is applied.
 fn member_position(
     entities: &crate::sim::entity_store::EntityStore,
     terrain_objects: &TerrainObjectStore,
     member: CellObjectMember,
-) -> Option<IVec3> {
+) -> Option<(IVec3, bool)> {
     match member {
-        CellObjectMember::Entity(id) => entities.get(id).map(|e| {
+        CellObjectMember::Entity(id) => {
+            let (e, core) = entities.get_with_core(id)?;
             let c = crate::sim::movement::ground_pose::position_world_coord(&e.position);
-            IVec3::new(c.x, c.y, c.z)
-        }),
-        CellObjectMember::Terrain(id) => terrain_objects.objects().get(&id).map(|e| {
+            Some((
+                IVec3::new(c.x, c.y, c.z),
+                core.status().is_object_alive() && core.is_alive(),
+            ))
+        }
+        CellObjectMember::Terrain(id) => {
+            let e = terrain_objects.objects().get(&id)?;
             let c = e.world_coord();
-            IVec3::new(c.x, c.y, c.z)
-        }),
+            Some((IVec3::new(c.x, c.y, c.z), e.is_live() && e.health() > 0))
+        }
     }
 }
 
@@ -759,7 +669,7 @@ fn gather_in_range(
         }
         // The gathering only reads the world; the damage below runs on `items`.
         for member in cell_objects(occupancy, terrain_objects, (rx, ry), MovementLayer::Ground) {
-            let Some(at) = member_position(entities, terrain_objects, member) else {
+            let Some((at, _)) = member_position(entities, terrain_objects, member) else {
                 continue;
             };
             let delta = |a: i32, b: i32| f64::from(a.wrapping_sub(b));

@@ -296,10 +296,10 @@ pub fn turret_pivot_coordinate(
     weapon_index: i32,
 ) -> Option<ProjectileCoord> {
     let obj = interner.object_type(entity.type_ref(), rules)?;
-    let hot = entities.hot_of(entity.stable_id());
+    let hot = entities.core_of(entity.stable_id());
     let source = FireSource::of_entity(
         entity,
-        hot.map_or_default(crate::sim::entity_store::HotRow::body_facing),
+        hot.map_or_default(crate::sim::entity_store::HotCore::body_facing),
         hot.and_then(|hot| hot.attack_target().target()),
     );
     if entity.category() == EntityCategory::Infantry {
@@ -666,15 +666,22 @@ fn fly_locomotor_basis(
     obj: &ObjectType,
     secondary: &crate::sim::movement::FacingClass,
     frame: u32,
+    kratos_enabled: bool,
 ) -> glam::Mat4 {
     use crate::map::voxel_pose::{
-        crash_fly_locomotor_matrix, normal_fly_locomotor_matrix, voxel_body_facing,
+        crash_fly_locomotor_matrix, fly_aircraft_attitude_matrix, normal_fly_locomotor_matrix,
+        voxel_body_facing,
     };
     use crate::sim::movement::facing_class::RotationDirection;
     let step = step32_from_facing16(secondary.current(frame));
     if crate::sim::movement::air_movement::current_fly_height(entity, on_bridge, terrain) <= 0 {
         return voxel_body_facing(step);
     }
+    let aircraft_pitch = if kratos_enabled {
+        entity.kratos_aircraft_pitch()
+    } else {
+        0.0
+    };
     let pitching = entity
         .locomotor
         .as_ref()
@@ -695,7 +702,10 @@ fn fly_locomotor_basis(
                 .bits(),
             );
         }
-        return crash_fly_locomotor_matrix(step, angles);
+        return fly_aircraft_attitude_matrix(
+            crash_fly_locomotor_matrix(step, angles),
+            aircraft_pitch,
+        );
     }
     let pitch = if pitching {
         obj.fly_pitch_angle_radians()
@@ -711,7 +721,7 @@ fn fly_locomotor_basis(
     } else {
         0.0
     };
-    normal_fly_locomotor_matrix(step, pitch, roll)
+    normal_fly_locomotor_matrix(step, pitch, roll, aircraft_pitch)
 }
 
 fn fire_coordinate_base<'r>(
@@ -795,6 +805,7 @@ fn fire_coordinate_base<'r>(
                 obj,
                 snap.barrel_facing.as_ref().unwrap_or(&snap.hull_facing),
                 binary_frame,
+                rules.kratos(),
             ));
         }
         use crate::map::voxel_pose::{VxlSlopeBlend, ground_locomotor_matrix};
@@ -1402,9 +1413,9 @@ fn open_topped_port_coordinate(
         .then(|| outermost_transporter(entity_store, transport_id))
         .flatten()
         .and_then(|id| entities.get(id));
-    let transport_hot = entities.hot_of(transport_id);
+    let transport_hot = entities.core_of(transport_id);
     let transport_facing =
-        transport_hot.map_or_default(crate::sim::entity_store::HotRow::body_facing);
+        transport_hot.map_or_default(crate::sim::entity_store::HotCore::body_facing);
     let transport_target = transport_hot.and_then(|hot| hot.attack_target().target());
     let source = outer.map_or_else(
         || FireSource::of_entity(transport, transport_facing, transport_target),

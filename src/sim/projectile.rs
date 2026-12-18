@@ -49,6 +49,7 @@
 //! to this exact motion/collision consumer; the complete projectile row
 //! remains open.
 
+pub use vera20k_sim_world::sim::projectile_state::{ProjectileCollisionMotion, ProjectileVelocity};
 mod homing;
 pub mod launch;
 pub(crate) mod native_math;
@@ -59,53 +60,12 @@ use crate::map::resolved_terrain::{ResolvedTerrainGrid, SharedCellDummy};
 use crate::sim::anim_class::AnimId;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::rng::SimRng;
-use crate::sim::touch_log::{TouchLogs, Touched};
+use crate::sim::touch_log::{TouchLog, Touched};
 
 /// The warhead ID the AI's impact compares against (`0x0081AF98`).
 const NUKE_WARHEAD: &str = "NUKE";
 
 pub use vera20k_sim_world::sim::projectile::ProjectileCoord;
-
-/// Native Bullet +E8/+F0/+F8 binary64 velocity, in leptons per frame.
-///
-/// Fire 468691 copies all six DWORDs, ordinary AI 467AB2 copies its scratch
-/// doubles back, and Vertical 4672A3 scales this same persistent vector.
-/// Integer coordinates are projections of this authority, never a second state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub struct ProjectileVelocity {
-    pub x: crate::util::native_x87::NativeF64Bits,
-    pub y: crate::util::native_x87::NativeF64Bits,
-    pub z: crate::util::native_x87::NativeF64Bits,
-}
-
-impl ProjectileVelocity {
-    pub const fn new(x: i32, y: i32, z: i32) -> Self {
-        use crate::util::native_x87::NativeF64Bits;
-        // Every signed i32 is exactly representable as binary64.
-        Self {
-            x: NativeF64Bits::from_bits((x as f64).to_bits()),
-            y: NativeF64Bits::from_bits((y as f64).to_bits()),
-            z: NativeF64Bits::from_bits((z as f64).to_bits()),
-        }
-    }
-
-    pub const fn from_native(components: [crate::util::native_x87::NativeF64Bits; 3]) -> Self {
-        Self {
-            x: components[0],
-            y: components[1],
-            z: components[2],
-        }
-    }
-
-    pub const fn native(self) -> [crate::util::native_x87::NativeF64Bits; 3] {
-        [self.x, self.y, self.z]
-    }
-
-    pub fn integer_projection(self) -> ProjectileCoord {
-        let [x, y, z] = ProjectileCollisionMotion::quantized(self.native());
-        ProjectileCoord::new(x, y, z)
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ProjectileTrajectory {
@@ -593,38 +553,6 @@ pub fn resolve_impact_coord(
         };
     }
     coord
-}
-
-/// Ordinary AI compares its binary64 candidate before ftol; the bridge and
-/// cell lookups separately consume the integer coordinate (467494..4677D3).
-#[derive(Debug, Clone, Copy)]
-pub struct ProjectileCollisionMotion {
-    pub candidate: [crate::util::native_x87::NativeF64Bits; 3],
-    pub velocity: [crate::util::native_x87::NativeF64Bits; 3],
-}
-
-impl ProjectileCollisionMotion {
-    pub fn from_coordinate(candidate: ProjectileCoord, velocity: ProjectileVelocity) -> Self {
-        use crate::util::native_x87::NativeF64Bits;
-        Self {
-            candidate: [candidate.x, candidate.y, candidate.z]
-                .map(|value| NativeF64Bits::from_bits(f64::from(value).to_bits())),
-            velocity: velocity.native(),
-        }
-    }
-
-    pub fn candidate_coord(&self) -> ProjectileCoord {
-        let [x, y, z] = Self::quantized(self.candidate);
-        ProjectileCoord::new(x, y, z)
-    }
-
-    pub fn quantized(values: [crate::util::native_x87::NativeF64Bits; 3]) -> [i32; 3] {
-        use crate::util::native_x87::X87Chop53;
-        values.map(|value| {
-            X87Chop53::ftol_i64(X87Chop53::load_f64(value).expect("finite collision input"))
-                .expect("representable collision coordinate") as i32
-        })
-    }
 }
 
 /// Original Bullet AI467666..467778: inverse slope, Elasticity scalar,
@@ -1209,9 +1137,6 @@ pub struct ProjectileSpawn {
 pub struct Projectile {
     id: u64,
     native_unique_id: i32,
-    /// LogicClass membership is reconstructed from the serialized mixed order.
-    #[serde(skip)]
-    in_logic_vector: bool,
     source_id: u64,
     position: ProjectileCoord,
     /// Bullet +134 and +140 are captured by Fire 4686A5/468722 and never
@@ -1287,11 +1212,6 @@ impl Projectile {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn set_in_logic_vector_for_test(&mut self, value: bool) {
-        self.in_logic_vector = value;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
     pub fn set_last_distance_half_for_test(&mut self, value: i32) {
         self.last_distance_half = value;
     }
@@ -1356,23 +1276,12 @@ impl Projectile {
         &mut self.velocity
     }
 
-    /// LogicClass membership: RegisterObject sets it (`0x0055BAC6`),
-    /// UnregisterObject clears it (`0x0055BB27`). Only the logic vector's
-    /// owner writes it, and a load rebuilds it from the saved vector.
-    pub(crate) fn mark_logic_membership(&mut self, member: bool) {
-        self.in_logic_vector = member;
-    }
-
     pub const fn id(&self) -> u64 {
         self.id
     }
 
     pub const fn native_unique_id(&self) -> i32 {
         self.native_unique_id
-    }
-
-    pub const fn in_logic_vector(&self) -> bool {
-        self.in_logic_vector
     }
 
     pub const fn source_id(&self) -> u64 {
@@ -1805,7 +1714,7 @@ impl ProjectileAdvanceResult {
 /// store, which notes it in a touch log.
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProjectileStore {
-    projectiles: crate::util::dense_id_map::DenseIdMap<Projectile>,
+    projectiles: vera20k_sim_storage::sim::dense_id_map::DenseIdMap<Projectile>,
     /// Original process vector89DE18: enrollment order, independently of
     /// Bullet storage/Logic order. Duplicate InitScalable calls append twice.
     scalable_members: Vec<u64>,
@@ -1816,7 +1725,7 @@ pub struct ProjectileStore {
     /// reader: the pointer-expiry listener index. Transient: never saved,
     /// compared or hashed.
     #[serde(skip)]
-    touched: TouchLogs<1>,
+    touched: TouchLog,
 }
 
 impl ProjectileStore {
@@ -1983,11 +1892,6 @@ impl ProjectileStore {
         self.projectiles.iter()
     }
 
-    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (&u64, &mut Projectile)> {
-        self.touched.note_all();
-        self.projectiles.iter_mut()
-    }
-
     pub(crate) fn remove(&mut self, id: u64) -> Option<Projectile> {
         let removed = self.projectiles.remove(&id);
         if removed.is_some() {
@@ -1998,7 +1902,7 @@ impl ProjectileStore {
 
     /// Take the touch log, leaving it empty.
     pub(crate) fn take_touched(&mut self) -> Touched {
-        self.touched.take(0)
+        self.touched.take()
     }
 
     /// BulletClass::LoseTarget468430 changes only +10C. Its world query is
@@ -2102,7 +2006,6 @@ impl ProjectileStore {
             Projectile {
                 id,
                 native_unique_id,
-                in_logic_vector: false,
                 source_id,
                 position: zero,
                 launch_origin: zero,

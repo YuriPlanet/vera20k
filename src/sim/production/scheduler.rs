@@ -53,6 +53,8 @@ pub enum StepPayment {
     InsufficientFunds,
     /// The owning house no longer exists; leave the factory untouched.
     MissingHouse,
+    /// An independent factory is frozen. Preserve its order and timer.
+    FrozenProducer,
 }
 
 /// A factory product that reached final stage during the sweep and is now held
@@ -244,7 +246,10 @@ impl<'a> ProductionFrameSweep<'a> {
         let Some(proposal) = self.pending.take() else {
             return StepOutcome::Idle;
         };
-        if matches!(payment, StepPayment::MissingHouse) {
+        if matches!(
+            payment,
+            StepPayment::MissingHouse | StepPayment::FrozenProducer
+        ) {
             if proposal.is_instant
                 && !proposal.settle_only
                 && let SweepStage::Immediate {
@@ -384,8 +389,8 @@ impl super::factory::CreditWalletTest for CreditWallet {
 }
 
 /// Category ordering when a factory building change triggers queue revalidation.
-/// Under Ares rules, updating `Building` checks `Defense` first and schedules
-/// `Building` behind any follow-up work `Defense` produces.
+/// Ares and the optional gameplay fix recheck defenses first, scheduling
+/// the building queue behind any follow-up work from the defense queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QueueUpdateCategories {
     pub first: ProductionCategory,
@@ -393,8 +398,8 @@ pub struct QueueUpdateCategories {
 }
 
 impl QueueUpdateCategories {
-    pub const fn for_update(ares_form: bool, category: ProductionCategory) -> Self {
-        if ares_form && matches!(category, ProductionCategory::Building) {
+    pub const fn for_update(update_defenses: bool, category: ProductionCategory) -> Self {
+        if update_defenses && matches!(category, ProductionCategory::Building) {
             Self {
                 first: ProductionCategory::Defense,
                 deferred_second: Some(ProductionCategory::Building),

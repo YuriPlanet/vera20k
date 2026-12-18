@@ -1111,6 +1111,7 @@ fn skirmish_spawn_mouse(state: &mut AppState, button: MouseButton, pressed: bool
                 state.match_state.match_presentation.sidebar_layout_spec(),
                 &state.settings,
                 state.match_state.pointer_over_chrome(),
+                &state.match_state.sim_runtime,
             )
             .is_some()
             {
@@ -1218,6 +1219,7 @@ fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
         state.match_state.match_presentation.sidebar_layout_spec(),
         &state.settings,
         state.match_state.pointer_over_chrome(),
+        &state.match_state.sim_runtime,
     )
     .ok_or("VERA:CheatPointAtMap")?;
     // Offline Campaign spawns and spawns targeted at another house route

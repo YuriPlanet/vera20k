@@ -993,6 +993,18 @@ impl RuleSet {
         self.kratos
     }
 
+    /// Kratos DamageText `Awake`: `[AudioVisual] DamageText.Hidden=yes`
+    /// (or its `DamageText.0.` layer) disables the whole display component.
+    #[inline]
+    pub fn kratos_damage_text_disabled(&self) -> bool {
+        self.kratos_damage_text_disabled
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn kratos_damage_text_default(&self) -> &crate::rules::kratos_damage_text::DamageTextData {
+        &self.kratos_damage_text_default
+    }
+
     /// Kratos `[CombatDamage] AllowAIAttackFriendlies=`: whether a computer
     /// house's `TechnoClass::AI_Update` allied-target drop is skipped. False
     /// without the per-game Kratos switch, including under the Off setting.
@@ -1000,6 +1012,41 @@ impl RuleSet {
     pub fn allows_ai_attack_friendlies(&self) -> bool {
         self.kratos_ai_attack_friendlies
             .allows_ai_attack_friendlies(self.kratos())
+    }
+
+    /// Kratos `[CombatDamage] AllowUnitAsBaseNormal=`: whether ordinary
+    /// non-building units may lend base space. False without Kratos.
+    #[inline]
+    pub fn allows_unit_as_base_normal(&self) -> bool {
+        self.kratos_base_normal.allows_unit(self.kratos())
+    }
+
+    /// Kratos `[CombatDamage] AllowJumpjetAsBaseNormal=`: whether jumpjet
+    /// units may lend base space even while moving. False without Kratos.
+    #[inline]
+    pub fn allows_jumpjet_as_base_normal(&self) -> bool {
+        self.kratos_base_normal.allows_jumpjet(self.kratos())
+    }
+
+    /// Kratos `[CombatDamage] AllowStandAsBaseNormal=`: whether Kratos Stand
+    /// objects may lend base space. False without Kratos; VERA has no Stand
+    /// owner yet, so this key is parsed/hashed but admits no providers.
+    #[inline]
+    pub fn allows_stand_as_base_normal(&self) -> bool {
+        self.kratos_base_normal.allows_stand(self.kratos())
+    }
+
+    /// Whether the Kratos mobile-base scans can produce providers at all:
+    /// a global unit/jumpjet switch is on and some non-building type actually
+    /// enables `BaseNormal`.
+    #[inline]
+    pub fn has_mobile_base_normal(&self) -> bool {
+        self.kratos_base_normal
+            .allows_mobile_build_area(self.kratos())
+            && self
+                .object_list
+                .iter()
+                .any(|object| object.category != ObjectCategory::Building && object.base_normal)
     }
 
     /// Whether NPatch plays in this game: its Rules layers or map hold a key
@@ -1186,6 +1233,14 @@ impl RuleSet {
     #[inline]
     pub fn bounds_magnetic_wave_tracking(&self) -> bool {
         self.npatch_fixes() || (self.fixes_original_bugs() && !self.ares)
+    }
+
+    /// Recheck a factory's production queue on temporal freeze and release.
+    /// Ares already does this. The optional gameplay fixes reuse that same
+    /// queue update without enabling any other Ares rules.
+    #[inline]
+    pub fn refreshes_temporal_factories(&self) -> bool {
+        self.ares_form() || self.fixes_original_bugs()
     }
 
     /// Whether a temporal erase pays the attacker only Record_The_Kill's

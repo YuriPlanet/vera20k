@@ -106,7 +106,15 @@ and executes the saved command before it accepts the fixture.
 | `phobos-weapon-firing.sav` | converted from `phobos-drop-pod` | `skirmish` |
 | `phobos-firing-anim.sav` | `phobos-weapon-firing` (converted) | `skirmish` |
 | `phobos-warhead-anim.sav` | `phobos-firing-anim` (converted) | `skirmish` |
-| `kratos-anim-damage.sav` | current writer (converted from `phobos-warhead-anim`) | `skirmish` |
+| `kratos-anim-damage.sav` | `phobos-warhead-anim` (converted) | `skirmish` |
+| `phobos-parasite-grapple.sav` | `kratos-anim-damage` (converted) | `skirmish` |
+| `phobos-jumpjet-overrides.sav` | `phobos-parasite-grapple` (converted) | `skirmish` |
+| `phobos-mind-control-threat-delay.sav` | `phobos-jumpjet-overrides` (converted) | `skirmish` |
+| `phobos-anim-weapon-attach.sav` | `phobos-mind-control-threat-delay` (converted) | `skirmish` |
+| `phobos-anim-crater-detached-report.sav` | `phobos-mind-control-threat-delay` (converted) | `skirmish` |
+| `phobos-anim-weapon-attach-and-crater-detached.sav` | `phobos-anim-weapon-attach` (converted) | `skirmish` |
+| `phobos-shield-transfer-state.sav` | `phobos-anim-weapon-attach-and-crater-detached` (converted) | `skirmish` |
+| `kratos-aircraft-pitch.sav` | `phobos-shield-transfer-state` (converted) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -416,7 +424,77 @@ through the warhead-animation writer's migration, layout `0xF09057D6`. It adds
 `Simulation::warhead_anim_runtime` for per-warhead-type
 `WarheadTypeExt::RemainingAnimCreationInterval` counters. Every earlier world
 converts with count 0 and an empty map, so no animation-creation gate is
-pending. It is the current writer's frozen player save.
+pending.
+
+The `kratos-anim-damage` fixture is the `phobos-warhead-anim` world converted
+through the Kratos anim-damage writer's migration, layout `0xF6CBDF0F`. It adds
+the Kratos `AnimStatus` fields on each saved anim. Every earlier world converts
+with an unstarted clock and false/None creator state.
+
+The `phobos-parasite-grapple` fixture is the `kratos-anim-damage` world
+converted through the Phobos parasite writer's migration, layout `0xEABF04B5`.
+It adds `ProcessedType::warhead_parasite`, retaining each warhead type's
+`Parasite.ParticleSystem`, `Parasite.DisableParticleSystem`,
+`Parasite.CullingTarget` and `Parasite.GrappleAnim` reads, plus
+`NativeRulesRegistryState`'s global `Parasite.DisableParticleSystem` and
+`Parasite.GrappleAnim` values. Every earlier world converts with no overrides,
+the stock `SQDG` grapple animation and the `infantry` culling target.
+
+The `phobos-jumpjet-overrides` fixture is the `phobos-parasite-grapple` world
+converted through the Phobos warhead Jumpjet override writer's migration,
+layout `0xEE1DA9BB`. It adds `ProcessedType::warhead_jumpjet`, retaining each
+warhead type's nine nullable `Jumpjet*` overrides. Every earlier world converts
+with all nine overrides unset, so each lifted target keeps its own TechnoType
+Jumpjet block. It was the current writer's frozen player save until the next
+layout change added another.
+
+The `phobos-mind-control-threat-delay` fixture is the `phobos-jumpjet-overrides`
+world converted through the Phobos mind-control threat-delay writer's migration,
+layout `0x9D4F5675`. It adds `MindControlLink::controlled_threat_frame`, the
+absolute frame through which the victim's original side ignores it as an
+automatic target. Every earlier world converts with zero, no pending delay. It
+was the current writer's frozen player save until later layouts added fields.
+
+The `phobos-anim-weapon-attach` fixture is the `phobos-mind-control-threat-delay`
+world converted through the Phobos animation weapon and attachment writer's
+migration, layout `0xAD359A08`. It adds `AnimObject`'s cached Phobos firepower
+multiplier and attached-animation position mode. Every earlier world converts
+with a multiplier of `1.0` and the `default` position mode. On load, an
+attached animation rederives its position mode from its current type while
+Phobos plays; without Phobos the cached position returns to `default` and the
+multiplier to `1.0`, and an invoker absent from the entity table is cleared
+while its house stays.
+
+The `phobos-anim-crater-detached-report` fixture is the
+`phobos-mind-control-threat-delay` world converted through the Phobos anim
+crater ore destruction and detached report writer's migration, layout
+`0xE42D2EFF`. It adds `AnimTypeReferences::detached_report`, the resolved
+independent `AnimTypeExt::DetachedReport` sound cue. Every earlier world
+converts with `None`, no detached cue.
+
+The `phobos-anim-weapon-attach-and-crater-detached` fixture is the
+`phobos-anim-weapon-attach` world converted through the combined Phobos anim
+writer's migration, layout `0xB77BFB4D`. It carries both the attach fields and
+`detached_report`; every earlier world fills the missing field with its default.
+It was the current writer's frozen player save until the Kratos layout added a
+field.
+
+The `phobos-shield-transfer-state` fixture is the
+`phobos-anim-weapon-attach-and-crater-detached` world converted through the
+shield transfer-state writer's migration, layout `0xECAC4C4A`. It adds
+`ShieldState::attached` (true for shields applied by `Shield.AttachTypes`,
+false for innate `ShieldType=` shields) and `Seldom::saved_shield`, which parks
+a live shield while a type conversion target has no shield. Every earlier world
+fills `attached` with `true`, matching the old writer's hardcoded transfer
+answer, and parks no shield. It was the current writer's frozen player save
+until the Kratos layout added a field.
+
+The `kratos-aircraft-pitch` fixture is the `phobos-shield-transfer-state` world
+converted through the Kratos aircraft-attitude writer's migration, layout
+`0xE752322A`. It adds the optional `GameEntity::kratos_aircraft_attitude`
+record storing a voxel Fly aircraft's pitch, target, location and type id.
+Every earlier world converts with the option absent; the record is also hashed
+into world state when active. It is the current writer's frozen player save.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

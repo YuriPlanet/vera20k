@@ -33,26 +33,22 @@ fn ordinary_anim_no_z_shadow_preserves_holes_depth_and_display_fences() {
         let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
         terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
         let atlas = SpriteAtlas::from_test_pages(vec![
-            crate::render::sprite_atlas::SpriteAtlasPage {
-                texture: batch.create_texture_on_device(
-                    &gpu.device,
-                    &gpu.queue,
-                    &[17, 231, 49, 0, 248, 0, 0, 255],
-                    2,
-                    1,
-                    Some(&[1, 0]),
-                ),
-            },
-            crate::render::sprite_atlas::SpriteAtlasPage {
-                texture: batch.create_texture_on_device(
-                    &gpu.device,
-                    &gpu.queue,
-                    &[248, 0, 0, 255],
-                    1,
-                    1,
-                    Some(&[1]),
-                ),
-            },
+            batch.create_texture_on_device(
+                &gpu.device,
+                &gpu.queue,
+                &[17, 231, 49, 0, 248, 0, 0, 255],
+                2,
+                1,
+                Some(&[1, 0]),
+            ),
+            batch.create_texture_on_device(
+                &gpu.device,
+                &gpu.queue,
+                &[248, 0, 0, 255],
+                1,
+                1,
+                Some(&[1]),
+            ),
         ]);
         let parents = [RenderZPolicy::None, RenderZPolicy::ReadOnly]
             .into_iter()

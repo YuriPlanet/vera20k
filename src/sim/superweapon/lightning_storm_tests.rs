@@ -582,7 +582,11 @@ fn a_strike_damages_a_building() {
 
     strike(&mut sim, &rules, (5, 5), None);
 
-    let (building, core) = sim.substrate.entities.get_with_core(10).expect("building remains");
+    let (building, core) = sim
+        .substrate
+        .entities
+        .get_with_core(10)
+        .expect("building remains");
     assert_eq!(core.health().current(), 50);
     assert!(matches!(
         core.health().compare_ratio(

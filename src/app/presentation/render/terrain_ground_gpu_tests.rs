@@ -35,15 +35,8 @@ fn ground_draw_order_controls_overlapping_atlas_pixels() {
     let shp = SpriteAtlas::from_test_pages(
         [[0, 252, 0, 255], [248, 0, 0, 255], [0, 0, 248, 255]]
             .into_iter()
-            .map(|rgba| crate::render::sprite_atlas::SpriteAtlasPage {
-                texture: batch.create_texture_on_device(
-                    &gpu.device,
-                    &gpu.queue,
-                    &rgba,
-                    1,
-                    1,
-                    Some(&[1]),
-                ),
+            .map(|rgba| {
+                batch.create_texture_on_device(&gpu.device, &gpu.queue, &rgba, 1, 1, Some(&[1]))
             })
             .collect(),
     );
@@ -145,24 +138,8 @@ fn unit_body_shadow_replay(layer: u8, masked: bool, initial_z: u16) {
         }
     }
     let units = UnitAtlas::from_test_pages(vec![
-        crate::render::unit_atlas::UnitAtlasPage {
-            texture: batch.create_unit_atlas_texture_on_device(
-                &gpu.device,
-                &gpu.queue,
-                1,
-                1,
-                &[33],
-            ),
-        },
-        crate::render::unit_atlas::UnitAtlasPage {
-            texture: batch.create_unit_atlas_texture_on_device(
-                &gpu.device,
-                &gpu.queue,
-                6,
-                4,
-                &mask,
-            ),
-        },
+        batch.create_unit_atlas_texture_on_device(&gpu.device, &gpu.queue, 1, 1, &[33]),
+        batch.create_unit_atlas_texture_on_device(&gpu.device, &gpu.queue, 6, 4, &mask),
     ]);
     let palette = crate::assets::pal_file::Palette::from_rgb(|_| [0, 252, 0]);
     let ramps = crate::rules::house_colors::HouseColorRamps::from_schemes(&[]);
@@ -344,17 +321,14 @@ fn tree_transactions_preserve_tmp_shp_voxel_overlap_and_coalesced_order() {
         )
     };
     let overlay = OverlayAtlas::from_test_texture(rgba([80, 180, 80])); // plain1 -> native55aa
-    let shp = SpriteAtlas::from_test_pages(vec![
-        crate::render::sprite_atlas::SpriteAtlasPage {
-            texture: rgba([248, 0, 0]),
-        },
-        crate::render::sprite_atlas::SpriteAtlasPage {
-            texture: rgba([0, 0, 248]),
-        },
-    ]);
-    let units = UnitAtlas::from_test_pages(vec![crate::render::unit_atlas::UnitAtlasPage {
-        texture: batch.create_unit_atlas_texture_on_device(&gpu.device, &gpu.queue, 1, 1, &[33]),
-    }]);
+    let shp = SpriteAtlas::from_test_pages(vec![rgba([248, 0, 0]), rgba([0, 0, 248])]);
+    let units = UnitAtlas::from_test_pages(vec![batch.create_unit_atlas_texture_on_device(
+        &gpu.device,
+        &gpu.queue,
+        1,
+        1,
+        &[33],
+    )]);
     let palette = crate::assets::pal_file::Palette::from_rgb(|_| [0, 252, 0]);
     let ramps = crate::rules::house_colors::HouseColorRamps::from_schemes(&[]);
     let palettes =
@@ -583,19 +557,21 @@ fn offscreen_ordinary_units_neither_fence_nor_split_destination_edits() {
         1,
         Some(&[1]),
     ));
-    let shp = SpriteAtlas::from_test_pages(vec![crate::render::sprite_atlas::SpriteAtlasPage {
-        texture: batch.create_texture_on_device(
-            &gpu.device,
-            &gpu.queue,
-            &[80, 180, 80, 255],
-            1,
-            1,
-            Some(&[1]),
-        ),
-    }]);
-    let units = UnitAtlas::from_test_pages(vec![crate::render::unit_atlas::UnitAtlasPage {
-        texture: batch.create_unit_atlas_texture_on_device(&gpu.device, &gpu.queue, 1, 1, &[0]),
-    }]);
+    let shp = SpriteAtlas::from_test_pages(vec![batch.create_texture_on_device(
+        &gpu.device,
+        &gpu.queue,
+        &[80, 180, 80, 255],
+        1,
+        1,
+        Some(&[1]),
+    )]);
+    let units = UnitAtlas::from_test_pages(vec![batch.create_unit_atlas_texture_on_device(
+        &gpu.device,
+        &gpu.queue,
+        1,
+        1,
+        &[0],
+    )]);
     let palette = crate::assets::pal_file::Palette::from_rgb(|_| [0, 252, 0]);
     let ramps = crate::rules::house_colors::HouseColorRamps::from_schemes(&[]);
     let palettes =

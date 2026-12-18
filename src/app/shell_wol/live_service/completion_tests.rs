@@ -396,6 +396,45 @@ fn a_launchers_game_with_back_to_room_keeps_back_to_room_across_retry() {
 }
 
 #[test]
+fn retirement_finishes_the_match_and_logs_out_only_the_games_own_session() {
+    let now = Instant::now();
+    for spawned in [true, false] {
+        let (mut service, input, output) = control_service(Some("match"));
+        service.spawned = spawned;
+        let stopping = service.stopping.clone();
+        let mut cleanup = OnlineCleanup::default();
+        cleanup.retire(service, now);
+        let acknowledge = |expected: &str| {
+            let Ok(http::Request::Command { id, operation, .. }) = input.try_recv() else {
+                panic!("expected {expected}");
+            };
+            assert_eq!(operation, expected);
+            assert!(!stopping.load(Ordering::Acquire));
+            assert!(input.try_recv().is_err());
+            output
+                .send(http::Response::CommandCompleted { id, operation })
+                .unwrap();
+        };
+        acknowledge("finish");
+        cleanup.poll(now);
+        assert!(matches!(
+            input.try_recv(),
+            Ok(http::Request::HoldMatch(None))
+        ));
+        if !spawned {
+            acknowledge("logout");
+            cleanup.poll(now);
+        }
+        assert!(stopping.load(Ordering::Acquire));
+        assert!(input.try_recv().is_err());
+        assert_eq!(cleanup.logout_acknowledged(), !spawned);
+        drop(output);
+        cleanup.poll(now);
+        assert!(!cleanup.pending());
+    }
+}
+
+#[test]
 fn spawned_exit_cleanup_handles_rematch_pending_abort_resume_and_quick_match() {
     use crate::app::external_launch::ExternalMatchResult;
     use super::match_start::begin_spawned_exit_cleanup;

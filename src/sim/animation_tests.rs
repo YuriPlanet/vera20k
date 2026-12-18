@@ -35,9 +35,13 @@ fn tick_body_frame(
     let due = foot_body_frame_due(
         entity,
         status,
-        crate::sim::movement::FacingClass::default(),
         has_attack_target,
-        rules,
+        crate::sim::movement::motion_query::is_moving_now(
+            entity,
+            crate::sim::movement::FacingClass::default(),
+            rules,
+            binary_frame,
+        ),
         cadence,
         hover_attack,
         deploy_to_land,
@@ -271,9 +275,9 @@ fn retail_drone_firing_counter_and_frames_match_original() {
 fn test_advance_loop_wraps_to_zero() {
     let def = test_def(0, 3, 1, 1, LoopMode::Loop);
     let mut anim: Animation = Animation::new(SequenceKind::Walk);
-    anim.frame_index = 2; // Last frame
+    anim.set_frame_index_for_test(2); // Last frame
     advance_animation(&mut anim, &def, &GameOptions::default());
-    assert_eq!(anim.frame_index, 0, "Should wrap to frame 0");
+    assert_eq!(anim.frame_index(), 0, "Should wrap to frame 0");
 }
 
 /// Production rules and ART readers establish the action records; the class
@@ -384,7 +388,12 @@ fn assert_infantry_pose(
         Some(kind)
     );
     assert!(
-        actor.animation.is_none(),
+        sim.substrate
+            .entities
+            .hot_of(id)
+            .unwrap()
+            .animation()
+            .is_none(),
         "Infantry has no writable presentation clock"
     );
 }
@@ -473,31 +482,33 @@ fn mirage_voxel_unit_shp_layout_does_not_create_a_second_stand_walk_clock() {
         assert!(sim.substrate.entities.get(id).unwrap().is_voxel());
         sim.substrate.entities.set_animation_for_test(
             id,
-            Some(Animation {
-                sequence,
-                frame_index: 3,
-                elapsed_frames: 2,
-                finished: false,
+            Some({
+                let mut animation = Animation::new(sequence);
+                animation.set_frame_index_for_test(3);
+                animation.set_elapsed_frames_for_test(2);
+                animation
             }),
         );
         for now in [0, 4, 100] {
-            assert!(
-                tick_animations(
-                    &mut sim.substrate.entities,
-                    rules.animation_sequences(),
-                    &sim.session.game_options(),
-                    &sim.interner,
-                    now,
-                )
-                .is_empty()
+            tick_non_dying_animations(
+                &mut sim.substrate.entities,
+                &rules,
+                sim.session.game_options(),
+                &sim.interner,
+                now,
             );
-            let actor = sim.substrate.entities.get(id).unwrap();
-            let animation = actor.animation.as_ref().unwrap();
+            let animation = sim
+                .substrate
+                .entities
+                .hot_of(id)
+                .unwrap()
+                .animation()
+                .unwrap();
             assert_eq!(
                 (
-                    animation.sequence,
-                    animation.frame_index,
-                    animation.elapsed_frames
+                    animation.sequence(),
+                    animation.frame_index(),
+                    animation.elapsed_frames()
                 ),
                 (sequence, 3, 2)
             );
@@ -625,6 +636,34 @@ fn raw_infantry_frames_match_whole_original_selector_rows() {
         }
     }
     assert_eq!(compared, 516);
+}
+
+#[test]
+fn invalid_walk_rate_does_not_disable_idle_or_air_steps() {
+    let (mut actor, status) = gsi_13_06_active_shp_unit("DRON", LocomotorKind::Drive);
+    actor.position.set_exact_z_leptons_for_test(Some(256));
+    let due = |moving, rate, air, frame| {
+        foot_body_frame_due(
+            &actor,
+            status,
+            false,
+            moving,
+            FootBodyCadence {
+                walk_rate: rate,
+                idle_rate: 2,
+            },
+            false,
+            false,
+            air,
+            None,
+            frame,
+        )
+    };
+    assert!(!due(true, 0, 0, 2));
+    assert!(due(false, 0, 0, 2));
+    assert!(due(true, 0, 3, 3));
+    assert!(!due(true, 0, 3, 2));
+    assert!(due(true, -1, 0, i32::MIN as u32));
 }
 
 #[test]

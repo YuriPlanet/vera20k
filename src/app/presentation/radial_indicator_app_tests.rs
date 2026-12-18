@@ -819,10 +819,15 @@ fn phobos_radial_indicator_visibility_filters_ally_and_enemy_rings() {
     rules.general.radial_indicator_visibility = AffectedHouse::NONE;
     assert!(!query(&sim, &rules, &[own], 0).is_empty());
 
-    // Stock `0x00456776` calls `HouseClass::IsHumanPlayer`, not the current
-    // player: another human house's ring still draws with Phobos off.
+    // Turning Phobos off restores the local skirmish view. Both houses
+    // are human. Only the current player's selection shows a range ring.
     rules.set_phobos_for_test(false);
+    assert!(query(&sim, &rules, &[british], 0).is_empty());
+    assert!(!query(&sim, &rules, &[own], 0).is_empty());
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(british_house));
     assert!(!query(&sim, &rules, &[british], 0).is_empty());
+    assert!(query(&sim, &rules, &[own], 0).is_empty());
 }
 
 fn enhancer_rules(range: &str, amount: &str, global: bool) -> RuleSet {

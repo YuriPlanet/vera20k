@@ -203,6 +203,36 @@ fn launch_entry() -> Option<String> {
     .filter(|entry| !entry.is_empty())
 }
 
+/// The content decoder a launcher handed over (`VeraActivity.takeContentDecoder`,
+/// a `content_crypt::Handoff` as bytes), read once; none when the activity has
+/// none or no such method.
+fn take_content_decoder() -> Option<Vec<u8>> {
+    with_activity(|env, activity| {
+        let value = match env.call_method(activity, "takeContentDecoder", "()[B", &[]) {
+            Ok(value) => value.l().ok()?,
+            Err(_) => {
+                // An activity of an older launcher has no such method.
+                let _ = env.exception_clear();
+                return None;
+            }
+        };
+        if value.is_null() {
+            return None;
+        }
+        env.convert_byte_array(jni::objects::JByteArray::from(value)).ok()
+    })
+    .flatten()
+    .filter(|bytes| !bytes.is_empty())
+}
+
+/// Installs a handed-over content decoder; a failure is logged, and an
+/// encrypted file then does not open.
+fn install_content_decoder(bytes: &[u8]) -> Result<(), String> {
+    let handoff = vera20k::util::content_crypt::Handoff::read_from(&mut &bytes[..])
+        .map_err(|error| format!("content decoder: {error}"))?;
+    vera20k::app::content_decoder::install(handoff)
+}
+
 /// What the launcher that started this activity asked for
 /// (`VeraActivity.takeRunDir`).
 enum RunRequest {
@@ -438,6 +468,25 @@ fn ime_set_secret(secret: bool) {
         )
         .map(|_| ())
     });
+}
+
+/// `VeraHeadless.nativeSetContentDecoder(handoff)`: the content decoder the
+/// launcher hands over (a `content_crypt::Handoff` as bytes) for the headless
+/// commands this process runs next. Throws a `RuntimeException` when it does
+/// not load.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vera20k_VeraHeadless_nativeSetContentDecoder<'local>(
+    mut env: jni::JNIEnv<'local>,
+    _class: jni::objects::JClass<'local>,
+    handoff: jni::objects::JByteArray<'local>,
+) {
+    let result = env
+        .convert_byte_array(&handoff)
+        .map_err(|error| format!("handoff: {error}"))
+        .and_then(|bytes| install_content_decoder(&bytes));
+    if let Err(message) = result {
+        let _ = env.throw_new("java/lang/RuntimeException", message);
+    }
 }
 
 /// `VeraHeadless.nativeRun(args, workDir)`: one of the launcher's headless
@@ -1132,6 +1181,12 @@ fn android_main(app: AndroidApp) {
 
     let log_path = vera20k::entry::init_logging();
     vera20k::entry::log_banner(log_path.as_deref());
+    // Before anything reads a mod or a map.
+    if let Some(bytes) = take_content_decoder()
+        && let Err(error) = install_content_decoder(&bytes)
+    {
+        log::error!("{error}");
+    }
     if let Err(error) = install_packaged_map(&app) {
         log::warn!("Could not install the packaged skirmish map: {error:#}");
     }

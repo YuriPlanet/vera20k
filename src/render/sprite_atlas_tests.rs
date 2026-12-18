@@ -907,10 +907,7 @@ fn building_palette_groups_survive_refresh_and_palette_texture_growth() {
         let resident = *first.get(&key("A")).unwrap();
         let resident_unit_row = first.palettes.rows.get(&unit.to_rgba_bytes()).copied();
         let old_texture = first.palettes.texture.as_ref().unwrap().0.clone();
-        let old_binding = first.pages[resident.page as usize]
-            .texture
-            .bind_group
-            .clone();
+        let old_binding = first.pages[resident.page as usize].bind_group.clone();
         // Fill real atlas row storage before the late types arrive. B's distinct
         // Ares palette and CELL's terrain palette get high rows; OFF B correctly
         // reuses the already-resident Unit fallback row.
@@ -922,10 +919,7 @@ fn building_palette_groups_survive_refresh_and_palette_texture_growth() {
         }
         first.append_sprites(&gpu.device, &gpu.queue, &batch, Vec::new(), palettes);
         assert_ne!(first.palettes.texture.as_ref().unwrap().0, old_texture);
-        assert_ne!(
-            first.pages[resident.page as usize].texture.bind_group,
-            old_binding
-        );
+        assert_ne!(first.pages[resident.page as usize].bind_group, old_binding);
         let atlas = load(&["A", "B", "MISS", "CELL"], Some(first));
         assert_eq!(
             atlas.get(&key("A")).unwrap().source_palette,
@@ -999,7 +993,7 @@ fn building_palette_groups_survive_refresh_and_palette_texture_growth() {
                 );
                 batch.draw_with_buffer_no_depth(
                     &mut pass,
-                    &atlas.page(entry.page as usize).unwrap().texture,
+                    atlas.pages().get(entry.page as usize).unwrap(),
                     buffer,
                     count,
                 );

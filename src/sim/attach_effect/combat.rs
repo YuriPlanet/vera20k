@@ -44,8 +44,11 @@ use crate::sim::world::gated::LifecycleTestEvents;
 /// Phobos `TechnoExt::CalculateArmorMultipliers` at the receiver hook
 /// (`0x00701966`, `hitAnim = true`): the cached unrestricted product, then
 /// one `RandomDouble` per active restricted effect with the chance, house
-/// and warhead gates; every applied effect multiplies and, when it lists a
-/// `HitAnim`, picks one and spawns it on the target.
+/// and warhead gates; every applied effect multiplies and, when `real_hit` is
+/// true and the effect lists a `HitAnim`, picks one and spawns it on the
+/// target. `real_hit=false` is Phobos `GetCurrentArmorMultiplier`'s read
+/// (used by the Temporal chain hook): chance draws still happen, but the
+/// effect's delay restarts and HitAnim spawns are skipped.
 ///
 /// Native draws each chance before its gates and the pick before the anim
 /// constructor, so a HitAnim's own constructor draws stay between the
@@ -69,7 +72,6 @@ pub(crate) fn attach_effect_armor_multiplier(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
@@ -81,6 +83,7 @@ pub(crate) fn attach_effect_armor_multiplier(
     warhead: Option<crate::sim::intern::InternedId>,
     source_house: Option<crate::sim::intern::InternedId>,
     rules: &crate::rules::ruleset::RuleSet,
+    real_hit: bool,
 ) -> f64 {
     if !rules.phobos() {
         return 1.0;
@@ -111,10 +114,10 @@ pub(crate) fn attach_effect_armor_multiplier(
         .filter(|(_, instance)| instance.is_active(instance.is_self_owned()))
         .filter(|(_, instance)| {
             effects
-                .get(instance.type_index)
+                .get(instance.type_index())
                 .is_some_and(|effect| effect.restricted_armor_multiplier())
         })
-        .map(|(index, instance)| (index, instance.type_index))
+        .map(|(index, instance)| (index, instance.type_index()))
         .collect();
     if restricted.is_empty() {
         return stats.armor;
@@ -137,7 +140,7 @@ pub(crate) fn attach_effect_armor_multiplier(
                     .get(instance_index)
             })
             .map_or_else(crate::sim::timer::CdTimer::default, |instance| {
-                instance.armor_multiplier_timer
+                instance.armor_multiplier_timer()
             });
         if timer.remaining(frame) > 0 {
             continue;
@@ -176,52 +179,51 @@ pub(crate) fn attach_effect_armor_multiplier(
             }
         }
         multiplier *= effect.armor_multiplier;
-        // The real-hit arm starts the per-instance delay before the hit
-        // animation (`TechnoHooks.cpp:573..579`).
-        if effect.armor_multiplier_delay > 0
-            && let Some(instance) = substrate.entities.get_mut(target_id).and_then(|target| {
-                (!target.phobos_attach_effects().is_empty()).then(|| {
-                    target
-                        .phobos_attach_effects_mut()
-                        .instances
-                        .get_mut(instance_index)
-                })?
-            })
-        {
-            instance
-                .armor_multiplier_timer
-                .start(frame, effect.armor_multiplier_delay);
-        }
-        if !effect.armor_multiplier_hit_anim.is_empty() {
-            let pick =
-                rng.next_range_i32_inclusive(0, effect.armor_multiplier_hit_anim.len() as i32 - 1);
-            let name = &effect.armor_multiplier_hit_anim[pick as usize];
-            spawn_attach_effect_hit_anim(
-                object_placement_scope_depth,
-                substrate,
-                interner,
-                terrain_objects,
-                ore_growth_config,
-                ore_growth_state,
-                session,
-                rng,
-                native_unique_ids_slot,
-                lifecycle_test_events,
-                sounds,
-                projectiles,
-                waves,
-                resolved_terrain,
-                shared_cell_dummy,
-                overlay_grid,
-                smudge_grid_slot,
-                dirty_cells,
-                alpha_shapes,
-                target_id,
-                name,
-                world,
-                target_owner,
-                rules,
-            );
+        if real_hit {
+            // The real-hit arm starts the per-instance delay before the hit
+            // animation (`TechnoHooks.cpp:573..579`).
+            if effect.armor_multiplier_delay > 0
+                && let Some(instance) = substrate.entities.get_mut(target_id).and_then(|target| {
+                    (!target.phobos_attach_effects().is_empty()).then(|| {
+                        target
+                            .phobos_attach_effects_mut()
+                            .instance_mut(instance_index)
+                    })?
+                })
+            {
+                instance.start_armor_timer(frame, effect.armor_multiplier_delay);
+            }
+            if !effect.armor_multiplier_hit_anim.is_empty() {
+                let pick = rng
+                    .next_range_i32_inclusive(0, effect.armor_multiplier_hit_anim.len() as i32 - 1);
+                let name = &effect.armor_multiplier_hit_anim[pick as usize];
+                spawn_attach_effect_hit_anim(
+                    object_placement_scope_depth,
+                    substrate,
+                    interner,
+                    terrain_objects,
+                    ore_growth_config,
+                    ore_growth_state,
+                    session,
+                    rng,
+                    native_unique_ids_slot,
+                    lifecycle_test_events,
+                    sounds,
+                    projectiles,
+                    resolved_terrain,
+                    shared_cell_dummy,
+                    overlay_grid,
+                    smudge_grid_slot,
+                    dirty_cells,
+                    alpha_shapes,
+                    target_id,
+                    name,
+                    world,
+                    target_owner,
+                    rules,
+                    Some(&*houses),
+                );
+            }
         }
     }
     multiplier
@@ -313,7 +315,6 @@ fn spawn_attach_effect_hit_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -325,6 +326,7 @@ fn spawn_attach_effect_hit_anim(
     world: crate::sim::anim_class::AnimWorldCoord,
     house: crate::sim::intern::InternedId,
     rules: &crate::rules::ruleset::RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
     let type_name = interner.intern(name);
@@ -346,7 +348,6 @@ fn spawn_attach_effect_hit_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -356,6 +357,7 @@ fn spawn_attach_effect_hit_anim(
         rules,
         descriptor,
         world,
+        houses,
     ) {
         Ok(anim) => {
             substrate.set_anim_owner_house(anim, house);
@@ -695,7 +697,7 @@ impl Simulation {
             if !instance.is_active(instance.is_self_owned()) {
                 continue;
             }
-            let Some(effect) = effects_table.get(instance.type_index) else {
+            let Some(effect) = effects_table.get(instance.type_index()) else {
                 continue;
             };
             if !effect.reflect_damage {
@@ -703,7 +705,8 @@ impl Simulation {
             }
             // `attachEffect->ReflectDamageTimer.InProgress()` skips before the
             // chance draw (`Hooks.ReceiveDamage.cpp:429`).
-            if effect.reflect_damage_delay > 0 && instance.reflect_damage_timer.remaining(frame) > 0
+            if effect.reflect_damage_delay > 0
+                && instance.reflect_damage_timer().remaining(frame) > 0
             {
                 continue;
             }
@@ -742,8 +745,8 @@ impl Simulation {
             }
             let affects = effect.reflect_damage_affects_house;
             let shot = if effect.reflect_damage_use_invoker_as_owner {
-                let invoker = instance.source.and_then(|source| source.invoker);
-                let house = instance.source.and_then(|source| source.invoker_house);
+                let invoker = instance.source().and_then(|source| source.invoker);
+                let house = instance.source().and_then(|source| source.invoker_house);
                 let invoker_house = invoker.and_then(|entity| {
                     self.substrate
                         .entities
@@ -847,12 +850,11 @@ impl Simulation {
                             (!target.phobos_attach_effects().is_empty()).then(|| {
                                 target
                                     .phobos_attach_effects_mut()
-                                    .instances
-                                    .get_mut(instance_index)
+                                    .instance_mut(instance_index)
                             })?
                         })
             {
-                instance.reflect_damage_timer.start(frame, delay);
+                instance.start_reflect_timer(frame, delay);
             }
             self.reflected_warhead = previous;
         }
@@ -943,7 +945,7 @@ impl Simulation {
         let mut shots = Vec::new();
         // The native hook walks every instance, not just active ones.
         for instance in victim.phobos_attach_effects().instances() {
-            let Some(effect) = table.get(instance.type_index) else {
+            let Some(effect) = table.get(instance.type_index()) else {
                 continue;
             };
             if effect.expire_weapon.is_none()
@@ -955,7 +957,7 @@ impl Simulation {
             }
             if effect.cumulative
                 && effect.expire_weapon_cumulative_only_once
-                && !once.insert(instance.type_index)
+                && !once.insert(instance.type_index())
             {
                 continue;
             }
@@ -1040,17 +1042,17 @@ fn remove_attach_effect_type(
     let ignore_cumulative_count_check = stack != 1;
     let mut detached = 0;
     let mut index = 0;
-    while index < list.instances.len() {
+    while index < list.len() {
         if max_count > 0 && detached >= max_count {
             break;
         }
-        if list.instances[index].type_index != type_index {
+        if list.instances()[index].type_index() != type_index {
             index += 1;
             continue;
         }
         detached += 1;
         let active_count = list.active_count(type_index);
-        if let Some(shot) = list.instances[index].expire_weapon_shot(
+        if let Some(shot) = list.instances()[index].expire_weapon_shot(
             effect,
             ExpireWeaponCondition::REMOVE,
             owner,
@@ -1060,11 +1062,15 @@ fn remove_attach_effect_type(
         ) {
             shots.push(shot);
         }
-        if list.instances[index].reset_if_recreatable() {
+        if list
+            .instance_mut(index)
+            .expect("in range")
+            .reset_if_recreatable()
+        {
             index += 1;
             continue;
         }
-        if let Some(anim) = list.instances[index].anim.take() {
+        if let Some(anim) = list.instance_mut(index).expect("in range").take_anim() {
             destroy_anim_with_context(
                 object_placement_scope_depth,
                 substrate,
@@ -1093,7 +1099,7 @@ fn remove_attach_effect_type(
                 rules,
             );
         }
-        list.instances.remove(index);
+        list.remove(index);
         if !effect.cumulative {
             break;
         }
@@ -1245,7 +1251,7 @@ fn apply_attach_effect_info(
                         &owners.interner,
                         &owners.houses,
                         target_id,
-                        instance.source.and_then(|held| held.invoker),
+                        instance.source().and_then(|held| held.invoker),
                         rules,
                     )
                 })
@@ -1303,7 +1309,7 @@ fn apply_attach_effect_info(
         }
         if effect.animation_reset_on_reapply {
             for &refreshed in outcome.refreshed_indices() {
-                if let Some(anim) = list.instances[refreshed].anim.take() {
+                if let Some(anim) = list.instance_mut(refreshed).expect("in range").take_anim() {
                     reset_anims.push(anim);
                 }
             }

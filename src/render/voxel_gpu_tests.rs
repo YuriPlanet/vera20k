@@ -176,10 +176,31 @@ fn retail_paints_match_the_cpu_raster_in_every_orientation() {
         let part = VoxelPart::load(&assets, name, false).unwrap();
         for facing in (0..=255u8).step_by(32) {
             for tilt in [
-                BodyTilt::Fly([0.0, 0.0]),
-                BodyTilt::Fly([0.4, -0.3]),
-                BodyTilt::Fly([2.6, 0.2]),
-                BodyTilt::Fly([3.1, 1.0]),
+                BodyTilt::Fly {
+                    angles: [0.0, 0.0],
+                    aircraft_pitch: 0.0,
+                },
+                BodyTilt::Fly {
+                    angles: [0.4, -0.3],
+                    aircraft_pitch: 0.0,
+                },
+                BodyTilt::Fly {
+                    angles: [2.6, 0.2],
+                    aircraft_pitch: 0.0,
+                },
+                BodyTilt::Fly {
+                    angles: [3.1, 1.0],
+                    aircraft_pitch: 0.0,
+                },
+                BodyTilt::Fly {
+                    angles: [0.4, -0.3],
+                    aircraft_pitch: 0.35,
+                },
+                BodyTilt::FlyNormal {
+                    pitch: 0.25,
+                    roll: 0.2,
+                    aircraft_pitch: -0.4,
+                },
                 BodyTilt::Rocket(1.2),
             ] {
                 let params = VxlRenderParams {
@@ -238,7 +259,7 @@ fn retail_stencils_match_the_cpu_raster() {
         for velocity in [[1, 0, 0], [3, -2, 1], [-1, 4, -3], [0, -5, 2], [2, 2, -4]] {
             let [x, y, z] = velocity;
             let matrix = vxl_raster::projectile_voxel_matrix(
-                crate::sim::projectile::ProjectileVelocity::new(x, y, z),
+                crate::sim::projectile::ProjectileVelocity::new(x, y, z).native(),
             )
             .unwrap();
             let image = vxl_raster::shadow::matrix_image(part.vxl(), matrix, 0, 1.0).unwrap();
@@ -274,7 +295,7 @@ fn retail_stencils_match_the_cpu_raster() {
     let model = VoxelPart::load(&files, "MULTI", false).unwrap();
     let vpl = VplFile::from_bytes(&decode("vpl")).unwrap();
     let matrix = vxl_raster::projectile_voxel_matrix(
-        crate::sim::projectile::ProjectileVelocity::new(3, -2, 1),
+        crate::sim::projectile::ProjectileVelocity::new(3, -2, 1).native(),
     )
     .unwrap();
     let (body, shadow) = crate::render::unit_atlas::UnitModel::render_tumble(

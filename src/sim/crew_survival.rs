@@ -126,7 +126,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
-use crate::sim::world::foot_can_enter;
+
 use crate::sim::world::infantry_unlimbo_position;
 use crate::sim::world::kill_passengers;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
@@ -142,75 +142,13 @@ use crate::util::native_random::unit_draw_threshold;
 use crate::util::native_x87::NativeF64Bits;
 pub(crate) use ares_survivors::ares_survivor_spot;
 
+pub(crate) use vera20k_sim_world::sim::crew_survival_state::{HasBeenCaptured, NoSurvivor};
+
 /// Phase B's in-cell request `(cell.x*256+0x80, cell.y*256+0xA4)`: 36 leptons
 /// south of the centre, inside the 60-lepton centre radius, so
 /// PlaceInfantryInCell takes its centre row draw.
 const SURVIVOR_REQUEST_X: i32 = 0x80;
 const SURVIVOR_REQUEST_Y: i32 = 0xA4;
-
-/// A building's HasBeenCaptured byte, `BuildingClass+0x6E3`. The
-/// BuildingClass constructor clears it (`0x0043B96C`) and every
-/// `BuildingClass::ChangeOwner` sets it (`0x00448723`, [`Self::mark`]). The
-/// survivor count, the survivor roll and the building crew pick read it.
-/// Hashed and persisted (v194).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct HasBeenCaptured {
-    set: bool,
-}
-
-impl HasBeenCaptured {
-    /// The building has changed owner.
-    pub(crate) const fn is_set(self) -> bool {
-        self.set
-    }
-
-    /// `BuildingClass::ChangeOwner`'s write (`0x00448723`).
-    pub(crate) fn mark(&mut self) {
-        self.set = true;
-    }
-
-    /// Install a fixture's byte.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, set: bool) {
-        self.set = set;
-    }
-}
-
-/// A building's NoSurvivor byte, `BuildingClass+0x6E0`. The constructor
-/// clears it (`0x0043B95A`) and DestructionEffects sets it from the killing
-/// ReceiveDamage's IgnoreDefenses (`0x00441EFC..0x00441F0B`, [`Self::mark`]).
-/// With Ares, or under Fix Original Gameplay Bugs, Mission_Selling's stage-1
-/// tail sets it once the sale's survivors are out
-/// (BuildingClass_Mi_Selling_Crew 1005C530, hook 0x44A8A2).
-/// How_Many_Survivors (`0x00451334`), SpawnSurvivors' absorbed passengers
-/// (`0x00442F2A`) and Mission_Selling (`0x0044A4CA`) read it, and the frame CRC
-/// hashes it (`0x00454407`). A building that outlives its killing blow at
-/// Health 0 keeps it for its Update's second SpawnSurvivors (`0x004400D4`).
-/// Hashed and persisted (v453).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct NoSurvivor {
-    set: bool,
-}
-
-impl NoSurvivor {
-    /// No survivor leaves the building.
-    pub(crate) const fn is_set(self) -> bool {
-        self.set
-    }
-
-    /// DestructionEffects' write (`0x00441F0B`).
-    pub(crate) fn mark(&mut self) {
-        self.set = true;
-    }
-
-    /// Install a fixture's byte.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, set: bool) {
-        self.set = set;
-    }
-}
 
 /// The building's foundation cells in `vt+0x108(0)` list order (the order
 /// Phase B walks), from its origin cell.
@@ -967,6 +905,7 @@ impl Simulation {
             // `0x0073835E`: Select (vt+0x14C) inherits the current voice latch.
             techno_select(
                 &mut self.substrate.entities,
+                &self.substrate.spawn_managers,
                 &mut self.substrate.call_follow_ups,
                 &self.interner,
                 &self.session,
@@ -1136,28 +1075,10 @@ impl Simulation {
         let code = match self.map.resolved_terrain.as_ref() {
             Some(terrain) => {
                 let cell = terrain.native_cell_identity((rx as i16, ry as i16));
-                foot_can_enter(
-                    self.playfield_bounds(),
-                    self.object_placement_scope_depth(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
-                    &self.substrate.slave_managers,
-                    &self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &self.fog,
-                    &self.house_alliances,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    self.map.resolved_terrain.as_ref(),
-                    self.map.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
+                self.entry_reads(rules).foot_can_enter(
                     passenger,
                     cell,
                     crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
-                    rules,
                 )
             }
             None => Err("no map cells".into()),
@@ -1328,6 +1249,7 @@ impl Simulation {
             if dying.selected_by_player {
                 techno_select(
                     &mut self.substrate.entities,
+                    &self.substrate.spawn_managers,
                     &mut self.substrate.call_follow_ups,
                     &self.interner,
                     &self.session,

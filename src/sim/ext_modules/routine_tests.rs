@@ -837,7 +837,7 @@ fn attached_routine_respects_cloak_disguise_and_state_hash_neutrality() {
     if let Some(ent) = arena.sim.entity_mut_for_test(mirage) {
         let mut disguise = crate::sim::cloak_disguise::DisguiseRuntime::new(0);
         disguise.acquire(0, None, Some(ru_owner));
-        ent.seldom.disguise = Some(disguise);
+        *ent.disguise_mut_for_test() = disguise;
     }
     let (_, status) = call_action(
         &mut arena.sim,

@@ -16,7 +16,7 @@ use crate::app::types::PaintedAnchors;
 use crate::app::input::entity_pick::SelectionMutation;
 #[cfg(test)]
 use crate::sim::command::Command;
-use crate::sim::selection::SelectAction;
+use crate::app::input::state::SelectAction;
 
 #[cfg(all(test, tests_app_input_d_z))]
 #[path = "area_guard_tests.rs"]
@@ -53,10 +53,10 @@ pub use dev_tools::{
     toggle_debug_pause_flags,
 };
 pub use selection::{
-    CommittedSelection, KeyModifiers, SelectionCtx, apply_selection_action_line_policy,
-    apply_selection_mutation, is_alt_held, is_ctrl_held, is_shift_held,
-    queue_selection_snapshot_command, reconcile_selection_order_after_sim, selected_in_order,
-    selected_stable_ids_in_order, selection_order_for_world, unselect_all,
+    KeyModifiers, SelectionCtx, apply_selection_action_line_policy, apply_selection_mutation,
+    is_alt_held, is_ctrl_held, is_shift_held, queue_selection_snapshot_command,
+    reconcile_selection_order_after_sim, selected_in_order, selected_stable_ids_in_order,
+    selection_order_for_world, unselect_all,
 };
 #[cfg(all(test, tests_app_input_d_z))]
 use selection::{
@@ -257,8 +257,7 @@ pub fn mask_view_for_silo(
 #[cfg(all(test, tests_app_input_d_z))]
 mod drag_tests {
     use super::clamp_tactical_drag_endpoint;
-    use crate::app::input::state::BandBoxState;
-    use crate::sim::selection::SelectAction;
+    use crate::app::input::state::{BandBoxState, SelectAction};
 
     #[test]
     fn item82_captured_drag_live_and_release_endpoints_stop_at_tactical_rect() {

@@ -376,6 +376,17 @@ pub struct WarheadType {
     /// house gains this many credits at every `MapClass::DamageArea` entry
     /// (`0x00489280`, hook `0x489280`). A negative value takes credits away.
     pub show_me_the_money: i32,
+    /// Phobos `WarheadTypeExt::Nonprovocative` (`Valueable<bool>`, default
+    /// false): suppress EVA/radar alerts, AI defense responses, whiner team
+    /// reports and retaliation triggered by this warhead, without changing
+    /// the damage dealt. Read through the Phobos switch and applied only while
+    /// it is on.
+    nonprovocative: bool,
+    /// Phobos `WarheadTypeExt::MindControl_ThreatDelay`
+    /// (`MindControl.ThreatDelay=`, `Nullable<int>`): overrides
+    /// `[General] MindControl.ThreatDelay=` for a victim this warhead captures;
+    /// `Some(0)` disables the delay even when the global is nonzero.
+    mind_control_threat_delay: Option<i32>,
     /// Phobos `WarheadTypeExt::AllowDamageOnSelf` (`Nullable<bool>`): this
     /// warhead may deal damage and damage-adjacent effects to the object that
     /// fired it even when that object's type keeps `DamageSelf=no`.
@@ -434,6 +445,45 @@ pub struct WarheadType {
     /// calculation; `None` keeps the damage. Read in every build and applied
     /// only while the Phobos switch is on.
     rocker_amplitude_override: Option<i32>,
+    /// Phobos `WarheadTypeExt::Temporal.ApplyVersus` (`Nullable<bool>`):
+    /// `Some` overrides `[CombatDamage] Temporal.ApplyVersus`; `None` inherits.
+    temporal_apply_versus: Option<bool>,
+    /// Phobos `WarheadTypeExt::Temporal.ApplyMultiplier` (`Nullable<bool>`):
+    /// `Some` overrides `[CombatDamage] Temporal.ApplyMultiplier`; `None`
+    /// inherits.
+    temporal_apply_multiplier: Option<bool>,
+    /// Phobos `WarheadTypeExt::Psychedelic.StackingMode`
+    /// (`Nullable<PsychedelicStackingMode>`): `Some` overrides
+    /// `[CombatDamage] Psychedelic.StackingMode`; `None` inherits.
+    psychedelic_stacking_mode: Option<crate::rules::phobos_psychedelic::PsychedelicStackingMode>,
+    /// Phobos `WarheadTypeExt::Damage.Deployed` (`Valueable<double>`, default
+    /// 1.0): the multiplier for a deployed Infantry target in the Temporal
+    /// chain hook. Phobos reads its own copy of this Ares-owned key.
+    phobos_damage_deployed: f64,
+    /// Phobos `WarheadTypeExt::Parasite.ParticleSystem`
+    /// (`Nullable<ParticleSystemTypeClass*>`): `Some` names the registered
+    /// ParticleSystem constructed by the non-culling parasite bite, replacing
+    /// `[CombatDamage] DefaultSparkSystem`; `None` inherits the default.
+    /// `<default>`, `none` and `<none>` clear the override; unknown names fail
+    /// the read and retain the prior pass's value. Retained by the ordered
+    /// Process state and projected onto the final RuleSet.
+    parasite_particle_system: Option<String>,
+    /// Phobos `WarheadTypeExt::Parasite.DisableParticleSystem`
+    /// (`Nullable<bool>`): `Some` overrides
+    /// `[CombatDamage] Parasite.DisableParticleSystem`; `None` inherits it.
+    parasite_disable_particle_system: Option<bool>,
+    /// Phobos `WarheadTypeExt::Parasite.CullingTarget`
+    /// (`Valueable<AffectedTarget>`, default `infantry`): the victim classes
+    /// that take the instant-kill culling arm instead of the ordinary bite.
+    parasite_culling_target: crate::rules::phobos_crit::AffectedTarget,
+    /// Phobos `WarheadTypeExt::Parasite.GrappleAnim`
+    /// (`NullableIdx<AnimTypeClass>`): outer `None` inherits
+    /// `[AudioVisual] Parasite.GrappleAnim`; `Some(None)` is an explicit
+    /// `none` (suppresses the animation); `Some(Some(name))` names a registered
+    /// animation. Unknown names fail the read and retain the prior pass's
+    /// value. Retained by the ordered Process state and projected onto the
+    /// final RuleSet.
+    parasite_grapple_anim: Option<Option<String>>,
     /// Phobos `WarheadTypeExt::CombatLightDetailLevel` (`Nullable<int>`): the
     /// lowest game detail level at which this warhead's flash may be created;
     /// `None` inherits `[AudioVisual] CombatLightDetailLevel`.
@@ -461,7 +511,6 @@ pub struct WarheadType {
     pub crit: crate::rules::phobos_crit::CritRules,
     /// Phobos `WarheadTypeExt::Jumpjet*`: overrides for an `IsLocomotor=`
     /// warhead whose installed locomotor is Jumpjet.
-    #[cfg(feature = "phobos")]
     pub jumpjet_override: crate::rules::jumpjet_params::JumpjetOverride,
     /// Phobos `WarheadTypeExt::MindControl_Anim` (`MindControl.Anim=`): the
     /// ring animation this warhead gives a captured object; `None` uses
@@ -498,6 +547,9 @@ pub struct WarheadType {
     /// `GetEffectTypes`/`GetEffectChances`/`AttachFullAirspace` and the
     /// warhead attachment flags (`WarheadTypeExt::TypeData`).
     pub kratos_attach_effect: crate::rules::kratos_attach_effect::KratosAeWarhead,
+    /// Kratos `DamageText.*` resolved against the global `[AudioVisual]`
+    /// settings and this warhead's `InfDeath=` group.
+    pub kratos_damage_text: crate::rules::kratos_damage_text::DamageTextData,
 }
 
 /// Tiberian Sun Firestorm's web keys of one warhead (`docs/en/ts-webs.md`).
@@ -681,6 +733,30 @@ impl WarheadType {
         self.ares_verses.as_ref()
     }
 
+    /// Phobos `Nonprovocative`: true suppresses alerts, AI defense responses and
+    /// retaliation triggered by this warhead (`Ext/WarheadType/Hooks.cpp`).
+    pub fn nonprovocative(&self) -> bool {
+        self.nonprovocative
+    }
+
+    /// Phobos `MindControl.ThreatDelay=`: the per-warhead override; `None`
+    /// falls back to `[General] MindControl.ThreatDelay=`.
+    pub fn mind_control_threat_delay(&self) -> Option<i32> {
+        self.mind_control_threat_delay
+    }
+
+    /// Test-only override for fixtures built from retail rules.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_nonprovocative_for_test(&mut self, value: bool) {
+        self.nonprovocative = value;
+    }
+
+    /// Test-only override for fixtures built from retail rules.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_mind_control_threat_delay_for_test(&mut self, value: Option<i32>) {
+        self.mind_control_threat_delay = value;
+    }
+
     /// Phobos `AllowDamageOnSelf`: `Some` is the authored per-warhead value;
     /// `None` falls back to the `[General]` global.
     pub fn allow_damage_on_self(&self) -> Option<bool> {
@@ -733,6 +809,70 @@ impl WarheadType {
         self.rocker_amplitude_override
     }
 
+    /// Phobos `Temporal.ApplyVersus=`: `None` inherits the global value.
+    pub fn temporal_apply_versus(&self) -> Option<bool> {
+        self.temporal_apply_versus
+    }
+
+    /// Phobos `Temporal.ApplyMultiplier=`: `None` inherits the global value.
+    pub fn temporal_apply_multiplier(&self) -> Option<bool> {
+        self.temporal_apply_multiplier
+    }
+
+    /// Phobos `Psychedelic.StackingMode=`: `None` inherits the global value.
+    pub fn psychedelic_stacking_mode(
+        &self,
+    ) -> Option<crate::rules::phobos_psychedelic::PsychedelicStackingMode> {
+        self.psychedelic_stacking_mode
+    }
+
+    /// Phobos's `Damage.Deployed=` copy used by the Temporal chain hook.
+    pub fn phobos_damage_deployed(&self) -> f64 {
+        self.phobos_damage_deployed
+    }
+
+    /// Phobos `Parasite.ParticleSystem`: a registered particle-system name
+    /// overriding `[CombatDamage] DefaultSparkSystem`, or `None` to inherit.
+    pub fn parasite_particle_system(&self) -> Option<&str> {
+        self.parasite_particle_system.as_deref()
+    }
+
+    /// Phobos `Parasite.DisableParticleSystem`: `Some` is the authored
+    /// per-warhead value; `None` inherits the `[CombatDamage]` global.
+    pub fn parasite_disable_particle_system(&self) -> Option<bool> {
+        self.parasite_disable_particle_system
+    }
+
+    /// Phobos `Parasite.CullingTarget`: victim classes taking the instant-kill
+    /// culling branch. Defaults to `infantry` (the stock infantry check).
+    pub fn parasite_culling_target(&self) -> crate::rules::phobos_crit::AffectedTarget {
+        self.parasite_culling_target
+    }
+
+    /// Phobos `Parasite.GrappleAnim`: `Some(None)` is an explicit `none`,
+    /// `Some(Some(name))` a registered animation, and `None` inherits
+    /// `[AudioVisual] Parasite.GrappleAnim`.
+    pub fn parasite_grapple_anim(&self) -> Option<Option<&str>> {
+        self.parasite_grapple_anim
+            .as_ref()
+            .map(|name| name.as_deref())
+    }
+
+    /// Project the ordered Process state's retained parasite values onto this
+    /// RuleSet warhead.
+    pub(crate) fn project_parasite_state(
+        &mut self,
+        particle_system: Option<String>,
+        disable_particle_system: Option<bool>,
+        culling_target: crate::rules::phobos_crit::AffectedTarget,
+        grapple_anim: Option<Option<String>>,
+    ) {
+        self.parasite_particle_system = particle_system;
+        self.parasite_disable_particle_system = disable_particle_system;
+        self.parasite_culling_target = culling_target;
+        self.parasite_grapple_anim = grapple_anim;
+    }
+
     /// Phobos `CombatLightDetailLevel`: `None` inherits the global value.
     pub fn combat_light_detail_level(&self, global: i32) -> i32 {
         self.combat_light_detail_level.unwrap_or(global)
@@ -757,6 +897,20 @@ impl WarheadType {
 
     /// Parse a WarheadType from a rules.ini section.
     pub fn from_ini_section(id: &str, section: &IniSection) -> Self {
+        Self::from_ini_section_with_kratos_damage_text(
+            id,
+            section,
+            &crate::rules::kratos_damage_text::KratosDamageTextGlobals::default(),
+            None,
+        )
+    }
+
+    pub fn from_ini_section_with_kratos_damage_text(
+        id: &str,
+        section: &IniSection,
+        kratos_damage_text_globals: &crate::rules::kratos_damage_text::KratosDamageTextGlobals,
+        audio_visual: Option<&IniSection>,
+    ) -> Self {
         let (locomotor, locomotor_alias) =
             crate::rules::locomotor_type::resolve_installed_kind_with_alias(
                 section.read_name("Locomotor", 0x80),
@@ -900,6 +1054,12 @@ impl WarheadType {
             show_me_the_money: crate::rules::kratos_switch::kratos_read(|| {
                 section.read_int("ShowMeTheMoney", 0)
             }),
+            nonprovocative: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_bool("Nonprovocative", false)
+            }),
+            mind_control_threat_delay: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("MindControl.ThreatDelay", None)
+            }),
             allow_damage_on_self: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("AllowDamageOnSelf", None)
             }),
@@ -938,6 +1098,26 @@ impl WarheadType {
             rocker_amplitude_override: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_int("Rocker.AmplitudeOverride", None)
             }),
+            temporal_apply_versus: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Temporal.ApplyVersus", None)
+            }),
+            temporal_apply_multiplier: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Temporal.ApplyMultiplier", None)
+            }),
+            psychedelic_stacking_mode: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_psychedelic::read_nullable_stacking_mode(
+                    section,
+                    "Psychedelic.StackingMode",
+                    None,
+                )
+            }),
+            phobos_damage_deployed: crate::rules::phobos_switch::phobos_shared_key_read(|| {
+                section.read_phobos_double("Damage.Deployed", 1.0)
+            }),
+            parasite_particle_system: None,
+            parasite_disable_particle_system: None,
+            parasite_culling_target: crate::rules::phobos_crit::AffectedTarget::INFANTRY,
+            parasite_grapple_anim: None,
             combat_light_detail_level: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_int("CombatLightDetailLevel", None)
             }),
@@ -992,7 +1172,6 @@ impl WarheadType {
             phobos_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimRules::from_section(
                 section,
             ),
-            #[cfg(feature = "phobos")]
             jumpjet_override: crate::rules::jumpjet_params::JumpjetOverride::from_section(section),
             #[cfg(feature = "phobos")]
             // The name resolves at the capture site; an unknown later-layer
@@ -1000,7 +1179,14 @@ impl WarheadType {
             mind_control_anim: section.read_phobos_nullable_with("MindControl.Anim", None, |raw| {
                 Some(raw.to_owned())
             }),
+            kratos_damage_text: kratos_damage_text_globals
+                .for_warhead(audio_visual, section),
         }
+    }
+
+    /// The resolved Kratos `DamageText` configuration of this warhead.
+    pub fn kratos_damage_text(&self) -> &crate::rules::kratos_damage_text::DamageTextData {
+        &self.kratos_damage_text
     }
 }
 
@@ -1513,6 +1699,163 @@ mod tests {
         );
     }
 
+    /// Phobos Temporal and Psychedelic keys: global defaults, nullable
+    /// warhead overrides, the shared Ares `Damage.Deployed` copy, and their
+    /// Phobos-only digest block.
+    #[test]
+    fn warhead_temporal_and_psychedelic_keys_read_through_phobos_switch() {
+        use crate::rules::phobos_psychedelic::PsychedelicStackingMode;
+        use crate::rules::ruleset::RuleSet;
+
+        fn rules(general: &str, global: &str, warhead: &str) -> RuleSet {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\n{general}\n[CombatDamage]\n{global}\n[Warheads]\n0=W\n[W]\n\
+                 {warhead}\n\
+                 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+            )))
+            .expect("warhead temporal/psychedelic fixture")
+        }
+
+        let plain = rules("FixtureOnly=1", "", "");
+        assert!(!plain.phobos());
+        assert!(!plain.combat_damage.temporal_apply_versus);
+        assert!(!plain.combat_damage.temporal_apply_multiplier);
+        assert_eq!(
+            plain.combat_damage.psychedelic_stacking_mode,
+            PsychedelicStackingMode::Override
+        );
+        let stock = plain.warhead("W").unwrap();
+        assert_eq!(stock.temporal_apply_versus(), None);
+        assert_eq!(stock.temporal_apply_multiplier(), None);
+        assert_eq!(stock.psychedelic_stacking_mode(), None);
+        assert_eq!(stock.phobos_damage_deployed(), 1.0);
+
+        let authored = rules(
+            "FixtureOnly=1",
+            "Temporal.ApplyVersus=yes\nTemporal.ApplyMultiplier=yes\n\
+             Psychedelic.StackingMode=add",
+            "Psychedelic=yes\nTemporal.ApplyVersus=no\nTemporal.ApplyMultiplier=yes\n\
+             Psychedelic.StackingMode=max\nDamage.Deployed=2.5",
+        );
+        assert!(authored.phobos(), "new keys open the Phobos switch");
+        assert!(authored.combat_damage.temporal_apply_versus);
+        assert!(authored.combat_damage.temporal_apply_multiplier);
+        assert_eq!(
+            authored.combat_damage.psychedelic_stacking_mode,
+            PsychedelicStackingMode::Add
+        );
+        let warhead = authored.warhead("W").unwrap();
+        assert_eq!(warhead.temporal_apply_versus(), Some(false));
+        assert_eq!(warhead.temporal_apply_multiplier(), Some(true));
+        assert_eq!(
+            warhead.psychedelic_stacking_mode(),
+            Some(PsychedelicStackingMode::Max)
+        );
+        assert_eq!(warhead.phobos_damage_deployed(), 2.5);
+
+        let percent = rules("FixtureOnly=1", "", "Damage.Deployed=200%");
+        assert_eq!(percent.warhead("W").unwrap().phobos_damage_deployed(), 2.0);
+        assert!(
+            !percent.phobos(),
+            "Ares-owned Damage.Deployed alone does not open Phobos"
+        );
+
+        for warhead_reset in [
+            "Temporal.ApplyVersus=<default>\nTemporal.ApplyMultiplier=none\n\
+             Psychedelic.StackingMode=<none>",
+            "Temporal.ApplyVersus=\nTemporal.ApplyMultiplier=\nPsychedelic.StackingMode=bogus",
+        ] {
+            let reset = rules("FixtureOnly=1", "", warhead_reset);
+            let warhead = reset.warhead("W").unwrap();
+            assert_eq!(warhead.temporal_apply_versus(), None);
+            assert_eq!(warhead.temporal_apply_multiplier(), None);
+            assert_eq!(warhead.psychedelic_stacking_mode(), None);
+        }
+        let invalid_global = rules("FixtureOnly=1", "Psychedelic.StackingMode=bogus", "");
+        assert_eq!(
+            invalid_global.combat_damage.psychedelic_stacking_mode,
+            PsychedelicStackingMode::Override
+        );
+        let master_off = rules(
+            "Phobos=no",
+            "Temporal.ApplyVersus=yes\nPsychedelic.StackingMode=add",
+            "Temporal.ApplyMultiplier=yes\nPsychedelic.StackingMode=max",
+        );
+        assert!(!master_off.phobos(), "[General] Phobos=no keeps it off");
+
+        fn digest(rules: &mut RuleSet) -> u64 {
+            rules.source_ini_hash = 0;
+            rules.simulation_config_hash()
+        }
+        let base_general = "Phobos=yes";
+        let base_global = "Temporal.ApplyVersus=yes\nTemporal.ApplyMultiplier=yes\n\
+                           Psychedelic.StackingMode=add";
+        let base_warhead = "Psychedelic=yes\nTemporal.ApplyVersus=no\nTemporal.ApplyMultiplier=no\n\
+                            Psychedelic.StackingMode=max\nDamage.Deployed=2.5";
+        let mut base = rules(base_general, base_global, base_warhead);
+        let base_hash = digest(&mut base);
+        for (name, global, warhead) in [
+            (
+                "global Temporal.ApplyVersus",
+                "Temporal.ApplyVersus=no\nTemporal.ApplyMultiplier=yes\nPsychedelic.StackingMode=add",
+                base_warhead,
+            ),
+            (
+                "global Temporal.ApplyMultiplier",
+                "Temporal.ApplyVersus=yes\nTemporal.ApplyMultiplier=no\nPsychedelic.StackingMode=add",
+                base_warhead,
+            ),
+            (
+                "global Psychedelic.StackingMode",
+                "Temporal.ApplyVersus=yes\nTemporal.ApplyMultiplier=yes\nPsychedelic.StackingMode=multiply",
+                base_warhead,
+            ),
+            (
+                "warhead Temporal.ApplyVersus",
+                base_global,
+                "Psychedelic=yes\nTemporal.ApplyVersus=yes\nTemporal.ApplyMultiplier=no\n\
+                 Psychedelic.StackingMode=max\nDamage.Deployed=2.5",
+            ),
+            (
+                "warhead Temporal.ApplyMultiplier",
+                base_global,
+                "Psychedelic=yes\nTemporal.ApplyVersus=no\nTemporal.ApplyMultiplier=yes\n\
+                 Psychedelic.StackingMode=max\nDamage.Deployed=2.5",
+            ),
+            (
+                "warhead Psychedelic.StackingMode",
+                base_global,
+                "Psychedelic=yes\nTemporal.ApplyVersus=no\nTemporal.ApplyMultiplier=no\n\
+                 Psychedelic.StackingMode=min\nDamage.Deployed=2.5",
+            ),
+            (
+                "warhead Damage.Deployed",
+                base_global,
+                "Psychedelic=yes\nTemporal.ApplyVersus=no\nTemporal.ApplyMultiplier=no\n\
+                 Psychedelic.StackingMode=max\nDamage.Deployed=3",
+            ),
+        ] {
+            let mut changed = rules(base_general, global, warhead);
+            assert_ne!(
+                base_hash,
+                digest(&mut changed),
+                "{name} is part of the Phobos digest"
+            );
+        }
+        let mut off_base = rules("Phobos=no", "", "");
+        let mut off_changed = rules(
+            "Phobos=no",
+            base_global,
+            "Psychedelic=yes\nTemporal.ApplyVersus=yes\nTemporal.ApplyMultiplier=yes\n\
+             Psychedelic.StackingMode=max\nDamage.Deployed=2.5",
+        );
+        assert_eq!(
+            digest(&mut off_base),
+            digest(&mut off_changed),
+            "with Phobos=no the keys stay out of the stock digest"
+        );
+    }
+
     /// Phobos `CombatLightDetailLevel`, `CheckColored`, `CombatLightChance`
     /// and `CLIsBlack`: inherited defaults, per-warhead overrides, the
     /// `%` chance form and the master switch.
@@ -1755,6 +2098,442 @@ mod tests {
         assert_eq!(
             wh.delay_kill_at_max_f64.to_bits(),
             f64::from(7.1_f32).to_bits()
+        );
+    }
+
+    fn parasite_override_rules(
+        general: &str,
+        combat_damage: &str,
+        audio_visual: &str,
+        warhead: &str,
+    ) -> crate::rules::ruleset::RuleSet {
+        crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\n{general}\n\
+             [CombatDamage]\n{combat_damage}\n\
+             [AudioVisual]\n{audio_visual}\n\
+             [ParticleSystems]\n0=SPARKS\n1=CUSTOM\n[SPARKS]\n[CUSTOM]\n\
+             [Animations]\n0=SQDG\n1=GLOBAL_G\n2=WH_G\n\
+             [Warheads]\n0=W\n[W]\nParasite=yes\n{warhead}\n\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+        )))
+        .expect("parasite override fixture")
+    }
+
+    /// Phobos parasite keys: the warhead's nullable particle, disable, culling
+    /// and grapple values override `[CombatDamage]` / `[AudioVisual]`, while
+    /// `[General] Phobos=no` restores every stock arm.
+    #[test]
+    fn parasite_overrides_read_through_phobos_switch() {
+        use crate::rules::phobos_crit::AffectedTarget;
+
+        let rules = parasite_override_rules(
+            "Phobos=yes",
+            "DefaultSparkSystem=SPARKS\nParasite.DisableParticleSystem=yes",
+            "Parasite.GrappleAnim=GLOBAL_G",
+            "Parasite.ParticleSystem=CUSTOM\nParasite.DisableParticleSystem=no\n\
+             Parasite.CullingTarget=units,infantry\nParasite.GrappleAnim=WH_G",
+        );
+        assert!(rules.phobos());
+        assert_eq!(
+            rules.general.parasite_grapple_anim,
+            Some(Some("GLOBAL_G".to_string()))
+        );
+        let warhead = rules.warhead("W").unwrap();
+        assert_eq!(warhead.parasite_particle_system(), Some("CUSTOM"));
+        assert_eq!(warhead.parasite_disable_particle_system(), Some(false));
+        assert_eq!(
+            warhead.parasite_culling_target().bits(),
+            AffectedTarget::UNIT.bits() | AffectedTarget::INFANTRY.bits()
+        );
+        assert_eq!(warhead.parasite_grapple_anim(), Some(Some("WH_G")));
+        assert_eq!(rules.parasite_particle_system_for(warhead), Some("CUSTOM"));
+        assert!(!rules.parasite_disable_particle_system_for(warhead));
+        assert_eq!(
+            rules.parasite_culling_target_for(warhead).bits(),
+            AffectedTarget::UNIT.bits() | AffectedTarget::INFANTRY.bits()
+        );
+        assert_eq!(rules.parasite_grapple_anim_for(warhead), Some("WH_G"));
+
+        let inherited = parasite_override_rules(
+            "Phobos=yes",
+            "DefaultSparkSystem=SPARKS\nParasite.DisableParticleSystem=yes",
+            "Parasite.GrappleAnim=GLOBAL_G",
+            "",
+        );
+        let warhead = inherited.warhead("W").unwrap();
+        assert_eq!(warhead.parasite_particle_system(), None);
+        assert_eq!(
+            inherited.parasite_particle_system_for(warhead),
+            Some("SPARKS")
+        );
+        assert!(inherited.parasite_disable_particle_system_for(warhead));
+        assert_eq!(
+            inherited.parasite_culling_target_for(warhead),
+            AffectedTarget::INFANTRY
+        );
+        assert_eq!(
+            inherited.parasite_grapple_anim_for(warhead),
+            Some("GLOBAL_G")
+        );
+
+        let cleared = parasite_override_rules(
+            "Phobos=yes",
+            "DefaultSparkSystem=SPARKS\nParasite.DisableParticleSystem=yes",
+            "Parasite.GrappleAnim=GLOBAL_G",
+            "Parasite.DisableParticleSystem=<default>\nParasite.GrappleAnim=none",
+        );
+        let warhead = cleared.warhead("W").unwrap();
+        assert_eq!(warhead.parasite_disable_particle_system(), None);
+        assert!(cleared.parasite_disable_particle_system_for(warhead));
+        assert_eq!(warhead.parasite_grapple_anim(), Some(None));
+        assert_eq!(cleared.parasite_grapple_anim_for(warhead), None);
+
+        let off = parasite_override_rules(
+            "Phobos=no",
+            "DefaultSparkSystem=SPARKS\nParasite.DisableParticleSystem=yes",
+            "Parasite.GrappleAnim=GLOBAL_G",
+            "Parasite.ParticleSystem=CUSTOM\nParasite.DisableParticleSystem=no\n\
+             Parasite.CullingTarget=units\nParasite.GrappleAnim=none",
+        );
+        assert!(!off.phobos());
+        let warhead = off.warhead("W").unwrap();
+        assert_eq!(
+            off.parasite_culling_target_for(warhead),
+            AffectedTarget::INFANTRY
+        );
+        assert!(!off.parasite_disable_particle_system_for(warhead));
+        assert_eq!(off.parasite_particle_system_for(warhead), Some("SPARKS"));
+        assert_eq!(off.parasite_grapple_anim_for(warhead), Some("SQDG"));
+    }
+
+    /// Unknown type references fail their read, `<default>` clears a nullable
+    /// particle system, and `none` suppresses the grapple animation; every
+    /// parasite key opens the Phobos switch on its own.
+    #[test]
+    fn parasite_reference_parsing_and_switch_openers() {
+        use crate::rules::phobos_crit::AffectedTarget;
+
+        let unknown = parasite_override_rules(
+            "Phobos=yes",
+            "DefaultSparkSystem=SPARKS",
+            "Parasite.GrappleAnim=MISSING",
+            "Parasite.ParticleSystem=MISSING\nParasite.GrappleAnim=MISSING\n\
+             Parasite.CullingTarget=units,bogus",
+        );
+        let warhead = unknown.warhead("W").unwrap();
+        assert_eq!(warhead.parasite_particle_system(), None);
+        assert_eq!(
+            unknown.parasite_particle_system_for(warhead),
+            Some("SPARKS")
+        );
+        assert_eq!(warhead.parasite_grapple_anim(), None);
+        assert_eq!(unknown.general.parasite_grapple_anim, None);
+        assert_eq!(unknown.parasite_grapple_anim_for(warhead), Some("SQDG"));
+        assert_eq!(
+            warhead.parasite_culling_target(),
+            AffectedTarget::INFANTRY,
+            "a list with an unrecognised token fails as a whole"
+        );
+
+        let cleared = parasite_override_rules(
+            "Phobos=yes",
+            "DefaultSparkSystem=SPARKS",
+            "Parasite.GrappleAnim=none",
+            "Parasite.ParticleSystem=<default>\nParasite.GrappleAnim=<default>",
+        );
+        let warhead = cleared.warhead("W").unwrap();
+        assert_eq!(warhead.parasite_particle_system(), None);
+        assert_eq!(
+            cleared.parasite_particle_system_for(warhead),
+            Some("SPARKS")
+        );
+        assert_eq!(warhead.parasite_grapple_anim(), None);
+        assert_eq!(cleared.general.parasite_grapple_anim, Some(None));
+        assert_eq!(cleared.parasite_grapple_anim_for(warhead), None);
+
+        for (combat_damage, audio_visual, warhead) in [
+            ("Parasite.DisableParticleSystem=yes", "", ""),
+            ("", "Parasite.GrappleAnim=GLOBAL_G", ""),
+            ("", "", "Parasite.DisableParticleSystem=yes"),
+            ("", "", "Parasite.ParticleSystem=CUSTOM"),
+            ("", "", "Parasite.CullingTarget=units"),
+            ("", "", "Parasite.GrappleAnim=WH_G"),
+        ] {
+            let rules =
+                parasite_override_rules("FixtureOnly=1", combat_damage, audio_visual, warhead);
+            assert!(
+                rules.phobos(),
+                "each parasite key must open the Phobos switch: {combat_damage} {audio_visual} {warhead}"
+            );
+        }
+    }
+
+    /// The ordered rules passes keep each live parasite value when a later
+    /// layer supplies a token the Phobos reader rejects (or an ignored
+    /// `<default>` for the nullable index).
+    #[test]
+    fn parasite_layers_keep_earlier_values_on_rejected_later_reads() {
+        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+        use crate::rules::phobos_crit::AffectedTarget;
+        use crate::rules::ruleset::RuleSet;
+
+        let base = IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [AudioVisual]\nParasite.GrappleAnim=GLOBAL_G\n\
+             [CombatDamage]\nDefaultSparkSystem=SPARKS\nParasite.DisableParticleSystem=yes\n\
+             [ParticleSystems]\n0=SPARKS\n1=CUSTOM\n[SPARKS]\n[CUSTOM]\n\
+             [Animations]\n0=SQDG\n1=GLOBAL_G\n2=WH_G\n\
+             [Warheads]\n0=W\n[W]\nParasite=yes\n\
+             Parasite.ParticleSystem=CUSTOM\nParasite.DisableParticleSystem=no\n\
+             Parasite.CullingTarget=units\nParasite.GrappleAnim=WH_G\n\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        let mut layers = RulesLayerStack::new(base);
+        layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str(
+                "[AudioVisual]\nParasite.GrappleAnim=MISSING\n\
+                 [CombatDamage]\nParasite.DisableParticleSystem=bogus\n\
+                 [W]\nParasite.ParticleSystem=MISSING\n\
+                 Parasite.DisableParticleSystem=bogus\n\
+                 Parasite.CullingTarget=units,bogus\nParasite.GrappleAnim=MISSING\n",
+            ),
+        );
+        layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str(
+                "[AudioVisual]\nParasite.GrappleAnim=<default>\n\
+                 [CombatDamage]\nParasite.DisableParticleSystem=bogus\n\
+                 [W]\nParasite.ParticleSystem=MISSING\n\
+                 Parasite.DisableParticleSystem=bogus\n\
+                 Parasite.CullingTarget=<default>\nParasite.GrappleAnim=<default>\n",
+            ),
+        );
+        let rules = RuleSet::from_rules_layers(&layers).expect("layered parasite rules");
+        assert!(rules.phobos());
+        assert_eq!(
+            rules.general.parasite_grapple_anim,
+            Some(Some("GLOBAL_G".to_owned()))
+        );
+        assert!(rules.combat_damage.parasite_disable_particle_system);
+        let warhead = rules.warhead("W").unwrap();
+        assert_eq!(warhead.parasite_particle_system(), Some("CUSTOM"));
+        assert_eq!(warhead.parasite_disable_particle_system(), Some(false));
+        assert_eq!(
+            warhead.parasite_culling_target().bits(),
+            AffectedTarget::UNIT.bits()
+        );
+        assert_eq!(warhead.parasite_grapple_anim(), Some(Some("WH_G")));
+    }
+
+    /// A later layer's `none`/`<default>` clears only the nullable fields that
+    /// Phobos clears, while an ignored `<default>` on a `NullableIdx` keeps the
+    /// earlier animation.
+    #[test]
+    fn parasite_layers_clear_nullables_and_explicit_none_through_phobos_reads() {
+        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+        use crate::rules::phobos_crit::AffectedTarget;
+        use crate::rules::ruleset::RuleSet;
+
+        let base = IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [AudioVisual]\nParasite.GrappleAnim=GLOBAL_G\n\
+             [CombatDamage]\nDefaultSparkSystem=SPARKS\nParasite.DisableParticleSystem=yes\n\
+             [ParticleSystems]\n0=SPARKS\n1=CUSTOM\n[SPARKS]\n[CUSTOM]\n\
+             [Animations]\n0=SQDG\n1=GLOBAL_G\n2=WH_G\n\
+             [Warheads]\n0=W\n[W]\nParasite=yes\n\
+             Parasite.ParticleSystem=CUSTOM\nParasite.DisableParticleSystem=no\n\
+             Parasite.CullingTarget=units\nParasite.GrappleAnim=WH_G\n\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        let mut layers = RulesLayerStack::new(base);
+        layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str(
+                "[AudioVisual]\nParasite.GrappleAnim=<default>\n\
+                 [CombatDamage]\nParasite.DisableParticleSystem=no\n\
+                 [W]\nParasite.ParticleSystem=none\n\
+                 Parasite.DisableParticleSystem=<default>\n\
+                 Parasite.CullingTarget=none\nParasite.GrappleAnim=none\n",
+            ),
+        );
+        let rules = RuleSet::from_rules_layers(&layers).expect("layered parasite clears");
+        assert!(rules.phobos());
+        assert_eq!(
+            rules.general.parasite_grapple_anim,
+            Some(Some("GLOBAL_G".to_owned()))
+        );
+        assert!(!rules.combat_damage.parasite_disable_particle_system);
+        let warhead = rules.warhead("W").unwrap();
+        assert_eq!(warhead.parasite_particle_system(), None);
+        assert_eq!(rules.parasite_particle_system_for(warhead), Some("SPARKS"));
+        assert_eq!(warhead.parasite_disable_particle_system(), None);
+        assert!(!rules.parasite_disable_particle_system_for(warhead));
+        assert_eq!(
+            warhead.parasite_culling_target().bits(),
+            AffectedTarget::NONE.bits()
+        );
+        assert_eq!(
+            rules.parasite_culling_target_for(warhead).bits(),
+            AffectedTarget::NONE.bits()
+        );
+        assert_eq!(warhead.parasite_grapple_anim(), Some(None));
+        assert_eq!(rules.parasite_grapple_anim_for(warhead), None);
+
+        let mut global_layers = RulesLayerStack::new(IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [AudioVisual]\nParasite.GrappleAnim=GLOBAL_G\n\
+             [Animations]\n0=SQDG\n1=GLOBAL_G\n\
+             [Warheads]\n0=W\n[W]\n",
+        ));
+        global_layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str("[AudioVisual]\nParasite.GrappleAnim=none\n"),
+        );
+        let global =
+            RuleSet::from_rules_layers(&global_layers).expect("layered global grapple clear");
+        assert_eq!(global.general.parasite_grapple_anim, Some(None));
+        assert_eq!(
+            global.parasite_grapple_anim_for(global.warhead("W").unwrap()),
+            None
+        );
+    }
+
+    use crate::rules::ruleset::RuleSet;
+
+    fn jumpjet_override_rules(general: &str, extra: &str) -> RuleSet {
+        let ini = IniFile::from_str(&format!(
+            "[General]\n{general}\n\
+             [Warheads]\n0=W\n[W]\nIsLocomotor=yes\nLocomotor=Jumpjet\n\
+             JumpjetTurnRate=9\nJumpjetSpeed=33\nJumpjetClimb=7.5\n\
+             JumpjetCrash=11\nJumpjetHeight=900\nJumpjetAccel=3.5\n\
+             JumpjetWobbles=.5\nJumpjetNoWobbles=yes\nJumpjetDeviation=77\n\
+             {extra}\n\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+        ));
+        RuleSet::from_ini(&ini).unwrap()
+    }
+
+    #[test]
+    fn jumpjet_overrides_read_through_phobos_switch() {
+        let rules = jumpjet_override_rules("Phobos=yes", "");
+        assert!(rules.phobos());
+        let overrides = rules.warhead("W").unwrap().jumpjet_override;
+        assert_eq!(overrides.turn_rate, Some(9));
+        assert_eq!(overrides.speed, Some(33));
+        assert_eq!(overrides.climb, Some(7.5));
+        assert_eq!(overrides.crash, Some(11.0));
+        assert_eq!(overrides.height, Some(900));
+        assert_eq!(overrides.accel, Some(3.5));
+        assert_eq!(overrides.wobbles, Some(0.5));
+        assert_eq!(overrides.no_wobbles, Some(true));
+        assert_eq!(overrides.deviation, Some(77));
+
+        let auto = RuleSet::from_ini(&IniFile::from_str(
+            "[Warheads]\n0=W\n[W]\nJumpjetSpeed=31\n",
+        ))
+        .unwrap();
+        assert!(
+            auto.phobos(),
+            "a Jumpjet override key opens the Phobos switch"
+        );
+        assert_eq!(auto.warhead("W").unwrap().jumpjet_override.speed, Some(31));
+
+        let off = jumpjet_override_rules("Phobos=no", "");
+        assert!(!off.phobos());
+        assert_eq!(
+            off.warhead("W").unwrap().jumpjet_override,
+            crate::rules::jumpjet_params::JumpjetOverride::default(),
+            "with Phobos off the target type's own Jumpjet block stands"
+        );
+    }
+
+    #[test]
+    fn jumpjet_override_layers_retain_rejected_values_and_clear_defaults() {
+        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+
+        let base = IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [Warheads]\n0=W\n[W]\nIsLocomotor=yes\nLocomotor=Jumpjet\n\
+             JumpjetTurnRate=9\nJumpjetSpeed=33\nJumpjetClimb=7.5\n\
+             JumpjetCrash=11\nJumpjetHeight=900\nJumpjetAccel=3.5\n\
+             JumpjetWobbles=.5\nJumpjetNoWobbles=yes\nJumpjetDeviation=77\n\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        let mut layers = RulesLayerStack::new(base);
+        layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str(
+                "[W]\nJumpjetTurnRate=bad\nJumpjetSpeed=bad\nJumpjetClimb=bad\n\
+                 JumpjetCrash=bad\nJumpjetHeight=bad\nJumpjetAccel=bad\n\
+                 JumpjetWobbles=bad\nJumpjetNoWobbles=bad\nJumpjetDeviation=bad\n",
+            ),
+        );
+        let rules = RuleSet::from_rules_layers(&layers).expect("layered jumpjet rejects");
+        let retained = rules.warhead("W").unwrap().jumpjet_override;
+        assert_eq!(retained.turn_rate, Some(9));
+        assert_eq!(retained.speed, Some(33));
+        assert_eq!(retained.climb, Some(7.5));
+        assert_eq!(retained.crash, Some(11.0));
+        assert_eq!(retained.height, Some(900));
+        assert_eq!(retained.accel, Some(3.5));
+        assert_eq!(retained.wobbles, Some(0.5));
+        assert_eq!(retained.no_wobbles, Some(true));
+        assert_eq!(retained.deviation, Some(77));
+
+        layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str(
+                "[W]\nJumpjetSpeed=<default>\nJumpjetHeight=<default>\n\
+                 JumpjetNoWobbles=<default>\nJumpjetDeviation=<default>\n",
+            ),
+        );
+        let cleared = RuleSet::from_rules_layers(&layers).expect("layered jumpjet clears");
+        let overrides = cleared.warhead("W").unwrap().jumpjet_override;
+        assert_eq!(overrides.turn_rate, Some(9));
+        assert_eq!(overrides.speed, None);
+        assert_eq!(overrides.height, None);
+        assert_eq!(overrides.no_wobbles, None);
+        assert_eq!(overrides.deviation, None);
+        assert_eq!(overrides.climb, Some(7.5));
+        assert_eq!(overrides.crash, Some(11.0));
+        assert_eq!(overrides.accel, Some(3.5));
+        assert_eq!(overrides.wobbles, Some(0.5));
+    }
+
+    /// The parasite settings add a Phobos-only digest block: changing a value
+    /// changes the hash while the switch is on, and keys ignored under
+    /// `[General] Phobos=no` leave the stock digest untouched.
+    #[test]
+    fn parasite_settings_enter_the_digest_only_while_phobos_is_on() {
+        let mut custom = parasite_override_rules(
+            "Phobos=yes",
+            "",
+            "",
+            "Parasite.ParticleSystem=CUSTOM\nParasite.CullingTarget=units\n\
+             Parasite.GrappleAnim=WH_G",
+        );
+        let mut plain = parasite_override_rules("Phobos=yes", "", "", "");
+        custom.source_ini_hash = 0;
+        plain.source_ini_hash = 0;
+        assert_ne!(
+            custom.simulation_config_hash(),
+            plain.simulation_config_hash()
+        );
+
+        let mut off_custom = parasite_override_rules(
+            "Phobos=no",
+            "",
+            "",
+            "Parasite.ParticleSystem=CUSTOM\nParasite.CullingTarget=units\n\
+             Parasite.GrappleAnim=WH_G",
+        );
+        let mut off_plain = parasite_override_rules("Phobos=no", "", "", "");
+        off_custom.source_ini_hash = 0;
+        off_plain.source_ini_hash = 0;
+        assert_eq!(
+            off_custom.simulation_config_hash(),
+            off_plain.simulation_config_hash()
         );
     }
 

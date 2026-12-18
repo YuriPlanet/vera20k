@@ -132,6 +132,16 @@ module_attach_routines: "module-attach-routines", 0xA335_AD26, Skirmish;
     phobos_firing_anim: "phobos-firing-anim", 0xF102_E7F2, Skirmish;
     phobos_warhead_anim: "phobos-warhead-anim", 0xF090_57D6, Skirmish;
     kratos_anim_damage: "kratos-anim-damage", 0xF6CB_DF0F, Skirmish;
+    phobos_parasite: "phobos-parasite-grapple", 0xEABF_04B5, Skirmish;
+    phobos_jumpjet: "phobos-jumpjet-overrides", 0xEE1D_A9BB, Skirmish;
+    phobos_mind_control_threat_delay: "phobos-mind-control-threat-delay", 0x9D4F_5675, Skirmish;
+    phobos_anim_weapon_attach: "phobos-anim-weapon-attach", 0xAD35_9A08, Skirmish;
+    phobos_anim_crater_detached_report:
+        "phobos-anim-crater-detached-report", 0xE42D_2EFF, Skirmish;
+    phobos_anim_weapon_attach_and_crater_detached:
+        "phobos-anim-weapon-attach-and-crater-detached", 0xB77B_FB4D, Skirmish;
+    phobos_shield_transfer_state: "phobos-shield-transfer-state", 0xECAC_4C4A, Skirmish;
+    kratos_aircraft_pitch: "kratos-aircraft-pitch", 0xE752_322A, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
@@ -708,6 +718,10 @@ fn resume_player_file(
             // Two deployment keys default to yes: reverse-on-undeploy and the
             // unit drawer, each a one-byte bincode bool.
             let deploy_anim_yes: &[u8] = &[1];
+            // The Phobos parasite read state defaults to `CullingTarget=infantry`.
+            let parasite_default: &[u8] = &[0, 0, 8, 0];
+            // The Phobos Jumpjet override read state defaults to nine `None`s.
+            let jumpjet_default: &[u8] = &[0; 9];
             // Each new field reads as zeros, except the audited non-zero
             // constructor fills: an unstarted clock, a Phobos `[CrateRules]`
             // default (`UnitCrateVehicleCap=50`, `FreeMCV.CreditsThreshold=1500`),
@@ -722,6 +736,8 @@ fn resume_player_file(
                         || fill == timer_blink_color_five
                         || fill == missing_cameo_stock
                         || fill == deploy_anim_yes
+                        || fill == parasite_default
+                        || fill == jumpjet_default
                         || fill.iter().all(|&byte| byte == 0),
                     "conversion inserted unaudited fill {fill:02X?}"
                 );

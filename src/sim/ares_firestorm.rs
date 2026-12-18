@@ -29,7 +29,6 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::bridge_state::BridgeRuntimeState;
-use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::install_ares_firewall_anim;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::EntityDamageEvent;
@@ -58,7 +57,6 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
@@ -80,15 +78,14 @@ use crate::sim::world::rebuild_dynamic_navigation_full;
 use crate::sim::world::{CallFollowUp, Teardown};
 use crate::sim::world::{FrameEffects, Simulation};
 
+pub(crate) use vera20k_sim_world::sim::ares_firestorm_state::FirestormWallFrame;
+
 /// Building+0x584 (Special) holds the powered anim, Building+0x588
 /// (SpecialTwo) the flicker.
 const ACTIVE_ANIM_SLOT: u8 = 10;
 const IDLE_ANIM_SLOT: u8 = 11;
 /// The powered frames follow the 32 unpowered ones.
 const ACTIVE_FRAME_OFFSET: u32 = 32;
-/// A straight piece (connected north and south, or east and west) shows
-/// neither anim.
-const STRAIGHT_PIECES: [u32; 2] = [0b0101, 0b1010];
 /// The four straight `0x0089F688` directions GetNeighbourCell visits:
 /// north, east, south and west, bit `direction / 2` of the connections.
 const STRAIGHT_DIRECTIONS: [usize; 4] = [0, 2, 4, 6];
@@ -134,42 +131,6 @@ impl FirestormHouses {
             std::hash::Hash::hash(b"ares-firestorm-houses-v1", hasher);
             std::hash::Hash::hash(&self.active, hasher);
         }
-    }
-}
-
-/// BuildingClass::FirestormWallFrame (`+0x61C`, constructor 0) of an Ares
-/// firestorm wall section: its four connections (bit `direction / 2` for a
-/// same-House section north, east, south or west) plus 32 while powered.
-/// Only [`Simulation::ares_update_firewall`] writes it; the body draw reads
-/// it ([`ares_static_image_frame`]).
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
-)]
-#[serde(transparent)]
-pub(crate) struct FirestormWallFrame(u32);
-
-impl FirestormWallFrame {
-    pub(crate) fn frame(self) -> u32 {
-        self.0
-    }
-
-    pub(crate) fn is_zero(self) -> bool {
-        self.0 == 0
-    }
-
-    fn connections(self) -> u32 {
-        self.0 & 0xF
-    }
-
-    fn is_straight(self) -> bool {
-        STRAIGHT_PIECES.contains(&self.connections())
-    }
-
-    /// UpdateFirewall's frame store (`10013280`): true when it changed.
-    fn store(&mut self, frame: u32) -> bool {
-        let changed = self.0 != frame;
-        self.0 = frame;
-        changed
     }
 }
 
@@ -573,7 +534,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -585,6 +545,7 @@ impl Simulation {
                     coord,
                     0,
                     1,
+                    Some(&self.houses),
                 ) {
                     install_ares_firewall_anim(
                         &mut self.substrate.entities,
@@ -632,7 +593,6 @@ impl Simulation {
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
                         &mut self.projectiles,
-                        &mut self.waves,
                         &mut self.map.resolved_terrain,
                         &self.map.shared_cell_dummy,
                         &mut self.map.overlay_grid,
@@ -644,6 +604,7 @@ impl Simulation {
                         coord,
                         1,
                         0,
+                        Some(&self.houses),
                     ) {
                         self.fog.inherit_object_fog(id, anim);
                         install_ares_firewall_anim(
@@ -656,19 +617,7 @@ impl Simulation {
                     }
                 }
             } else if has_anim {
-                clear_building_anim_slot(
-                    &mut self.substrate,
-                    &mut self.terrain_objects,
-                    &mut self.fog,
-                    &mut self.sound_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    &mut self.expiry_listeners,
-                    self.map.smudge_grid.as_ref(),
-                    &mut self.alpha_shapes,
-                    id,
-                    ACTIVE_ANIM_SLOT,
-                );
+                self.clear_building_anim_slot(id, ACTIVE_ANIM_SLOT);
             }
         }
         if active {
@@ -702,9 +651,12 @@ fn ares_firewall_flags(
         let Some(neighbour) = ares_cell_building(occupancy, terrain, x + dx, y + dy) else {
             continue;
         };
-        let linked = entities.get_with_status(neighbour).is_some_and(|(other, status)| {
-            other.owner() == owner && !status.in_limbo() && status.is_object_alive()
-        }) && ares_is_firewall(entities, interner, neighbour, rules);
+        let linked = entities
+            .get_with_status(neighbour)
+            .is_some_and(|(other, status)| {
+                other.owner() == owner && !status.in_limbo() && status.is_object_alive()
+            })
+            && ares_is_firewall(entities, interner, neighbour, rules);
         if linked {
             flags |= 1 << (direction >> 1);
         }
@@ -819,7 +771,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
@@ -945,7 +896,6 @@ pub(crate) fn ares_immolation_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
     alpha_shapes: &mut AlphaShapes,
@@ -969,7 +919,6 @@ pub(crate) fn ares_immolation_anim(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             &mut map.resolved_terrain,
             &map.shared_cell_dummy,
             &mut map.overlay_grid,
@@ -1002,7 +951,6 @@ fn ares_immolate_bullet(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1047,7 +995,6 @@ fn ares_immolate_bullet(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -1346,7 +1293,6 @@ pub(crate) fn ares_inviso_firestorm(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
     ares_firestorm: &crate::sim::ares_firestorm::FirestormHouses,
@@ -1394,7 +1340,6 @@ pub(crate) fn ares_inviso_firestorm(
         &mut *lifecycle_test_events,
         &mut *sounds,
         &mut *projectiles,
-        &mut *waves,
         &mut map.resolved_terrain,
         &map.shared_cell_dummy,
         &mut map.overlay_grid,
@@ -1428,7 +1373,6 @@ pub(crate) fn ares_burn_flying_bullet(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1452,7 +1396,6 @@ pub(crate) fn ares_burn_flying_bullet(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -1554,7 +1497,9 @@ impl Simulation {
                     effects,
                 );
                 self.object_placement_scope.close(bracket);
-                if let Some((entity, mission)) = self.substrate.entities.get_mut_with_mission(section) {
+                if let Some((entity, mission)) =
+                    self.substrate.entities.get_mut_with_mission(section)
+                {
                     crate::sim::mission::authority::queue_entity_mission_deferred(
                         entity,
                         mission,
@@ -1778,7 +1723,6 @@ fn ares_firestorm_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -1790,6 +1734,7 @@ fn ares_firestorm_anim(
     coord: crate::sim::anim_class::AnimWorldCoord,
     delay: u16,
     loop_count: i32,
+    houses: Option<&crate::sim::houses::Houses>,
 ) -> Option<crate::sim::anim_class::AnimId> {
     let type_name = interner.intern(name);
     let (rx, ry, sub_x, sub_y, z) = coord.to_cell_sub_z();
@@ -1814,7 +1759,6 @@ fn ares_firestorm_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -1824,6 +1768,7 @@ fn ares_firestorm_anim(
         rules,
         descriptor,
         coord,
+        houses,
     ) {
         Ok(anim) => Some(anim),
         Err(error) => {

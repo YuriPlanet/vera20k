@@ -396,8 +396,6 @@ fn stock_turreted_shp_pieces_lit(
         atlas: Some(&atlas),
         overlay_atlas: None,
         unit_atlas: None,
-        voxel_images: &Default::default(),
-        zshape_skips: &Default::default(),
         depth_tested_images: None,
         camera,
         render_size: [800, 600],
@@ -415,7 +413,6 @@ fn stock_turreted_shp_pieces_lit(
         lighting,
         house_colors: &colors,
         building_zshape: None,
-        model_frame: None,
     };
     let order = frame.display_order();
     if let Some((carrier, light_at)) = carried {
@@ -423,6 +420,7 @@ fn stock_turreted_shp_pieces_lit(
         cargo.on_carryall = true;
         let mut pieces = Vec::new();
         shp_visitor(&input, order)(
+            &mut Default::default(),
             ShpDraw::Carried {
                 carrier,
                 light_at,
