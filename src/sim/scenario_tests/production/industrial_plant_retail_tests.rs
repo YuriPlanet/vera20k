@@ -62,8 +62,9 @@ fn stock_scene(root: &std::path::Path) -> HeadlessScenario {
 
 #[test]
 fn driverless_stock_scene_runs_teams_dormant_on_purpose() {
-    let (root, _) = crate::rules::retail_ini_fixture::retail_assets()
-        .expect("run with RA2_DIR and VERA20K_REQUIRE_RETAIL_ASSETS=1");
+    let Some((root, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
+        return;
+    };
     let scene = stock_scene(&root);
     let teams = scene
         .sim()
