@@ -5,37 +5,57 @@ use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::track_process::TrackProgress;
 use crate::sim::world::Simulation;
 
+fn compute_movement_batch(
+    view: &ParallelMoveView<'_>,
+    candidates: &[MoveCandidate],
+) -> MovementScratch {
+    let mut batch = MovementScratch::default();
+    batch.plan(view, candidates);
+    batch
+}
+
+fn commit(
+    sim: &mut Simulation,
+    ares_form: bool,
+    candidates: &[MoveCandidate],
+    mut plans: MovementScratch,
+    rests: &mut u64,
+) -> (Vec<bool>, Vec<usize>) {
+    let mut candidates = candidates.to_vec();
+    plans.commit(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.occupancy,
+        &sim.substrate.hidden_occupation,
+        &mut sim.substrate.raw_cell_occupation,
+        &mut sim.path_batch,
+        rests,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        ares_form,
+        sim.session.binary_frame(),
+        &mut candidates,
+    );
+    let admitted = candidates
+        .iter()
+        .map(|candidate| candidate.outcome == Motion::Admitted)
+        .collect();
+    (admitted, plans.deferred)
+}
+
 fn move_view<'a>(
     sim: &'a Simulation,
     rules: &'a RuleSet,
     dummy: &'a SharedCellDummy,
 ) -> ParallelMoveView<'a> {
     ParallelMoveView {
-        entities: &sim.substrate.entities,
-        slave_managers: &sim.substrate.slave_managers,
-        playfield_bounds: sim.playfield_bounds(),
+        spawn_managers: &sim.substrate.spawn_managers,
+        entry: sim.entry_reads(rules),
         playfield_size_height: sim.playfield_size_height(),
-        object_placement_scope_depth: sim.object_placement_scope_depth(),
-        occupancy: &sim.substrate.occupancy,
-        raw_cell_occupation: &sim.substrate.raw_cell_occupation,
-        interner: &sim.interner,
-        terrain_objects: &sim.terrain_objects,
-        session: &sim.session,
-        debug_tools: &sim.debug_tools,
-        fog: &sim.fog,
-        alliances: &sim.house_alliances,
-        teams: &*sim.team_script_vm,
-        houses: &sim.houses,
         zone_grid: sim.map.zone_grid.as_ref(),
         path_grid: sim.map.path_grid.as_deref(),
-        resolved_terrain: sim.map.resolved_terrain.as_ref(),
         dummy,
-        overlay_grid: sim.map.overlay_grid.as_ref(),
-        ares_firestorm: &sim.ares_firestorm,
         path_batch: sim.path_batch.as_ref(),
-        entry_facts: None,
         terrain_speed_config: *sim.terrain_speed_config(),
-        rules,
         module_motion_active: false,
         module_path_found_active: false,
         structure_navigation_cells: &sim.map.structure_navigation_cells,
@@ -69,83 +89,94 @@ fn disjoint_motion_matches_serial_in_reverse_slot_order_and_with_holes() {
                 let mut loco = LocomotorState::for_test_kind(LocomotorKind::Drive);
                 loco.install_drive_state_for_test(Some(DriveLocomotionRuntime::default()));
                 actor.locomotor = Some(loco);
-                PureMove::TrackActiveSameCell(Box::new(TrackActiveSameCellPlan {
-                    family: TrackFamily::Drive,
-                    slope: None,
-                    new_pos,
-                    new_facing,
-                    new_target: None,
-                    new_applied_bits: None,
-                    new_progress: TrackProgress::for_test(0, 3, false, 0),
-                    moved_steps: 1,
-                    unmark_start: None,
-                    unmark_handoff: None,
-                    crossing: None,
-                }))
+                PureMove::Track {
+                    start: None,
+                    step: Box::new(TrackStep {
+                        family: TrackFamily::Drive,
+                        slope: None,
+                        new_pos,
+                        new_facing,
+                        new_target: None,
+                        new_applied_bits: None,
+                        new_progress: TrackProgress::for_test(0, 3, false, 0),
+                        moved_steps: 1,
+                        unmark_start: None,
+                        unmark_handoff: None,
+                        crossing: None,
+                    }),
+                }
             }
             _ => PureMove::BlockedWait { defer_path: None },
         };
         sim.substrate.entities.insert(actor);
         let slot = sim.substrate.entities.slot_of(id).unwrap();
-        candidates.push(MoveCandidate {
-            id,
-            slot,
-            entered_quiet: false,
-            body_frame_before_process: None,
-        });
+        candidates.push(MoveCandidate::new(id, slot, false));
         plans.push(MovePlan::Pure { slot, update });
     }
     candidates.reverse();
     plans.reverse();
-    let packed = MovementBatch::pack(&plans);
-    assert_eq!(packed.commands().count(), candidates.len());
-    for (command, candidate) in packed.commands().zip(&candidates) {
-        match (candidate.id % 4, command) {
-            (
-                0,
-                Command::Ordered(
-                    MovePlan::Pure {
-                        slot,
-                        update: PureMove::NoOp,
-                    },
-                    _,
-                ),
-            ) => {
-                assert_eq!(*slot, candidate.slot);
+    let mut packed = MovementScratch::pack(&plans);
+    let mut local_count = 0usize;
+    let mut tracks = 0;
+    let mut page_steps = 0u32;
+    for (page_idx, page) in packed.pages().iter().enumerate() {
+        assert!(
+            page.ordered.is_empty(),
+            "no world-touching ordered plans expected"
+        );
+        for step in &page.local {
+            if let stream::GroundUpdate::Track(step) = step {
+                tracks += 1;
+                page_steps += step.moved_steps;
             }
-            (kind @ (1 | 2), Command::Local(slot, step)) => {
-                assert_eq!(slot, candidate.slot);
-                assert_eq!(u64::from(step.moved_steps()), kind - 1);
-            }
-            (3, Command::Wait(None, None)) => {}
-            _ => panic!("movement plan out of order for {}", candidate.id),
         }
+        let base = page_idx * WIDTH;
+        for &action in &page.actions {
+            match action {
+                Action::Local(offset, _) => {
+                    let candidate = candidates[base + usize::from(offset)];
+                    assert!(matches!(candidate.id % 4, 1 | 2));
+                    local_count += 1;
+                }
+                _ => panic!("unexpected non-local action in compacted page"),
+            }
+        }
+    }
+    assert_eq!(local_count, 1201);
+    assert_eq!(tracks, 600);
+    assert_eq!(page_steps, 600);
+    let dummy = crate::sim::world::effective_shared_cell_dummy(
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+    );
+    for n in [WIDTH + 1, 0, candidates.len()] {
+        packed.build_into(&candidates[..n], &dummy, |_| {
+            Decision::Ordered(MovePlan::NotAdmitted)
+        });
+        assert_eq!(packed.pages().len(), n.div_ceil(WIDTH));
+        assert!(
+            packed
+                .pages()
+                .iter()
+                .all(|page| page.local.is_empty() && page.ordered.is_empty())
+        );
+        assert_eq!(
+            packed
+                .pages()
+                .iter()
+                .map(|page| page.actions.len())
+                .sum::<usize>(),
+            n
+        );
     }
     let run = |sim: &mut Simulation, chunk| {
         sim.substrate.entities.begin_pass();
-        let mut stats = MovementTickStats::default();
         let mut rests = 0;
         for (ids, updates) in candidates.chunks(chunk).zip(plans.chunks(chunk)) {
-            let (admitted, deferred) = apply_pure_movement_batch(
-                &mut sim.substrate.entities,
-                &mut sim.substrate.occupancy,
-                &sim.substrate.hidden_occupation,
-                &mut sim.substrate.raw_cell_occupation,
-                &mut sim.path_batch,
-                &mut rests,
-                &mut stats,
-                None,
-                None,
-                None,
-                false,
-                0,
-                ids,
-                &MovementBatch::pack(updates),
-            );
+            let (admitted, deferred) =
+                commit(sim, false, ids, MovementScratch::pack(updates), &mut rests);
             assert!(deferred.is_empty() && admitted.iter().all(|&ok| ok));
         }
-        assert_eq!(stats.moved_steps, 600);
-        assert_eq!(stats.movers_total, 1801);
         for candidate in &candidates {
             assert_eq!(
                 sim.substrate.entities.written_this_pass(candidate.id),
@@ -195,12 +226,7 @@ fn track_fresh_accept_marks_handoff_and_head_on_two_node_turn() {
         });
     }
     let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
-    let candidates = [MoveCandidate {
-        id,
-        slot,
-        entered_quiet: false,
-        body_frame_before_process: Some(0),
-    }];
+    let candidates = [MoveCandidate::new(id, slot, false)];
     let plans = {
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
@@ -209,54 +235,34 @@ fn track_fresh_accept_marks_handoff_and_head_on_two_node_turn() {
         let view = move_view(&sim, &rules, &dummy);
         compute_movement_batch(&view, &candidates)
     };
-    let handoff = match plans.ordered_for_test(0) {
+    let (h_at, h_layer) = match plans.ordered_for_test(0) {
         MovePlan::Pure {
-            update: PureMove::TrackFreshAccept(plan),
+            update: PureMove::Track {
+                start: Some(plan), ..
+            },
             ..
-        } if plan.handoff_coord.is_some() => {
+        } if plan.handoff_plane.is_some() => {
             assert_eq!(plan.accepted_cell, (11, 9));
-            plan.handoff_coord.unwrap()
+            plan.handoff_plane.unwrap()
         }
-        other => panic!("expected 2-node TrackFreshAccept with handoff, got {other:?}"),
+        other => panic!("expected 2-node first track step with handoff, got {other:?}"),
     };
     let mut rests = 0;
-    let mut stats = MovementTickStats::default();
-    let (admitted, deferred) = apply_pure_movement_batch(
-        &mut sim.substrate.entities,
-        &mut sim.substrate.occupancy,
-        &sim.substrate.hidden_occupation,
-        &mut sim.substrate.raw_cell_occupation,
-        &mut sim.path_batch,
-        &mut rests,
-        &mut stats,
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        rules.ares_form(),
-        sim.session.binary_frame(),
-        &candidates,
-        &plans,
-    );
+    let (admitted, deferred) = commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests);
     assert_eq!(admitted, vec![true]);
     assert!(deferred.is_empty());
-    let (h_at, h_layer) = super::super::foot_mark::raw_occupation_plane(
-        handoff,
-        true,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.path_grid.as_deref(),
-    );
     assert_ne!(
         sim.substrate
             .raw_cell_occupation
             .bits_at(RawCellKey::Real(h_at.0, h_at.1), h_layer)
             & VEHICLE_OCCUPATION_BIT,
         0,
-        "2-node TrackFreshAccept must mark RawTrack handoff cell {h_at:?}"
+        "2-node first track step must mark RawTrack handoff cell {h_at:?}"
     );
     assert_ne!(
         sim.substrate.raw_cell_occupation.ground_bits(11, 9) & VEHICLE_OCCUPATION_BIT,
         0,
-        "2-node TrackFreshAccept must mark accepted head cell (11, 9)"
+        "2-node first track step must mark accepted head cell (11, 9)"
     );
 }
 
@@ -271,12 +277,7 @@ fn track_residual_clears_on_post_gate_tails_and_preserves_on_pre_gate_tail() {
         .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
         .expect("tank");
     let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
-    let candidates = [MoveCandidate {
-        id,
-        slot,
-        entered_quiet: false,
-        body_frame_before_process: Some(0),
-    }];
+    let candidates = [MoveCandidate::new(id, slot, false)];
 
     let seed_residual = |sim: &mut Simulation, residual: i32| {
         let entity = sim.substrate.entities.get_mut(id).unwrap();
@@ -300,105 +301,43 @@ fn track_residual_clears_on_post_gate_tails_and_preserves_on_pre_gate_tail() {
             .residual()
     };
 
-    // Pre-gate TrackTail (count_mover: false) keeps residual untouched.
+    let tail = |stop: TrackStop| stop.pose(TrackFamily::Drive, None, None, true, false);
     seed_residual(&mut sim, 19);
-    let plans = MovementBatch::pack(&[MovePlan::Pure {
+    let plans = MovementScratch::pack(&[MovePlan::Pure {
         slot,
-        update: PureMove::TrackTail {
-            family: TrackFamily::Drive,
-            slope: None,
-            latch: None,
-            clear_head: false,
-            clear_residual: false,
-            rest_speed_zero: false,
-            defer_path: None,
-            count_mover: false,
-        },
+        update: tail(TrackStop::Idle),
     }]);
     let mut rests = 0;
-    let mut stats = MovementTickStats::default();
-    let _ = apply_pure_movement_batch(
-        &mut sim.substrate.entities,
-        &mut sim.substrate.occupancy,
-        &sim.substrate.hidden_occupation,
-        &mut sim.substrate.raw_cell_occupation,
-        &mut sim.path_batch,
-        &mut rests,
-        &mut stats,
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        rules.ares_form(),
-        sim.session.binary_frame(),
-        &candidates,
-        &plans,
-    );
+    let _ = commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests);
     assert_eq!(current_residual(&sim), 19);
 
-    // Post-gate TrackTail, TrackDoorWait, TrackFreshDoTurn, and TrackBlockedCode2 clear residual.
+    // After the gate a route wait, a door, a turn and a blockage spend residual distance.
+    let fresh = |turn| {
+        tail(TrackStop::Fresh {
+            bridge_mismatch: false,
+            install_batched_path: false,
+            turn,
+        })
+    };
     let post_gate_updates = [
-        &PureMove::TrackTail {
-            family: TrackFamily::Drive,
-            slope: None,
-            latch: None,
-            clear_head: false,
-            clear_residual: true,
-            rest_speed_zero: false,
-            defer_path: None,
-            count_mover: true,
-        },
-        &PureMove::TrackDoorWait {
-            family: TrackFamily::Drive,
-            slope: None,
-            latch: None,
-            bridge_mismatch: false,
-            clear_residual: true,
-            rest_speed_zero: false,
-            install_batched_path: false,
-        },
-        &PureMove::TrackFreshDoTurn {
-            family: TrackFamily::Drive,
-            slope: None,
-            latch: None,
-            bridge_mismatch: false,
-            target_dir: 0x4000,
-            rest_speed_zero: false,
-            install_batched_path: false,
-        },
+        &tail(TrackStop::Waiting(None)),
+        &fresh(None),
+        &fresh(Some(0x4000)),
         &PureMove::TrackBlockedCode2 {
             family: TrackFamily::Drive,
             slope: None,
             latch: None,
             bridge_mismatch: false,
-            new_runtime: FootPathRuntime::default(),
-            defer_path: None,
-            rest_speed_zero: false,
-            install_batched_path: None,
-            clear_head_and_retire: true,
+            route: BlockedRoute::default(),
         },
     ];
     for update in post_gate_updates {
         seed_residual(&mut sim, 23);
-        let plans = MovementBatch::pack(&[MovePlan::Pure {
+        let plans = MovementScratch::pack(&[MovePlan::Pure {
             slot,
             update: update.clone(),
         }]);
-        let _ = apply_pure_movement_batch(
-            &mut sim.substrate.entities,
-            &mut sim.substrate.occupancy,
-            &sim.substrate.hidden_occupation,
-            &mut sim.substrate.raw_cell_occupation,
-            &mut sim.path_batch,
-            &mut rests,
-            &mut stats,
-            sim.map.path_grid.as_deref(),
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            rules.ares_form(),
-            sim.session.binary_frame(),
-            &candidates,
-            &plans,
-        );
+        let _ = commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests);
         assert_eq!(
             current_residual(&sim),
             0,
@@ -408,7 +347,7 @@ fn track_residual_clears_on_post_gate_tails_and_preserves_on_pre_gate_tail() {
 }
 
 #[test]
-fn apply_pure_movement_batch_defers_conflicting_fresh_claims() {
+fn fresh_claim_conflicts_wait_for_the_ordered_visit() {
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[VehicleTypes]\n0=MTNK\n[InfantryTypes]\n0=E1\n\
          [MTNK]\nStrength=300\nSpeed=6\n[E1]\nStrength=125\nSpeed=4\n",
@@ -435,55 +374,40 @@ fn apply_pure_movement_batch_defers_conflicting_fresh_claims() {
     let owner2 = sim.substrate.entities.get(i2).unwrap().owner();
 
     let target_head = DriveCoord::cell(11, 10, 0);
-    let base_tank = PureMove::TrackFreshAccept(Box::new(TrackFreshAcceptPlan {
-        family: TrackFamily::Drive,
-        slope: None,
-        latch: None,
-        bridge_mismatch: false,
-        drive_straight: true,
-        accepted_head: target_head,
-        accepted_cell: (11, 10),
-        handoff_coord: None,
-        corner_cell: None,
-        consumed: 1,
-        final_target: NativeF64Bits::ONE,
-        new_applied_bits: None,
-        new_progress: TrackProgress::for_test(0, 0, false, 0),
-        new_pos: sim.substrate.entities.get(t1).unwrap().position,
-        new_facing: sim.substrate.entities.body_facing(t1).unwrap(),
-        moved_steps: 0,
-        unmark_start: None,
-        unmark_handoff: None,
-        crossing: None,
-        install_batched_path: false,
-    }));
+    let base_tank = PureMove::Track {
+        start: Some(TrackStart {
+            latch: None,
+            bridge_mismatch: false,
+            drive_straight: true,
+            accepted_head: target_head,
+            accepted_cell: (11, 10),
+            claim_plane: ((11, 10), MovementLayer::Ground),
+            handoff_plane: None,
+            corner_cell: None,
+            consumed: 1,
+            install_batched_path: false,
+        }),
+        step: Box::new(TrackStep {
+            family: TrackFamily::Drive,
+            slope: None,
+            new_target: Some(NativeF64Bits::ONE),
+            new_applied_bits: None,
+            new_progress: TrackProgress::for_test(0, 0, false, 0),
+            new_pos: sim.substrate.entities.get(t1).unwrap().position,
+            new_facing: sim.substrate.entities.body_facing(t1).unwrap(),
+            moved_steps: 0,
+            unmark_start: None,
+            unmark_handoff: None,
+            crossing: None,
+        }),
+    };
     let candidates = [
-        MoveCandidate {
-            id: t1,
-            slot: s1,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
-        },
-        MoveCandidate {
-            id: t2,
-            slot: s2,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
-        },
-        MoveCandidate {
-            id: i1,
-            slot: si1,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
-        },
-        MoveCandidate {
-            id: i2,
-            slot: si2,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
-        },
+        MoveCandidate::new(t1, s1, false),
+        MoveCandidate::new(t2, s2, false),
+        MoveCandidate::new(i1, si1, false),
+        MoveCandidate::new(i2, si2, false),
     ];
-    let plans = MovementBatch::pack(&[
+    let plans = MovementScratch::pack(&[
         MovePlan::Pure {
             slot: s1,
             update: base_tank.clone(),
@@ -496,7 +420,9 @@ fn apply_pure_movement_batch_defers_conflicting_fresh_claims() {
             slot: si1,
             update: PureMove::WalkFreshAccept {
                 bridge_mismatch: false,
-                current: DriveCoord::cell(15, 10, 0),
+                clear_cell: (15, 10),
+                clear_layer: MovementLayer::Ground,
+                clear_mask: 0x01,
                 head: DriveCoord::cell(16, 10, 0),
                 head_cell: (16, 10),
                 head_layer: MovementLayer::Ground,
@@ -509,7 +435,9 @@ fn apply_pure_movement_batch_defers_conflicting_fresh_claims() {
             slot: si2,
             update: PureMove::WalkFreshAccept {
                 bridge_mismatch: false,
-                current: DriveCoord::cell(17, 10, 0),
+                clear_cell: (17, 10),
+                clear_layer: MovementLayer::Ground,
+                clear_mask: 0x01,
                 head: DriveCoord::cell(16, 10, 0),
                 head_cell: (16, 10),
                 head_layer: MovementLayer::Ground,
@@ -520,23 +448,7 @@ fn apply_pure_movement_batch_defers_conflicting_fresh_claims() {
         },
     ]);
     let mut rests = 0;
-    let mut stats = MovementTickStats::default();
-    let (admitted, deferred) = apply_pure_movement_batch(
-        &mut sim.substrate.entities,
-        &mut sim.substrate.occupancy,
-        &sim.substrate.hidden_occupation,
-        &mut sim.substrate.raw_cell_occupation,
-        &mut sim.path_batch,
-        &mut rests,
-        &mut stats,
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        rules.ares_form(),
-        sim.session.binary_frame(),
-        &candidates,
-        &plans,
-    );
+    let (admitted, deferred) = commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests);
     assert_eq!(admitted, vec![true, false, true, false]);
     assert_eq!(deferred, vec![1, 3]);
 }
@@ -568,18 +480,8 @@ fn compute_one_mover_rejects_frozen_and_dying_candidates() {
     let s_frozen = sim.substrate.entities.get_in_hot_slot(frozen_id).unwrap().0;
     let s_dying = sim.substrate.entities.get_in_hot_slot(dying_id).unwrap().0;
     let candidates = [
-        MoveCandidate {
-            id: frozen_id,
-            slot: s_frozen,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
-        },
-        MoveCandidate {
-            id: dying_id,
-            slot: s_dying,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
-        },
+        MoveCandidate::new(frozen_id, s_frozen, false),
+        MoveCandidate::new(dying_id, s_dying, false),
     ];
     let dummy = crate::sim::world::effective_shared_cell_dummy(
         sim.map.resolved_terrain.as_ref(),
@@ -587,8 +489,8 @@ fn compute_one_mover_rejects_frozen_and_dying_candidates() {
     );
     let view = move_view(&sim, &rules, &dummy);
     let plans = compute_movement_batch(&view, &candidates);
-    assert!(matches!(*plans.ordered_for_test(0), MovePlan::NotAdmitted));
-    assert!(matches!(*plans.ordered_for_test(1), MovePlan::NotAdmitted));
+    assert!(matches!(plans.ordered_for_test(0), MovePlan::NotAdmitted));
+    assert!(matches!(plans.ordered_for_test(1), MovePlan::NotAdmitted));
 }
 
 #[test]
@@ -732,12 +634,7 @@ fn track_turn_completed_runs_pure_and_defers_if_cell_becomes_occupied() {
         entity.locomotor = Some(loco);
     }
     let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
-    let candidates = [MoveCandidate {
-        id,
-        slot,
-        entered_quiet: false,
-        body_frame_before_process: Some(0),
-    }];
+    let candidates = [MoveCandidate::new(id, slot, false)];
     let plans = {
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
@@ -748,7 +645,7 @@ fn track_turn_completed_runs_pure_and_defers_if_cell_becomes_occupied() {
     };
     assert!(
         matches!(
-            *plans.ordered_for_test(0),
+            plans.ordered_for_test(0),
             MovePlan::Pure {
                 update: PureMove::TrackTail {
                     latch: Some(false),
@@ -758,7 +655,7 @@ fn track_turn_completed_runs_pure_and_defers_if_cell_becomes_occupied() {
             }
         ),
         "turn completion in empty cell must produce Pure TrackTail(latch=Some(false)), got {:?}",
-        *plans.ordered_for_test(0)
+        plans.ordered_for_test(0)
     );
     // Simulate another mover entering (10, 10) earlier in the same commit batch.
     let intruder = sim
@@ -774,28 +671,86 @@ fn track_turn_completed_runs_pure_and_defers_if_cell_becomes_occupied() {
         CellListInsertion::PrependNonBuilding,
     );
     let mut rests = 0;
-    let mut stats = MovementTickStats::default();
-    let (admitted, deferred) = apply_pure_movement_batch(
-        &mut sim.substrate.entities,
-        &mut sim.substrate.occupancy,
-        &sim.substrate.hidden_occupation,
-        &mut sim.substrate.raw_cell_occupation,
-        &mut sim.path_batch,
-        &mut rests,
-        &mut stats,
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        rules.ares_form(),
-        sim.session.binary_frame(),
-        &candidates,
-        &plans,
-    );
+    let (admitted, deferred) = commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests);
     assert_eq!(admitted, vec![false]);
     assert_eq!(
         deferred,
         vec![0],
         "turn completion must defer if another occupant entered its cell before commit"
+    );
+}
+
+#[test]
+fn turn_completed_cell_occupant_defers_only_when_crushable() {
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Clear]\nFoot=100%\nTrack=100%\n\
+         [VehicleTypes]\n0=MTNK\n1=BLOCK\n[InfantryTypes]\n0=E1\n\
+         [MTNK]\nStrength=300\nSpeed=6\nROT=10\nSpeedType=Track\nMovementZone=Normal\nCrusher=yes\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+         [BLOCK]\nStrength=300\nSpeed=6\nROT=10\nSpeedType=Track\nMovementZone=Normal\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+         [E1]\nStrength=125\nSpeed=4\nCrushable=yes\n",
+    ))
+    .unwrap();
+    let plans_with_occupant = |occupant_kind: &str, seed: u64| {
+        let mut sim = rival_arena(&rules, seed);
+        let tank = sim
+            .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+            .expect("tank");
+        {
+            let entity = sim.substrate.entities.get_mut(tank).unwrap();
+            let mut loco = LocomotorState::for_test_kind(LocomotorKind::Drive);
+            loco.install_drive_state_for_test(Some(DriveLocomotionRuntime::default()));
+            loco.store_track_turn_latched(TrackFamily::Drive, true);
+            entity.locomotor = Some(loco);
+        }
+        let occupant = sim
+            .spawn_object(occupant_kind, "Russians", 11, 10, 0, &rules)
+            .expect("occupant");
+        sim.substrate
+            .entities
+            .get_mut(occupant)
+            .unwrap()
+            .position
+            .put_location(DriveCoord::cell(10, 10, 0));
+        sim.substrate.occupancy.add_with_slot(
+            10,
+            10,
+            occupant,
+            None,
+            MovementLayer::Ground,
+            Some(0),
+            CellListInsertion::PrependNonBuilding,
+        );
+        let slot = sim.substrate.entities.get_in_hot_slot(tank).unwrap().0;
+        let candidates = [MoveCandidate::new(tank, slot, false)];
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let view = move_view(&sim, &rules, &dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        plans.ordered_for_test(0)
+    };
+    assert!(
+        matches!(
+            plans_with_occupant("BLOCK", 0xA8),
+            MovePlan::Pure {
+                update: PureMove::TrackTail {
+                    latch: Some(false),
+                    ..
+                },
+                ..
+            }
+        ),
+        "a non-crushable occupant must not defer the completed turn"
+    );
+    assert!(
+        !matches!(
+            plans_with_occupant("E1", 0xA9),
+            MovePlan::Pure { .. }
+        ),
+        "a crushable occupant must keep the completed turn on the serial path"
     );
 }
 
@@ -838,12 +793,7 @@ fn walk_cross_cell_commits_occupancy_pure_when_cells_clean() {
         entity.locomotor = Some(loco);
     }
     let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
-    let candidates = [MoveCandidate {
-        id,
-        slot,
-        entered_quiet: false,
-        body_frame_before_process: Some(0),
-    }];
+    let candidates = [MoveCandidate::new(id, slot, false)];
     let plans = {
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
@@ -854,7 +804,7 @@ fn walk_cross_cell_commits_occupancy_pure_when_cells_clean() {
     };
     assert!(
         matches!(
-            *plans.ordered_for_test(0),
+            plans.ordered_for_test(0),
             MovePlan::Pure {
                 update: PureMove::WalkCrossCell {
                     old_cell: (10, 10),
@@ -865,26 +815,10 @@ fn walk_cross_cell_commits_occupancy_pure_when_cells_clean() {
             }
         ),
         "clean infantry cell crossing must run pure, got {:?}",
-        *plans.ordered_for_test(0)
+        plans.ordered_for_test(0)
     );
     let mut rests = 0;
-    let mut stats = MovementTickStats::default();
-    let (admitted, deferred) = apply_pure_movement_batch(
-        &mut sim.substrate.entities,
-        &mut sim.substrate.occupancy,
-        &sim.substrate.hidden_occupation,
-        &mut sim.substrate.raw_cell_occupation,
-        &mut sim.path_batch,
-        &mut rests,
-        &mut stats,
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        rules.ares_form(),
-        sim.session.binary_frame(),
-        &candidates,
-        &plans,
-    );
+    let (admitted, deferred) = commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests);
     assert_eq!(admitted, vec![true]);
     assert!(deferred.is_empty());
     assert!(
@@ -948,12 +882,7 @@ fn batched_ready_route_consumed_pure_on_no_queue_track() {
     );
     sim.answer_batched_work(&rules, None);
     let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
-    let candidates = [MoveCandidate {
-        id,
-        slot,
-        entered_quiet: false,
-        body_frame_before_process: Some(0),
-    }];
+    let candidates = [MoveCandidate::new(id, slot, false)];
     let plans = {
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
@@ -966,12 +895,12 @@ fn batched_ready_route_consumed_pure_on_no_queue_track() {
         matches!(
             plans.ordered_for_test(0),
             MovePlan::Pure {
-                update: PureMove::TrackFreshAccept(plan),
+                update: PureMove::Track {start:Some(plan),..},
                 ..
             } if plan.install_batched_path && plan.accepted_cell == (11, 10)
         ),
         "ready no-queue batched route must be consumed in parallel, got {:?}",
-        *plans.ordered_for_test(0)
+        plans.ordered_for_test(0)
     );
     assert!(
         std::mem::size_of::<MovePlan>() <= 96,
@@ -979,29 +908,13 @@ fn batched_ready_route_consumed_pure_on_no_queue_track() {
         std::mem::size_of::<MovePlan>()
     );
     let mut rests = 0;
-    let mut stats = MovementTickStats::default();
-    let (admitted, deferred) = apply_pure_movement_batch(
-        &mut sim.substrate.entities,
-        &mut sim.substrate.occupancy,
-        &sim.substrate.hidden_occupation,
-        &mut sim.substrate.raw_cell_occupation,
-        &mut sim.path_batch,
-        &mut rests,
-        &mut stats,
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        rules.ares_form(),
-        sim.session.binary_frame(),
-        &candidates,
-        &plans,
-    );
+    let (admitted, deferred) = commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests);
     assert_eq!(admitted, vec![true]);
     assert!(deferred.is_empty());
     assert_ne!(
         sim.substrate.raw_cell_occupation.ground_bits(11, 10) & VEHICLE_OCCUPATION_BIT,
         0,
-        "pure batched-route TrackFreshAccept must mark (11, 10)"
+        "pure batched-route first track step must mark (11, 10)"
     );
     assert!(
         !sim.substrate
@@ -1048,44 +961,22 @@ fn track_blocked_code2_route_clears_residual_and_defers_tube_head() {
         WaitingRequest::Code2Ladder { urgency: 1 },
     );
     sim.answer_batched_work(&rules, None);
-    let candidates = [MoveCandidate {
-        id,
-        slot,
-        entered_quiet: false,
-        body_frame_before_process: Some(0),
-    }];
-    let plans = MovementBatch::pack(&[MovePlan::Pure {
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let plans = MovementScratch::pack(&[MovePlan::Pure {
         slot,
         update: PureMove::TrackBlockedCode2 {
             family: TrackFamily::Drive,
             slope: None,
             latch: None,
             bridge_mismatch: false,
-            new_runtime: FootPathRuntime::default(),
-            defer_path: None,
-            rest_speed_zero: false,
-            install_batched_path: Some(BatchedPathInstall::Code2Route),
-            clear_head_and_retire: false,
+            route: BlockedRoute {
+                install: Some(BatchedPathInstall::Code2Route),
+                ..BlockedRoute::default()
+            },
         },
     }]);
     let mut rests = 0;
-    let mut stats = MovementTickStats::default();
-    let (admitted, deferred) = apply_pure_movement_batch(
-        &mut sim.substrate.entities,
-        &mut sim.substrate.occupancy,
-        &sim.substrate.hidden_occupation,
-        &mut sim.substrate.raw_cell_occupation,
-        &mut sim.path_batch,
-        &mut rests,
-        &mut stats,
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        rules.ares_form(),
-        sim.session.binary_frame(),
-        &candidates,
-        &plans,
-    );
+    let (admitted, deferred) = commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests);
     assert_eq!(admitted, vec![true]);
     assert!(deferred.is_empty());
     let progress = sim
@@ -1122,7 +1013,7 @@ fn offline_human_player_discovery_is_noop_once_discovered() {
         .expect("enemy tank");
     let americans = sim.interner.intern("Americans");
     sim.session.set_current_house_for_test(Some(americans));
-    sim.fog = FogState::new(32, 32);
+    sim.fog = crate::sim::vision::FogState::new(32, 32);
     sim.fog.reveal_all_for_owner(americans);
     assert!(
         !crate::sim::world::lifecycle::player_discovery_is_noop(
@@ -1215,52 +1106,34 @@ fn track_active_cell_crossing_commits_occupancy_pure() {
     let mut new_pos = sim.substrate.entities.get(id).unwrap().position;
     new_pos.put_location(DriveCoord::cell(11, 10, 0));
     let facing = sim.substrate.entities.body_facing(id).unwrap();
-    let candidates = [MoveCandidate {
-        id,
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let plans = MovementScratch::pack(&[MovePlan::Pure {
         slot,
-        entered_quiet: false,
-        body_frame_before_process: Some(0),
-    }];
-    let plans = MovementBatch::pack(&[MovePlan::Pure {
-        slot,
-        update: PureMove::TrackActiveSameCell(Box::new(TrackActiveSameCellPlan {
-            family: TrackFamily::Drive,
-            slope: None,
-            new_pos,
-            new_facing: facing,
-            new_target: None,
-            new_applied_bits: None,
-            new_progress: TrackProgress::for_test(0, 3, false, 0),
-            moved_steps: 1,
-            unmark_start: None,
-            unmark_handoff: None,
-            crossing: Some(TrackCellCrossing {
-                old_cell: (10, 10),
-                old_layer: MovementLayer::Ground,
-                new_cell: (11, 10),
-                new_layer: MovementLayer::Ground,
-                bridge_update: super::super::movement_bridge::BridgeStateUpdate::Unchanged,
+        update: PureMove::Track {
+            start: None,
+            step: Box::new(TrackStep {
+                family: TrackFamily::Drive,
+                slope: None,
+                new_pos,
+                new_facing: facing,
+                new_target: None,
+                new_applied_bits: None,
+                new_progress: TrackProgress::for_test(0, 3, false, 0),
+                moved_steps: 1,
+                unmark_start: None,
+                unmark_handoff: None,
+                crossing: Some(TrackCellCrossing {
+                    old_cell: (10, 10),
+                    old_layer: MovementLayer::Ground,
+                    new_cell: (11, 10),
+                    new_layer: MovementLayer::Ground,
+                    bridge_update: super::super::movement_bridge::BridgeStateUpdate::Unchanged,
+                }),
             }),
-        })),
+        },
     }]);
     let mut rests = 0;
-    let mut stats = MovementTickStats::default();
-    let (admitted, deferred) = apply_pure_movement_batch(
-        &mut sim.substrate.entities,
-        &mut sim.substrate.occupancy,
-        &sim.substrate.hidden_occupation,
-        &mut sim.substrate.raw_cell_occupation,
-        &mut sim.path_batch,
-        &mut rests,
-        &mut stats,
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        rules.ares_form(),
-        sim.session.binary_frame(),
-        &candidates,
-        &plans,
-    );
+    let (admitted, deferred) = commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests);
     assert_eq!(admitted, vec![true]);
     assert!(deferred.is_empty());
     assert!(
@@ -1277,4 +1150,371 @@ fn track_active_cell_crossing_commits_occupancy_pure() {
     );
     let pos = &sim.substrate.entities.get(id).unwrap().position;
     assert_eq!((pos.rx(), pos.ry()), (11, 10));
+}
+
+#[test]
+fn track_active_unmark_local_clears_raw_bit_and_suspends_occupation() {
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Clear]\nFoot=100%\nTrack=100%\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [MTNK]\nStrength=300\nSpeed=6\nROT=10\nSpeedType=Track\nMovementZone=Normal\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 0xAD);
+    let id = sim
+        .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+        .expect("tank");
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    sim.substrate
+        .raw_cell_occupation
+        .mark_ground(10, 10, VEHICLE_OCCUPATION_BIT);
+    let mut new_pos = sim.substrate.entities.get(id).unwrap().position;
+    new_pos.put_location(DriveCoord {
+        x: 10 * 256 + 140,
+        y: 10 * 256 + 128,
+        z: 0,
+    });
+    let facing = sim.substrate.entities.body_facing(id).unwrap();
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let plans = MovementScratch::pack(&[MovePlan::Pure {
+        slot,
+        update: PureMove::Track {
+            start: None,
+            step: Box::new(TrackStep {
+                family: TrackFamily::Drive,
+                slope: None,
+                new_pos,
+                new_facing: facing,
+                new_target: None,
+                new_applied_bits: None,
+                new_progress: TrackProgress::for_test(0, 1, false, 0),
+                moved_steps: 1,
+                unmark_start: Some(((10, 10), MovementLayer::Ground)),
+                unmark_handoff: None,
+                crossing: None,
+            }),
+        },
+    }]);
+    assert!(matches!(
+        plans.pages()[0].actions.as_slice(),
+        [Action::UnmarkLocal(0, 0)]
+    ));
+    let mut rests = 0;
+    let (admitted, deferred) = commit(&mut sim, false, &candidates, plans, &mut rests);
+    assert_eq!(admitted, vec![true]);
+    assert!(deferred.is_empty());
+    assert_eq!(
+        sim.substrate
+            .raw_cell_occupation
+            .bits_at(RawCellKey::Real(10, 10), MovementLayer::Ground)
+            & VEHICLE_OCCUPATION_BIT,
+        0,
+        "UnmarkLocal must clear the start cell vehicle occupation bit"
+    );
+    assert!(
+        !sim.substrate.entities.foot_occupation_enabled_at(slot),
+        "UnmarkLocal must suspend foot occupation when unmarking start"
+    );
+    assert_eq!(
+        super::super::ground_pose::position_world_coord(
+            &sim.substrate.entities.get(id).unwrap().position
+        ),
+        super::super::ground_pose::position_world_coord(&new_pos)
+    );
+}
+
+#[test]
+fn track_set_dest_from_navcom_commits_pure_without_deferring() {
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Clear]\nFoot=100%\nTrack=100%\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [MTNK]\nStrength=300\nSpeed=6\nROT=10\nSpeedType=Track\nMovementZone=Normal\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 0xAE);
+    let id = sim
+        .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+        .expect("tank");
+    {
+        let (entity, mut hot) = sim.substrate.entities.hot_slot_mut(id).unwrap();
+        hot.mission_mut().set_current_for_test(
+            crate::sim::mission::MissionId::from_known(MissionType::Move),
+            0,
+        );
+        entity
+            .navigation
+            .set_nav_com_for_test(Some(NavTargetRef::Cell { rx: 14, ry: 10 }));
+        let mut loco = LocomotorState::for_test_kind(LocomotorKind::Drive);
+        loco.install_drive_state_for_test(Some(DriveLocomotionRuntime::default()));
+        entity.locomotor = Some(loco);
+    }
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let plans = {
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let view = move_view(&sim, &rules, &dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    assert!(
+        matches!(plans.pages()[0].actions.as_slice(), [Action::Local(0, 0)]),
+        "stopped vehicle with cell NavCom should fold into Action::Local TrackSetDest"
+    );
+    let mut rests = 0;
+    let (admitted, deferred) = commit(&mut sim, false, &candidates, plans, &mut rests);
+    assert_eq!(admitted, vec![true]);
+    assert!(deferred.is_empty());
+    let dest = sim
+        .substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .track_destination(TrackFamily::Drive)
+        .expect("TrackSetDest must populate track destination");
+    assert_eq!(coord_cell(dest), (14, 10));
+}
+
+#[test]
+fn track_second_stage_code2_falls_back_to_straight_pure_track() {
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Clear]\nFoot=100%\nTrack=100%\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [MTNK]\nStrength=300\nSpeed=6\nROT=10\nSpeedType=Track\nMovementZone=Normal\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 0xAF);
+    sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+    let id = sim
+        .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+        .expect("mover");
+    // Place a moving friendly tank in the second cell (11, 9) so second-stage entry returns code 2.
+    let blocker = sim
+        .spawn_object("MTNK", "Americans", 11, 9, 0, &rules)
+        .expect("blocker");
+    {
+        let (entity, body_facing) = sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
+        body_facing.snap(0x4000, sim.session.binary_frame());
+        entity
+            .navigation
+            .path_replay_mut()
+            .set_directions_for_test(vec![2, 0]);
+        let mut loco = LocomotorState::for_test_kind(LocomotorKind::Drive);
+        loco.install_drive_state_for_test(Some(
+            DriveLocomotionRuntime::default()
+                .with_destination_for_test(Some(DriveCoord::cell(11, 8, 0))),
+        ));
+        entity.locomotor = Some(loco);
+    }
+    {
+        let entity = sim.substrate.entities.get_mut(blocker).unwrap();
+        let mut loco = LocomotorState::for_test_kind(LocomotorKind::Drive);
+        loco.install_drive_state_for_test(Some(
+            DriveLocomotionRuntime::default()
+                .with_destination_for_test(Some(DriveCoord::cell(11, 7, 0))),
+        ));
+        entity.locomotor = Some(loco);
+    }
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let plans = {
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let view = move_view(&sim, &rules, &dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    assert!(
+        matches!(
+            plans.ordered_for_test(0),
+            MovePlan::Pure {
+                update: PureMove::Track {start:Some(plan),..},
+                ..
+            } if plan.accepted_cell == (11, 10) && plan.consumed == 1 && plan.corner_cell.is_none()
+        ),
+        "second-stage code 2 should fall back to straight 1-cell first track step, got {:?}",
+        plans.ordered_for_test(0)
+    );
+}
+
+#[test]
+fn track_and_walk_first_stage_refusal_registers_retry_recursion_pure() {
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Clear]\nFoot=100%\nTrack=100%\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [MTNK]\nStrength=300\nSpeed=6\nROT=10\nSpeedType=Track\nMovementZone=Normal\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+         [InfantryTypes]\n0=E1\n\
+         [E1]\nStrength=125\nSpeed=6\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 0xB0);
+    sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+    super::super::path_batch::batch_path_searches(&mut sim.path_batch);
+
+    let tank = sim
+        .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+        .expect("tank");
+    // Stationary friendly tank ahead at (11, 10) produces first-stage code 6.
+    let _blocker = sim
+        .spawn_object("MTNK", "Americans", 11, 10, 0, &rules)
+        .expect("blocker");
+    {
+        let (entity, body_facing) = sim
+            .substrate
+            .entities
+            .get_mut_with_body_facing(tank)
+            .unwrap();
+        body_facing.snap(0x4000, sim.session.binary_frame());
+        entity
+            .navigation
+            .path_replay_mut()
+            .set_directions_for_test(vec![2, 2]);
+        let mut loco = LocomotorState::for_test_kind(LocomotorKind::Drive);
+        loco.install_drive_state_for_test(Some(
+            DriveLocomotionRuntime::default()
+                .with_destination_for_test(Some(DriveCoord::cell(14, 10, 0))),
+        ));
+        entity.locomotor = Some(loco);
+    }
+
+    let inf = sim
+        .spawn_object("E1", "Americans", 10, 14, 0, &rules)
+        .expect("inf");
+    // Stationary enemy tank ahead at (11, 14) refuses infantry entry with retryable code.
+    let _enemy = sim
+        .spawn_object("MTNK", "Russians", 11, 14, 0, &rules)
+        .expect("enemy");
+    {
+        let entity = sim.substrate.entities.get_mut(inf).unwrap();
+        entity
+            .navigation
+            .path_replay_mut()
+            .set_directions_for_test(vec![2, 2]);
+        let mut loco = LocomotorState::for_test_kind(LocomotorKind::Walk);
+        loco.set_walk_destination(Some(DriveCoord::cell(14, 14, 0)));
+        entity.locomotor = Some(loco);
+    }
+
+    let tank_slot = sim.substrate.entities.get_in_hot_slot(tank).unwrap().0;
+    let inf_slot = sim.substrate.entities.get_in_hot_slot(inf).unwrap().0;
+    let candidates = [
+        MoveCandidate::new(tank, tank_slot, false),
+        MoveCandidate::new(inf, inf_slot, false),
+    ];
+    let plans = {
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let view = move_view(&sim, &rules, &dummy);
+        compute_movement_batch(&view, &candidates)
+    };
+    assert!(
+        matches!(
+            plans.ordered_for_test(0),
+            MovePlan::Pure {
+                update: PureMove::TrackFreshRetry {
+                    defer_path: Some(WaitingRequest::RetryRecursion),
+                    ..
+                },
+                ..
+            }
+        ),
+        "first-stage retryable refusal for tank should emit TrackFreshRetry, got {:?}",
+        plans.ordered_for_test(0)
+    );
+    assert!(
+        matches!(
+            plans.ordered_for_test(1),
+            MovePlan::Pure {
+                update: PureMove::WalkFreshRetry {
+                    defer_path: WaitingRequest::RetryRecursion,
+                    ..
+                },
+                ..
+            }
+        ),
+        "first-stage retryable refusal for infantry should emit WalkFreshRetry, got {:?}",
+        plans.ordered_for_test(1)
+    );
+    let mut rests = 0;
+    let (admitted, deferred) = commit(&mut sim, false, &candidates, plans, &mut rests);
+    assert_eq!(admitted, vec![true, true]);
+    assert!(deferred.is_empty());
+    assert!(
+        sim.substrate
+            .entities
+            .get(tank)
+            .unwrap()
+            .navigation
+            .path_replay()
+            .first_direction()
+            .is_none()
+    );
+    assert!(
+        sim.substrate
+            .entities
+            .get(inf)
+            .unwrap()
+            .navigation
+            .path_replay()
+            .first_direction()
+            .is_none()
+    );
+}
+
+#[test]
+fn rest_and_idle_steps_leave_only_skips_and_world_visits() {
+    let mut sim = Simulation::new();
+    let mut candidates = Vec::new();
+    let mut plans = Vec::new();
+    for id in 1_u64..=6 {
+        let actor = GameEntity::test_default(id, "MTNK", "Americans", 10, 10);
+        sim.substrate.entities.insert(actor);
+        let slot = sim.substrate.entities.slot_of(id).unwrap();
+        candidates.push(MoveCandidate::new(id, slot, false));
+        let plan = match id {
+            1 => MovePlan::Pure {
+                slot,
+                update: PureMove::RestingSlope { slope: None },
+            },
+            2 => MovePlan::Pure {
+                slot,
+                update: PureMove::NoOp,
+            },
+            3 => MovePlan::Pure {
+                slot,
+                update: PureMove::WalkIdle { write: false },
+            },
+            4 => MovePlan::Pure {
+                slot,
+                update: PureMove::WalkClearDoing { write: false },
+            },
+            5 => MovePlan::NotAdmitted,
+            _ => MovePlan::Deferred,
+        };
+        plans.push(plan);
+    }
+    let batch = MovementScratch::pack(&plans);
+    let page = &batch.pages()[0];
+    assert_eq!(page.rests, 1);
+    assert_eq!(
+        page.actions.len(),
+        2,
+        "only NotAdmitted and Deferred emit actions"
+    );
+    let mut rests = 0;
+    let (admitted, deferred) = commit(&mut sim, false, &candidates, batch, &mut rests);
+    assert_eq!(rests, 1);
+    assert_eq!(admitted, vec![true, true, true, true, false, false]);
+    assert_eq!(deferred, vec![5]);
 }

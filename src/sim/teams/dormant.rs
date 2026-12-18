@@ -195,17 +195,17 @@ impl TeamRoster for DormantTeams {
         false
     }
 
-    fn hash_state(&self, _current_frame: i32, mut hasher: &mut dyn Hasher) {
+    fn hash_state(&self, _current_frame: i32, hasher: &mut FrameHasher) {
         match &self.saved {
             // What the team scripts feed for a new world's teams.
-            None => 0usize.hash(&mut hasher),
+            None => 0usize.hash(hasher),
             // Only the scripts know a save's teams: what they would feed is
             // not known here, and it is not a new world's.
             Some(saved) => {
-                b"saved-teams-without-scripts".hash(&mut hasher);
+                b"saved-teams-without-scripts".hash(hasher);
                 crate::util::save_codec::serialize(saved)
                     .unwrap_or_default()
-                    .hash(&mut hasher);
+                    .hash(hasher);
             }
         }
     }
@@ -224,7 +224,6 @@ impl TeamRoster for DormantTeams {
 
     fn detach_target(&mut self, _target: TargetKind, _terrain: Option<&ResolvedTerrainGrid>) {}
 
-    fn sync_action3_cache(&mut self) {}
 
     fn definitions(&self) -> &TeamDefinitions {
         &self.definitions

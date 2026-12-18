@@ -1,24 +1,100 @@
-//! The browser build's MIX archives in files the page keeps outside wasm
-//! memory ([`ExternalFile`], the retail files in its origin private file
-//! system). The desktop maps an archive and the system reads the pages a game
-//! touches; here the archive's header and index are read when it opens, and
-//! each entry the first time it is asked for, then kept for the archive's
-//! life so borrowed `&[u8]` lookups stay valid. A nested archive is a range
-//! of the same file and opens the same way.
+//! MIX archives read an entry at a time from a file that is not in memory as
+//! it stands: an encrypted archive ([`EncryptedFile`], decrypted as read, on
+//! every platform), and in the browser build a file the page keeps outside
+//! wasm memory ([`ExternalFile`], the retail files in its origin private file
+//! system). The desktop maps a plain archive and the system reads the pages a
+//! game touches; here the archive's header and index are read when it opens,
+//! and each entry the first time it is asked for, then kept for the archive's
+//! life so borrowed `&[u8]` lookups stay valid. A nested archive is a range of
+//! the same file and opens the same way.
 
+use std::io;
 use std::sync::{Arc, OnceLock};
 
+#[cfg(any(
+    all(any(test, feature = "test-support"), feature = "wasm"),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+use super::SharedBytes;
 use super::{
     FLAG_ENCRYPTED, INDEX_ENTRY_SIZE, INDEX_HEADER_SIZE, MixArchive, MixBytes, MixData, MixEntry,
-    NEW_FORMAT_HEADER_SIZE, SharedBytes,
+    NEW_FORMAT_HEADER_SIZE,
 };
 use crate::assets::error::AssetError;
 use crate::assets::mix_crypto::{self, BLOWFISH_BLOCK_SIZE, RSA_KEY_BLOCK_SIZE};
+use crate::util::content_crypt::EncryptedFile;
+#[cfg(any(
+    all(any(test, feature = "test-support"), feature = "wasm"),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
 use crate::util::file_system::memory::ExternalFile;
 use crate::util::read_helpers::read_u16_le;
 
+/// Where an archive read an entry at a time lies.
+#[derive(Clone)]
+pub(super) enum RangeFile {
+    /// A file the browser page keeps (the retail archives).
+    #[cfg(any(
+        all(any(test, feature = "test-support"), feature = "wasm"),
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    Page(ExternalFile),
+    /// An encrypted archive, decrypted as read.
+    Decrypted(Arc<EncryptedFile>),
+}
+
+impl RangeFile {
+    #[cfg_attr(
+        not(any(
+            all(any(test, feature = "test-support"), feature = "wasm"),
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        allow(dead_code, reason = "only the browser's Reread reads into a caller's buffer")
+    )]
+    fn read_at(&self, offset: u64, into: &mut [u8]) -> io::Result<()> {
+        match self {
+            #[cfg(any(
+                all(any(test, feature = "test-support"), feature = "wasm"),
+                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+            ))]
+            Self::Page(file) => file.read_at(offset, into),
+            Self::Decrypted(file) => file.read_at(offset, into),
+        }
+    }
+
+    fn read_vec(&self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+        match self {
+            #[cfg(any(
+                all(any(test, feature = "test-support"), feature = "wasm"),
+                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+            ))]
+            Self::Page(file) => file.read_vec(offset, len),
+            Self::Decrypted(file) => file.read_vec(offset, len),
+        }
+    }
+
+    /// `len` bytes from `offset` in storage of their own.
+    fn read_shared(&self, offset: u64, len: usize) -> io::Result<Arc<[u8]>> {
+        match self {
+            #[cfg(any(
+                all(any(test, feature = "test-support"), feature = "wasm"),
+                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+            ))]
+            Self::Page(file) => file.read_shared(offset, len),
+            Self::Decrypted(file) => file.read_vec(offset, len).map(Arc::from),
+        }
+    }
+}
+
+impl ExternalMix {
+    /// Whether this archive is decrypted as read.
+    pub(super) fn is_decrypted(&self) -> bool {
+        matches!(self.file, RangeFile::Decrypted(_))
+    }
+}
+
 pub(super) struct ExternalMix {
-    file: ExternalFile,
+    file: RangeFile,
     /// Each index entry's bytes, in the index's sorted order. `None` once a
     /// read failed: logged once, it then reads as a missing entry.
     entries: Box<[OnceLock<Option<Arc<[u8]>>>]>,
@@ -29,11 +105,11 @@ impl MixArchive {
     /// header and index only. The same parsers as for bytes in memory read
     /// that prefix, so both find the same entries.
     pub(super) fn from_external(
-        file: ExternalFile,
+        file: RangeFile,
         start: usize,
         len: usize,
     ) -> Result<Self, AssetError> {
-        let header = file.read_vec(start as u64, index_end(file, start, len)?)?;
+        let header = file.read_vec(start as u64, index_end(&file, start, len)?)?;
         let parsed = Self::from_data(MixData::from_owned(header))?;
         let entries = parsed.entries.iter().map(|_| OnceLock::new()).collect();
         Ok(Self {
@@ -82,7 +158,7 @@ impl MixArchive {
         external: &ExternalMix,
         view: &MixData,
     ) -> Result<Self, AssetError> {
-        Self::from_external(external.file, view.start, view.len)
+        Self::from_external(external.file.clone(), view.start, view.len)
     }
 
     fn read_external_entry(&self, external: &ExternalMix, entry: &MixEntry) -> Option<Arc<[u8]>> {
@@ -105,6 +181,10 @@ impl MixArchive {
     }
 }
 
+#[cfg(any(
+    all(any(test, feature = "test-support"), feature = "wasm"),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
 /// A file to read again each time a reader asks, keeping nothing between:
 /// where an entry an external archive has not kept lies in its file, else a
 /// share of the storage that already holds the bytes (a kept entry, an
@@ -114,12 +194,20 @@ impl MixArchive {
 #[derive(Clone)]
 pub struct Reread(MixData);
 
+#[cfg(any(
+    all(any(test, feature = "test-support"), feature = "wasm"),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
 impl From<Arc<[u8]>> for Reread {
     fn from(bytes: Arc<[u8]>) -> Self {
         Self(SharedBytes::from(bytes).0)
     }
 }
 
+#[cfg(any(
+    all(any(test, feature = "test-support"), feature = "wasm"),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
 impl Reread {
     /// The file's bytes, as [`Self::read_range`] reads a part: the share, or
     /// read from the page's file for this caller alone, as a share of an
@@ -183,6 +271,10 @@ impl Reread {
     }
 }
 
+#[cfg(any(
+    all(any(test, feature = "test-support"), feature = "wasm"),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
 impl MixArchive {
     /// [`Self::get_shared_by_id`]'s file as a [`Reread`], reading nothing
     /// now: the kept bytes of an entry read already, else where it lies.
@@ -207,7 +299,7 @@ impl MixArchive {
 /// How many bytes from the archive's start its header and index take, as
 /// the parsers read them: the whole archive when it is shorter, so they
 /// refuse it as they refuse the same bytes in memory.
-fn index_end(file: ExternalFile, start: usize, len: usize) -> Result<usize, AssetError> {
+fn index_end(file: &RangeFile, start: usize, len: usize) -> Result<usize, AssetError> {
     const ENCRYPTED_START: usize = NEW_FORMAT_HEADER_SIZE + RSA_KEY_BLOCK_SIZE;
     let peek = file.read_vec(
         start as u64,
@@ -244,7 +336,7 @@ fn index_end(file: ExternalFile, start: usize, len: usize) -> Result<usize, Asse
     Ok(end.min(len))
 }
 
-#[cfg(all(test, tests_assets))]
+#[cfg(all(test, tests_assets, feature = "wasm"))]
 mod tests {
     use super::*;
     use crate::util::file_system::memory::fake;
@@ -272,7 +364,7 @@ mod tests {
     fn open(bytes: Vec<u8>) -> (ExternalFile, MixArchive) {
         let len = bytes.len();
         let file = fake::file(bytes);
-        (file, MixArchive::from_external(file, 0, len).unwrap())
+        (file, MixArchive::from_external(RangeFile::Page(file), 0, len).unwrap())
     }
 
     #[test]
@@ -334,7 +426,7 @@ mod tests {
         let short = vec![0, 0, 0, 0, 9, 0, 0, 0, 0, 0];
         assert!(MixArchive::from_bytes(short.clone()).is_err());
         let file = fake::file(short);
-        assert!(MixArchive::from_external(file, 0, 10).is_err());
+        assert!(MixArchive::from_external(RangeFile::Page(file), 0, 10).is_err());
     }
 
     #[test]

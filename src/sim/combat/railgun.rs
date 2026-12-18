@@ -61,6 +61,12 @@ pub(crate) fn line_damage(
     let target_coord = ProjectileCoord::new(target_coord.x, target_coord.y, target_coord.z);
     let line = Line::new(source, target_coord);
     let radius = rules.combat_damage.railgun_damage_radius;
+    // Phobos `AmbientDamage_IgnoreTarget.Get([General] default)`: read once,
+    // as the two railgun hooks each resolve the same weapon answer.
+    let ignore_target = weapon.ambient_damage_ignore_target(
+        rules.phobos(),
+        rules.phobos_globals.ambient_damage_ignore_target,
+    );
 
     let mut previous_cell = cell_of(source);
     let mut target_hit = false;
@@ -115,7 +121,12 @@ pub(crate) fn line_damage(
                     CellObjectMember::Terrain(id) => {
                         // A terrain object can be the target but is not a
                         // Techno (`+0x14 & 1`), so it is never listed here.
-                        target_hit |= target == TargetKind::Entity(id);
+                        // Phobos 0x70C862 tests the target before the class
+                        // flag, so an ignored target sets no `target_hit`.
+                        let is_target = target == TargetKind::Entity(id);
+                        if !(is_target && ignore_target) {
+                            target_hit |= is_target;
+                        }
                         continue;
                     }
                 };
@@ -126,6 +137,13 @@ pub(crate) fn line_damage(
                     continue;
                 }
                 let is_target = target == TargetKind::Entity(id);
+                // Phobos `TechnoClass_Railgun_AmbientDamageIgnoreTarget1`
+                // (0x70C862, 5 bytes replaced): with IgnoreTarget on the target
+                // leaves the loop before target_hit, distance and the struck
+                // push, so it is never damaged by the line.
+                if is_target && ignore_target {
+                    continue;
+                }
                 target_hit |= is_target;
                 // 0x0070C88A..0x0070C9EC: a building's distance is zero.
                 let distance = if entity.category() == EntityCategory::Structure {
@@ -175,7 +193,10 @@ pub(crate) fn line_damage(
     // 0x0070CA8B..0x0070CBA9: a target the line never met is still struck
     // when it is an Object. RESIDUAL: a terrain-object target appended here
     // is not damaged; it would need its cell to be the firer's own.
-    if !target_hit
+    // Phobos `TechnoClass_Railgun_AmbientDamageIgnoreTarget2` (0x70CA8B)
+    // skips this append while IgnoreTarget is on.
+    if !ignore_target
+        && !target_hit
         && let TargetKind::Entity(id) = target
         && world.substrate.entities.contains(id)
         && !struck.contains(&id)
@@ -184,9 +205,10 @@ pub(crate) fn line_damage(
     }
 
     // 0x0070CBB0..0x0070CBF5: ReceiveDamage on each in list order, the
-    // weapon's AmbientDamage reloaded per call, distance 0, the weapon's
-    // Warhead, the firer as attacker, no House.
-    if let Some(warhead) = weapon.warhead.as_deref() {
+    // weapon's AmbientDamage reloaded per call, distance 0, the warhead
+    // `0x70CBDA` asks for (Phobos `AmbientDamage_Warhead.Get(Warhead)`), the
+    // firer as attacker, no House.
+    if let Some(warhead) = weapon.ambient_damage_warhead(rules) {
         let warhead_ref = world.interner.intern(warhead);
         for id in struck {
             // Ares 3.0 TechnoClass_DealParticleDamage (1005D260, hook

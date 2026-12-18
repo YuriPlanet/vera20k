@@ -119,7 +119,7 @@ fn unit(
         let (x, y) = pair(overlay);
         let id = match (overlay[2] == true, overlay[3] == true, overlay[4].as_u64()) {
             // An explicit index keeps its id (O0 carries no flags).
-            (false, false, Some(index)) => index as u8,
+            (false, false, Some(index)) => index as u16,
             (true, false, None) => 5,
             (false, true, None) => 6,
             other => panic!("unmapped overlay {other:?}"),
@@ -383,7 +383,13 @@ fn compare(sim: &Simulation, id: u64, row: &Value, out: bool) {
         ("retries", json!(p.retries_left())),
         (
             "facing",
-            json!(sim.substrate.entities.body_facing(id).unwrap().destination()),
+            json!(
+                sim.substrate
+                    .entities
+                    .body_facing(id)
+                    .unwrap()
+                    .destination()
+            ),
         ),
         ("mission", json!(e_hot.mission().current().raw())),
         (
@@ -460,7 +466,7 @@ fn fresh_arm_rows_match_the_original_responses() {
         runtime.set_retries_left_for_test(input["retries"].as_u64().unwrap_or(10) as u32);
         // FootClass ParalysisTimer (+6A0).
         if let Some(paralysis) = input["paralysis"].as_array() {
-            e.parasite
+            e.parasite_mut()
                 .set_paralysis_for_test(crate::sim::timer::CdTimer::started(
                     paralysis[0].as_i64().unwrap() as i32,
                     paralysis[1].as_i64().unwrap() as i32,

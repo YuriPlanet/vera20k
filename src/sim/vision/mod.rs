@@ -36,6 +36,9 @@
 //! Direct source-aware writes publish viewer knowledge. Queries use a cached
 //! visibility grid so each cell lookup is O(1) instead of iterating all owners.
 
+pub use vera20k_sim_world::sim::vision::vision_state::{
+    FoggedObjectFootprintRecord, FoggedObjectId,
+};
 mod cell_reveal;
 mod fog_objects;
 pub use fog_objects::{FoggedDrawKind, FoggedDrawRecord, FrozenBuilding};
@@ -48,6 +51,8 @@ pub use planes::Planes;
 mod reveal_viewers;
 pub(crate) use reveal_viewers::RevealViewers;
 mod shroud_knowledge;
+mod sight_sources;
+use sight_sources::SightSourceTable;
 pub use cell_reveal::SHROUD_EDGE_LUT;
 #[cfg(any(test, feature = "test-support"))]
 pub use cell_reveal::cell_reveal_fixture::{
@@ -57,7 +62,7 @@ use cell_reveal::{CellBounds, DummyVisibility, EdgeCells, MapCellEdgeCache, Stal
 pub use cell_reveal::{ListedEdgeCells, MapCellNotification, MapRevealProjection};
 use shroud_knowledge::ShroudKnowledge;
 pub use shroud_knowledge::SightAdmission;
-pub(crate) use shroud_knowledge::{SightFacts, SightRefreshTimers, SightSource};
+pub(crate) use shroud_knowledge::SightSource;
 
 use std::collections::BTreeMap;
 
@@ -668,6 +673,14 @@ impl OwnerVisibility {
         self.hash_map_cell_edge_cache(hasher);
     }
 
+    /// The digest of [`Self::hash_cells`] alone: this viewer's leaf of the
+    /// world hash.
+    pub fn cells_digest(&self) -> u64 {
+        let mut hasher = crate::util::state_hasher::FrameHasher::new();
+        self.hash_cells(&mut hasher);
+        std::hash::Hasher::finish(&hasher)
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     fn resized_preserving_state(&self, width: u16, height: u16) -> Self {
         let mut expanded = Self::new(width, height);
@@ -725,24 +738,6 @@ impl OwnerVisibility {
     }
 }
 
-/// Stable Rust identity for one native FoggedObjectClass allocation.
-pub type FoggedObjectId = u64;
-
-/// One shared FoggedObjectClass allocation and its ordered Cell links.
-/// The diagnostic source ID never controls the snapshot lifetime.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct FoggedObjectFootprintRecord {
-    pub id: FoggedObjectId,
-    /// VERA's per-house projection of native `CurrentPlayer` fog state.
-    pub viewer: InternedId,
-    pub source_entity_id: u64,
-    /// Occupy-list order, with the anchor already applied and invalid cells
-    /// omitted by the caller that owns map bounds.
-    pub occupied_cells: Vec<(u16, u16)>,
-    #[serde(default)]
-    pub drawing: Option<FrozenBuilding>,
-}
-
 /// Last admitted generator identity/geometry, retained to distinguish a new
 /// native6FB170 write from repeat Rust view materialization. Not a second map
 /// authority: production always supplies the live entity's identity and facts.
@@ -772,34 +767,19 @@ impl FireFog<'_> {
     /// Whether `house` holds a sensor count on cell (`rx`, `ry`)
     /// ([`FogState::has_sensor_for_house`]).
     pub(crate) fn has_sensor_for_house(&self, house: InternedId, rx: u16, ry: u16) -> bool {
-        sensor_counted(
-            self.sensors_by_house,
-            self.width,
-            self.height,
-            house,
-            rx,
-            ry,
-        )
+        self.sensors_by_house
+            .get(&house)
+            .is_some_and(|counts| sensor_counted(counts, self.width, self.height, rx, ry))
     }
 }
 
-/// Whether `house`'s sensor count on cell (`rx`, `ry`) is positive.
-fn sensor_counted(
-    sensors_by_house: &BTreeMap<InternedId, Vec<i16>>,
-    width: u16,
-    height: u16,
-    house: InternedId,
-    rx: u16,
-    ry: u16,
-) -> bool {
+/// Only positive counts on this viewer's map reveal a cell.
+fn sensor_counted(counts: &[i16], width: u16, height: u16, rx: u16, ry: u16) -> bool {
     if rx >= width || ry >= height {
         return false;
     }
     let index = usize::from(ry) * usize::from(width) + usize::from(rx);
-    sensors_by_house
-        .get(&house)
-        .and_then(|counters| counters.get(index))
-        .is_some_and(|count| *count > 0)
+    counts.get(index).is_some_and(|count| *count > 0)
 }
 
 /// Global fog/shroud state keyed by owner name.
@@ -829,7 +809,7 @@ pub struct FogState {
     /// The exe runs one such object for each client; the source cache is keyed
     /// by source and viewer, while `sight_admissions` separately tracks the
     /// map contribution accepted by that viewer's RevealArea house gate.
-    sight_sources: BTreeMap<(u64, InternedId), SightSource>,
+    sight_sources: SightSourceTable,
     /// Admissions `TechnoClass::UpdateReveal @ 0x0070AF50` makes for an
     /// alternate house (`RevealToAll=`;
     /// `crate::sim::world::house_sight::reveal_sight_to_current_house`), keyed like
@@ -931,15 +911,11 @@ pub struct FogState {
     /// re-admission allocate no footprint. Never saved or hashed.
     #[serde(skip)]
     spare_footprint: Vec<(u16, u16)>,
-    /// VERA-only: whether `sight_source_viewers_seen` is a complete superset of
-    /// every viewer currently present in `sight_sources`. Never saved or hashed.
+    /// Derived runtime flag: whether every key currently in `sight_admissions`
+    /// has its `has_admission` bit set in `sight_sources`, allowing non-admitted
+    /// releases to skip searching `sight_admissions`. Never saved or hashed.
     #[serde(skip)]
-    sight_source_viewers_seeded: bool,
-    /// VERA-only: distinct viewer ids inserted into `sight_sources` since seeding,
-    /// allowing `release_viewers` to skip `sight_sources.range(source_keys(id))`
-    /// when every seen viewer is already in `clients`. Never saved or hashed.
-    #[serde(skip)]
-    sight_source_viewers_seen: Vec<InternedId>,
+    sight_admissions_tracked: bool,
 }
 
 impl FogState {
@@ -1199,20 +1175,20 @@ impl FogState {
         &self.gap_sources
     }
 
-    /// One digest per viewer's grids, in viewer order, spread over threads
-    /// once the grids are large (30 Houses on a 500x500 map hold millions of
-    /// cells).
+    /// One digest per viewer's grids, in viewer order, as the world hash
+    /// folds them ([`OwnerVisibility::cells_digest`]).
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn plane_digests(&self) -> Vec<u64> {
-        let grids: Vec<_> = self.by_owner.values().collect();
-        let cells = usize::from(self.width) * usize::from(self.height) * grids.len();
-        crate::sim::state_hasher::digests(&grids, cells >= 1 << 20, |grid, hasher| {
-            grid.hash_cells(hasher)
-        })
+        self.by_owner
+            .values()
+            .map(OwnerVisibility::cells_digest)
+            .collect()
     }
 
-    /// The fog's part of the world hash, each viewer's grids folded as its
-    /// digest from [`Self::plane_digests`].
-    pub(crate) fn hash_state(&self, plane_digests: &[u64], hasher: &mut impl std::hash::Hasher) {
+    /// The fog's part of the world hash begins with the map size and each
+    /// viewer with its grids' digest ([`OwnerVisibility::cells_digest`]);
+    /// [`Self::hash_sight`] and [`Self::hash_memory`] digest the rest apart.
+    pub(crate) fn hash_planes(&self, plane_digests: &[u64], hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         self.width.hash(hasher);
         self.height.hash(hasher);
@@ -1221,9 +1197,21 @@ impl FogState {
             owner.hash(hasher);
             digest.hash(hasher);
         }
+    }
+
+    /// The gap sources, the sight sources and admissions and the whole-map
+    /// reveals, for the world hash.
+    pub(crate) fn hash_sight(&self, hasher: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
         self.gap_sources.hash(hasher);
         self.hash_sight_admissions(hasher);
         self.hash_whole_map_reveal_state(hasher);
+    }
+
+    /// The fogged objects' footprints and each House's sensor,
+    /// disguise-detect and cloak counters, for the world hash.
+    pub(crate) fn hash_memory(&self, hasher: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
         b"fogged-object-footprints-v1".hash(hasher);
         self.next_fogged_object_id.hash(hasher);
         self.fogged_object_cells.hash(hasher);
@@ -1237,11 +1225,10 @@ impl FogState {
             b"npatch-building-sensor-deposits-v1".hash(hasher);
             self.npatch_sensor_deposits.hash(hasher);
         }
-        // `CellClass+0xAC[house]` disguise-detect counters.
-        // Behaviour-affecting like their `SensorsOfHouses` sibling above:
-        // `FUN_004870F0` reads them inside `IsDisguisedTo`, which decides
-        // target acquisition and so changes issued commands, not just
-        // presentation.
+        // Each House's disguise-detect counters per cell. Like the sensor
+        // counters above they change play: they decide whether a disguise
+        // holds against that House, so which targets it acquires and which
+        // orders follow, not just what is drawn.
         self.disguise_detect_by_house.hash(hasher);
         self.cloaked_by_houses.hash(hasher);
     }
@@ -1262,12 +1249,18 @@ impl FogState {
         self.note_sight(id, viewer);
         admission.latched = true;
         self.adjust_sight_sources(viewer, &admission, true);
-        let map = if alternate {
-            &mut self.alternate_sight_admissions
+        let old = if alternate {
+            self.alternate_sight_admissions
+                .insert((id, viewer), admission)
         } else {
-            &mut self.sight_admissions
+            if !self.sight_admissions_tracked && self.sight_admissions.is_empty() {
+                self.sight_admissions_tracked = true;
+            }
+            if !self.sight_sources.set_has_admission(id, viewer, true) {
+                self.sight_admissions_tracked = false;
+            }
+            self.sight_admissions.insert((id, viewer), admission)
         };
-        let old = map.insert((id, viewer), admission);
         assert!(
             old.is_none_or(|old| !old.latched),
             "source already retained"
@@ -1275,16 +1268,18 @@ impl FogState {
     }
 
     /// One logical client's native +0x250/+0x254/+0x260 cache.
+    #[inline]
     pub fn source_sight(&self, id: u64, viewer: InternedId) -> Option<SightSource> {
-        self.sight_sources.get(&(id, viewer)).copied()
+        self.sight_sources.get(id, viewer)
     }
 
     /// Whether this logical client's native UpdateReveal +0x250 is set. This
     /// is separate from [`Self::sight_is_latched`], which asks whether the
     /// viewer currently owns an accepted derived map contribution.
+    #[inline]
     pub fn source_sight_is_latched(&self, id: u64, viewer: InternedId) -> bool {
         self.sight_sources
-            .get(&(id, viewer))
+            .get(id, viewer)
             .is_some_and(|source| source.latched)
     }
 
@@ -1299,47 +1294,32 @@ impl FogState {
         source_owner: InternedId,
         source: impl Into<SightSource>,
     ) -> bool {
-        if !self.sight_source_viewers_seeded && self.sight_sources.is_empty() {
-            self.sight_source_viewers_seeded = true;
-            self.sight_source_viewers_seen.clear();
-        }
         if self.journal.is_some() {
             if self.source_sight_is_latched(id, viewer) {
                 return false;
             }
-            let mut source = source.into();
-            source.owner = source_owner;
             self.note_sight(id, viewer);
-            if self.sight_source_viewers_seeded && !self.sight_source_viewers_seen.contains(&viewer)
-            {
-                self.sight_source_viewers_seen.push(viewer);
-            }
-            self.sight_sources.insert((id, viewer), source);
-            return true;
         }
-        // Single BTreeMap search when not journaling (the hot path on cell arrival).
-        match self.sight_sources.entry((id, viewer)) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                if entry.get().latched {
-                    return false;
-                }
-                let mut source = source.into();
-                source.owner = source_owner;
-                entry.insert(source);
-                true
-            }
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                if self.sight_source_viewers_seeded
-                    && !self.sight_source_viewers_seen.contains(&viewer)
-                {
-                    self.sight_source_viewers_seen.push(viewer);
-                }
-                let mut source = source.into();
-                source.owner = source_owner;
-                entry.insert(source);
-                true
-            }
-        }
+        let mut source = source.into();
+        source.owner = source_owner;
+        self.sight_sources.retain_if_unlatched(id, viewer, source)
+    }
+
+    /// Update a moving source without a cell walk if none of its
+    /// viewers has a footprint to remove. A restored map may still
+    /// be rebuilding the link to those footprints.
+    pub(crate) fn refresh_unadmitted_sight(
+        &mut self,
+        id: u64,
+        clients: &[InternedId],
+        owner: InternedId,
+        geometry: impl FnOnce() -> SightGeometry,
+    ) -> bool {
+        !self.journaling()
+            && (self.sight_admissions.is_empty() || self.sight_admissions_tracked)
+            && self
+                .sight_sources
+                .refresh_unadmitted(id, clients, owner, geometry)
     }
 
     /// Native ReReveal clears this logical client's +0x250 before its final
@@ -1351,12 +1331,7 @@ impl FogState {
         viewer: InternedId,
     ) -> Option<SightSource> {
         self.note_sight(id, viewer);
-        let source = self.sight_sources.get_mut(&(id, viewer))?;
-        if !source.latched {
-            return None;
-        }
-        source.latched = false;
-        Some(*source)
+        self.sight_sources.clear_latch(id, viewer)
     }
 
     /// Remove one viewer's active contribution and its derived counts. The
@@ -1402,11 +1377,22 @@ impl FogState {
         id: u64,
         viewer: InternedId,
     ) -> Option<SightAdmission> {
-        if self.journal.is_none() && self.sight_admissions.is_empty() {
+        if self.journal.is_none()
+            && (self.sight_admissions.is_empty()
+                || (self.sight_admissions_tracked && !self.sight_sources.has_admission(id, viewer)))
+        {
+            debug_assert!(
+                !self.sight_admissions.contains_key(&(id, viewer)),
+                "tracked sight admission missing has_admission bit for ({id}, {viewer:?})"
+            );
             return None;
         }
         self.note_sight(id, viewer);
-        self.sight_admissions.remove(&(id, viewer))
+        let removed = self.sight_admissions.remove(&(id, viewer));
+        if removed.is_some() {
+            self.sight_sources.set_has_admission(id, viewer, false);
+        }
+        removed
     }
 
     fn adjust_sight_sources(&mut self, viewer: InternedId, admission: &SightAdmission, add: bool) {
@@ -1420,24 +1406,9 @@ impl FogState {
         );
     }
 
-    /// Whether every viewer currently holding any entry in `sight_sources` is
-    /// guaranteed to be in `clients`, letting `release_viewers` skip the
-    /// `BTreeMap::range` scan on `sight_sources`.
-    #[inline]
-    pub(crate) fn all_source_sight_viewers_in(&self, clients: &[InternedId]) -> bool {
-        self.sight_sources.is_empty()
-            || (self.sight_source_viewers_seeded
-                && self
-                    .sight_source_viewers_seen
-                    .iter()
-                    .all(|viewer| clients.contains(viewer)))
-    }
-
     /// The logical clients holding a source cache for `id`, ascending.
     pub(crate) fn source_sight_viewers(&self, id: u64) -> impl Iterator<Item = InternedId> + '_ {
-        self.sight_sources
-            .range(source_keys(id))
-            .map(|(&(_, viewer), _)| viewer)
+        self.sight_sources.viewers(id)
     }
 
     /// Existing maps holding an alternate `RevealToAll=` contribution for
@@ -1461,15 +1432,24 @@ impl FogState {
     /// Native UnInit/Limbo must have released their live contributions first.
     pub fn forget_sight_source(&mut self, id: u64) {
         self.note_shared_write();
-        while let Some((&key, _)) = self.sight_sources.range(source_keys(id)).next() {
-            self.sight_sources.remove(&key);
+        let had_admission = self.sight_sources.remove_source(id);
+        if !self.sight_admissions.is_empty() && (!self.sight_admissions_tracked || had_admission) {
+            while let Some((&key, _)) = self.sight_admissions.range(source_keys(id)).next() {
+                self.sight_admissions.remove(&key);
+            }
+        } else {
+            debug_assert!(
+                self.sight_admissions.range(source_keys(id)).next().is_none(),
+                "tracked sight admission left behind on forget_sight_source({id})"
+            );
         }
-        for admissions in [
-            &mut self.sight_admissions,
-            &mut self.alternate_sight_admissions,
-        ] {
-            while let Some((&key, _)) = admissions.range(source_keys(id)).next() {
-                admissions.remove(&key);
+        if !self.alternate_sight_admissions.is_empty() {
+            while let Some((&key, _)) = self
+                .alternate_sight_admissions
+                .range(source_keys(id))
+                .next()
+            {
+                self.alternate_sight_admissions.remove(&key);
             }
         }
     }
@@ -1713,6 +1693,9 @@ impl FogState {
     }
 
     pub(crate) fn forget_fogged_live_object(&mut self, id: u64) {
+        if self.fogged_live_objects.is_empty() {
+            return;
+        }
         self.note_shared_write();
         self.fogged_live_objects
             .retain(|(_, candidate)| *candidate != id);
@@ -2025,14 +2008,9 @@ impl FogState {
     }
 
     pub fn has_sensor_for_house(&self, house: InternedId, rx: u16, ry: u16) -> bool {
-        sensor_counted(
-            &self.sensors_by_house,
-            self.width,
-            self.height,
-            house,
-            rx,
-            ry,
-        )
+        self.sensors_by_house
+            .get(&house)
+            .is_some_and(|counts| sensor_counted(counts, self.width, self.height, rx, ry))
     }
 
     /// `TechnoClass::IsSensorVisibleToPlayer @ 0x0070D420` (vt+0x328) for
@@ -2044,10 +2022,13 @@ impl FogState {
         house: InternedId,
         entity: &crate::sim::game_entity::GameEntity,
     ) -> bool {
+        let Some(counts) = self.sensors_by_house.get(&house) else {
+            return false;
+        };
         let [x, y] = crate::sim::movement::ground_pose::object_center_xy(entity);
         let cell = |v| u16::try_from(crate::util::lepton::lepton_to_cell(v));
         match (cell(x), cell(y)) {
-            (Ok(rx), Ok(ry)) => self.has_sensor_for_house(house, rx, ry),
+            (Ok(rx), Ok(ry)) => sensor_counted(counts, self.width, self.height, rx, ry),
             _ => false,
         }
     }
@@ -2282,7 +2263,7 @@ impl FogState {
 
     /// Shroud `owner`'s whole buffer again for fog-only fixtures, re-admitting
     /// only its own admitted sight: no live callbacks, gap pass or map-clear
-    /// byte. The game resets a map through `Simulation::reset_shroud_for_owner`
+    /// byte. The game resets a map through the house map owner
     /// (`MapClass::Reset_Shroud @ 0x00577AB0`).
     #[cfg(any(test, feature = "test-support"))]
     pub fn reset_explored_for_owner(&mut self, owner: InternedId) {
@@ -2312,7 +2293,7 @@ impl FogState {
 
     /// Explore `owner`'s whole buffer for fog-only fixtures, without granting
     /// current sight. The game reveals a map through
-    /// `Simulation::reveal_map_for_owner` (`MapClass::Reveal @ 0x00577D90`) or
+    /// the house map owner (`MapClass::Reveal @ 0x00577D90`) or
     /// `Simulation::reveal_entire_map` (`MapClass::RevealEntireMap @
     /// 0x00577F30`).
     #[cfg(any(test, feature = "test-support"))]
@@ -2710,8 +2691,7 @@ impl FogState {
             self.gap_sources.clear();
             self.sight_admissions.clear();
             self.sight_sources.clear();
-            self.sight_source_viewers_seeded = true;
-            self.sight_source_viewers_seen.clear();
+            self.sight_admissions_tracked = true;
             self.alternate_sight_admissions.clear();
             self.whole_map_revealed_owners.clear();
             self.fogged_object_cells.clear();
@@ -2722,14 +2702,14 @@ impl FogState {
             self.width = width;
             self.height = height;
         } else {
-            if !self.sight_source_viewers_seeded {
-                self.sight_source_viewers_seen.clear();
-                for &(_, viewer) in self.sight_sources.keys() {
-                    if !self.sight_source_viewers_seen.contains(&viewer) {
-                        self.sight_source_viewers_seen.push(viewer);
+            if !self.sight_admissions_tracked {
+                let mut all_present = true;
+                for &(id, viewer) in self.sight_admissions.keys() {
+                    if !self.sight_sources.set_has_admission(id, viewer, true) {
+                        all_present = false;
                     }
                 }
-                self.sight_source_viewers_seeded = true;
+                self.sight_admissions_tracked = all_present;
             }
             // Hot path: clear visible flags, preserve revealed.
             for (&viewer, vis) in self.by_owner.iter_mut() {
@@ -2900,8 +2880,13 @@ pub(crate) fn entity_sight_geometry(
     //LeptonsPerSightIncrease=1; narrowing consumes the existing EAX model.
     //RESIDUAL: x87 threshold rounding outside the consumed sight controls is
     //not certified by this rational form; no x87 emulation is introduced.
-    let scale = 100_i128 + i128::from(ELEVATION_SIGHT_PERCENT_PER_STEP) * i128::from(elev_steps);
-    let with_elevation = ((i128::from(base_range) * scale) / 100) as i32;
+    let with_elevation = if elev_steps == 0 {
+        base_range
+    } else {
+        let scale =
+            100_i128 + i128::from(ELEVATION_SIGHT_PERCENT_PER_STEP) * i128::from(elev_steps);
+        ((i128::from(base_range) * scale) / 100) as i32
+    };
     // `TechnoClass::UpdateReveal @ 0x0070AF50`: the elevation-scaled integer
     // is then `ftol(sight * Rules.VeteranSight)` for a `SIGHT` holder, gated
     // on the double not being exactly 0.0 (`0x0070B082..0x0070B0A4`).
@@ -3178,6 +3163,49 @@ pub fn sight_border_cells(
     let mut cells = Vec::new();
     sight_border_into(origin, radius, inner_height, &mut cells);
     cells
+}
+
+/// Bounding box of the stock sight-border disc without materializing the cell
+/// list, returning `None` if the disc wraps cell coordinates or is empty.
+#[cfg(not(any(test, feature = "test-support", debug_assertions)))]
+fn sight_border_bounds(
+    origin: (u16, u16, i32),
+    radius: i32,
+    inner_height: i32,
+) -> Option<CellBounds> {
+    let center = height_shifted_cell_origin(origin);
+    let center = (center.0 as i16, center.1 as i16);
+    let last_ring = radius.clamp(3, 11) as usize;
+    let first_ring = if inner_height <= 0 {
+        0
+    } else {
+        inner_height.min(8) as usize
+    };
+    let start = first_ring
+        .checked_sub(1)
+        .map_or(0, |ring| REVEAL_RING_SIZES[ring]);
+    if start >= REVEAL_RING_SIZES[last_ring] {
+        return None;
+    }
+    let (min, max) = REVEAL_RING_EXTENTS[first_ring..=last_ring].iter().fold(
+        ((i8::MAX, i8::MAX), (i8::MIN, i8::MIN)),
+        |(min, max), &(ring_min, ring_max)| {
+            (
+                (min.0.min(ring_min.0), min.1.min(ring_min.1)),
+                (max.0.max(ring_max.0), max.1.max(ring_max.1)),
+            )
+        },
+    );
+    let span = |at: i16, low: i8, high: i8| {
+        let (low, high) = (
+            i32::from(at) + i32::from(low),
+            i32::from(at) + i32::from(high),
+        );
+        (low >= 0 && high <= i32::from(i16::MAX)).then_some((low as u16, high as u16))
+    };
+    let x = span(center.0, min.0, max.0)?;
+    let y = span(center.1, min.1, max.1)?;
+    Some(CellBounds::from_corners((x.0, y.0), (x.1, y.1)))
 }
 
 /// [`sight_border_cells`] written over `cells`, and their bounds
@@ -3858,7 +3886,8 @@ fn gap_footprint(generator: GapGeneratorSource, width: usize, height: usize) -> 
     }
     let mut cells = Vec::new();
     for y in cy.saturating_sub(radius).max(0)..=cy.saturating_add(radius).min(height as i32 - 1) {
-        for x in cx.saturating_sub(radius).max(0)..=cx.saturating_add(radius).min(width as i32 - 1) {
+        for x in cx.saturating_sub(radius).max(0)..=cx.saturating_add(radius).min(width as i32 - 1)
+        {
             if generator.covers(x, y) {
                 cells.push(y as usize * width + x as usize);
             }

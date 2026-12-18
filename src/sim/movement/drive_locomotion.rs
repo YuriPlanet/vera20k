@@ -14,8 +14,9 @@ use crate::sim::game_entity::GameEntity;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::{MaskedX87Chop53 as M, MaskedX87Ordering, NativeF64Bits};
 
+#[cfg(any(test, feature = "test-support"))]
 pub use vera20k_sim_world::sim::movement::drive_state::{
-    DriveLocomotionRuntime, DriveRuntime, ShipLocomotionRuntime, ShipRuntime, TrackStateMutation,
+    DriveLocomotionRuntime, ShipLocomotionRuntime,
 };
 
 // Drive qwords 0x7E6240/0x7E6248/0x7E6250 (Ship 0x7F1308/0x7F1310/0x7F1318):

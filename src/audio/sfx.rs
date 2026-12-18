@@ -67,6 +67,14 @@ enum SfxOutput {
     any(test, feature = "test-support", feature = "video")
 ))]
 impl SfxOutput {
+    fn newer_generation(&self) -> Option<u64> {
+        None
+    }
+
+    fn uses_tapped_output(&self) -> bool {
+        false
+    }
+
     fn mixer(&self) -> &rodio::mixer::Mixer {
         match self {
             Self::Device(device) => device.mixer(),
@@ -1339,11 +1347,18 @@ fn sfx_buffer_frames(sample_rate: u32, supported: &rodio::cpal::SupportedBufferS
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 )))]
 fn open_sfx_sink(
-    health: &crate::audio::output_health::OutputHealth,
-    _device: Option<rodio::cpal::Device>,
-) -> Result<SfxOutput, String> {
-    crate::audio::tap_output::SharedOutput::open(health.choice())
-        .ok_or_else(|| "no audio output device".to_owned())
+    mut health: crate::audio::output_health::OutputHealth,
+    device: Option<rodio::cpal::Device>,
+    allow_other_device_fallback: bool,
+) -> Result<(SfxOutput, crate::audio::output_health::OutputHealth), String> {
+    let output = crate::audio::tap_output::SharedOutput::open(
+        &mut health,
+        device,
+        "SFX",
+        allow_other_device_fallback,
+    )
+    .ok_or_else(|| "no audio output device".to_owned())?;
+    Ok((output, health))
 }
 
 /// Open `device` (the output's target, `OutputHealth::for_choice`) with
@@ -1354,9 +1369,10 @@ fn open_sfx_sink(
     any(test, feature = "test-support", feature = "video")
 ))]
 fn open_sfx_sink(
-    health: &crate::audio::output_health::OutputHealth,
+    health: crate::audio::output_health::OutputHealth,
     device: Option<rodio::cpal::Device>,
-) -> Result<MixerDeviceSink, rodio::DeviceSinkError> {
+    _allow_other_device_fallback: bool,
+) -> Result<(SfxOutput, crate::audio::output_health::OutputHealth), rodio::DeviceSinkError> {
     use rodio::cpal::traits::DeviceTrait;
 
     let low_latency = device.clone().and_then(|device| {
@@ -1391,7 +1407,7 @@ fn open_sfx_sink(
     }?;
     // Rodio's drop message can panic when stderr is a closed pipe.
     sink.log_on_drop(false);
-    Ok(sink)
+    Ok((SfxOutput::Device(sink), health))
 }
 
 /// The browser keeps short blocks with a deeper queue; see
@@ -1418,17 +1434,13 @@ impl SfxPlayer {
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let _ = saved;
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let opened = open_sfx_sink(&health, target);
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let opened = open_sfx_sink();
-        let device = opened
+        let (device, health) = open_sfx_sink(health, target, true)
             .map_err(|e| log::error!("Failed to initialize SFX audio: {}", e))
             .ok()?;
-        #[cfg(all(
-            not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-            any(test, feature = "test-support", feature = "video")
-        ))]
-        let device = SfxOutput::Device(device);
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let device = open_sfx_sink()
+            .map_err(|e| log::error!("Failed to initialize SFX audio: {}", e))
+            .ok()?;
 
         Some(Self {
             _device: device,
@@ -1669,6 +1681,47 @@ impl SfxPlayer {
         let loopable = EntryFacts::from(entry).is_loopable();
         self.arbiter
             .keep_loop_sound(owner, &registry_key(sound_id), loopable);
+    }
+
+    /// Retain a loopable coordinate-bound sound (`VocAtCoord`) silently while
+    /// fast-forwarding, skipping one-shot sounds so catch-up neither decodes
+    /// WAVs nor fills the coordinate request pool with expired one-shots.
+    pub fn bind_inaudible_coord_loop(
+        &mut self,
+        sound_id: &str,
+        coordinate: [i32; 3],
+        flags: u32,
+        source: SoundSource,
+        registry: &SoundRegistry,
+    ) -> bool {
+        let Some(entry) = registered_entry(sound_id, registry) else {
+            return false;
+        };
+        if !EntryFacts::from(entry).is_loopable() {
+            return false;
+        }
+        if self.coordinate_requests.len() >= MAX_COORDINATE_REQUESTS {
+            self.reap_detached_coordinate_requests();
+        }
+        self.play_sound_at_coord(sound_id, coordinate, flags, source, None, registry)
+    }
+
+    /// Retire coordinate sound slots whose handles were already detached
+    /// during a muted catch-up slice (when `service_coordinate_sounds` is
+    /// skipped) so long slices never saturate the 200-entry pool.
+    fn reap_detached_coordinate_requests(&mut self) {
+        let mut index = 0;
+        while index < self.coordinate_requests.len() {
+            let owner = HandleOwner::Coordinate(self.coordinate_requests[index].id);
+            if self.arbiter.validate_loop_handle(owner).is_some()
+                || self.arbiter.kept_loop_key(owner).is_some()
+            {
+                index += 1;
+            } else {
+                self.arbiter.clear_loop_handle(owner);
+                self.coordinate_requests.remove(index);
+            }
+        }
     }
 
     /// `VocClass::PlayAtCoord750E20`: retain an independent coordinate
@@ -2457,12 +2510,16 @@ impl SfxPlayer {
         if matches!(self._device, SfxOutput::Offline(_)) {
             return;
         }
-        if !self.health.reopen_due(now_ms) {
+        if !self
+            .health
+            .reopen_due(now_ms, self._device.newer_generation())
+        {
             return;
         }
+        let allow_other = self.health.is_lost();
         let (health, target) =
             crate::audio::output_health::OutputHealth::for_choice(self.health.choice());
-        let Ok(device) = open_sfx_sink(&health, target) else {
+        let Ok((device, health)) = open_sfx_sink(health, target, allow_other) else {
             return;
         };
         log::info!("SFX output reopened");
@@ -2472,8 +2529,6 @@ impl SfxPlayer {
         if let Some(output) = self.taunt_player.take() {
             output.player.stop();
         }
-        #[cfg(any(test, feature = "test-support", feature = "video"))]
-        let device = SfxOutput::Device(device);
         self._device = device;
         self.health = health;
     }
@@ -2856,6 +2911,19 @@ impl SfxPlayer {
         self.apply_live_output_scales();
     }
 
+    /// Whether this player currently rides the shared tapped output rather
+    /// than a standalone fallback sink, offline mixer, or browser output.
+    pub fn uses_tapped_output(&self) -> bool {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            self._device.uses_tapped_output()
+        }
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        {
+            false
+        }
+    }
+
     /// Gate global SFX/voice output on the application-activation edge.
     ///
     /// gamemd-derived: the active `WM_ACTIVATEAPP` changed edge at `0x007778AC`
@@ -2864,7 +2932,11 @@ impl SfxPlayer {
     /// looping Play through `FUN_00407040 @ 0x00407040` -> `FUN_0040A950 @
     /// 0x0040A950`. It does not pause the secondary buffers modelled here.
     pub fn set_focus_output_active(&mut self, active: bool) {
-        self.focus_output_scale = if active { 1.0 } else { 0.0 };
+        let scale = if active { 1.0 } else { 0.0 };
+        if self.focus_output_scale == scale {
+            return;
+        }
+        self.focus_output_scale = scale;
         self.apply_live_output_scales();
     }
 
@@ -2947,6 +3019,33 @@ impl SfxPlayer {
         }
         self.pending.clear();
         self.arbiter.clear_for_world_replacement();
+    }
+
+    /// Discard live/pending one-shot SFX, queued unit voices, and queued EVA
+    /// lines when entering or exiting fast-forward restore/catch-up mute, while
+    /// preserving loopable owner handles and active coordinate loop requests so
+    /// surviving ambient and building loops resume cleanly at live speed.
+    pub fn clear_transient_events_for_restore(&mut self) {
+        for event in self.live.keys().copied().collect::<Vec<_>>() {
+            let token = self.output_token(event);
+            if let (Some(observer), Some(token)) = (&mut self.pcm_observer, token) {
+                observer.action(token, "stopped", self.now_ms);
+            }
+        }
+        for (_, output) in std::mem::take(&mut self.live) {
+            output.stop();
+        }
+        for event in self.pending.keys().copied().collect::<Vec<_>>() {
+            let token = self.output_token(event);
+            if let (Some(observer), Some(token)) = (&mut self.pcm_observer, token) {
+                observer.action(token, "stopped", self.now_ms);
+            }
+        }
+        self.pending.clear();
+        self.arbiter.clear_events_preserving_loops();
+        self.voice_queue = VoiceQueue::new();
+        self.stop_eva(true);
+        self.reap_detached_coordinate_requests();
     }
 
     pub fn observe_pcm(&mut self, config: PcmObservationConfig) -> Result<(), &'static str> {

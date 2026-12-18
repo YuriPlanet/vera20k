@@ -484,7 +484,6 @@ pub(super) fn anim_flaming_guy_ai(
                 lifecycle_test_events,
                 sounds,
                 projectiles,
-                waves,
                 resolved_terrain,
                 shared_cell_dummy,
                 overlay_grid,

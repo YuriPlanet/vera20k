@@ -201,7 +201,11 @@ VERA 房间的房主还可以从访客所在的行设置其阵营、颜色、起
 
 ### 构建检查 <a id="build-check"></a>
 
-两个游戏只有在同一构建上才能一起玩：它们的 `shell_network_setup::agreement::version()`——包版本与 `VERA20K_NETWORK_BUILD` 以 `:` 连接——必须相等。build.rs 把 `src/` 与 `services/relay-protocol/src` 下的文件、各清单、`Cargo.lock` 与 `build.rs` 按路径与内容（CRLF 视作 LF）哈希进 `VERA20K_NETWORK_BUILD`，并计入除测试分组、浏览器线程池（`wasm-threads`）与 Android 应用库的 `ui-fonts` 之外的每个已启用 Cargo 特性，因为这些都不改变玩法（`network_build::add_features`）：其他每个构建无论特性如何都带后备字体，只有从不对局的 Android 地图图片辅助进程例外（[Android](android.md#hd-map-previews)）。因此同一提交用相同特性构建，在任何平台上都匹配；其他任何差异都会把游戏分开：默认构建（`dev-overlays`）永远不会与 `--no-default-features` 的发布版、APK 或浏览器包相遇，`--lan` 浏览器包也不与 `--network` 的相遇。用 `--threads` 构建的浏览器包与不带它构建的同包匹配，也与带该包其余特性的桌面构建（`--no-default-features --features wasm-net`）匹配，启动器正是这样把桌面与浏览器玩家安排进同一房间。回滚到会计入 `wasm-threads` 并在开局比较构建的版本后，这样的房间会在开局被拒。更早的构建会追加 `:0` 及其 Phobos、NPatch、NPBUG 标志（发布版为 `:0000`），哈希已经覆盖它们；它们会像其他构建一样被拒。
+VERA Online 会比较由包版本和 `VERA20K_NETWORK_BUILD` 以 `:` 连接而成的构建标识。仅凭显示的版本号相同，无法确定能否联机。哈希涵盖 `src/` 和 `services/relay-protocol/src` 下的文件路径和内容、清单、`Cargo.lock`、`build.rs` 以及发布版地形文件。CRLF 和 LF 视为相同。
+
+常规桌面发布版（`--no-default-features`）可以和使用同一份源码构建的联网浏览器版一起玩。`network_build::add_features` 会计入所有已启用的特性，只有测试分组、浏览器线程池（`wasm-threads`）、[Android 后备字体](android.md#hd-map-previews) 和联网版的 `wasm`、`wasm-net`、`wasm-lan` 例外。WebRTC 只用于浏览器之间的局域网对局。两个浏览器联网包都使用同一套中继协议。
+
+离线浏览器版、启用 `dev-overlays` 的开发版以及玩法特性不同的构建仍各自独立。地图、规则和开局数据仍须一致。
 
 - 局域网：房主拒绝其他构建的加入（原因 8），访客看到“请求被拒绝”与“VERA20k 构建或启用的玩法特性不同。”（`VERA:LanBuildDiffers`）。访客也会在加入应答里检查房主的构建，因此没有房间会同时容纳两个构建。
 - 在线：登录会报出版本（`Vera-Build`），每个 `ready` 与 `map_status` 都携带它。大厅隐藏其他构建的房间与对局；游戏未报构建时按版本隐藏，并且只在每位玩家的值都相等时才开局（[大厅协议](lobby-protocol.md#sign-in-headers)）；观战者的游戏在加载前会比较自己的与对局的。处于最新发布版本但另一构建的游戏会被告知不是发布版（[目前的生产路径](#current-production-path)）。

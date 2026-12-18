@@ -15,8 +15,7 @@ use std::hash::{Hash, Hasher};
 use crate::sim::intern::InternedId;
 
 /// Per-warhead-type counters for detonations whose Bullet has no live Techno
-/// owner. The owning Simulation hashes live counters and treats them as
-/// transient (`#[serde(skip)]`) across save/load.
+/// owner. Saved with the world and hashed when live counters are non-zero.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct WarheadAnimRuntime {
     remaining: BTreeMap<InternedId, i32>,
@@ -54,8 +53,8 @@ impl WarheadAnimRuntime {
 }
 
 /// One Techno's `TechnoExt::WHAnimRemainingCreationInterval`, shared by every
-/// interval-bearing warhead it fires. The owning GameEntity hashes live
-/// counters and treats them as transient (`#[serde(skip)]`) across save/load.
+/// interval-bearing warhead it fires. Saved with the object and hashed when
+/// live.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub struct TechnoWarheadAnimInterval {
@@ -79,6 +78,17 @@ impl TechnoWarheadAnimInterval {
     #[cfg(any(test, feature = "test-support"))]
     pub fn remaining(&self) -> i32 {
         self.remaining
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl WarheadAnimRuntime {
+    pub fn remaining_for_test(&self, warhead: InternedId) -> Option<i32> {
+        self.remaining.get(&warhead).copied()
+    }
+
+    pub fn is_empty_for_test(&self) -> bool {
+        self.remaining.is_empty()
     }
 }
 

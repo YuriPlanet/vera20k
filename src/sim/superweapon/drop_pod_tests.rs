@@ -4,6 +4,7 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::RulesLayerStack;
+use crate::sim::components::DriveCoord;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::intern_rule_type_ids;
 
@@ -16,10 +17,15 @@ const RULES: &str = "[General]\nDropPodAngle=0.79\n[Countries]\n0=Americans\n1=R
  DropPod.Minimum=2\nDropPod.Maximum=2\nDropPod.Types=MTNK\n";
 
 fn rules(extra: &str) -> RuleSet {
+    rules_with_art(extra, "")
+}
+
+fn rules_with_art(extra: &str, art: &str) -> RuleSet {
     let mut ini = crate::sim::arena_fixture::clear_ground_ini(RULES);
     ini.merge(&IniFile::from_str(extra));
+    let art = IniFile::from_str(art);
     let processed = RulesLayerStack::new(ini)
-        .process_with_fixed_art(&IniFile::empty())
+        .process_with_fixed_art(&art)
         .unwrap();
     RuleSet::from_processed_rules(&processed).unwrap()
 }
@@ -126,4 +132,207 @@ fn drop_pod_ai_targets_a_cell_in_a_zone_around_its_base() {
         let cell = ((landing.x / 256) as u16, (landing.y / 256) as u16);
         (2..=6).contains(&cell.0.abs_diff(16).max(cell.1.abs_diff(16)))
     }));
+}
+
+/// `owner`'s charged DropPod fired at `cell`.
+fn fire(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16)) {
+    let sw = charge(sim, rules, "Americans");
+    assert!(
+        sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &crate::sim::command::Command::LaunchSuperWeapon {
+                sw_type_id: sw,
+                target_rx: cell.0,
+                target_ry: cell.1,
+            },
+            rules,
+            None,
+            &mut FrameEffects::default(),
+        )
+        .is_ok()
+    );
+}
+
+/// Phobos `DroppodTypeClass`: the per-type `DropPod.*` overrides read from
+/// the type's own section fall back to the Ares/stock globals only where the
+/// key is absent, and `none` clears a nullable entry.
+#[test]
+fn drop_pod_type_overrides_resolve_over_the_globals() {
+    let rules = rules_with_art(
+        "[MTNK]\nDropPod.Height=600\nDropPod.Angle=0.7853981633974483\n\
+         DropPod.Speed=20\nDropPod.GroundAnim=PodGround,PodGround\n\
+         DropPod.Puff=none\nDropPod.Trailer=PodTrail\n\
+         DropPod.Trailer.SpawnDelay=4\nDropPod.Trailer.Attached=yes\n\
+         DropPod.AirImage=PODCUSTOM\nDropPod.Weapon=none\n\
+         DropPod.Weapon.HitLandOnly=yes\n",
+        "[PodGround]\nRate=450\nLoopCount=1\n\
+         [PodTrail]\nRate=450\nLoopCount=1\n",
+    );
+    let object = rules.object("MTNK").expect("the dropped type");
+    let resolved = object.phobos_drop_pod().resolve(rules.ares_drop_pod());
+    assert_eq!(resolved.height, 600);
+    assert_eq!(
+        f64::from_bits(resolved.angle.bits()) as f32,
+        0.7853981633974483_f32
+    );
+    assert_eq!(resolved.speed, 20);
+    assert_eq!(resolved.ground_anim, [Some("PodGround"), Some("PodGround")]);
+    assert_eq!(resolved.puff, None);
+    assert_eq!(resolved.trailer, Some(Some("PodTrail")));
+    assert_eq!(resolved.trailer_spawn_delay, 4);
+    assert!(resolved.trailer_attached);
+    assert_eq!(object.phobos_drop_pod().air_image(), Some("PODCUSTOM"));
+    assert_eq!(resolved.weapon, None);
+    assert!(resolved.weapon_hit_land_only);
+}
+
+/// `<default>` resets a nullable key to the Ares/stock global; only `none`
+/// clears it. A single `Some(None)` for both would suppress `POD`, the
+/// global trailer/puff and `AtmosphereEntry` instead of falling back.
+#[test]
+fn drop_pod_defaults_fall_back_to_the_globals() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = rules_with_art(
+        "[General]\nDropPodTrailer=PodTrail\n\
+         [AudioVisual]\nDropPodPuff=PodPuff\nAtmosphereEntry=PodEntry\n\
+         [Animations]\n0=PodTrail\n1=PodPuff\n2=PodEntry\n\
+         [MTNK]\nDropPod.AirImage=<default>\nDropPod.Puff=<default>\n\
+         DropPod.Trailer=<default>\nDropPod.AtmosphereEntry=<default>\n",
+        "[PodTrail]\nRate=450\nLoopCount=1\n\
+         [PodPuff]\nRate=450\nLoopCount=1\n\
+         [PodEntry]\nRate=450\nLoopCount=1\n",
+    );
+    let object = rules.object("MTNK").expect("the dropped type");
+    let resolved = object.phobos_drop_pod().resolve(rules.ares_drop_pod());
+    assert_eq!(object.phobos_drop_pod().air_image(), Some("POD"));
+    assert_eq!(resolved.puff, Some("PodPuff"));
+    assert_eq!(resolved.trailer, Some(Some("PodTrail")));
+    assert_eq!(resolved.atmosphere_entry, Some("PodEntry"));
+}
+
+/// Phobos' Move_To tests the landing cell, so a near-edge landing whose +X
+/// entry point leaves the playfield stays a normal entry. Stock gamemd tests
+/// the entry point instead and marks the same pod OutOfMap; both answers are
+/// covered here so the Phobos branch does not leak into stock play.
+#[test]
+fn drop_pod_entry_uses_the_landing_cell_for_out_of_map() {
+    let rules = rules("");
+    let sim = world(&rules);
+    let landing = DriveCoord {
+        x: 31 * 256 + 128,
+        y: 16 * 256 + 128,
+        z: 0,
+    };
+    let angle = crate::util::native_x87::NativeF64Bits::from_bits(0.4_f64.to_bits());
+    let (start, out_of_map) = super::drop_pod::drop_pod_entry(
+        landing,
+        100_000,
+        angle,
+        true,
+        sim.playfield_bounds(),
+        sim.resolved_terrain(),
+    )
+    .expect("a 0.4 radian entry has a run");
+    assert!(!out_of_map);
+    assert!(
+        start.x > landing.x,
+        "entry {} should stay on the +X side of landing {}",
+        start.x,
+        landing.x
+    );
+    let (stock_start, stock_out_of_map) = super::drop_pod::drop_pod_entry(
+        landing,
+        100_000,
+        angle,
+        false,
+        sim.playfield_bounds(),
+        sim.resolved_terrain(),
+    )
+    .expect("a 0.4 radian entry has a run");
+    assert!(stock_out_of_map);
+    assert!(stock_start.x < landing.x);
+}
+
+/// `DropPod.AirImage=none` is an explicit clear, distinct from the unset
+/// `POD` default.
+#[test]
+fn drop_pod_air_image_none_clears_the_default() {
+    let rules = rules("[MTNK]\nDropPod.AirImage=none\n");
+    let object = rules.object("MTNK").expect("the dropped type");
+    assert_eq!(object.phobos_drop_pod().air_image(), None);
+}
+
+/// `DropPod.Height=` and `DropPod.Angle=` drive Move_To's entry point: 600
+/// leptons above the landing cell and 600 leptons toward +X for a 45-degree
+/// run, instead of the global 1500 and near-vertical pi/2.
+#[test]
+fn drop_pod_height_and_angle_move_the_entry_point() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = rules("[MTNK]\nDropPod.Height=600\nDropPod.Angle=0.7853981633974483\n");
+    let mut sim = world(&rules);
+    fire(&mut sim, &rules, (12, 10));
+    let ids = pods(&sim, "Americans");
+    assert_eq!(ids.len(), 2);
+    for &id in &ids {
+        let entity = sim.substrate.entities.get(id).unwrap();
+        let landing = entity
+            .ares_drop_pod()
+            .and_then(|pod| pod.destination())
+            .expect("a pod with a destination");
+        assert_eq!(
+            crate::sim::movement::air_movement::current_fly_height(
+                entity,
+                false,
+                sim.resolved_terrain()
+            ),
+            600
+        );
+        let start_x =
+            i32::from(entity.position.rx()) * 256 + entity.position.sub_x().to_num::<i32>();
+        assert!(
+            (500..=700).contains(&(start_x - landing.x)),
+            "entry run {}",
+            start_x - landing.x
+        );
+    }
+}
+
+#[test]
+fn phobos_drop_pod_trailer_spawn_delay_one_and_zero_spawn_trailers() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    for delay in [1, 0] {
+        let art_text = "[PodTrail]\nRate=1\nLoopCount=4\n";
+        let mut rules = rules_with_art(
+            &format!(
+                "[General]\nPhobos=yes\n\
+                 [Animations]\n0=PodTrail\n\
+                 [MTNK]\nDropPod.Trailer=PodTrail\nDropPod.Trailer.SpawnDelay={delay}\n"
+            ),
+            art_text,
+        );
+        let mut art = crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(art_text));
+        art.bind_anim_frame_count_for_test("PodTrail", 16);
+        rules.install_art_data(art);
+        assert!(rules.phobos());
+        let mut sim = world(&rules);
+        fire(&mut sim, &rules, (12, 10));
+        let mut max_trailers = 0usize;
+        for _ in 0..4 {
+            let _ = sim.advance_tick(&[], Some(&rules), None, None, 67);
+            let count = sim
+                .anims()
+                .filter(|(_, anim)| {
+                    sim.interner
+                        .resolve(anim.type_id())
+                        .eq_ignore_ascii_case("PodTrail")
+                })
+                .count();
+            max_trailers = max_trailers.max(count);
+        }
+        assert!(
+            max_trailers > 0,
+            "DropPod.Trailer.SpawnDelay={delay} must spawn PodTrail anims while descending"
+        );
+    }
 }

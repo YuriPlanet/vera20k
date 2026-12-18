@@ -9,6 +9,7 @@ use crate::render::tactical_draw_plan::{
     BlitPolicy, BuildingPieceKind, DrawId, ObjectDraw, RenderZPolicy, SpriteEncoding,
     TacticalLayer, building_piece_order,
 };
+use crate::sim::world::display_layers::{DisplayLayer, DrawSlot};
 use crate::util::lookup_hash::LookupMap;
 
 /// One GPU sprite that remains owned by a single building during lowering.
@@ -18,7 +19,6 @@ use crate::util::lookup_hash::LookupMap;
 #[derive(Clone)]
 pub(crate) struct PlannedBuildingPieceInstance {
     pub kind: BuildingPieceKind,
-    pub z_bias: i32,
     pub policy: BlitPolicy,
     pub target: ObjectTexture,
     pub instance: SpriteInstance,
@@ -416,6 +416,11 @@ pub(crate) enum ObjectExtrasRun {
         self_heal: Option<u32>,
         group_rectangles: std::ops::Range<u32>,
         group_text: std::ops::Range<u32>,
+        health_text_rectangles: std::ops::Range<u32>,
+        health_text_text: std::ops::Range<u32>,
+        /// Kratos HealthText custom-SHP digits: normalised file name and the
+        /// uploaded instance range.
+        health_text_shapes: Option<(String, std::ops::Range<u32>)>,
         /// Phobos digital display text: per-entry backing/glyph ranges in
         /// list order (rectangles, then glyphs).
         digital_text: Vec<(u32, std::ops::Range<u32>, std::ops::Range<u32>)>,
@@ -465,84 +470,64 @@ pub(crate) struct ObjectLayerPass {
     pub owners: Vec<DrawId>,
 }
 
-/// Frame-local draw order of the Display members
-/// (`Simulation::display_draw_order`): the simulation owns registration, and
-/// the presentation sorts Ground off the simulation's frame. Built once for
-/// each presentation frame (`PresentationFrame::display_order`) for every
-/// Display member and presentation anim and only looked up, so it takes the
-/// lookup hasher, sized up front.
+/// All ranks are offsets in one layer-ordered list. Picture-only effects
+/// occupy a rank but have no entry in the simulation's Display lists.
 #[derive(Clone, Debug, Default)]
 pub struct NativeDisplayOrder {
-    positions: LookupMap<DrawId, DisplayPosition>,
-    ordered: Vec<(crate::sim::world::display_layers::DisplayLayer, u64)>,
-}
-
-/// In the existing layer/rank entry's alignment padding on 64-bit targets,
-/// keep Ground's sort key so an intermediate picture needs no second table.
-#[derive(Clone, Copy, Debug)]
-struct DisplayPosition {
-    rank: u64,
-    ground_key: i32,
-    layer: TacticalLayer,
+    positions: LookupMap<DrawId, usize>,
+    ordered: Vec<DrawSlot>,
+    starts: [usize; 5],
 }
 
 impl NativeDisplayOrder {
-    /// `sim`'s draw order under `rules` (`Simulation::picture_draw_order`),
-    /// each presentation anim where an ordinary anim of its submission would
-    /// stand. They hold no Display slot, so [`Self::ordered`] leaves them
-    /// out: every other draw there is registered.
+    fn index(&mut self) {
+        self.positions.clear();
+        self.positions.reserve(self.ordered.len());
+        let mut prior = None;
+        for (index, slot) in self.ordered.iter().enumerate() {
+            if prior != Some(slot.layer) {
+                self.starts[usize::from(slot.layer.index())] = index;
+                prior = Some(slot.layer);
+            }
+            self.positions.insert(slot.id, index);
+        }
+    }
+
+    #[cfg(test)]
+    fn push(&mut self, layer: DisplayLayer, id: DrawId, ground_key: i32, registered: bool) {
+        self.ordered.push(DrawSlot {
+            layer,
+            id,
+            ground_key,
+            registered,
+            submission: self.ordered.len() as u64,
+        });
+    }
     pub fn from_world(
         sim: &crate::sim::world::Simulation,
         rules: Option<&crate::rules::ruleset::RuleSet>,
     ) -> Self {
-        use crate::sim::world::display_layers::DisplayLayer;
-        let display = sim.display_layers();
-        let capacity = (0..5)
-            .filter_map(DisplayLayer::from_index)
-            .map(|layer| display.members(layer).len() + display.local_members(layer).len())
-            .sum::<usize>();
-        let mut order = Self {
-            positions: LookupMap::with_capacity_and_hasher(capacity, Default::default()),
-            ordered: Vec::with_capacity(capacity),
-        };
-        let mut next = [0_u64; 5];
-        sim.visit_picture_draw_order(rules, |layer, id, ground_key| {
-            let rank = &mut next[usize::from(layer.index())];
-            order.positions.insert(
-                id,
-                DisplayPosition {
-                    layer: TacticalLayer(layer.index()),
-                    rank: *rank,
-                    ground_key,
-                },
-            );
-            *rank += 1;
-            if display.layer_of(id).is_some() {
-                order.ordered.push((layer, id));
-            }
-        });
-        order
+        Self::default().capture(sim, rules)
+    }
+
+    pub(in crate::app::presentation) fn capture(
+        mut self,
+        sim: &crate::sim::world::Simulation,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+    ) -> Self {
+        sim.fill_picture_draw_order(rules, &mut self.ordered);
+        self.index();
+        self
     }
 
     #[cfg(test)]
-    pub(crate) fn from_ordered(
-        ordered: Vec<(crate::sim::world::display_layers::DisplayLayer, u64)>,
-    ) -> Self {
-        let mut positions = LookupMap::default();
-        let mut rank = [0u64; 5];
-        for &(layer, id) in &ordered {
-            let next = &mut rank[usize::from(layer.index())];
-            positions.insert(
-                id,
-                DisplayPosition {
-                    layer: TacticalLayer(layer.index()),
-                    rank: *next,
-                    ground_key: 0,
-                },
-            );
-            *next += 1;
+    pub(crate) fn from_ordered(ordered: Vec<(DisplayLayer, u64)>) -> Self {
+        let mut order = Self::default();
+        for (layer, id) in ordered {
+            order.push(layer, id, 0, true);
         }
-        Self { positions, ordered }
+        order.index();
+        order
     }
 
     /// Use the regular visible-parent sort for the interpolated geometry.
@@ -555,30 +540,35 @@ impl NativeDisplayOrder {
         motion: &crate::app::presentation::unit_motion::UnitMotion,
         sim: &crate::sim::world::Simulation,
     ) {
-        if !motion.ground_order_changed() || self.positions.len() > u32::MAX as usize {
+        if !motion.ground_order_changed() || self.ordered.len() > u32::MAX as usize {
             return;
         }
         for entry in plan.iter_mut() {
             let parent = &mut entry.parent;
-            if parent.layer.0 != crate::sim::world::display_layers::DisplayLayer::GROUND.index() {
+            if parent.layer.0 != DisplayLayer::GROUND.index() {
                 continue;
             }
-            let Some(position) = self.positions.get(&parent.id) else {
+            let Some(&slot) = self.positions.get(&parent.id) else {
                 continue;
             };
             let id = sim
                 .anim(parent.id)
                 .and_then(|a| a.owner_entity())
                 .unwrap_or(parent.id);
-            let sampled = position.ground_key.wrapping_add(motion.sort_delta(id));
+            let sampled = self.ordered[slot]
+                .ground_key
+                .wrapping_add(motion.sort_delta(id));
             let biased = (sampled as u32) ^ (1 << 31);
             parent.display_order |= u64::from(biased) << 32;
         }
     }
 
-    /// Every Display member with its layer, in draw order.
-    pub(crate) fn ordered(&self) -> &[(crate::sim::world::display_layers::DisplayLayer, u64)] {
+    pub(crate) fn slots(&self) -> &[DrawSlot] {
         &self.ordered
+    }
+
+    pub(crate) fn ordered(&self) -> impl Iterator<Item = (DisplayLayer, u64)> + '_ {
+        self.ordered.iter().filter_map(DrawSlot::member)
     }
 
     /// The order of a bare `display`, Ground as it holds its members.
@@ -589,18 +579,19 @@ impl NativeDisplayOrder {
 
     #[cfg(test)]
     pub(crate) fn new(ids: &[DrawId]) -> Self {
-        Self::from_ordered(
-            ids.iter()
-                .map(|&id| (crate::sim::world::display_layers::DisplayLayer::GROUND, id))
-                .collect(),
-        )
+        Self::from_ordered(ids.iter().map(|&id| (DisplayLayer::GROUND, id)).collect())
     }
 
     /// `id`'s place in the Display walk, `None` for an id no layer holds:
     /// ordering by it is the order of [`Self::ordered`], with each
     /// presentation anim in its place (`Simulation::picture_draw_order`).
     pub(crate) fn position(&self, id: DrawId) -> Option<(TacticalLayer, u64)> {
-        self.positions.get(&id).map(|p| (p.layer, p.rank))
+        let index = *self.positions.get(&id)?;
+        let layer = self.ordered[index].layer.index();
+        Some((
+            TacticalLayer(layer),
+            (index - self.starts[usize::from(layer)]) as u64,
+        ))
     }
 
     pub(crate) fn object_draw(&self, id: DrawId, encoding: SpriteEncoding) -> Option<ObjectDraw> {
@@ -703,6 +694,19 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                 let rectangles_end = lowered.extras_instances.len() as u32;
                 lowered.extras_instances.extend(strip.group.text);
                 let text_end = lowered.extras_instances.len() as u32;
+                let health_rectangles_start = lowered.extras_instances.len() as u32;
+                lowered
+                    .extras_instances
+                    .extend(strip.health_text.rectangles);
+                let health_rectangles_end = lowered.extras_instances.len() as u32;
+                lowered.extras_instances.extend(strip.health_text.text);
+                let health_text_end = lowered.extras_instances.len() as u32;
+                let health_text_shapes = strip.health_text_shapes.map(|(name, shapes)| {
+                    let start = lowered.extras_instances.len() as u32;
+                    lowered.extras_instances.extend(shapes);
+                    let end = lowered.extras_instances.len() as u32;
+                    (name, start..end)
+                });
                 // VERA's Convenience Help rows follow Phobos' DigitalDisplay
                 // text: the same GAME.FNT material, drawn in list order.
                 let mut digital_text =
@@ -761,6 +765,9 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                     self_heal,
                     group_rectangles: rectangles_start..rectangles_end,
                     group_text: rectangles_end..text_end,
+                    health_text_rectangles: health_rectangles_start..health_rectangles_end,
+                    health_text_text: health_rectangles_end..health_text_end,
+                    health_text_shapes,
                     digital_text,
                     digital_shapes,
                     talk_bubble,
@@ -803,6 +810,9 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                         self_heal: None,
                         group_rectangles: fills.start..fills.start,
                         group_text: fills.start..fills.start,
+                        health_text_rectangles: fills.start..fills.start,
+                        health_text_text: fills.start..fills.start,
+                        health_text_shapes: None,
                         digital_text: Vec::new(),
                         digital_shapes: Vec::new(),
                         talk_bubble: None,
@@ -863,6 +873,9 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                 self_heal,
                 group_rectangles,
                 group_text,
+                health_text_rectangles,
+                health_text_text,
+                health_text_shapes,
                 digital_text,
                 digital_shapes,
                 talk_bubble,
@@ -885,6 +898,9 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                     || self_heal.is_some()
                     || !group_rectangles.is_empty()
                     || !group_text.is_empty()
+                    || !health_text_rectangles.is_empty()
+                    || !health_text_text.is_empty()
+                    || health_text_shapes.is_some()
                     || !digital_text.is_empty()
                     || !digital_shapes.is_empty()
                     || talk_bubble.is_some()
@@ -911,6 +927,9 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                         self_heal,
                         group_rectangles,
                         group_text,
+                        health_text_rectangles,
+                        health_text_text,
+                        health_text_shapes,
                         digital_text,
                         digital_shapes,
                         talk_bubble,
@@ -1618,7 +1637,6 @@ mod tests {
             order.object_draw(30, SpriteEncoding::Plain).unwrap(),
             [PlannedBuildingPieceInstance {
                 kind: BuildingPieceKind::Body,
-                z_bias: 0,
                 policy: BlitPolicy::opaque(SpriteEncoding::Plain),
                 target: ObjectTexture::ShpPage(0),
                 instance: marked_piece(ObjectTexture::ShpPage(0), 30).instance,
@@ -1649,7 +1667,6 @@ mod tests {
         let order = NativeDisplayOrder::new(&[1, 2, 3]);
         let building_piece = |kind, target, marker| PlannedBuildingPieceInstance {
             kind,
-            z_bias: 0,
             policy: BlitPolicy::opaque(SpriteEncoding::Plain),
             target,
             instance: marked_piece(target, marker).instance,
@@ -1694,4 +1711,24 @@ mod tests {
             [1, 22, 24, 21, 23, 3]
         );
     }
+}
+
+#[cfg(all(test, tests_app_presentation_render))]
+#[test]
+fn picture_only_effects_occupy_ranks_and_layers_start_at_zero() {
+    let mut order = NativeDisplayOrder::default();
+    order.push(DisplayLayer::GROUND, 4, 0, true);
+    order.push(DisplayLayer::GROUND, 3, 1, false);
+    order.push(DisplayLayer::GROUND, 1, 1, true);
+    order.push(DisplayLayer::AIR, 9, 0, false);
+    order.push(DisplayLayer::AIR, 7, 0, true);
+    order.index();
+    assert_eq!(order.position(3), Some((TacticalLayer(2), 1)));
+    assert_eq!(order.position(1), Some((TacticalLayer(2), 2)));
+    assert_eq!(order.position(9), Some((TacticalLayer(3), 0)));
+    assert_eq!(order.position(7), Some((TacticalLayer(3), 1)));
+    assert_eq!(
+        order.ordered().map(|(_, id)| id).collect::<Vec<_>>(),
+        [4, 1, 7]
+    );
 }

@@ -111,6 +111,7 @@ pub(crate) fn effect_z_adjust(
     source_on_bridge: bool,
     from: ProjectileCoord,
     projection: EffectDepthProjection,
+    clamp_positive: bool,
 ) -> i32 {
     if projection == EffectDepthProjection::ClampedBuilding
         && source.category() != EntityCategory::Structure
@@ -130,7 +131,8 @@ pub(crate) fn effect_z_adjust(
     let project_y = |x, y, z| crate::util::lepton::absolute_leptons_to_screen(x, y, z).1 as i32;
     let delta = project_y(from.x, from.y, from.z).wrapping_sub(project_y(base.x, base.y, base.z));
     match projection {
-        EffectDepthProjection::ClampedBuilding => delta.min(0),
+        EffectDepthProjection::ClampedBuilding if clamp_positive => delta.min(0),
+        EffectDepthProjection::ClampedBuilding => delta,
         EffectDepthProjection::ChangedY => delta,
     }
 }
@@ -269,10 +271,10 @@ pub fn turret_pivot_coordinate(
     weapon_index: i32,
 ) -> Option<ProjectileCoord> {
     let obj = interner.object_type(entity.type_ref(), rules)?;
-    let hot = entities.hot_of(entity.stable_id());
+    let hot = entities.core_of(entity.stable_id());
     let source = FireSource::of_entity(
         entity,
-        hot.map_or_default(crate::sim::entity_store::HotRow::body_facing),
+        hot.map_or_default(crate::sim::entity_store::HotCore::body_facing),
         hot.and_then(|hot| hot.attack_target().target()),
     );
     if entity.category() == EntityCategory::Infantry {
@@ -639,25 +641,29 @@ fn fly_locomotor_basis(
     obj: &ObjectType,
     secondary: &crate::sim::movement::FacingClass,
     frame: u32,
+    kratos_enabled: bool,
 ) -> glam::Mat4 {
     use crate::map::voxel_pose::{
-        crash_fly_locomotor_matrix, normal_fly_locomotor_matrix, voxel_body_facing,
+        crash_fly_locomotor_matrix, fly_aircraft_attitude_matrix, normal_fly_locomotor_matrix,
+        voxel_body_facing,
     };
     use crate::sim::movement::facing_class::RotationDirection;
     let step = step32_from_facing16(secondary.current(frame));
     if crate::sim::movement::air_movement::current_fly_height(entity, on_bridge, terrain) <= 0 {
         return voxel_body_facing(step);
     }
+    let aircraft_pitch = if kratos_enabled {
+        entity.kratos_aircraft_pitch()
+    } else {
+        0.0
+    };
     let pitching = entity
         .locomotor
         .as_ref()
         .and_then(|loco| loco.current_fly_speed())
         .is_some_and(|speed| f64::from_bits(speed.bits()) > obj.fly_pitch_speed());
     if entity.crash.is_crashing() {
-        let mut angles = entity
-            .rocking
-            .as_ref()
-            .map_or([0.; 2], |r| r.angles_native());
+        let mut angles = entity.rocking().map_or([0.; 2], |r| r.angles_native());
         if pitching {
             use crate::util::native_x87::{NativeF32Bits, X87Chop53 as X};
             let single =
@@ -671,7 +677,10 @@ fn fly_locomotor_basis(
                 .bits(),
             );
         }
-        return crash_fly_locomotor_matrix(step, angles);
+        return fly_aircraft_attitude_matrix(
+            crash_fly_locomotor_matrix(step, angles),
+            aircraft_pitch,
+        );
     }
     let pitch = if pitching {
         obj.fly_pitch_angle_radians()
@@ -687,7 +696,7 @@ fn fly_locomotor_basis(
     } else {
         0.0
     };
-    normal_fly_locomotor_matrix(step, pitch, roll)
+    normal_fly_locomotor_matrix(step, pitch, roll, aircraft_pitch)
 }
 
 fn fire_coordinate_base<'r>(
@@ -771,6 +780,7 @@ fn fire_coordinate_base<'r>(
                 obj,
                 snap.barrel_facing.as_ref().unwrap_or(&snap.hull_facing),
                 binary_frame,
+                rules.kratos(),
             ));
         }
         use crate::map::voxel_pose::{VxlSlopeBlend, ground_locomotor_matrix};
@@ -783,8 +793,7 @@ fn fire_coordinate_base<'r>(
         }
         let half_sizes = rules.object_voxel_half_sizes(&obj.id)?;
         let angles = entity
-            .rocking
-            .as_ref()
+            .rocking()
             .map_or([0.; 2], |state| state.angles_native());
         let (slope, blend) = if kind == LocomotorKind::Hover {
             let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
@@ -1196,9 +1205,9 @@ fn open_topped_port_coordinate(
         .then(|| outermost_transporter(entity_store, transport_id))
         .flatten()
         .and_then(|id| entities.get(id));
-    let transport_hot = entities.hot_of(transport_id);
+    let transport_hot = entities.core_of(transport_id);
     let transport_facing =
-        transport_hot.map_or_default(crate::sim::entity_store::HotRow::body_facing);
+        transport_hot.map_or_default(crate::sim::entity_store::HotCore::body_facing);
     let transport_target = transport_hot.and_then(|hot| hot.attack_target().target());
     let source = outer.map_or_else(
         || FireSource::of_entity(transport, transport_facing, transport_target),

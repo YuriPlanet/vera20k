@@ -17,7 +17,7 @@ pub use statics::SkirmishStatics;
 pub use layout::{
     AdvancedField, CHOOSE_MAP_AUTHOR, CHOOSE_MAP_TITLE_KEY,
     COMBO_ARROW_RESERVE_W, COMBO_DROPDOWN_ROW_H, COMBO_FACE_H,
-    COMBO_TEXT_LEFT_INSET, ChooseMapModalButton, ChooseMapModalLayout, PROFILE_MENU,
+    COMBO_TEXT_LEFT_INSET, COPILOT_MENU, ChooseMapModalButton, ChooseMapModalLayout, PROFILE_MENU,
     RANDOM_MAP_TITLE_KEY, RIGHT_PANEL_WIDTH, RandomMapSetupControl,
     RandomMapSetupLayout, RectPx, SKIRMISH_LONG_ROW_COUNT, SKIRMISH_ROW_COUNT, SavedSeedLayout,
     SavedSeedMode, SkirmishCheckboxId,
@@ -57,7 +57,8 @@ pub use state::{
     selected_combo_item, selected_combo_item_index, selected_player_rows, setup_combo_items,
     start_skips_side_gates,
     starts_by_team, MenuPick, apply_seat_action, apply_team_colors, apply_team_preset,
-    apply_team_starts, balance_teams_by_strength, team_start_seats, skirmish_session_options,
+    apply_team_starts, balance_teams_by_strength, fill_computer_starts, team_start_seats,
+    skirmish_session_options,
     status_help_key_for_choose_map_hover,
     status_help_key_for_hover, status_help_key_for_random_map_setup, team_choices, team_items,
 };

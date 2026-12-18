@@ -49,7 +49,6 @@ pub fn launcher_values_from_profile(
     }
     // Off at the left end, then 2 at the first notch.
     values[S::Detail] = u8::from(profile.detail_level() != 0);
-    values[S::Difficulty] = admitted_initial_position(i64::from(profile.difficulty()), 2);
     values[S::Scroll] = admitted_initial_position(6_i64 - i64::from(profile.scroll_rate()), 6);
     // The slider's position is the stored level less the retail strength,
     // so gamemd's own bands sit at the left end.
@@ -141,6 +140,7 @@ pub fn launcher_options_from_state(
     strings: &crate::app::strings::Strings,
     launcher_audio_available: bool,
     options_profile: &RetailOptionsProfile,
+    copilots_dirs: &[std::path::PathBuf],
 ) -> OptionsDialogState {
     let labels = launcher_options_labels(shell_route, strings);
     // Read currently attached displays so newly connected/removed screens appear accurately.
@@ -157,6 +157,8 @@ pub fn launcher_options_from_state(
         displays,
     );
     dialog.set_languages(crate::i18n::choices(), crate::i18n::selected_language());
+    let copilots = crate::bot_files::list_wasm_files_in_dirs(copilots_dirs);
+    dialog.set_copilots(copilots, options_profile.copilot().to_owned());
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     read_audio_outputs(&mut dialog, options_profile.audio_output().to_owned());
     let launch = platform.launch_window.size();
@@ -240,19 +242,23 @@ mod tests {
     }
 
     #[test]
+    fn campaign_difficulty_never_enters_the_options_dialog_or_its_save_data() {
+        let mut profile = RetailOptionsProfile::default();
+        let initial = launcher_values_from_profile(&profile);
+        for difficulty in 0..=4 {
+            profile.choose_difficulty(difficulty);
+            let projected = launcher_values_from_profile(&profile);
+            assert_eq!(projected, initial);
+            assert_eq!(projected.pack(), initial.pack());
+            assert_eq!(profile.difficulty(), difficulty);
+        }
+    }
+
+    #[test]
     fn profile_projection_uses_reject_to_zero_edges() {
         let default = launcher_values_from_profile(&RetailOptionsProfile::default());
         assert_eq!(default, LauncherOptionsValues::default());
 
-        for (input, expected) in [(0, 0), (2, 2), (3, 0), (4, 0), (-1, 0)] {
-            let mut profile = RetailOptionsProfile::default();
-            profile.choose_difficulty(input);
-            assert_eq!(
-                launcher_values_from_profile(&profile)[S::Difficulty],
-                expected,
-                "Difficulty={input}"
-            );
-        }
         for (input, expected) in [(-1, 0), (0, 6), (6, 0), (7, 0)] {
             let mut profile = RetailOptionsProfile::default();
             profile.choose_scroll_rate(input);

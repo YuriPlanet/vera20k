@@ -44,6 +44,7 @@ use crate::map::waypoints::{self, Waypoint};
 use crate::rules::error::RulesError;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ini_value::{crt_atoi, strtok};
+use crate::util::content_crypt;
 use crate::util::lzo::{self, LzoError};
 
 /// Size of one terrain cell record in the decompressed IsoMapPack5 data.
@@ -381,9 +382,10 @@ impl MapFile {
         );
     }
 
-    /// Parse a map from raw INI bytes.
+    /// Parse a map from raw INI bytes (decrypted first when they are an
+    /// encrypted file).
     pub fn from_bytes(data: &[u8]) -> Result<Self, MapError> {
-        Self::from_ini(IniFile::from_bytes(data)?)
+        Self::from_ini(IniFile::from_bytes(&decrypted(Cow::Borrowed(data))?)?)
     }
 
     /// VERA: this map read again with a mod's map additions
@@ -432,11 +434,12 @@ impl MapFile {
         let iso_map_pack = parse_iso_map_pack(&ini, header.cell_grid())?;
         let entities: Vec<MapEntity> =
             entities::parse_map_entities(&ini, basic.new_ini_format.unwrap_or(0));
+        let wide_overlay_pack = basic.new_ini_format.unwrap_or(0) >= 5;
         let overlay::ParsedOverlayPacks {
             identity: overlay_identity,
             entries: overlays,
             data: overlay_data,
-        } = overlay::parse_overlay_packs(&ini, header.cell_grid());
+        } = overlay::parse_overlay_packs(&ini, header.cell_grid(), wide_overlay_pack);
         let terrain_objects: Vec<TerrainObject> =
             overlay::parse_terrain_objects(&ini, basic.new_ini_format.unwrap_or(0));
         let smudges: Vec<MapSmudgeEntry> = parse_map_smudges(&ini);
@@ -517,9 +520,22 @@ pub fn load_from_bytes(bytes: Vec<u8>) -> Result<MapFile, MapError> {
     MapFile::from_ini(ini_from_file_bytes(bytes.into())?)
 }
 
+/// A map file's bytes as written: decrypted when the file is encrypted
+/// ([`content_crypt`]). The map's identity is the file's own bytes, which
+/// every player holds alike, hashed before this.
+pub(crate) fn decrypted(bytes: Cow<'_, [u8]>) -> Result<Cow<'_, [u8]>, MapError> {
+    if !content_crypt::is_encrypted(&bytes) {
+        return Ok(bytes);
+    }
+    content_crypt::decode(bytes.into_owned(), None)
+        .map(Cow::Owned)
+        .map_err(MapError::Io)
+}
+
 /// Select and parse the map INI without decoding terrain or preview packs.
 /// Menu metadata and full loading share this raw/wrapped-file decision.
 pub(crate) fn ini_from_file_bytes(bytes: Cow<'_, [u8]>) -> Result<IniFile, MapError> {
+    let bytes = decrypted(bytes)?;
     if is_mix_header(&bytes) {
         let archive = MixArchive::from_bytes(bytes.into_owned())?;
         pick_map_ini(&archive, false)
@@ -535,6 +551,7 @@ pub(crate) fn ini_from_transfer_bytes(
     bytes: Vec<u8>,
     allow_mix: bool,
 ) -> Result<IniFile, MapError> {
+    let bytes = decrypted(bytes.into())?.into_owned();
     if is_mix_header(&bytes) {
         if !allow_mix {
             return Err(MapError::InvalidTransferContent(
@@ -894,6 +911,18 @@ mod smudge_parse_tests {
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_encrypted_map_file_reads_as_its_plaintext() {
+        use crate::util::content_crypt::testing::{install_xor, seal};
+        install_xor();
+        let plain = b"[Basic]\nName=Encrypted\n";
+        let parsed = ini_from_file_bytes(Cow::Owned(seal(plain, 16, 9))).unwrap();
+        let name = parsed.section("Basic").and_then(|basic| basic.get_for_test("Name"));
+        assert_eq!(name, Some("Encrypted"));
+        let sent = ini_from_transfer_bytes(seal(plain, 16, 9), false).unwrap();
+        assert_eq!(sent.section("Basic").and_then(|basic| basic.get_for_test("Name")), Some("Encrypted"));
+    }
+
     fn parse_iso_map_pack_records(
         bytes: &[u8],
         grid: crate::map::cell_index::CellGrid,
@@ -1008,5 +1037,51 @@ mod tests {
         let ini: IniFile = IniFile::from_str(text);
         let result = parse_header(&ini);
         assert!(result.is_err());
+    }
+
+    /// `[Basic] NewINIFormat` alone picks the `[OverlayPack]` width: the same
+    /// section is a word per cell at 5 (Phobos' word pack) and a byte per cell
+    /// below that, so the bytes land on different cells.
+    #[test]
+    fn new_ini_format_picks_the_overlay_pack_width() {
+        let side = 512usize;
+        let mut words = vec![0u8; side * side * 2];
+        for cell in 0..side * side {
+            words[cell * 2..cell * 2 + 2].copy_from_slice(&0xFFFFu16.to_le_bytes());
+        }
+        let word_cell = side + 3;
+        words[word_cell * 2..word_cell * 2 + 2].copy_from_slice(&0x0123u16.to_le_bytes());
+        let identity =
+            crate::util::base64::base64_encode(&crate::util::lcw::compress_chunks(&words, 8191));
+        let data = crate::util::base64::base64_encode(&crate::util::lcw::compress_chunks(
+            &vec![0u8; side * side],
+            8191,
+        ));
+        let text = |new_ini_format: u32| {
+            format!(
+                "[Basic]\nNewINIFormat={new_ini_format}\n\
+                 [Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n\
+                 [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n\
+                 [OverlayPack]\n1={identity}\n[OverlayDataPack]\n1={data}\n"
+            )
+        };
+
+        let wide = MapFile::from_bytes(text(5).as_bytes()).unwrap();
+        let wide_placed: Vec<_> = wide
+            .overlays
+            .iter()
+            .map(|overlay| (overlay.rx, overlay.ry, overlay.overlay_id))
+            .collect();
+        assert_eq!(wide_placed, [(3, 1, 0x0123)]);
+
+        // Byte 1030 of the same payload is cell (6, 2) of a 512-wide byte
+        // plane: the low byte first, then the high byte worth id 1.
+        let narrow = MapFile::from_bytes(text(4).as_bytes()).unwrap();
+        let narrow_placed: Vec<_> = narrow
+            .overlays
+            .iter()
+            .map(|overlay| (overlay.rx, overlay.ry, overlay.overlay_id))
+            .collect();
+        assert_eq!(narrow_placed, [(6, 2, 0x23), (7, 2, 0x01)]);
     }
 }

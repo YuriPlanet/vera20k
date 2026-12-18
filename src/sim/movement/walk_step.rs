@@ -54,7 +54,6 @@ pub(super) struct PureWalkStep {
     pub(super) new_pos: crate::sim::components::Position,
     pub(super) new_facing: super::facing_class::FacingClass,
     pub(super) same_cell: bool,
-    pub(super) moved_xy: bool,
 }
 
 /// Pure read-only evaluation of one paid Walk step for parallel movement.
@@ -105,12 +104,10 @@ pub(super) fn advance_pure(
     if same_cell {
         new_pos.set_height(on_bridge, 0, terrain, grid);
     }
-    let moved_xy = current != super::ground_pose::position_world_xy(&new_pos);
     PureWalkStep {
         new_pos,
         new_facing,
         same_cell,
-        moved_xy,
     }
 }
 

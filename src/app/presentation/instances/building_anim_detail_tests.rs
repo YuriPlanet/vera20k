@@ -152,13 +152,11 @@ fn emit(
     ];
     let viewport = [camera[0], camera[1], 800.0, 600.0];
     let local_owner = sim.session().current_house();
-    let viewer = local_owner.map(|owner| sim.interner().resolve(owner));
     let mut observer = super::super::helpers::observer_draw_context(
         sim.client_world(),
         building,
-        viewer,
         local_owner,
-        Some(rules),
+        rules,
     );
     observer.drawn_voxel = Some(false);
     let material = DrawState::for_building_slot_anims(
@@ -183,6 +181,7 @@ fn emit(
         Some(rules),
         "GAPOWR",
         HouseColorIndex(0),
+        None,
         light.building_body_tint_at(cell),
         crate::app::presentation::lighting::body_palette_light(&light, cell, 0),
         &light,
@@ -195,10 +194,10 @@ fn emit(
             sim,
             &frame,
             record,
-            crate::app::presentation::instances::TacticalAdmission {
-                corner: camera,
-                size: [800.0, 600.0],
-            },
+            crate::app::presentation::instances::LocalTacticalView::from_corner_size(
+                camera,
+                [800.0, 600.0],
+            ),
         ),
         &mut super::super::overlays::AnimTypeArts::new(rules, atlas),
         &|_| 0,
@@ -342,6 +341,7 @@ fn retail_power_plant_slot_obeys_detail_without_pausing_its_ai() {
                     house_color: HouseColorIndex(0),
                 },
                 ShpSpriteEntry {
+                    custom_palette: false,
                     uv_origin: [0.0; 2],
                     uv_size: [1.0; 2],
                     pixel_size: [f32::from(image.frame_width), f32::from(image.frame_height)],

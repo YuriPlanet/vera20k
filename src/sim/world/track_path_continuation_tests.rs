@@ -293,7 +293,11 @@ fn teleporter_bound_for_its_refinery(
         &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
-    let (e, body_facing) = sim.substrate.entities.get_mut_with_body_facing(miner).unwrap();
+    let (e, body_facing) = sim
+        .substrate
+        .entities
+        .get_mut_with_body_facing(miner)
+        .unwrap();
     assert_eq!(
         e.locomotor.as_ref().map(|loco| loco.active_kind()),
         Some(LocomotorKind::Drive)
@@ -749,7 +753,7 @@ fn after_active_rows_gate_the_same_call_continuation() {
         let continued = !aborted
             && begin_track_end_continuation(
                 &mut sim.substrate.entities,
-            &sim.substrate.miners,
+                &sim.substrate.miners,
                 &mut sim.substrate.call_follow_ups,
                 &sim.substrate.voxel_anims,
                 &sim.interner,

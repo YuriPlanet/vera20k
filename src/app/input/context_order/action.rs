@@ -6,6 +6,7 @@ use super::{ObjectKeyAction, context_actor_viewer, object_key_action_with, shot_
 use crate::map::entities::EntityCategory;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
+use crate::sim::game_entity::GameEntityRuntime;
 use crate::sim::intern::InternedId;
 use crate::sim::world::ControlProjection;
 
@@ -133,30 +134,29 @@ pub(super) fn object_attack_is_admitted(
         target.owner(),
     );
     //70025D..70030F: this is the firing blink, not the reacquisition timer.
-    let disguise_admitted =
-        rules.general.attack_cursor_on_disguise
-            || sim
-                .interner()
-                .object_type(target.type_ref(), rules)
-                .is_some_and(|target_type| target_type.perma_disguise)
-            || target.seldom.disguise.as_ref().is_some_and(|disguise| {
-                disguise.blink_remaining(sim.session().binary_frame()) != 0
-            })
-            || !target.is_disguised_to(
-                actor.owner(),
-                Some(sim.fog()),
-                Some(sim.house_alliances()),
-                sim.interner(),
-            )
-            || (target
-                .disguise_house(true, sim.session().current_house(), false)
-                .is_none()
-                && sim.fires_at_terrain(
-                    actor_id,
-                    &TargetKind::Entity(target_id),
-                    rules,
-                    Some(rules.overlay_registry()),
-                ));
+    let disguise_admitted = rules.general.attack_cursor_on_disguise
+        || sim
+            .interner()
+            .object_type(target.type_ref(), rules)
+            .is_some_and(|target_type| target_type.perma_disguise)
+        || target
+            .disguise_state()
+            .is_some_and(|disguise| disguise.blink_remaining(sim.session().binary_frame()) != 0)
+        || !target.is_disguised_to(
+            actor.owner(),
+            Some(sim.fog()),
+            Some(sim.house_alliances()),
+            sim.interner(),
+        )
+        || (target
+            .disguise_house(true, sim.session().current_house(), false)
+            .is_none()
+            && sim.fires_at_terrain(
+                actor_id,
+                &TargetKind::Entity(target_id),
+                rules,
+                Some(rules.overlay_registry()),
+            ));
     if !allied && disguise_admitted {
         return true;
     }
@@ -198,7 +198,7 @@ pub(super) fn object_attack_is_admitted(
     (kind.attack_cursor_on_friendlies && !ivan_transport)
         || (weapon.as_ref().is_some_and(|weapon| weapon.warhead.sonic)
             && target.category() != EntityCategory::Structure
-            && target.parasite.is_infested())
+            && target.parasite().is_infested())
 }
 
 /// What_Action_OnObject's attack rung without Ctrl (`0x00700400..0x0070043E`)
@@ -589,7 +589,7 @@ fn base_action(
     // gamemd.exe TechnoClass::What_Action_OnCell @0x00700600 (700609)
     // and What_Action_OnObject @0x006FFEC0 (6FFEC9) refuse berserk before
     // modifier and weapon checks. The class wrappers own action 0's fallback.
-    if actor.berserk.is_active() {
+    if actor.berserk().is_active() {
         return AttackAction::None;
     }
     let Some(kind) = sim.interner().object_type(actor.type_ref(), rules) else {
@@ -627,7 +627,7 @@ fn base_action(
                     && !(actor.is_mission_only()
                         && actor.seldom.discovery.owned_by_current_house())
                     && sim.object_is_selectable(target_id, rules)
-                    && !object.seldom.selection.is_selected()
+                    && !sim.entities().is_selected(target_id)
                     && !(warp_test && object_status.is_warped_out())
             })
     };

@@ -1,8 +1,8 @@
 //! VERA watching (docs/en/Networking.md "Watching"): a watcher's game plays the
-//! match's stream without a seat of its own. It stands in one player's place
-//! for that player's sight, sidebar and sounds, and Tab moves it to the next
-//! player, and after the last to the observer's sidebar, which sees the whole
-//! map. Its mouse moves only the view.
+//! match's stream without a seat of its own. Every watched match starts in
+//! Observer Mode (observer sidebar, full map, tactical radar), and Tab cycles
+//! through the active players' views in House order and back to Observer Mode.
+//! Its mouse moves only the view.
 
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::session::MatchSession;
@@ -102,7 +102,7 @@ pub fn key_parts(
 ) -> WatchKeyOutcome {
     match code {
         KeyCode::Escape => {
-            if pressed && let Some(live) = live_network {
+            if pressed && !repeat && let Some(live) = live_network {
                 // The next frame's network wait leaves the match
                 // (`exit_awaits_unreachable_relay`).
                 live.keep_running_for_exit();
@@ -187,8 +187,8 @@ pub fn switch_view_parts(
     }
     let whole_map = whole_map_parts(sim_runtime, session, live_network_present);
     let rules = crate::app::shell_rules::active_rules(rules_source, shell_rules, sim_runtime.rules());
-    let radar_available =
-        crate::app::match_runtime::tactical_queries::local_has_radar_for(sim_runtime, rules);
+    let radar_available = whole_map
+        || crate::app::match_runtime::tactical_queries::local_has_radar_for(sim_runtime, rules);
     Some(WatchViewSwitched {
         whole_map,
         radar_available,
@@ -276,5 +276,178 @@ mod tests {
         assert_eq!(listed, [ann, bob]);
         assert_eq!(tab(&mut sim), WatchView::Player(ann));
         assert_eq!(observer_houses(&sim, ann), None);
+    }
+
+    /// Every watched match starts in Observer Mode; Tab cycles through each
+    /// active player's view and back to Observer Mode.
+    #[test]
+    fn tab_cycles_from_observer_mode_through_players_and_back() {
+        let mut sim = Simulation::with_seed(2);
+        let [ann, bob] = ["Ann", "Bob"].map(|name| {
+            let id = sim.intern(name);
+            sim.houses_mut_for_test()
+                .register(HouseState::new(id, 0, None, true, 0, 10));
+            id
+        });
+        let session = sim.session_mut_for_test();
+        session.set_game_mode(ScenarioGameMode::Wol);
+        session.set_current_house_for_test(Some(ann));
+        sim.install_watcher();
+        assert!(show(&mut sim, WatchView::Observer));
+        assert!(sim.session().watcher_observes());
+        assert_eq!(
+            observer_houses(&sim, ann)
+                .expect("starts in observer mode")
+                .into_iter()
+                .map(|house| house.house)
+                .collect::<Vec<_>>(),
+            [ann, bob]
+        );
+
+        assert_eq!(tab(&mut sim), WatchView::Player(ann));
+        assert!(!sim.session().watcher_observes());
+        assert_eq!(sim.session().current_house(), Some(ann));
+        assert_eq!(observer_houses(&sim, ann), None);
+
+        assert_eq!(tab(&mut sim), WatchView::Player(bob));
+        assert!(!sim.session().watcher_observes());
+        assert_eq!(sim.session().current_house(), Some(bob));
+        assert_eq!(observer_houses(&sim, bob), None);
+
+        assert_eq!(tab(&mut sim), WatchView::Observer);
+        assert!(sim.session().watcher_observes());
+        assert!(observer_houses(&sim, bob).is_some());
+
+        assert_eq!(tab(&mut sim), WatchView::Player(ann));
+        assert!(!sim.session().watcher_observes());
+        assert_eq!(sim.session().current_house(), Some(ann));
+    }
+
+    /// In an AI-only watched match, Observer Mode has no human player view to
+    /// cycle to and Tab leaves Observer Mode active.
+    #[test]
+    fn tab_stays_in_observer_mode_when_only_ai_play() {
+        let mut sim = Simulation::with_seed(3);
+        let obs = sim.intern("Observer");
+        let ai = sim.intern("Americans");
+        sim.houses_mut_for_test()
+            .register(HouseState::new(obs, 0, None, true, 0, 10));
+        sim.houses_mut_for_test()
+            .register(HouseState::new(ai, 0, None, false, 0, 10));
+        let session = sim.session_mut_for_test();
+        session.set_game_mode(ScenarioGameMode::Wol);
+        session.install_observer_houses_for_test(vec![obs]);
+        session.set_current_house_for_test(Some(obs));
+        sim.install_watcher();
+        assert!(show(&mut sim, WatchView::Observer));
+        assert!(sim.session().watcher_observes());
+        assert_eq!(next_view(&sim), None);
+    }
+
+    /// Observer Mode enables whole-map sight and tactical radar even before any
+    /// player has built a radar structure; Tab to a player without radar drops
+    /// both and Tab back to Observer Mode restores them.
+    #[test]
+    fn switch_view_parts_enables_whole_map_and_radar_in_observer_mode() {
+        let mut sim = Simulation::with_seed(4);
+        let [ann, bob] = ["Ann", "Bob"].map(|name| {
+            let id = sim.intern(name);
+            sim.houses_mut_for_test()
+                .register(HouseState::new(id, 0, None, true, 0, 10));
+            id
+        });
+        let session = sim.session_mut_for_test();
+        session.set_game_mode(ScenarioGameMode::Wol);
+        session.set_current_house_for_test(Some(ann));
+        sim.install_watcher();
+
+        let mut sim_host = SimHost::without_drivers_for_test();
+        sim_host.install(Some(crate::sim::runtime::SimRuntime::from_simulation(sim)));
+        let profile: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+            "tools/map_observation.command-bar.example.json",
+        ))
+        .unwrap();
+        let launch: crate::skirmish_launch::SkirmishLaunchSession =
+            serde_json::from_value(profile["launch"].clone()).unwrap();
+        let mut match_session = MatchSession::default();
+        match_session.enter_network(crate::app::match_runtime::session::NetworkReturnContext::Wol);
+        match_session
+            .accept_network_setup(launch, false, Some(7), false)
+            .unwrap();
+        match_session
+            .admit_local_network_watcher(std::net::SocketAddrV4::new(
+                std::net::Ipv4Addr::LOCALHOST,
+                30_010,
+            ))
+            .unwrap();
+        let shell_rules = ShellRules::new(None);
+
+        let observer = switch_view_parts(
+            &mut sim_host,
+            &match_session,
+            true,
+            RulesSource::MatchThenShell,
+            &shell_rules,
+            WatchView::Observer,
+        )
+        .expect("enter observer mode");
+        assert_eq!(
+            observer,
+            WatchViewSwitched {
+                whole_map: true,
+                radar_available: true,
+            }
+        );
+
+        let ann_view = switch_view_parts(
+            &mut sim_host,
+            &match_session,
+            true,
+            RulesSource::MatchThenShell,
+            &shell_rules,
+            WatchView::Player(ann),
+        )
+        .expect("tab to player 1");
+        assert_eq!(
+            ann_view,
+            WatchViewSwitched {
+                whole_map: false,
+                radar_available: false,
+            }
+        );
+
+        let bob_view = switch_view_parts(
+            &mut sim_host,
+            &match_session,
+            true,
+            RulesSource::MatchThenShell,
+            &shell_rules,
+            WatchView::Player(bob),
+        )
+        .expect("tab to player 2");
+        assert_eq!(
+            bob_view,
+            WatchViewSwitched {
+                whole_map: false,
+                radar_available: false,
+            }
+        );
+
+        let back = switch_view_parts(
+            &mut sim_host,
+            &match_session,
+            true,
+            RulesSource::MatchThenShell,
+            &shell_rules,
+            WatchView::Observer,
+        )
+        .expect("tab back to observer mode");
+        assert_eq!(
+            back,
+            WatchViewSwitched {
+                whole_map: true,
+                radar_available: true,
+            }
+        );
     }
 }

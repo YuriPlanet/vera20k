@@ -577,28 +577,53 @@ fn model_identity(declared: &DeclaredModel) -> Option<(String, Option<String>)> 
     ))
 }
 
-/// One native model resolver for gameplay, UnitModel and metadata consumers.
-/// A rules-backed request never reconstructs a slot from the current filename.
+/// Resolve the parts for a batch of models from the same rules and assets.
+/// An unbound ruleset needs a temporary catalog only once for the batch.
+pub struct VoxelModels<'a> {
+    assets: &'a AssetManager,
+    rules: Option<&'a RuleSet>,
+    temporary: Option<Box<VoxelAssetCatalog>>,
+}
+
+impl<'a> VoxelModels<'a> {
+    pub fn new(assets: &'a AssetManager, rules: Option<&'a RuleSet>) -> Self {
+        Self {
+            assets,
+            rules,
+            temporary: None,
+        }
+    }
+
+    pub fn resolve(&mut self, type_id: &str) -> Option<std::borrow::Cow<'_, LoadedVoxelModel>> {
+        use std::borrow::Cow;
+        if let Some(rules) = self.rules
+            && let Some(object) = rules.object(type_id)
+        {
+            let model = if rules.voxel_models_bound() {
+                rules.loaded_voxel_model(type_id)
+            } else {
+                self.temporary
+                    .get_or_insert_with(|| Box::new(VoxelAssetCatalog::bind(rules, self.assets)))
+                    .model(object.category, &object.id)
+            };
+            return model.map(Cow::Borrowed);
+        }
+        Some(Cow::Owned(LoadedVoxelModel {
+            main: Some(VoxelPart::load(self.assets, type_id, false)?),
+            ..Default::default()
+        }))
+    }
+}
+
+/// Read a single owned model, including its retained part identities.
 pub fn load_voxel_model(
     assets: &AssetManager,
     type_id: &str,
     rules: Option<&RuleSet>,
 ) -> Option<LoadedVoxelModel> {
-    if let Some(rules) = rules
-        && let Some(object) = rules.object(type_id)
-    {
-        if rules.voxel_models_bound() {
-            return rules.loaded_voxel_model(type_id).cloned();
-        }
-        return VoxelAssetCatalog::bind(rules, assets)
-            .models
-            .get(&(object.category, object.id.to_ascii_uppercase()))
-            .cloned();
-    }
-    Some(LoadedVoxelModel {
-        main: Some(VoxelPart::load(assets, type_id, false)?),
-        ..Default::default()
-    })
+    VoxelModels::new(assets, rules)
+        .resolve(type_id)
+        .map(std::borrow::Cow::into_owned)
 }
 
 #[derive(Debug)]

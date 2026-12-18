@@ -133,7 +133,10 @@ impl<'a> CellBuildings<'a> {
     fn building_with_mission(
         &self,
         cell: &CellRef<'_>,
-    ) -> Option<(&'a crate::sim::game_entity::GameEntity, crate::sim::mission::MissionCom)> {
+    ) -> Option<(
+        &'a crate::sim::game_entity::GameEntity,
+        crate::sim::mission::MissionCom,
+    )> {
         let CellRef::Real(cell) = cell else {
             return None;
         };
@@ -228,7 +231,13 @@ pub(crate) struct CellObstructionProbe<'p, 'a> {
     pub shot: LineOfFireShot,
 }
 
-fn overlay(cell: &CellRef<'_>, los: &LineOfFireInputs<'_>) -> (Option<u8>, Option<InternedId>) {
+fn overlay(
+    cell: &CellRef<'_>,
+    los: &LineOfFireInputs<'_>,
+) -> (
+    Option<crate::rules::overlay_types::OverlayId>,
+    Option<InternedId>,
+) {
     match cell {
         CellRef::Real(cell) => los.overlay_grid.map_or((None, None), |grid| {
             let entry = grid.cell(cell.rx, cell.ry);
@@ -267,6 +276,18 @@ fn houses_allied(
         && alliances.is_allied(interner, asker, other)
 }
 
+#[cfg(any(test, feature = "test-support"))]
+#[inline]
+fn line_samples_tracing() -> bool {
+    LINE_SAMPLES.with_borrow(|trace| trace.is_some())
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+#[inline]
+const fn line_samples_tracing() -> bool {
+    false
+}
+
 /// Native4CC360: one cliff/wall probe shared by range checks and Bullet AI.
 /// Its geometry tail4CC489..671 is live: getters/requery can observe and
 /// change the same Dummy identity even when a real-cell verdict is unchanged.
@@ -278,8 +299,22 @@ pub(crate) fn cell_blocks_line_of_fire<'a>(
     rules: &RuleSet,
     los: &LineOfFireInputs<'_>,
     terrain: Option<&ResolvedTerrainGrid>,
-    mut lookup: impl FnMut((i16, i16)) -> CellRef<'a>,
+    lookup: impl FnMut((i16, i16)) -> CellRef<'a>,
 ) -> Option<CellRef<'a>> {
+    cell_blocks_line_of_fire_step(probe, interner, rules, los, terrain, lookup).err()
+}
+
+/// Same verdict as [`cell_blocks_line_of_fire`], returning `Err(hit)` when
+/// blocked and `Ok(sampled_cell)` when clear so callers can reuse the sampled
+/// cell as the next step's `previous` without a second map lookup.
+fn cell_blocks_line_of_fire_step<'a>(
+    probe: CellObstructionProbe<'_, 'a>,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    los: &LineOfFireInputs<'_>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    mut lookup: impl FnMut((i16, i16)) -> CellRef<'a>,
+) -> Result<CellRef<'a>, CellRef<'a>> {
     #[cfg(any(test, feature = "test-support"))]
     LINE_SAMPLES.with_borrow_mut(|trace| {
         if let Some(samples) = trace {
@@ -292,14 +327,14 @@ pub(crate) fn cell_blocks_line_of_fire<'a>(
     );
     let cell = lookup(packed);
     if rules.ares() {
-        ares_obstacle(&probe, cell, interner, rules, los, terrain)
+        ares_obstacle_step(&probe, cell, interner, rules, los, terrain)
     } else {
-        native_obstacle(probe, cell, packed, interner, rules, los, terrain, lookup)
+        native_obstacle_step(probe, cell, packed, interner, rules, los, terrain, lookup)
     }
 }
 
 /// 0x004CC360's verdict and geometry tail for the sampled `cell`.
-fn native_obstacle<'a>(
+fn native_obstacle_step<'a>(
     probe: CellObstructionProbe<'_, 'a>,
     cell: CellRef<'a>,
     packed: (i16, i16),
@@ -308,7 +343,7 @@ fn native_obstacle<'a>(
     los: &LineOfFireInputs<'_>,
     terrain: Option<&ResolvedTerrainGrid>,
     mut lookup: impl FnMut((i16, i16)) -> CellRef<'a>,
-) -> Option<CellRef<'a>> {
+) -> Result<CellRef<'a>, CellRef<'a>> {
     let effective = |cell: &CellRef<'_>| {
         let view = crate::sim::map::bridge_topology::CellBridgeView::from_cell_ref(cell);
         if view.is_anchor()
@@ -339,7 +374,7 @@ fn native_obstacle<'a>(
             && houses_allied(owner, probe.shot.parties.firing_house, interner, los))
     };
     if !blocks(&cell) {
-        return None;
+        return Ok(cell);
     }
     let center = cell.center_coordinate().expect("Cell486840 slope");
     if crate::util::native_x87::distance_3d_leptons(
@@ -347,7 +382,7 @@ fn native_obstacle<'a>(
         [center.x, center.z, center.y],
     ) <= 85
     {
-        return Some(cell);
+        return Err(cell);
     }
     let source = probe
         .source
@@ -364,10 +399,10 @@ fn native_obstacle<'a>(
     if (major_x > major_y && off_y > off_x) || (major_y > major_x && off_x > off_y) {
         let second = lookup(packed);
         if !blocks(&second) {
-            return None;
+            return Ok(second);
         }
     }
-    Some(cell)
+    Err(cell)
 }
 
 /// `AresTrajectoryHelper::GetObstacle @ 1006E540`: the sampled `cell`
@@ -387,14 +422,14 @@ fn native_obstacle<'a>(
 ///   set (negative: the type's `Height=`) and whose top, that many levels
 ///   of 256 leptons over `MapClass::GetCellFloorHeight @ 0x00578080` at the
 ///   sample, is at or above the sample.
-fn ares_obstacle<'a>(
+fn ares_obstacle_step<'a>(
     probe: &CellObstructionProbe<'_, 'a>,
     cell: CellRef<'a>,
     interner: &StringInterner,
     rules: &RuleSet,
     los: &LineOfFireInputs<'_>,
     terrain: Option<&ResolvedTerrainGrid>,
-) -> Option<CellRef<'a>> {
+) -> Result<CellRef<'a>, CellRef<'a>> {
     let level = |cell: &CellRef<'_>| {
         if let Some(deck) = fixed_deck_z_for_cell_ref(terrain, cell) {
             return deck / crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
@@ -472,7 +507,11 @@ fn ares_obstacle<'a>(
         .expect("Map578080 requires a supported CellClass slope");
         probe.sample.z <= height.wrapping_shl(8).wrapping_add(floor)
     };
-    (cliff() || wall() || building()).then_some(cell)
+    if cliff() || wall() || building() {
+        Err(cell)
+    } else {
+        Ok(cell)
+    }
 }
 
 /// `FUN_004CC100` 0x004CC100 — walk the line and return the first blocking
@@ -515,6 +554,34 @@ pub(crate) fn walk_line_for_blocking_cell<'a>(
     };
     let (sx, sy) = packed(src);
     let (tx, ty) = packed(tgt);
+    let terrain = cells.terrain();
+    let no_buildings = !shot.subject_to_solid || los.buildings.is_none();
+    let may_have_walls = shot.subject_to_walls
+        && los
+            .overlay_grid
+            .zip(los.overlay_registry)
+            .is_some_and(|(grid, registry)| grid.has_any_wall(registry));
+    let no_cliffs = !shot.subject_to_cliffs || terrain.no_cliffs();
+
+    // When every cell in the bounding rectangle between non-negative source
+    // and target coordinates is allocated, no lookup along the line can miss
+    // or stamp the shared fallback cell. If no cliff, wall, or solid building
+    // can possibly exist, the line is guaranteed clear in O(1).
+    let all_real_in_rect = !line_samples_tracing()
+        && src[0] >= 0
+        && src[1] >= 0
+        && tgt[0] >= 0
+        && tgt[1] >= 0
+        && terrain.rect_all_allocated(
+            i32::from(sx.min(tx)),
+            i32::from(sy.min(ty)),
+            i32::from(sx.max(tx)),
+            i32::from(sy.max(ty)),
+        );
+    if all_real_in_rect && no_buildings && no_cliffs && !may_have_walls {
+        return None;
+    }
+
     let steps = (i32::from(sx) - i32::from(tx))
         .abs()
         .max((i32::from(sy) - i32::from(ty)).abs());
@@ -525,13 +592,78 @@ pub(crate) fn walk_line_for_blocking_cell<'a>(
         std::array::from_fn(|i| tgt[i].wrapping_sub(src[i]) / steps)
     };
     let lookup = |(x, y): (i16, i16)| {
-        get_cellclass_in_query(
-            Some(cells.terrain()),
-            i32::from(x),
-            i32::from(y),
-            Some(cells),
-        )
+        get_cellclass_in_query(Some(terrain), i32::from(x), i32::from(y), Some(cells))
     };
+
+    // Wall-only fast walk: when cliffs and buildings cannot block and every
+    // sampled cell is a real regular cell, scan the compact overlay grid first
+    // and only load full terrain cells when a step actually lands on an overlay.
+    if all_real_in_rect
+        && no_buildings
+        && no_cliffs
+        && may_have_walls
+        && terrain.is_regular()
+        && let Some(overlay_grid) = los.overlay_grid
+    {
+        if steps == 0 {
+            return None;
+        }
+        let width = usize::from(terrain.width());
+        let src_level = terrain.hot_cell(usize::from(sy as u16) * width + usize::from(sx as u16)).level;
+        let tgt_level = terrain.hot_cell(usize::from(ty as u16) * width + usize::from(tx as u16)).level;
+        let fires_downhill = if rules.ares() {
+            src_level > tgt_level
+        } else {
+            (src_level as i8) > (tgt_level as i8)
+        };
+        if fires_downhill {
+            return None;
+        }
+        let mut source_target: Option<(CellRef<'a>, CellRef<'a>)> = None;
+        let mut offset = [0i32; 3];
+        for _ in 0..steps {
+            let sample = std::array::from_fn::<_, 3, _>(|i| src[i].wrapping_add(offset[i]));
+            let (px, py) = packed(sample);
+            if (px, py) != (tx, ty)
+                && overlay_grid.cell(px as u16, py as u16).overlay_id.is_some()
+            {
+                let (source, target) = source_target.get_or_insert_with(|| {
+                    if rules.ares() {
+                        let target = lookup((tx, ty));
+                        (lookup((sx, sy)), target)
+                    } else {
+                        let source = lookup((sx, sy));
+                        (source, lookup((tx, ty)))
+                    }
+                });
+                if let Err(hit) = cell_blocks_line_of_fire_step(
+                    CellObstructionProbe {
+                        source,
+                        target,
+                        previous: source,
+                        sample: DriveCoord {
+                            x: sample[0],
+                            y: sample[1],
+                            z: sample[2],
+                        },
+                        shot,
+                    },
+                    interner,
+                    rules,
+                    los,
+                    Some(terrain),
+                    lookup,
+                ) {
+                    return Some(hit);
+                }
+            }
+            for i in 0..3 {
+                offset[i] = offset[i].wrapping_add(delta[i]);
+            }
+        }
+        return None;
+    }
+
     //4CC20D/222 happen even for a same-cell shot, retaining their Dummy writes.
     // FindFirstObstacle 1006E2DB looks the target up first, so the retained
     // Dummy ends on the source cell instead.
@@ -546,7 +678,7 @@ pub(crate) fn walk_line_for_blocking_cell<'a>(
     let mut offset = [0i32; 3];
     for _ in 0..steps {
         let sample = std::array::from_fn::<_, 3, _>(|i| src[i].wrapping_add(offset[i]));
-        if let Some(hit) = cell_blocks_line_of_fire(
+        match cell_blocks_line_of_fire_step(
             CellObstructionProbe {
                 source: &source,
                 target: &target,
@@ -562,13 +694,14 @@ pub(crate) fn walk_line_for_blocking_cell<'a>(
             interner,
             rules,
             los,
-            Some(cells.terrain()),
+            Some(terrain),
             lookup,
         ) {
-            return Some(hit);
+            Err(hit) => return Some(hit),
+            // Reuse the cell just resolved for this step as the next step's
+            // previous cell instead of issuing a duplicate map lookup.
+            Ok(sampled) => previous = Some(sampled),
         }
-        //4CC2C2 reads previous before XYZ accumulators advance.
-        previous = Some(lookup(packed(sample)));
         for i in 0..3 {
             offset[i] = offset[i].wrapping_add(delta[i]);
         }
@@ -801,5 +934,123 @@ mod tests {
         };
         assert!(blocks(0x100));
         assert!(!blocks(0x80));
+    }
+
+    #[test]
+    fn fast_paths_match_traced_full_walk_for_flat_wall_cliff_and_oob() {
+        let registry = overlay_registry("");
+        let interner = StringInterner::new();
+        let shot = LineOfFireShot {
+            subject_to_cliffs: true,
+            subject_to_walls: true,
+            ..Default::default()
+        };
+
+        // 1. Flat map with no walls: O(1) fast path matches full traced walk.
+        let flat = crate::map::resolved_terrain::test_grid(
+            12,
+            12,
+            crate::map::resolved_terrain::test_flat_cell,
+        );
+        assert!(flat.uniform_flat_no_cliffs());
+        let empty_overlays = OverlayGrid::new(12, 12);
+        let los_empty = LineOfFireInputs {
+            overlay_grid: Some(&empty_overlays),
+            overlay_registry: Some(&registry),
+            ..Default::default()
+        };
+        let q_fast = NativeCellQuery::canonical(&flat);
+        let q_full = NativeCellQuery::canonical(&flat);
+        let fast = walk_line_for_blocking_cell(
+            (2 * 256 + 128, 2 * 256 + 128, 0),
+            (9 * 256 + 128, 8 * 256 + 128, 0),
+            shot,
+            RuleSet::empty_for_test(),
+            &q_fast,
+            &interner,
+            &los_empty,
+        );
+        let (full, _) = trace_line_samples(|| {
+            walk_line_for_blocking_cell(
+                (2 * 256 + 128, 2 * 256 + 128, 0),
+                (9 * 256 + 128, 8 * 256 + 128, 0),
+                shot,
+                RuleSet::empty_for_test(),
+                &q_full,
+                &interner,
+                &los_empty,
+            )
+        });
+        assert!(fast.is_none() && full.is_none());
+        assert_eq!(q_fast.dummy().snapshot().coord, q_full.dummy().snapshot().coord);
+
+        let cell_coord = |cell: &CellRef<'_>| match cell {
+            CellRef::Real(cell) => [i32::from(cell.rx), i32::from(cell.ry)],
+            CellRef::Dummy { cell } => {
+                let (x, y) = cell.snapshot().coord;
+                [x, y]
+            }
+        };
+
+        // 2. Flat map with a wall overlay: wall-only fast path matches full walk.
+        let mut wall_overlays = OverlayGrid::new(12, 12);
+        wall_overlays.place_overlay(5, 5, 0, 0);
+        let los_wall = LineOfFireInputs {
+            overlay_grid: Some(&wall_overlays),
+            overlay_registry: Some(&registry),
+            ..Default::default()
+        };
+        for tgt in [(9 * 256 + 128, 9 * 256 + 128, 0), (5 * 256 + 128, 5 * 256 + 128, 0)] {
+            let q_fast = NativeCellQuery::canonical(&flat);
+            let q_full = NativeCellQuery::canonical(&flat);
+            let fast = walk_line_for_blocking_cell(
+                (2 * 256 + 128, 2 * 256 + 128, 0),
+                tgt,
+                shot,
+                RuleSet::empty_for_test(),
+                &q_fast,
+                &interner,
+                &los_wall,
+            );
+            let (full, _) = trace_line_samples(|| {
+                walk_line_for_blocking_cell(
+                    (2 * 256 + 128, 2 * 256 + 128, 0),
+                    tgt,
+                    shot,
+                    RuleSet::empty_for_test(),
+                    &q_full,
+                    &interner,
+                    &los_wall,
+                )
+            });
+            assert_eq!(fast.as_ref().map(cell_coord), full.as_ref().map(cell_coord));
+            assert_eq!(q_fast.dummy().snapshot().coord, q_full.dummy().snapshot().coord);
+        }
+
+        // 3. Out-of-bounds target still stamps the shared fallback cell identically.
+        let q_fast = NativeCellQuery::canonical(&flat);
+        let q_full = NativeCellQuery::canonical(&flat);
+        let fast = walk_line_for_blocking_cell(
+            (2 * 256 + 128, 2 * 256 + 128, 0),
+            (15 * 256 + 128, 2 * 256 + 128, 0),
+            shot,
+            RuleSet::empty_for_test(),
+            &q_fast,
+            &interner,
+            &los_empty,
+        );
+        let (full, _) = trace_line_samples(|| {
+            walk_line_for_blocking_cell(
+                (2 * 256 + 128, 2 * 256 + 128, 0),
+                (15 * 256 + 128, 2 * 256 + 128, 0),
+                shot,
+                RuleSet::empty_for_test(),
+                &q_full,
+                &interner,
+                &los_empty,
+            )
+        });
+        assert_eq!(fast.as_ref().map(cell_coord), full.as_ref().map(cell_coord));
+        assert_eq!(q_fast.dummy().snapshot().coord, q_full.dummy().snapshot().coord);
     }
 }

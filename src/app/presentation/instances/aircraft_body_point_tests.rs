@@ -151,14 +151,10 @@ fn climbing_black_hawk_and_harrier_share_height_and_facing_with_their_ground_sha
         let record_at = |sim: &mut Simulation, coord: DriveCoord, turning: bool| {
             use crate::sim::movement::FacingClass;
             let facing = if turning { 0xf000 } else { 0x1000 };
-            let body_facing = {
-                let bf = sim
-                    .entities_mut_for_test()
-                    .body_facing_mut_for_test(id)
-                    .unwrap();
-                bf.snap(facing, 0);
-                *bf
-            };
+            sim.entities_mut_for_test()
+                .body_facing_mut_for_test(id)
+                .unwrap()
+                .snap(facing, 0);
             let object = sim.entity_mut_for_test(id).unwrap();
             object.position.put_location(coord);
             if object.category() == EntityCategory::Aircraft {
@@ -173,14 +169,16 @@ fn climbing_black_hawk_and_harrier_share_height_and_facing_with_their_ground_sha
                 }
                 object.barrel_facing = Some(secondary);
             }
-            ObjectRecord::of_test_in_with_body_facing(object, body_facing, Some(&terrain), &rules)
+            // `spawn_object` left the object on the map: capture the live row
+            // so its Unlimbo (not a fixture's default limbo) reaches the draw.
+            ObjectRecord::of_test_sim(sim, &rules, id)
         };
-        let shadow = |record: &ObjectRecord, draw: &VehicleGeometry, frame| {
+        let shadow = |record: &ObjectRecord, draw: &VehicleGeometry| {
             if record.category() == EntityCategory::Aircraft {
                 let s = aircraft_draw_shadow(record, object, Some(&terrain), draw).unwrap();
                 (s.anchor, s.facing)
             } else {
-                let s = lifted_unit_shadow_pose(record, &terrain, draw, frame).unwrap();
+                let s = lifted_unit_shadow_pose(record, &terrain, draw).unwrap();
                 (s.anchor, s.facing)
             }
         };
@@ -226,12 +224,12 @@ fn climbing_black_hawk_and_harrier_share_height_and_facing_with_their_ground_sha
             "{name} body"
         );
         assert_eq!(
-            shadow(&current, &mid, 3).0,
-            midpoint(shadow(&previous, &from, 2).0, shadow(&current, &to, 3).0),
+            shadow(&current, &mid).0,
+            midpoint(shadow(&previous, &from).0, shadow(&current, &to).0),
             "{name} grounded stencil"
         );
         assert_eq!(
-            (mid.pose.body, shadow(&current, &mid, 3).1),
+            (mid.pose.body, shadow(&current, &mid).1),
             (0, 0),
             "{name} body and shadow turn through north"
         );

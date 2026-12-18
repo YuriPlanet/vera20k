@@ -12,7 +12,8 @@
 //!
 //! Decision points (each checks `TriggerRuntime::module_decides` first):
 //! - `Launch` → a `PathSpec`, once per bullet `BulletClass::Fire` launches
-//!   through the combat owner (`combat::projectile_delivery::admit_bullet`:
+//!   through the combat owner
+//!   (`combat::projectile_delivery::admit_fired_bullet`:
 //!   FireAt and a `Fire` plan, shrapnel, airburst, NukeMaker, the silo and
 //!   trigger strikes), after its Unlimbo, Ares' launch firestorm test and
 //!   before an `Inviso=` bullet's placement, which is never asked (it does
@@ -78,7 +79,6 @@ use crate::sim::projectile::{
     ProjectileVelocity,
 };
 use crate::sim::trigger_runtime::TriggerRuntime;
-use crate::sim::world::Simulation;
 use crate::util::native_x87::NativeF64Bits;
 
 /// The largest per-axis velocity, path speed and frame displacement, in
@@ -141,12 +141,12 @@ impl ExtModules {
     }
 }
 
-impl Simulation {
+impl ExtModules {
     /// A module's write to projectile `id`'s `Data0` (`half` 0) or `Data1`
-    /// (`half` 1): a bullet without an entry gets one, started this frame.
-    pub fn set_module_projectile_data(&mut self, id: u64, half: usize, value: i64) {
-        let now = self.session.binary_frame();
-        self.ext_modules.projectiles.set_data(id, now, half, value);
+    /// (`half` 1) at `frame`: a bullet without an entry gets one, started
+    /// then.
+    pub fn set_projectile_data(&mut self, id: u64, frame: u32, half: usize, value: i64) {
+        self.projectiles.set_data(id, frame, half, value);
     }
 }
 

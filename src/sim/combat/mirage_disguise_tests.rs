@@ -186,13 +186,8 @@ fn damage_receiver_matches_original_packet_result_and_disguise_consequence() {
             y: int(&before["xyz"][1]),
             z: int(&before["xyz"][2]),
         });
-        target.seldom.disguise = Some(restore_disguise(before, &mut interner));
-        assert_disguise(
-            target.seldom.disguise.as_ref().unwrap(),
-            before,
-            &interner,
-            context,
-        );
+        *target.disguise_mut_for_test() = restore_disguise(before, &mut interner);
+        assert_disguise(target.disguise_state().unwrap(), before, &interner, context);
         let owner = target.owner();
         let mut world = crate::sim::world::Simulation::new();
         world
@@ -249,6 +244,7 @@ fn damage_receiver_matches_original_packet_result_and_disguise_consequence() {
             &mut world,
             &rules,
             Some(resolved),
+            None,
             &mut crate::sim::world::FrameEffects::default(),
             false,
         )
@@ -264,12 +260,7 @@ fn damage_receiver_matches_original_packet_result_and_disguise_consequence() {
             int(&after["health"]),
             "{context}: committed HP"
         );
-        assert_disguise(
-            target.seldom.disguise.as_ref().unwrap(),
-            after,
-            &interner,
-            context,
-        );
+        assert_disguise(target.disguise_state().unwrap(), after, &interner, context);
         let native_packet = int(&row["modified_damage"]);
         if let Some((packet, _, _)) = receipt.positive_postlude {
             // This is the Object owner's final packet, including lethal
@@ -294,7 +285,7 @@ fn damage_receiver_matches_original_packet_result_and_disguise_consequence() {
                 "{context}: staged death continuation"
             );
             assert_eq!(
-                target.seldom.disguise.as_ref().unwrap(),
+                target.disguise_state().unwrap(),
                 &restore_disguise(before, &mut interner),
                 "result4 skips every disguise/reveal mutation"
             );

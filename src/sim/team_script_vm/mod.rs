@@ -41,7 +41,6 @@ use crate::rules::ruleset::GeneralRules;
 use crate::rules::team_ai_ini::TeamAiDefinitionSource;
 use crate::sim::intern::InternedId;
 use crate::sim::timer::CdTimer;
-use crate::sim::paged_index::PagedIndex;
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF64Bits};
 
 pub mod actions;
@@ -94,7 +93,7 @@ pub(crate) use actions::{member_team_is_moving_outside_playfield, team_leader};
 pub(crate) use membership::team_can_add;
 pub(crate) use membership::team_type_can_recruit;
 pub use reinforcements::create_team;
-use team_array::TeamArray;
+use team_array::{MemberTeams, TeamArray};
 
 /// An AI trigger's running track record: its weight (`+0xB8`, which the
 /// raw reader writes and team destruction adjusts), and how many of its teams
@@ -599,21 +598,6 @@ impl TeamScriptState {
     }
 }
 
-/// One source of truth for live membership. A missing page answers
-/// immediately, including for members of a disbanded team. Saves retain
-/// the ordered member-to-team map independently of the page layout.
-type MemberTeams = PagedIndex<u64>;
-
-/// Derived cache of live formed teams currently positioned on script action 3
-/// (`MoveToWaypoint`), stamped by `(teams.writes(), scripts.writes())` so hot
-/// reachability checks avoid `member_team` / `teams` / `scripts` lookups when
-/// no team is on action 3. Never serialized or hashed.
-#[derive(Debug, Clone, Default)]
-struct Action3Cache {
-    stamp: Option<(u64, u64)>,
-    teams: Vec<(u64, i32)>,
-}
-
 /// Owns resolved TeamType/TaskForce/ScriptType definitions and live TeamClass
 /// state.
 #[derive(Debug, Clone, Default)]
@@ -628,11 +612,6 @@ pub struct TeamScriptVm {
     /// Each AI trigger's running weight and track record, set at its
     /// registration.
     ai_trigger_records: BTreeMap<InternedId, AiTriggerTrackRecord>,
-    /// Each member's team (`FootClass+0x5D4`), derived from the teams' member
-    /// lists: only [`Self::link_member`] and [`Self::unlink_member`] (and the
-    /// head drop in [`Self::pointer_expired`]) change either, and it is saved
-    /// with them.
-    member_team: MemberTeams,
     /// Each object's team to rejoin (`TechnoClass+0x434`): a
     /// `RejoinTeamIfLimboed=` Foot's team as it LimboLaunches at an Infantry
     /// target (`TechnoClass::Fire @ 0x006FF7A3..0x006FF7E9`), which its
@@ -647,7 +626,11 @@ pub struct TeamScriptVm {
     /// per match instead of once per team per step. Empty between walks;
     /// saves and the state hash leave it out.
     member_ids: Vec<u64>,
-    action3_cache: Action3Cache,
+    /// Scratch for team IDs returned by pointer-expiry and detach queries.
+    naming_scratch: Vec<u64>,
+    /// Reusable per-pass parallel team planning scratch; never saved or
+    /// hashed, and cloned worlds start empty.
+    pass_prep: parallel_team::TeamPassPrep,
 }
 
 /// The live teams as they are saved: [`TeamScriptVm`]'s saved fields, in
@@ -678,63 +661,12 @@ struct LiveTeams {
 }
 
 impl TeamScriptVm {
-    /// Refresh the derived cache of live formed teams currently on script
-    /// action 3 (`MoveToWaypoint`). O(1) no-op when neither `teams` nor
-    /// `scripts` has been mutated since the last sync.
-    pub(crate) fn sync_action3_cache(&mut self) {
-        let stamp = (self.teams.writes(), self.definitions.script_writes());
-        if self.action3_cache.stamp == Some(stamp) {
-            return;
-        }
-        self.action3_cache.teams.clear();
-        for (&team_id, team) in self.teams.iter() {
-            if team.formed
-                && let Some(action) =
-                    script_action_at(self.definitions.script(team.script_id), team.cursor)
-                && action.action_id == 3
-            {
-                self.action3_cache.teams.push((team_id, action.argument));
-            }
-        }
-        debug_assert!(
-            self.action3_cache
-                .teams
-                .windows(2)
-                .all(|pair| pair[0].0 < pair[1].0)
-        );
-        self.action3_cache.stamp = Some(stamp);
-    }
-
-    /// Cached [`Self::team_step_waypoint`] for `member`'s team, avoiding map
-    /// lookups when no live team is on action 3.
+    /// A member follows the current step of the team that owns it.
     #[inline]
     pub(super) fn member_action3_waypoint(&self, member: u64) -> Option<i32> {
-        let stamp = (self.teams.writes(), self.definitions.script_writes());
-        let out = if self.action3_cache.stamp == Some(stamp) {
-            if self.action3_cache.teams.is_empty() {
-                None
-            } else {
-                let &team_id = self.member_team.get(&member)?;
-                self.action3_cache
-                    .teams
-                    .binary_search_by_key(&team_id, |&(id, _)| id)
-                    .ok()
-                    .map(|idx| self.action3_cache.teams[idx].1)
-            }
-        } else {
-            self.member_team
-                .get(&member)
-                .and_then(|&team_id| self.team_step_waypoint(team_id))
-        };
-        debug_assert_eq!(
-            out,
-            self.member_team
-                .get(&member)
-                .and_then(|&team_id| self.team_step_waypoint(team_id)),
-            "Action3Cache disagreed with live team_step_waypoint for member {member}"
-        );
-        out
+        self.waypoint_of(self.teams.of_member(member)?)
     }
+
     /// Team `team_id`'s member ids in list order (none for a missing team),
     /// copied for a walk whose callbacks can change the list: a member's
     /// join, move or death. The copy is the VM's scratch buffer, taken out
@@ -752,6 +684,14 @@ impl TeamScriptVm {
     pub(crate) fn restore_member_ids(&mut self, mut ids: Vec<u64>) {
         ids.clear();
         self.member_ids = ids;
+    }
+
+    pub(super) fn take_pass_prep(&mut self) -> parallel_team::TeamPassPrep {
+        std::mem::take(&mut self.pass_prep)
+    }
+
+    pub(super) fn restore_pass_prep(&mut self, prep: parallel_team::TeamPassPrep) {
+        self.pass_prep = prep;
     }
 
     /// The team scripts over `registry`'s definitions, with no teams.
@@ -783,7 +723,7 @@ impl TeamScriptVm {
             teams: &self.teams,
             next_team_id: self.next_team_id,
             ai_trigger_records: &self.ai_trigger_records,
-            member_team: &self.member_team,
+            member_team: self.teams.memberships(),
             rejoin_team: &self.rejoin_team,
         })
     }
@@ -810,16 +750,17 @@ impl TeamScriptVm {
                 ..Self::default()
             });
         };
-        let live: LiveTeams = saved.restore()?;
+        let mut live: LiveTeams = saved.restore()?;
+        live.teams.restore_members(live.member_team);
         Ok(Self {
             definitions,
             teams: live.teams,
             next_team_id: live.next_team_id,
             ai_trigger_records: live.ai_trigger_records,
-            member_team: live.member_team,
             rejoin_team: live.rejoin_team,
             member_ids: Vec::new(),
-            action3_cache: Action3Cache::default(),
+            naming_scratch: Vec::new(),
+            pass_prep: parallel_team::TeamPassPrep::default(),
         })
     }
 
@@ -1114,7 +1055,7 @@ impl TeamScriptVm {
 
     /// `entity_id`'s team (`FootClass+0x5D4`).
     pub(crate) fn team_of(&self, entity_id: u64) -> Option<u64> {
-        self.member_team.get(&entity_id).copied()
+        self.teams.team_of(entity_id)
     }
 
     /// Phobos `TechnoExt::ObjectKilledBy`: a kill by a team member of the
@@ -1123,10 +1064,10 @@ impl TeamScriptVm {
         let Some(team_id) = self.team_of(killer) else {
             return;
         };
-        let Some(team) = self.teams.get_mut(&team_id) else {
-            return;
-        };
-        if team.focus == Some(TeamTarget::Object(victim)) {
+        let should_mark = self.teams.get(&team_id).is_some_and(|team| {
+            team.focus == Some(TeamTarget::Object(victim)) && !team.phobos_last_kill_was_team_target
+        });
+        if should_mark && let Some(team) = self.teams.get_mut(&team_id) {
             team.phobos_last_kill_was_team_target = true;
         }
     }
@@ -1134,6 +1075,13 @@ impl TeamScriptVm {
     /// Consume Phobos' `LastKillWasTeamTarget`; the attack action tests it
     /// before its no-target/leader arms.
     pub(crate) fn take_phobos_last_kill_was_team_target(&mut self, team_id: u64) -> bool {
+        if !self
+            .teams
+            .get(&team_id)
+            .is_some_and(|team| team.phobos_last_kill_was_team_target)
+        {
+            return false;
+        }
         self.teams
             .get_mut(&team_id)
             .is_some_and(|team| std::mem::take(&mut team.phobos_last_kill_was_team_target))
@@ -1148,20 +1096,21 @@ impl TeamScriptVm {
     /// outside it, which is the difference between "the script is fighting"
     /// and "our own orders are".
     pub fn team_for_member(&self, entity_id: u64) -> Option<(u64, bool)> {
-        let team_id = self.team_of(entity_id)?;
-        let is_base_defense = self
-            .teams
-            .get(&team_id)
-            .and_then(|team| team.team_type_id)
+        let team = self.teams.of_member(entity_id)?;
+        let is_base_defense = team
+            .team_type_id
             .and_then(|id| self.definitions.team_type(id))
             .is_some_and(|definition| definition.is_base_defense);
-        Some((team_id, is_base_defense))
+        Some((team.id, is_base_defense))
     }
 
     /// Data input to the shared Simulation6EC300 port. Native early exits
     /// precede Scenario's signed packed waypoint read and Map578460(mode1).
     fn team_step_waypoint(&self, team_id: u64) -> Option<i32> {
-        let team = self.teams.get(&team_id)?;
+        self.waypoint_of(self.teams.get(&team_id)?)
+    }
+
+    fn waypoint_of(&self, team: &TeamScriptState) -> Option<i32> {
         if !team.formed {
             return None;
         }
@@ -1173,7 +1122,7 @@ impl TeamScriptVm {
     /// `TechnoClass::Fire @ 0x006FF7A3..0x006FF7E9`: `entity_id` remembers
     /// its team to rejoin (`+0x434`); outside a team it keeps the one it has.
     pub(crate) fn remember_team_to_rejoin(&mut self, entity_id: u64) {
-        if let Some(&team_id) = self.member_team.get(&entity_id) {
+        if let Some(team_id) = self.team_of(entity_id) {
             self.rejoin_team.insert(entity_id, team_id);
         }
     }
@@ -1200,14 +1149,12 @@ impl TeamScriptVm {
     /// caller asks [`Self::member_team_leaving_map`] first, so that the VM
     /// itself is written only for a new latch (`util::forked`).
     pub(crate) fn mark_member_team_leaving_map(&mut self, entity_id: u64) {
-        let Some(team_id) = self.member_team.get(&entity_id) else {
-            return;
-        };
-        if self
+        if let Some(id) = self
             .teams
-            .get(team_id)
-            .is_some_and(|team| !team.leaving_map)
-            && let Some(team) = self.teams.get_mut(team_id)
+            .of_member(entity_id)
+            .filter(|team| !team.leaving_map)
+            .map(|team| team.id)
+            && let Some(team) = self.teams.get_mut(&id)
         {
             team.leaving_map = true;
         }
@@ -1217,8 +1164,7 @@ impl TeamScriptVm {
     /// or `None` outside a team: [`Self::mark_member_team_leaving_map`]
     /// writes only for `Some(false)`.
     pub(crate) fn member_team_leaving_map(&self, entity_id: u64) -> Option<bool> {
-        let team_id = self.member_team.get(&entity_id)?;
-        Some(self.teams.get(team_id)?.leaving_map)
+        Some(self.teams.of_member(entity_id)?.leaving_map)
     }
 
     /// HasOccurred23 at71EEA9 scans Team+24, head+54 and leaving byte+82.
@@ -1237,18 +1183,16 @@ impl TeamScriptVm {
     /// The TeamType of the team `entity_id` belongs to (Foot `+0x5D4` then
     /// TeamClass `+0x24`), if any.
     pub(crate) fn member_team_type(&self, entity_id: u64) -> Option<&TeamTypeDefinition> {
-        let team_id = *self.member_team.get(&entity_id)?;
         self.definitions
-            .team_type(self.teams.get(&team_id)?.team_type_id?)
+            .team_type(self.teams.of_member(entity_id)?.team_type_id?)
     }
 
     /// Foot4DC760's Team+24 -> TeamType+F2 gate, using the existing live
     /// membership index. Leaving a team immediately removes this override;
     /// the Foot's retained+530 coefficient remains its navigation owner's.
     pub(crate) fn member_avoids_threats(&self, entity_id: u64) -> bool {
-        self.member_team
-            .get(&entity_id)
-            .and_then(|id| self.teams.get(id))
+        self.teams
+            .of_member(entity_id)
             .and_then(|team| team.team_type_id)
             .and_then(|id| self.definitions.team_type_ini(id))
             .is_some_and(|metadata| metadata.avoid_threats())
@@ -1258,9 +1202,8 @@ impl TeamScriptVm {
     /// `entity_id` belongs to has a `Loadable=` TeamType, `None` outside a
     /// team.
     pub(crate) fn member_team_loadable(&self, entity_id: u64) -> Option<bool> {
-        self.member_team
-            .get(&entity_id)
-            .and_then(|id| self.teams.get(id))
+        self.teams
+            .of_member(entity_id)
             .and_then(|team| team.team_type_id)
             .and_then(|id| self.definitions.team_type_ini(id))
             .map(|metadata| metadata.loadable())
@@ -1304,19 +1247,6 @@ impl TeamScriptVm {
     }
 
     /// Prepend `member` to `team_id`'s list (`0x006EA562..0x006EA56E`).
-    fn link_member(&mut self, team_id: u64, member: TeamMember) {
-        let Some(team) = self.teams.get_mut(&team_id) else {
-            return;
-        };
-        team.members.insert(0, member);
-        self.member_team.insert(member.id, team_id);
-    }
-
-    /// The rest of `TeamClass::Remove_Member` after its idle entry
-    /// (`0x006EAA5A..0x006EAA7B`): with no other member initiated
-    /// (`other_initiated`, `+0x689`) when the removal began, the head is and
-    /// the team loses its centre (`+0x34`); the team is marked altered
-    /// (`+0x7E`, `+0x7D`).
     pub(crate) fn finish_member_removal(&mut self, team_id: u64, other_initiated: bool) {
         if let Some(team) = self.teams.get_mut(&team_id) {
             if !other_initiated && let Some(head) = team.members.first_mut() {
@@ -1328,67 +1258,33 @@ impl TeamScriptVm {
         }
     }
 
-    /// Unlink `entity_id` from `team_id`'s list, returning its record.
-    fn unlink_member(&mut self, team_id: u64, entity_id: u64) -> Option<TeamMember> {
-        let team = self.teams.get_mut(&team_id)?;
-        let position = team
-            .members
-            .iter()
-            .position(|member| member.id == entity_id)?;
-        let member = team.members.remove(position);
-        if self.member_team.get(&entity_id) == Some(&team_id) {
-            self.member_team.remove(&entity_id);
-        }
-        Some(member)
-    }
-
-    /// gamemd.exe Detach70D554..70D57B walks the live Team roster after the Techno
-    /// sweep, clearing only matching +3C/+40. Unlike AssignMissionTarget
-    /// 6E9050, it issues no member orders and preserves zone/membership.
+    /// Clear matching mission-target and focus references across live teams
+    /// without issuing member orders or changing zone/membership.
     pub(crate) fn detach_target(
         &mut self,
         target: TeamTarget,
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     ) {
-        //70D562/70D577 compare Cell pointers too: fixed-stride aliases and
-        //different requests for the shared Dummy identify the same allocation.
-        let matches = |held: TeamTarget| {
-            crate::sim::components::NavTargetRef::from(held.target_kind())
-                .same_pointer(target.target_kind().into(), terrain)
-        };
-        for team in self.teams.values_mut().rev() {
-            if team.mission_target.is_some_and(matches) {
-                team.mission_target = None;
-            }
-            if team.focus.is_some_and(matches) {
-                team.focus = None;
-            }
-        }
+        let mut scratch = std::mem::take(&mut self.naming_scratch);
+        self.teams.detach_target(target, terrain, &mut scratch);
+        scratch.clear();
+        self.naming_scratch = scratch;
     }
 
-    /// `TeamClass::PointerExpired @ 0x006EAE60` for every team, as the
-    /// pointer-expired broadcast (`0x007258D0`) reaches each through its
-    /// listener vector ([`TeamScriptState::forget`]). The team's own
-    /// update is the only reader of what it clears, so the teams' place in
-    /// the listener order does not matter. Answers whether any team named
-    /// `expired`.
-    ///
-    /// VERA-only: only the teams that name `expired` are visited, which
-    /// their index lists ([`TeamArray::naming`]); natively every other team
-    /// compares its five fields and changes nothing.
+    /// Notify teams that `expired` has left the simulation. Only teams that
+    /// reference `expired` are visited. Answers whether any team referenced it.
     pub(crate) fn pointer_expired(&mut self, expired: u64, all: bool) -> bool {
+        let mut naming = std::mem::take(&mut self.naming_scratch);
+        self.teams.naming_into(expired, all, &mut naming);
         let mut named = false;
-        for team_id in self.teams.naming(expired, all) {
-            let Some(team) = self.teams.get_mut(&team_id) else {
-                continue;
-            };
-            let (team_named, left_list) = team.forget(expired, all);
-            let id = team.id;
-            named |= team_named;
-            if left_list && self.member_team.get(&expired) == Some(&id) {
-                self.member_team.remove(&expired);
-            }
+        for &team_id in &naming {
+            named |= self
+                .teams
+                .forget_expired(team_id, expired, all)
+                .is_some_and(|(named, _)| named);
         }
+        naming.clear();
+        self.naming_scratch = naming;
         named
     }
 
@@ -1698,9 +1594,6 @@ impl TeamScriptVm {
         team.has_been_full = true;
         team.full_strength = true;
         team.under_strength = false;
-        for &member in &members {
-            self.member_team.insert(member, id);
-        }
         team.members = members
             .into_iter()
             .map(|id| TeamMember {
@@ -1775,9 +1668,6 @@ impl TeamScriptVm {
         team.has_been_full = full;
         team.under_strength = false;
         team.slot_counts = slot_counts;
-        for member in &members {
-            self.member_team.insert(member.id, id);
-        }
         team.members = members;
         self.teams.insert(id, team);
         id
@@ -2244,7 +2134,7 @@ mod tests {
     }
 
     #[test]
-    fn action3_cache_matches_live_team_step_waypoint_across_mutations() {
+    fn members_follow_waypoint_changes_and_leave_the_removed_team() {
         let owner = InternedId::from_index(1);
         let script = InternedId::from_index(2);
         let mut vm = TeamScriptVm::default();
@@ -2264,41 +2154,132 @@ mod tests {
         });
         let team_id = vm.create_team(owner, script, vec![10, 20], 0);
         assert_eq!(vm.member_action3_waypoint(10), Some(42));
-        vm.sync_action3_cache();
-        assert_eq!(vm.member_action3_waypoint(10), Some(42));
         assert_eq!(vm.member_action3_waypoint(20), Some(42));
         assert_eq!(vm.member_action3_waypoint(99), None);
 
-        // Mutating cursor away from action 3 invalidates the cached waypoint immediately.
         vm.teams.get_mut(&team_id).unwrap().cursor = 1;
         assert_eq!(vm.member_action3_waypoint(10), None);
-        vm.sync_action3_cache();
-        assert_eq!(vm.member_action3_waypoint(10), None);
 
-        // Returning cursor to action 3 restores the cached waypoint; unforming hides it.
         vm.teams.get_mut(&team_id).unwrap().cursor = 0;
-        vm.sync_action3_cache();
         assert_eq!(vm.member_action3_waypoint(20), Some(42));
         vm.teams.get_mut(&team_id).unwrap().formed = false;
-        vm.sync_action3_cache();
         assert_eq!(vm.member_action3_waypoint(20), None);
 
-        // Re-forming and editing the script definition updates the cached waypoint.
         vm.teams.get_mut(&team_id).unwrap().formed = true;
-        vm.sync_action3_cache();
         assert_eq!(vm.member_action3_waypoint(10), Some(42));
         vm.definitions.script_mut_for_test(script).unwrap().actions[0].argument = 77;
         assert_eq!(vm.member_action3_waypoint(10), Some(77));
-        vm.sync_action3_cache();
-        assert_eq!(vm.member_action3_waypoint(10), Some(77));
 
-        // Removing the team bumps TeamArray::writes and invalidates Action3Cache.
         let writes_before = vm.teams.writes();
         assert!(vm.teams.remove(&team_id).is_some());
         assert_ne!(vm.teams.writes(), writes_before);
         assert_eq!(vm.member_action3_waypoint(10), None);
-        vm.sync_action3_cache();
-        assert!(vm.action3_cache.teams.is_empty());
-        assert_eq!(vm.member_action3_waypoint(10), None);
+    }
+
+    #[test]
+    fn cloned_and_restored_members_follow_their_own_script_and_leaving_flag() {
+        let owner = InternedId::from_index(1);
+        let script = InternedId::from_index(2);
+        let mut vm = TeamScriptVm::default();
+        vm.register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![
+                TeamScriptAction {
+                    action_id: 3,
+                    argument: 42,
+                },
+                TeamScriptAction {
+                    action_id: 16,
+                    argument: 7,
+                },
+            ],
+        });
+        let teams: Vec<u64> = (0..6)
+            .map(|index| vm.create_team(owner, script, vec![100 + index, 200 + index], 0))
+            .collect();
+        vm.teams.get_mut(&teams[1]).unwrap().cursor = 1;
+        vm.teams.get_mut(&teams[3]).unwrap().leaving_map = true;
+        vm.teams.get_mut(&teams[4]).unwrap().formed = false;
+        vm.definitions.script_mut_for_test(script).unwrap().actions[0].argument = 77;
+        let copy = vm.clone();
+        let saved = vm.saved().unwrap();
+        let loaded = TeamScriptVm::attach(vm.definitions.clone(), Some(&saved)).unwrap();
+        vm.teams.get_mut(&teams[3]).unwrap().leaving_map = false;
+        vm.definitions.script_mut_for_test(script).unwrap().actions[0].argument = 88;
+        for other in [&copy, &loaded] {
+            for i in 0..6 {
+                let waypoint = (!matches!(i, 1 | 4)).then_some(77);
+                assert_eq!(other.member_action3_waypoint(100 + i), waypoint);
+                assert_eq!(other.member_action3_waypoint(200 + i), waypoint);
+                assert_eq!(other.member_team_leaving_map(200 + i), Some(i == 3));
+            }
+        }
+        assert_eq!(vm.member_action3_waypoint(100), Some(88));
+        assert_eq!(vm.member_team_leaving_map(203), Some(false));
+    }
+
+    #[test]
+    fn team_members_share_one_leaving_flag() {
+        let owner = InternedId::from_index(1);
+        let script = InternedId::from_index(2);
+        let mut vm = TeamScriptVm::default();
+        vm.register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![TeamScriptAction {
+                action_id: 16,
+                argument: 7,
+            }],
+        });
+        let first = vm.create_team(owner, script, vec![10, 11], 0);
+        vm.create_team(owner, script, vec![20], 0);
+        let answers =
+            |vm: &TeamScriptVm| [10, 11, 20, 99].map(|member| vm.member_team_leaving_map(member));
+        assert_eq!(answers(&vm), [Some(false), Some(false), Some(false), None]);
+        vm.mark_member_team_leaving_map(11);
+        assert_eq!(answers(&vm), [Some(true), Some(true), Some(false), None]);
+        vm.mark_member_team_leaving_map(20);
+        assert_eq!(answers(&vm), [Some(true), Some(true), Some(true), None]);
+        vm.teams.get_mut(&first).unwrap().leaving_map = false;
+        assert_eq!(answers(&vm), [Some(false), Some(false), Some(true), None]);
+    }
+
+    #[test]
+    fn latching_an_infantry_team_keeps_an_unrelated_vehicle_team_distinct() {
+        let owner = InternedId::from_index(1);
+        let script = InternedId::from_index(2);
+        let mut vm = TeamScriptVm::default();
+        vm.register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![TeamScriptAction {
+                action_id: 16,
+                argument: 7,
+            }],
+        });
+        let vehicle_team = vm.create_team(owner, script, vec![100, 101], 0);
+        let infantry_team = vm.create_team(owner, script, vec![200, 201], 0);
+        assert_eq!(vm.member_team_leaving_map(200), Some(false));
+        assert_eq!(vm.member_team_leaving_map(201), Some(false));
+        assert_eq!(vm.member_team_leaving_map(202), None);
+
+        vm.mark_member_team_leaving_map(200);
+        assert_eq!(vm.member_team_leaving_map(101), Some(false));
+        assert_eq!(vm.member_team_leaving_map(200), Some(true));
+        assert_eq!(vm.member_team_leaving_map(201), Some(true));
+
+        vm.teams.get_mut(&infantry_team).unwrap().leaving_map = false;
+        assert_eq!(vm.member_team_leaving_map(201), Some(false));
+        vm.teams.get_mut(&vehicle_team).unwrap().leaving_map = true;
+        assert_eq!(vm.member_team_leaving_map(200), Some(false));
+        assert_eq!(vm.member_team_leaving_map(100), Some(true));
+
+        // Detaching a target preserves both answers.
+        vm.teams.get_mut(&infantry_team).unwrap().mission_target = Some(TeamTarget::Object(999));
+        assert_eq!(vm.member_team_leaving_map(200), Some(false));
+        vm.detach_target(TeamTarget::Object(999), None);
+        assert_eq!(vm.team(infantry_team).unwrap().mission_target, None);
+        assert_eq!(vm.member_team_leaving_map(200), Some(false));
     }
 }

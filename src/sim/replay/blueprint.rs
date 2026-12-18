@@ -257,7 +257,7 @@ impl MatchStartBlueprint {
         Ok(())
     }
 
-    pub(super) fn launch_descriptor(
+    pub(in crate::sim::replay) fn launch_descriptor(
         &self,
         map_file: &str,
         vera_commander_slots: &[u8],
@@ -328,79 +328,4 @@ impl MatchStartBlueprint {
 fn scripted_lockstep(admitted: &ScenarioSession) -> bool {
     admitted.execution_topology().is_lockstep()
         && admitted.rule_policy().bootstrap() == BootstrapRuleProfile::Campaign
-}
-
-#[cfg(all(test, tests_sim_snapshot))]
-mod tests {
-    use super::*;
-    use crate::rules::vera_ai::AiProfile;
-    use crate::sim::scenario_session::ScenarioGameMode;
-    use crate::sim::world::Simulation;
-    use crate::skirmish_launch::{AiDifficulty, LaunchCountry, battle_session};
-
-    #[test]
-    fn replay_restores_the_pathfinder_selected_for_the_match() {
-        let session = battle_session("test.map", &[(LaunchCountry::Russia, AiDifficulty::Easy)]);
-        let mut admitted = Simulation::with_seed(5).session().clone();
-        let class = Some(session.mode.class);
-        let mode = ScenarioGameMode::Skirmish;
-        admitted.install_admission(mode, class, mode.stock_rule_policy(class));
-        for retail in [true, false] {
-            let mut options = ReplayStartOptions::default();
-            options.personal_rules = PersonalRules::for_room(retail);
-            let blueprint = MatchStartBlueprint::capture(
-                ReplayLaunchInput::Slots(&session),
-                &admitted,
-                options,
-            )
-            .unwrap();
-            let wire = serde_json::to_vec(&blueprint).unwrap();
-            let recorded: MatchStartBlueprint = serde_json::from_slice(&wire).unwrap();
-            let launch = recorded.launch_descriptor("test.map", &[]).unwrap();
-            assert_eq!(
-                launch.personal_rules().unwrap(),
-                &PersonalRules::for_room(retail)
-            );
-        }
-    }
-
-    #[test]
-    fn westwood_brutal_replays_distinguish_all_three_historical_hard_controllers() {
-        let session = battle_session(
-            "test.map",
-            &[
-                (LaunchCountry::Russia, AiDifficulty::Hard),
-                (LaunchCountry::America, AiDifficulty::Vera),
-            ],
-        );
-        let mut admitted = Simulation::with_seed(5).session().clone();
-        let class = Some(session.mode.class);
-        let mode = ScenarioGameMode::Skirmish;
-        admitted.install_admission(mode, class, mode.stock_rule_policy(class));
-        let blueprint = MatchStartBlueprint::capture(
-            ReplayLaunchInput::Slots(&session),
-            &admitted,
-            ReplayStartOptions::default(),
-        )
-        .unwrap();
-        let mut wire = serde_json::to_value(&blueprint).unwrap();
-        assert_eq!(wire["original_ai_slots"], serde_json::json!([1]));
-        let restore = |wire: &serde_json::Value, commanders: &[u8]| {
-            let recorded: MatchStartBlueprint = serde_json::from_value(wire.clone()).unwrap();
-            let launch = recorded.launch_descriptor("test.map", commanders).unwrap();
-            let session = launch.session();
-            assert_eq!(
-                session.computer_profile(&session.opponents[1]),
-                AiProfile::Adaptive
-            );
-            (
-                session.computer_profile(&session.opponents[0]),
-                session.previous_vera_slots.clone(),
-            )
-        };
-        assert_eq!(restore(&wire, &[2]), (AiProfile::Original, vec![]));
-        wire.as_object_mut().unwrap().remove("original_ai_slots");
-        assert_eq!(restore(&wire, &[1, 2]), (AiProfile::Vera, vec![]));
-        assert_eq!(restore(&wire, &[2]), (AiProfile::Vera, vec![1]));
-    }
 }

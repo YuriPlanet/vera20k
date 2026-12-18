@@ -162,7 +162,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
             true,
         );
         if category == EntityCategory::Unit {
-            entity.seldom.mega_mission =
+            *entity.seldom.mega_mission =
                 crate::sim::mission::mega_mission::MegaMission::attack_move(Some(
                     crate::sim::combat::TargetKind::Cell(2, 0),
                 ));
@@ -188,7 +188,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
         for _ in 0..41 {
             entity_hot.mission_mut_for_test().count_ai_visit();
         }
-        entity.low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
+        entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
             TubeId(0),
             1,
             DriveCoord {
@@ -253,14 +253,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
         sim.add_entity_occupancy(2);
         sim.fog = crate::sim::vision::FogState::new(3, 1);
         crate::sim::vision::reveal_radius(&mut sim.fog, owner, 0, 0, 3);
-        set_logic_order_for_test(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
-            vec![1],
-        );
+        sim.set_logic_order_for_test(vec![1]);
         sim.mission_queue_exact(
             1,
             MissionId::from_known(MissionType::Move),
@@ -296,7 +289,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                 "{category:?}"
             );
             assert_eq!(hot.mission().queued(), MissionId::NONE, "{category:?}");
-            assert!(entity.low_bridge_tube_state.is_none(), "{category:?}");
+            assert!(entity.low_bridge_tube_state().is_none(), "{category:?}");
             assert!(status.cell_marked(), "{category:?}");
             assert!(
                 sim.substrate

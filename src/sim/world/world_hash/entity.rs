@@ -5,7 +5,7 @@
 use std::hash::{Hash, Hasher};
 
 use crate::sim::game_entity::GameEntity;
-use crate::util::state_hasher::StateHasher;
+use crate::util::state_hasher::FrameHasher;
 
 /// Fold the `MissionCom` mission component into the state hash.
 ///
@@ -13,12 +13,8 @@ use crate::util::state_hasher::StateHasher;
 /// raw latch/state dword, and signed timer dword is folded explicitly in the
 /// snapshot schema order. Current compatibility projections remain ordinary
 /// named writers until the production authority crosswalk is complete.
-///
-/// `owed_visits` are the `+0xC4` increments a sleeping object has not taken
-/// yet (`world::idle_sleep`); the hash reads the counter as settled.
 fn hash_mission_com(
     mission: &crate::sim::mission::MissionCom,
-    owed_visits: u32,
     hasher: &mut impl Hasher,
 ) {
     mission.current().raw().hash(hasher);
@@ -27,7 +23,7 @@ fn hash_mission_com(
     mission.movement_bypass_latch().hash(hasher);
     mission.handler_state().hash(hasher);
     mission.mission_start_frame().hash(hasher);
-    mission.ai_counter().wrapping_add(owed_visits).hash(hasher);
+    mission.ai_counter().hash(hasher);
     mission.dispatch_timer().start_frame().hash(hasher);
     mission.dispatch_timer().delay().hash(hasher);
 }
@@ -51,6 +47,10 @@ fn hash_mission_leaf(leaf: &crate::sim::mission::MissionLeafState, hasher: &mut 
         if infantry.water_state() != 2 {
             b"infantry-water-state-6e8".hash(hasher);
             infantry.water_state().hash(hasher);
+        }
+        // Phobos FireOnce.ResetSequence flag; false adds no bytes.
+        if infantry.skip_target_change_reset_sequence() {
+            b"infantry-skip-target-change-reset-sequence".hash(hasher);
         }
     } else if let Some(aircraft) = leaf.as_aircraft() {
         2u8.hash(hasher);
@@ -93,16 +93,15 @@ fn hash_mission_leaf(leaf: &crate::sim::mission::MissionLeafState, hasher: &mut 
 
 /// One entity's components, in the order the state hash folds them.
 /// `frame` is the binary frame the pending timers measure against.
-/// `owed_visits` are the visits its sleep still owes it (`world::idle_sleep`).
-pub(super) fn hash_entity_owed(
+pub(super) fn hash_entity(
     entity: &GameEntity,
     hot: crate::sim::entity_store::HotRow,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     frame: u32,
-    owed_visits: u32,
-    hasher: &mut StateHasher,
+    hasher: &mut FrameHasher,
 ) {
     entity.stable_id().hash(hasher);
     if entity.production_start_price() != 0 {
@@ -145,7 +144,7 @@ pub(super) fn hash_entity_owed(
     // Foot+694/+698 links, and Foot+6A0 once it has been armed.
     // `limbo_reselect` (+432) is deliberately absent: it is set
     // only for the local player's selection, so peers differ.
-    let parasite = &entity.parasite;
+    let parasite = entity.parasite();
     if let Some(class) = parasite.class() {
         b"parasite-v193".hash(hasher);
         class.hash(hasher);
@@ -235,14 +234,17 @@ pub(super) fn hash_entity_owed(
         entity.seldom.building_entry.hash(hasher);
     }
     let latches = entity.house_tracking_latches();
-    #[cfg(feature = "phobos")]
-    {
+    if entity.seldom.phobos_placement != Default::default() {
         b"phobos-techno-placement-v1".hash(hasher);
         entity.seldom.phobos_placement.hash(hasher);
-        if let Some(shield) = &entity.seldom.shield {
-            b"phobos-shield-v1".hash(hasher);
-            shield.hash(hasher);
-        }
+    }
+    if let Some(shield) = &entity.seldom.shield {
+        b"phobos-shield-v1".hash(hasher);
+        shield.hash(hasher);
+    }
+    if let Some(shield) = &entity.seldom.saved_shield {
+        b"phobos-shield-saved-v1".hash(hasher);
+        shield.hash(hasher);
     }
     // The Techno's shared animation interval decides a later detonation, so
     // it is live state in every build even when no Phobos feature is compiled.
@@ -327,9 +329,10 @@ pub(super) fn hash_entity_owed(
     hot.move_sound().is_active().hash(hasher);
     entity.crash.is_crashing().hash(hasher);
     entity.crash.seen().hash(hasher);
-    if !entity.sinking.is_default() {
+    let sinking = entity.sinking();
+    if !sinking.is_default() {
         b"techno-sinking-v1".hash(hasher);
-        entity.sinking.hash(hasher);
+        sinking.hash(hasher);
     }
     entity.is_mission_only().hash(hasher);
     if entity.seldom.on_carryall.get() {
@@ -479,9 +482,9 @@ pub(super) fn hash_entity_owed(
         b"ares-sonar-timer-v1".hash(hasher);
         entity.seldom.ares.sonar_timer.hash(hasher);
     }
-    if entity.seldom.ares.ares_disable_weapons != crate::sim::timer::CdTimer::default() {
+    if entity.ares_disable_weapons() != crate::sim::timer::CdTimer::default() {
         b"ares-disable-weapons-timer-v1".hash(hasher);
-        entity.seldom.ares.ares_disable_weapons.hash(hasher);
+        entity.ares_disable_weapons().hash(hasher);
     }
     if entity.seldom.ares.ares_self_heal_combat != crate::sim::timer::CdTimer::default() {
         b"ares-self-heal-combat-timer-v1".hash(hasher);
@@ -492,7 +495,7 @@ pub(super) fn hash_entity_owed(
     // Infantry gameplay reads its class-owned Doing/Stage fields.
     // A restored presentation component is not a second state owner.
     if entity.category() != crate::map::entities::EntityCategory::Infantry
-        && let Some(animation) = entity.animation.as_ref()
+        && let Some(animation) = hot.animation()
     {
         b"entity-animation-v1".hash(hasher);
         animation.sequence().hash(hasher);
@@ -590,7 +593,7 @@ pub(super) fn hash_entity_owed(
         entity.seldom.crate_multipliers.levels().hash(hasher);
         entity.seldom.crate_multipliers.extra_levels().hash(hasher);
     }
-    entity.berserk.hash(hasher);
+    entity.berserk().hash(hasher);
     entity
         .seldom
         .ai_sell_repair
@@ -612,8 +615,8 @@ pub(super) fn hash_entity_owed(
     entity.seldom.base_defense_response.hash(hasher);
     hot.mover_facts().regular_crusher().hash(hasher);
     hot.mover_facts().drive_accelerates().hash(hasher);
-    entity.damage_fires.is_active().hash(hasher);
-    entity.damage_fires.anim_ids().hash(hasher);
+    entity.damage_fires().is_active().hash(hasher);
+    entity.damage_fires().anim_ids().hash(hasher);
     entity.seldom.sight.range().hash(hasher);
     entity.seldom.sight_refresh_timers.hash(hasher);
     if entity.building.gap_generator != crate::sim::world::GapGeneratorRuntime::default() {
@@ -670,25 +673,35 @@ pub(super) fn hash_entity_owed(
         0x6b5_u32.hash(hasher);
         true.hash(hasher);
     }
-    if entity.flight_attitude != Default::default() {
+    if *entity.flight_attitude() != Default::default() {
         0x2e8_u32.hash(hasher);
-        entity.flight_attitude.hash(hasher);
+        entity.flight_attitude().hash(hasher);
+    }
+    if let Some(attitude) = entity.kratos_aircraft_attitude() {
+        if attitude.is_active() {
+            0x3a71_u32.hash(hasher);
+            attitude.pitch_bits().hash(hasher);
+            attitude.target_bits().hash(hasher);
+            attitude.location.hash(hasher);
+            attitude.type_ref.hash(hasher);
+        }
     }
     entity.foot_speed.crate_multiplier().hash(hasher);
     hot.foot_occupation_enabled().get().hash(hasher);
-    entity.lift.swap_active().hash(hasher);
+    let lift = entity.lift();
+    lift.swap_active().hash(hasher);
     // The Magnetron's links and drop (Techno+2AC/+2B0/+427/+428) and
     // the warp or drop credit house (Techno+42C) are clear outside a
     // lift or a warp; Foot+6AE stays up after any Jumpjet touchdown
     // until an END clears it. Tagged like +0x1F8 below.
-    if entity.lift.may_end() {
+    if lift.may_end() {
         0x6ae_u32.hash(hasher);
     }
-    if let Some(target) = entity.lift.target() {
+    if let Some(target) = lift.target() {
         0x2ac_u32.hash(hasher);
         target.hash(hasher);
     }
-    if let Some(source) = entity.lift.source() {
+    if let Some(source) = lift.source() {
         0x2b0_u32.hash(hasher);
         source.hash(hasher);
     }
@@ -751,7 +764,7 @@ pub(super) fn hash_entity_owed(
         .spotlight_capable()
         .hash(hasher);
     entity.building.building_light.light().hash(hasher);
-    entity.low_bridge_tube_state.hash(hasher);
+    entity.low_bridge_tube_state().hash(hasher);
     entity.stealth_ability.granted().hash(hasher);
     // The Ares attached cloak, folded only while set, so a stock game's
     // stream stays as it was.
@@ -772,14 +785,14 @@ pub(super) fn hash_entity_owed(
     } else {
         0u8.hash(hasher);
     }
-    if let Some(disguise) = entity.seldom.disguise.as_ref() {
+    if let Some(disguise) = entity.disguise_state() {
         1u8.hash(hasher);
         disguise.hash_state(hasher);
     } else {
         0u8.hash(hasher);
     }
 
-    if let Some(ref inv) = entity.invulnerability {
+    if let Some(inv) = entity.invulnerability() {
         1u8.hash(hasher);
         inv.hash_state(hasher);
     } else {
@@ -1040,7 +1053,7 @@ pub(super) fn hash_entity_owed(
     if entity.seldom.type_facts.spawned_non_missile_aircraft() {
         b"spawned-non-missile-aircraft".hash(hasher);
     }
-    if let Some(manager) = entity.spawn_manager() {
+    if let Some(manager) = spawn_managers.get(entity.stable_id()) {
         1u8.hash(hasher);
         manager.hash(hasher);
     }
@@ -1055,7 +1068,7 @@ pub(super) fn hash_entity_owed(
         3u8.hash(hasher);
         manager.hash(hasher);
     }
-    if entity.seldom.mind_control != crate::sim::capture_manager::MindControlLink::default() {
+    if entity.seldom.mind_control != Default::default() {
         // The victim's MindControlledBy (+2C0) and ring (+2C8).
         0x2c0_u32.hash(hasher);
         entity.seldom.mind_control.hash(hasher);
@@ -1063,7 +1076,7 @@ pub(super) fn hash_entity_owed(
     // The head, Teleport departure phase and Ares building flag are already
     // hashed. Preserve their established stream while the shared +270 agrees,
     // and distinguish the last-writer value when two effects overlap.
-    let previous_warp_out = entity.temporal.chain_head().is_some()
+    let previous_warp_out = entity.temporal().chain_head().is_some()
         || entity.ares_chronoshifting()
         || entity.chrono_warp().is_some_and(|warp| warp.is_departing());
     if status.is_warped_out() != previous_warp_out {
@@ -1073,9 +1086,9 @@ pub(super) fn hash_entity_owed(
     // TemporalImUsing (+274) and TemporalTargetingMe (+278). Objects
     // with neither fold nothing, so worlds without a Temporal firer
     // keep their hashes.
-    if *entity.temporal != crate::sim::temporal::TemporalState::default() {
+    if *entity.temporal() != crate::sim::temporal::TemporalState::default() {
         0x274_u32.hash(hasher);
-        entity.temporal.hash(hasher);
+        entity.temporal().hash(hasher);
     }
     // A carried bomb (+38); an unbombed object folds nothing.
     if let Some(bomb) = bombs.record(entity.stable_id()) {
@@ -1084,9 +1097,9 @@ pub(super) fn hash_entity_owed(
     }
     // Gattling stage, value and report latch (+140, +144, +4B8); an
     // object that never spun folds nothing.
-    if *entity.gattling != crate::sim::combat::gattling::GattlingState::default() {
+    if *entity.gattling() != crate::sim::combat::gattling::GattlingState::default() {
         0x140_u32.hash(hasher);
-        entity.gattling.hash(hasher);
+        entity.gattling().hash(hasher);
     }
     // Turret rotation-sound latch (`+0x49C`): unarmed suppresses another
     // playback request until idle, even if no source exists. No other
@@ -1114,14 +1127,14 @@ pub(super) fn hash_entity_owed(
     // rate can select a different damping branch on the next visit, so the
     // presentation's fixed getters cannot stand in for retained state.
     // Drive/Ship slope state is hashed with its locomotor payload below.
-    if let Some(ref r) = entity.rocking {
+    if let Some(r) = entity.rocking() {
         1u8.hash(hasher);
         r.native_bits().hash(hasher);
     } else {
         0u8.hash(hasher);
     }
 
-    hash_mission_com(&hot.mission(), owed_visits, hasher);
+    hash_mission_com(&hot.mission(), hasher);
     hash_mission_leaf(&entity.mission_leaf, hasher);
     if let Some(post) = entity.seldom.patrol_post.cell() {
         b"foot-patrol-post-v1".hash(hasher);
@@ -1279,7 +1292,7 @@ fn hash_locomotor_payload(
         LocomotorRuntimePayload::Ship(state) => {
             8u8.hash(hasher);
             hash_slope_transition_state(state.slope(), hasher);
-            state.retained().hash(hasher);
+            state.hash_ship_motion(hasher);
         }
         LocomotorRuntimePayload::Fly(state) => {
             9u8.hash(hasher);

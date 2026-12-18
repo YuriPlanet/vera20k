@@ -43,7 +43,6 @@ pub(crate) use speed::apply_speed_crate;
 #[cfg(test)]
 pub(crate) use effects::{Multiplier, apply_multiplier_crate};
 
-pub(crate) use effects::CrateMultipliers;
 pub(crate) use effects::{HEAL_PERIOD, with_crate_heal};
 pub use effects::{UPGRADE_KINDS, UpgradeKind};
 pub(crate) use pickup::{crate_pickup_due, pickup_crate};
@@ -75,10 +74,8 @@ pub use crate::sim::overlay_mark_host::RuntimeOverlayError;
 use crate::sim::overlay_mark_host::{OverlayRecalc, SimulationMarkHost};
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
-use crate::sim::world::bridge_orchestrator::refresh_bridge_runtime_after_crate_mark;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::LoadObjectLifecycle;
@@ -87,6 +84,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
+use crate::sim::world::bridge_orchestrator::refresh_bridge_runtime_after_crate_mark;
 use crate::sim::world::cell_grid;
 use crate::sim::world::crate_slot_updates;
 use crate::sim::world::effective_shared_cell_dummy;
@@ -235,7 +233,6 @@ pub fn place_scenario_start_crates(
         &mut sim.sound_events,
         &mut sim.lighting_sources,
         &mut sim.projectiles,
-        &mut sim.waves,
         &sim.houses,
         &mut sim.map,
         &mut sim.dirty_cells,
@@ -265,7 +262,6 @@ fn place_scenario_start_crates_with_failure(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -312,7 +308,6 @@ fn place_scenario_start_crates_with_failure(
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,
@@ -390,7 +385,6 @@ fn place_one_random_crate(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -489,7 +483,6 @@ fn place_one_random_crate(
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,
@@ -533,7 +526,6 @@ fn place_overlay_and_init_timer(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -580,7 +572,6 @@ fn place_overlay_and_init_timer(
         sounds,
         lighting_sources,
         projectiles,
-        waves,
         houses,
         map,
         dirty_cells,
@@ -628,7 +619,6 @@ pub(crate) fn place_crate(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -683,7 +673,6 @@ pub(crate) fn place_crate(
         sounds,
         lighting_sources,
         projectiles,
-        waves,
         houses,
         map,
         dirty_cells,
@@ -800,7 +789,6 @@ fn validate_and_stamp_candidate_with_rules(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -828,7 +816,6 @@ fn validate_and_stamp_candidate_with_rules(
         sounds,
         lighting_sources,
         projectiles,
-        waves,
         houses,
         map,
         dirty_cells,
@@ -859,7 +846,6 @@ fn validate_and_stamp_candidate_inner(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -903,7 +889,6 @@ fn validate_and_stamp_candidate_inner(
             &mut *sounds,
             &mut *lighting_sources,
             &mut *projectiles,
-            &mut *waves,
             houses,
             &mut *map,
             &mut *dirty_cells,
@@ -944,7 +929,6 @@ pub(crate) fn construct_runtime_overlay(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -953,7 +937,7 @@ pub(crate) fn construct_runtime_overlay(
     full_rules: &RuleSet,
     overlay_registry: &OverlayTypeRegistry,
     cell: (u16, u16),
-    selected_id: u8,
+    selected_id: crate::rules::overlay_types::OverlayId,
     recalc: OverlayRecalc,
 ) -> Result<AcceptedCellResult, RuntimeOverlayError> {
     let selected_flags = overlay_registry.flags(selected_id).ok_or(
@@ -1020,7 +1004,6 @@ pub(crate) fn construct_runtime_overlay(
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,
@@ -1055,7 +1038,7 @@ pub(crate) fn construct_runtime_overlay(
 fn crate_cell_identity(
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
     cell: (u16, u16),
-) -> Option<u8> {
+) -> Option<crate::rules::overlay_types::OverlayId> {
     overlays.and_then(|grid| grid.cell(cell.0, cell.1).overlay_id)
 }
 
@@ -1096,7 +1079,7 @@ fn read_crate_mark_fields(
     shared_cell_dummy: &crate::map::resolved_terrain::SharedCellDummy,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
     cell: (i16, i16),
-) -> (Option<u8>, u8) {
+) -> (Option<crate::rules::overlay_types::OverlayId>, u8) {
     match resolve_crate_mark_cell(
         playfield_bounds,
         playfield_size_height,
@@ -1265,7 +1248,6 @@ pub(crate) mod tests {
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             &mut sim.map,
             &mut sim.dirty_cells,
@@ -1303,7 +1285,6 @@ pub(crate) mod tests {
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             &mut sim.map,
             &mut sim.dirty_cells,
@@ -1341,7 +1322,6 @@ pub(crate) mod tests {
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             &mut sim.map,
             &mut sim.dirty_cells,
@@ -1378,7 +1358,6 @@ pub(crate) mod tests {
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             &mut sim.map,
             &mut sim.dirty_cells,
@@ -1408,7 +1387,6 @@ pub(crate) mod tests {
         sounds: &mut FrameChannel<SimSoundEvent>,
         lighting_sources: &mut LightingSources,
         projectiles: &mut ProjectileStore,
-        waves: &mut WaveStore,
         houses: &Houses,
         map: &mut WorldMap,
         dirty_cells: &mut DirtyCells,
@@ -1417,7 +1395,7 @@ pub(crate) mod tests {
         rules: &RuleSet,
         registry: &OverlayTypeRegistry,
         cell: (u16, u16),
-        selected: u8,
+        selected: crate::rules::overlay_types::OverlayId,
     ) -> AcceptedCellResult {
         super::construct_runtime_overlay(
             playfield_bounds,
@@ -1437,7 +1415,6 @@ pub(crate) mod tests {
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,
@@ -1512,8 +1489,9 @@ pub(crate) mod tests {
             let override_section = overrides.iter().find_map(|(candidate, _, section)| {
                 (usize::from(*candidate) == id).then_some(*section)
             });
-            let default_low_bridge = crate::rules::overlay_types::is_bridge_overlay_index(id as u8)
-                && !crate::rules::overlay_types::is_high_bridge_index(id as u8);
+            let default_low_bridge =
+                crate::rules::overlay_types::is_bridge_overlay_index(id as u16)
+                    && !crate::rules::overlay_types::is_high_bridge_index(id as u16);
             let section = override_section.or(default_low_bridge.then_some("Land=Road\n"));
             if let Some(section) = section {
                 writeln!(&mut ini_text, "[{name}]").unwrap();
@@ -1808,7 +1786,6 @@ pub(crate) mod tests {
                 &mut sim.sound_events,
                 &mut sim.lighting_sources,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &sim.houses,
                 &mut sim.map,
                 &mut sim.dirty_cells,
@@ -1871,7 +1848,6 @@ pub(crate) mod tests {
                         &mut sim.sound_events,
                         &mut sim.lighting_sources,
                         &mut sim.projectiles,
-                        &mut sim.waves,
                         &sim.houses,
                         &mut sim.map,
                         &mut sim.dirty_cells,
@@ -1902,7 +1878,6 @@ pub(crate) mod tests {
                     &mut sim.sound_events,
                     &mut sim.lighting_sources,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &sim.houses,
                     &mut sim.map,
                     &mut sim.dirty_cells,
@@ -2281,7 +2256,6 @@ pub(crate) mod tests {
                     &mut sim.sound_events,
                     &mut sim.lighting_sources,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &sim.houses,
                     &mut sim.map,
                     &mut sim.dirty_cells,
@@ -2424,40 +2398,12 @@ pub(crate) mod tests {
             cell_y: 31,
         };
         assert_eq!(
-            crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
-                &baseline.substrate.logic,
-                &baseline.substrate.display,
-                &baseline.substrate.entities,
-                &baseline.substrate.anims,
-                &baseline.substrate.voxel_anims,
-                &baseline.substrate.spotlights,
-                &baseline.substrate.particle_systems,
-                &baseline.terrain_objects,
-                &mut baseline.scenario_rng,
-                &baseline.projectiles,
-                &baseline.waves,
-                &baseline.houses,
-                baseline.map.smudge_grid.as_ref(),
-                baseline.session.binary_frame()
-            )
-            .expect("baseline checksum"),
-            crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
-                &changed.substrate.logic,
-                &changed.substrate.display,
-                &changed.substrate.entities,
-                &changed.substrate.anims,
-                &changed.substrate.voxel_anims,
-                &changed.substrate.spotlights,
-                &changed.substrate.particle_systems,
-                &changed.terrain_objects,
-                &mut changed.scenario_rng,
-                &changed.projectiles,
-                &changed.waves,
-                &changed.houses,
-                changed.map.smudge_grid.as_ref(),
-                changed.session.binary_frame()
-            )
-            .expect("changed checksum")
+            baseline
+                .retail_multiplayer_checksum()
+                .expect("baseline checksum"),
+            changed
+                .retail_multiplayer_checksum()
+                .expect("changed checksum")
         );
     }
 }

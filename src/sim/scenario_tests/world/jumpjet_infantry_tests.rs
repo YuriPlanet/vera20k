@@ -622,13 +622,8 @@ fn a_grounded_rocketeer_fidgets_and_turns_to_the_fidgets_facing() {
 }
 
 /// The crash corpus's rules: a Rocketeer (the retail `[JUMPJET]` Jumpjet block
-/// and `[RocketeerSequence]`) and an area warhead to shoot it down with;
-/// `armed` gives the Rocketeer the shooter's gun.
-fn rocketeer_rules_armed(armed: bool) -> crate::rules::ruleset::RuleSet {
-    rocketeer_rules(if armed { "Primary=CrashGun\n" } else { "" })
-}
-
-/// [`rocketeer_rules_armed`] with `extra` as more `[JUMPJET]` keys.
+/// and `[RocketeerSequence]`) and an area warhead to shoot it down with, plus
+/// `extra` as more `[JUMPJET]` keys.
 fn rocketeer_rules(extra: &str) -> crate::rules::ruleset::RuleSet {
     use crate::rules::ini_parser::IniFile;
     let art = IniFile::from_str(

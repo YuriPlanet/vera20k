@@ -642,6 +642,10 @@ pub struct HostRules {
     /// options that carry it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fix_original_bugs: bool,
+    /// Optional Unit Rebalance rules overlay. Left out while off, so a room
+    /// without it sends the exact rules it sent before the setting.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unit_rebalance: bool,
     /// The room host can opt into original movement for this match.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retail_pathfinding: bool,
@@ -666,6 +670,7 @@ impl HostRules {
             && self.superweapon_limit == 0
             && !self.building_production_queue
             && !self.fix_original_bugs
+            && !self.unit_rebalance
             && !self.retail_pathfinding
             && self.wasm_budget == 0
             && !self.automation_allowed
@@ -682,6 +687,7 @@ impl HostRules {
             superweapon_limit: own.superweapon_limit(),
             building_production_queue: own.building_production_queue(),
             fix_original_bugs: own.fix_original_bugs(),
+            unit_rebalance: own.unit_rebalance(),
             // Every room starts on VERA20K, independent of the host's
             // last skirmish. Retail makes an online game unranked.
             retail_pathfinding: false,
@@ -702,6 +708,7 @@ impl HostRules {
         rules.set_superweapon_limit(i32::from(self.superweapon_limit));
         rules.set_building_production_queue(self.building_production_queue);
         rules.set_fix_original_bugs(self.fix_original_bugs);
+        rules.set_unit_rebalance(self.unit_rebalance);
         rules.set_wasm_budget(self.wasm_budget);
         rules.set_automation_allowed(self.automation_allowed);
         Ok(rules)
@@ -1568,6 +1575,37 @@ impl SkirmishLaunchSession {
         Ok(())
     }
 
+    /// Copy per-seat AI controller overrides and Wasm bot assignments from
+    /// `source` onto a resolved launch session built from the same opponent
+    /// rows. Exhaustively matches every field on [`SkirmishLaunchSession`] so
+    /// adding a new field requires deciding whether it carries across shell
+    /// resolution.
+    pub fn copy_ai_controller_metadata_from(&mut self, source: &Self) -> Result<(), String> {
+        let Self {
+            mode: _,
+            selected_map_file: _,
+            humans: _,
+            local_player_index: _,
+            ai_player_count: _,
+            opponents: _,
+            recorded_house_roster: _,
+            options: _,
+            mod_ai_slots,
+            original_ai_slots,
+            legacy_commander_slots,
+            previous_vera_slots,
+            bot_seats,
+        } = source;
+        self.mod_ai_slots = mod_ai_slots.clone();
+        self.original_ai_slots = original_ai_slots.clone();
+        self.legacy_commander_slots = legacy_commander_slots.clone();
+        self.previous_vera_slots = previous_vera_slots.clone();
+        if !bot_seats.is_empty() {
+            self.set_bot_seats(bot_seats.clone())?;
+        }
+        Ok(())
+    }
+
     /// The bot seats, as [`Self::set_bot_seats`] admitted them.
     pub fn bot_seats(&self) -> &[BotSeat] {
         &self.bot_seats
@@ -2100,6 +2138,28 @@ mod tests {
         assert!(!older.personal_rules().unwrap().fix_original_bugs());
     }
 
+    #[test]
+    fn a_room_carries_its_hosts_unit_rebalance() {
+        let mut own = crate::rules::personal_rules::PersonalRules::default();
+        own.set_unit_rebalance(true);
+        let shared = HostRules::from_own(&own);
+        assert!(!shared.is_empty());
+        assert_eq!(
+            serde_json::to_value(&shared).unwrap(),
+            serde_json::json!({"unit_rebalance": true})
+        );
+        let played = shared.personal_rules().unwrap();
+        assert!(played.unit_rebalance());
+        assert_eq!(played.compatibility_crc(), own.compatibility_crc());
+        assert_ne!(
+            played.compatibility_crc(),
+            crate::rules::personal_rules::PersonalRules::default().compatibility_crc()
+        );
+        let older: HostRules =
+            serde_json::from_value(serde_json::json!({"terrain_deformation": true})).unwrap();
+        assert!(!older.personal_rules().unwrap().unit_rebalance());
+    }
+
     /// The per-factory queues are offline only: a room built from its host's
     /// own rules leaves them out, so every player's match plays stock
     /// factories.
@@ -2110,6 +2170,22 @@ mod tests {
         let shared = HostRules::from_own(&own);
         assert!(shared.is_empty());
         assert!(!shared.personal_rules().unwrap().per_factory_queues());
+    }
+
+    #[test]
+    fn a_room_leaves_out_its_hosts_production_queue_limit() {
+        let mut own = crate::rules::personal_rules::PersonalRules::default();
+        own.set_production_queue_limit(1000);
+        let shared = HostRules::from_own(&own);
+        assert!(shared.is_empty());
+        assert_eq!(
+            shared.personal_rules().unwrap().production_queue_limit(),
+            None
+        );
+        own.set_building_production_queue(true);
+        let played = HostRules::from_own(&own).personal_rules().unwrap();
+        assert!(played.building_production_queue());
+        assert_eq!(played.production_queue_limit(), None);
     }
 
     #[test]

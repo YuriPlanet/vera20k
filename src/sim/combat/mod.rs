@@ -30,10 +30,14 @@ mod ares_warhead_effects;
 mod attack_target;
 pub(crate) mod base_defense_response;
 pub use vera20k_sim_world::sim::combat::burst;
+
+pub(crate) use vera20k_sim_world::sim::combat::combat_state::health_in_threshold;
+
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod burst_tests;
 pub mod cell_spread;
 pub mod combat_aoe;
+pub mod damage_text;
 pub(crate) mod combat_targeting;
 pub mod combat_weapon;
 pub(crate) mod crit;
@@ -43,7 +47,6 @@ pub(crate) mod damage;
 mod damage_incoming;
 mod death_plan;
 pub mod destruction_effects;
-pub use destruction_effects::aircraft_death_explosion;
 pub(crate) mod detonation_anim;
 mod effects;
 pub mod electric_bolt;
@@ -59,7 +62,7 @@ pub mod laser;
 pub mod line_of_fire;
 mod object_health;
 pub(crate) mod parallel_bullets;
-pub(crate) mod parallel_fire;
+pub mod parallel_fire;
 pub(crate) mod parasite;
 mod phobos_airburst;
 mod projectile_delivery;
@@ -121,6 +124,8 @@ mod garrison_oracle_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod homing_shipyard_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
+mod jumpjet_override_tests;
+#[cfg(all(test, tests_sim_combat_d_z))]
 mod kratos_warhead_money_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod phobos_turret_recoil_tests;
@@ -166,18 +171,21 @@ pub(crate) use combat_targeting::build_attacker_snapshot;
 pub(crate) use detonation_anim::projectile_impact_cell;
 pub(crate) use effects::DeathEffects;
 pub use effects::{
-    AresUnitLost, CombatLightRequest, ExplosionEffect, ScreenShakeUpdate, SmudgeSpawnRequest,
+    AresUnitLost, CombatLightRequest, ExplosionEffect, LocalTacticalView, ScreenShakeUpdate,
+    SmudgeSpawnRequest,
     TiberiumReductionRequest, UnderAttackEvent, UnderAttackLine, UnitLostEvent,
 };
 pub use in_range::can_fire_at_target;
 pub use in_range::{MaplessTarget, can_fire_at_target_in_query, mapless_in_range};
 pub use object_health::{Health, health_category};
-pub(crate) use projectile_delivery::{FiredBullet, admit_fired_bullet, admit_techno_fired_bullet};
+pub(crate) use projectile_delivery::{FiredBullet, admit_fired_bullet};
 pub use receiver_call::{
     BaseDefenseResponseCallSite, EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags,
     receiver_divisors,
 };
+pub(crate) use receiver_call::current_armor_multiplier;
 pub use receiver_call::{DamageWriteback, TerrainDamageEvent};
+#[cfg(test)]
 pub(crate) use receiver_health::BerserkState;
 pub use record_kill::{KillCallback, KillRecord, KillSource};
 pub use techno_death::FatalLifecycleStage;
@@ -223,14 +231,15 @@ use attack_target::{attack_world_z_leptons, cell_center_coords, target_coords};
 use projectile_delivery::{
     ProjectileDelivery, bullet_type, classify_projectile_delivery, projectile_arm_delay,
 };
+#[cfg(test)]
+use receiver_call::resolve_receive_damage;
 use receiver_call::resolve_receive_damage_with_input;
 use receiver_call::{
     BuildingReceivePrelude, ResolvedReceiveDamage, apply_building_receive_prelude,
-    area_near_center_ic_isolation_armed, near_center_ic_isolation_armed,
-    postmortem_duration_for_event, receiver_anger_delta, resolve_receive_damage,
+    area_near_center_ic_isolation_armed, postmortem_duration_for_event, receiver_anger_delta,
 };
 use shrapnel::emit_projectile_shrapnel;
-use techno_death::{ConcreteDeathSmudgePlan, throw_debris_for_death};
+use techno_death::ConcreteDeathSmudgePlan;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use attack_target::{
@@ -245,7 +254,7 @@ pub(crate) use effects::ReceiverStageTrace;
 #[cfg(any(test, feature = "test-support"))]
 use effects::tiberium_reduction_amount;
 #[cfg(any(test, feature = "test-support"))]
-use receiver_call::infantry_prone_raw_damage;
+use receiver_call::{infantry_prone_raw_damage, near_center_ic_isolation_armed};
 #[cfg(any(test, feature = "test-support"))]
 pub use receiver_fixture::{
     BaseDefenseResponseTraceEntry, FixtureTrace, commit_area_damage_receivers,
@@ -265,7 +274,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::animation_sequence::SequenceSet;
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
-use crate::rules::ruleset::{HouseCostFactors, RuleSet};
+use crate::rules::ruleset::RuleSet;
 use crate::rules::warhead_type::WarheadType;
 use crate::rules::weapon_type::WeaponType;
 use crate::sim::bridge_state::BridgeDamageEvent;
@@ -273,7 +282,6 @@ use crate::sim::bridge_state::BridgeDamageEvent;
 use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
-use crate::sim::house_state::HouseState;
 use crate::sim::house_strategy::update_anger_nodes;
 use crate::sim::infantry;
 use crate::sim::intern::{InternedId, StringInterner};
@@ -315,45 +323,7 @@ pub(crate) use projectile_delivery::ares_inviso_obstacle;
 pub(crate) use projectile_delivery::ares_shrapnel_flak_placement;
 pub(crate) use techno_death::building_death_announcement;
 
-/// One Unit's post-Foot Facing slot output for this tick — the write half of
-/// `UnitClass::Facing_Update @ 0x00736990` plus the `Fire_At_Target @
-/// 0x00736DF0` case-2 hull turn, carried from the combat read window to
-/// `unit_post::apply_unit_facing`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct UnitFacingUpdate {
-    pub entity_id: u64,
-    /// Turret (`+0x3A0`) destination. `None` means native calls no `Set` on the
-    /// turret this frame — the difference between holding an aim and swinging
-    /// back to the hull.
-    pub turret_destination: Option<u16>,
-    /// Apply the native `TurretSpins` arm after the optional arm-A aim Set.
-    /// The writer samples the barrel's Current and performs this second Set.
-    pub turret_spins: bool,
-    /// Hull (`+0x388`) destination. Set by `Fire_At_Target` case 2 when a
-    /// TURRETLESS vehicle is refused for facing while stationary, and by the
-    /// `Facing_Update` arm-A mid-arc pin.
-    pub hull_destination: Option<u16>,
-    /// True when `turret_destination` is arm B's idle return (`Set` at
-    /// `0x00736BDD`), which native runs AFTER the `+0x6AF` store at
-    /// `0x00736B16`; false for arm A's aim `Set` at `0x00736A89`, which runs
-    /// before it. `apply_unit_facing` commits the latch between the two.
-    pub turret_destination_is_idle_return: bool,
-}
-
-impl UnitFacingUpdate {
-    fn from_facing_update(
-        entity_id: u64,
-        update: crate::sim::movement::turret::FacingUpdate,
-    ) -> Self {
-        Self {
-            entity_id,
-            turret_destination: update.turret_destination,
-            turret_spins: update.turret_spins,
-            hull_destination: update.hull_destination,
-            turret_destination_is_idle_return: update.turret_destination_is_idle_return,
-        }
-    }
-}
+pub use crate::sim::movement::turret::UnitFacingUpdate;
 
 /// TechnoClass vt+0x80, whether an object counts as a vehicle, by its class:
 /// a Unit that is not `NonVehicle=` (`0x00746400`, UnitType `+0xE1B`), a
@@ -438,24 +408,10 @@ pub struct CombatEmit {
 /// have committed, but before the world retires the Bullet object itself.
 pub(crate) struct LogicProjectileCommit {
     pub(crate) effects: DeathEffects,
+    /// Every receiver the detonations' area damage collected, in order.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) damage_events: Vec<combat_aoe::AreaDamageReceiver>,
     pub(crate) under_attack_events: Vec<UnderAttackEvent>,
-}
-
-/// `TechnoExt::IsHealthInThreshold` (`Ext/Techno/Body.cpp:752..759`): the
-/// interval `(above, below]`, `above` inclusive at zero health; a
-/// zero-health, zero-strength object matches unconditionally. A positive
-/// health over a zero strength is the native `inf` and misses every finite
-/// bound.
-pub(crate) fn health_in_threshold(health: i32, strength: i32, above: f64, below: f64) -> bool {
-    if health == 0 && strength == 0 {
-        return true;
-    }
-    let ratio = f64::from(health) / f64::from(strength);
-    (if ratio > 0.0 {
-        ratio > above
-    } else {
-        ratio >= above
-    }) && ratio <= below
 }
 
 /// Phobos `EnumFunctions::CanTargetVeterancy` (`EnumFunctions.cpp:18`): the

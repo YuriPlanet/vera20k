@@ -153,6 +153,13 @@ fn apply_chat_effects(state: &mut AppState, effects: ChatEffects) {
         );
         crate::app::input::messages::post_selection_navigation_text(&mut ctx, &reply);
     }
+    if !effects.watcher_chats.is_empty()
+        && let Some(visit) = state.frontend.wol.as_mut()
+    {
+        for line in effects.watcher_chats {
+            visit.send_watch_chat(&line);
+        }
+    }
 }
 
 /// Skirmish chat follows the active local match, including its ordinary input locks.
@@ -228,6 +235,80 @@ pub(crate) fn chat_key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> b
         )
     };
     apply_chat_effects(state, effects);
+    consumed
+}
+
+pub(crate) fn watcher_chat_key_edge(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    diag: &crate::app::diagnostics::state::DiagnosticsState,
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    match_state: &mut MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &crate::app::strings::Strings,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    edge: &InGameKeyEdge<'_>,
+) -> bool {
+    let can_watch_chat = frontend
+        .wol
+        .as_ref()
+        .and_then(crate::app::shell_wol::WolVisit::live_service)
+        .is_some_and(|service| service.watching().is_some() || service.spawned_watch().is_some());
+    if !can_watch_chat && !match_state.messages.editing() {
+        return false;
+    }
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        frontend.chrome.shell_route(),
+        frontend.chrome.screen(),
+    );
+    let session_mode = match_state.session_mode();
+    let scroll_text = frontend
+        .multiplayer_shell_runtime
+        .scroll_text(session_mode);
+    let modifiers = match_state.input.hotkey_modifiers();
+    let watcher_name = (!frontend.wol_account.nickname().is_empty())
+        .then(|| frontend.wol_account.nickname().to_owned());
+    let mut effects = ChatEffects::default();
+    let consumed = {
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        let parts = match_state.match_presentation.selection_parts_mut();
+        let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
+            platform,
+            renderer,
+            diag,
+            frontend.chrome.screen(),
+            scroll_text,
+            parts.sidebar_layout_spec,
+            &match_state.match_diagnostics,
+            &match_state.sim_runtime,
+            parts.house_color_map,
+            rules,
+            &mut match_state.messages,
+            settings,
+        );
+        chat::watcher_key_edge(
+            &mut ctx,
+            strings,
+            modifiers,
+            watcher_name.as_deref(),
+            edge,
+            &mut effects,
+        )
+    };
+    if !effects.watcher_chats.is_empty()
+        && let Some(visit) = frontend.wol.as_mut()
+    {
+        for line in effects.watcher_chats {
+            visit.send_watch_chat(&line);
+        }
+    }
+    if consumed {
+        platform.window.request_redraw();
+    }
     consumed
 }
 
@@ -358,6 +439,9 @@ pub(crate) fn chat_open_touch_edit(state: &mut AppState) -> bool {
         .multiplayer_shell_runtime
         .scroll_text(session_mode);
     let skirmish_available = skirmish_input_available(&state.match_state);
+    let watching = state.match_state.is_watching();
+    let watcher_name = (!state.frontend.wol_account.nickname().is_empty())
+        .then(|| state.frontend.wol_account.nickname().to_owned());
     let mut effects = ChatEffects::default();
     let opened = {
         let match_state = &mut state.match_state;
@@ -384,6 +468,8 @@ pub(crate) fn chat_open_touch_edit(state: &mut AppState) -> bool {
             &mut ctx,
             &match_state.session,
             &state.strings,
+            watching,
+            watcher_name.as_deref(),
             skirmish_available,
             &mut effects,
         )
@@ -407,6 +493,9 @@ pub(crate) fn chat_send_line(state: &mut AppState, text: &str) {
         .multiplayer_shell_runtime
         .scroll_text(session_mode);
     let skirmish_available = skirmish_input_available(&state.match_state);
+    let watching = state.match_state.is_watching();
+    let watcher_name = (!state.frontend.wol_account.nickname().is_empty())
+        .then(|| state.frontend.wol_account.nickname().to_owned());
     let mut effects = ChatEffects::default();
     {
         let match_state = &mut state.match_state;
@@ -437,6 +526,8 @@ pub(crate) fn chat_send_line(state: &mut AppState, text: &str) {
             &state.platform.ime,
             &state.strings,
             session_mode,
+            watching,
+            watcher_name.as_deref(),
             skirmish_available,
             text,
             &mut effects,
@@ -1020,6 +1111,7 @@ fn skirmish_spawn_mouse(state: &mut AppState, button: MouseButton, pressed: bool
                 state.match_state.match_presentation.sidebar_layout_spec(),
                 &state.settings,
                 state.match_state.pointer_over_chrome(),
+                &state.match_state.sim_runtime,
             )
             .is_some()
             {
@@ -1127,6 +1219,7 @@ fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
         state.match_state.match_presentation.sidebar_layout_spec(),
         &state.settings,
         state.match_state.pointer_over_chrome(),
+        &state.match_state.sim_runtime,
     )
     .ok_or("VERA:CheatPointAtMap")?;
     // Offline Campaign spawns and spawns targeted at another house route
@@ -1411,6 +1504,9 @@ pub(crate) fn in_game_key_edge(
         }
         return;
     }
+    // Gameplay hotkey, planning, and type-select queries read the live world;
+    // keep any off-map lookups off the simulation's shared fallback cell.
+    let _input = state.process_assets.shared_cell_dummy.detach();
     // Shared pause keeps network chat usable without admitting gameplay keys.
     // Local modal/capture filtering has already happened in the window owner.
     if !hotkeys::input_admitted_while_paused(paused_at_event, edge.logical) {
@@ -1793,7 +1889,10 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
             return;
         }
         Some(ModalPage::Keyboard) => {
-            crate::app::menus_driver::keyboard_mouse(state, button, pressed);
+            crate::app::menus_driver::keyboard_input(
+                state,
+                crate::app::input::keyboard::KeyboardInput::Button(button, pressed),
+            );
             return;
         }
         // The shell error card is main-menu only.
@@ -1842,7 +1941,10 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         match state.match_state.menus.in_game_menu() {
             crate::ui::pause_menu::InGameMenuState::SavedGame(_) => {
                 if button == MouseButton::Left {
-                    crate::app::App::saved_game_mouse(state, pressed);
+                    crate::app::App::saved_game_input(
+                        state,
+                        crate::app::shell_saved_games::SavedGameInput::InGamePointer(Some(pressed)),
+                    );
                 }
             }
             menu if button == MouseButton::Left => {
@@ -1903,18 +2005,20 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     // Client module nodes lie over the match: a press on a clickable one, a
     // press that dismisses one, or a map click a module captures never
     // reaches the chrome or the battlefield (RFC 0001 section 10).
-    if crate::app::ui_modules::pointer_button(
-        &state.platform,
-        &state.renderer,
-        state.frontend.chrome.screen(),
-        &mut state.match_state.ui_modules,
-        &state.match_state.input,
-        &state.match_state.sim_runtime,
-        &mut state.match_state.match_presentation,
-        &state.settings,
-        button,
-        pressed,
-    ) {
+    if state.process_assets.shared_cell_dummy.detached(|| {
+        crate::app::ui_modules::pointer_button(
+            &state.platform,
+            &state.renderer,
+            state.frontend.chrome.screen(),
+            &mut state.match_state.ui_modules,
+            &state.match_state.input,
+            &state.match_state.sim_runtime,
+            &mut state.match_state.match_presentation,
+            &state.settings,
+            button,
+            pressed,
+        )
+    }) {
         return;
     }
     // The stock tactical handler has no middle-button case. VERA's optional
@@ -1950,6 +2054,9 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     if skirmish_spawn_mouse(state, button, pressed) {
         return;
     }
+    // Tactical and sidebar clicks read the live world; keep any off-map
+    // lookups off the simulation's shared fallback cell.
+    let _input = state.process_assets.shared_cell_dummy.detach();
     // VERA `PerFactoryQueues=yes`: the bottom production bar lies over the
     // command bar and takes its own clicks.
     let cursor = (
@@ -2002,21 +2109,6 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         }
         return;
     }
-    let handled_watcher_offer = pressed
-        && !state.platform.capture.map_picture()
-        && !state.platform.capture.running()
-        && handle_watcher_offer_pointer(
-            &state.platform,
-            &state.renderer,
-            &state.diag,
-            &mut state.frontend,
-            &mut state.match_state,
-            &state.shell_rules,
-            &state.process_assets,
-            &mut state.audio,
-            &state.settings,
-            button,
-        );
     let left_sw_rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.chrome.shell_route(),
         state.frontend.chrome.screen(),
@@ -2024,23 +2116,22 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     let left_sw_frontend = state
         .frontend
         .presentation_view(state.match_state.session_mode());
-    let handled_left_sw = handled_watcher_offer
-        || (pressed
-            && handle_left_sw_bar_pointer(
-                &state.platform,
-                &state.renderer,
-                &state.diag,
-                left_sw_frontend,
-                &mut state.match_state.presentation_mut(),
-                left_sw_rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                &mut state.audio.sfx_player,
-                &state.settings,
-                button,
-                pressed,
-            ));
+    let handled_left_sw = pressed
+        && handle_left_sw_bar_pointer(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            left_sw_frontend,
+            &mut state.match_state.presentation_mut(),
+            left_sw_rules_source,
+            &state.shell_rules,
+            &state.process_assets,
+            &state.strings,
+            &mut state.audio.sfx_player,
+            &state.settings,
+            button,
+            pressed,
+        );
     if !handled_left_sw {
         match chrome_mouse_button(
             &mut state.platform,
@@ -2071,32 +2162,23 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                     && !state.platform.capture.running()
                     && state.match_state.input.captured_cursor().is_none()
                     && !state.match_state.input.minimap_press_active()
-                    && (state
+                    && state.settings.effective_left_sw_bar()
+                    && state
                         .match_state
                         .match_presentation
                         .sidebar()
-                        .watcher_offer()
+                        .projection()
+                        .view()
+                        .is_some()
+                    && state
+                        .match_state
+                        .match_presentation
+                        .sidebar_mut()
+                        .left_sw_bar_mut()
                         .contains_point(
                             state.match_state.input.cursor_x(),
                             state.match_state.input.cursor_y(),
-                        )
-                        || (state.settings.effective_left_sw_bar()
-                            && state
-                                .match_state
-                                .match_presentation
-                                .sidebar()
-                                .projection()
-                                .view()
-                                .is_some()
-                            && state
-                                .match_state
-                                .match_presentation
-                                .sidebar_mut()
-                                .left_sw_bar_mut()
-                                .contains_point(
-                                    state.match_state.input.cursor_x(),
-                                    state.match_state.input.cursor_y(),
-                                )));
+                        );
                 if swallow_overlay_release {
                     return;
                 }
@@ -2205,6 +2287,9 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
 /// held minimap motion); the move is swallowed so it can't start a selection
 /// drag. Otherwise this updates the unit-selection drag rectangle.
 pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
+    // Cursor motion reads the live world for hover, action and preview
+    // queries; keep any off-map lookups off the simulation's shared fallback cell.
+    let _input = state.process_assets.shared_cell_dummy.detach();
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),
@@ -2286,7 +2371,10 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             return;
         }
         Some(ModalPage::Keyboard) => {
-            crate::app::menus_driver::keyboard_cursor_moved(state);
+            crate::app::menus_driver::keyboard_input(
+                state,
+                crate::app::input::keyboard::KeyboardInput::Move,
+            );
             return;
         }
         Some(ModalPage::ShellError | ModalPage::ShellMessageBox) | None => {}
@@ -2364,7 +2452,10 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
     if state.match_state.paused() {
         match state.match_state.menus.in_game_menu() {
             crate::ui::pause_menu::InGameMenuState::SavedGame(_) => {
-                crate::app::App::update_saved_game_browser(state, true);
+                crate::app::App::saved_game_input(
+                    state,
+                    crate::app::shell_saved_games::SavedGameInput::InGamePointer(None),
+                );
             }
             menu => {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -2652,7 +2743,7 @@ pub(crate) fn watching_mouse(
     }
 }
 
-/// A launcher's watcher starts on the observer's sidebar, with the whole map.
+/// Every watcher starts on the observer's sidebar, with the whole map and radar.
 pub(crate) fn begin_watching_on_observers_view(
     platform: &crate::app::PlatformState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
@@ -2695,120 +2786,6 @@ pub(crate) fn begin_replay_observer_view(
     ) {
         apply_watch_view_switched(platform, match_state, sfx_player, switched);
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn handle_watcher_offer_pointer(
-    platform: &crate::app::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    diag: &crate::app::diagnostics::state::DiagnosticsState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
-    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
-    button: MouseButton,
-) -> bool {
-    use crate::ui::watcher_offer::WatcherOfferHit;
-    let x = match_state.input.cursor_x();
-    let y = match_state.input.cursor_y();
-    let hit = match_state
-        .match_presentation
-        .sidebar()
-        .watcher_offer()
-        .hit_test(x, y);
-    let Some(hit) = hit else {
-        return false;
-    };
-    if button != MouseButton::Left {
-        return true;
-    }
-    let match_id = match_state
-        .match_presentation
-        .sidebar()
-        .watcher_offer()
-        .match_id()
-        .map(str::to_owned);
-    let mut sounds = UiSounds::default();
-    let mut notice_text = None;
-    match hit {
-        WatcherOfferHit::ToggleBadge => {
-            match_state
-                .match_presentation
-                .sidebar_mut()
-                .watcher_offer_mut()
-                .toggle_panel();
-            sounds.push(crate::app::ui_sound::UiSound::GenericClick);
-        }
-        WatcherOfferHit::Allow { name } => {
-            match_state
-                .match_presentation
-                .sidebar_mut()
-                .watcher_offer_mut()
-                .dismiss_watcher(&name);
-            sounds.push(crate::app::ui_sound::UiSound::GenericClick);
-        }
-        WatcherOfferHit::Kick { name } => {
-            match_state
-                .match_presentation
-                .sidebar_mut()
-                .watcher_offer_mut()
-                .remove_watcher(&name);
-            if let Some(match_id) = match_id.as_deref() {
-                crate::app::shell_wol::kick_watcher(frontend.wol.as_mut(), match_id, &name, false);
-            }
-            notice_text = Some(crate::i18n::tr_fill(
-                "VERA:WatcherKickedHostLine",
-                &[("name", &name)],
-            ));
-            sounds.push(crate::app::ui_sound::UiSound::GenericClick);
-        }
-        WatcherOfferHit::Ban { name } => {
-            match_state
-                .match_presentation
-                .sidebar_mut()
-                .watcher_offer_mut()
-                .remove_watcher(&name);
-            if let Some(match_id) = match_id.as_deref() {
-                crate::app::shell_wol::kick_watcher(frontend.wol.as_mut(), match_id, &name, true);
-            }
-            notice_text = Some(crate::i18n::tr_fill(
-                "VERA:WatcherBannedHostLine",
-                &[("name", &name)],
-            ));
-            sounds.push(crate::app::ui_sound::UiSound::GenericClick);
-        }
-        WatcherOfferHit::PanelBackground => {}
-    }
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        frontend.chrome.shell_route(),
-        frontend.chrome.screen(),
-    );
-    if let Some(text) = notice_text {
-        let mut ctx = match_state.message_ctx(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            rules_source,
-            shell_rules,
-            settings,
-        );
-        crate::app::input::messages::post_relay_notice(&mut ctx, &mut sounds, &text);
-    }
-    play_ui_sounds(
-        crate::app::shell_rules::active_rules(
-            rules_source,
-            shell_rules,
-            match_state.sim_runtime.rules(),
-        ),
-        process_assets.audio_catalog(),
-        &mut audio.sfx_player,
-        sounds,
-    );
-    platform.window.request_redraw();
-    true
 }
 
 #[cfg(all(test, tests_app_input_d_z))]

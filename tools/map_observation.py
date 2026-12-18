@@ -67,9 +67,9 @@ KEYBOARD_GESTURE_POLICY = 'map-local-gesture-v3'
 COMMAND_BAR_GESTURE_POLICY = 'map-local-gesture-v4'
 RIGHT_BUTTON_GESTURE_POLICY = 'map-local-right-gesture-v5'
 SIDEBAR_POLICY = 'map-retained-sidebar-observation-v1'
-# The mouse wheel's continuous view-distance range: 1 / the camera zoom, which the
-# wheel holds in Rust `camera::MIN_ZOOM`..=`camera::MAX_ZOOM` (0.5 to 4).
-WHEEL_ZOOM_RANGE = (0.25, 2)
+# Absolute range of 1 / camera zoom. After loading, the camera enforces
+# the tighter whole-map limit for the actual map and tactical viewport.
+WHEEL_ZOOM_RANGE = (0.25, 128)
 
 
 def wheel_zoom_in_range(value):
@@ -557,7 +557,8 @@ def _profile_extensions(profile: Mapping[str, Any], *, production_commands: bool
                          if key in presentation)
         require_exact_keys(presentation, ('zoom', 'sidebar') + optional, 'profile.presentation')
         if 'wheel_zoom' in presentation and not wheel_zoom_in_range(presentation['wheel_zoom']):
-            raise ValidationError('profile.presentation.wheel_zoom must be a number from 0.25 to 2')
+            raise ValidationError('profile.presentation.wheel_zoom must be a number '
+                                  f'from {WHEEL_ZOOM_RANGE[0]} to {WHEEL_ZOOM_RANGE[1]}')
         for key in set(optional) - {'wheel_zoom'}:
             if type(presentation[key]) is not bool:
                 raise ValidationError(f'profile.presentation.{key} must be a boolean')
@@ -828,10 +829,8 @@ def _building(value: Any, label: str) -> int:
 def _animation_runtime(value: Any, label: str) -> None:
     runtime = require_object(value, label)
     booleans = ('first_ai_guard', 'constructor_reverse', 'inactive', 'paused')
-    # Older sealed runtimes predate this additive projection. Preserve their
-    # omission rather than inventing a false Temporal-pause observation.
-    if 'temporal_paused' in runtime:
-        booleans += ('temporal_paused',)
+    # A missing flag in an older capture must remain distinct from False.
+    booleans += tuple(key for key in ('temporal_paused', 'is_veins') if key in runtime)
     require_exact_keys(runtime, ('current_frame', 'frame_step', 'delay_remaining', 'rate_reload',
                                  'frame_timer', 'loop_remaining', *booleans), label)
     for key in ('current_frame', 'frame_step'):
@@ -916,6 +915,27 @@ def _docking_state(actor: Mapping[str, Any], label: str) -> None:
             raise ValidationError(f'{label}.miner.{key} must be a boolean')
 
 
+def _jumpjet_params(value: Any, label: str) -> None:
+    params = require_object(value, label)
+    signed = ('turn_rate', 'speed', 'height', 'deviation')
+    unsigned = ('climb_bits', 'crash_bits', 'accel_bits', 'wobbles_bits')
+    flags = ('no_wobbles',)
+    # The three Phobos switches arrived together. CrashROT appeared later.
+    switches = ('climb_ignore_building', 'rotate_on_crash', 'allow_layer_deviation')
+    if 'crash_rot' in params or any(key in params for key in switches):
+        flags += switches
+    if 'crash_rot' in params:
+        signed += ('crash_rot',)
+    require_exact_keys(params, signed + unsigned + flags, label)
+    for key in signed:
+        _bounded_int(params[key], f'{label}.{key}', -(1 << 31), (1 << 31) - 1)
+    for key in unsigned:
+        _bounded_int(params[key], f'{label}.{key}', 0, (1 << 32) - 1)
+    for key in flags:
+        if type(params[key]) is not bool:
+            raise ValidationError(f'{label}.{key} must be a boolean')
+
+
 def _jumpjet(value: Any, label: str) -> None:
     if value is None:
         return
@@ -927,16 +947,7 @@ def _jumpjet(value: Any, label: str) -> None:
     for key in ('moving', 'landing_latched'):
         if type(runtime[key]) is not bool:
             raise ValidationError(f'{label}.{key} must be a boolean')
-    params = require_object(runtime['params'], f'{label}.params')
-    require_exact_keys(params, ('turn_rate', 'speed', 'climb_bits', 'crash_bits', 'height',
-                                'accel_bits', 'wobbles_bits', 'deviation', 'no_wobbles'),
-                       f'{label}.params')
-    for key in ('turn_rate', 'speed', 'height', 'deviation'):
-        _bounded_int(params[key], f'{label}.params.{key}', -(1 << 31), (1 << 31) - 1)
-    for key in ('climb_bits', 'crash_bits', 'accel_bits', 'wobbles_bits'):
-        _bounded_int(params[key], f'{label}.params.{key}', 0, (1 << 32) - 1)
-    if type(params['no_wobbles']) is not bool:
-        raise ValidationError(f'{label}.params.no_wobbles must be a boolean')
+    _jumpjet_params(runtime['params'], f'{label}.params')
     flight = require_object(runtime['flight'], f'{label}.flight')
     require_exact_keys(flight, ('facing', 'current_speed_bits', 'target_speed_bits',
                                 'target_height', 'bob_phase_bits'), f'{label}.flight')
@@ -3166,7 +3177,12 @@ def validate_capture(directory: Path, profile: Mapping[str, Any],
         require_value(manifest.get(key), 'NONE', key)
     child_profile = require_object(manifest.get('profile'), 'profile')
     require_value(child_profile.get('sha256'), identities['profile']['sha256'], 'profile.sha256')
-    _require_equal(child_profile.get('request'), dict(profile), 'profile.request')
+    # The camera profile echoes wheel distance as an f64 even for an integer
+    # input. Keep every other field type-strict, including the UI percentages.
+    request = dict(profile)
+    if 'wheel_zoom' in (presentation := profile.get('presentation', {})):
+        request['presentation'] = dict(presentation, wheel_zoom=float(presentation['wheel_zoom']))
+    _require_equal(child_profile.get('request'), request, 'profile.request')
     inputs = require_object(manifest.get('inputs'), 'inputs')
     contract = require_object(manifest.get('contract'), 'contract')
     require_value(contract.get('sha256'), identities['contract']['sha256'], 'contract.sha256')

@@ -4,6 +4,7 @@ mod config;
 mod deep_link;
 mod diagnostics;
 mod discord_rpc;
+mod launcher_counts;
 mod lobby_v4;
 mod map_preview;
 mod relay_probes;
@@ -129,6 +130,7 @@ pub fn run() {
         .manage(RunningEngine::default())
         .manage(LobbyManager::default())
         .manage(DownloadState::default())
+        .manage(launcher_counts::Counts::new(initial_cfg.share_launcher_counts))
         .manage(DiscordRpcManager::new(
             initial_cfg.discord_rpc_enabled,
             initial_cfg.discord_app_id.clone(),
@@ -148,6 +150,7 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
+            app.state::<launcher_counts::Counts>().opened();
             #[cfg(target_os = "macos")]
             set_macos_dock_icon();
             for action in deep_link::extract_deep_links_from_args(std::env::args().skip(1)) {
@@ -192,15 +195,15 @@ pub fn run() {
                         if let (Ok(size), Ok(pos)) = (window.inner_size(), window.outer_position()) {
                             if size.width >= 400 && size.height >= 300 {
                                 let maximized = window.is_maximized().unwrap_or(false);
-                                let mut cfg = config::load_config();
-                                cfg.window_bounds = Some(WindowBounds {
-                                    width: size.width,
-                                    height: size.height,
-                                    x: pos.x,
-                                    y: pos.y,
-                                    maximized,
+                                let _ = config::update_config(|cfg| {
+                                    cfg.window_bounds = Some(WindowBounds {
+                                        width: size.width,
+                                        height: size.height,
+                                        x: pos.x,
+                                        y: pos.y,
+                                        maximized,
+                                    });
                                 });
-                                let _ = config::save_config(&cfg);
                             }
                         }
                     }

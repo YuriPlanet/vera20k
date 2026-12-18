@@ -80,6 +80,7 @@ and executes the saved command before it accepts the fixture.
 | `phobos-veinhole-weeds.sav` | `abb143b0ea` (Phobos veinhole monsters, weeder harvesting and weeds) | `skirmish` |
 | `phobos-team-considered-as.sav` | `68abc655db` (Phobos considered-as team members, PR #6115) | `skirmish` |
 | `phobos-timer-blink-color.sav` | `88e5cda1c8` (Phobos `TimerBlinkColorScheme` runtime switch) | `skirmish` |
+| `v0.4.9-units.sav` | `f46268e28` | `units` |
 | `phobos-keep-target-on-move.sav` | `a169875fd6` (Phobos `[VehicleType] KeepTargetOnMove`) | `skirmish` |
 | `phobos-prone-speed-land-only.sav` | `cf04c93238` (Phobos prone speed and land-only secondary-fire sequences, PR #6157) | `skirmish` |
 | `phobos-destroy-anim.sav` | `8f313e2d82` (main after PR #6171; Phobos `DestroyAnim.Random` from PR #6167) | `skirmish` |
@@ -95,8 +96,45 @@ and executes the saved command before it accepts the fixture.
 | `phobos-grinder-extras.sav` | converted from `classified-cameos` | `skirmish` |
 | `phobos-terrain-animation.sav` | converted from `phobos-grinder-extras` | `skirmish` |
 | `phobos-chrono-teleport.sav` | `7d6bb2ed23` (Phobos chrono teleport delays and warp animations, PR #6371) | `skirmish` |
-| `module-plan-orders.sav` | current writer (converted from `phobos-chrono-teleport`) | `skirmish` |
-| `phobos-terrain-objects.sav` | current writer (converted from `module-plan-orders`) | `skirmish` |
+| `module-plan-orders.sav` | converted from `phobos-chrono-teleport` | `skirmish` |
+| `phobos-terrain-objects.sav` | converted from `module-plan-orders` | `skirmish` |
+| `phobos-factory-restrictions.sav` | `93039dfdf0` (Phobos factory restrictions, PR #6299) | `skirmish` |
+| `wide-overlay-ids.sav` | converted from `phobos-factory-restrictions` | `skirmish` |
+| `module-attach-routines.sav` | converted from `wide-overlay-ids` | `skirmish` |
+| `phobos-terrain-radar-color.sav` | converted from `module-attach-routines` | `skirmish` |
+| `vera-team-command.sav` | converted from `phobos-terrain-radar-color` | `skirmish` |
+| `phobos-drop-pod.sav` | converted from `vera-team-command` | `skirmish` |
+| `phobos-weapon-firing.sav` | converted from `phobos-drop-pod` | `skirmish` |
+| `phobos-firing-anim.sav` | `phobos-weapon-firing` (converted) | `skirmish` |
+| `phobos-warhead-anim.sav` | `phobos-firing-anim` (converted) | `skirmish` |
+| `kratos-anim-damage.sav` | `phobos-warhead-anim` (converted) | `skirmish` |
+| `phobos-parasite-grapple.sav` | `kratos-anim-damage` (converted) | `skirmish` |
+| `phobos-jumpjet-overrides.sav` | `phobos-parasite-grapple` (converted) | `skirmish` |
+| `phobos-mind-control-threat-delay.sav` | `phobos-jumpjet-overrides` (converted) | `skirmish` |
+| `phobos-anim-weapon-attach.sav` | `phobos-mind-control-threat-delay` (converted) | `skirmish` |
+| `phobos-anim-crater-detached-report.sav` | `phobos-mind-control-threat-delay` (converted) | `skirmish` |
+| `phobos-anim-weapon-attach-and-crater-detached.sav` | `phobos-anim-weapon-attach` (converted) | `skirmish` |
+| `phobos-shield-transfer-state.sav` | `phobos-anim-weapon-attach-and-crater-detached` (converted) | `skirmish` |
+| `kratos-aircraft-pitch.sav` | `phobos-shield-transfer-state` (converted) | `skirmish` |
+
+A file named for a layout id, such as `9ABC1234.sav`, is the frozen save of
+that layout: the frozen save of the newest layout in the save history,
+converted through the migration of the build that writes the layout. Once a
+new layout's entry is at the end of `src/sim/snapshot/migration/history.rs`,
+one command from the checkout root writes it and appends its line to
+`SHA256SUMS`:
+
+```sh
+python -m tools.cargo_run -- test --locked -p vera20k-sim-snapshot --lib -- sim::snapshot::release_save_tests::freeze_the_current_layout --exact --ignored --nocapture
+```
+
+It needs no game files, and it does nothing when a frozen save already holds
+the layout. It prints the file it wrote; the runner then reports that the
+source changed during the tests and exits with status 2, since a run that
+writes files is not a validation. Run the tests again to validate the new
+save. Such a file has no row in this table or in the release tests: the
+tests find every frozen save by the layout its header names, and the history
+entry says what that layout adds. Commit the file with its checksum line.
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -340,8 +378,143 @@ through the terrain-objects writer's migration, layout `0xA82CEA1A`. It adds
 and `crumbling_sound`, the same three keys on `TerrainTypeReadState`, and each
 live `TerrainObjectState`'s `crumbling` timer and `passable` flag. Every earlier
 world converts with no key, no collapse and a blocking cell: the constructor
-answer, which is how those matches played. It is the current writer's frozen
-player save until the next layout change adds another.
+answer, which is how those matches played.
+
+The `phobos-factory-restrictions` writer stores Phobos'
+`ExcludeFromMultipleFactoryBonus=` on each structure's tracking facts, the
+per-slot `Num*_NonMFB` counters (`HouseTracking::non_mfb_factories`) that the
+MultipleFactory bonus subtracts, and the factory-plant restriction each base
+reservation keeps (`RegisteredBuilding::plant_restrictions`,
+`HouseBaseState::restricted_plants`), layout `0x954F3458`. Every earlier world
+converts with all four empty, so no building is excluded, the bonus matches the
+raw counters, and no reservation consumes a restricted plant, as those matches
+ran.
+
+The `wide-overlay-ids` fixture is the `phobos-factory-restrictions` world
+converted through the overlay-id writer's migration, layout `0x85527908`. An
+`OverlayCell` now keeps `[OverlayTypes]` ids above 254: the byte every earlier
+writer stored stays as the id's low byte and `overlay_id_high` sits beside it.
+Every earlier world converts with a zero high byte, so its walls, ore and
+crates keep the id they were saved with.
+
+The `module-attach-routines` fixture is the `wide-overlay-ids` world
+converted through the attach-routines writer's migration, layout `0xA335AD26`.
+It adds `ActionHeld::routines`, storing engine-side micro routines attached by
+Wasm modules (`AttachRoutine` 1043). Every earlier world converts with an empty
+routine map. It was the current writer's frozen player save until the next
+layout change added another.
+
+The `phobos-terrain-radar-color` fixture is the `module-attach-routines` world
+converted through the radar-color writer's migration, layout `0x83E46828`.
+It adds `TerrainObjectType`'s and `TerrainTypeReadState`'s `minimap_color`, each
+live `TerrainObjectState`'s copy, and the same field on every saved
+`ResolvedTerrainCell`. Every earlier world converts with no key, which is the
+stock terrain-object radar color those matches drew. It was the current writer's
+frozen player save until the next layout change added another.
+
+The `vera-team-command` fixture is the `phobos-terrain-radar-color` world
+converted through the team-command writer's migration, layout `0xE3FE9F4A`.
+It adds `CommanderState::team`, storing each VERA AI commander's alliance
+coordination report and canonical leader plan. Every earlier world converts with
+empty team coordination state (`report: None, plan: None`). It was the current
+writer's frozen player save until the next layout change added another.
+
+The `phobos-drop-pod` fixture is the `vera-team-command` world converted
+through the drop-pod writer's migration, layout `0xA9AA2420`. It adds
+`DropPodFlight::start_frame`, storing the frame the pod locomotor began
+carrying its Foot, and `ProcessedType::phobos_drop_pod`, storing each non-Building
+TechnoType's Phobos `DropPod.*` overrides. Every earlier world converts with
+frame 0 and unset overrides, so its pods use the Ares/stock globals. It was
+the current writer's frozen player save until the next layout change added
+another.
+
+The `phobos-weapon-firing` fixture is the `phobos-drop-pod` world converted
+through the weapon-firing writer's migration, layout `0xE1DC533C`. It adds
+`TurretSelection::charge_turret_timer` for Phobos `ChargeTurret.Delays=` and
+`InfantryMissionLeaf::skip_target_change_reset_sequence` for Phobos
+`FireOnce.ResetSequence=no`. Every earlier world converts with an unstarted
+charge-turret timer (keeping its saved rearm countdown) and a clear skip latch
+(keeping every mission-target reset). It was the current writer's frozen player
+save until the next layout change added another.
+
+The `phobos-warhead-anim` fixture is the `phobos-firing-anim` world converted
+through the warhead-animation writer's migration, layout `0xF09057D6`. It adds
+`Seldom::wh_anim_remaining_creation_interval` for Phobos
+`TechnoExt::WHAnimRemainingCreationInterval` and
+`Simulation::warhead_anim_runtime` for per-warhead-type
+`WarheadTypeExt::RemainingAnimCreationInterval` counters. Every earlier world
+converts with count 0 and an empty map, so no animation-creation gate is
+pending.
+
+The `kratos-anim-damage` fixture is the `phobos-warhead-anim` world converted
+through the Kratos anim-damage writer's migration, layout `0xF6CBDF0F`. It adds
+the Kratos `AnimStatus` fields on each saved anim. Every earlier world converts
+with an unstarted clock and false/None creator state.
+
+The `phobos-parasite-grapple` fixture is the `kratos-anim-damage` world
+converted through the Phobos parasite writer's migration, layout `0xEABF04B5`.
+It adds `ProcessedType::warhead_parasite`, retaining each warhead type's
+`Parasite.ParticleSystem`, `Parasite.DisableParticleSystem`,
+`Parasite.CullingTarget` and `Parasite.GrappleAnim` reads, plus
+`NativeRulesRegistryState`'s global `Parasite.DisableParticleSystem` and
+`Parasite.GrappleAnim` values. Every earlier world converts with no overrides,
+the stock `SQDG` grapple animation and the `infantry` culling target.
+
+The `phobos-jumpjet-overrides` fixture is the `phobos-parasite-grapple` world
+converted through the Phobos warhead Jumpjet override writer's migration,
+layout `0xEE1DA9BB`. It adds `ProcessedType::warhead_jumpjet`, retaining each
+warhead type's nine nullable `Jumpjet*` overrides. Every earlier world converts
+with all nine overrides unset, so each lifted target keeps its own TechnoType
+Jumpjet block. It was the current writer's frozen player save until the next
+layout change added another.
+
+The `phobos-mind-control-threat-delay` fixture is the `phobos-jumpjet-overrides`
+world converted through the Phobos mind-control threat-delay writer's migration,
+layout `0x9D4F5675`. It adds `MindControlLink::controlled_threat_frame`, the
+absolute frame through which the victim's original side ignores it as an
+automatic target. Every earlier world converts with zero, no pending delay. It
+was the current writer's frozen player save until later layouts added fields.
+
+The `phobos-anim-weapon-attach` fixture is the `phobos-mind-control-threat-delay`
+world converted through the Phobos animation weapon and attachment writer's
+migration, layout `0xAD359A08`. It adds `AnimObject`'s cached Phobos firepower
+multiplier and attached-animation position mode. Every earlier world converts
+with a multiplier of `1.0` and the `default` position mode. On load, an
+attached animation rederives its position mode from its current type while
+Phobos plays; without Phobos the cached position returns to `default` and the
+multiplier to `1.0`, and an invoker absent from the entity table is cleared
+while its house stays.
+
+The `phobos-anim-crater-detached-report` fixture is the
+`phobos-mind-control-threat-delay` world converted through the Phobos anim
+crater ore destruction and detached report writer's migration, layout
+`0xE42D2EFF`. It adds `AnimTypeReferences::detached_report`, the resolved
+independent `AnimTypeExt::DetachedReport` sound cue. Every earlier world
+converts with `None`, no detached cue.
+
+The `phobos-anim-weapon-attach-and-crater-detached` fixture is the
+`phobos-anim-weapon-attach` world converted through the combined Phobos anim
+writer's migration, layout `0xB77BFB4D`. It carries both the attach fields and
+`detached_report`; every earlier world fills the missing field with its default.
+It was the current writer's frozen player save until the Kratos layout added a
+field.
+
+The `phobos-shield-transfer-state` fixture is the
+`phobos-anim-weapon-attach-and-crater-detached` world converted through the
+shield transfer-state writer's migration, layout `0xECAC4C4A`. It adds
+`ShieldState::attached` (true for shields applied by `Shield.AttachTypes`,
+false for innate `ShieldType=` shields) and `Seldom::saved_shield`, which parks
+a live shield while a type conversion target has no shield. Every earlier world
+fills `attached` with `true`, matching the old writer's hardcoded transfer
+answer, and parks no shield. It was the current writer's frozen player save
+until the Kratos layout added a field.
+
+The `kratos-aircraft-pitch` fixture is the `phobos-shield-transfer-state` world
+converted through the Kratos aircraft-attitude writer's migration, layout
+`0xE752322A`. It adds the optional `GameEntity::kratos_aircraft_attitude`
+record storing a voxel Fly aircraft's pitch, target, location and type id.
+Every earlier world converts with the option absent; the record is also hashed
+into world state when active. It was the last frozen save converted by hand.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
@@ -371,6 +544,13 @@ serialize their type families from a HashMap. Two independent writes put
 Animation first in one file and Vehicle first in the other. Their headers,
 rules hashes and restored results matched. `SHA256SUMS` identifies the
 specific bytes frozen for the tests.
+
+The `units` case holds four objects written by the v0.4.9 release commit: a
+mind controller with the enemy APC it captured, and a cloakable tank ordered
+to attack an enemy vehicle. The ordinary worlds hold no object, so this save
+is the one that shows how that release stored its objects: manager records in
+the envelope, not on each object. The writer and the desktop loading test
+check the capture, the cloak and the order before and after the next tick.
 
 The `commander` case uses the game's compressed save format for a partially paid
 APC in Brutal VERA's vehicle queue.

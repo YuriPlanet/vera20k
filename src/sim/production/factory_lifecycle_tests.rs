@@ -7,11 +7,10 @@ use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::world::encode_production_record;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::retain_process_state_for_load;
-use crate::sim::world::rng_state;
 use crate::sim::{intern::InternedId, rng::SimRng, world::Simulation};
 
 pub(super) use super::lifecycle_fixture::{
-    held_id, manager_ini, manager_rules, prerequisite_loss_cancellation_fixture, world, world_with,
+    held_id, manager_ini, manager_rules, world, world_with,
 };
 
 fn capture_offline_structure(
@@ -759,14 +758,7 @@ fn restore_accepts_a_queued_tail_left_by_a_refused_start_next() {
         .unwrap();
     assert!(factory.object.is_none());
     assert_eq!(factory.queue.len(), 1);
-    super::validate_restored_factory_state(
-        &sim.substrate.entities,
-        &sim.substrate.slave_managers,
-        &sim.interner,
-        &sim.production,
-        rules,
-    )
-    .unwrap();
+    sim.validate_restored_factory_state(rules).unwrap();
 }
 
 /// Execute the callback boundary separately from sale crew/animation. The

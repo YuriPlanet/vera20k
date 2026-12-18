@@ -36,6 +36,12 @@ pub fn run_skirmish_menu_pick(
                 process_assets,
             );
         }
+        MenuPick::Team(TeamTool::AiStartsInOrder) => {
+            crate::ui::skirmish_shell::fill_computer_starts(
+                skirmish_shell,
+                maps.catalog().shell_maps(),
+            );
+        }
         MenuPick::Team(TeamTool::Colors) => {
             let listed = rules
                 .map(crate::ui::team_tools::listed_hues)
@@ -60,7 +66,10 @@ pub fn run_skirmish_menu_pick(
             );
         }
         MenuPick::Seats(action) => skirmish_seat_action(skirmish_shell, maps, action),
-        MenuPick::Profile(_) | MenuPick::CustomizeProfiles => {}
+        MenuPick::Profile(_)
+        | MenuPick::CustomizeProfiles
+        | MenuPick::CopilotOff
+        | MenuPick::Copilot(_) => {}
     }
     platform.window.request_redraw();
 }

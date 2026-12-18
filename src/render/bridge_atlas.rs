@@ -1,6 +1,6 @@
 //! CellClass overlay shadow stencils and high-bridge bodies.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::pal_file::Palette;
@@ -10,7 +10,9 @@ use crate::render::batch::{BatchRenderer, BatchTexture};
 use crate::render::cell_window::ArtExtent;
 use crate::render::overlay_atlas::{OverlaySpriteEntry, stored_frame_offset};
 use crate::rules::effect_asset_catalog::load_overlay_shape;
-use crate::rules::overlay_types::{OverlayTypeFlags, OverlayTypeRegistry, is_high_bridge_index};
+use crate::rules::overlay_types::{
+    OverlayId, OverlayTypeFlags, OverlayTypeRegistry, is_high_bridge_index,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BridgeFrameKind {
@@ -90,7 +92,7 @@ pub fn is_high_bridge_body_name(name: &str) -> bool {
 /// setters by numeric OverlayType index, so a layered rules file may retain
 /// high-bridge semantics under a noncanonical art name. Canonical names remain
 /// accepted for the established destroy-band cells written by bridge runtime.
-pub fn is_high_bridge_body_identity(overlay_id: u8, name: &str) -> bool {
+pub fn is_high_bridge_body_identity(overlay_id: OverlayId, name: &str) -> bool {
     is_high_bridge_index(overlay_id) || is_high_bridge_body_name(name)
 }
 
@@ -99,7 +101,7 @@ pub fn is_high_bridge_body_identity(overlay_id: u8, name: &str) -> bool {
 /// 0xED/0xEE from the ramp family and direction (`sim::bridge_state::
 /// ramp_repair`), and a crate image may name one, so map-authored cells alone
 /// do not bound the set; gamemd loads every OverlayType's image.
-fn needed_bridge_body_names(overlay_names: &BTreeMap<u8, String>) -> HashSet<&str> {
+fn needed_bridge_body_names(overlay_names: &BTreeMap<OverlayId, String>) -> HashSet<&str> {
     overlay_names
         .iter()
         .filter(|&(&overlay_id, name)| is_high_bridge_body_identity(overlay_id, name))
@@ -116,7 +118,7 @@ pub fn build_bridge_atlas(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     batch: &BatchRenderer,
-    overlay_names: &BTreeMap<u8, String>,
+    overlay_names: &BTreeMap<OverlayId, String>,
     asset_manager: &AssetManager,
     theater_palette: &Palette,
     unit_palette: &Palette,
@@ -134,7 +136,9 @@ pub fn build_bridge_atlas(
     // Tactical CellContent6D6D10 at6D70BC..6D719F admits every stored
     // overlay with a nonempty shadow rect, including ordinary rocks. Original
     // GetShadowRect47FDE0 / DrawOverlayShadow47F510 have no Wall filter.
-    let names: HashSet<_> = overlay_names.values().collect();
+    // Stable positions on the page keep fractional zoom from sampling
+    // different bridge texels between launches.
+    let names: BTreeSet<_> = overlay_names.values().collect();
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let mut rendered = Vec::new();
     // The browser build's: bodies cropped to their drawn texels and sprites
@@ -181,12 +185,13 @@ pub fn build_bridge_atlas(
         } else {
             theater_palette
         };
-        let mut keys = HashSet::new();
+        // Each (kind, frame) occurs once. Preserve that order for the pack.
+        let mut keys = Vec::new();
         if body_names.contains(name.as_str()) {
             // DrawOverlay47F6A0 passes the body frame to CC_Draw_Shape;
             // GetFrameBounds69E7E9 bounds it by the whole SHP count.
             for frame in 0..shp.frames.len().min(256) {
-                keys.insert(BridgeAtlasKey {
+                keys.push(BridgeAtlasKey {
                     name: name.clone(),
                     frame: frame as u16,
                     kind: BridgeFrameKind::Body,
@@ -206,7 +211,7 @@ pub fn build_bridge_atlas(
             (shp.frames.len() - shp.frames.len() / 2).min(256)
         };
         for frame in 0..frame_count {
-            keys.insert(BridgeAtlasKey {
+            keys.push(BridgeAtlasKey {
                 name: name.clone(),
                 frame: frame as u16,
                 kind: BridgeFrameKind::Shadow,

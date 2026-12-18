@@ -6,91 +6,85 @@ lang: en
 
 # Play Profiles
 
-Play Profiles let you bundle your preferred Skirmish rules, per-superweapon limits,
-HUD and widget toggles, visual and control preferences, and which controls appear in
-the Skirmish **Game Options** box into named presets you can switch between or share.
+Choose a **Profile** from the dropdown in **Options** or **Skirmish**.
+The name on the dropdown shows which profile is active. Point at a choice to
+see what it includes. The menus update as soon as you select it.
 
-## Opening and switching Play Profiles
+| Choose | What you see |
+| --- | --- |
+| **Basic** (default) | Everyday display, language, sound and gameplay settings. Skirmish opens with a compact setup screen. |
+| **Advanced** | All available controls, including hardware settings, General, Enhancements, Experimental, Extensions, Skirmish team tools, saved setups, Game Options and extra in-game tabs. |
 
-- **Quick switch in Skirmish:** use the **Profile** dropdown right on the Skirmish
-  setup screen (`Profile: Default`) to switch profiles in two clicks, or pick
-  **Customize Profiles…** at the bottom of the dropdown to jump straight to the
-  Profiles screen (clicking **Back** returns to Skirmish).
-- **From Options:** open **Options → Profiles** on the main menu to switch, copy,
-  customize, or share Play Profiles.
+Switching between the two built-in menus keeps your settings and match rules.
+Opening Advanced does not enable cheats, automation or experimental features.
+In Basic, **Game Options** still appears when a match rule or superweapon limit
+differs from its expected value, so you can inspect or undo the change.
 
-## Built-in profiles
+## Editing a profile
 
-Three starter profiles are always available:
+Open **Options → Profiles** or **Customize Profiles…** in Skirmish. The
+editor opens on your active profile. The **Editing** dropdown lets you look
+at another profile without switching to it. Choose **Use Profile** when
+you want to apply it.
 
-- **Default** (`default`): your normal `VERA.INI` base layer with a streamlined
-  11-control Skirmish Game Options box (keeping **Tech Level**, **Superweapon Limit**,
-  and the per-superweapon **Superweapons** page tucked away unless enabled or modified).
-  Ordinary changes you make in Options or Skirmish stay in `VERA.INI`; you can
-  customize its Skirmish menu or add explicit overrides in **Customize**, click **Copy
-  Profile** while it is active to snapshot your current non-default settings into a new
-  custom profile, or click **Reset Default** twice to restore standard Skirmish and
-  Default settings.
-- **Classic YR** (`classic-yr`): a read-only preset tuned for original Red Alert 2:
-  Yuri's Revenge gameplay (original pathfinding, original AI, no extra upgrade crates
-  or terrain deformation) with a compact 5-control Skirmish Game Options box.
-- **Skirmish Sandbox** (`skirmish-sandbox`): a read-only preset for chaotic offline
-  Skirmish matches (high superweapon and upgrade crate limits, extra upgrade crates,
-  terrain deformation, cheat codes, auto repair, building production queue, and all
-  16 Skirmish Game Options controls pinned).
+Search for a setting or scroll through the list. Click the part you want
+to change.
 
-Editing a read-only built-in profile in **Customize** — or changing a Skirmish Game
-Option or an Options setting owned by the active preset — automatically forks it into a
-uniquely named writable copy so the built-in preset stays intact. Closing Game Options
-without changing anything never creates a copy, and customizing an inactive preset
-creates that copy without switching away from your currently active profile. You can
-also click **Copy Profile** at any time to duplicate any profile, rename custom
-profiles directly from the list, and confirm **Delete** / **Reset Default** with a
-deliberate second click.
+| Column | What it does |
+| --- | --- |
+| **Setting** | Select the row to read what the setting does. |
+| **In menus** | Click **Shown** or **Hidden** to change whether the control appears. A group count like **3/5** means three controls are visible. Click the count to show or hide the group. |
+| **Value** | Click to switch a setting on or off, or advance through its choices. Right-click a value to step back. An asterisk marks a value saved in this profile. |
 
-## Sparse switching and safety rules
+For example, find **Fog of War** and click **Shown** to hide the control
+while keeping its current value. Click **On** or **Off** to change the rule
+itself. Blank cells mean the profile has no separate control in that column.
+Some settings only affect your own display or controls. Match rules apply to
+Skirmish and can also supply defaults when hosting a room.
 
-- **Personal settings stay intact and profiles stay clean:** every profile is a pure
-  sparse overlay backed by a local pre-override baseline (`_baseline.json`). Switching
-  profiles never copies unrelated personal settings into outgoing profiles (so **Share**
-  only exports keys explicitly in that profile). Whenever an active profile overrides a
-  setting, your previous personal value is stored locally and automatically restored
-  when you switch to a profile that does not override it (or delete / unset that
-  override).
-- **Active rules are never hidden silently:** if a Skirmish Game Option (or any
-  per-superweapon limit) has a non-default live value, Skirmish **Game Options**
-  automatically surfaces that control even when the profile hides it, so non-standard
-  rules remain visible before you start a match.
+Edits save immediately. Editing Basic, Advanced or a mod preset creates a
+personal copy on the first change. If the preset was active, its copy becomes
+active. Editing an inactive copy leaves the current game alone.
 
-## Customizing settings and Skirmish visibility
+**Copy Profile** on active Basic or Advanced records your current non-default
+portable settings and menu choices. You can rename, share, import or delete
+custom profiles. VERA20k keeps previous personal values locally in
+`_baseline.json` and restores them when you switch to a profile without
+those overrides. The profile selector, language and keyboard settings remain
+accessible. Android also keeps touch controls available.
 
-Choose **Customize** on any profile to open two simple, single-click views:
+### Keyboard shortcuts
 
-- **Skirmish Menu:** lists every Skirmish Game Options control on one screen with clear
-  **Shown** / **Hidden** labels. Hover any row to read its description, and single-click
-  any item (or press **Enter** / **Space**) to show or hide it in Skirmish **Game
-  Options**. When pinned controls span multiple pages (or include **Superweapon Limit**
-  with its dedicated final **Superweapons** page), Game Options paginates automatically
-  with **Previous** / **Next**, the **Left** / **Right** / **Page Up** / **Page Down**
-  keys, and the mouse wheel.
-- **Settings:** lists portable gameplay, HUD, visual, and control settings. Settings
-  explicitly set by this profile are highlighted with `*`, while settings the profile
-  leaves untouched appear muted (**Unchanged** on inactive profiles, or your current
-  live value on the active profile). The footer notes whether each setting affects your
-  local screen/controls or Skirmish & hosted rooms. Type in the search bar or click
-  **Filter: All** to filter by group (**Skirmish**, **HUD**, **Visuals**,
-  **Controls**). Click (or press **Enter** / **Space** / **Right Arrow**) to step
-  forward, right-click (or press **Left Arrow**) to step backward, and press
-  **Backspace** or **Delete** on a selected row to remove an override from the profile
-  (restoring your pre-override value if active). Up/Down and Page Up/Down move through
-  the list even while typing; press **Tab** to switch focus between the search bar and
-  the list, and press **Esc** to clear an active search before leaving Customize.
+- **Ctrl+F** or **Cmd+F** focuses search. **Tab** switches between the input
+  and the list. **Esc** clears a search or cancels an open dropdown.
+- **F4** opens the profile picker. Use the arrow keys and **Enter** to choose.
+- **Up**, **Down**, **Page Up**, **Page Down**, **Home** and **End** move
+  through the settings list.
+- **Space** toggles visibility where available. **Enter** and **Right Arrow**
+  advance a value. **Left Arrow** steps back.
+- **Delete** or **Backspace** on a selected row clears its saved value.
+  An active profile restores your previous value. If there is no override,
+  a modified active value returns to its standard setting.
 
 ## Portable vs. global settings
 
-Only explicitly allowlisted gameplay, HUD, visual, and control preferences live inside
-a Play Profile. Machine-local and account settings always stay global in `VERA.INI` and
-`Account.json` and are never exported into or overwritten by an imported profile:
+**Right-Click Orders**, **Mouse Wheel Zoom**, **Mouse Wheel Unit Queue**,
+**Shift-Click Batch Queue** and **Widescreen Menus** each have one setting
+across profiles. Change them in **Options**. In the profile editor, use
+**In menus** to show or hide each control. Its **Value** cell stays empty.
+Hiding a control leaves its behavior unchanged.
+
+The **Zoom** level is also global and stays available on the main Options
+screen. Mouse Wheel Zoom determines whether you can zoom with the wheel.
+If a profile shows individual mouse controls and hides the Enhancements
+page, those controls appear under **UI Options** on the main screen.
+
+Older profiles and share codes keep their menu choices. The game ignores
+any saved values for these five preferences and keeps your current settings.
+Color Vision, Team Color Strength, Original 4:3 Shape and Smooth Online Menus
+can still have different values in each profile.
+
+Other global settings stay in `VERA.INI` and `Account.json`. They include
 
 - Game, settings, and install folders (`GameDir`, `SettingsDir`, `InstallDir`,
   `InstallId`).
@@ -109,7 +103,7 @@ using the same JSON v1 format (export or copy any `<slug>.veraprofile.json` from
 
 - **Automatic activation on first launch:** the first time you launch a mod that ships
   `veraprofile.json`, VERA20k automatically activates its preset (`mod-default`) and
-  places it at the top of the Skirmish **Profile** dropdown and **Options → Profiles**.
+  places it at the top of both **Profile** dropdowns and **Options → Profiles**.
 - **Per-mod memory & clean return to vanilla:** VERA20k remembers your chosen Play
   Profile separately for vanilla and for each mod. Switching back to **No mod** (or to
   another mod) automatically reverts the outgoing mod's overrides back to your personal
@@ -123,25 +117,51 @@ using the same JSON v1 format (export or copy any `<slug>.veraprofile.json` from
   account, display/audio devices, language, hotkeys, or `veraui.ini` through it. It is
   also client-only and excluded from multiplayer mod file digests.
 
+## Longer production queues
+
+In offline **Skirmish**, select **Advanced → Game Options → Longer Queues**.
+Choose 50, 100, 250, 500 or 1,000 orders per queue, including the active build.
+For example, 50 lets you train one unit and line up 49 more. Turn on
+**Building Production Queue** separately to queue structures. With
+[per-factory queues](multi-factory-production.md), each factory contributes
+its own capacity.
+
+**Off** (the default) keeps the game’s limit. A mod that disables queuing or
+already allows more keeps its setting. Map and mode overrides still apply.
+The profile saves the selected total as `ProductionQueueLimit` under `[VERA]`
+in `VERA.INI`, with 0 for Off. This choice leaves campaign and multiplayer
+rules and the Shift-click batch size unchanged.
+
 ## Online and multiplayer matches
 
 Local HUD, widget, visual, and control preferences from your active Play Profile apply
 everywhere, including online matches. Skirmish rule settings apply to offline Skirmish;
 the shared `[VERA]` rule keys (`SuperweaponLimit`, `TerrainDeformation`,
-`BuildingProductionQueue`, and `FixOriginalBugs`) also seed the initial defaults when
+`BuildingProductionQueue`, `FixOriginalBugs`, and `UnitRebalance`) also seed the initial defaults when
 you host a LAN or custom online room (where the host can adjust them in Room Game
 Options). Quick Match always uses standardized rules.
 
 ## Files and share codes
 
-- **Active profile key:** `VERA.INI` stores `[VERA] ActiveProfile=` (default
-  `default`).
+The `[VERA]` section of `VERA.INI` stores the choice in `ActiveProfile`.
+An empty value or `default` selects Basic. The built-in Advanced profile uses
+`@advanced`, so a saved file called `advanced.veraprofile.json` remains distinct.
+
+On upgrade, a previous Full menu preference selects Advanced if you were using
+Default. If you had customized Default, Basic retains those overrides.
+**Reset Basic** clears them after confirmation. If that profile is active,
+it also restores the standard Skirmish rules.
+
+Named profiles take priority. If Classic YR or Skirmish Sandbox was
+active, it remains available until you switch away. Choose **Copy Profile**
+before switching to keep a copy in the list.
+
 - **Storage folder:** custom profiles are stored as JSON files at
   `<settings_dir>/PlayProfiles/<slug>.veraprofile.json`. (This folder is separate from
   `Profiles/`, which VERA20k uses for portable `VERA.INI` install links.)
 - **Sharing (`VP1-…`):** click **Share** to copy a compact `VP1-…` share code
   (deflate-compressed JSON with a 32-bit checksum encoded in URL-safe base64). Click
-  **Import** (or press Ctrl+V / Cmd+V in the profile list) to import either a `VP1-…`
+  **Import** (or press Ctrl+V / Cmd+V outside the text field) to import either a `VP1-…`
   share code or raw `.veraprofile.json` text from the clipboard (desktop builds).
 - **Per-superweapon limits:** profiles may include `"superweapon_limits"` mapping
   superweapon IDs to counts (`0`–`20`), matching the **Superweapons** page in Skirmish
@@ -170,13 +190,19 @@ Options). Quick Match always uses standardized rules.
     "NukeSpecial": 3
   },
   "visible": {
-    "skirmish_game_options": [
-      "SuperweaponLimit",
-      "TechLevel",
-      "ExtraUpgradeCrates",
-      "TerrainDeformation",
-      "AutoRepair"
+    "groups": ["match-options", "lobby-tools"],
+    "show": [
+      "skirmish:SuperweaponLimit",
+      "skirmish:ExtraUpgradeCrates",
+      "options:ShiftQueue",
+      "battle:EditLayout"
+    ],
+    "hide": [
+      "lobby:SeatMenu"
     ]
   }
 }
 ```
+
+Legacy v1 `"skirmish_game_options"` and `"options_menu"` arrays are still accepted on
+import and mapped into `"show"` (`skirmish:<Key>` / `options:<Key>`).

@@ -86,7 +86,7 @@ fn a_selected_mobile_shield_background_keeps_its_pipbrd_binding() {
         .seldom
         .discovery
         .set_owned_by_current_house_for_test(true);
-    entity.seldom.selection.set_selected_for_test(true);
+    sim.entities_mut_for_test().set_selected_for_test(id, true);
     // The held constructor binds the shield but deliberately skips Unlimbo's
     // Display submission. Establish that drawing prior for this consumer test.
     sim.resubmit_entity_display_for_test(id);
@@ -334,7 +334,7 @@ fn native_self_heal_draw_fault_order() {
             5,
             false,
         );
-        entity.seldom.selection.set_selected_for_test(true);
+        hot.set_selected_for_test(true);
         entity
             .seldom
             .discovery
@@ -634,10 +634,7 @@ fn native_building_status_labels(fixture: &'static str) {
                     y: xyz[1],
                     z: xyz[2],
                 });
-                entity
-                    .seldom
-                    .selection
-                    .set_selected_for_test(actor["selected"].as_bool().unwrap());
+                hot.set_selected_for_test(actor["selected"].as_bool().unwrap());
                 let status = hot.status_mut_for_test();
                 status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
                 status
@@ -1080,10 +1077,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                 if let Some(repairing) = actor["repairing"].as_bool() {
                     crate::sim::arena_fixture::install_status_repair(&mut entity, repairing);
                 }
-                entity
-                    .seldom
-                    .selection
-                    .set_selected_for_test(actor["selected"].as_bool().unwrap());
+                hot.set_selected_for_test(actor["selected"].as_bool().unwrap());
                 entity.seldom.discovery.set_owned_by_current_house_for_test(
                     actor["owned_by_current_house"].as_bool().unwrap_or(true),
                 );
@@ -1107,7 +1101,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                             .unwrap_or(false)
                             .then_some(owner),
                     );
-                    entity.seldom.disguise = Some(disguise);
+                    *entity.disguise_mut_for_test() = disguise;
                 }
                 let cell = ((xyz[0] / 256) as u16, (xyz[1] / 256) as u16);
                 if let Some(bits) = input["cell_bits"].as_u64() {
@@ -1176,7 +1170,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                         "{} original CountDockedSpawns6B7D50",
                         row["name"]
                     );
-                    entity.set_spawn_manager_for_test(Box::new(manager));
+                    sim.install_spawn_manager_for_test(entity.stable_id(), manager);
                 }
                 if object.passengers > 0 || object.max_number_occupants > 0 {
                     use crate::sim::passenger::{PassengerCargo, PassengerRole};
@@ -1288,7 +1282,6 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                 let mut status_miner = None;
                 if actor.get("ore_bales").is_some() || actor.get("gem_bales").is_some() {
                     status_miner = Some(crate::sim::arena_fixture::install_status_miner_cargo(
-                        &entity,
                         object,
                         rules,
                         actor["ore_bales"].as_u64().unwrap_or(0) as usize,
@@ -1344,6 +1337,9 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     .lifecycle_mut_for_test()
                     .set_in_limbo_for_test(false);
                 sim.entities_mut_for_test().insert_pair((entity, hot));
+                if let Some(miner) = status_miner {
+                    sim.install_miner_record_for_test(id, miner);
+                }
                 sim.resubmit_entity_display_for_test(id);
                 if let Some(start) = actor["bomb_start_frame"].as_i64() {
                     // Drawing-consumer prior established by native Attach.
@@ -1993,6 +1989,9 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                             scale: scale.clone(),
                             group_rectangles: 0..0,
                             group_text: 0..0,
+                            health_text_rectangles: 0..0,
+                            health_text_text: 0..0,
+                            health_text_shapes: None,
                             digital_text: Vec::new(),
                             digital_shapes: Vec::new(),
                             talk_bubble: None,

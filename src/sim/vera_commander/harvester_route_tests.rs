@@ -333,10 +333,9 @@ fn harvesters_setting_out_together_split_a_small_gem_field() {
     );
 }
 
-/// The fields read for a think stand for `FIELD_FRAMES`: ore that appears
-/// meanwhile counts from the first think after.
+/// A fresh trip weighs the fields from the turn on which the miner sets out.
 #[test]
-fn the_fields_are_read_again_after_field_frames() {
+fn a_new_trip_sees_new_gems_before_the_next_expansion_survey() {
     let rules = rules();
     let (mut sim, owner) = arena(&rules, &[ORE], &[], &[]);
     harvester(
@@ -383,7 +382,8 @@ fn the_fields_are_read_again_after_field_frames() {
         &mut routes,
     );
     assert_eq!(cached.len(), 1, "{cached:?}");
-    assert!(near(cached[0].1, ORE), "the fields it read: {cached:?}");
+    assert_eq!(cached[0].0, next);
+    assert!(near(cached[0].1, GEMS), "the new field: {cached:?}");
     let last = harvester(
         &mut sim,
         &rules,
@@ -1069,11 +1069,9 @@ fn a_field_is_unsafe_for_each_danger_by_its_own_rule() {
     assert_eq!(threats(&[], &old), None, "seen too long ago");
 }
 
-/// An enemy start place it has not seen is the enemy's doorstep too; once
-/// seen with no enemy building known by it, it is not. Nor is it once a
-/// building of every enemy is known elsewhere: the start place is empty.
+/// The map marks start places even when there is no base there.
 #[test]
-fn an_unseen_enemy_start_is_the_enemys_doorstep() {
+fn an_empty_start_place_is_not_an_enemy_base() {
     let rules = rules();
     let (sim, owner) = arena(&rules, &[], &[], &[]);
     let profiles = model::Profiles::new(sim.interner(), &rules);
@@ -1083,14 +1081,14 @@ fn an_unseen_enemy_start_is_the_enemys_doorstep() {
     let mut memory = view::Memory::default();
     assert_eq!(
         Threats::read(&view, &memory, &profiles, &[]).danger(&gems),
-        Some(Danger::Doorstep)
+        None
     );
     assert_eq!(
         Threats::read(&view, &memory, &profiles, &[]).danger(&square(ORE, 11, 25)),
         None,
         "its own start place, first, is no doorstep"
     );
-    memory.seen_starts.push((GEMS.0 + 14, GEMS.1));
+    view.remember(&mut memory);
     assert_eq!(
         Threats::read(&view, &memory, &profiles, &[]).danger(&gems),
         None
@@ -1098,13 +1096,12 @@ fn an_unseen_enemy_start_is_the_enemys_doorstep() {
 
     let enemy = sim.interner().get("Americans").unwrap();
     assert_eq!(view.enemies, [enemy]);
-    memory.seen_starts.clear();
     memory.objects.insert(
         1,
         Remembered {
             owner: enemy,
             type_id: sim.interner().get("GACNST").unwrap(),
-            cell: (58, 58),
+            cell: (GEMS.0 + 14, GEMS.1),
             hp: 1000,
             seen: 1,
             building: true,
@@ -1114,8 +1111,8 @@ fn an_unseen_enemy_start_is_the_enemys_doorstep() {
     );
     assert_eq!(
         Threats::read(&view, &memory, &profiles, &[]).danger(&gems),
-        None,
-        "its one enemy's base is known"
+        Some(Danger::Doorstep),
+        "an actual enemy building threatens the field"
     );
 }
 
@@ -1345,7 +1342,7 @@ fn read_fields_skips_outside_playfield_and_structural_bridge_cells() {
 }
 
 #[test]
-fn unseen_shrouded_gems_are_not_peeked_until_explored() {
+fn shrouded_gems_are_known_before_exploration() {
     let rules = rules();
     // GEMS at (30, 31) sits 22 cells from GACNST (8, 30), outside stock 11-cell
     // sight. Mark only ORE explored first so GEMS remain shrouded.
@@ -1371,8 +1368,8 @@ fn unseen_shrouded_gems_are_not_peeked_until_explored() {
     assert_eq!(orders.len(), 1, "{orders:?}");
     assert_eq!(orders[0].0, first);
     assert!(
-        near(orders[0].1, ORE),
-        "must not peek unseen shrouded gems at {GEMS:?}: {orders:?}"
+        near(orders[0].1, GEMS),
+        "use the richer field even under shroud: {orders:?}"
     );
 
     // Once scouted/explored, the next harvester routes to GEMS after the
@@ -1657,7 +1654,7 @@ fn routes_trips_clears_when_empty_harvester_leaves_search_ore() {
 }
 
 #[test]
-fn fog_of_war_and_hostile_gap_block_out_of_sight_ore() {
+fn fog_of_war_and_hostile_gaps_do_not_hide_ore() {
     use crate::sim::arena_fixture::clear_ground_ini;
     let text = format!(
         "[AI]\nBuildConst=GACNST\nBuildRefinery=GAREFN\nBuildWeapons=GAWEAP\n\
@@ -1668,7 +1665,7 @@ fn fog_of_war_and_hostile_gap_block_out_of_sight_ore() {
          [Warheads]\n0=AP\n\
          [GACNST]\nStrength=1000\nCost=3000\nSight=40\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
          [GAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nRefinery=yes\nTechLevel=1\nFoundation=3x3\n\
-         [GAGAP]\nStrength=600\nCost=1000\nSight=5\nPowered=no\nOwner=Americans\nGapGenerator=yes\nGapRadiusInCells=8\n\
+         [GAGAP]\nStrength=600\nCost=1000\nSight=5\nPowered=no\nOwner=Americans\nGapGenerator=yes\nGapRadiusInCells=24\n\
          [HARV]\nStrength=1000\nCost=1400\nSpeed=4\nSight=4\nHarvester=yes\nOwner=Americans,Russians\nTechLevel=1\n\
          [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n{}",
         tiberium_rules_text()
@@ -1684,8 +1681,6 @@ fn fog_of_war_and_hostile_gap_block_out_of_sight_ore() {
         0,
     );
 
-    // Under Fog of War, previously explored out-of-sight GEMS cannot be peeked;
-    // the harvester routes to in-sight ORE instead.
     sim.session_mut_for_test()
         .game_options_mut_for_test()
         .fog_of_war = true;
@@ -1699,16 +1694,14 @@ fn fog_of_war_and_hostile_gap_block_out_of_sight_ore() {
     );
     assert_eq!(fow_orders.len(), 1, "{fow_orders:?}");
     assert!(
-        near(fow_orders[0].1, ORE),
-        "Fog of War must not read out-of-sight gems: {fow_orders:?}"
+        near(fow_orders[0].1, GEMS),
+        "the commander knows distant gems under fog: {fow_orders:?}"
     );
 
-    // With Fog of War off, a hostile Gap Generator covering GEMS still hides
-    // explored GEMS from HarvesterRoute=.
     sim.session_mut_for_test()
         .game_options_mut_for_test()
         .fog_of_war = false;
-    sim.spawn_object("GAGAP", "Americans", GEMS.0 + 4, GEMS.1, 0, &custom_rules)
+    sim.spawn_object("GAGAP", "Americans", GEMS.0 + 20, GEMS.1, 0, &custom_rules)
         .unwrap();
     let gap_orders = sent(
         &sim,
@@ -1720,8 +1713,23 @@ fn fog_of_war_and_hostile_gap_block_out_of_sight_ore() {
     );
     assert_eq!(gap_orders.len(), 1, "{gap_orders:?}");
     assert!(
-        near(gap_orders[0].1, ORE),
-        "hostile Gap Generator must hide explored gems: {gap_orders:?}"
+        near(gap_orders[0].1, GEMS),
+        "the distant gap does not hide gems: {gap_orders:?}"
+    );
+
+    sim.spawn_object("GAGAP", "Americans", GEMS.0 + 4, GEMS.1, 0, &custom_rules)
+        .unwrap();
+    let unsafe_orders = sent(
+        &sim,
+        &custom_rules,
+        owner,
+        &tuning(true),
+        &mut explored_state(),
+        &mut Routes::default(),
+    );
+    assert!(
+        unsafe_orders.is_empty(),
+        "both fields are near the enemy base"
     );
 }
 
@@ -1839,7 +1847,37 @@ fn weeder_is_ignored_and_best_none_sets_reorder_backoff() {
 }
 
 #[test]
-fn shared_raw_ore_cache_preserves_original_scan_frame() {
+fn the_shared_survey_drops_an_exhausted_expansion_field() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[], &[GEMS], &[]);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let scan = super::OreScan::default();
+    let mut army = CommanderState::default().army;
+    let mut view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    view.frame = 1_000;
+    scan.survey(&sim, &rules, &view, &mut army);
+    assert_eq!(army.ore, [GEMS]);
+
+    let grid = sim.overlay_grid_mut_for_test().as_mut().unwrap();
+    for y in GEMS.1 - 2..=GEMS.1 + 2 {
+        for x in GEMS.0 - 2..=GEMS.0 + 2 {
+            grid.set_overlay_data(x, y, 0);
+        }
+    }
+    view.frame += FIELD_FRAMES - 1;
+    let next = super::OreScan::default();
+    next.survey(&sim, &rules, &view, &mut army);
+    assert_eq!(army.ore, [GEMS]);
+    assert_eq!(army.ore_frame, 1_000);
+    assert!(next.0.get().is_none());
+    view.frame += 1;
+    next.survey(&sim, &rules, &view, &mut army);
+    assert!(army.ore.is_empty());
+    assert_eq!(army.ore_frame, view.frame);
+}
+
+#[test]
+fn houses_share_clustered_ore_for_one_think() {
     let rules = rules();
     let (mut sim, owner) = arena(&rules, &[ORE], &[], &[]);
     harvester(
@@ -1851,21 +1889,20 @@ fn shared_raw_ore_cache_preserves_original_scan_frame() {
         0,
     );
     let profiles = model::Profiles::new(sim.interner(), &rules);
-    let mut raw_ore = Some((1_000_u32, super::read_raw_ore(&sim, &rules)));
+    let raw_ore = super::OreScan::default();
+    let fields = raw_ore.read(&sim, &rules).fields.as_ptr();
     let mut routes = Routes::default();
     let mut groups = Vec::new();
     let mut log = Vec::new();
-    set_frame(&mut sim, 1_000 + FIELD_FRAMES - 1);
+    set_frame(&mut sim, 1_000);
     let state = explored_state();
-    let view = view::View::read_with_memory(
+    let view = view::View::read(
         &sim,
         &rules,
         &profiles,
         owner,
         false,
-        false,
-        Some(&state.memory),
-    )
+        false)
     .unwrap();
     super::route(
         &sim,
@@ -1874,16 +1911,12 @@ fn shared_raw_ore_cache_preserves_original_scan_frame() {
         &state.memory,
         &profiles,
         &mut routes,
-        &mut raw_ore,
+        &raw_ore,
         &|_, _| false,
         &mut groups,
         &mut log,
     );
-    assert_eq!(
-        routes.cached_fields_frame_for_test(),
-        Some(1_000),
-        "staggered house reusing shared raw_ore must stamp the original scan frame"
-    );
+    assert_eq!(raw_ore.read(&sim, &rules).fields.as_ptr(), fields);
 }
 
 #[test]
@@ -1993,4 +2026,70 @@ fn why_lost_matches_target_field_within_loss_cells() {
         "Why::Lost must fire when losses hit the far end of the same target field: {rerouted:?}"
     );
     assert!(near(rerouted[0].1, ORE), "{rerouted:?}");
+}
+
+#[test]
+fn a_pair_of_tanks_still_makes_a_field_unsafe_when_grouped() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[], &[GEMS], &[]);
+    for x in [46, 31, 32] {
+        sim.spawn_object("HTNK", "Americans", x, 32, 0, &rules)
+            .unwrap();
+    }
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let mut world = view::FrameWorldIndex::default();
+    for grouped in [false, true] {
+        world.rebuild(&sim, &rules, &profiles, grouped);
+        let view =
+            view::View::read_with_index(&sim, &rules, &profiles, owner, false, false, &world)
+                .unwrap();
+        let mut memory = view::Memory::default();
+        view.remember(&mut memory);
+        let threats = Threats::read(&view, &memory, &profiles, &[]);
+        assert_eq!(threats.army.len(), 3);
+        assert_eq!(threats.danger(&square(GEMS, 11, 50)), Some(Danger::Army));
+    }
+}
+
+#[test]
+fn a_mid_survey_load_keeps_the_same_commander_as_uninterrupted_play() {
+    use crate::sim::snapshot::GameSnapshot;
+    use crate::sim::vera_commander::run_vera_commanders;
+    use crate::sim::world::FrameEffects;
+
+    crate::test_fixture::on_game_stack(|| {
+        let rules = rules();
+        let (mut sim, owner) = arena(&rules, &[], &[GEMS], &[]);
+        let think = |sim: &mut Simulation, frame| {
+            set_frame(sim, frame);
+            run_vera_commanders(sim, &rules, &mut FrameEffects::default());
+            sim.houses()[&owner].vera_commander().unwrap().clone()
+        };
+        let first = think(&mut sim, 1);
+        assert_eq!(first.army.ore_frame, 1);
+        assert_eq!(first.army.ore, [GEMS]);
+        set_frame(&mut sim, 10);
+        let terrain = sim.resolved_terrain().unwrap().clone();
+        let speed = sim.terrain_speed_config().clone();
+        let bytes = GameSnapshot::save_validated(&sim, 1, 2, "survey", 0);
+        let mut loaded = GameSnapshot::load(&bytes)
+            .unwrap()
+            .restore_checkpoint_map_for_test(&rules, rules.overlay_registry(), terrain, speed)
+            .unwrap();
+        for world in [&mut sim, &mut loaded] {
+            let grid = world.overlay_grid_mut_for_test().as_mut().unwrap();
+            for y in GEMS.1 - 2..=GEMS.1 + 2 {
+                for x in GEMS.0 - 2..=GEMS.0 + 2 {
+                    grid.set_overlay_data(x, y, 0);
+                }
+            }
+        }
+        for tick in [31, 61, 91] {
+            let continuous = think(&mut sim, tick);
+            let restored = think(&mut loaded, tick);
+            assert_eq!(continuous.army.ore_frame, if tick == 91 { 91 } else { 1 });
+            assert_eq!(continuous.army.ore.is_empty(), tick == 91);
+            assert_eq!(restored, continuous, "at frame {tick}");
+        }
+    });
 }

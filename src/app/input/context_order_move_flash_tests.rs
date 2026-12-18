@@ -29,11 +29,7 @@ fn scene(rules: &RuleSet) -> (Simulation, [u64; 2]) {
         let id = sim
             .spawn_object("MTNK", "Americans", rx, ry, 0, rules)
             .unwrap();
-        sim.entity_mut_for_test(id)
-            .unwrap()
-            .seldom
-            .selection
-            .set_selected_for_test(true);
+        sim.entities_mut_for_test().set_selected_for_test(id, true);
         id
     });
     (sim, tanks)

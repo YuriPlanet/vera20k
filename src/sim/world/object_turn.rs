@@ -25,6 +25,8 @@ use crate::sim::ares_firestorm::ares_foot_firestorm;
 use crate::sim::ares_tiberium::ares_foot_tiberium_heal;
 use crate::sim::cloak_disguise::update_unit_disguise;
 use crate::sim::combat::TargetKind;
+use crate::sim::combat::parasite::ParasiteRelease;
+use crate::sim::combat::world_receiver::{apply_radiation, foot_radiation_dose};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_motion_active;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -32,12 +34,9 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::limpet::wrap_drone_stage;
 use crate::sim::mission::authority::queue_mission;
-use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::begin_track_end_continuation;
 use crate::sim::movement::complete_pending_order;
 use crate::sim::movement::foot_idle_scatter;
-use crate::sim::movement::foot_mark::foot_mark_put;
-use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::foot_path_request_runs;
 use crate::sim::movement::infantry_action::infantry_crash_impact;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
@@ -60,6 +59,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::client_world;
 use crate::sim::world::crash::aircraft_crash_smoke;
+use crate::sim::world::damage_consequences::DamageConsequences;
 use crate::sim::world::follow_ups::has_world_follow_ups;
 use crate::sim::world::idle_sleep::sleep_after_turn;
 use crate::sim::world::lifecycle::lose_projectile_targets;
@@ -87,42 +87,40 @@ use crate::sim::world::world_spawn::entity_object_type;
 /// so large per-tick vectors retain heap capacity across ticks instead of
 /// triggering `malloc`/`madvise` churn every frame. Never serialized or hashed.
 #[derive(Default)]
-pub struct PassScratch {
-    initial_logic: Vec<u64>,
+pub struct PassScratch(Option<Box<PassScratchState>>);
+
+impl Clone for PassScratch {
+    fn clone(&self) -> Self {
+        Self(None)
+    }
+}
+
+#[derive(Default)]
+struct PassScratchState {
     non_entities: Vec<usize>,
     deferred_phase1: Vec<usize>,
     candidates: Vec<movement::parallel_pass::MoveCandidate>,
     bullet_ids: Vec<u64>,
+    stepped_appended_bullets: Vec<u64>,
     anim_ids: Vec<u64>,
+    stepped_appended_anims: Vec<u64>,
     other_non_entities: Vec<u64>,
+    admission: super::parallel_ai::Batch,
+    movement: movement::parallel_pass::MovementScratch,
+    fire: crate::sim::combat::parallel_fire::Batch,
 }
 
-impl Clone for PassScratch {
-    fn clone(&self) -> Self {
-        Self::default()
-    }
-}
-
-impl PassScratch {
+impl PassScratchState {
     fn clear(&mut self) {
-        self.initial_logic.clear();
         self.non_entities.clear();
         self.deferred_phase1.clear();
         self.candidates.clear();
         self.bullet_ids.clear();
+        self.stepped_appended_bullets.clear();
         self.anim_ids.clear();
+        self.stepped_appended_anims.clear();
         self.other_non_entities.clear();
     }
-}
-
-/// Whether this Foot visit reaches the shared body-counter cadence.
-///
-/// An entry-active TubeMovement owns the UnitClass AI call and returns before
-/// FootClass AI. Tube state armed later during an ordinary Foot visit does not
-/// retroactively suppress work already reached by that visit, so only the
-/// entry snapshot belongs in this admission predicate.
-pub(super) fn foot_body_counter_admitted(tube_active_at_entry: bool) -> bool {
-    !tube_active_at_entry
 }
 
 /// `UnitClass::AI` (`0x007360C0`) and `InfantryClass::AI` (`0x0051BAB0`)
@@ -218,7 +216,12 @@ enum TurnStage {
     /// suspends surviving non-tube Foots before their locomotor Process.
     PreMovement { skip_steady_recheck: bool },
     /// Phase 3: post-movement Foot/Class tail, firing, and class suffixes.
-    PostMovement { entered_quiet: bool },
+    PostMovement {
+        entered_quiet: bool,
+        survived: bool,
+        #[cfg(feature = "debug-tools")]
+        debug_before: Option<crate::sim::debug_event_log::DebugObservation>,
+    },
 }
 
 /// A live Foot suspended between Phase 1 (pre-movement AI) and Phase 3
@@ -227,20 +230,6 @@ struct SuspendedFoot {
     candidate: movement::parallel_pass::MoveCandidate,
     #[cfg(feature = "debug-tools")]
     debug_before: Option<crate::sim::debug_event_log::DebugObservation>,
-}
-
-/// How [`visit_live_object`] executes an object slot.
-enum VisitStage {
-    Full,
-    PreMovement {
-        skip_steady_recheck: bool,
-    },
-    PostMovement {
-        entered_quiet: bool,
-        survived: bool,
-        #[cfg(feature = "debug-tools")]
-        debug_before: Option<crate::sim::debug_event_log::DebugObservation>,
-    },
 }
 
 /// What one object's locomotor Process did this turn.
@@ -441,17 +430,17 @@ impl Simulation {
         use crate::rules::locomotor_type::LocomotorKind;
         // A quiet unit is not falling (`world::quiet_units`).
         let quiet = self.quiet(stable_id);
-        let admitted = self
-            .substrate
-            .entities
-            .get_with_status(stable_id)
-            .and_then(|(entity, status)| {
-                let sinking = entity.sinking.is_active();
-                entity.locomotor.as_ref().and_then(|locomotor| {
-                    (!sinking && (quiet || !entity.is_falling_down()) && !status.in_limbo())
-                        .then(|| locomotor.active_kind())
-                })
-            });
+        let admitted =
+            self.substrate
+                .entities
+                .get_with_status(stable_id)
+                .and_then(|(entity, status)| {
+                    let sinking = entity.sinking().is_active();
+                    entity.locomotor.as_ref().and_then(|locomotor| {
+                        (!sinking && (quiet || !entity.is_falling_down()) && !status.in_limbo())
+                            .then(|| locomotor.active_kind())
+                    })
+                });
         let Some(kind) = admitted else {
             return Ok(LocomotorProcess::default());
         };
@@ -757,7 +746,6 @@ impl Simulation {
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.map.resolved_terrain,
                 &sim.map.shared_cell_dummy,
                 &mut sim.map.overlay_grid,
@@ -768,6 +756,7 @@ impl Simulation {
                 false,
                 false,
                 rules,
+                Some(&sim.houses),
             );
             // 0x007195BF..0x007195CF: a parasite is ejected (ExitUnit, no
             // suppression).
@@ -775,9 +764,9 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(stable_id)
-                .and_then(|entity| entity.parasite.eater())
+                .and_then(|entity| entity.parasite().eater())
             {
-                sim.parasite_exit_unit(eater, rules, &mut ctx.effects);
+                sim.parasite_release(eater, ParasiteRelease::Exit, rules, &mut ctx.effects);
             }
             // `0x007195DB` Mark(UP) and `0x007196BF` Mark(DOWN) bracket the
             // relocation: the cell list entry, and a Unit's raw 0x20, leave
@@ -785,20 +774,7 @@ impl Simulation {
             // infantryman's sub-cell bit stays: his Mark reaches no receiver,
             // and the window calls none of its own.
             // ChronoOut plays at the old Location (`0x0071962C`).
-            foot_mark_remove(
-                sim.playfield_bounds(),
-                &mut sim.substrate,
-                &sim.interner,
-                &mut sim.lifecycle_test_events,
-                &mut sim.map.zone_grid,
-                &mut sim.map.path_grid,
-                &sim.map.structure_navigation_cells,
-                &mut sim.map.resolved_terrain,
-                &mut sim.map.overlay_grid,
-                stable_id,
-                rules,
-                overlay_registry,
-            );
+            sim.foot_mark_remove(stable_id, rules, overlay_registry);
             Self::teleport_warp_sound(
                 &mut sim.interner,
                 &sim.substrate,
@@ -818,26 +794,7 @@ impl Simulation {
             sim.teleport_timer_check(stable_id, rules, ctx);
         }
         if teleport_relocating {
-            foot_mark_put(
-                sim.playfield_bounds(),
-                sim.object_placement_scope_depth(),
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.session,
-                &sim.fog,
-                &mut sim.lifecycle_test_events,
-                &mut sim.houses,
-                &mut sim.map.zone_grid,
-                &mut sim.map.path_grid,
-                &sim.map.structure_navigation_cells,
-                &mut sim.map.resolved_terrain,
-                &mut sim.map.overlay_grid,
-                &mut sim.power_states,
-                &sim.trigger_runtime,
-                stable_id,
-                rules,
-                overlay_registry,
-            );
+            sim.foot_mark_put(stable_id, rules, overlay_registry);
         }
         // Teleport Process's warp step (`0x007192F0`), after the relocation.
         // Its `vt+0x480(NULL, 1)` is the owner's class setter
@@ -845,33 +802,7 @@ impl Simulation {
         // Teleport's own Stop_Moving through Foot's null arm.
         if teleport_reached {
             // 0x007197B4: vt+0x480(NULL, 1) before Stop_Moving.
-            assign_null_destination(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                sim.object_placement_scope_depth(),
-                &mut sim.substrate,
-                &mut sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.debug_tools,
-                &mut sim.scenario_rng,
-                &sim.fog,
-                &sim.house_alliances,
-                &mut sim.lifecycle_test_events,
-                &mut sim.sound_events,
-                &*sim.team_script_vm,
-                &sim.houses,
-                sim.map.zone_grid.as_ref(),
-                &sim.map.path_grid,
-                &sim.map.resolved_terrain,
-                &sim.map.shared_cell_dummy,
-                sim.map.overlay_grid.as_ref(),
-                &sim.ares_firestorm,
-                &sim.ares_tunnels,
-                &sim.trigger_runtime,
-                stable_id,
-                rules,
-            );
+            sim.assign_null_destination(stable_id, rules);
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
         }
         if teleport_relocating {
@@ -919,33 +850,7 @@ impl Simulation {
             // 0x0071973C: vt+0x480(NULL, 1). A Teleporter still in radio
             // contact gets a Drive here, which the FootClass::AI tail ends
             // again.
-            assign_null_destination(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                sim.object_placement_scope_depth(),
-                &mut sim.substrate,
-                &mut sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.debug_tools,
-                &mut sim.scenario_rng,
-                &sim.fog,
-                &sim.house_alliances,
-                &mut sim.lifecycle_test_events,
-                &mut sim.sound_events,
-                &*sim.team_script_vm,
-                &sim.houses,
-                sim.map.zone_grid.as_ref(),
-                &sim.map.path_grid,
-                &sim.map.resolved_terrain,
-                &sim.map.shared_cell_dummy,
-                sim.map.overlay_grid.as_ref(),
-                &sim.ares_firestorm,
-                &sim.ares_tunnels,
-                &sim.trigger_runtime,
-                stable_id,
-                rules,
-            );
+            sim.assign_null_destination(stable_id, rules);
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             // 0x00719742..0x00719791: the arrival WarpOut at the Location.
             teleport_warp_anim(
@@ -961,7 +866,6 @@ impl Simulation {
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.map.resolved_terrain,
                 &sim.map.shared_cell_dummy,
                 &mut sim.map.overlay_grid,
@@ -972,6 +876,7 @@ impl Simulation {
                 true,
                 false,
                 rules,
+                Some(&sim.houses),
             );
         }
         Ok(process)
@@ -1399,11 +1304,7 @@ impl Simulation {
             let Some(invocation) = pending_movement
                 .take_native_track()
                 // Ordinary Process reloads Object+90 after the fresh receiver.
-                .filter(|invocation| {
-                    sim.substrate
-                        .entities
-                        .is_object_alive(invocation.entity_id)
-                })
+                .filter(|invocation| sim.substrate.entities.is_object_alive(invocation.entity_id))
             else {
                 break;
             };
@@ -1747,7 +1648,6 @@ impl Simulation {
             self.turn_streams,
             self.session.binary_frame(),
         );
-        self.team_script_vm.sync_action3_cache();
         self.substrate
             .occupancy
             .sync_entity_slots(&self.substrate.entities);
@@ -1761,15 +1661,10 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             &self.map.shared_cell_dummy,
         );
-        let pre_plans = if self.turn_streams && !self.idle_sleep.check {
-            self.prepare_actor_pass(
-                rules,
-                overlay_registry,
-                Some((&dummy, effects.has_sound_boundary())),
-            )
-        } else {
-            self.prepare_actor_pass(rules, overlay_registry, None)
-        };
+        let mut scratch = self.pass_scratch.0.take().unwrap_or_default();
+        let admission = (self.turn_streams && !self.idle_sleep.check)
+            .then(|| (&dummy, effects.has_sound_boundary()));
+        self.prepare_actor_pass(rules, overlay_registry, admission, &mut scratch.admission);
         let mut object_ctx = techno_ai::ObjectAiCtx {
             effects: effects.reborrow(),
             overlay_registry,
@@ -1807,9 +1702,6 @@ impl Simulation {
         // Its garrisonable civilian buildings walk the Houses for the
         // Civilian-side one once between them (`CivilianSideHouse`).
         self.civilian_house_memo.begin();
-        // Its deaths count for the VERA commanders that saw them at its end
-        // (`vera_commander::KillWitnesses`).
-        self.kill_witnesses.begin();
         // A failed visit stops the pass before the next object; the writes
         // of the visits before it remain (this is not a rollback).
         let mut walked = Ok(());
@@ -1848,7 +1740,7 @@ impl Simulation {
                     }
                 };
                 if let Err(error) =
-                    visit_full_turn(self, stable_id, rules, &mut object_ctx, &mut outcome)
+                    visit_full_turn(self, stable_id, rules, &mut object_ctx, &mut outcome, None)
                 {
                     walked = Err(error);
                     break;
@@ -1865,13 +1757,10 @@ impl Simulation {
             //            + serial deferred shooters/Aircraft/effects
             //   Phase 4: non-Entity LogicVector objects (Bullets, Waves, Effects,
             //            Terrain) plus objects appended during Phases 1-4.
-            let mut scratch = std::mem::take(&mut self.pass_scratch);
-            scratch.clear();
-            scratch
-                .initial_logic
-                .extend_from_slice(self.substrate.logic.as_slice());
+            self.substrate.entities.set_defer_compaction(true);
             self.substrate.logic.begin_deferred_removals();
-            let initial_logic = &scratch.initial_logic;
+            let initial_logic = self.substrate.logic.as_slice();
+            let initial_len = initial_logic.len();
             let initial_appended_mark = self.substrate.logic.append_watermark();
             let mut appended_mark = initial_appended_mark;
             let logic_removals_before = self.substrate.logic.removals();
@@ -1883,7 +1772,7 @@ impl Simulation {
                 .zone_grid
                 .as_ref()
                 .map(|z| z.hierarchy_generation());
-            let pre_plans = pre_plans.expect("parallel actor admission");
+            let pre_plans = &scratch.admission;
             let non_entities = &mut scratch.non_entities;
             let deferred_phase1 = &mut scratch.deferred_phase1;
             pre_plans.publish(
@@ -1921,13 +1810,6 @@ impl Simulation {
                 Option<crate::sim::debug_event_log::DebugObservation>,
             > = Vec::new();
             {
-                // Every object takes its turn at its own place in Logic order:
-                // a deferred one its visit, a planned one its commit, or the
-                // visit when something woke it since. A count then comes where
-                // the visit it stands for would, with the world work a
-                // building's visit ends with, so idle sleep changes no result
-                // (`world::idle_sleep`). The work still pending runs after the
-                // walk.
                 let binary_frame = self.session.binary_frame();
                 let house_heal_due = super::techno_ai::house_heal_frame(binary_frame, rules);
                 let phobos_rules = rules.phobos();
@@ -1938,36 +1820,25 @@ impl Simulation {
                 // Only a world visit or a building commit can change these
                 // dependencies. Local clocks and scan claims cannot.
                 let mut changes = None;
-                for (idx, (&stable_id, visit)) in
-                    initial_logic.iter().zip(pre_plans.ordered()).enumerate()
-                {
-                    use super::parallel_ai::{PreMovePlan, Visit};
-                    if matches!(visit, Visit::Full(PreMovePlan::NonEntity)) {
+                for (idx, &plan) in pre_plans.visits() {
+                    use super::parallel_ai::PreMovePlan;
+                    if matches!(plan, PreMovePlan::NonEntity) {
                         continue;
                     }
-                    if matches!(
-                        visit,
-                        Visit::Full(PreMovePlan::Deferred | PreMovePlan::DeferredFullAi)
-                    ) {
+                    if matches!(plan, PreMovePlan::Deferred | PreMovePlan::DeferredFullAi) {
                         // VERA-only (sim-scale, results unchanged): ask for
                         // the record of the deferred turn a few on, as
                         // `next_live_object` does.
                         if let Some(&ahead) = deferred_phase1.get(deferred_turn + WARM_AHEAD) {
-                            self.substrate.entities.warm_with_slot_hint(
-                                self.substrate.logic.hint_at(ahead, initial_logic[ahead]),
-                                initial_logic[ahead],
-                            );
+                            let (hint, id) = self.substrate.logic.prefetch(ahead);
+                            self.substrate.entities.warm_with_slot_hint(hint, id);
                         }
                         deferred_turn += 1;
                     }
-                    if self.substrate.logic.removals() != logic_removals_before
-                        && !self
-                            .substrate
-                            .logic
-                            .survives_at(idx, stable_id, initial_appended_mark)
-                    {
+                    let Some(stable_id) = self.substrate.logic.turn_at(idx, initial_appended_mark)
+                    else {
                         continue;
-                    }
+                    };
                     let invalidation = *changes.get_or_insert_with(|| {
                         super::parallel_ai::Phase1WorldInvalidation {
                             radiation_changed: self.radiation.generation() != rad_gen_before,
@@ -1987,23 +1858,6 @@ impl Simulation {
                             firestorm_active: rules.ares() && self.ares_firestorm.any_active(),
                         }
                     });
-                    if let Visit::Clock(clock) = visit
-                        && let Some(candidate) = clock.apply(
-                            &mut self.substrate.entities,
-                            &self.bombs,
-                            &self.unit_voice_visit_interest,
-                            &mut self.idle_sleep,
-                            binary_frame,
-                            invalidation,
-                            stable_id,
-                        )
-                    {
-                        candidates.push(candidate);
-                        #[cfg(feature = "debug-tools")]
-                        debug_before_list.push(None);
-                        continue;
-                    }
-                    let plan = visit.expand();
                     match plan {
                         PreMovePlan::NonEntity => continue,
                         PreMovePlan::Deferred | PreMovePlan::DeferredFullAi => {}
@@ -2053,32 +1907,19 @@ impl Simulation {
                                     object_ctx
                                         .effects
                                         .flush_sound(|| self.client_world(), rules);
-                                    let receipt =
-                                        self.commit_no_fire(rules, &mut object_ctx.effects);
-                                    outcome.bridge_state_changed |= receipt.bridge_state_changed;
-                                    outcome.destroyed_structure |= receipt.structure_destroyed;
+                                    if let Some(pending) = DamageConsequences::no_fire(&self.map) {
+                                        let receipt =
+                                            pending.commit(self, rules, &mut object_ctx.effects);
+                                        outcome.bridge_state_changed |=
+                                            receipt.bridge_state_changed;
+                                        outcome.destroyed_structure |= receipt.structure_destroyed;
+                                    }
                                     changes = None;
                                 }
                                 continue;
                             }
                         }
-                        super::parallel_ai::PreMovePlan::SteadyFoot {
-                            slot,
-                            entered_quiet,
-                            newly_steady: _,
-                            newly_steady_summary: _,
-                            advance_stage,
-                            recover_health,
-                            target_check_counted,
-                            body_frame_before_process,
-                            gattling,
-                            due_handler,
-                            plan_deps,
-                            watch_target_id,
-                            passive_scan,
-                        } => {
-                            // A planned due handler or passive scan draws for
-                            // this object's turn.
+                        PreMovePlan::SteadyFoot(visit) => {
                             #[cfg(any(test, feature = "test-support"))]
                             let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
                             let env_check = (invalidation.radiation_changed
@@ -2094,55 +1935,21 @@ impl Simulation {
                                     ares_firestorm: &self.ares_firestorm,
                                     rules,
                                 });
-                            let has_turn_work =
-                                !matches!(due_handler, super::techno_ai::SteadyHandler::None)
-                                    || passive_scan;
-                            let turn =
-                                has_turn_work.then(|| super::parallel_ai::SteadyTurnCommit {
-                                    scenario_rng: &mut self.scenario_rng,
-                                    turn_streams: self.turn_streams,
-                                    rules,
-                                    due_handler,
-                                    passive_scan: passive_scan.then(|| {
-                                        super::techno_ai::PassiveScanWorld {
-                                            occupancy: &self.substrate.occupancy,
-                                            voxel_anims: &self.substrate.voxel_anims,
-                                            interner: &self.interner,
-                                            terrain_objects: &self.terrain_objects,
-                                            session: &self.session,
-                                            fog: &self.fog,
-                                            alliances: &self.house_alliances,
-                                            active_wave_links: &self.active_wave_links,
-                                            teams: &*self.team_script_vm,
-                                            houses: &self.houses,
-                                            scan_batch: &mut self.scan_batch,
-                                            terrain: self.map.resolved_terrain.as_ref(),
-                                            overlays: self.map.overlay_grid.as_ref(),
-                                            power_states: &self.power_states,
-                                            planning: &self.planning,
-                                        }
-                                    }),
-                                });
-                            if let Some(candidate) = super::parallel_ai::try_commit_pure_steady_foot(
-                                &mut self.substrate.entities,
-                                &self.bombs,
-                                &self.unit_voice_visit_interest,
-                                &mut self.idle_sleep,
+                            let commit = super::parallel_ai::VisitCommit {
+                                entities: &mut self.substrate.entities,
+                                bombs: &self.bombs,
+                                unit_voice_visit_interest: &self.unit_voice_visit_interest,
+                                idle_sleep: &mut self.idle_sleep,
                                 binary_frame,
-                                invalidation,
-                                env_check.as_ref(),
-                                stable_id,
-                                slot,
-                                entered_quiet,
-                                advance_stage,
-                                recover_health,
-                                target_check_counted,
-                                plan_deps,
-                                watch_target_id,
-                                body_frame_before_process,
-                                turn,
-                            ) {
-                                if gattling {
+                                scenario_rng: &mut self.scenario_rng,
+                                rules,
+                                interner: &self.interner,
+                                scan_batch: &mut self.scan_batch,
+                            };
+                            if let Some(candidate) =
+                                visit.commit(stable_id, commit, invalidation, env_check.as_ref())
+                            {
+                                if visit.gattling {
                                     super::steady_ai::steady_gattling_sound_at(
                                         self.client_world(),
                                         candidate.slot,
@@ -2166,7 +1973,7 @@ impl Simulation {
                     let visited = visit_live_object(
                         self,
                         stable_id,
-                        VisitStage::PreMovement {
+                        TurnStage::PreMovement {
                             skip_steady_recheck,
                         },
                         rules,
@@ -2188,18 +1995,38 @@ impl Simulation {
                     }
                 }
                 if walked.is_ok() {
-                    if object_ctx.effects.has_sound_boundary() {
-                        object_ctx
-                            .effects
-                            .flush_sound(|| self.client_world(), rules);
-                    }
-                    if super::damage_consequences::commit_work_pending(
-                        self.map.overlay_grid.as_ref(),
-                        self.map.smudge_grid.as_ref(),
-                    ) {
-                        let receipt = self.commit_no_fire(rules, &mut object_ctx.effects);
+                    object_ctx
+                        .effects
+                        .flush_sound(|| self.client_world(), rules);
+                    if let Some(pending) = DamageConsequences::no_fire(&self.map) {
+                        let receipt = pending.commit(self, rules, &mut object_ctx.effects);
                         outcome.bridge_state_changed |= receipt.bridge_state_changed;
                         outcome.destroyed_structure |= receipt.structure_destroyed;
+                    }
+                    // A later turn can remove a mover and reinsert it as a new
+                    // registration. Only the appended pass owns its new turn.
+                    if self.substrate.logic.removals() != logic_removals_before {
+                        let logic = &self.substrate.logic;
+                        #[cfg(feature = "debug-tools")]
+                        let mut debug = debug_before_list.iter_mut();
+                        #[cfg(feature = "debug-tools")]
+                        let mut kept = Vec::with_capacity(candidates.len());
+                        candidates.retain(|candidate| {
+                            let live = logic
+                                .first_append_number(candidate.id)
+                                .is_some_and(|n| n < initial_appended_mark);
+                            #[cfg(feature = "debug-tools")]
+                            if let Some(before) = debug.next()
+                                && live
+                            {
+                                kept.push(before.take());
+                            }
+                            live
+                        });
+                        #[cfg(feature = "debug-tools")]
+                        {
+                            debug_before_list = kept;
+                        }
                     }
                 }
             }
@@ -2209,30 +2036,27 @@ impl Simulation {
             // deterministic deferred world commit; then fused Phase 2 post-move
             // & Phase 3 post-turn parallel compute + deterministic commits.
             if walked.is_ok() && !candidates.is_empty() {
-                let (admitted, ended) = match self.run_movement_phase(
+                if let Some(terrain) = self.map.resolved_terrain.as_mut() {
+                    terrain.refresh_hot_cells();
+                }
+                if let Err(error) = self.run_movement_phase(
                     candidates,
+                    &mut scratch.movement,
                     &dummy,
                     rules,
                     &mut object_ctx,
                     &mut outcome,
                 ) {
-                    Ok(result) => result,
-                    Err(error) => {
-                        walked = Err(error);
-                        Default::default()
-                    }
-                };
+                    walked = Err(error);
+                }
 
                 // Flush pending overlay/smudge work before the fused post-move +
                 // post-turn parallel pass (neither post-move nor move sounds
                 // produce overlay/smudge dirt).
                 if walked.is_ok()
-                    && super::damage_consequences::commit_work_pending(
-                        self.map.overlay_grid.as_ref(),
-                        self.map.smudge_grid.as_ref(),
-                    )
+                    && let Some(pending) = DamageConsequences::no_fire(&self.map)
                 {
-                    let receipt = self.commit_no_fire(rules, &mut object_ctx.effects);
+                    let receipt = pending.commit(self, rules, &mut object_ctx.effects);
                     outcome.bridge_state_changed |= receipt.bridge_state_changed;
                     outcome.destroyed_structure |= receipt.structure_destroyed;
                 }
@@ -2241,17 +2065,29 @@ impl Simulation {
                 // followed by deterministic post-move commits, pure Phase 3
                 // commits, Gattling tails, and serial deferred shooters.
                 if walked.is_ok() {
-                    let deferred_post = self.prepare_combat_phase(
-                        candidates, &admitted, &ended, &dummy, rules, &mut object_ctx,
+                    if let Some(terrain) = self.map.resolved_terrain.as_mut() {
+                        terrain.refresh_hot_cells();
+                    }
+                    self.prepare_combat_phase(
+                        candidates,
+                        &mut scratch.fire,
+                        &dummy,
+                        rules,
+                        &mut object_ctx,
                     );
-                    for (turn, visit) in deferred_post.iter().enumerate() {
-                        let idx = visit.index;
-                        let fire_answer = visit.answer;
-                        let survived = visit.survived;
+                    let deferred_post = scratch.fire.deferred_mut();
+                    let deferred_len = deferred_post.len();
+                    for turn in 0..deferred_len {
+                        let idx = deferred_post[turn].index;
+                        let fire_answer = deferred_post[turn].answer;
+                        let prepared_shot = deferred_post[turn].prepared.take();
+                        let survived = deferred_post[turn].survived;
                         // VERA-only (sim-scale, results unchanged): ask for the
                         // record of the turn a few on.
                         if let Some(ahead) = deferred_post.get(turn + WARM_AHEAD) {
-                            self.substrate.entities.warm_at_slot(candidates[ahead.index].slot);
+                            self.substrate
+                                .entities
+                                .warm_at_slot(candidates[ahead.index].slot);
                         }
                         let candidate = candidates[idx];
                         let stable_id = candidate.id;
@@ -2268,12 +2104,16 @@ impl Simulation {
                             stable_id,
                             PHASE_POST_MOVE_RNG_SALT,
                         );
-                        self.fire_answers
-                            .offer(&self.substrate.entities, stable_id, fire_answer);
+                        self.fire_answers.offer_phase3(
+                            &self.substrate.entities,
+                            stable_id,
+                            fire_answer,
+                            prepared_shot,
+                        );
                         let visited = visit_live_object(
                             self,
                             stable_id,
-                            VisitStage::PostMovement {
+                            TurnStage::PostMovement {
                                 entered_quiet: candidate.entered_quiet,
                                 survived,
                                 #[cfg(feature = "debug-tools")]
@@ -2302,15 +2142,10 @@ impl Simulation {
                 let anim_ids = &mut scratch.anim_ids;
                 let other_non_entities = &mut scratch.other_non_entities;
                 for &idx in non_entities.iter() {
-                    let stable_id = initial_logic[idx];
-                    if self.substrate.logic.removals() != logic_removals_before
-                        && !self
-                            .substrate
-                            .logic
-                            .survives_at(idx, stable_id, initial_appended_mark)
-                    {
+                    let Some(stable_id) = self.substrate.logic.turn_at(idx, initial_appended_mark)
+                    else {
                         continue;
-                    }
+                    };
                     use super::substrate::ObjectKind;
                     match self.substrate.logic.kind_at(idx, stable_id) {
                         Some(ObjectKind::Projectile) => bullet_ids.push(stable_id),
@@ -2325,10 +2160,22 @@ impl Simulation {
                     }
                 }
 
-                // Phase 4a: parallel projectile flight & collision probe, then
-                // deterministic serial detonations/trailers/expirations.
+                // Phase 4a: batch initial projectiles plus newly-appended
+                // Phase 1-3 projectiles into a single flight pass,
+                // commit pure flights, then deterministically commit prepared
+                // detonations/expiries and deferred turns in active-object order.
+                let stepped_appended_bullets = &mut scratch.stepped_appended_bullets;
+                self.substrate.logic.collect_appended_projectiles(
+                    initial_appended_mark,
+                    initial_len,
+                    |id| self.projectiles.get(id).is_some(),
+                    bullet_ids,
+                    stepped_appended_bullets,
+                );
+                let phase4_appended_mark = self.substrate.logic.append_watermark();
+                let phase4_removals_before = self.substrate.logic.removals();
                 if !bullet_ids.is_empty() {
-                    let deferred_bullets = {
+                    let post_flight_bullets = {
                         let _area = crate::sim::frame_profile::area(
                             crate::sim::frame_profile::phase::BULLETS,
                         );
@@ -2337,7 +2184,7 @@ impl Simulation {
                                 projectiles: &self.projectiles,
                                 entities: &self.substrate.entities,
                                 occupancy: &self.substrate.occupancy,
-                                terrain_objects: self.terrain_objects.objects(),
+                                terrain_objects: &self.terrain_objects,
                                 interner: &self.interner,
                                 alliances: &self.house_alliances,
                                 terrain: self.map.resolved_terrain.as_ref(),
@@ -2357,39 +2204,83 @@ impl Simulation {
                                 dummy: &dummy,
                             };
                             crate::sim::combat::parallel_bullets::compute_bullet_batch(
-                                &view,
-                                &bullet_ids,
+                                &view, bullet_ids,
                             )
                         };
                         crate::sim::combat::parallel_bullets::apply_pure_bullet_batch(
                             &mut self.projectiles,
-                            &bullet_ids,
+                            bullet_ids,
                             plans,
                         )
                     };
-                    for stable_id in deferred_bullets {
-                        if self.substrate.logic.removals() != logic_removals_before
+                    // Invalidate only for changes made since the workers
+                    // read the world. Earlier phases are already in that view.
+                    let mut flight = LiveObjectPassOutcome::default();
+                    let phase4_terrain_objs_before = self.terrain_objects.objects().len();
+                    let phase4_wall_epoch_before = self
+                        .map
+                        .overlay_grid
+                        .as_ref()
+                        .map(|grid| grid.blocker_plane_epoch());
+                    for step in post_flight_bullets {
+                        let stable_id = step.id();
+                        if self.substrate.logic.removals() != phase4_removals_before
                             && !self
                                 .substrate
                                 .logic
                                 .first_append_number(stable_id)
-                                .is_some_and(|num| num < initial_appended_mark)
+                                .is_some_and(|num| num < phase4_appended_mark)
                         {
                             continue;
                         }
-                        if let Err(error) =
-                            visit_full_turn(self, stable_id, rules, &mut object_ctx, &mut outcome)
-                        {
+                        let geometry_changed = flight.bridge_state_changed
+                            || flight.destroyed_structure
+                            || self.terrain_objects.objects().len() != phase4_terrain_objs_before
+                            || self
+                                .map
+                                .overlay_grid
+                                .as_ref()
+                                .map(|grid| grid.blocker_plane_epoch())
+                                != phase4_wall_epoch_before;
+                        let prepared = match step {
+                            crate::sim::combat::parallel_bullets::BulletPostFlight::Prepared(
+                                id,
+                                prepared,
+                            ) if !geometry_changed
+                                && self
+                                    .projectiles
+                                    .get(id)
+                                    .is_some_and(|stored| prepared.matches_stored(stored)) =>
+                            {
+                                Some(prepared)
+                            }
+                            _ => None,
+                        };
+                        if let Err(error) = visit_full_turn(
+                            self,
+                            stable_id,
+                            rules,
+                            &mut object_ctx,
+                            &mut flight,
+                            prepared,
+                        ) {
                             walked = Err(error);
                             break;
                         }
                     }
+                    outcome.bridge_state_changed |= flight.bridge_state_changed;
+                    outcome.destroyed_structure |= flight.destroyed_structure;
+                    outcome.ownership_changed |= flight.ownership_changed;
+                    outcome.tube_turns.append(&mut flight.tube_turns);
                 }
 
                 // Phase 4b: parallel pure Anim steps (after bullet detonations so
                 // owner-attached anims observe any PointerExpired inactivation),
-                // then deterministic serial spawning/damaging/retiring anims.
-                if walked.is_ok() && !anim_ids.is_empty() {
+                // batching both initial anims and newly-spawned Phase 1-4a anims
+                // (muzzle flashes, detonations, explosions) before deterministic
+                // serial spawning/damaging/retiring anims.
+                let stepped_appended_anims = &mut scratch.stepped_appended_anims;
+                if walked.is_ok() {
                     if self.substrate.logic.removals() != logic_removals_before {
                         anim_ids.retain(|&id| {
                             self.substrate
@@ -2398,9 +2289,25 @@ impl Simulation {
                                 .is_some_and(|num| num < initial_appended_mark)
                         });
                     }
-                    let deferred_anims = if anim_ids.is_empty() {
-                        Vec::new()
-                    } else {
+                    let mut scan_mark = initial_appended_mark;
+                    let mut scan_cursor = initial_len;
+                    while let Some((stable_id, append_num)) = self
+                        .substrate
+                        .logic
+                        .next_appended_entry_at(&mut scan_mark, &mut scan_cursor)
+                    {
+                        if self.substrate.anims.get(stable_id).is_some()
+                            && !self.substrate.entities.contains(stable_id)
+                        {
+                            anim_ids.push(stable_id);
+                            stepped_appended_anims.push(append_num);
+                        }
+                    }
+                }
+                let phase4b_appended_mark = self.substrate.logic.append_watermark();
+                let phase4b_removals_before = self.substrate.logic.removals();
+                if walked.is_ok() && !anim_ids.is_empty() {
+                    let deferred_anims = {
                         let _area = crate::sim::frame_profile::area(
                             crate::sim::frame_profile::phase::EFFECTS,
                         );
@@ -2423,19 +2330,99 @@ impl Simulation {
                             &plans,
                         )
                     };
-                    for stable_id in deferred_anims {
-                        if self.substrate.logic.removals() != logic_removals_before
+                    let has_overlay_registry = object_ctx.overlay_registry.is_some();
+                    for deferred in deferred_anims {
+                        let stable_id = deferred.id;
+                        if self.substrate.logic.removals() != phase4b_removals_before
                             && !self
                                 .substrate
                                 .logic
                                 .first_append_number(stable_id)
-                                .is_some_and(|num| num < initial_appended_mark)
+                                .is_some_and(|num| num < phase4b_appended_mark)
                         {
                             continue;
                         }
-                        if let Err(error) =
-                            visit_full_turn(self, stable_id, rules, &mut object_ctx, &mut outcome)
+                        // A plain completion read again at its turn (an
+                        // earlier turn may have changed the anim) retires the
+                        // anim as the full turn would: the same stream, visit
+                        // writes, retirement and follow-ups, without the
+                        // dispatch and the visit's gates, which all pass and
+                        // write nothing for it. Under Ares the visit's light
+                        // step returns at once for such an anim, which has no
+                        // `AlphaImage=`. Any other anim takes the full turn.
+                        let plain_runtime = if deferred.completes_plainly
+                            && !self.substrate.entities.contains(stable_id)
                         {
+                            crate::sim::anim_class::parallel_anim::ParallelAnimView {
+                                anims: &self.substrate.anims,
+                                pending_delete: &self.substrate.pending_delete,
+                                interner: &self.interner,
+                                rules,
+                                binary_frame: self.session.binary_frame(),
+                                has_overlay_registry,
+                            }
+                            .plain_completion_of(stable_id)
+                        } else {
+                            None
+                        };
+                        if let Some(runtime) = plain_runtime {
+                            #[cfg(any(test, feature = "test-support"))]
+                            let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
+                            enter_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
+                            {
+                                let _area = crate::sim::frame_profile::area(
+                                    crate::sim::frame_profile::phase::EFFECTS,
+                                );
+                                crate::sim::anim_class::parallel_anim::mark_plain_completion(
+                                    &mut self.substrate.anims,
+                                    stable_id,
+                                    runtime,
+                                );
+                                crate::sim::anim_class::destroy_anim(
+                                    self.object_placement_scope_depth(),
+                                    &mut self.substrate,
+                                    &mut self.interner,
+                                    &self.building_upgrade_art_names,
+                                    &mut self.terrain_objects,
+                                    &self.ore_growth_config,
+                                    &mut self.ore_growth_state,
+                                    &self.session,
+                                    &mut self.scenario_rng,
+                                    &mut self.native_unique_ids,
+                                    &mut self.fog,
+                                    &mut self.lifecycle_test_events,
+                                    &mut self.sound_events,
+                                    &mut self.projectiles,
+                                    &mut self.waves,
+                                    &mut self.expiry_listeners,
+                                    &mut self.map.resolved_terrain,
+                                    &self.map.shared_cell_dummy,
+                                    &mut self.map.overlay_grid,
+                                    &mut self.map.smudge_grid,
+                                    &mut self.dirty_cells,
+                                    &self.power_states,
+                                    &mut self.alpha_shapes,
+                                    stable_id,
+                                    rules,
+                                );
+                            }
+                            if has_world_follow_ups(
+                                &self.substrate.anims,
+                                &self.substrate.discovery_follow_ups,
+                            ) {
+                                self.apply_world_follow_ups(rules, &mut object_ctx.effects);
+                            }
+                            leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
+                            continue;
+                        }
+                        if let Err(error) = visit_full_turn(
+                            self,
+                            stable_id,
+                            rules,
+                            &mut object_ctx,
+                            &mut outcome,
+                            None,
+                        ) {
                             walked = Err(error);
                             break;
                         }
@@ -2455,9 +2442,14 @@ impl Simulation {
                         {
                             continue;
                         }
-                        if let Err(error) =
-                            visit_full_turn(self, stable_id, rules, &mut object_ctx, &mut outcome)
-                        {
+                        if let Err(error) = visit_full_turn(
+                            self,
+                            stable_id,
+                            rules,
+                            &mut object_ctx,
+                            &mut outcome,
+                            None,
+                        ) {
                             walked = Err(error);
                             break;
                         }
@@ -2465,12 +2457,38 @@ impl Simulation {
                 }
             }
             if walked.is_ok() {
-                let mut cursor = initial_logic.len();
-                while let Some(stable_id) =
-                    self.substrate.logic.next_appended_at(&mut appended_mark, &mut cursor)
+                let stepped_appended_bullets = &scratch.stepped_appended_bullets;
+                let stepped_appended_anims = &scratch.stepped_appended_anims;
+                let mut cursor = initial_len;
+                let mut bullet_pos = 0usize;
+                let mut anim_pos = 0usize;
+                while let Some((stable_id, append_num)) = self
+                    .substrate
+                    .logic
+                    .next_appended_entry_at(&mut appended_mark, &mut cursor)
                 {
+                    while stepped_appended_bullets
+                        .get(bullet_pos)
+                        .is_some_and(|&skipped| skipped < append_num)
+                    {
+                        bullet_pos += 1;
+                    }
+                    if stepped_appended_bullets.get(bullet_pos) == Some(&append_num) {
+                        bullet_pos += 1;
+                        continue;
+                    }
+                    while stepped_appended_anims
+                        .get(anim_pos)
+                        .is_some_and(|&skipped| skipped < append_num)
+                    {
+                        anim_pos += 1;
+                    }
+                    if stepped_appended_anims.get(anim_pos) == Some(&append_num) {
+                        anim_pos += 1;
+                        continue;
+                    }
                     if let Err(error) =
-                        visit_full_turn(self, stable_id, rules, &mut object_ctx, &mut outcome)
+                        visit_full_turn(self, stable_id, rules, &mut object_ctx, &mut outcome, None)
                     {
                         walked = Err(error);
                         break;
@@ -2478,9 +2496,10 @@ impl Simulation {
                 }
             }
             self.substrate.logic.flush_deferred_removals();
-            scratch.clear();
-            self.pass_scratch = scratch;
+            self.substrate.entities.set_defer_compaction(false);
         }
+        scratch.clear();
+        self.pass_scratch.0 = Some(scratch);
         if let Some(batch) = self.path_batch.as_mut() {
             use crate::sim::mission::{MissionId, MissionType};
             let now = self.session.binary_frame();
@@ -2509,30 +2528,14 @@ impl Simulation {
         self.civilian_house_memo.end();
         self.approach_threat_memos.clear();
         self.approach_batch.clear();
-        {
-            let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::COMBAT);
-            let (kills, fallen) = self.kill_witnesses.take();
-            crate::sim::commander_bridge::credit_witnessed_kills(
-                &self.substrate.entities,
-                &self.interner,
-                &self.house_alliances,
-                &self.session,
-                &mut self.houses,
-                self.map.resolved_terrain.as_ref(),
-                &self.power_states,
-                rules,
-                &kills,
-                &fallen,
-            );
-        }
         finish_batched_path_searches(&mut self.path_batch);
         finish_batched_scans(&mut self.scan_batch);
         end_turn_streams(&mut self.scenario_rng, self.turn_streams);
         walked?;
         mark_resting_after_pass(
-            &self.substrate.logic,
             &self.substrate.hidden_occupation,
             &mut self.substrate.entities,
+            &self.substrate.spawn_managers,
             &self.substrate.slave_managers,
             &self.substrate.miners,
             &self.bombs,
@@ -2558,14 +2561,18 @@ fn visit_full_turn(
     rules: &RuleSet,
     ctx: &mut techno_ai::ObjectAiCtx<'_>,
     outcome: &mut LiveObjectPassOutcome,
+    prepared: Option<Box<crate::sim::combat::parallel_bullets::PreparedBulletTurn>>,
 ) -> Result<(), super::FrameAdvanceError> {
     #[cfg(any(test, feature = "test-support"))]
     let _draw_context = crate::sim::rng::observe_logic_object(id);
     enter_turn_stream(&mut sim.scenario_rng, sim.turn_streams, id);
     let result = if sim.substrate.entities.contains(id) {
-        visit_live_object(sim, id, VisitStage::Full, rules, ctx, outcome).map(|_| ())
+        visit_live_object(sim, id, TurnStage::Full, rules, ctx, outcome).map(|_| ())
     } else {
-        let ai = sim.object_ai_visit_one_with_effects(id, rules, ctx);
+        let ai = match prepared {
+            Some(bullet) => sim.commit_prepared_logic_bullet(id, *bullet, rules, ctx),
+            None => sim.object_ai_visit_one_with_effects(id, rules, ctx),
+        };
         if let Some(error) = ai.frame_error {
             Err(error)
         } else {
@@ -2588,13 +2595,13 @@ fn visit_full_turn(
 fn visit_live_object(
     sim: &mut Simulation,
     stable_id: u64,
-    stage: VisitStage,
+    stage: TurnStage,
     rules: &RuleSet,
     object_ctx: &mut techno_ai::ObjectAiCtx<'_>,
     outcome: &mut LiveObjectPassOutcome,
 ) -> Result<Option<SuspendedFoot>, super::FrameAdvanceError> {
-    let (check, turn, debug_before) = match stage {
-        VisitStage::Full | VisitStage::PreMovement { .. } => {
+    let (check, debug_before) = match stage {
+        TurnStage::Full | TurnStage::PreMovement { .. } => {
             #[cfg(feature = "debug-tools")]
             let debug_before =
                 sim.substrate
@@ -2614,7 +2621,7 @@ fn visit_live_object(
             // visit is not: his turn goes on in Phases 2 and 3, which a
             // count would skip, so he wakes and takes it
             // (`parallel_ai::counted_infantry_candidate`).
-            if matches!(stage, VisitStage::PreMovement { .. })
+            if matches!(stage, TurnStage::PreMovement { .. })
                 && sim.substrate.entities.category_of(stable_id) == Some(EntityCategory::Infantry)
                 && sim.substrate.entities.sleeps_until(stable_id).is_some()
             {
@@ -2625,41 +2632,30 @@ fn visit_live_object(
                 super::idle_sleep::SleepVisit::Awake => None,
                 super::idle_sleep::SleepVisit::Check(check) => Some(check),
             };
-            let turn_stage = match stage {
-                VisitStage::PreMovement {
-                    skip_steady_recheck,
-                } => TurnStage::PreMovement {
-                    skip_steady_recheck,
-                },
-                _ => TurnStage::Full,
-            };
-            let turn = sim.run_live_object_turn(stable_id, turn_stage, rules, object_ctx)?;
-            (check, turn, debug_before)
+            (check, debug_before)
         }
-        VisitStage::PostMovement {
-            entered_quiet,
-            survived,
+        TurnStage::PostMovement {
             #[cfg(feature = "debug-tools")]
             debug_before,
+            ..
         } => {
             #[cfg(not(feature = "debug-tools"))]
             let debug_before = ();
-            let turn = if survived {
-                sim.run_live_object_turn(
-                    stable_id,
-                    TurnStage::PostMovement { entered_quiet },
-                    rules,
-                    object_ctx,
-                )?
-            } else {
-                ObjectTurnOutcome::default()
-            };
-            (None, turn, debug_before)
+            (None, debug_before)
         }
     };
-    // What the turn's anims and discoveries left for the world lands at the
-    // end of the turn (or before Phase 2 for a suspended Foot), before its
-    // sleep is asked ([`Simulation::apply_world_follow_ups`]).
+    let turn = if matches!(
+        stage,
+        TurnStage::PostMovement {
+            survived: false,
+            ..
+        }
+    ) {
+        ObjectTurnOutcome::default()
+    } else {
+        sim.run_live_object_turn(stable_id, stage, rules, object_ctx)?
+    };
+
     if has_world_follow_ups(&sim.substrate.anims, &sim.substrate.discovery_follow_ups) {
         sim.apply_world_follow_ups(rules, &mut object_ctx.effects);
     }
@@ -2693,32 +2689,27 @@ fn visit_live_object(
     // owner note must be the power this turn ran under. The quiet
     // and steady marks are asked after the pass
     // (`mark_resting_after_pass`).
-    sleep_after_turn(
-        &sim.substrate.occupancy,
-        &sim.substrate.hidden_occupation,
-        &mut sim.substrate.entities,
-        &sim.substrate.slave_managers,
-        &sim.bombs,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.fog,
-        &sim.house_alliances,
-        &sim.active_wave_links,
-        &sim.object_custom_sounds,
-        &*sim.team_script_vm,
-        &sim.houses,
-        &sim.idle_sleep,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.power_states,
-        &sim.planning,
-        &sim.trigger_runtime,
-        &sim.ext_modules,
-        stable_id,
-        rules,
-    );
+    if sim.idle_sleep.is_on()
+        && let Some(slot) = sim.substrate.entities.slot_of(stable_id)
+        && matches!(
+            sim.substrate.entities.category_at(slot),
+            EntityCategory::Structure | EntityCategory::Infantry
+        )
+    {
+        let view = sim.actor_view(
+            rules,
+            &sim.map.shared_cell_dummy,
+            object_ctx.overlay_registry,
+            false,
+        );
+        let sleep = sleep_after_turn(&view, slot, stable_id);
+        sim.substrate.entities.record_sleep_after_turn_at_slot(
+            slot,
+            stable_id,
+            sim.session.binary_frame(),
+            sleep,
+        );
+    }
     #[cfg(feature = "debug-tools")]
     {
         let has_miner = sim.substrate.miners.get(stable_id).is_some();
@@ -2763,7 +2754,7 @@ impl Simulation {
         let mut full_drew_scenario_rng = false;
         let mut full_switched_phase = false;
         let entered_quiet = match stage {
-            TurnStage::PostMovement { entered_quiet } => {
+            TurnStage::PostMovement { entered_quiet, .. } => {
                 let quiet = entered_quiet && sim.quiet(stable_id);
                 if sim
                     .substrate
@@ -2805,6 +2796,7 @@ impl Simulation {
                 if entered_quiet {
                     check_quiet(
                         &sim.substrate.entities,
+                        &sim.substrate.spawn_managers,
                         &sim.substrate.slave_managers,
                         &sim.substrate.miners,
                         &sim.bombs,
@@ -2901,9 +2893,11 @@ impl Simulation {
                             &mut object_ctx.effects,
                         );
                         // A visit that fires nothing commits no consequences.
-                        let receipt = sim.commit_no_fire(rules, &mut object_ctx.effects);
-                        outcome.bridge_state_changed |= receipt.bridge_state_changed;
-                        outcome.destroyed_structure |= receipt.structure_destroyed;
+                        if let Some(pending) = DamageConsequences::no_fire(&sim.map) {
+                            let receipt = pending.commit(sim, rules, &mut object_ctx.effects);
+                            outcome.bridge_state_changed |= receipt.bridge_state_changed;
+                            outcome.destroyed_structure |= receipt.structure_destroyed;
+                        }
                     }
                     return Ok(outcome);
                 }
@@ -2969,10 +2963,22 @@ impl Simulation {
                 // suffix. A field created by a later Logic slot cannot hit this Foot
                 // retroactively. Complete its receiver/lifecycle callbacks now.
                 if !tube_active_at_entry
-                    && let Some(receipt) = crate::sim::combat::world_receiver::apply_foot_radiation(
+                    && let Some(dose) = foot_radiation_dose(
+                        &sim.receiver_fixture,
+                        &sim.substrate,
+                        &mut sim.interner,
+                        &sim.terrain_objects,
+                        sim.map.resolved_terrain.as_ref(),
+                        &sim.radiation,
+                        sim.session.binary_frame(),
+                        rules,
+                        stable_id,
+                    )
+                    && let Some(receipt) = apply_radiation(
                         sim,
                         rules,
                         stable_id,
+                        dose,
                         overlay_registry,
                         &mut object_ctx.effects,
                     )
@@ -3043,11 +3049,21 @@ impl Simulation {
                     sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
                 }
 
-                // Foot4DA80C captures +538 before locomotor Process. The sound tail
-                // compares this same counter after its canonical cadence owner runs.
-                // Only that owner below writes it (`animation::tick_foot_body_frame_counter`),
-                // so a quiet unit, which takes neither while it stays quiet
-                // (`world::quiet_units`), reads it only once something writes it.
+                // In phased mode, non-tube Foots hand off to Phase 2 (parallel
+                // movement + parallel body-frame/move-sound). Entry-active tubes
+                // finish inline here because they bypass FootClass::AI.
+                if matches!(stage, TurnStage::PreMovement { .. }) && !tube_active_at_entry {
+                    if let Some(slot) = sim.substrate.entities.slot_of(stable_id) {
+                        outcome.suspended = Some(movement::parallel_pass::MoveCandidate::new(
+                            stable_id,
+                            slot,
+                            entered_quiet,
+                        ));
+                    }
+                    return Ok(outcome);
+                }
+
+                // Only an actor that moves or wakes needs its earlier body frame.
                 let mut body_frame_before_process = if quiet(sim) {
                     None
                 } else {
@@ -3061,21 +3077,6 @@ impl Simulation {
                     };
                     Some(counter)
                 };
-
-                // In phased mode, non-tube Foots hand off to Phase 2 (parallel
-                // movement + parallel body-frame/move-sound). Entry-active tubes
-                // finish inline here because they bypass FootClass::AI.
-                if matches!(stage, TurnStage::PreMovement { .. }) && !tube_active_at_entry {
-                    if let Some(slot) = sim.substrate.entities.focused_slot(stable_id) {
-                        outcome.suspended = Some(movement::parallel_pass::MoveCandidate {
-                            id: stable_id,
-                            slot,
-                            entered_quiet,
-                            body_frame_before_process,
-                        });
-                    }
-                    return Ok(outcome);
-                }
 
                 // An entry-active TubeMovement leaf runs in place of the Foot AI and
                 // its Process.
@@ -3124,12 +3125,11 @@ impl Simulation {
                     return Ok(outcome);
                 }
 
-                // FootClass advances its shared body counter immediately after
-                // this object's locomotor Process, against the still-current
-                // absolute binary frame, inside the Process admission
-                // (`0x004DA81A` bypasses both). The global frame commits only after
-                // the complete live-object pass.
-                // Read now what the Process left unwritten if it made the unit loud.
+                // A tube entered on a previous turn owns this whole visit.
+                // A tube entered during this step still gets its ordinary tail.
+                if tube_active_at_entry {
+                    return Ok(outcome);
+                }
                 if body_frame_before_process.is_none() && !quiet(sim) {
                     body_frame_before_process = sim
                         .substrate
@@ -3137,75 +3137,8 @@ impl Simulation {
                         .body_frame_counter(stable_id)
                         .map(|counter| counter.get());
                 }
-                if process.admitted
-                    && foot_body_counter_admitted(tube_active_at_entry)
-                    && body_frame_before_process.is_some()
-                {
-                    let frame = sim.session.binary_frame();
-                    let speed_rules =
-                        crate::sim::movement::SpeedRules::new(rules, &sim.interner, &sim.houses);
-                    let due = sim
-                        .substrate
-                        .entities
-                        .get_in_hot_slot(stable_id)
-                        .is_some_and(|(slot, entity)| {
-                            if !entity.category().is_foot() {
-                                return false;
-                            }
-                            let Some(object) = sim.interner.object_type(entity.type_ref(), rules)
-                            else {
-                                return false;
-                            };
-                            let air_rate = if rules.ares() {
-                                object.techno_combat().movement().air_rate()
-                            } else {
-                                0
-                            };
-                            // The predicate is pure: it reads this entity, this frame and
-                            // this state, and nothing changes between the admission and
-                            // the counter it admits. Ask it once and advance on its
-                            // answer, so a foot is asked one time per frame.
-                            crate::sim::animation::foot_body_frame_due(
-                                entity,
-                                sim.substrate.entities.status_at(slot),
-                                sim.substrate.entities.body_facing_at(slot),
-                                sim.substrate.entities.attack_target_at(slot).target().is_some(),
-                                speed_rules,
-                                crate::sim::animation::FootBodyCadence {
-                                    walk_rate: object.walk_rate,
-                                    idle_rate: object.idle_rate,
-                                },
-                                object.hover_attack,
-                                object.deploy_to_land,
-                                air_rate,
-                                sim.map.resolved_terrain.as_ref(),
-                                frame,
-                            )
-                        });
-                    // Only a due foot is handed out, so a foot that is not due
-                    // stays out of the touch logs as before.
-                    if due
-                        && let Some(counter) =
-                            sim.substrate.entities.body_frame_counter_mut(stable_id)
-                    {
-                        crate::sim::animation::tick_foot_body_frame_counter(counter, due);
-                    }
-                }
-
-                // UnitClass::AI (`0x007363A4..0x007363C8`) and InfantryClass::AI
-                // (`0x0051BAB8..0x0051BAD9`) return after an entry-active
-                // TubeMovement. A tube the Process armed this turn ends nothing:
-                // neither AI reads `+0x684` after its FootClass::AI call, so the
-                // Foot and class tails run.
-                if tube_active_at_entry {
-                    return Ok(outcome);
-                }
-
-                // Foot4DAA01 MoveSound,4DABC7 sinking and4DACDD crash edges run
-                // before Scatter/piggyback/pending-entry/Parasite callbacks. In
-                // particular, a later Squid cull cannot run this visit's sound edge.
                 if let Some(body_frame_before_process) = body_frame_before_process {
-                    Self::tick_move_sound_after_process(
+                    Self::tick_after_motion(
                         &sim.interner,
                         &sim.session,
                         &mut sim.main_rng,
@@ -3214,6 +3147,8 @@ impl Simulation {
                         &sim.houses,
                         stable_id,
                         body_frame_before_process,
+                        process.admitted,
+                        sim.map.resolved_terrain.as_ref(),
                         rules,
                     );
                 }
@@ -3320,7 +3255,6 @@ impl Simulation {
                     &mut sim.lifecycle_test_events,
                     &mut sim.sound_events,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &mut sim.map.resolved_terrain,
                     &sim.map.shared_cell_dummy,
                     &mut sim.map.overlay_grid,
@@ -3329,6 +3263,7 @@ impl Simulation {
                     &mut sim.alpha_shapes,
                     stable_id,
                     rules,
+                    Some(&sim.houses),
                 )
                 .map_err(|cause| super::FrameAdvanceError {
                     tick: sim.session.tick(),
@@ -3479,7 +3414,9 @@ impl Simulation {
                 // A quiet unit's fire visit fires nothing and changes nothing
                 // (`world::quiet_units`); its commit remains.
                 let receipt = if quiet(sim) {
-                    sim.commit_no_fire(rules, &mut object_ctx.effects)
+                    DamageConsequences::no_fire(&sim.map)
+                        .map(|pending| pending.commit(sim, rules, &mut object_ctx.effects))
+                        .unwrap_or_default()
                 } else {
                     sim.commit_fire_visit(
                         crate::sim::combat::world_fire::FireVisit::UnitTarget(stable_id),
@@ -3527,11 +3464,22 @@ impl Simulation {
                         && sim
                             .interner
                             .object_type(entity.type_ref(), rules)
-                            .is_some_and(|obj| entity.reload_unit_ammo_writes(obj, now))
+                            .is_some_and(|obj| {
+                                entity.reload_unit_ammo_writes(
+                                    obj,
+                                    now,
+                                    crate::sim::movement::motion_query::is_moving,
+                                )
+                            })
                 }) && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
                 {
                     entity
-                        .reload_unit_ammo(obj, sim.session.binary_frame() as i32, rules.ares())
+                        .reload_unit_ammo(
+                            obj,
+                            sim.session.binary_frame() as i32,
+                            rules.ares(),
+                            crate::sim::movement::motion_query::is_moving,
+                        )
                         .map_err(|cause| super::FrameAdvanceError {
                             tick: sim.session.tick(),
                             binary_frame: sim.session.binary_frame(),
@@ -3597,7 +3545,6 @@ impl Simulation {
                     &mut sim.lifecycle_test_events,
                     &mut sim.sound_events,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &mut sim.houses,
                     &mut sim.map.resolved_terrain,
                     &sim.map.shared_cell_dummy,

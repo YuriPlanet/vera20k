@@ -36,7 +36,7 @@ lang: zh-CN
     │   │   ├─ 滑块：游戏速度（含 90 帧/秒与无限制）、资金（5000–10000，另有 30000、100000）、单位数
     │   │   ├─ 勾选框：短局、MCV 可重新打包、出现补给箱、超级武器、可在盟友处建造
     │   │   │     【以上都在 [Skirmish]；各行在 SkirmishSetups.ini】
-    │   │   ├─ 快速组队列表：按队伍出生、按队伍配色、平衡队伍、玩家对 AI、AI 分 2/3/4 队、不分队；
+    │   │   ├─ 快速组队列表：按队伍出生、按顺序分配电脑起点、按队伍配色、平衡队伍、玩家对 AI、AI 分 2/3/4 队、不分队；
     │   │   │     批量席位操作列表：用 AI 填满（简单/普通/困难/随机）、开放已关闭席位、移除所有 AI（VERA）
     │   │   ├─ 地图预览（点击放大）
     │   │   ├─ 开始游戏 / 返回
@@ -122,6 +122,12 @@ lang: zh-CN
 “战场高刷新率”默认关闭。可在显示页开启，也可在 `VERA.INI` 的 `[VERA]` 节设 `HighRefreshRateInBattle=yes`。无论垂直同步开还是关，只要绘制速度够快，战场就能按显示器刷新率绘制；单位移动更平滑，也会占用更多 GPU 时间。
 
 在 `VERA.INI` 的 `[VERA]` 节中设置 `GroupCreditsDigits=yes`，即可让侧栏资金每三位用半角空格分组（例如 `12 345 678`）。此选项默认关闭。
+
+以下战役选项位于 `VERA.INI` 的 `[VERA]` 节，默认均为 `no`。
+
+- `CampaignWideLayout=yes` 在 16:9 屏幕上并排显示任务目标和原图，并使用玻璃进度条。启用原始比例（OriginalShape）、素材不兼容或文字放不下时保留原版布局。
+- `CampaignFactionColors=yes` 为宽屏载入界面、战役触发消息和玩家资金使用固定阵营色。此选项会取代模组为阵营设置的消息颜色（`MessageTextColor=`）。脚本明确指定的颜色优先。资金数字分组独立生效。
+- `CampaignWaitForInput=yes` 仅在离线单人战役新任务实际使用宽屏布局时提示“按任意键或点击画面继续”。联机、合作、观战、回放和读取存档仍按原流程开始。
 
 在 Windows 上，显示页的“图形 API”列表或 `VERA.INI` 中 `[VERA]` 节的 `GraphicsAPI=` 决定下次启动使用的渲染器：`opengl` 以 OpenGL 兼容模式启动，`vulkan` 或 `dx12` 只请求该 API。指定的 API 启动不了时，游戏会弹窗说明，并改用另一个 API 启动，同时跳过此前启动失败过的 API。默认值 `auto` 由游戏自行选择。Vulkan 或 DirectX 12 在启动时卡住或丢失图形设备，下次自动启动会尝试另一个 API，并把失败记录写到 `VERA.INI` 旁的 `GraphicsLostAtStart.txt`。两个 API 都找不到硬件 GPU 时，游戏尝试 OpenGL。环境变量 `WGPU_BACKEND` 优先于上述设置。上面的语言列表会写入 `[VERA] Language=`，也可以手动编辑。
 

@@ -24,8 +24,6 @@
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod bridge_test_evidence;
-#[cfg(any(test, feature = "test-support"))]
-pub mod radiation_test_evidence;
 
 use std::path::Path;
 
@@ -59,6 +57,8 @@ pub struct HeadlessScenario {
     pub map: MapFile,
     /// Identity of the exact map payload consumed by this construction.
     pub source: crate::map::source::LoadedMapSource,
+    /// Phobos setting active when this scenario's rules were loaded.
+    pub phobos_setting: crate::util::phobos_launch::PhobosSetting,
 }
 
 impl HeadlessScenario {
@@ -211,7 +211,7 @@ pub fn load_with_launch_and_ini(
 }
 
 /// Rebuild an authored map from the values recorded at frame zero.
-pub(crate) fn load_replay_start(
+pub fn load_replay_start(
     plugins: &dyn ScenarioPlugins,
     retail_dir: &Path,
     map: &str,
@@ -237,6 +237,9 @@ pub(crate) fn load_replay_start(
     let mut assets = AssetManager::new(retail_dir, MediaArchiveMode::STOCK_DIGITAL)?;
     if matches!(launch, HeadlessLaunch::Slots(_)) {
         assets = assets.with_ini_roots(&Default::default())?;
+    }
+    if let Some(setting) = startup.phobos_setting() {
+        assets.set_phobos_setting(setting);
     }
     if let Some(recorded) = &startup.room_inis {
         assets.room_inis = Some(std::sync::Arc::new(recorded.bind(&assets)?));
@@ -483,6 +486,7 @@ pub fn record_authored_match(
         tick_ms,
         crate::sim::replay::ReplayStartOptions {
             every_frame_network: true,
+            phobos_setting: Some(scene.phobos_setting),
             ..Default::default()
         },
     )?));
@@ -1194,6 +1198,7 @@ fn load_with_inputs(
         },
         map,
         source,
+        phobos_setting: assets.phobos_setting(),
     })
 }
 
@@ -1804,7 +1809,7 @@ mod retail_construction_tests {
             [ordinary_id, alias_id]
         );
         let warhead_ref = loaded.intern("HE");
-        loaded.commit_direct_terrain_damage_receiver(
+        loaded.commit_direct_damage_receiver(
             rules,
             Some(rules.overlay_registry()),
             crate::sim::combat::TerrainDamageEvent {
@@ -1816,8 +1821,8 @@ mod retail_construction_tests {
                 distance_leptons: 0,
                 warhead_ref,
                 near_center_ic_isolation_eligible: false,
+                ignore_defenses: true,
             },
-            true,
             &mut Default::default(),
         );
         assert_eq!(

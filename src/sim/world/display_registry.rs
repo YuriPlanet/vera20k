@@ -8,7 +8,7 @@
 //! Native query/membership comparisons: tools/spatial_oracle/display_non_entity.json.
 
 use super::Simulation;
-use super::display_layers::DisplayLayer;
+use super::display_layers::{DisplayLayer, DrawSlot};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
@@ -16,7 +16,6 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::{building_render_order_parts, position_world_coord};
-use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::display_layers::DisplayLayers;
 
@@ -65,11 +64,8 @@ pub(crate) fn entity_layer(
         }
     }
     let raw = position_world_coord(&entity.position);
-    let height = crate::sim::movement::air_movement::current_fly_height(
-        entity,
-        status.on_bridge(),
-        terrain,
-    );
+    let height =
+        crate::sim::movement::air_movement::current_fly_height(entity, status.on_bridge(), terrain);
     let mut adjusted_height = height;
     if kind == Some(LocomotorKind::Jumpjet) && !status.on_bridge() {
         // This map lookup precedes the high-flying gate even when +74 is false.
@@ -137,9 +133,9 @@ fn entity_sort_key(
     coord.x.wrapping_add(coord.y).wrapping_add(adjust)
 }
 
-/// What GetYSort (5F6220's comparison read) reads of a Ground member,
-/// independently of Logic membership.
-struct GroundSortView<'a> {
+/// Draw sorting has a read-only view of the registered and local objects.
+struct DrawView<'a> {
+    display: &'a DisplayLayers,
     entities: &'a crate::sim::entity_store::EntityStore,
     anims: &'a crate::sim::anim_class::AnimStore,
     particles: &'a crate::sim::particles::ParticleSystemStore,
@@ -148,7 +144,7 @@ struct GroundSortView<'a> {
     rules: Option<&'a RuleSet>,
 }
 
-impl GroundSortView<'_> {
+impl DrawView<'_> {
     /// GetYSort of Ground member `id`.
     fn key(&self, id: u64) -> Option<i32> {
         if let Some(entity) = self.entities.get(id) {
@@ -195,332 +191,104 @@ impl Simulation {
         substrate.display.submit(id, Some(layer));
     }
 
-    /// The Ground members in draw order, by GetYSort key: what
-    /// the native ordered insert (Ground551A90) and per-frame adjacent pass
-    /// (Layer551A30) keep the Ground vector close to. The simulation keeps
-    /// Ground unordered (`DisplayLayers::submit`), so the picture and entity
-    /// picking sort it here, off the simulation's frame. A member no store
-    /// holds sorts first. Equal keys keep submission order
-    /// (`DisplayLayers::submission_order`), the local anims (a LAN or online
-    /// MoveFlash) among them. Sim-scale deviation: a member that moved is
-    /// placed at once rather than one neighbour per frame. Without `rules` a
-    /// Building's key leaves out its type terms (`entity_sort_key`).
+    fn draw_view<'a>(&'a self, rules: Option<&'a RuleSet>) -> DrawView<'a> {
+        DrawView {
+            display: &self.substrate.display,
+            entities: &self.substrate.entities,
+            anims: &self.substrate.anims,
+            particles: &self.substrate.particle_systems,
+            interner: &self.interner,
+            terrain: self.terrain_objects.objects(),
+            rules,
+        }
+    }
+
+    /// Ground members sorted by their current coordinates. Equal keys
+    /// retain submission order, including local command feedback.
+    /// Missing objects sort first. Buildings use their type adjustment
+    /// when rules are available. Moving objects change place immediately.
     pub fn ground_draw_order(&self, rules: Option<&RuleSet>) -> Vec<u64> {
-        ground_draw_order(
-            &self.substrate.display,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.particle_systems,
-            &self.interner,
-            &self.terrain_objects,
-            rules,
-        )
+        let mut order = Vec::new();
+        self.draw_view(rules)
+            .append_layer(&mut order, DisplayLayer::GROUND, &[]);
+        order.into_iter().map(|slot| slot.id).collect()
     }
-}
 
-/// The Ground members in draw order, by GetYSort key: what
-/// the native ordered insert (Ground551A90) and per-frame adjacent pass
-/// (Layer551A30) keep the Ground vector close to. The simulation keeps
-/// Ground unordered (`DisplayLayers::submit`), so the picture and entity
-/// picking sort it here, off the simulation's frame. A member no store
-/// holds sorts first. Equal keys keep submission order
-/// (`DisplayLayers::submission_order`), the local anims (a LAN or online
-/// MoveFlash) among them. Sim-scale deviation: a member that moved is
-/// placed at once rather than one neighbour per frame. Without `rules` a
-/// Building's key leaves out its type terms (`entity_sort_key`).
-pub fn ground_draw_order(
-    display: &DisplayLayers,
-    entities: &crate::sim::entity_store::EntityStore,
-    anims: &crate::sim::anim_class::AnimStore,
-    particle_systems: &crate::sim::particles::ParticleSystemStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    rules: Option<&RuleSet>,
-) -> Vec<u64> {
-    let mut order = Vec::with_capacity(display.members(DisplayLayer::GROUND).len());
-    visit_layer_draws(
-        display,
-        entities,
-        anims,
-        particle_systems,
-        interner,
-        terrain_objects,
-        DisplayLayer::GROUND,
-        rules,
-        &[],
-        |id, _| order.push(id),
-    );
-    order
-}
-
-impl Simulation {
-    /// Every Display member in draw order: the five layers in index order,
-    /// Ground as [`Self::ground_draw_order`] sorts it, the other layers by
-    /// [`DisplayLayers::submission_order`]. What the native walks of the
-    /// retained vectors (Tactical6D8F19, TacticalPick6DA380) read.
+    /// A standalone pick walks registered members in layer order.
     pub fn display_draw_order(&self, rules: Option<&RuleSet>) -> Vec<(DisplayLayer, u64)> {
-        display_draw_order(
-            &self.substrate.display,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.particle_systems,
-            &self.interner,
-            &self.terrain_objects,
-            rules,
-        )
+        let mut order = Vec::new();
+        self.draw_view(rules).fill(&mut order, false);
+        order
+            .into_iter()
+            .map(|slot| (slot.layer, slot.id))
+            .collect()
+    }
+
+    /// A picture also reserves positions for local effects. Its owner
+    /// can reuse the same storage on the next capture.
+    pub fn fill_picture_draw_order(&self, rules: Option<&RuleSet>, order: &mut Vec<DrawSlot>) {
+        self.draw_view(rules).fill(order, true);
     }
 }
 
-/// Every Display member in draw order: the five layers in index order,
-/// Ground as [`Self::ground_draw_order`] sorts it, the other layers by
-/// [`DisplayLayers::submission_order`]. What the native walks of the retained
-/// vectors (Tactical6D8F19, TacticalPick6DA380) read.
-pub fn display_draw_order(
-    display: &DisplayLayers,
-    entities: &crate::sim::entity_store::EntityStore,
-    anims: &crate::sim::anim_class::AnimStore,
-    particle_systems: &crate::sim::particles::ParticleSystemStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    rules: Option<&RuleSet>,
-) -> Vec<(DisplayLayer, u64)> {
-    draw_order(
-        display,
-        entities,
-        anims,
-        particle_systems,
-        interner,
-        terrain_objects,
-        rules,
-        false,
-    )
-}
-
-/// [`Self::display_draw_order`] with each revealed presentation anim
-/// (`Simulation::presentation_anims`) where gamemd's Display would hold
-/// it as an ordinary anim: at the place in submission order it took when
-/// it was placed (`AnimObject::presentation_order`), Ground by its
-/// GetYSort key first (Anim422BC0). The presentation particle systems
-/// and their particles take their places the same way
-/// (`ParticleSystemStore::presented_systems`). What the picture draws.
-#[cfg(test)]
-pub fn picture_draw_order(
-    display: &DisplayLayers,
-    entities: &crate::sim::entity_store::EntityStore,
-    anims: &crate::sim::anim_class::AnimStore,
-    particle_systems: &crate::sim::particles::ParticleSystemStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    rules: Option<&RuleSet>,
-) -> Vec<(DisplayLayer, u64)> {
-    draw_order(
-        display,
-        entities,
-        anims,
-        particle_systems,
-        interner,
-        terrain_objects,
-        rules,
-        true,
-    )
-}
-
-impl Simulation {
-    /// Visit the same picture in draw order, carrying the already computed
-    /// Ground GetYSort key. The client can retain it in the frame before the
-    /// simulation lends its entity store. Other layers sort by submission.
-    pub fn visit_picture_draw_order(
-        &self,
-        rules: Option<&RuleSet>,
-        visit: impl FnMut(DisplayLayer, u64, i32),
-    ) {
-        visit_picture_draw_order(
-            &self.substrate.display,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.particle_systems,
-            &self.interner,
-            &self.terrain_objects,
-            rules,
-            visit,
-        )
-    }
-}
-
-/// Visit the same picture in draw order, carrying the already computed
-/// Ground GetYSort key. The client can retain it in the frame before the
-/// simulation lends its entity store. Other layers sort by submission.
-pub fn visit_picture_draw_order(
-    display: &DisplayLayers,
-    entities: &crate::sim::entity_store::EntityStore,
-    anims: &crate::sim::anim_class::AnimStore,
-    particle_systems: &crate::sim::particles::ParticleSystemStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    rules: Option<&RuleSet>,
-    visit: impl FnMut(DisplayLayer, u64, i32),
-) {
-    visit_draw_order(
-        display,
-        entities,
-        anims,
-        particle_systems,
-        interner,
-        terrain_objects,
-        rules,
-        true,
-        visit,
-    );
-}
-
-fn draw_order(
-    display: &DisplayLayers,
-    entities: &crate::sim::entity_store::EntityStore,
-    anims: &crate::sim::anim_class::AnimStore,
-    particle_systems: &crate::sim::particles::ParticleSystemStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    rules: Option<&RuleSet>,
-    presentation: bool,
-) -> Vec<(DisplayLayer, u64)> {
-    let mut order = Vec::with_capacity(display.members(DisplayLayer::GROUND).len());
-    visit_draw_order(
-        display,
-        entities,
-        anims,
-        particle_systems,
-        interner,
-        terrain_objects,
-        rules,
-        presentation,
-        |layer, id, _| order.push((layer, id)),
-    );
-    order
-}
-
-fn visit_draw_order(
-    display: &DisplayLayers,
-    entities: &crate::sim::entity_store::EntityStore,
-    anims: &crate::sim::anim_class::AnimStore,
-    particle_systems: &crate::sim::particles::ParticleSystemStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    rules: Option<&RuleSet>,
-    presentation: bool,
-    mut visit: impl FnMut(DisplayLayer, u64, i32),
-) {
-    let mut unshared: [Vec<(u64, u64)>; 5] = Default::default();
-    if presentation {
-        for (&id, anim) in anims.presentation_iter() {
-            if let Some(layer) = anim.presentation_layer()
-                && !anims.local_delete_queued(id)
-            {
-                unshared[usize::from(layer.index())].push((anim.presentation_order(), id));
+impl DrawView<'_> {
+    fn fill(&self, order: &mut Vec<DrawSlot>, presentation: bool) {
+        order.clear();
+        let mut unshared: [Vec<(u64, u64)>; 5] = Default::default();
+        if presentation {
+            for (&id, anim) in self.anims.presentation_iter() {
+                if let Some(layer) = anim.presentation_layer()
+                    && !self.anims.local_delete_queued(id)
+                {
+                    unshared[usize::from(layer.index())].push((anim.presentation_order(), id));
+                }
+            }
+            // A presentation particle system draws where Ground would hold
+            // it (ParticleSystem VT7EFB9C+78 ->62FE80), and each of its
+            // particles where Air would (GetLayer62D770).
+            for (id, system) in self.particles.presented_systems() {
+                unshared[usize::from(DisplayLayer::GROUND.index())]
+                    .push((system.presentation_order(), id));
+                unshared[usize::from(DisplayLayer::AIR.index())].extend(
+                    system
+                        .particles()
+                        .iter()
+                        .map(|particle| (particle.presentation_order(), particle.stable_id())),
+                );
             }
         }
-        // A presentation particle system draws where Ground would hold
-        // it (ParticleSystem VT7EFB9C+78 ->62FE80), and each of its
-        // particles where Air would (GetLayer62D770).
-        for (id, system) in particle_systems.presented_systems() {
-            unshared[usize::from(DisplayLayer::GROUND.index())]
-                .push((system.presentation_order(), id));
-            unshared[usize::from(DisplayLayer::AIR.index())].extend(
-                system
-                    .particles()
-                    .iter()
-                    .map(|particle| (particle.presentation_order(), particle.stable_id())),
-            );
+        for (index, unshared) in unshared.iter().enumerate() {
+            let layer = DisplayLayer::from_index(index as u8).expect("native Display layer index");
+            self.append_layer(order, layer, unshared);
         }
     }
-    for (index, unshared) in unshared.iter().enumerate() {
-        let layer = DisplayLayer::from_index(index as u8).expect("native Display layer index");
-        visit_layer_draws(
-            display,
-            entities,
-            anims,
-            particle_systems,
-            interner,
-            terrain_objects,
-            layer,
-            rules,
-            unshared,
-            |id, key| visit(layer, id, key),
-        );
-    }
-}
 
-/// `layer`'s members and `unshared` draws (`(place, id)`) in draw order:
-/// by submission order, Ground by GetYSort key first.
-fn visit_layer_draws(
-    display_layers: &DisplayLayers,
-    entities: &crate::sim::entity_store::EntityStore,
-    anims: &crate::sim::anim_class::AnimStore,
-    particle_systems: &crate::sim::particles::ParticleSystemStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    layer: DisplayLayer,
-    rules: Option<&RuleSet>,
-    unshared: &[(u64, u64)],
-    mut visit: impl FnMut(u64, i32),
-) {
-    let display = display_layers;
-    let members = display.members(layer);
-    let local = display.local_members(layer);
-    if layer != DisplayLayer::GROUND {
-        let total = members.len() + local.len() + unshared.len();
-        if total == 0 {
-            return;
-        }
-        if total == 1 {
-            let id = members
-                .first()
-                .or_else(|| local.first())
-                .copied()
-                .unwrap_or_else(|| unshared[0].1);
-            visit(id, 0);
-            return;
-        }
-        let mut keyed: Vec<(u64, u64)> = Vec::with_capacity(total);
-        keyed.extend(
-            members
-                .iter()
-                .chain(local)
-                .map(|&id| (display.submission_order(id).unwrap_or(0), id)),
-        );
-        keyed.extend(unshared.iter().copied());
-        // Each id appears once, so the order is total.
-        keyed.sort_unstable();
-        for (_, id) in keyed {
-            visit(id, 0);
-        }
-        return;
-    }
-    let view = GroundSortView {
-        entities,
-        anims,
-        particles: particle_systems,
-        terrain: terrain_objects.objects(),
-        interner,
-        rules,
-    };
-    let mut keyed: Vec<(i32, u64, u64)> =
-        Vec::with_capacity(members.len() + local.len() + unshared.len());
-    keyed.extend(members.iter().chain(local).map(|&id| {
-        (
-            view.key(id).unwrap_or(i32::MIN),
-            display.submission_order(id).unwrap_or(0),
-            id,
-        )
-    }));
-    keyed.extend(
-        unshared
-            .iter()
-            .map(|&(place, id)| (view.key(id).unwrap_or(i32::MIN), place, id)),
-    );
-    // Each id appears once, so the order is total.
-    keyed.sort_unstable();
-    for (key, _, id) in keyed {
-        visit(id, key);
+    fn append_layer(
+        &self,
+        order: &mut Vec<DrawSlot>,
+        layer: DisplayLayer,
+        unshared: &[(u64, u64)],
+    ) {
+        let (registered, submission) = self.display.submissions(layer);
+        crate::sim::parallel::extend_sorted(order, registered + unshared.len(), |i| {
+            let (place, id) = if i < registered {
+                submission(i)
+            } else {
+                unshared[i - registered]
+            };
+            let key = if layer == DisplayLayer::GROUND {
+                self.key(id).unwrap_or(i32::MIN)
+            } else {
+                0
+            };
+            DrawSlot {
+                layer,
+                ground_key: key,
+                submission: place,
+                id,
+                registered: i < registered,
+            }
+        });
     }
 }
 
@@ -542,7 +310,50 @@ impl Simulation {
             terrain.or(resolved_terrain.as_ref()),
             Some((rules, interner)),
         );
+        Self::submit_entity_display_layer(substrate, id, layer);
+    }
+
+    /// Submit an entity's already-resolved display layer.
+    pub(crate) fn submit_entity_display_layer(
+        substrate: &mut ObjectSubstrate,
+        id: u64,
+        layer: DisplayLayer,
+    ) {
         Self::submit_object_display(substrate, id, layer);
+    }
+
+    /// Phobos's Jumpjet/Fly `DisplayClass::Submit` wrappers call
+    /// `TechnoExt::UpdateAttachedAnimLayers` after the native submit, and that
+    /// owner returns immediately unless `HasParachute` (Object+84) is set.
+    /// Resubmit attached anims only at those two call sites, never from an
+    /// ordinary entity display submission.
+    pub(crate) fn submit_entity_display_with_attached_anim_layers(
+        interner: &StringInterner,
+        substrate: &mut ObjectSubstrate,
+        resolved_terrain: &Option<ResolvedTerrainGrid>,
+        id: u64,
+        rules: &RuleSet,
+    ) {
+        Self::submit_entity_display(interner, substrate, resolved_terrain, id, rules, None);
+        if !rules.phobos() {
+            return;
+        }
+        let Some((entity, _)) = substrate.entities.get_with_status(id) else {
+            return;
+        };
+        if !entity.is_parachuted() {
+            return;
+        }
+        let attached = substrate.anims.attached_anim_ids(id);
+        for anim_id in attached {
+            crate::sim::anim_class::submit_anim_display(
+                substrate,
+                interner,
+                resolved_terrain.as_ref(),
+                anim_id,
+                rules,
+            );
+        }
     }
 }
 
@@ -555,9 +366,9 @@ pub fn entity_display_layer(
     id: u64,
     rules: &RuleSet,
 ) -> Option<DisplayLayer> {
-    entities.get_with_status(id).map(|(entity, status)| {
-        entity_layer(entity, status, terrain, Some((rules, interner)))
-    })
+    entities
+        .get_with_status(id)
+        .map(|(entity, status)| entity_layer(entity, status, terrain, Some((rules, interner))))
 }
 
 impl Simulation {
@@ -594,6 +405,24 @@ pub fn resubmit_entity_display_for_test(
 }
 
 impl Simulation {
+    /// Test entry to the Jumpjet `DisplayClass::Submit` wrapper callsite.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn complete_jumpjet_display_process_for_test(
+        &mut self,
+        id: u64,
+        before: DisplayLayer,
+        rules: &RuleSet,
+    ) {
+        Self::complete_jumpjet_display_process(
+            &self.interner,
+            &mut self.substrate,
+            &self.map.resolved_terrain,
+            id,
+            before,
+            rules,
+        );
+    }
+
     /// Jumpjet54AECB/54AED1 captures the live query before Process.54B16F
     /// checks alive, then54B17F compares the new answer with that capture,
     /// not Object+94. Fly has different explicit resubmission sites and must
@@ -617,7 +446,13 @@ impl Simulation {
                 Some((rules, interner)),
             ) != before
         {
-            Self::submit_entity_display(interner, substrate, resolved_terrain, id, rules, None);
+            Self::submit_entity_display_with_attached_anim_layers(
+                interner,
+                substrate,
+                resolved_terrain,
+                id,
+                rules,
+            );
         }
     }
 }
@@ -677,18 +512,7 @@ mod tests {
             sim.substrate.entities.insert_pair((entity, hot));
             Simulation::submit_object_display(&mut sim.substrate, id, DisplayLayer::GROUND);
         }
-        assert_eq!(
-            ground_draw_order(
-                &sim.substrate.display,
-                &sim.substrate.entities,
-                &sim.substrate.anims,
-                &sim.substrate.particle_systems,
-                &sim.interner,
-                &sim.terrain_objects,
-                Some(&rules)
-            ),
-            [3, 1, 4, 2]
-        );
+        assert_eq!(sim.ground_draw_order(Some(&rules)), [3, 1, 4, 2]);
     }
 
     /// Ground551A90 inserts after equal keys and Display4A9770 removes in
@@ -703,18 +527,35 @@ mod tests {
         sim.substrate.display.remove(1);
         assert_eq!(sim.substrate.display.members(DisplayLayer::GROUND), [3, 2]);
         // No store holds them, so every key is equal (i32::MIN).
-        assert_eq!(
-            ground_draw_order(
-                &sim.substrate.display,
-                &sim.substrate.entities,
-                &sim.substrate.anims,
-                &sim.substrate.particle_systems,
-                &sim.interner,
-                &sim.terrain_objects,
-                None
-            ),
-            [2, 3]
+        assert_eq!(sim.ground_draw_order(None), [2, 3]);
+    }
+
+    #[test]
+    fn large_ground_ties_keep_submissions_and_presentation_effects_in_order() {
+        let mut sim = Simulation::new();
+        for id in (1..=5_000).rev() {
+            Simulation::submit_object_display(&mut sim.substrate, id, DisplayLayer::GROUND);
+        }
+        sim.substrate.display.remove(4_999);
+        let mut rows = Vec::new();
+        sim.draw_view(None).append_layer(
+            &mut rows,
+            DisplayLayer::GROUND,
+            &[(2, 5_002), (2, 5_001)],
         );
+        let seen: Vec<_> = rows
+            .iter()
+            .map(|slot| {
+                assert_eq!(slot.ground_key, i32::MIN);
+                assert_eq!(
+                    slot.registered,
+                    sim.substrate.display.layer_of(slot.id).is_some()
+                );
+                slot.id
+            })
+            .collect();
+        assert_eq!(&seen[..3], &[5_000, 5_001, 5_002]);
+        assert!(seen[3..].iter().copied().eq((1..=4_998).rev()));
     }
 
     /// Non-Ground layers swap-remove in simulation too; presentation still
@@ -775,7 +616,11 @@ mod tests {
                     EntityCategory::Unit
                 },
             );
-            let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
+            let (entity, status) = sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(1)
+                .unwrap();
             entity.position.set_rx_for_test(10);
             entity.position.set_ry_for_test(10);
             entity.position.set_sub_x_for_test(SimFixed::from_num(128));
@@ -829,7 +674,12 @@ mod tests {
             );
             let rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
             assert_eq!(
-                entity_layer(entity, *status, Some(&terrain), Some((&rules, &sim.interner))),
+                entity_layer(
+                    entity,
+                    *status,
+                    Some(&terrain),
+                    Some((&rules, &sim.interner))
+                ),
                 DisplayLayer::from_index(row["layer"].as_u64().unwrap() as u8).unwrap(),
                 "{name}"
             );

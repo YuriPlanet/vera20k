@@ -93,6 +93,16 @@ impl HiddenRun {
         }
     }
 
+    /// The Phobos setting a capture's `--phobos` gives its start, if any.
+    pub(crate) fn phobos_setting(&self) -> Option<crate::util::phobos_launch::PhobosSetting> {
+        match self {
+            Self::Capture(session) => session.request().phobos_setting(),
+            Self::Picture(_) => None,
+            #[cfg(feature = "video")]
+            Self::ReplayVideo(_) => None,
+        }
+    }
+
     /// What the run is called in its failure messages.
     pub(crate) fn name(&self) -> &'static str {
         match self {
@@ -510,11 +520,14 @@ impl TacticalCaptureHost for EntryTacticalCaptureHost<'_> {
                 Ok(TacticalCaptureReply::Done)
             }
             TacticalCaptureCommand::PollRandomMapGeneration => {
-                let _ = crate::app::App::poll_random_map_generation(state);
+                let _ = crate::app::App::random_map(
+                    state,
+                    crate::app::shell_driver::RandomMapStep::Poll,
+                );
                 Ok(TacticalCaptureReply::Done)
             }
             TacticalCaptureCommand::AcceptRandomMapSetup => {
-                crate::app::App::accept_random_map_setup(state);
+                crate::app::App::random_map(state, crate::app::shell_driver::RandomMapStep::Accept);
                 Ok(TacticalCaptureReply::Done)
             }
             TacticalCaptureCommand::AdvanceExactStep => {

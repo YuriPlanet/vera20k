@@ -83,9 +83,6 @@ pub struct TerrainObjectState {
     /// reads it for Logic admission. Native saved Load71CEB6 restores it.
     #[serde(default)]
     native_unique_id: Option<i32>,
-    /// LogicClass membership is reconstructed from the serialized mixed order.
-    #[serde(skip)]
-    in_logic_vector: bool,
     type_ref: InternedId,
     /// Retained placement, independent of the current Alive/InLimbo state.
     location: TerrainLocation,
@@ -122,6 +119,12 @@ pub struct TerrainObjectState {
     /// movement admission (`0x71C110`, `0x73FB71`).
     #[serde(default)]
     passable: bool,
+    /// Phobos `TerrainTypeExt::MinimapColor`: this instance's radar color in
+    /// place of the stock 200,200,160 terrain-object color. The instance keeps
+    /// the type's projection so a saved load needs no rules lookup. Radar is
+    /// presentation, so [`std::hash::Hash`] leaves it out of the state hash.
+    #[serde(default)]
+    minimap_color: Option<[u8; 3]>,
 }
 
 impl std::hash::Hash for TerrainObjectState {
@@ -195,7 +198,6 @@ impl TerrainObjectState {
         Self {
             stable_id,
             native_unique_id: None,
-            in_logic_vector: false,
             type_ref,
             location,
             next_in_cell: None,
@@ -208,6 +210,7 @@ impl TerrainObjectState {
             veinhole: None,
             crumbling: None,
             passable: false,
+            minimap_color: terrain_type.minimap_color,
         }
     }
 
@@ -295,7 +298,6 @@ impl TerrainObjectState {
         Self {
             stable_id,
             native_unique_id: None,
-            in_logic_vector: false,
             type_ref,
             location: TerrainLocation::Centered {
                 cell: (rx, ry),
@@ -311,6 +313,7 @@ impl TerrainObjectState {
             veinhole: None,
             crumbling: None,
             passable: false,
+            minimap_color: None,
         }
     }
 
@@ -439,27 +442,25 @@ impl TerrainObjectState {
         self.native_unique_id
     }
 
-    pub const fn in_logic_vector(&self) -> bool {
-        self.in_logic_vector
-    }
-
     /// ObjectClass::Unlimbo5F4FEF..5F5040 (original instructions): Terrain
     /// joins Logic only for IsLogic/SpawnsTiberium types. Modes0/5 bypass
     /// the native non-player identity (-2) exclusion; Display is independent.
-    /// `ares` is the caller's `RuleSet::ares_form`.
+    /// `ares` is the caller's `RuleSet::ares_form`, and `phobos` is
+    /// `RuleSet::phobos`.
     pub(crate) fn joins_logic_on_unlimbo(
         &self,
         terrain_type: &TerrainObjectType,
         policy: crate::rules::rule_policy::RulePolicy,
         ares: bool,
+        phobos: bool,
     ) -> bool {
         // Ares 3.0 ObjectClass_Put_IsFlammable (1004F470, hook 0x5F4FF9):
         // an `IsFlammable=` type joins too, so a burning tree can spread.
-        let needs_update = if ares {
-            terrain_type.spawns_tiberium || terrain_type.is_flammable
-        } else {
-            terrain_type.spawns_tiberium
-        };
+        // Phobos `IsAnimated=yes` terrain also joins Logic so non-spawner
+        // animated trees tick in real matches.
+        let needs_update = terrain_type.spawns_tiberium
+            || (ares && terrain_type.is_flammable)
+            || (phobos && terrain_type.is_animated);
         terrain_type.is_logic()
             && needs_update
             && (policy.allows_ownerless_terrain_logic() || self.native_unique_id != Some(-2))
@@ -531,6 +532,10 @@ impl TerrainObjectState {
         self.passable
     }
 
+    pub const fn minimap_color(&self) -> Option<[u8; 3]> {
+        self.minimap_color
+    }
+
     pub const fn lifecycle(&self) -> TerrainObjectLifecycle {
         self.lifecycle
     }
@@ -559,11 +564,6 @@ impl TerrainObjectState {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_lifecycle_for_test(&mut self, lifecycle: TerrainObjectLifecycle) {
         self.lifecycle = lifecycle;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_in_logic_vector_for_test(&mut self, member: bool) {
-        self.in_logic_vector = member;
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -669,7 +669,7 @@ pub struct TerrainObjectStore {
     #[serde(default)]
     vein_anim_attached: BTreeSet<(u16, u16)>,
     #[serde(skip)]
-    touched: crate::sim::touch_log::TouchLogs<1>,
+    touched: crate::sim::touch_log::TouchLog,
     /// Derived movement-cache invalidation; membership changes count even
     /// when a surviving cell head has the same occupation mask.
     #[serde(skip)]
@@ -690,7 +690,7 @@ impl Default for TerrainObjectStore {
             veinhole_centers: BTreeMap::new(),
             veinhole_centers_dirty: false,
             vein_anim_attached: BTreeSet::new(),
-            touched: crate::sim::touch_log::TouchLogs::default(),
+            touched: crate::sim::touch_log::TouchLog::default(),
             membership_epoch: 0,
         }
     }
@@ -967,7 +967,7 @@ impl TerrainObjectStore {
     }
 
     pub(crate) fn take_touched(&mut self) -> crate::sim::touch_log::Touched {
-        self.touched.take(0)
+        self.touched.take()
     }
 
     pub(crate) fn membership_epoch(&self) -> u64 {
@@ -1156,8 +1156,11 @@ impl TerrainObjectStore {
     /// RecalcZone483C80 reads the actual recipient's first Terrain, which
     /// can be anchored elsewhere after shared-Next writes or a saved load.
     pub(crate) fn project_cell_occupation(&self, grid: &mut ResolvedTerrainGrid, cell: (u16, u16)) {
-        let occupation = self.id_at(cell).map(|id| self.objects[&id].occupation_bits);
+        let first = self.id_at(cell).map(|id| &self.objects[&id]);
+        let occupation = first.map(|terrain| terrain.occupation_bits);
+        let minimap_color = first.and_then(|terrain| terrain.minimap_color);
         grid.set_terrain_object_occupation(cell, occupation);
+        grid.set_terrain_object_minimap_color(cell, minimap_color);
     }
 
     /// The animation index is reseeded from the live objects once the
@@ -1182,24 +1185,6 @@ impl TerrainObjectStore {
     )> {
         let animation = self.animations.get_mut(&stable_id)?;
         Some((animation, &self.tiberium_spawning_cells, &self.cells))
-    }
-
-    /// LogicClass membership of a represented object; false when the store
-    /// holds no such object.
-    pub(crate) fn set_logic_membership(&mut self, stable_id: u64, member: bool) -> bool {
-        let Some(terrain) = self.objects.get_mut(&stable_id) else {
-            return false;
-        };
-        terrain.in_logic_vector = member;
-        true
-    }
-
-    /// Every object leaves LogicClass before the membership is rebuilt from
-    /// the retained order.
-    pub(crate) fn clear_logic_memberships(&mut self) {
-        for terrain in self.objects.values_mut() {
-            terrain.in_logic_vector = false;
-        }
     }
 
     /// RemoveContent47EA90 replaces only this member's head/predecessor link.
@@ -1757,6 +1742,7 @@ pub fn mark_terrain_occupation(
 ) {
     if let Some(grid) = resolved_terrain {
         grid.set_terrain_object_occupation(terrain.cell(), Some(terrain.occupation_bits));
+        grid.set_terrain_object_minimap_color(terrain.cell(), terrain.minimap_color);
     }
 }
 
@@ -1767,6 +1753,7 @@ pub fn unmark_terrain_occupation(
 ) {
     if let Some(grid) = resolved_terrain {
         grid.set_terrain_object_occupation(terrain.cell(), None);
+        grid.set_terrain_object_minimap_color(terrain.cell(), None);
     }
 }
 
@@ -1998,8 +1985,8 @@ mod tests {
                 warhead_ref,
                 near_center_ic_isolation_eligible: true,
                 damage_writeback: None,
+                ignore_defenses: false,
             },
-            false,
             &rules,
             None,
             &mut pings,
@@ -2063,6 +2050,29 @@ mod tests {
     }
 
     #[test]
+    fn phobos_minimap_color_projects_to_the_cell_and_clears_with_the_object() {
+        let rules = terrain_rules("TREE01", true, "MinimapColor=12,34,56\n");
+        let mut sim = Simulation::new();
+        seed_one_at(&mut sim, &rules, "TREE01", (1, 1));
+        let stable_id = sim.terrain_objects.cell_index()[&(1, 1)];
+        let terrain = sim.terrain_objects.objects()[&stable_id].clone();
+        assert_eq!(terrain.minimap_color(), Some([12, 34, 56]));
+
+        let mut grid = resolved_clear_grid();
+        mark_terrain_occupation(&terrain, Some(&mut grid));
+        assert_eq!(
+            grid.cell(1, 1).unwrap().terrain_object_minimap_color,
+            Some([12, 34, 56])
+        );
+        unmark_terrain_occupation(&terrain, Some(&mut grid));
+        assert_eq!(
+            grid.cell(1, 1).unwrap().terrain_object_minimap_color,
+            None,
+            "a cleared cell drops the custom radar color with the object"
+        );
+    }
+
+    #[test]
     fn ownerless_terrain_logic_honors_an_independent_policy_override() {
         use crate::sim::scenario_session::ScenarioGameMode;
 
@@ -2079,11 +2089,12 @@ mod tests {
         let campaign = ScenarioGameMode::Campaign.stock_rule_policy(None);
         let skirmish = ScenarioGameMode::Skirmish.stock_rule_policy(None);
 
-        assert!(terrain.joins_logic_on_unlimbo(terrain_type, campaign, false));
-        assert!(terrain.joins_logic_on_unlimbo(terrain_type, skirmish, false));
+        assert!(terrain.joins_logic_on_unlimbo(terrain_type, campaign, false, false));
+        assert!(terrain.joins_logic_on_unlimbo(terrain_type, skirmish, false, false));
         assert!(!terrain.joins_logic_on_unlimbo(
             terrain_type,
             skirmish.with_allows_ownerless_terrain_logic(false),
+            false,
             false,
         ));
     }
@@ -2403,5 +2414,134 @@ mod tests {
         restored.configure_cell_grid(crate::map::cell_index::CellGrid::for_extent(16, 16));
         assert_eq!(restored.id_at((3, 4)), Some(42));
         assert_eq!(restored.id_at_canonical(3, 4), Some(42));
+    }
+
+    #[test]
+    fn phobos_non_spawner_animated_terrain_joins_logic_and_ticks_only_when_phobos_is_on() {
+        let ini_for = |phobos: bool| {
+            let switch = if phobos { "Phobos=yes" } else { "Phobos=no" };
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\n{switch}\nTreeStrength=100\n\
+                 [TerrainTypes]\n0=ANIMTREE\n\
+                 [ANIMTREE]\nStrength=100\nSpawnsTiberium=no\nIsAnimated=yes\nAnimationRate=1\nAnimationProbability=1.0\nAnimationLength=8\n"
+            )))
+            .expect("animated terrain rules")
+        };
+
+        // Phobos ON: non-spawner animated terrain joins LogicVector on unlimbo
+        // and animates during real Simulation::advance_tick.
+        let rules_on = ini_for(true);
+        assert!(rules_on.phobos());
+        let mut sim_on = Simulation::new();
+        sim_on.session.set_map_width_for_test(10);
+        sim_on.session.set_map_height_for_test(10);
+        let terrain_type = rules_on
+            .terrain_object_type_case_insensitive("ANIMTREE")
+            .expect("ANIMTREE");
+        seed_one_at(&mut sim_on, &rules_on, "ANIMTREE", (2, 2));
+        let id = sim_on.terrain_objects.cell_index()[&(2, 2)];
+        assert!(
+            sim_on.in_logic_vector(id),
+            "Phobos IsAnimated=yes non-spawner terrain must join LogicVector on unlimbo"
+        );
+        assert!(sim_on.substrate.logic.contains(id));
+        assert!(sim_on.terrain_objects.objects()[&id].joins_logic_on_unlimbo(
+            terrain_type,
+            sim_on.session.rule_policy(),
+            false,
+            true,
+        ));
+        let before_frame = sim_on
+            .terrain_objects
+            .animations()
+            .get(&id)
+            .map(|a| a.current_frame());
+        for _ in 0..4 {
+            let _ = sim_on.advance_tick(&[], Some(&rules_on), None, None, 67);
+        }
+        let after_frame = sim_on
+            .terrain_objects
+            .animations()
+            .get(&id)
+            .map(|a| a.current_frame());
+        assert_ne!(
+            before_frame, after_frame,
+            "animated non-spawner terrain must advance frames during real advance_tick"
+        );
+
+        // Phobos OFF: stock YR does NOT admit IsAnimated=yes non-spawner terrain to LogicVector.
+        let rules_off = ini_for(false);
+        assert!(!rules_off.phobos());
+        let mut sim_off = Simulation::new();
+        seed_one_at(&mut sim_off, &rules_off, "ANIMTREE", (2, 2));
+        let id_off = sim_off.terrain_objects.cell_index()[&(2, 2)];
+        assert!(
+            !sim_off.in_logic_vector(id_off),
+            "stock YR must keep non-spawner terrain out of LogicVector"
+        );
+        assert!(!sim_off.substrate.logic.contains(id_off));
+    }
+
+    #[test]
+    fn object_entry_allows_vehicles_onto_phobos_passable_terrain_and_blocks_stock() {
+        let make_rules = |extra: &str| {
+            RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
+                "[General]\nTreeStrength=100\n\
+                 [Sides]\nGDI=Americans\nNod=Russians\n\
+                 [Countries]\n0=Americans\n1=Russians\n\
+                 [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+                 [TerrainTypes]\n0=TREE01\n\
+                 [TREE01]\nStrength=100\n{extra}\
+                 [VehicleTypes]\n0=MTNK\n\
+                 [MTNK]\nStrength=200\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\n\
+                 Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n"
+            )))
+            .expect("entry rules")
+        };
+
+        for (extra, expect_passable) in [
+            ("IsPassable=yes\n", true),
+            ("IsPassable=no\n", false),
+            ("", false),
+        ] {
+            let rules = make_rules(extra);
+            let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x18);
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+            sim.resolve_type_handles(&rules);
+            seed_one_at(&mut sim, &rules, "TREE01", (14, 14));
+            let tank = sim
+                .spawn_object("MTNK", "Americans", 13, 14, 0, &rules)
+                .expect("spawn tank");
+            let cell = sim
+                .map
+                .resolved_terrain
+                .as_ref()
+                .unwrap()
+                .native_cell_identity((14, 14));
+            let res = sim
+                .classify_entry_for_test(
+                    crate::sim::occupancy::CellObjectMember::Entity(tank),
+                    cell,
+                    crate::sim::movement::infantry_entry::InfantryEntryArgs {
+                        direction: 0,
+                        height: 0,
+                        previous_cell: None,
+                    },
+                    &rules,
+                    false,
+                )
+                .expect("classify_entry");
+            if expect_passable {
+                assert_eq!(
+                    res, 0,
+                    "vehicle must be allowed to enter Phobos IsPassable=yes terrain cell (extra={extra:?})"
+                );
+            } else {
+                assert_eq!(
+                    res, 7,
+                    "vehicle must still be blocked by non-passable terrain cell (extra={extra:?})"
+                );
+            }
+        }
     }
 }

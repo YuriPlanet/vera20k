@@ -24,7 +24,7 @@
 //! modules only. Never on render/, ui/, audio/, net/.
 
 use crate::rules::crate_rules::CrateRules;
-use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::overlay_types::{OverlayId, OverlayTypeRegistry};
 use crate::rules::rule_policy::AuthoredCratePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::overlay_mark_host::RuntimeOverlayError;
@@ -50,7 +50,6 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::LoadObjectLifecycle;
@@ -213,7 +212,11 @@ pub(super) fn remove_pickup_crate(
 /// OverlayType ids those three `RulesClass` image pointers resolve to. A rules
 /// image that names no live OverlayType is a null pointer natively and can
 /// never match a live cell identity.
-fn is_live_crate_image(rules: &CrateRules, registry: &OverlayTypeRegistry, overlay_id: u8) -> bool {
+fn is_live_crate_image(
+    rules: &CrateRules,
+    registry: &OverlayTypeRegistry,
+    overlay_id: OverlayId,
+) -> bool {
     [
         rules.wood_crate_img.as_deref(),
         rules.crate_img.as_deref(),
@@ -291,7 +294,6 @@ pub(crate) fn tick_crate_regeneration(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -345,7 +347,6 @@ pub(crate) fn tick_crate_regeneration(
             sounds,
             lighting_sources,
             projectiles,
-            waves,
             houses,
             map,
             dirty_cells,

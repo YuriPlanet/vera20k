@@ -421,6 +421,63 @@ fn a_header_join_button_is_word_sized_and_inside_its_box() {
     );
 }
 
+/// In a room whose groups stand two abreast, a header without Add AI (the
+/// spectators') runs its caption on to its Watch button instead of keeping
+/// the half column's narrowed caption width; a team's keeps it.
+#[test]
+fn a_spectators_caption_runs_to_its_watch_button_in_a_half_column() {
+    // The reported room's client area, and a wide one with room to spare.
+    for (width, height) in [(1419, 793), (2560, 1080)] {
+        let mut layout =
+            MultiplayerSetupLayout::new(dialog(true, SetupFlavor::Wol, true), width, height, true);
+        let pairs = layout.roster_frame().pairs;
+        assert!(pairs, "{width}x{height} stands groups two abreast");
+        let mut headers: [Option<SetupHeader>; MODERN_SETUP_ROWS] = std::array::from_fn(|_| None);
+        let header = |group, caption: &str| SetupHeader {
+            group,
+            member_colors: Vec::new(),
+            caption: caption.into(),
+            join: Some("Watch".into()),
+            join_help: None,
+            join_enabled: true,
+        };
+        headers[0] = Some(header(SetupGroup::Team(0), "Team A (1)"));
+        let caption = "Spectators (0)";
+        headers[1] = Some(header(SetupGroup::Spectators, caption));
+        let place = |item, span| RosterPlace {
+            item,
+            y: ROSTER_TOP,
+            header: true,
+            blank: false,
+            first_in_group: false,
+            last_in_group: false,
+            span,
+        };
+        let places = [place(0, RosterSpan::Left), place(1, RosterSpan::Right)];
+        layout.arrange_roster(&places, &headers);
+
+        let scale = layout.page.scale;
+        let narrowed = |span| {
+            let half = layout.roster_columns.span(span);
+            let caption = RectPx::new(half.x, ROSTER_TOP, half.caption_w, ROSTER_HEADER_H);
+            scale.scale_rect(caption).w
+        };
+        let team = layout.combos[0][0];
+        let spectators = layout.combos[1][0];
+        let watch = layout.header_controls[1].0;
+        let kept = narrowed(RosterSpan::Left);
+        assert_eq!(team.w, kept, "a team keeps its caption before Add AI");
+        assert!(
+            spectators.w > narrowed(RosterSpan::Right),
+            "the spectators' caption {spectators:?} is wider than the half column caption"
+        );
+        assert!(
+            spectators.x + spectators.w < watch.x,
+            "the caption {spectators:?} ends before Watch {watch:?}"
+        );
+    }
+}
+
 /// The name inset stays the same with locale flags enabled because the
 /// room no longer draws player country flags.
 #[test]
@@ -1102,7 +1159,7 @@ fn vera_room_view() -> SetupView {
         trackbars: Vec::new(),
         checks: [false; 5],
         session_checks: [false; 5],
-        room_checks: [false; 9],
+        room_checks: [false; 10],
         vera_pathfinding: true,
         row_icons: std::array::from_fn(|_| None),
         headers: std::array::from_fn(|_| None),
@@ -1196,6 +1253,72 @@ fn pathfinder_checkbox_shows_the_host_choice_and_only_the_host_can_toggle_it() {
             );
         }
     }
+}
+
+#[test]
+fn unit_rebalance_checkbox_shows_help_and_only_the_host_can_toggle_it() {
+    let index = ROOM_CHECKBOXES
+        .iter()
+        .position(|&id| id == UNIT_REBALANCE)
+        .unwrap();
+    for flavor in [SetupFlavor::Lan, SetupFlavor::Wol] {
+        let mut view = vera_room_view();
+        let page = RoomBox::MoreOptions;
+        let toggle =
+            |view: &SetupView, on| action(view, page, PageEvent::Toggled(UNIT_REBALANCE, on));
+        let mut ui = MultiplayerSetupState::default();
+        ui.show_game_options(Some(RoomBox::MoreOptions));
+        for enabled in [false, true] {
+            view.room_checks[index] = enabled;
+            view.dialog = dialog(true, flavor, true);
+            assert!(view.enabled(UNIT_REBALANCE));
+            assert_eq!(
+                tooltip_key(view.dialog, UNIT_REBALANCE).as_deref(),
+                Some(game_options::UNIT_REBALANCE_HELP)
+            );
+            assert_eq!(
+                toggle(&view, !enabled),
+                Some(SetupAction::Toggle {
+                    control: UNIT_REBALANCE
+                })
+            );
+            view.locked = true;
+            assert!(!view.enabled(UNIT_REBALANCE));
+            view.locked = false;
+            view.dialog = dialog(false, flavor, true);
+            assert!(!view.enabled(UNIT_REBALANCE));
+            assert_eq!(
+                tooltip_key(view.dialog, UNIT_REBALANCE).as_deref(),
+                Some(game_options::UNIT_REBALANCE_HELP)
+            );
+            let layout = MultiplayerSetupLayout::new(view.dialog, 800, 600, false);
+            let controller = widgets(&ui, &view, &layout);
+            let root = controller.root_in(GAME_OPTIONS_BOX).unwrap();
+            let gui = controller.gui();
+            let node = gui.find_id(root, i32::from(UNIT_REBALANCE)).unwrap();
+            assert_eq!(
+                gui.get(node, Prop::Visible).unwrap(),
+                Some(&Value::Bool(true))
+            );
+            assert_eq!(
+                gui.get(node, Prop::Enabled).unwrap(),
+                Some(&Value::Bool(false))
+            );
+            assert_eq!(
+                gui.get(node, Prop::Checked).unwrap(),
+                Some(&Value::Bool(enabled))
+            );
+        }
+    }
+}
+
+#[test]
+fn allow_automation_checkbox_is_hidden_from_room_game_options() {
+    assert!(
+        ROOM_CHECKBOX_LABELS
+            .iter()
+            .all(|&label| label != "VERA:AllowAutomation")
+    );
 }
 
 /// The open popup takes every press, over the room's rows too; closed,

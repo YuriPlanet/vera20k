@@ -31,7 +31,6 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::targeting::ares_house_relation;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -52,7 +51,6 @@ pub(super) fn on_launch(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
@@ -112,7 +110,6 @@ pub(super) fn on_launch(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -210,10 +207,14 @@ pub fn ares_timer_visible(
     let Some(sw) = rules.super_weapon(interner.resolve(view.sw_type())) else {
         return true;
     };
-    let relation = match session.current_house() {
-        Some(player) if session.is_observer_house(player) => HouseMask::ALLIES,
-        Some(player) => ares_house_relation(interner, alliances, view.owner(), player),
-        None => HouseMask::ENEMIES,
+    let relation = if session.watcher_observes() || session.replay_observer() {
+        HouseMask::ALLIES
+    } else {
+        match session.current_house() {
+            Some(player) if session.is_observer_house(player) => HouseMask::ALLIES,
+            Some(player) => ares_house_relation(interner, alliances, view.owner(), player),
+            None => HouseMask::ENEMIES,
+        }
     };
     sw.presentation.timer_visibility.intersects(relation)
 }

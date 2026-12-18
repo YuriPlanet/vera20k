@@ -1,9 +1,10 @@
 //! Process switches that only remove debug assertions. Kept in `util` so
 //! every layer's derived caches can read them.
 
-/// Whether debug builds compare each read of a kept product (the movement
-/// pass's derived inputs, the pointer-expiry listeners, a path batch's entry facts, the sidebar's derived inputs, the
-/// rules' projected house masks) with a fresh derivation.
+/// Whether debug builds compare cached values with a fresh derivation.
+/// Per-read checks cover listeners, path entry facts, sidebar inputs and
+/// projected house masks. Movement verifies its full blocker sum once per
+/// simulation frame, on rebuild and on reads outside a frame.
 /// Never in release. On in debug unless `VERA20K_SKIP_LIVE_READ_CHECK` is set,
 /// which scale instruments use to time without the rebuilds the checks cost.
 /// It only removes assertions, so it cannot change a result.

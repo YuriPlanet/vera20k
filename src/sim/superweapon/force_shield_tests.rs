@@ -185,7 +185,6 @@ fn the_launch_matches_native() {
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.houses,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
@@ -305,7 +304,7 @@ fn retail_force_shield_shields_allied_buildings_and_fades() {
             sim.substrate
                 .entities
                 .get(id)
-                .and_then(|entity| entity.invulnerability.as_ref())
+                .and_then(|entity| entity.invulnerability())
                 .map(|state| (state.kind(), state.timer().duration()))
         };
         let shielded = Some((InvulnKind::ForceShield, 500));
@@ -388,7 +387,7 @@ fn a_bridge_cell_walks_from_the_ground_centre() {
         sim.substrate
             .entities
             .get(plant)
-            .and_then(|entity| entity.invulnerability.as_ref())
+            .and_then(|entity| entity.invulnerability())
             .map(|state| state.kind()),
         Some(InvulnKind::ForceShield)
     );
@@ -422,7 +421,6 @@ fn a_grant_keeps_the_countdown_and_releases_the_anim() {
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.map.resolved_terrain,
         &sim.map.shared_cell_dummy,
         &mut sim.map.overlay_grid,
@@ -601,8 +599,7 @@ mod sound_reference_history {
                 .entities
                 .get(provider)
                 .unwrap()
-                .invulnerability
-                .as_ref()
+                .invulnerability()
                 .unwrap()
                 .kind(),
             crate::sim::superweapon::invulnerability::InvulnKind::ForceShield

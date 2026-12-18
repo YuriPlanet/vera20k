@@ -77,7 +77,7 @@ pub(in crate::app::input) fn self_detonates(
     // 10056DA0, 1004CBC0).
     let exits = |entity: &crate::sim::game_entity::GameEntity,
                  status: crate::sim::entity_store::HotStatus| {
-        !rules.ares() && (entity.berserk.is_active() || status.is_warped_out())
+        !rules.ares() && (entity.berserk().is_active() || status.is_warped_out())
     };
     selected_ids == [target]
         && sim.entities().get_with_status(target).is_some_and(|(entity, status)| {

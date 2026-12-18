@@ -161,7 +161,7 @@ fn removal_releases_the_planes_sounds() {
     plane_status.set_in_playfield_for_test(flag(&row, "in_playfield"));
     *sim.entities_mut_for_test()
         .move_sound_mut_for_test(1)
-        .unwrap() = crate::sim::world::move_sound::MoveSoundState::new_for_test(true, 3);
+        .unwrap() = crate::sim::world::move_sound::MoveSoundState::from_raw_for_test(true, 3);
     assert!(sim.aircraft_may_leave_map_for_test(1));
     assert!(sim.remove_aircraft_off_map_for_test(1, &rules));
     sim.apply_call_follow_ups_for_test(&rules);

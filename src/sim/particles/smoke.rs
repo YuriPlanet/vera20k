@@ -139,18 +139,24 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
             .get_mut(id)
             .and_then(|sys| sys.remove_expired_child(p.stable_id()))
         {
-            retire_particle(
-                &mut sim.substrate.call_follow_ups,
-                &mut sim.substrate.particle_systems,
-                particle,
-            );
-            sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
+            if !super::is_presented_particle_id(particle.stable_id()) {
+                retire_particle(
+                    &mut sim.substrate.call_follow_ups,
+                    &mut sim.substrate.particle_systems,
+                    particle,
+                );
+                if !sim.substrate.call_follow_ups.is_empty() {
+                    sim.apply_call_follow_ups(
+                        rules,
+                        &mut crate::sim::world::FrameEffects::default(),
+                    );
+                }
+            }
         }
     }
 
-    //62F047: Smoke ignores Spawns and ParticleCap. Offset draws precede
-    //the HoldsWhat lookup, even when the type index is absent. The owner's
-    //release of +0x304 comes before this read of the done byte.
+    // Smoke ignores Spawns and ParticleCap. Offset draws precede the HoldsWhat
+    // lookup, even when the type index is absent.
     let substrate = &mut sim.substrate;
     let Some(sys) = substrate.particle_systems.get_mut(id) else {
         return;
@@ -165,61 +171,143 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
         sys.target_coords,
     );
     if !emission_due(done, alive, timer, frame) {
-        // No birth is due, so nothing stands between this read and the
-        // timer's store: the system at hand takes it.
         advance_spawn_timer(sys, pst, timer);
         return;
     }
-    //62F080..62F098: the tube test skips emission BEFORE its
-    //offset/constructor RNG draws. Existing particles, spawn
-    //accumulator and system lifetime still advance.
+    // The tube test skips emission before its offset/constructor RNG draws.
+    // Existing particles, spawn accumulator and system lifetime still advance.
     if !owner_in_tube(&sim.substrate.entities, owner) {
-        // gamemd traps on `SpawnRadius=-1`; the helper's zero modulus
-        // makes VERA spawn at the system's own X and Y, with no draw.
-        let radius = pst.spawn_radius.wrapping_add(1);
-        let dx = particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
-            .next_raw_modulo_signed(radius as u32);
-        let dy = particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
-            .next_raw_modulo_signed(radius as u32);
-        if let Some(holds) = pst.holds_what {
-            let coords = offset_coords(coords, dx, dy, 10);
-            let mut p = Particle::new(
-                holds,
-                coords,
-                target_coords,
-                rules,
-                &mut sim.substrate,
-                &mut sim.scenario_rng,
-                &mut sim.native_unique_ids,
-                sim.map.resolved_terrain.as_ref(),
-                &mut sim.alpha_shapes,
-            );
-            if X87::compare(
-                X87::load_f32(timer),
-                X87::load_f32(pst.spawn_translucency_cutoff),
-            ) == MaskedX87Ordering::Greater
-            {
-                p.translucency = p.translucency.wrapping_add(25);
-            }
-            //62F198..62F1D6, constant [7EFB50]=stored 0.35.
-            let speed = X87::sub(
-                X87::load_f32(p.velocity),
-                X87::mul(
-                    X87::sub(X87::load_f32(timer), X87::load_i32(pst.spawn_frames)),
-                    X87::load_f32(NativeF32Bits::from_bits(0x3EB3_3333)),
-                ),
-            );
-            p.velocity = X87::store_f32_masked_chop(speed);
-            if X87::compare(speed, X87::load_i32(2)) == MaskedX87Ordering::Less {
-                p.velocity = NativeF32Bits::from_bits(0x4000_0000);
-            }
-            if let Some(sys) = sim.substrate.particle_systems.get_mut(id) {
-                sys.particles.push(p);
-            }
-        }
+        emit_smoke_particle(
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
+            rules,
+            pst,
+            id,
+            timer,
+            coords,
+            target_coords,
+        );
     }
     if let Some(sys) = sim.substrate.particle_systems.get_mut(id) {
         advance_spawn_timer(sys, pst, timer);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_smoke_particle(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    scenario_rng: &mut SimRng,
+    native_unique_ids: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    alpha_shapes: &mut crate::sim::world::AlphaShapes,
+    rules: &RuleSet,
+    pst: &ParticleSystemType,
+    id: u64,
+    timer: NativeF32Bits,
+    coords: IVec3,
+    target_coords: IVec3,
+) {
+    let radius = pst.spawn_radius.wrapping_add(1);
+    let dx = particle_rng(&mut substrate.particle_systems, scenario_rng)
+        .next_raw_modulo_signed(radius as u32);
+    let dy = particle_rng(&mut substrate.particle_systems, scenario_rng)
+        .next_raw_modulo_signed(radius as u32);
+    if let Some(holds) = pst.holds_what {
+        let coords = offset_coords(coords, dx, dy, 10);
+        let mut p = Particle::new(
+            holds,
+            coords,
+            target_coords,
+            rules,
+            substrate,
+            scenario_rng,
+            native_unique_ids,
+            resolved_terrain,
+            alpha_shapes,
+        );
+        if X87::compare(
+            X87::load_f32(timer),
+            X87::load_f32(pst.spawn_translucency_cutoff),
+        ) == MaskedX87Ordering::Greater
+        {
+            p.translucency = p.translucency.wrapping_add(25);
+        }
+        let speed = X87::sub(
+            X87::load_f32(p.velocity),
+            X87::mul(
+                X87::sub(X87::load_f32(timer), X87::load_i32(pst.spawn_frames)),
+                X87::load_f32(NativeF32Bits::from_bits(0x3EB3_3333)),
+            ),
+        );
+        p.velocity = X87::store_f32_masked_chop(speed);
+        if X87::compare(speed, X87::load_i32(2)) == MaskedX87Ordering::Less {
+            p.velocity = NativeF32Bits::from_bits(0x4000_0000);
+        }
+        if let Some(sys) = substrate.particle_systems.get_mut(id) {
+            sys.particles.push(p);
+        }
+    }
+}
+
+/// Complete the main-thread RNG tail for a presented smoke system whose
+/// existing particles and owner follow already ran on workers, and whose
+/// emission is due this frame.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish_smoke_emit(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    scenario_rng: &mut SimRng,
+    native_unique_ids: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    alpha_shapes: &mut crate::sim::world::AlphaShapes,
+    rules: &RuleSet,
+    id: u64,
+    drift: bool,
+    prune: bool,
+) {
+    let Some((type_id, timer, coords, target_coords)) = (|| {
+        let presented = &mut substrate.particle_systems.presented;
+        let sys = presented.systems.get_mut(&id)?;
+        if drift {
+            for p in &mut sys.particles {
+                roll_drift(p, &mut presented.rng);
+                if !p.marked_for_deletion {
+                    p.coords = offset_coords(p.coords, p.drift_x, p.drift_y, 0);
+                }
+            }
+            if prune {
+                sys.particles.retain(|p| !p.marked_for_deletion);
+            }
+        }
+        Some((sys.type_id, sys.spawn_timer, sys.coords, sys.target_coords))
+    })() else {
+        return;
+    };
+    let pst = rules.particle_system_type(type_id);
+    emit_smoke_particle(
+        substrate,
+        scenario_rng,
+        native_unique_ids,
+        resolved_terrain,
+        alpha_shapes,
+        rules,
+        pst,
+        id,
+        timer,
+        coords,
+        target_coords,
+    );
+    let retires = if let Some(sys) = substrate.particle_systems.presented.systems.get_mut(&id) {
+        advance_spawn_timer(sys, pst, timer);
+        sys.advance_lifetime();
+        sys.done_spawning && sys.holds_no_particles()
+    } else {
+        false
+    };
+    if retires {
+        substrate.particle_systems.retire_presented(id);
     }
 }
 
@@ -367,91 +455,134 @@ pub(super) struct SmokeFrame<'a> {
 
 impl SmokeFrame<'_> {
     fn follow(&self, sys: &super::ParticleSystem) -> Option<IVec3> {
-        let cells = self
-            .terrain
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-        sys.owner_entity
-            .filter(|&owner| {
-                self.entities
-                    .get(owner)
-                    .is_none_or(|owner| owner.category().is_foot())
-            })
-            .and_then(|owner| {
-                crate::sim::movement::ground_pose::target_get_coords(
-                    crate::sim::combat::TargetKind::Entity(owner),
-                    self.entities,
-                    self.voxels,
-                    self.terrain_objects,
-                    cells.as_ref(),
-                )
-            })
-            .map(|origin| {
-                offset_coords(
-                    IVec3::new(origin.x, origin.y, origin.z),
-                    sys.offset.x,
-                    sys.offset.y,
-                    sys.offset.z,
-                )
-            })
+        let owner = sys.owner_entity?;
+        let origin = if let Some((entity, status)) = self.entities.get_with_status(owner) {
+            if !entity.category().is_foot() {
+                return None;
+            }
+            crate::sim::movement::ground_pose::object_get_coords(
+                entity,
+                status.on_bridge(),
+                self.terrain,
+            )
+        } else {
+            let cells = self
+                .terrain
+                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            crate::sim::movement::ground_pose::target_get_coords(
+                crate::sim::combat::TargetKind::Entity(owner),
+                self.entities,
+                self.voxels,
+                self.terrain_objects,
+                cells.as_ref(),
+            )?
+        };
+        Some(offset_coords(
+            IVec3::new(origin.x, origin.y, origin.z),
+            sys.offset.x,
+            sys.offset.y,
+            sys.offset.z,
+        ))
     }
 
-    fn prepare(&self, sys: &mut super::ParticleSystem) -> bool {
+    fn prepare(&self, id: u64, sys: &mut super::ParticleSystem) -> Option<PresentedVisit> {
+        use crate::map::resolved_terrain::NativeCellQuery;
         use crate::rules::particle_system_type::ParticleSystemBehavesLike;
+
         let kind = self.rules.particle_system_type(sys.type_id);
         let timer = sys.spawn_timer;
         if kind.behaves_like != ParticleSystemBehavesLike::Smoke
             || sys.ares.is_some()
             || sys.owner_fire_link
-            || sys.particles.is_empty()
-            || emission_due(sys.done_spawning, sys.alive(), timer, self.frame)
         {
-            return false;
+            return Some(PresentedVisit::Full(id));
         }
         let Some(grid) = self.terrain else {
-            return false;
+            return Some(PresentedVisit::Full(id));
         };
-        let (ready, _, touched) = grid.shared_cell_dummy().detached_touches(|| {
-            for p in &sys.particles {
-                let pt = self.rules.particle_type(p.type_id);
-                if pt.behaves_like != ParticleBehavesLike::Smoke
-                    || p.marked_for_deletion
-                    || p.lifetime_remaining == 1
-                    || (pt.delete_on_state_limit
-                        && p.animation_state.wrapping_add(1) == pt.end_state_ai)
-                    || !matches!(
-                        super::spark_world::smoke_bridge_deck(self.terrain, p.coords),
-                        Ok(None)
-                    )
-                {
-                    return None;
-                }
+        let cells = NativeCellQuery::canonical(grid);
+        let grid_cells = grid.cells();
+        for p in &sys.particles {
+            let pt = self.rules.particle_type(p.type_id);
+            if pt.behaves_like != ParticleBehavesLike::Smoke || p.marked_for_deletion {
+                return Some(PresentedVisit::Full(id));
             }
-            Some(self.follow(sys))
-        });
-        let Some(followed) = ready.filter(|_| !touched) else {
-            return false;
-        };
-        if let Some(coords) = followed {
+            if pt.next_particle.is_some()
+                && (p.lifetime_remaining == 1
+                    || (pt.delete_on_state_limit
+                        && p.animation_state.wrapping_add(1) == pt.end_state_ai))
+            {
+                return Some(PresentedVisit::Full(id));
+            }
+            let Some(cell_idx) = cells.find_world(p.coords.x, p.coords.y) else {
+                return Some(PresentedVisit::Full(id));
+            };
+            if grid_cells[cell_idx].bridge_facts.has_structural_bridge() {
+                return Some(PresentedVisit::Full(id));
+            }
+        }
+
+        if let Some(coords) = self.follow(sys) {
             sys.coords = coords;
         }
+        let odd_frame = self.frame & 1 != 0;
         let wind = self.rules.general.wind_direction();
+        let mut any_marked = false;
         for p in &mut sys.particles {
             let pt = self.rules.particle_type(p.type_id);
             tick_clock(p, pt);
             super::system_ai::finish_lifetime(p);
-            debug_assert!(!p.marked_for_deletion);
+            if p.marked_for_deletion {
+                any_marked = true;
+                continue;
+            }
             // On odd frames the drift roll clears Z. Wind and rise are
             // independent of that draw, and the deck check used the old cell.
-            let drift = if self.frame & 1 == 0 {
-                IVec3::new(p.drift_x, p.drift_y, p.drift_z)
-            } else {
+            let drift = if odd_frame {
                 IVec3::ZERO
+            } else {
+                IVec3::new(p.drift_x, p.drift_y, p.drift_z)
             };
             p.coords = smoke_position(p, pt, wind, drift);
         }
+
+        let will_emit = emission_due(sys.done_spawning, sys.alive(), timer, self.frame)
+            && !owner_in_tube(self.entities, sys.owner_entity);
+
+        if !odd_frame {
+            if any_marked {
+                sys.particles.retain(|p| !p.marked_for_deletion);
+            }
+            if will_emit {
+                return Some(PresentedVisit::Emit(id));
+            }
+            advance_spawn_timer(sys, kind, timer);
+            sys.advance_lifetime();
+            if sys.done_spawning && sys.holds_no_particles() {
+                return Some(PresentedVisit::Retire(id));
+            }
+            return None;
+        }
+
+        if will_emit {
+            return Some(if sys.particles.is_empty() {
+                PresentedVisit::Emit(id)
+            } else {
+                PresentedVisit::DriftEmit {
+                    id,
+                    prune: any_marked,
+                }
+            });
+        }
         advance_spawn_timer(sys, kind, timer);
         sys.advance_lifetime();
-        true
+        if any_marked {
+            Some(PresentedVisit::DriftPrune(id))
+        } else if sys.particles.is_empty() {
+            (sys.done_spawning && sys.holds_no_particles()).then_some(PresentedVisit::Retire(id))
+        } else {
+            Some(PresentedVisit::Drift(id))
+        }
     }
 }
 
@@ -459,6 +590,10 @@ impl SmokeFrame<'_> {
 pub(super) enum PresentedVisit {
     Full(u64),
     Drift(u64),
+    DriftPrune(u64),
+    Emit(u64),
+    DriftEmit { id: u64, prune: bool },
+    Retire(u64),
 }
 
 impl super::ParticleSystemStore {
@@ -467,26 +602,30 @@ impl super::ParticleSystemStore {
         frame: &SmokeFrame<'_>,
         batch: bool,
     ) -> Vec<PresentedVisit> {
+        use smallvec::SmallVec;
+
         let presented = &mut self.presented;
         let mut walk = std::mem::take(&mut presented.walk);
-        if !batch || presented.systems.len() < 128 {
+        if !batch || presented.systems.len() < 64 {
             walk.extend(presented.systems.keys().copied().map(PresentedVisit::Full));
             return walk;
         }
-        let mut rows: Vec<_> = presented
+        let mut runs: Vec<_> = presented
             .systems
-            .iter_mut()
-            .map(|(&id, sys)| (id, sys, false))
+            .live_chunks_mut(64)
+            .map(|rows| (rows, SmallVec::<[PresentedVisit; 32]>::new()))
             .collect();
-        crate::sim::parallel::for_each_mut(&mut rows, |(_, sys, ready)| {
-            *ready = frame.prepare(sys);
-        });
-        for (id, _system, ready) in rows {
-            if !ready {
-                walk.push(PresentedVisit::Full(id));
-            } else if frame.frame & 1 != 0 {
-                walk.push(PresentedVisit::Drift(id));
+        crate::sim::parallel::for_each_mut(&mut runs, |(rows, visits)| {
+            for (id, sys) in rows {
+                if let Some(visit) = frame.prepare(id, sys) {
+                    visits.push(visit);
+                }
             }
+        });
+        let total: usize = runs.iter().map(|(_, visits)| visits.len()).sum();
+        walk.reserve(total);
+        for (_, visits) in runs {
+            walk.extend_from_slice(&visits);
         }
         walk
     }
@@ -501,6 +640,28 @@ impl super::ParticleSystemStore {
         for p in &mut sys.particles {
             roll_drift(p, &mut presented.rng);
             p.coords = offset_coords(p.coords, p.drift_x, p.drift_y, 0);
+        }
+    }
+
+    /// Roll odd-frame drift across all pre-prune children, apply drift to
+    /// survivors, drop expired children, and retire the system if finished.
+    pub(super) fn finish_smoke_drift_and_prune(&mut self, id: u64) {
+        let retires = {
+            let presented = &mut self.presented;
+            let Some(sys) = presented.systems.get_mut(&id) else {
+                return;
+            };
+            for p in &mut sys.particles {
+                roll_drift(p, &mut presented.rng);
+                if !p.marked_for_deletion {
+                    p.coords = offset_coords(p.coords, p.drift_x, p.drift_y, 0);
+                }
+            }
+            sys.particles.retain(|p| !p.marked_for_deletion);
+            sys.done_spawning && sys.holds_no_particles()
+        };
+        if retires {
+            self.retire_presented(id);
         }
     }
 }

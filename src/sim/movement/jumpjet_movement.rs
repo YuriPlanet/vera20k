@@ -14,7 +14,6 @@
 //! - Part of sim/ — depends on sim/locomotor, sim/movement.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
-use super::foot_path::coord_cell;
 pub use vera20k_sim_world::sim::movement::jumpjet_flight;
 pub use vera20k_sim_world::sim::movement::jumpjet_state::{
     JumpjetOrderHost, JumpjetRuntime, MoveToOutcome, StopOutcome,
@@ -37,7 +36,7 @@ use crate::sim::world::Simulation;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::map_size_diamond;
 use crate::util::lepton::lepton_to_cell_packed;
-use jumpjet_flight::{FlightOwnerKind, STATE_ASCEND, STATE_DESCEND};
+use jumpjet_flight::FlightOwnerKind;
 
 pub(crate) fn owner_mission_is_enter(mission: crate::sim::mission::MissionCom) -> bool {
     mission.queued().raw() == 7 || mission.effective().raw() == 7

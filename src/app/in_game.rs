@@ -129,12 +129,6 @@ impl App {
             super::external_launch::ExternalMatchResult::Quit,
         );
         state.match_state.input.planning_mut().reset();
-        state
-            .match_state
-            .match_presentation
-            .sidebar_mut()
-            .watcher_offer_mut()
-            .reset();
         let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),
@@ -203,6 +197,7 @@ impl App {
         state.match_state.menus.set_saved_game_browser(None);
         state.match_state.network_wait = Default::default();
         state.match_state.network_failure = None;
+        let was_watching = state.match_state.is_watching();
         if let Some(report) = crate::app::lan_service::return_transport(
             &state.match_state.sim_runtime,
             &mut state.match_state.live_network,
@@ -216,7 +211,7 @@ impl App {
         // Runtime and presentation resources remain retained in the shell.
         let _ = crate::app::match_runtime::sim_tick_driver::flush_replay_log(state);
         state.match_state.control.set_frame_stopped(false);
-        if !state.match_state.match_diagnostics.is_replay_playback() {
+        if !state.match_state.match_diagnostics.is_replay_playback() && !was_watching {
             Self::capture_returned_multiplayer_scenario(
                 &mut state.frontend,
                 &state.match_state.sim_runtime,
@@ -231,6 +226,11 @@ impl App {
         if let Some(ref mut sfx) = state.audio.sfx_player {
             sfx.stop_all();
         }
+        state.audio.mute_for_restore(
+            false,
+            f64::from(state.settings.sound_volume()),
+            f64::from(state.settings.voice_volume()),
+        );
         state.audio.restore_sound_master();
         state.match_state.match_audio.reset_for_new_match();
         state.match_state.input.set_zoom_immediate(1.0);
@@ -420,9 +420,7 @@ impl App {
         // dashboard's subscription, which no activation edge reports. This edge
         // still applies it now so the regain is audible on the spot.
         audio.apply_score_output_gate();
-        if let Some(player) = audio.sfx_player.as_mut() {
-            player.set_focus_output_active(audible);
-        }
+        audio.apply_sfx_output_gate();
         if platform.focus.pauses_on_focus_loss()
             && active
             && match_state.session_mode().is_single_player()
@@ -487,6 +485,7 @@ impl App {
             presentation,
         );
         if !hidden {
+            platform.window_shown();
             platform.window.request_redraw();
         }
     }
@@ -717,6 +716,7 @@ impl App {
         if next == InGameMenuState::GameControls {
             crate::app::input::pause_menu::open_controls(
                 platform,
+                config,
                 &renderer.performance_overlay,
                 frontend.chrome.shell_route(),
                 &match_state.session,
@@ -845,7 +845,7 @@ impl App {
                 next,
             ),
             ModalOutcome::LeaveMatch { destruct } => {
-                if destruct {
+                if destruct && !match_state.is_watching() {
                     Self::queue_local_destruct(match_state);
                 }
                 Self::exit_match_to_shell(
@@ -871,8 +871,10 @@ impl App {
                 // 0x0048CAB2: DESTRUCT and the latch clear; no EXIT. The
                 // latch keeps every modal closed until the House is
                 // Defeated, which re-arms it (0x0048C911).
-                Self::queue_local_destruct(match_state);
-                match_state.menus.set_modal_latch(false);
+                if !match_state.is_watching() {
+                    Self::queue_local_destruct(match_state);
+                    match_state.menus.set_modal_latch(false);
+                }
                 Self::enter_in_game_menu_state(
                     platform,
                     config,
@@ -1014,6 +1016,30 @@ impl App {
         // no modal for a player who is not defeated.
         match_state.menus.set_modal_latch(false);
         if match_state.scenario_exit.is_some() {
+            return;
+        }
+        if match_state.is_watching() {
+            if let Some(live) = match_state.live_network.as_mut() {
+                live.keep_running_for_exit();
+            }
+            Self::enter_in_game_menu_state(
+                platform,
+                config,
+                renderer,
+                shell_art,
+                frontend,
+                dialogs,
+                shell_layout,
+                match_state,
+                rules_source,
+                shell_rules,
+                process_assets,
+                strings,
+                audio,
+                persistence,
+                settings,
+                crate::ui::pause_menu::InGameMenuState::Closed,
+            );
             return;
         }
         let Some(owner) =
@@ -1452,12 +1478,12 @@ impl App {
             // Keep the stopped world and its campaign identity until the movie
             // returns. The shared movie presenter runs on the shell screen.
             state.frontend.chrome.set_screen(GameScreen::MainMenu);
-            Self::start_fullscreen_movie(
+            Self::fullscreen_movie(
                 state,
-                &movie,
-                crate::app::shell_driver::MovieReturn::CampaignResult(Box::new(
-                    destination,
-                )),
+                crate::app::shell_driver::MovieStep::Start(
+                    &movie,
+                    crate::app::shell_driver::MovieReturn::CampaignResult(Box::new(destination)),
+                ),
             );
         } else {
             Self::complete_scenario_exit(state, destination);
@@ -1527,7 +1553,10 @@ impl App {
                 crate::app::online_driver::coop_open_result(state, victory)
             }
             ScenarioExitDestination::AuthoredCampaignResult(outcome) => {
-                crate::app::online_driver::stage_result_open(state, outcome)
+                crate::app::online_driver::stage_result_event(
+                    state,
+                    crate::app::match_runtime::stage_result::StageEvent::Finished(outcome),
+                )
             }
             ScenarioExitDestination::MainMenu => {
                 Self::return_to_main_menu(state);

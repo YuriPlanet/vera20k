@@ -68,7 +68,7 @@ pub const ATOMIC_ACTIONS: &[&str] = &[
     "CreateTeamUnlimited", "DisbandTeam", "AddTeamMember", "RemoveTeamMember",
     // 1041 is reserved; 1042 comes from RFC 0001 section 6h
     "ApplyEffect", "RaiseEvent",
-    // RFC 0001 6i: engine-side routines, reserved (later)
+    // RFC 0001 6i (0.6.5): engine-side micro routines (1043, 1044)
     "AttachRoutine", "DetachRoutine",
     // Movement (RFC 0001 0.0.23): the body facing (1045)
     "SetFacing",

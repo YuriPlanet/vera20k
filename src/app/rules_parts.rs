@@ -75,11 +75,18 @@ pub struct RulesSettings {
     /// without it has the parts it had before the switch was named here.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub fix_original_bugs: bool,
+    /// Optional Unit Rebalance switch. Left out while off, so stock games
+    /// keep their original parts and digest.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unit_rebalance: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub retail_pathfinding: bool,
     /// Experimental per-factory independent queues. Left out while off.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub per_factory_queues: bool,
+    /// Offline override. Network rooms keep their own rules and omit it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub production_queue_limit: Option<i32>,
     /// The per-frame Wasm module budget from VERA.INI (`[VERA] WasmBudget`,
     /// RFC 0001); 0 for the mod's own. Left out at 0, so a game without it
     /// has the parts it had before the setting was named here.
@@ -164,6 +171,7 @@ pub fn agreed_ini(
         ("TerrainDeformation", yes_no(personal.terrain_deformation())),
         ("SuperweaponLimit", personal.superweapon_limit().to_string()),
         ("FixOriginalBugs", yes_no(personal.fix_original_bugs())),
+        ("UnitRebalance", yes_no(personal.unit_rebalance())),
         ("WasmBudget", personal.wasm_budget().to_string()),
     ]);
     AgreedIni::from([("VERA", vera)])
@@ -295,8 +303,10 @@ impl RulesParts {
                 building_production_queue: false,
                 original_ai: false,
                 fix_original_bugs: false,
+                unit_rebalance: false,
                 retail_pathfinding: false,
                 per_factory_queues: false,
+                production_queue_limit: None,
                 wasm_budget: 0,
                 automation_allowed: false,
                 ares: "auto",
@@ -430,14 +440,18 @@ mod tests {
         all.building_production_queue = true;
         all.original_ai = true;
         all.fix_original_bugs = true;
+        all.unit_rebalance = true;
         all.retail_pathfinding = true;
         all.per_factory_queues = true;
+        all.production_queue_limit = Some(250);
         all.wasm_budget = 1;
         all.automation_allowed = true;
         let settings = serde_json::to_value(&all).unwrap();
         // Every switch on, so one left out while off is named too.
         let mut own = crate::rules::personal_rules::PersonalRules::default();
         own.set_fix_original_bugs(true);
+        own.set_unit_rebalance(true);
+        own.set_production_queue_limit(250);
         own.set_retail_pathfinding(true);
         let personal = serde_json::to_value(own).unwrap();
         for key in personal.as_object().unwrap().keys() {

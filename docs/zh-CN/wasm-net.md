@@ -36,7 +36,7 @@ WS_PROXY_URL=ws://localhost:8788 python3 tools/wasm/build.py --network
 
 ## 局域网（`wasm-lan`）
 
-`python3 tools/wasm/build.py --network --lan` 构建 `wasm-lan` 包，额外打包 [`lan_rtc.js`](../../tools/wasm/lan_rtc.js)。该 feature 依赖 `wasm-net`，复用同一个 `WS_PROXY_URL`；未开启时 LAN 菜单仍返回不支持。网页版局域网只在浏览器之间联机，不与桌面互通（build identity 也不同）。
+`python3 tools/wasm/build.py --network --lan` 构建 `wasm-lan` 包，额外打包 [`lan_rtc.js`](../../tools/wasm/lan_rtc.js)。该 feature 依赖 `wasm-net`，复用同一个 `WS_PROXY_URL`；未开启时 LAN 菜单仍返回不支持。浏览器局域网使用 WebRTC，只支持浏览器之间联机。与桌面玩家对战时请使用 VERA Online。
 
 网关的 `/lan/signal` 只协调握手：按公网出口地址分组（IPv4 全地址、IPv6 /64），给组员分配 `10.20.0.N` 虚拟地址，并在组内转发 WebRTC offer/answer/candidate。游戏数据报不经过网关。组内两两建立 `negotiated`、`ordered:false`、`maxRetransmits:0` 的 DataChannel，地址较小的一方发起 offer。
 
@@ -121,6 +121,6 @@ Rust 验证通过 `python3 -m tools.cargo_run -- test -p <crate> --lib <filter>`
 
 实际双客户端完整比赛、浏览器与未修改桌面端的相同已提交帧摘要、临时断线后的追赶、明确退局及再开局仍是必要的运行验收。只有通过这些流程，才能声称联网可玩；构建成功或 UDP echo 不足以证明它们。验证结果随交付说明报告，不在此文档保留运行日志。
 
-互联测试两端必须有相同源码和 feature 集合：既有 build identity 包含测试分组和线程池（`wasm-threads`，见[构建校验](../en/Networking.md#build-check)）以外的全部 Cargo feature。本方案不放宽该校验；对应浏览器联网包的桌面测试端应使用 `--no-default-features --features wasm-net` 构建，仍选择原生网络实现。不能直接假定现成的旧桌面安装包能加入新构建。
+要在 VERA Online 中进行跨平台对局，请用同一份源码按常规发布配置（`--no-default-features`）构建桌面版，并用 `--network` 构建浏览器版。可选的 `--lan` 和 `--threads` 不影响在线联机。桌面版仍使用原生网络。即使版本号相同，[构建校验](../en/Networking.md#build-check) 仍会区分源码或玩法特性不同的构建。
 
 本轮接入现有在线对战和可选的浏览器间局域网（见上文），不提供与桌面互通的网页局域网、任意 IP 直连、第三方联机大厅网络、新协议、随机地图生成或刷新页面后恢复模拟。浏览器后台节流、长时间同步资源操作和 WS 队头阻塞仍需实机观察；原 relay 的进程重启恢复边界保持不变。30 个协议 source 不代表浏览器已达到 30 人和 20,000 单位性能目标。

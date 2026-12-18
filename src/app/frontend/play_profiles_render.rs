@@ -1,9 +1,5 @@
-//! Renderer for VERA's Play Profiles family page (`ui::play_profiles_shell`).
-//!
-//! Draws both the Profiles List view and the two-view Customize page
-//! (`Skirmish Menu` 1-click Show/Hide and `Settings` 1-click forward /
-//! right-click backward value stepping) using the shared `FamilyFrame` and
-//! `CellRow` list painting used by `Mods`.
+//! One Play Profiles table. Visibility and portable settings have distinct
+//! columns, with the same geometry used by the shell's pointer handler.
 
 use anyhow::Result;
 
@@ -21,31 +17,32 @@ use crate::app::frontend::skirmish_shell_render::gui_paint::{
 };
 use crate::app::input::state::MatchInputState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::persistence::play_profiles::{displayed_setting_value, localized_profile_name};
-use crate::app::play_profiles::{CustomizeTab, PlayProfiles, PlayProfilesMode};
+use crate::app::persistence::play_profiles::{
+    localized_profile_description, localized_profile_name, profile_menu_plan,
+};
+use crate::app::play_profiles::{PlayProfiles, ProfileRow};
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_play_profiles::{
-    ProfileButtonState, active_profile_id_in, button_states, filtered_specs_with_strings,
-    hovered_list_row, resolve_text,
+    ProfileButtonState, button_states, hovered_list_row, resolve_text, sync_editor,
 };
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
-use crate::i18n::{tr, tr_fill};
+use crate::i18n::tr;
 use crate::render::hud_paint::Material;
 use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_paint::SHELL_TEXT_RGB_ENABLED;
 use crate::skirmish_launch::SessionOptions;
-use crate::ui::movies_credits_shell::{family_list_node, family_list_selected, find_family_list};
+use crate::ui::movies_credits_shell::{family_list_selected, find_family_list};
 use crate::ui::play_profiles_shell::{self, PAGE, ROW_TEXT_INSET};
 use crate::ui::shell::controller::DialogController;
-use crate::ui::shell::geom::ShellAlign;
+use crate::ui::shell::geom::{RectPx, ShellAlign};
 use crate::ui::shell::menu_page;
 use crate::ui::shell::slide::ShellFrameWave;
 use crate::util::play_profiles::{
-    CLASSIC_YR_PROFILE_ID, DEFAULT_PROFILE_ID, MOD_PROFILE_ID, PlayProfile,
-    SKIRMISH_SANDBOX_PROFILE_ID, SettingKind, SettingScope, SettingSpec, SettingValue,
+    BattleElement, DEFAULT_PROFILE_ID, MOD_PROFILE_ID, OptionsControlKey, PlayProfile, SettingKind,
+    SettingSpec, SettingValue, SkirmishControlKey, UiElement,
 };
 use vera20k_gui::{Prop, Value};
 
@@ -57,6 +54,7 @@ fn format_setting_value(spec: &SettingSpec, value: &SettingValue) -> (String, [f
     match (spec.kind, value) {
         (SettingKind::Bool, SettingValue::Bool(true)) => (tr("VERA:ProfileValueOn"), ACCENT_RGB),
         (SettingKind::Bool, SettingValue::Bool(false)) => (tr("VERA:ProfileValueOff"), MUTED_RGB),
+        (SettingKind::Steps(_), SettingValue::Int(0)) => (tr("VERA:ProfileValueOff"), MUTED_RGB),
         (SettingKind::OffOrRange { .. }, SettingValue::Int(0)) => {
             (tr("VERA:SuperweaponLimitOff"), MUTED_RGB)
         }
@@ -94,97 +92,88 @@ fn format_setting_value(spec: &SettingSpec, value: &SettingValue) -> (String, [f
     }
 }
 
-fn localized_profile_description(profile: &PlayProfile) -> String {
-    if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
-        tr("VERA:ProfileDescDefault")
-    } else if profile.id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
-        tr("VERA:ProfileDescClassicYr")
-    } else if profile.id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
-        tr("VERA:ProfileDescSandbox")
-    } else if profile.id.eq_ignore_ascii_case(MOD_PROFILE_ID) && profile.description.is_empty() {
-        tr("VERA:ProfileDescMod")
-    } else {
-        profile.description.clone()
+/// Keep the game's checkbox plate and its caption aligned in every row.
+fn checkbox_cell(cell: RectPx) -> (RectPx, RectPx) {
+    let size = (cell.h * 3 / 4).max(1);
+    let x = cell.x + (cell.w / 2 - cell.h * 3 / 2).max(0);
+    let lamp = RectPx::new(x, cell.y + (cell.h - size) / 2, size, size);
+    let label_x = lamp.x + lamp.w + cell.h / 4;
+    (
+        lamp,
+        RectPx::new(label_x, cell.y, cell.x + cell.w - label_x, cell.h),
+    )
+}
+
+fn menu_row_display_name(item: ProfileRow, strings: &Strings) -> String {
+    let base = resolve_text(strings, item.label_key());
+    let scope_key = match item {
+        ProfileRow::Control(UiElement::Rule(SkirmishControlKey::BuildingProductionQueue), _) => {
+            Some("GUI:Skirmish")
+        }
+        ProfileRow::Control(
+            UiElement::Options(
+                OptionsControlKey::BuildingProductionQueue | OptionsControlKey::ExperimentalPage,
+            ),
+            _,
+        ) => Some("GUI:Options"),
+        ProfileRow::Control(UiElement::Battle(BattleElement::ExperimentalLink), _) => {
+            Some("GUI:GameControls")
+        }
+        _ => None,
+    };
+    match scope_key {
+        Some(key) => format!("{base} ({})", resolve_text(strings, key)),
+        None => base,
     }
 }
 
-fn prompt_key_for(play_profiles: &PlayProfiles) -> &'static str {
-    match play_profiles.mode() {
-        PlayProfilesMode::List => play_profiles_shell::LIST_PROMPT_KEY,
-        PlayProfilesMode::Customize => match play_profiles.customize_tab() {
-            CustomizeTab::SkirmishMenu => play_profiles_shell::CUSTOMIZE_SKIRMISH_PROMPT_KEY,
-            CustomizeTab::Settings => play_profiles_shell::CUSTOMIZE_SETTINGS_PROMPT_KEY,
-        },
-    }
-}
-
-fn list_detail_lines(
+fn detail_lines(
+    profiles: &PlayProfiles,
     profile: &PlayProfile,
+    row: Option<ProfileRow>,
+    strings: &Strings,
     active: bool,
-    notice: Option<&str>,
 ) -> [String; 3] {
-    let status = if active {
-        tr("VERA:ProfileStatusActive")
+    let (title, help) = if profiles.rename_draft().is_some() {
+        (
+            localized_profile_name(profile),
+            tr("VERA:ProfileRenameHint"),
+        )
+    } else if let Some(item) = row {
+        (
+            menu_row_display_name(item, strings),
+            resolve_text(strings, item.help_key()),
+        )
+    } else {
+        (
+            localized_profile_name(profile),
+            localized_profile_description(profile),
+        )
+    };
+    let footer = if let Some(notice) = profiles.status_notice() {
+        notice.to_owned()
     } else if profile.id.eq_ignore_ascii_case(MOD_PROFILE_ID) {
         tr("VERA:ProfileStatusMod")
     } else if profile.built_in_preset {
         tr("VERA:ProfileStatusPreset")
+    } else if row
+        .and_then(ProfileRow::setting)
+        .is_some_and(|s| profile.settings.contains_key(s.key))
+    {
+        tr("VERA:ProfileOverrideHelp")
     } else if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
         tr("VERA:ProfileStatusDefault")
+    } else if active {
+        tr("VERA:ProfileStatusActive")
     } else {
-        tr("VERA:ProfileStatusCustom")
-    };
-    let footer = if let Some(notice) = notice {
-        notice.to_owned()
-    } else {
-        let shown = profile.visible.effective_skirmish_game_options().len();
-        let summary = tr_fill("VERA:ProfileSummary", &[("shown", &shown.to_string())]);
-        format!("{status} · {summary}")
-    };
-    [
-        localized_profile_name(profile),
-        localized_profile_description(profile),
-        footer,
-    ]
-}
-
-fn customize_detail_lines(
-    play_profiles: &PlayProfiles,
-    spec: Option<&SettingSpec>,
-    strings: &Strings,
-) -> [String; 3] {
-    let profile_name = play_profiles
-        .editing()
-        .map(localized_profile_name)
-        .unwrap_or_else(|| tr("VERA:ProfileNameDefault"));
-    let editing_line = tr_fill("VERA:ProfileEditing", &[("name", &profile_name)]);
-    let Some(spec) = spec else {
-        let footer = play_profiles
-            .status_notice()
-            .map(str::to_owned)
-            .unwrap_or(editing_line);
-        return [profile_name, String::new(), footer];
-    };
-    let title = resolve_text(strings, spec.label_key);
-    let help = resolve_text(strings, spec.help_key);
-    let footer = if let Some(notice) = play_profiles.status_notice() {
-        notice.to_owned()
-    } else if play_profiles.customize_tab() == CustomizeTab::Settings {
-        let scope = match spec.scope {
-            SettingScope::Local => tr("VERA:ProfileScopeLocal"),
-            SettingScope::Skirmish => tr("VERA:ProfileScopeSkirmish"),
-        };
-        format!("{editing_line} · {scope}")
-    } else {
-        editing_line
+        tr("VERA:ProfileInspectHelp")
     };
     [title, help, footer]
 }
 
 fn sync_dynamic_controls(
-    play_profiles: &PlayProfiles,
     dialogs: &mut DialogController,
-    buttons: &[ProfileButtonState; 7],
+    buttons: &[ProfileButtonState; 6],
     detail: &[String; 3],
 ) {
     let Some(root) = dialogs.root_in(PAGE.dialog) else {
@@ -207,23 +196,6 @@ fn sync_dynamic_controls(
             );
         }
     }
-    let prompt_key = prompt_key_for(play_profiles);
-    if let Some(node) = gui.find_id(root, i32::from(play_profiles_shell::PROMPT_TEXT)) {
-        crate::ui::shell::page::set_if_changed(
-            gui,
-            node,
-            Prop::Label,
-            Value::Text(prompt_key.to_owned()),
-        );
-    }
-    if let Some(node) = gui.find_id(root, i32::from(play_profiles_shell::EDIT_ID)) {
-        crate::ui::shell::page::set_if_changed(
-            gui,
-            node,
-            Prop::Visible,
-            Value::Bool(play_profiles.shows_edit_box()),
-        );
-    }
     for (index, &id) in play_profiles_shell::DETAIL_TEXTS.iter().enumerate() {
         if let Some(node) = gui.find_id(root, i32::from(id)) {
             crate::ui::shell::page::set_if_changed(
@@ -237,19 +209,33 @@ fn sync_dynamic_controls(
 }
 
 fn status_help_key(
-    play_profiles: &PlayProfiles,
     dialogs: &DialogController,
-    buttons: &[ProfileButtonState; 7],
+    buttons: &[ProfileButtonState; 6],
+    item: Option<ProfileRow>,
 ) -> Option<&'static str> {
     if dialogs.top_id() != Some(PAGE.dialog) {
         return None;
     }
+    if dialogs.gui().popup().is_some() {
+        return Some("VERA:ProfileInspectHelp");
+    }
     if family_list_hovered(dialogs, PAGE.dialog) {
-        return Some(prompt_key_for(play_profiles));
+        return Some(match item {
+            Some(ProfileRow::Group(_)) => "VERA:ProfileGroupHelp",
+            Some(ProfileRow::Value(_) | ProfileRow::Section(_)) => "VERA:ProfileValueHelp",
+            Some(ProfileRow::Control(_, None)) => "VERA:ProfileMenuCellHelp",
+            _ => "VERA:ProfilesPrompt",
+        });
     }
     let hovered = menu_page::hovered_id(dialogs, PAGE.dialog)?;
+    if hovered == play_profiles_shell::PICKER {
+        return Some("VERA:ProfileInspectHelp");
+    }
+    if hovered == play_profiles_shell::EDIT_ID {
+        return Some("VERA:ProfileSearchHint");
+    }
     if let Some(button) = buttons.iter().find(|b| b.id == hovered && b.visible) {
-        return (!button.help_key.is_empty()).then_some(button.help_key);
+        return Some(button.help_key);
     }
     PAGE.button(hovered).map(|b| b.tooltip_key)
 }
@@ -284,58 +270,38 @@ pub fn render_play_profiles_page(
         shell_layout.wide(),
     );
     let (scale, dialog) = (layout.page.scale, PAGE.dialog);
-    let with_edit = play_profiles.shows_edit_box();
-    let list_rect = layout.list_rect(with_edit);
-    let selected = family_list_selected(dialogs, dialog);
-    let active_id = active_profile_id_in(play_profiles, settings);
-    let buttons = button_states(play_profiles, settings, selected);
-    let enabled: [(u16, bool); 7] = buttons.map(|b| (b.id, b.enabled));
-    let show_button = |id| buttons.iter().any(|b| b.id == id && b.visible);
-    let rect_of = |id| layout.rect_of(id, with_edit, show_button);
-    let tree = page_tree(dialogs, dialog, play_profiles_shell::nodes, rect_of, &enabled);
 
-    let specs = if play_profiles.mode() == PlayProfilesMode::Customize {
-        filtered_specs_with_strings(play_profiles, strings)
-    } else {
-        Vec::new()
+    let Some(profile) = play_profiles.editing() else {
+        return Ok(false);
     };
-    let row_count = match play_profiles.mode() {
-        PlayProfilesMode::List => play_profiles.profiles().len(),
-        PlayProfilesMode::Customize => specs.len(),
-    };
-    dialogs.set_scale(scale);
-    if let Some(root) = dialogs.root_in(dialog) {
-        crate::ui::shell::page::set(
-            dialogs.gui_mut(),
-            root,
-            play_profiles_shell::EDIT_ID,
-            Prop::Visible,
-            Value::Bool(with_edit),
-        );
-    }
-    let _ = family_list_node(dialogs, dialog, list_rect, (row_count, selected, 0));
+    let list_rect = layout.list;
+    let buttons = button_states(play_profiles, settings);
+    let enabled = buttons.map(|b| (b.id, b.enabled));
+    let show_button = |id| buttons.iter().any(|b| b.id == id && b.visible);
+    let items = play_profiles.rows();
+    let rect_of = |id| layout.rect_of(id, items.len(), show_button);
+    let tree = page_tree(
+        dialogs,
+        dialog,
+        play_profiles_shell::nodes,
+        rect_of,
+        &enabled,
+    );
+    sync_editor(play_profiles, dialogs, &layout);
 
     let (cx, cy) = input.cursor_px();
-    let preview_row = hovered_list_row(dialogs, cx, cy).or(selected);
-    let detail = match play_profiles.mode() {
-        PlayProfilesMode::List => selected
-            .and_then(|i| play_profiles.profiles().get(i))
-            .map(|p| {
-                list_detail_lines(
-                    p,
-                    p.id.eq_ignore_ascii_case(active_id),
-                    play_profiles.status_notice(),
-                )
-            })
-            .unwrap_or_default(),
-        PlayProfilesMode::Customize => {
-            let picked = preview_row.and_then(|i| specs.get(i).copied());
-            customize_detail_lines(play_profiles, picked, strings)
-        }
-    };
-    sync_dynamic_controls(play_profiles, dialogs, &buttons, &detail);
-
-    let status = status_help_key(play_profiles, dialogs, &buttons);
+    let hover = hovered_list_row(dialogs, cx, cy);
+    let selected = family_list_selected(dialogs, dialog);
+    let item = hover.or(selected).and_then(|i| items.get(i).copied());
+    let detail = detail_lines(
+        play_profiles,
+        profile,
+        item,
+        strings,
+        play_profiles.is_active(settings),
+    );
+    sync_dynamic_controls(dialogs, &buttons, &detail);
+    let status = status_help_key(dialogs, &buttons, item);
     let panel = page_panel_state(
         shell_art,
         chrome,
@@ -353,13 +319,8 @@ pub fn render_play_profiles_page(
         .on(dialogs, dialog, &tree);
     let is_wide = layout.page.is_wide();
     frame.backdrop = !is_wide;
-    frame.wide = main_menu::wide_still_draws(
-        renderer,
-        shell_art,
-        None,
-        &layout.page,
-        WidePage::Options,
-    );
+    frame.wide =
+        main_menu::wide_still_draws(renderer, shell_art, None, &layout.page, WidePage::Options);
 
     let controller = &*dialogs;
     let gui = controller.gui();
@@ -369,175 +330,119 @@ pub fn render_play_profiles_page(
     {
         let shown = view.top..view.top + geometry.visible_rows;
         let row0 = geometry.row(0);
-        let text_w = (row0.w - 2 * ROW_TEXT_INSET).max(0);
-        let active_tag = tr("VERA:ProfileActiveTag");
-        let preset_tag = tr("VERA:ProfilePresetTag");
+
+        let visible = items.iter().skip(view.top).take(geometry.visible_rows);
+        let values: Vec<_> = visible
+            .clone()
+            .map(|item| {
+                item.setting()
+                    .map(|spec| play_profiles.setting_value(spec, settings, skirmish_session))
+            })
+            .collect();
+        let [label, menu, value] = play_profiles_shell::columns(row0);
+        let preview = profile_menu_plan(profile);
         let shown_tag = tr("VERA:ProfileShown");
         let hidden_tag = tr("VERA:ProfileHidden");
-        let unchanged_tag = tr("VERA:ProfileUnchanged");
-        let editing_is_active = play_profiles.editing_is_active();
-
-        let rows: Vec<CellRow> = match play_profiles.mode() {
-            PlayProfilesMode::List => play_profiles
-                .profiles()
-                .iter()
-                .enumerate()
-                .map(|(index, profile)| {
-                    let mut row = CellRow {
-                        window: true,
-                        ..CellRow::default()
-                    };
-                    if !shown.contains(&index) {
-                        return row;
-                    }
-                    let is_active = profile.id.eq_ignore_ascii_case(active_id);
-                    let display_name = localized_profile_name(profile);
-                    let tag = if is_active {
-                        Some((active_tag.as_str(), ACCENT_RGB))
-                    } else if profile.built_in_preset {
-                        Some((preset_tag.as_str(), MUTED_RGB))
-                    } else {
-                        None
-                    };
-                    if let Some((tag_text, tag_rgb)) = tag {
-                        let name_w = (text_w * 3) / 4;
-                        row.text(
-                            ROW_TEXT_INSET,
-                            name_w,
-                            &display_name,
-                            ShellAlign::NONE,
-                            SHELL_TEXT_RGB_ENABLED,
-                        );
-                        row.text(
-                            ROW_TEXT_INSET + name_w,
-                            text_w - name_w,
-                            tag_text,
-                            ShellAlign::H_RIGHT,
-                            tag_rgb,
-                        );
-                    } else {
-                        row.text(
-                            ROW_TEXT_INSET,
-                            text_w,
-                            &display_name,
-                            ShellAlign::NONE,
-                            SHELL_TEXT_RGB_ENABLED,
-                        );
-                    }
-                    row
-                })
-                .collect(),
-            PlayProfilesMode::Customize => specs
-                .iter()
-                .enumerate()
-                .map(|(index, spec)| {
-                    let mut row = CellRow {
-                        window: true,
-                        ..CellRow::default()
-                    };
-                    if !shown.contains(&index) {
-                        return row;
-                    }
-                    let name = resolve_text(strings, spec.label_key);
-                    match play_profiles.customize_tab() {
-                        CustomizeTab::SkirmishMenu => {
-                            let name_w = (text_w * 3) / 4;
-                            let visible = spec.skirmish_control.is_some_and(|control| {
-                                play_profiles
-                                    .editing()
-                                    .is_some_and(|p| p.visible.shows_skirmish_control(control))
-                            });
-                            let (tag, rgb) = if visible {
-                                (shown_tag.as_str(), ACCENT_RGB)
-                            } else {
-                                (hidden_tag.as_str(), MUTED_RGB)
-                            };
-                            row.text(
-                                ROW_TEXT_INSET,
-                                name_w,
-                                &name,
-                                ShellAlign::NONE,
-                                SHELL_TEXT_RGB_ENABLED,
-                            );
-                            row.text(
-                                ROW_TEXT_INSET + name_w,
-                                text_w - name_w,
-                                tag,
-                                ShellAlign::H_RIGHT,
-                                rgb,
-                            );
-                        }
-                        CustomizeTab::Settings => {
-                            let name_w = (text_w * 72) / 100;
-                            let is_override = play_profiles
-                                .editing()
-                                .is_some_and(|p| p.settings.contains_key(spec.key));
-                            let label = if is_override {
-                                format!("* {name}")
-                            } else {
-                                name
-                            };
-                            let (value_text, value_rgb) = if !is_override && !editing_is_active {
-                                (unchanged_tag.clone(), MUTED_RGB)
-                            } else {
-                                let value = play_profiles
-                                    .editing()
-                                    .map(|p| {
-                                        displayed_setting_value(
-                                            p,
-                                            editing_is_active,
-                                            spec,
-                                            settings,
-                                            skirmish_session,
-                                        )
-                                    })
-                                    .unwrap_or_else(|| spec.default.to_value());
-                                let (text, rgb) = format_setting_value(spec, &value);
-                                if is_override {
-                                    (text, rgb)
-                                } else {
-                                    (text, MUTED_RGB)
-                                }
-                            };
-                            row.text(
-                                ROW_TEXT_INSET,
-                                name_w,
-                                &label,
-                                ShellAlign::NONE,
-                                if is_override {
-                                    SHELL_TEXT_RGB_ENABLED
-                                } else {
-                                    MUTED_RGB
-                                },
-                            );
-                            row.text(
-                                ROW_TEXT_INSET + name_w,
-                                text_w - name_w,
-                                &value_text,
-                                ShellAlign::H_RIGHT,
-                                value_rgb,
-                            );
-                        }
-                    }
-                    row
-                })
-                .collect(),
-        };
-
         let cells_of = |id: i32| {
-            (id == play_profiles_shell::LIST_ID).then(|| {
-                rows.iter()
-                    .map(|r| CellRow {
-                        texts: r.texts.clone(),
-                        icons: r.icons.clone(),
-                        filled: r.filled,
-                        window: r.window,
+            if id != play_profiles_shell::LIST_ID {
+                return None;
+            }
+            Some(
+                items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, &item)| {
+                        let mut row = CellRow {
+                            window: true,
+                            ..Default::default()
+                        };
+                        if !shown.contains(&index) {
+                            return row;
+                        }
+                        let heading = item.is_heading();
+                        let indent = ROW_TEXT_INSET
+                            + if heading {
+                                0
+                            } else {
+                                (10.0 * scale.factor()).round() as i32
+                            };
+                        let name = menu_row_display_name(item, strings);
+                        let name_rgb = if heading {
+                            [1.0, 0.72, 0.30]
+                        } else {
+                            SHELL_TEXT_RGB_ENABLED
+                        };
+                        row.text(
+                            indent,
+                            label.w - indent - ROW_TEXT_INSET,
+                            &name,
+                            ShellAlign::NONE,
+                            name_rgb,
+                        );
+                        let cell = |row: &mut CellRow, at: RectPx, text: &str, align, rgb| {
+                            let hot = hover == Some(index) && cx >= at.x && cx < at.x + at.w;
+                            row.text(
+                                at.x - row0.x,
+                                at.w,
+                                text,
+                                align,
+                                if hot { [1.0; 3] } else { rgb },
+                            );
+                        };
+                        match item {
+                            ProfileRow::Group(groups) => {
+                                let elements = groups.iter().flat_map(|group| group.elements());
+                                let count = elements.clone().filter(|&&e| preview.shows(e)).count();
+                                let total = elements.count();
+                                cell(
+                                    &mut row,
+                                    menu,
+                                    &format!("{count}/{total}"),
+                                    ShellAlign::H_CENTER,
+                                    if count == total { ACCENT_RGB } else { HINT_RGB },
+                                );
+                            }
+                            ProfileRow::Control(element, _) => {
+                                let (text, rgb) = if preview.shows(element) {
+                                    (&shown_tag, ACCENT_RGB)
+                                } else {
+                                    (&hidden_tag, MUTED_RGB)
+                                };
+                                cell(&mut row, checkbox_cell(menu).1, text, ShellAlign::NONE, rgb);
+                            }
+                            _ => {}
+                        }
+                        if let (Some(spec), Some(current)) =
+                            (item.setting(), &values[index - view.top])
+                        {
+                            let (mut text, rgb) = format_setting_value(spec, current);
+                            if profile.settings.contains_key(spec.key) {
+                                text.push_str(" *");
+                            }
+                            if current.as_bool().is_some() {
+                                cell(
+                                    &mut row,
+                                    checkbox_cell(value).1,
+                                    &text,
+                                    ShellAlign::NONE,
+                                    rgb,
+                                );
+                            } else {
+                                let [previous, field, next] = play_profiles_shell::steps(value);
+                                cell(&mut row, previous, "<", ShellAlign::H_CENTER, HINT_RGB);
+                                cell(&mut row, field, &text, ShellAlign::H_CENTER, rgb);
+                                cell(&mut row, next, ">", ShellAlign::H_CENTER, HINT_RGB);
+                            }
+                        }
+                        row
                     })
-                    .collect()
-            })
+                    .collect(),
+            )
         };
+        let empty = |id| (id == play_profiles_shell::LIST_ID).then(|| tr("VERA:ProfileNoResults"));
         let list_style = GuiStyle {
             cells_of: Some(&cells_of),
+            empty_of: Some(&empty),
             ..Default::default()
         };
         let atlas = shell_art.skirmish_chrome();
@@ -557,51 +462,71 @@ pub fn render_play_profiles_page(
                 &[],
                 list_style,
             );
+            frame.over.draw(Material::Controls, |out, _| {
+                use crate::app::frontend::skirmish_shell_render::{SHELL_CONTROL_DEPTH, chrome};
+                let controls = atlas.control_chrome();
+                for (i, (item, value)) in visible.zip(&values).enumerate() {
+                    let rect = geometry.row(i);
+                    if item.is_heading() && selected != Some(view.top + i) {
+                        chrome::push_solid_rect(
+                            out,
+                            atlas,
+                            rect,
+                            [0.19, 0.035, 0.02],
+                            SHELL_CONTROL_DEPTH - 0.00001,
+                        );
+                    }
+                    let mut check = |cell, checked| {
+                        let entry = if checked {
+                            controls.checkbox_checked_cce_i
+                        } else {
+                            controls.checkbox_unchecked_cue_i
+                        };
+                        if let Some(entry) = entry {
+                            chrome::push_entry(
+                                out,
+                                entry,
+                                checkbox_cell(cell).0,
+                                SHELL_CONTROL_DEPTH - 0.00002,
+                            );
+                        }
+                    };
+                    let [_, menu, field] = play_profiles_shell::columns(rect);
+                    if let ProfileRow::Control(element, _) = *item {
+                        check(menu, preview.shows(element));
+                    }
+                    if let Some(on) = value.as_ref().and_then(SettingValue::as_bool) {
+                        check(field, on);
+                    }
+                }
+            });
         }
+
         if is_wide {
-            if with_edit {
-                let grounds = [layout.edit, list_rect, layout.details];
-                frame.under.extend(main_menu::wide_grounds(shell_art, &grounds));
-            } else {
-                let grounds = [list_rect, layout.details];
-                frame.under.extend(main_menu::wide_grounds(shell_art, &grounds));
-            }
+            let grounds = [layout.edit, list_rect, layout.details];
+            frame
+                .under
+                .extend(main_menu::wide_grounds(shell_art, &grounds));
         } else {
-            if with_edit {
-                frame.list_boxes.push((layout.edit, None));
-            }
+            frame.list_boxes.push((layout.edit, None));
             frame.list_boxes.push((list_rect, geometry.scrollbar));
             frame.list_boxes.push((layout.details, None));
         }
         if let Some(atlas) = atlas {
-            frame.over.draw(Material::Controls, |details, _| {
-                crate::app::frontend::skirmish_shell_render::paint_list_frame(
-                    details,
-                    atlas,
-                    layout.details,
-                )
-            });
-            if with_edit {
-                frame.over.draw(Material::Controls, |edit_frame, _| {
+            frame.over.draw(Material::Controls, |controls, _| {
+                for rect in [layout.details, layout.edit] {
                     crate::app::frontend::skirmish_shell_render::paint_list_frame(
-                        edit_frame,
-                        atlas,
-                        layout.edit,
-                    )
-                });
-            }
+                        controls, atlas, rect,
+                    );
+                }
+            });
         }
         if let (Some((gui, root)), Some(atlas)) = (frame.buttons, atlas) {
-            let edit_value = if play_profiles.mode() == PlayProfilesMode::Customize {
-                play_profiles.search()
-            } else {
-                play_profiles.rename_draft()
-            };
-            let edit_empty = edit_value.is_empty();
-            let edit_hint = if play_profiles.mode() == PlayProfilesMode::Customize {
-                tr("VERA:ProfileSearchHint")
-            } else {
+            let edit_empty = play_profiles.edit_text().is_empty();
+            let edit_hint = if play_profiles.rename_draft().is_some() {
                 tr("VERA:ProfileRenameHint")
+            } else {
+                tr("VERA:ProfileSearchHint")
             };
             let hint_of = |id: i32| {
                 (id == i32::from(play_profiles_shell::EDIT_ID) && edit_empty)
@@ -615,6 +540,7 @@ pub fn render_play_profiles_page(
             #[cfg(target_os = "android")]
             let ime_target = Some(crate::app::types::ImeTarget::Gui);
             let overlay_style = GuiStyle {
+                slice_face: true,
                 hint_of: Some(&hint_of),
                 hint_rgb: Some(HINT_RGB),
                 edit_face_of: Some(&edit_face_of),

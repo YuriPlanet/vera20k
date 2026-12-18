@@ -67,7 +67,7 @@ fn fixture(case: &Value) -> Simulation {
         cell.has_bridge_deck =
             cell.bridge_facts.raw_flags & 256 != 0 || row[5].as_i64() == Some(237);
         let overlay = row[5].as_i64().unwrap();
-        overlays.cell_mut_for_test(x, y).overlay_id = (overlay >= 0).then_some(overlay as u8);
+        overlays.cell_mut_for_test(x, y).overlay_id = (overlay >= 0).then_some(overlay as u16);
         cells[usize::from(y) * usize::from(width) + usize::from(x)] = cell;
         allocated.push((x, y));
     }
@@ -376,9 +376,7 @@ fn voxel_anim_logic_visit_delivers_native_deck_height_and_low_bridge_selection()
             &mut sim.native_unique_ids,
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.map.resolved_terrain,
-            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             type_id,
             kind,

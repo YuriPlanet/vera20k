@@ -635,8 +635,8 @@ impl ResolvedTerrainGrid {
         }
         match overlay.identity() {
             NO_OVERLAY_IDENTITY => {}
-            identity @ 0..=254 => {
-                let overlay_id = identity as u8;
+            identity @ 0..=65534 => {
+                let overlay_id = identity as crate::rules::overlay_types::OverlayId;
                 if overlay_types.flags(overlay_id).is_none() {
                     return Err(LoadCellRecalcError::MissingOverlayType { overlay_id });
                 }
@@ -792,6 +792,13 @@ impl ResolvedTerrainGrid {
     /// with `level_override = -1`. Returns `true` when `recalc_resident_bridge_cell`
     /// would leave the cell, overlay, and `shared_cell_dummy` completely unchanged
     /// (including when no resident bridge catalog is loaded).
+    ///
+    /// Memoizes the exact pure result per `(cell, overlay)` in a lock-free
+    /// atomic table keyed by terrain writes, mutation epoch, tube count,
+    /// catalog identity, playfield bounds, and overlay recalc flags, so every
+    /// call returns the identical result across continuous runs, clones,
+    /// save/load restores, and thread counts.
+    #[inline]
     pub fn recalc_resident_bridge_cell_is_noop(
         &self,
         index: usize,
@@ -799,12 +806,99 @@ impl ResolvedTerrainGrid {
         overlay_types: &OverlayTypeRegistry,
         current_bounds: Option<PlayfieldBounds>,
     ) -> bool {
-        let Some(catalog) = self.bridge_recalc_catalog.as_deref() else {
+        let Some(catalog) = self.bridge_recalc_catalog.as_ref() else {
             return true;
         };
         let Some(cell) = self.cells.get(index) else {
             return true;
         };
+        let identity = overlay.identity();
+        let (overlay_slot, overlay_id) = match identity {
+            crate::map::authored_overlay::NO_OVERLAY_IDENTITY => (0u32, None),
+            id @ 0..=65534 => (
+                id as u32 + 1,
+                Some(id as crate::rules::overlay_types::OverlayId),
+            ),
+            _ => return false,
+        };
+        let stamp = RecalcNoopStamp {
+            cells_writes: self.cells.writes(),
+            mutation_epoch: self.mutation_epoch,
+            tube_facts_len: self.tube_facts.len(),
+            bounds: current_bounds,
+        };
+        let table = self
+            .cells
+            .recalc_noop_memo()
+            .get_or_init(stamp, catalog, overlay_types, self.cells.len());
+        let use_cache = table.stamp == stamp
+            && table.catalog.as_ptr() == Arc::as_ptr(catalog)
+            && index < table.entries.len()
+            && match overlay_id {
+                None => true,
+                Some(id) => match overlay_types.flags(id) {
+                    Some(flags) => {
+                        table.overlay_sigs.get(usize::from(id))
+                            == Some(&OverlayRecalcSig::from_flags(flags))
+                    }
+                    None => return false,
+                },
+            };
+        if use_cache {
+            let packed = overlay_slot | (u32::from(overlay.state()) << 16);
+            let expected = NOOP_ENTRY_VALID | packed;
+            let entry = table.entries[index].load(std::sync::atomic::Ordering::Relaxed);
+            if (entry & NOOP_ENTRY_KEY_MASK) == expected {
+                let cached = (entry & NOOP_ENTRY_IS_NOOP) != 0;
+                debug_assert_eq!(
+                    cached,
+                    self.recalc_resident_bridge_cell_is_noop_uncached(
+                        catalog,
+                        cell,
+                        index,
+                        overlay,
+                        overlay_types,
+                        current_bounds,
+                    ),
+                    "cached recalc_resident_bridge_cell_is_noop diverged at index {index}"
+                );
+                return cached;
+            }
+            let is_noop = self.recalc_resident_bridge_cell_is_noop_uncached(
+                catalog,
+                cell,
+                index,
+                overlay,
+                overlay_types,
+                current_bounds,
+            );
+            table.entries[index].store(
+                expected | (u32::from(is_noop) << 30),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            return is_noop;
+        }
+        self.recalc_resident_bridge_cell_is_noop_uncached(
+            catalog,
+            cell,
+            index,
+            overlay,
+            overlay_types,
+            current_bounds,
+        )
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn recalc_resident_bridge_cell_is_noop_uncached(
+        &self,
+        catalog: &BridgeRecalcCatalog,
+        cell: &ResolvedTerrainCell,
+        index: usize,
+        overlay: FinalizedOverlayCell,
+        overlay_types: &OverlayTypeRegistry,
+        current_bounds: Option<PlayfieldBounds>,
+    ) -> bool {
         if catalog
             .metadata(cell.final_tile_index, cell.final_sub_tile)
             .is_err()
@@ -814,6 +908,116 @@ impl ResolvedTerrainGrid {
         let mut state =
             LoadCellRecalcState::for_resident_bridge(catalog, overlay_types, current_bounds);
         self.recalc_resident_cell_is_noop(&mut state, index, overlay)
+    }
+}
+
+const NOOP_ENTRY_VALID: u32 = 1 << 31;
+const NOOP_ENTRY_IS_NOOP: u32 = 1 << 30;
+const NOOP_ENTRY_KEY_MASK: u32 = NOOP_ENTRY_VALID | 0x00FF_FFFF;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RecalcNoopStamp {
+    cells_writes: u64,
+    mutation_epoch: u64,
+    tube_facts_len: usize,
+    bounds: Option<PlayfieldBounds>,
+}
+
+/// Exact recalc-relevant fields of one [`OverlayTypeFlags`] entry, used to
+/// verify registry agreement for non-empty overlays without relying on pointer
+/// identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OverlayRecalcSig {
+    land: LandType,
+    land_speed_costs: Option<SpeedCostProfile>,
+    bits: u8,
+}
+
+impl OverlayRecalcSig {
+    #[inline]
+    fn from_flags(flags: &crate::rules::overlay_types::OverlayTypeFlags) -> Self {
+        let bits = u8::from(flags.tiberium)
+            | (u8::from(flags.wall) << 1)
+            | (u8::from(flags.crushable) << 2)
+            | (u8::from(flags.is_rubble) << 3)
+            | (u8::from(flags.is_a_rock) << 4)
+            | (u8::from(flags.land_wheel_speed_zero) << 5)
+            | (u8::from(flags.no_use_tile_land_type) << 6)
+            | (u8::from(flags.land_ground_blocked) << 7);
+        Self {
+            land: flags.land,
+            land_speed_costs: flags.land_speed_costs,
+            bits,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct RecalcNoopTable {
+    stamp: RecalcNoopStamp,
+    catalog: std::sync::Weak<BridgeRecalcCatalog>,
+    overlay_sigs: Vec<OverlayRecalcSig>,
+    entries: Box<[std::sync::atomic::AtomicU32]>,
+}
+
+impl RecalcNoopTable {
+    #[cold]
+    #[inline(never)]
+    fn new(
+        stamp: RecalcNoopStamp,
+        catalog: &Arc<BridgeRecalcCatalog>,
+        overlay_types: &OverlayTypeRegistry,
+        cells_len: usize,
+    ) -> Self {
+        let mut overlay_sigs = Vec::with_capacity(overlay_types.len());
+        for id in 0..overlay_types.len() {
+            if let Ok(overlay_id) = crate::rules::overlay_types::OverlayId::try_from(id)
+                && let Some(flags) = overlay_types.flags(overlay_id)
+            {
+                overlay_sigs.push(OverlayRecalcSig::from_flags(flags));
+            } else {
+                break;
+            }
+        }
+        let entries = (0..cells_len)
+            .map(|_| std::sync::atomic::AtomicU32::new(0))
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        Self {
+            stamp,
+            catalog: Arc::downgrade(catalog),
+            overlay_sigs,
+            entries,
+        }
+    }
+}
+
+/// Lock-free transient memo of `recalc_resident_bridge_cell_is_noop` results.
+#[derive(Debug, Default)]
+pub(super) struct RecalcNoopMemo(std::sync::OnceLock<RecalcNoopTable>);
+
+impl Clone for RecalcNoopMemo {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl RecalcNoopMemo {
+    #[inline]
+    pub(super) fn clear(&mut self) {
+        let _ = self.0.take();
+    }
+
+    #[inline]
+    fn get_or_init(
+        &self,
+        stamp: RecalcNoopStamp,
+        catalog: &Arc<BridgeRecalcCatalog>,
+        overlay_types: &OverlayTypeRegistry,
+        cells_len: usize,
+    ) -> &RecalcNoopTable {
+        self.0
+            .get_or_init(|| RecalcNoopTable::new(stamp, catalog, overlay_types, cells_len))
     }
 }
 

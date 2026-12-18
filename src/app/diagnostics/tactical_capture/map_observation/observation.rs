@@ -77,7 +77,7 @@ pub(super) fn sound_state(
                 let hot = sim.entities().hot_of(id).unwrap_or_default();
                 json!({"stable_id": id, "body_counter": hot.body_frame_counter(),
                     "active": hot.move_sound().is_active(), "countdown": hot.move_sound().countdown(),
-                    "gattling_stage": entity.gattling.stage(), "gattling_value": entity.gattling.value()})
+                    "gattling_stage": entity.gattling().stage(), "gattling_value": entity.gattling().value()})
             })
     }).collect::<Vec<_>>();
     let mut coordinate_requests = sfx_player.map(|sfx| sfx.coordinate_sound_observation());

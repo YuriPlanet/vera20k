@@ -43,6 +43,13 @@ pub(crate) fn trigger_cell_ground_coord(
 ) -> Option<[i32; 3]> {
     let terrain = resolved_terrain?;
     let cells = NativeCellQuery::canonical(terrain);
+    trigger_cell_ground_coord_in_query(&cells, cell)
+}
+
+fn trigger_cell_ground_coord_in_query(
+    cells: &NativeCellQuery<'_>,
+    cell: (i16, i16),
+) -> Option<[i32; 3]> {
     let center = crate::sim::cell_kernel::cell_center(
         crate::sim::cell_kernel::CellCoordinate {
             x: i32::from(cell.0),
@@ -51,7 +58,7 @@ pub(crate) fn trigger_cell_ground_coord(
         0,
     );
     let (x, y) = (center.x, center.y);
-    let z = query_ground_height(&cells, DriveCoord { x, y, z: 0 })
+    let z = query_ground_height(cells, DriveCoord { x, y, z: 0 })
         .expect("authored camera ground query requires a valid native slope");
     Some([x, y, z])
 }
@@ -67,10 +74,13 @@ pub(crate) fn trigger_waypoint_coord(
 }
 
 impl Simulation {
-    /// [`Self::trigger_waypoint_coord`] for a cell (a Wasm module's cell
-    /// target).
+    /// [`Self::trigger_waypoint_coord`] for a cell (a client Wasm module's
+    /// cell target). Isolates cell lookups so client-side camera or sound
+    /// effects never stamp the simulation's shared fallback cell.
     pub fn trigger_cell_coord(&self, cell: (i16, i16)) -> Option<[i32; 3]> {
-        trigger_cell_coord(self.map.resolved_terrain.as_ref(), cell)
+        let terrain = self.map.resolved_terrain.as_ref()?;
+        let cells = NativeCellQuery::isolated(terrain);
+        trigger_cell_coord_in_query(&cells, cell)
     }
 }
 
@@ -80,11 +90,18 @@ pub fn trigger_cell_coord(
     terrain: Option<&ResolvedTerrainGrid>,
     cell: (i16, i16),
 ) -> Option<[i32; 3]> {
-    let [x, y, mut z] = trigger_cell_ground_coord(terrain, cell)?;
     let cells = NativeCellQuery::canonical(terrain?);
+    trigger_cell_coord_in_query(&cells, cell)
+}
+
+fn trigger_cell_coord_in_query(
+    cells: &NativeCellQuery<'_>,
+    cell: (i16, i16),
+) -> Option<[i32; 3]> {
+    let [x, y, mut z] = trigger_cell_ground_coord_in_query(cells, cell)?;
     let first = cells.lookup(cell);
     if cells.flags(first) & 0x100 != 0 || cells.flags(cells.lookup(cell)) & 0x400 != 0 {
-        z = deck_surface_z(&cells, first, z);
+        z = deck_surface_z(cells, first, z);
     }
     Some([x, y, z])
 }

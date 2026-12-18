@@ -279,9 +279,7 @@ fn body_light_height(
 /// JumpjetLocomotionClass*>`). The active kind is the locomotor object's
 /// identity, not a movement-mode flag.
 fn is_jumpjet_locomotor(entity: &crate::app::presentation::frame::ObjectRecord) -> bool {
-    entity.locomotor.as_ref().is_some_and(|loco| {
-        loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
-    })
+    entity.locomotor == Some(crate::rules::locomotor_type::LocomotorKind::Jumpjet)
 }
 
 /// Whether the ordinary draw takes Phobos' Jumpjet level-light hook. Used by
@@ -405,10 +403,18 @@ pub(crate) fn building_palette_light(
 /// AnimClass DrawIt 00423280..00423354: an instance Convert at `+0xD4` draws
 /// and returns before the `AltPalette` override, so that flag cannot narrow the
 /// draw to one row; an explicit cell drawer selects cell common; otherwise the
-/// global ANIM Convert selects top. AltPalette selects the first ColorScheme
-/// (one row), not the player's 53-row scheme.
+/// global ANIM Convert selects top. Stock AltPalette selects ColorScheme 0's
+/// one-row N1 Convert. With Phobos active, the `AltPalette_ApplyLighting` hook
+/// at `0x004232E2` selects the owner/invoker/default scheme, and the
+/// `GenerateColorSpread_ShadeCountSet` hook at `0x0068C4C4` raises that N1
+/// Convert to the full 53 rows so it follows cell brightness/shroud like N53;
+/// `AltPalette.ApplyLighting` selects the `+1` (N53) parity, which after that
+/// hook is the same 53-row Convert (VERA maps the lit flag to the grid RGB
+/// profile, neutral otherwise, both 53 rows).
 /// RESIDUAL (dormant): the IsVeins arm that precedes these (00423122..0042317E:
 /// the player's scheme at cell common) is not ported; no retail anim sets it.
+/// Phobos `TheaterPalette` stays on the existing IsVeins arm's priority by not
+/// overriding it in callers.
 pub(crate) fn anim_palette_light(
     grid: &CellLightGrid,
     cell: (u16, u16),
@@ -416,6 +422,7 @@ pub(crate) fn anim_palette_light(
     cell_drawer: bool,
     remap: Option<&crate::sim::anim_class::AnimRemap>,
     retained_intensity: i32,
+    phobos: bool,
 ) -> crate::render::palette_light::PaletteLight {
     use crate::render::palette_light::PaletteLight;
     let brightness = if config.is_some_and(|c| c.use_normal_light) {
@@ -447,10 +454,24 @@ pub(crate) fn anim_palette_light(
         // are separate reader/load residuals, not encoded by ColorScheme.
         PaletteLight::color_scheme(grid.color_scheme_rgb(), brightness)
     } else if config.is_some_and(|c| c.alt_palette) {
-        // Default AltPalette uses B054D4[0], the neutral N1 ColorScheme.
-        //68C710 supplies RGB1000;53AD4D skips default schemes with N<=1.
-        // This differs from the cell Convert cache and N53 house schemes.
-        PaletteLight::new([1000; 3], 1, brightness, true)
+        if phobos {
+            // Phobos raises the N1 Convert to 53 rows (`0x0068C4C4`) so the
+            // AltPalette draw samples cell brightness and shroud. ApplyLighting
+            // chooses the N53 parity; both parities are this same 53-row
+            // scheme after that hook, so the flag selects the lit RGB profile
+            // while the default keeps neutral RGB.
+            let rgb = if config.is_some_and(|c| c.phobos_alt_palette_apply_lighting) {
+                grid.color_scheme_rgb()
+            } else {
+                [1000; 3]
+            };
+            PaletteLight::new(rgb, 53, brightness, true)
+        } else {
+            // Stock AltPalette uses B054D4[0], the neutral N1 ColorScheme.
+            //68C710 supplies RGB1000;53AD4D skips default schemes with N<=1.
+            // This differs from the cell Convert cache and N53 house schemes.
+            PaletteLight::new([1000; 3], 1, brightness, true)
+        }
     } else {
         PaletteLight::plain(53, brightness)
     }
@@ -490,13 +511,10 @@ pub(crate) fn shield_tint(
     simulation: &Simulation,
     rules: &RuleSet,
 ) -> (u16, i32) {
-    let Some(shield) = entity.shield().filter(|shield| shield.is_active()) else {
+    let Some((shield, shield_type)) = entity.shield(rules) else {
         return (0, 0);
     };
-    let Some(shield_type) = rules.shield_type(shield.type_name()) else {
-        return (0, 0);
-    };
-    if !shield_type.has_tint() {
+    if !shield.active || !shield_type.has_tint() {
         return (0, 0);
     }
     let bucket = viewer_bucket(entity, simulation);
@@ -563,7 +581,7 @@ pub(crate) fn attach_effect_tint(
     let mut seen_types: Vec<usize> = Vec::new();
     let mut cumulative_tints: Vec<(usize, [u8; 3], f64)> = Vec::new();
     for instance in list.instances() {
-        let Some(effect) = effects.get(instance.type_index) else {
+        let Some(effect) = effects.get(instance.type_index()) else {
             continue;
         };
         if !instance.is_active(instance.is_self_owned()) || !effect.has_tint() {
@@ -579,10 +597,10 @@ pub(crate) fn attach_effect_tint(
             continue;
         }
         if !effect.tint_cumulative {
-            if seen_types.contains(&instance.type_index) {
+            if seen_types.contains(&instance.type_index()) {
                 continue;
             }
-            seen_types.push(instance.type_index);
+            seen_types.push(instance.type_index());
             word |= effect.tint_color.map_or(0, rgb565_word);
             intensity += instance_intensity;
             continue;
@@ -594,7 +612,7 @@ pub(crate) fn attach_effect_tint(
         };
         if let Some(entry) = cumulative_tints
             .iter_mut()
-            .find(|entry| entry.0 == instance.type_index)
+            .find(|entry| entry.0 == instance.type_index())
         {
             entry.1 = [
                 entry.1[0].saturating_add(color[0]),
@@ -603,7 +621,7 @@ pub(crate) fn attach_effect_tint(
             ];
             entry.2 += effect.tint_intensity;
         } else {
-            cumulative_tints.push((instance.type_index, color, effect.tint_intensity));
+            cumulative_tints.push((instance.type_index(), color, effect.tint_intensity));
         }
     }
     for (_, color, intensity_sum) in cumulative_tints {
@@ -684,7 +702,11 @@ pub(crate) fn techno_effect_light(
     let custom = rules.map_or(0, |rules| custom_tint(entity, sim, rules).1);
     let curtain_extra = curtain_extra_tint(
         rules,
-        entity.invulnerability.as_ref().map(|state| state.kind()),
+        entity
+            .details()
+            .invulnerability
+            .as_ref()
+            .map(|state| state.kind()),
     );
     techno_effect_light_at(
         entity,
@@ -715,10 +737,10 @@ pub(crate) fn techno_effect_light_without_tint(
         TintLightState {
             building: false,
             custom_before_effects: false,
-            flashed: entity.flashing.flashed(),
+            flashed: entity.flashed,
             curtain: None,
             curtain_extra: 0,
-            airstrike: &entity.airstrike_tint,
+            airstrike: &entity.details().airstrike_tint,
             airstrike_active: false,
             frame: sim.session().binary_frame(),
             custom_intensity: 0,
@@ -738,12 +760,10 @@ pub(crate) fn phobos_deploying_anim_unit<'a>(
     if !rules.phobos() {
         return None;
     }
-    let owner = anim.owner_entity()?;
-    if frame.deploy_animation(owner) != Some(anim.stable_id()) {
-        return None;
-    }
-    let unit = frame.object(owner)?;
-    (unit.category() == crate::map::entities::EntityCategory::Unit).then_some(unit)
+    let unit = frame.object(anim.owner_entity()?)?;
+    (unit.category() == crate::map::entities::EntityCategory::Unit
+        && unit.details().deployment == Some(anim.stable_id()))
+    .then_some(unit)
 }
 
 /// `GetDeployingAnimIntensity` (`Hooks.Tint.cpp`): a deployment animation
@@ -772,13 +792,16 @@ pub(crate) fn unit_deploy_anim_effect_light(
         TintLightState {
             building: false,
             custom_before_effects: false,
-            flashed: unit.flashing.flashed(),
-            curtain: unit.invulnerability.as_ref(),
+            flashed: unit.flashed,
+            curtain: unit.details().invulnerability.as_ref(),
             curtain_extra: curtain_extra_tint(
                 Some(rules),
-                unit.invulnerability.as_ref().map(|state| state.kind()),
+                unit.details()
+                    .invulnerability
+                    .as_ref()
+                    .map(|state| state.kind()),
             ),
-            airstrike: &unit.airstrike_tint,
+            airstrike: &unit.details().airstrike_tint,
             // Unlike an ordinary non-building draw, the deployment hook calls
             // GetAirstrikeTintIntensity for a marked Unit.
             airstrike_active: unit.place.airstrike_tint_active,
@@ -817,7 +840,6 @@ fn deploying_anim_intensity(
         // `GetMapCoords` inside `GetJumpjetIntensity`, so only this arm passes
         // the navigation cell.
         let navigation_cell = unit
-            .scene
             .radar
             .navigation_cell_words
             .map(|(x, y)| (x as u16, y as u16));
@@ -834,7 +856,7 @@ fn unit_cell_intensity(
     lighting: &CellLightGrid,
     navigation_cell: Option<(u16, u16)>,
 ) -> i32 {
-    let location = unit.hud.get_coords;
+    let location = unit.hud.center();
     let physical_cell = (
         crate::util::lepton::lepton_to_cell_packed(location.x) as u16,
         crate::util::lepton::lepton_to_cell_packed(location.y) as u16,
@@ -853,7 +875,7 @@ fn phobos_is_on_bridge(
     cells: &NativeCellQuery<'_>,
 ) -> bool {
     use crate::map::bridge_facts::{BRIDGE_FLAG_DIRECTION_ZERO, BRIDGE_FLAG_STRUCTURAL};
-    let location = drawn.unwrap_or(unit.hud.get_coords);
+    let location = drawn.unwrap_or(unit.hud.center());
     let own = cells.lookup_world(location.x, location.y);
     let own_flags = cells.flags(own);
     let contains_bridge = own_flags & BRIDGE_FLAG_STRUCTURAL != 0;
@@ -904,7 +926,11 @@ pub(crate) fn building_anim_light(
     } else {
         let curtain_extra = curtain_extra_tint(
             rules,
-            building.invulnerability.as_ref().map(|state| state.kind()),
+            building
+                .details()
+                .invulnerability
+                .as_ref()
+                .map(|state| state.kind()),
         );
         techno_effect_light_at(
             building,
@@ -937,10 +963,10 @@ fn techno_effect_light_at(
             building: entity.category() == crate::map::entities::EntityCategory::Structure,
             custom_before_effects: matches!(draw, TechnoDraw::Voxel)
                 && entity.category() != crate::map::entities::EntityCategory::Unit,
-            flashed: entity.flashing.flashed(),
-            curtain: entity.invulnerability.as_ref(),
+            flashed: entity.flashed,
+            curtain: entity.details().invulnerability.as_ref(),
             curtain_extra,
-            airstrike: &entity.airstrike_tint,
+            airstrike: &entity.details().airstrike_tint,
             // Native `UpdateAirstrikeTint` advances only a Structure; a marked
             // non-building target keeps its colour word but no tint stage.
             airstrike_active: airstrike_active
@@ -1097,7 +1123,7 @@ pub(crate) fn unit_voxel_effect_light(
             } else {
                 let class = if category == crate::map::entities::EntityCategory::Unit {
                     let curtain = if crate::sim::superweapon::invulnerability::is_invulnerable(
-                        entity.invulnerability.as_ref(),
+                        entity.details().invulnerability.as_ref(),
                         frame,
                     ) {
                         rules
@@ -1106,7 +1132,7 @@ pub(crate) fn unit_voxel_effect_light(
                     } else {
                         0
                     };
-                    let berserk = if entity.berserk.is_active() {
+                    let berserk = if entity.berserk {
                         rules.color_add.rgb565_word(rules.general.berserk_color)
                     } else {
                         0
@@ -1126,7 +1152,7 @@ pub(crate) fn unit_voxel_effect_light(
         use crate::rules::ares_cloak_power::DeactivateDim;
         let kind = if entity.emp_remaining() > 0 {
             DeactivateDim::Emp
-        } else if !entity.deactivated.is_offline() {
+        } else if !entity.offline {
             return (tint, light);
         } else if rules.is_some() && !entity.place.ares_operated {
             DeactivateDim::Operator
@@ -1148,7 +1174,7 @@ pub(crate) fn unit_voxel_effect_light(
         };
         return with_intensity(tint, light, intensity);
     }
-    if entity.deactivated.is_offline() {
+    if entity.offline {
         with_intensity(tint, light, light.brightness() / 2)
     } else {
         (tint, light)
@@ -1178,7 +1204,7 @@ fn active_curtain_at<'a>(
     entity: &'a crate::app::presentation::frame::ObjectRecord,
     frame: u32,
 ) -> Option<&'a crate::sim::superweapon::invulnerability::InvulnerabilityState> {
-    entity.invulnerability.as_ref().filter(|curtain| {
+    entity.details().invulnerability.as_ref().filter(|curtain| {
         crate::sim::superweapon::invulnerability::is_invulnerable(Some(curtain), frame)
     })
 }
@@ -1216,7 +1242,7 @@ fn phobos_techno_colour_word(
         };
         rules.color_add.phobos_word(index, use_8bit_rgb)
     });
-    let berserk_word = if allow_berserk && entity.berserk.is_active() {
+    let berserk_word = if allow_berserk && entity.berserk {
         rules
             .color_add
             .phobos_word(rules.general.berserk_color, use_8bit_rgb)
@@ -1287,7 +1313,7 @@ pub(crate) fn shp_colour_word(
                     sim.session().binary_frame(),
                 )
             } else {
-                let berserk = if entity.berserk.is_active() {
+                let berserk = if entity.berserk {
                     rules.color_add.rgb565_word(rules.general.berserk_color)
                 } else {
                     0
@@ -1451,10 +1477,7 @@ impl MatchLighting {
     /// precede ordinary event publication. Replay that pending prefix into a
     /// temporary copy of this owner, leaving live state and the queue alone.
     /// AnimSave4253B0 -> AbstractSave410320 retains FC in the raw object.
-    pub fn saved_at(
-        mut self,
-        sim: &Simulation,
-    ) -> (lighting::SavedCellLighting, Vec<(u64, i32)>) {
+    pub fn saved_at(mut self, sim: &Simulation) -> (lighting::SavedCellLighting, Vec<(u64, i32)>) {
         if let Some(terrain) = sim.resolved_terrain() {
             self.apply_events(terrain, sim.lighting_sources().pending());
         }
@@ -1675,12 +1698,7 @@ impl MatchLighting {
     /// the scenario lighting from the simulation, relight what differs, then
     /// follow the detail option. Match frames never call this
     /// ([`Self::after_pass`]).
-    pub fn refresh(
-        &mut self,
-        terrain: &ResolvedTerrainGrid,
-        sim: &Simulation,
-        detail_level: u32,
-    ) {
+    pub fn refresh(&mut self, terrain: &ResolvedTerrainGrid, sim: &Simulation, detail_level: u32) {
         self.retire_disposed_anims(sim);
         let (buildings, radiation) = source_maps(sim);
         let mut events = Vec::new();

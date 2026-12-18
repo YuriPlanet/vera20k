@@ -501,7 +501,7 @@ Event kinds are constants of `Event`. Delivered events reach `on_events` as an
 | `PROMOTED` | `PromotedEvent`: `object`, `rank` (1 veteran, 2 elite) | v1 |
 | `EXPERIENCE_GAINED` | `ExperienceGainedEvent`: `object`, `victim`, `gain` | v1 |
 | `CLOAKED`, `DECLOAKED` | `CloakEvent`: `object` | v1 |
-| `COMMANDED` | `&EventRecord`: `value` the `Command`, `other`/`cell` the target, `value2` a serial per order | v1 |
+| `COMMANDED` | `&EventRecord`: `value` the `Command`, `other`/`cell` the target, `value2` a serial per order, `id` the `CommandIssuer` (0 `Player`, 1 `ClientModule` on local `SimEvent`, 2 `SimModule`) | v1 |
 | `ORDER_REFUSED` | `&EventRecord`: `subject` (0 for a house-wide order), `house`, `value` the `Command`, `value2` the reason (appendix 8.3 `RefuseReason`) | v1 |
 | `MODULE_EVENT` | `ModuleEventRecord` | v1 |
 | `PROPERTY_POLL`, `HOUSE_POWER_POLL`, `MODIFIER_COUNT_POLL`, `DISTANCE_POLL`, `VARIABLE_POLL` | `PollEvent`: `subject`, `reading` | v1 |
@@ -673,7 +673,7 @@ let me = House(seat.unwrap_or(0)); // House(0) is no seat
 | `set` | `ControlDomains`, `IgnorePrerequisites` and `InstantProduction` on its own house, `Mission` on its own units, `Enabled` on its own triggers | Every other property and object |
 | `trigger_create` | Triggers whose actions are all `Module` deliveries, with no decision | Any other action, or a decision (`decide_key`) |
 | `trigger_remove`, `trigger_bind`, `trigger_unbind` | Its own triggers | Another module's triggers |
-| `action` | `AddMoney` on its own house | Every other action |
+| `action` | `AddMoney` on its own house; `AttachRoutine` and `DetachRoutine` on its own units (up to 512 per seat) | Every other action |
 | `modify`, `unmodify`, `var_set`, `rules_set`, `ini_register`, `send_notify` | | Always |
 
 The mod's and the map's modules cannot order, set missions on or claim a bot's house.
@@ -768,6 +768,7 @@ a watcher catching up) they don't run.
 | `client::find_page(&mut find, &mut out, after)` | A `Find` page restricted to what this player sees |
 | `ClientVar::new("Name")` | A simulation module's declared variable, read under its visibility: `get()` (global), `get_house(house)` (a private one only for this player's house), `get_object(object)` |
 | `client::var_get(scope, var)` | The raw read; scope 0 for a global variable |
+| `client::rules_get(section, key, buf)` | Raw INI value of `[section] key=` from the match's merged rules (RFC 0.6.6, follow-up wrapper in `YuriPlanet/wasm-sdk`); scenario, script, house-plan and map-pack sections answer `Err(Refused)` |
 
 Allies' objects show their `seen` properties only; a spy shows its disguise as the
 screen does; spectators read according to the room.
@@ -856,7 +857,7 @@ Effects on this machine only (`Local`, appendix 5.4):
 | `MapClick` | A map click that was no `Click` or `Dismiss` | `cell()`, `value` 0 left, 1 right |
 | `SelectionChanged` | The local selection changed; read it with `find_page` and a `Selected = 1` clause | — |
 | `Notify` | A simulation module's notification for this machine | `id`, `data()`, `from_map()`; compare with `NotifyName::is(event)` |
-| `SimEvent` | `Commanded`, `OrderRefused`, `TakeDamage`, `Killed`, `Birth` or `AttackedBy` of this player's objects or house | `sim_event() -> Option<&EventRecord>` (`other` is 0 when this player cannot see it) |
+| `SimEvent` | `Commanded`, `OrderRefused` (including locally dropped `client_send_order`), `TakeDamage`, `Killed`, `Birth` or `AttackedBy` of this player's objects or house | `sim_event() -> Option<&EventRecord>` (`Commanded.id` is `CommandIssuer`; `other` is 0 when this player cannot see it) |
 
 `ClientEventRecord` dereferences to `sys::ClientEventRecord` (`kind`, `source`,
 `reference`, `id`, `value`, `data`, `data_len`). `NotifyName::new("Name")` resolves a

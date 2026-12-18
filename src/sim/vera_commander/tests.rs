@@ -11,9 +11,9 @@ fn attach(sim: &mut Simulation) {
 }
 
 #[test]
-fn a_commander_only_recognizes_detected_enemies_in_sight() {
+fn a_commander_sees_remote_enemies_but_still_needs_detectors() {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
-    use crate::sim::cloak_disguise::{CloakRuntime, DisguiseRuntime};
+    use crate::sim::cloak_disguise::CloakRuntime;
 
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[Countries]\n0=Americans\n1=Russians\n[InfantryTypes]\n0=E1\n1=SPY\n\
@@ -36,7 +36,7 @@ fn a_commander_only_recognizes_detected_enemies_in_sight() {
     let cloaked = enemy("TANK", 8, 11);
     let spy = enemy("SPY", 10, 8);
     enemy("HIDDEN", 11, 8);
-    enemy("TANK", 24, 24);
+    let distant = enemy("TANK", 24, 24);
     let mut cloak = CloakRuntime::new(0);
     cloak.set_state_for_test(2);
     sim.entity_mut_for_test(cloaked)
@@ -44,9 +44,7 @@ fn a_commander_only_recognizes_detected_enemies_in_sight() {
         .install_cloak(Some(Box::new(cloak)));
     sim.entity_mut_for_test(spy)
         .unwrap()
-        .seldom
-        .disguise
-        .get_or_insert_with(|| DisguiseRuntime::new(0))
+        .disguise_mut_for_test()
         .acquire(0, Some(infantry), Some(owner));
     let profiles = model::Profiles::new(sim.interner(), &rules);
     let seen = |sim: &Simulation| {
@@ -56,15 +54,130 @@ fn a_commander_only_recognizes_detected_enemies_in_sight() {
             .map(|object| object.id)
             .collect::<std::collections::BTreeSet<_>>()
     };
-    assert_eq!(seen(&sim), [visible].into());
+    assert_eq!(seen(&sim), [visible, distant].into());
     sim.fog_mut_for_test().sensors_add_at(owner, (8, 11), 2);
     sim.fog_mut_for_test()
         .disguise_detect_add_at(owner, (10, 8), 2);
-    assert_eq!(seen(&sim), [visible, cloaked, spy].into());
+    assert_eq!(seen(&sim), [visible, cloaked, spy, distant].into());
 }
 
 #[test]
-fn a_spy_satellite_cannot_expose_an_enemy_inside_a_gap() {
+fn every_member_of_a_remote_formation_has_a_position_and_counts_at_full_strength() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=TANK\n\
+         [TANK]\nStrength=300\nCost=700\nSight=1\nSpeed=6\nPrimary=Gun\n\
+         [Gun]\nDamage=50\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 50, 96);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .fog_of_war = true;
+    let owner = sim.interner().get("Russians").unwrap();
+    let enemy = sim.interner().get("Americans").unwrap();
+    sim.spawn_object("TANK", "Russians", 8, 8, 0, &rules)
+        .unwrap();
+    let mut ids = Vec::new();
+    let mut friendly = Vec::new();
+    for x in 49..65 {
+        // The owners share the same type and sector. Their slots alternate.
+        friendly.push(
+            sim.spawn_object("TANK", "Russians", x, 54, 0, &rules)
+                .unwrap(),
+        );
+        ids.push((
+            sim.spawn_object("TANK", "Americans", x, 55, 0, &rules)
+                .unwrap(),
+            x,
+        ));
+    }
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let ordinary = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    assert_eq!(ordinary.seen.len(), ids.len());
+    let mut world = view::FrameWorldIndex::default();
+    world.rebuild(&sim, &rules, &profiles, true);
+    let view =
+        view::View::read_with_index(&sim, &rules, &profiles, owner, false, false, &world).unwrap();
+    for &(id, x) in &ids {
+        assert_eq!(view.contact(id).unwrap().cell, (x, 55));
+    }
+    let found = |sites: &[_]| {
+        view.intruders(&profiles, sites.iter().copied())
+            .into_iter()
+            .map(|e| e.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        found(&[((50, 55), 1), ((51, 55), 1), ((67, 55), 3)]),
+        [ids[0].0, ids[1].0, ids[2].0, ids[3].0, ids[15].0]
+    );
+    assert!(found(&[((0, 0), 25)]).is_empty());
+    assert!(found(&[]).is_empty());
+    assert_eq!(
+        found(&[((51, 55), 30), ((52, 55), 27)]),
+        view.contacts().map(|unit| unit.id).collect::<Vec<_>>(),
+        "overlapping defenses preserve encounter order and never count a unit twice"
+    );
+    let mut memory = view::Memory::default();
+    view.remember(&mut memory);
+    assert_eq!(memory.objects.len(), 1);
+    let (army, _) = view.known_enemy(&memory, &profiles);
+    assert_eq!((army.hp, army.value), (16 * 300, 16 * 700));
+    let plan = production::planning_enemy(&view, &memory, &profiles, &BrainTuning::default(), &sim);
+    assert_eq!((plan.vehicles, plan.units.hp), (16, army.hp));
+    let other =
+        view::View::read_with_index(&sim, &rules, &profiles, enemy, false, false, &world).unwrap();
+    assert!(other.contact(ids[1].0).is_none());
+    for id in friendly {
+        assert!(view.contact(id).is_none());
+        assert!(other.contact(id).is_some());
+    }
+    drop(other);
+    sim.despawn_entity_for_test(ids[0].0);
+    sim.despawn_entity_for_test(ids[1].0);
+    world.rebuild(&sim, &rules, &profiles, true);
+    let updated =
+        view::View::read_with_index(&sim, &rules, &profiles, owner, false, false, &world).unwrap();
+    updated.remember(&mut memory);
+    assert!(updated.contact(ids[1].0).is_none());
+    assert_eq!(view.contact(ids[1].0).unwrap().cell, (50, 55));
+    assert_eq!(updated.known_enemy(&memory, &profiles).0.hp, 14 * 300);
+}
+
+#[test]
+fn the_first_rally_faces_a_nearby_rival_before_any_yard_stands() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=MCV\n[BuildingTypes]\n0=YARD\n\
+        [MCV]\nStrength=300\nSpeed=6\nDeploysInto=YARD\n[YARD]\nConstructionYard=yes\nStrength=600\n",
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 53, 96);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    sim.spawn_object("MCV", "Russians", 12, 12, 0, &rules)
+        .unwrap();
+    sim.spawn_object("MCV", "Americans", 80, 68, 0, &rules)
+        .unwrap();
+    sim.spawn_object("MCV", "Americans", 46, 22, 0, &rules)
+        .unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let mut view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    view.base_center = (12, 12);
+    view.starts = vec![(12, 12), (83, 71), (15, 39)];
+    assert_eq!(view.rival_start(), Some((46, 22)));
+    view.seen.clear();
+    assert_eq!(view.rival_start(), Some((15, 39)));
+    view.starts.truncate(1);
+    assert_eq!(view.rival_start(), None);
+}
+
+#[test]
+fn gaps_do_not_limit_the_commander() {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[Countries]\n0=Americans\n1=Russians\n[InfantryTypes]\n0=E1\n[E1]\nStrength=100\nSight=3\n\
@@ -90,7 +203,77 @@ fn a_spy_satellite_cannot_expose_an_enemy_inside_a_gap() {
     let profiles = model::Profiles::new(sim.interner(), &rules);
     let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
     assert!(view.seen.iter().any(|object| object.id == exposed));
-    assert!(view.seen.iter().all(|object| object.id != covered));
+    assert!(view.seen.iter().any(|object| object.id == covered));
+}
+
+#[test]
+fn commander_survey_never_reveals_remote_cells_to_human_allies_or_original_ai() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::{HouseDifficulty, HouseState};
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n2=French\n3=Germans\n\
+        [VehicleTypes]\n0=TANK\n[TANK]\nStrength=300\nSight=3\nSpeed=6\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 123, 80);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let player = sim.interner().get("Americans").unwrap();
+    let vera = sim.interner().get("Russians").unwrap();
+    let adaptive = sim.interner_mut_for_test().intern("French");
+    let original = sim.interner_mut_for_test().intern("Germans");
+    for id in [adaptive, original] {
+        sim.register_house(HouseState::new(id, 1, None, false, 0, 10));
+    }
+    for (id, profile) in [
+        (vera, AiProfile::Vera),
+        (adaptive, AiProfile::Adaptive),
+        (original, AiProfile::Original),
+    ] {
+        let house = sim.houses_mut_for_test().get_mut(&id).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(profile, &rules, 0, 0);
+    }
+    sim.house_alliances_mut_for_test().insert(
+        "AMERICANS".into(),
+        ["RUSSIANS".into(), "FRENCH".into()].into(),
+    );
+    for name in ["RUSSIANS", "FRENCH"] {
+        sim.house_alliances_mut_for_test()
+            .insert(name.into(), ["AMERICANS".into()].into());
+    }
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(player));
+    for (i, name) in ["Americans", "Russians", "French"].iter().enumerate() {
+        sim.spawn_object("TANK", name, 5 + i as u16, 5, 0, &rules)
+            .unwrap();
+    }
+    let enemy = sim
+        .spawn_object("TANK", "Germans", 60, 60, 0, &rules)
+        .unwrap();
+    for (frame, fog) in [(30, false), (300, true)] {
+        *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(80, 80);
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = fog;
+        sim.session_mut_for_test().set_binary_frame_for_test(frame);
+        let before = sim.fog().by_owner().len();
+        run_vera_commanders(&mut sim, &rules, &mut FrameEffects::default());
+        for id in [vera, adaptive] {
+            let commander = sim.houses()[&id].vera_commander().unwrap();
+            assert_eq!(commander.memory.objects[&enemy].seen, frame);
+            assert_eq!(commander.memory.objects[&enemy].cell, (60, 60));
+            assert!(commander.army.scout.is_none());
+        }
+        assert_eq!(sim.fog().by_owner().len(), before);
+        for id in [player, original] {
+            assert!(sim.houses()[&id].vera_commander().is_none());
+            assert!(!sim.fog().is_cell_visible(id, 60, 60));
+            assert!(!sim.fog().is_cell_revealed(id, 60, 60));
+        }
+    }
 }
 
 #[test]
@@ -221,6 +404,23 @@ const FIGHT_RULES: &str = "\
     PercentAtMax=1.0
     Verses=150%,125%,100%,60%,10%,10%,30%,20%,10%,100%,100%
     ";
+
+#[test]
+fn merging_a_scaled_force_keeps_the_rounded_totals() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(FIGHT_RULES)).unwrap();
+    let mut interner = crate::sim::intern::StringInterner::new();
+    let units = [interner.intern("HTNK"), interner.intern("HTK")];
+    let profiles = model::Profiles::new(&interner, &rules);
+    let mut force = model::Force::default();
+    for id in units {
+        force.add(id, profiles.get(id).unwrap(), 3);
+    }
+    let half = force.scaled(50);
+    let mut merged = model::Force::default();
+    merged.merge(&half);
+    assert_eq!((merged.hp, merged.value), (3, force.value / 2));
+    assert!(merged.parts().eq(half.parts()));
+}
 
 #[test]
 fn a_force_is_held_up_by_the_part_it_hardly_hurts() {
@@ -1823,6 +2023,336 @@ fn smart_macro_prioritizes_first_war_factory_before_second_refinery() {
     );
 }
 
+/// A 64-cell arena where the Russians play VERA AI at Hard with a yard at
+/// (20, 32), a war factory at (24, 32) and refineries with their top-left
+/// cells at `refineries`, and ore fields of 25 full cells centred on each of
+/// `fields`.
+fn field_arena(
+    rules: &RuleSet,
+    fields: &[(u16, u16)],
+    refineries: &[(u16, u16)],
+) -> (Simulation, InternedId) {
+    field_arena_with_water(rules, fields, refineries, &[])
+}
+
+/// The same with Water on `water`.
+fn field_arena_with_water(
+    rules: &RuleSet,
+    fields: &[(u16, u16)],
+    refineries: &[(u16, u16)],
+    water: &[(u16, u16)],
+) -> (Simulation, InternedId) {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::house_state::HouseDifficulty;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 3, 64);
+    if !water.is_empty() {
+        crate::sim::arena_fixture::flood(&mut sim, rules, 64, water.iter().copied());
+    }
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    {
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
+        house.set_base_center_for_test(Some((20, 32)));
+        crate::sim::commander_bridge::fixtures::anchor_base_plan(house, (20, 32));
+    }
+    sim.spawn_object("GACNST", "Russians", 20, 32, 0, rules)
+        .unwrap();
+    sim.spawn_object("GAWEAP", "Russians", 24, 32, 0, rules)
+        .unwrap();
+    for &(x, y) in refineries {
+        sim.spawn_object("GAREFN", "Russians", x, y, 0, rules)
+            .unwrap();
+    }
+    for &(fx, fy) in fields {
+        crate::sim::commander_bridge::fixtures::place_ore(
+            &mut sim,
+            (fy - 2..=fy + 2).flat_map(|y| (fx - 2..=fx + 2).map(move |x| (x, y))),
+        );
+    }
+    (sim, owner)
+}
+
+fn field_rules() -> RuleSet {
+    RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "[AI]\nBuildConst=GACNST\nBuildRefinery=GAREFN\nBuildWeapons=GAWEAP\nBuildRadar=GARADR\nAIBaseSpacing=1\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=GARADR\n\
+         [GACNST]\nStrength=1000\nCost=3000\nSight=8\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
+         [GAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\nFoundation=3x3\n\
+         [GAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\nFoundation=3x3\n\
+         [GARADR]\nStrength=1000\nCost=1000\nOwner=Americans,Russians\nPrerequisite=GACNST\nAIBuildThis=yes\nTechLevel=1\nFoundation=2x2\n{}",
+        crate::sim::tiberium::test_support::tiberium_rules_text()
+    )))
+    .unwrap()
+}
+
+/// What a think of `owner`'s commander wants built, with
+/// `RefineriesPerField=` as given.
+fn wanted_with_fields(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    per_field: bool,
+) -> Option<i32> {
+    let profiles = model::Profiles::new(sim.interner(), rules);
+    let tuning = BrainTuning {
+        refinery_at_ore: true,
+        refineries_per_field: per_field,
+        ..BrainTuning::default()
+    };
+    let mut state = CommanderState::default();
+    think(
+        sim,
+        rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    state.wanted_building
+}
+
+#[test]
+fn vera_ai_builds_a_refinery_for_an_ore_field_no_refinery_serves_ahead_of_its_radar() {
+    let rules = field_rules();
+    let index = |name: &str| Some(rules.object(name).unwrap().base_plan_type_index);
+    let (east, south) = ((31, 31), (20, 42));
+    // Later in the match, with money to spare: a base with two refineries,
+    // one by the east field and one by no ore, wants its radar next.
+    let arena = |refineries: &[(u16, u16)]| {
+        let (mut sim, owner) = field_arena(&rules, &[east, south], refineries);
+        sim.session_mut_for_test().set_binary_frame_for_test(16_000);
+        sim.houses_mut_for_test()
+            .get_mut(&owner)
+            .unwrap()
+            .economy_mut()
+            .add_credits(5_000);
+        (sim, owner)
+    };
+    let (sim, owner) = arena(&[(31, 35), (8, 24)]);
+    assert_eq!(
+        wanted_with_fields(&sim, &rules, owner, false),
+        index("GARADR"),
+        "RefineriesPerField=no: the radar goes ahead of a third refinery"
+    );
+    assert_eq!(
+        wanted_with_fields(&sim, &rules, owner, true),
+        index("GAREFN"),
+        "the south field, which no refinery serves, gets its refinery first"
+    );
+    // Once a refinery serves the south field too, the radar.
+    let (sim, owner) = arena(&[(31, 35), (8, 24), (south.0 - 1, south.1 + 3)]);
+    assert_eq!(
+        wanted_with_fields(&sim, &rules, owner, true),
+        index("GARADR"),
+        "every field in reach has its refinery"
+    );
+}
+
+#[test]
+fn the_field_target_only_adds_to_the_refinery_schedule() {
+    assert_eq!(
+        per_field_target(2, 3, || panic!("not asked below the schedule")),
+        3,
+        "below the schedule it wants the schedule's refinery"
+    );
+    assert_eq!(
+        per_field_target(3, 3, || 3),
+        3,
+        "no open field: the schedule"
+    );
+    assert_eq!(
+        per_field_target(3, 3, || 4),
+        4,
+        "an open field: one more sooner"
+    );
+    assert_eq!(
+        per_field_target(4, 3, || 4),
+        4,
+        "the field target never cuts it"
+    );
+    assert_eq!(
+        per_field_target(3, 4, || 2),
+        4,
+        "nor does a smaller field target"
+    );
+    assert_eq!(
+        per_field_target(4, 4, || 3),
+        4,
+        "not even once it has the schedule's"
+    );
+    // The field target itself: the first two first, and none past the most.
+    let rules = field_rules();
+    let (sim, owner) = field_arena(&rules, &[(20, 42)], &[]);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    assert_eq!(
+        field_refinery_target(&sim, &rules, &view, 0),
+        REFINERIES_FIRST
+    );
+    assert_eq!(
+        field_refinery_target(&sim, &rules, &view, 2),
+        3,
+        "an unserved field in reach: one more"
+    );
+    assert_eq!(
+        field_refinery_target(&sim, &rules, &view, FIELD_REFINERIES_MOST),
+        FIELD_REFINERIES_MOST,
+        "no more past the most"
+    );
+}
+
+/// What a think of `owner`'s commander wants built, with `RefineryAtOre=`
+/// on and `RefineryNeedsOre=` as given.
+fn wanted_with_ore_check(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    needs_ore: bool,
+) -> Option<i32> {
+    let profiles = model::Profiles::new(sim.interner(), rules);
+    let tuning = BrainTuning {
+        refinery_at_ore: true,
+        refinery_needs_ore: needs_ore,
+        ..BrainTuning::default()
+    };
+    let mut state = CommanderState::default();
+    think(
+        sim,
+        rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    state.wanted_building
+}
+
+/// At frame 12,000 the clock wants a fourth refinery. A base with two, one
+/// by the east field and one by no ore, builds it only by ore no refinery
+/// of it serves; ore its harvesters cannot get to (a field ringed by water)
+/// does not count.
+#[test]
+fn vera_ai_adds_a_scheduled_refinery_only_by_ore_its_refineries_do_not_serve() {
+    let rules = field_rules();
+    let index = |name: &str| Some(rules.object(name).unwrap().base_plan_type_index);
+    let (east, south) = ((31, 31), (20, 42));
+    let refineries = [(31, 35), (8, 24)];
+    let at_12000 = |(sim, owner): (Simulation, InternedId)| {
+        let mut sim = sim;
+        sim.session_mut_for_test().set_binary_frame_for_test(12_000);
+        (sim, owner)
+    };
+    // Only the east field, which a refinery serves.
+    let (sim, owner) = at_12000(field_arena(&rules, &[east], &refineries));
+    assert_eq!(
+        wanted_with_ore_check(&sim, &rules, owner, false),
+        index("GAREFN"),
+        "RefineryNeedsOre=no: the clock's refinery"
+    );
+    assert_ne!(
+        wanted_with_ore_check(&sim, &rules, owner, true),
+        index("GAREFN"),
+        "no ore left that no refinery serves: no refinery"
+    );
+    // The south field, which none serves.
+    let (sim, owner) = at_12000(field_arena(&rules, &[east, south], &refineries));
+    assert_eq!(
+        wanted_with_ore_check(&sim, &rules, owner, true),
+        index("GAREFN"),
+        "the south field gets the clock's refinery"
+    );
+    // The south field ringed by water: the harvesters get to none of it.
+    let moat: Vec<(u16, u16)> = (36..49)
+        .flat_map(|y| (14..27).map(move |x| (x, y)))
+        .filter(|&(x, y)| x == 14 || x == 26 || y == 36 || y == 48)
+        .collect();
+    let (sim, owner) = at_12000(field_arena_with_water(
+        &rules,
+        &[east, south],
+        &refineries,
+        &moat,
+    ));
+    assert_ne!(
+        wanted_with_ore_check(&sim, &rules, owner, true),
+        index("GAREFN"),
+        "ore across the water does not count"
+    );
+}
+
+#[test]
+fn a_scheduled_refinery_waits_for_ore_only_past_the_first_ones() {
+    assert_eq!(
+        ore_schedule(1, 3, || panic!("not asked for the first ones")),
+        3,
+        "its first refineries come whatever the ore"
+    );
+    assert_eq!(
+        ore_schedule(3, 3, || panic!("not asked once it has the schedule's")),
+        3,
+        "nothing to add"
+    );
+    assert_eq!(
+        ore_schedule(2, 3, || false),
+        2,
+        "the clock's refinery waits while no ore waits for it"
+    );
+    assert_eq!(
+        ore_schedule(2, 3, || true),
+        3,
+        "and comes with ore no refinery serves"
+    );
+}
+
+/// `RefineryNeedsOre=` keeps nothing of its own: after a save and a load
+/// the commander reads the ore and its harvesters' zones afresh and wants
+/// what it wanted before.
+#[test]
+fn the_refinery_ore_check_reads_the_map_afresh_after_a_load() {
+    let rules = field_rules();
+    let (mut sim, owner) = field_arena(&rules, &[(31, 31), (20, 42)], &[(31, 35), (8, 24)]);
+    sim.session_mut_for_test().set_binary_frame_for_test(12_000);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let tuning = BrainTuning {
+        refinery_at_ore: true,
+        refinery_needs_ore: true,
+        ..BrainTuning::default()
+    };
+    let run = |state: &mut CommanderState| {
+        think(
+            &sim,
+            &rules,
+            &profiles,
+            &tuning,
+            owner,
+            state,
+            Dice::new(1),
+            true,
+        );
+        state.wanted_building
+    };
+    let mut state = CommanderState::default();
+    let refinery = Some(rules.object("GAREFN").unwrap().base_plan_type_index);
+    assert_eq!(run(&mut state), refinery);
+    let json = serde_json::to_string(&state).unwrap();
+    let mut loaded: CommanderState = serde_json::from_str(&json).unwrap();
+    assert_eq!(loaded, state);
+    assert_eq!(run(&mut loaded), refinery, "after the load as before");
+    assert_eq!(loaded, {
+        run(&mut state);
+        state
+    });
+}
+
 #[test]
 fn smart_macro_scales_yuri_slave_miners_without_double_queuing_smin() {
     use crate::rules::vera_ai::AiProfile;
@@ -2053,6 +2583,294 @@ fn expand_bases_coastal_mcv_relocation_and_naval_reopen() {
     );
 }
 
+/// An inland base on a water map wants a coastal MCV (`ExpandBases=`), but
+/// its MCV needs a service depot as the retail MCVs do (`Prerequisite=` war
+/// factory and depot), and the base plan leaves the depot out
+/// (`AIBuildThis=no`).
+fn depot_arena() -> (RuleSet, Simulation, InternedId) {
+    depot_arena_with_ore(&[])
+}
+
+/// [`depot_arena`] with a 5x5 ore field around each of `fields`, played by
+/// the selectable VERA AI when there is ore.
+fn depot_arena_with_ore(fields: &[(u16, u16)]) -> (RuleSet, Simulation, InternedId) {
+    depot_arena_with(fields, false)
+}
+
+/// [`depot_arena_with_ore`], with a `BuildPower=` plant type when `power`.
+fn depot_arena_with(fields: &[(u16, u16)], power: bool) -> (RuleSet, Simulation, InternedId) {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(&format!(
+        "[General]\nShipyard=NAYARD\nBaseUnit=SMCV\nAINavalYardAdjacency=12\n\
+         [AI]\nBuildConst=NACNST\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\n{}\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [Water]\nFloat=100%\n\
+         [BuildingTypes]\n0=NACNST\n1=NAYARD\n2=NAREFN\n3=NAWEAP\n4=NADEPT\n{}\
+         [VehicleTypes]\n0=SMCV\n\
+         [NACNST]\nStrength=1000\nCost=2500\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nUndeploysInto=SMCV\nTechLevel=1\n\
+         [NAYARD]\nStrength=1500\nCost=1000\nOwner=Americans,Russians\nPrerequisite=NACNST\nNaval=yes\nWaterBound=yes\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
+         [NAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\n\
+         [NAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
+         [NADEPT]\nStrength=800\nCost=800\nOwner=Americans,Russians\nPrerequisite=NACNST\nUnitRepair=yes\nAIBuildThis=no\nTechLevel=1\n\
+         [SMCV]\nStrength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\nPrerequisite=NAWEAP,NADEPT\nDeploysInto=NACNST\nTechLevel=1\n{}{}",
+        if power { "BuildPower=NAPOWR\n" } else { "" },
+        if power { "5=NAPOWR\n" } else { "" },
+        if power {
+            "[NAPOWR]\nStrength=750\nCost=800\nOwner=Americans,Russians\nPrerequisite=NACNST\nAIBuildThis=yes\nTechLevel=1\nPower=200\n"
+        } else {
+            ""
+        },
+        if fields.is_empty() {
+            String::new()
+        } else {
+            crate::sim::tiberium::test_support::tiberium_rules_text()
+        }
+    )))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 1, 64);
+    flood(
+        &mut sim,
+        &rules,
+        64,
+        (0..64).flat_map(|y| (44..64).map(move |x| (x, y))),
+    );
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    {
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        // The refinery site search reads `RefineryAtOre=` from the house's
+        // profile: with ore, the selectable VERA AI's.
+        let profile = if fields.is_empty() {
+            AiProfile::Vera
+        } else {
+            AiProfile::Adaptive
+        };
+        house.play_ai_profile(profile, &rules, 0, 0);
+        house.set_base_center_for_test(Some((10, 20)));
+        house.economy_mut_for_test().set_credits_for_test(20_000);
+        crate::sim::commander_bridge::fixtures::forbid_naval(house);
+    }
+    for (name, x, y) in [
+        ("NACNST", 10, 20),
+        ("NAWEAP", 14, 26),
+        ("NAREFN", 4, 14),
+        ("NAREFN", 4, 26),
+    ] {
+        sim.spawn_object(name, "Russians", x, y, 0, &rules).unwrap();
+    }
+    for &(fx, fy) in fields {
+        crate::sim::commander_bridge::fixtures::place_ore(
+            &mut sim,
+            (fy - 2..=fy + 2).flat_map(|y| (fx - 2..=fx + 2).map(move |x| (x, y))),
+        );
+    }
+    (rules, sim, owner)
+}
+
+/// One think of the depot arena's commander.
+fn depot_think(
+    rules: &RuleSet,
+    sim: &Simulation,
+    owner: InternedId,
+    tuning: &BrainTuning,
+) -> CommanderState {
+    let profiles = model::Profiles::new(sim.interner(), rules);
+    let mut state = CommanderState::default();
+    state.army.land_reach = Some(false);
+    think(
+        sim,
+        rules,
+        &profiles,
+        tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    state
+}
+
+/// A commander that wants an MCV its player may not build builds the
+/// missing service depot first (`McvPrerequisites=`), then the MCV. Without
+/// the key it waits for an MCV that never comes.
+#[test]
+fn mcv_prerequisites_builds_the_missing_depot_first_then_the_mcv() {
+    let (rules, mut sim, owner) = depot_arena();
+    let depot = rules.building_type_index("NADEPT").unwrap();
+    let mcv = rules
+        .type_array_ids(crate::rules::object_type::ObjectCategory::Vehicle)
+        .iter()
+        .position(|id| id == "SMCV")
+        .unwrap() as i32;
+    let tuning = BrainTuning {
+        expand_bases: true,
+        mcv_prerequisites: true,
+        ..BrainTuning::default()
+    };
+    let state = depot_think(&rules, &sim, owner, &tuning);
+    assert_eq!(
+        state.wanted_building,
+        Some(depot),
+        "it wants the depot its MCV lacks"
+    );
+    assert!(!state.plan.unit.contains(&mcv), "no MCV before its depot");
+
+    // Without the key: neither the depot nor the MCV.
+    let off = BrainTuning {
+        expand_bases: true,
+        ..BrainTuning::default()
+    };
+    let state = depot_think(&rules, &sim, owner, &off);
+    assert_ne!(state.wanted_building, Some(depot));
+    assert!(!state.plan.unit.contains(&mcv));
+
+    // With its depot standing, its war factory builds the MCV.
+    sim.spawn_object("NADEPT", "Russians", 16, 16, 0, &rules)
+        .unwrap();
+    let state = depot_think(&rules, &sim, owner, &tuning);
+    assert_ne!(state.wanted_building, Some(depot));
+    assert!(
+        state.plan.unit.contains(&mcv),
+        "with its depot standing it builds the MCV: {:?}",
+        state.plan.unit
+    );
+}
+
+/// With `RefineriesPerField=` and `McvPrerequisites=` both on, the refinery
+/// for an ore field no refinery of it serves comes first, then the depot its
+/// MCV lacks; both go ahead of tech.
+#[test]
+fn a_field_refinery_goes_ahead_of_the_depot_its_mcv_lacks() {
+    let field = (24, 20);
+    let (rules, mut sim, owner) = depot_arena_with_ore(&[field]);
+    let depot = rules.building_type_index("NADEPT").unwrap();
+    let refinery = rules.building_type_index("NAREFN").unwrap();
+    let both = BrainTuning {
+        expand_bases: true,
+        mcv_prerequisites: true,
+        refinery_at_ore: true,
+        refineries_per_field: true,
+        ..BrainTuning::default()
+    };
+    assert_eq!(
+        depot_think(&rules, &sim, owner, &both).wanted_building,
+        Some(refinery),
+        "the open field's refinery first"
+    );
+    let no_field = BrainTuning {
+        refineries_per_field: false,
+        ..both.clone()
+    };
+    assert_eq!(
+        depot_think(&rules, &sim, owner, &no_field).wanted_building,
+        Some(depot),
+        "RefineriesPerField=no: the depot"
+    );
+    // Once a refinery serves the field, the depot.
+    sim.spawn_object("NAREFN", "Russians", field.0 - 1, field.1 + 3, 0, &rules)
+        .unwrap();
+    assert_eq!(
+        depot_think(&rules, &sim, owner, &both).wanted_building,
+        Some(depot),
+        "the field has its refinery: the depot next"
+    );
+}
+
+/// With `PowerMargin=` on as well, a power plant short of the spare power it
+/// keeps goes ahead of both the open field's refinery and the depot its MCV
+/// lacks.
+#[test]
+fn spare_power_goes_ahead_of_a_field_refinery_and_the_depot_its_mcv_lacks() {
+    let field = (24, 20);
+    let (rules, mut sim, owner) = depot_arena_with(&[field], true);
+    let plant = rules.building_type_index("NAPOWR").unwrap();
+    let refinery = rules.building_type_index("NAREFN").unwrap();
+    let depot = rules.building_type_index("NADEPT").unwrap();
+    sim.spawn_object("NAPOWR", "Russians", 16, 14, 0, &rules)
+        .unwrap();
+    // 20 spare of the 95 (a quarter of its drain) it keeps.
+    let short_of_spare = |sim: &mut Simulation| {
+        let mut power = crate::sim::power_system::PowerState::default();
+        power.set_total_output_for_test(400);
+        power.set_total_drain_for_test(380);
+        sim.power_states_mut_for_test().insert(owner, power);
+    };
+    short_of_spare(&mut sim);
+    let all = BrainTuning {
+        expand_bases: true,
+        mcv_prerequisites: true,
+        refinery_at_ore: true,
+        refineries_per_field: true,
+        power_margin: true,
+        ..BrainTuning::default()
+    };
+    assert_eq!(
+        depot_think(&rules, &sim, owner, &all).wanted_building,
+        Some(plant),
+        "the spare power first"
+    );
+    let no_margin = BrainTuning {
+        power_margin: false,
+        ..all.clone()
+    };
+    assert_eq!(
+        depot_think(&rules, &sim, owner, &no_margin).wanted_building,
+        Some(refinery),
+        "PowerMargin=no: the open field's refinery"
+    );
+    // The field has its refinery: the spare power still goes ahead of the
+    // depot.
+    sim.spawn_object("NAREFN", "Russians", field.0 - 1, field.1 + 3, 0, &rules)
+        .unwrap();
+    short_of_spare(&mut sim);
+    assert_eq!(
+        depot_think(&rules, &sim, owner, &all).wanted_building,
+        Some(plant),
+        "the spare power ahead of the depot"
+    );
+    assert_eq!(
+        depot_think(&rules, &sim, owner, &no_margin).wanted_building,
+        Some(depot),
+        "PowerMargin=no: the depot"
+    );
+}
+
+/// `mcv_prerequisite` names the first entry of the MCV's `Prerequisite=` not
+/// on the map, and nothing once the MCV may be built; the depot's site is
+/// forgiven with the other wanted buildings'.
+#[test]
+fn mcv_prerequisite_is_the_first_missing_entry() {
+    let (rules, mut sim, owner) = depot_arena();
+    let depot = rules.building_type_index("NADEPT").unwrap();
+    let view = view::View {
+        formation: Default::default(),
+        frame: 600,
+        owner,
+        enemies: Vec::new(),
+        own: Vec::new(),
+        allies: Vec::new(),
+        seen: Vec::new(),
+        base_center: (10, 20),
+        starts: Vec::new(),
+        map_size: (64, 64),
+        tech: Vec::new(),
+        neutral_garrisons: Vec::new(),
+        huts: Vec::new(),
+    };
+    assert_eq!(mcv_prerequisite(&sim, &rules, &view), Some(depot));
+    assert!(mcv_prerequisite_buildings(&rules).contains(&depot));
+    sim.spawn_object("NADEPT", "Russians", 16, 16, 0, &rules)
+        .unwrap();
+    assert_eq!(mcv_prerequisite(&sim, &rules, &view), None);
+}
+
 #[test]
 fn expand_bases_packs_up_single_inland_conyard_unless_raided_or_disabled() {
     use crate::rules::vera_ai::AiProfile;
@@ -2267,6 +3085,7 @@ fn expand_bases_requests_ore_mcv_and_places_refinery_at_rich_yard() {
             false,
             4_500,
             9_000,
+            false,
         ),
         "rich remote ore field with low home ore and healthy army/credits should request an expansion MCV"
     );
@@ -2460,6 +3279,7 @@ fn expand_bases_waterless_map_bails_and_strategy_spares_live_mcv() {
             (16, 16),
             45,
             None,
+            false,
         ),
         None
     );
@@ -3010,7 +3830,7 @@ fn multi_tactics_disabled_preserves_spy_classification_and_skips_unbuildable_spy
          [VehicleTypes]\n0=MTNK\n\
          [MTNK]\nStrength=400\nCost=900\nSpeed=7\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAWEAP\nPrimary=Gun\n\
          [BuildingTypes]\n0=GAPILE\n1=GAWEAP\n2=GAPOWR\n\
-         [GAPILE]\nStrength=600\nCost=500\nFactory=InfantryType\nTechLevel=1\nOwner=Americans,Russians\n\
+         [GAPILE]\nStrength=600\nCost=500\nFactory=InfantryType\nTechLevel=1\nOwner=Russians\n\
          [GAWEAP]\nStrength=1000\nCost=2000\nFactory=UnitType\nTechLevel=1\nOwner=Americans,Russians\n\
          [GAPOWR]\nStrength=600\nCost=800\nPower=200\nSpyable=yes\nTechLevel=1\nOwner=Americans,Russians\n",
     ))
@@ -3022,6 +3842,7 @@ fn multi_tactics_disabled_preserves_spy_classification_and_skips_unbuildable_spy
     let russians = sim.interner().get("Russians").unwrap();
     for h in [allies, russians] {
         if let Some(house) = sim.houses_mut_for_test().get_mut(&h) {
+            house.set_country_for_test(Some(h));
             house.set_difficulty_for_test(HouseDifficulty::Hard);
             house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
             house.economy_mut().add_credits(1600);
@@ -3079,6 +3900,10 @@ fn multi_tactics_disabled_preserves_spy_classification_and_skips_unbuildable_spy
     }
     sim.spawn_object("GAPOWR", "Americans", 12, 12, 0, &rules)
         .unwrap();
+    // A barracks shared by both countries could train the spy.
+    let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(&sim, &rules, russians);
+    assert!(!roster.can_build(&sim, &rules, rules.object("SPY").unwrap()));
+    assert!(roster.can_build(&sim, &rules, rules.object("E1").unwrap()));
     let mut state_ru = CommanderState::default();
     let tuning_on = BrainTuning {
         multi_tactics: true,
@@ -3216,7 +4041,7 @@ fn wants_tech_engineer_skips_unreachable_and_shunned_tech() {
 }
 
 #[test]
-fn extended_sight_never_discovers_an_unseen_diagonal_block_from_memory() {
+fn ares_commanders_know_distant_tech_and_starts_without_exploration() {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
 
     let mut rules = RuleSet::from_ini(&clear_ground_ini(
@@ -3241,28 +4066,26 @@ fn extended_sight_never_discovers_an_unseen_diagonal_block_from_memory() {
     let mut memory = view::Memory::default();
     for frame in [50, 100] {
         sim.session_mut_for_test().set_binary_frame_for_test(frame);
-        let mut view = view::View::read_with_memory(
+        let mut view = view::View::read(
             &sim,
             &rules,
             &profiles,
             owner,
             false,
-            false,
-            Some(&memory),
-        )
+            false)
         .unwrap();
-        assert!(view.tech.is_empty());
+        assert_eq!(view.tech.len(), 1);
         view.starts = vec![(59, 59), (84, 73), (88, 59)];
-        let _ = view.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
-        assert!(!memory.start_seen((84, 73)));
+        view.remember(&mut memory);
+        assert!(memory.start_seen((84, 73)));
         assert!(memory.start_seen((88, 59)));
         assert!(memory.is_explored((79, 79)));
-        assert!(!memory.is_explored((80, 80)));
+        assert!(memory.is_explored((80, 80)));
     }
 }
 
 #[test]
-fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
+fn commander_uses_distant_tech_through_fog_and_cancels_the_trip_when_it_is_gone() {
     use crate::rules::vera_ai::AiProfile;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     use crate::sim::command::Command;
@@ -3298,90 +4121,21 @@ fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
     let profiles = model::Profiles::new(sim.interner(), &rules);
     let mut memory = view::Memory::default();
 
-    // Unexplored oil derrick outside sight must NOT appear in view.tech.
-    sim.session_mut_for_test().set_binary_frame_for_test(50);
-    let v0 =
-        view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
-            .unwrap();
-    assert!(
-        v0.tech.is_empty(),
-        "unexplored oil derrick must stay hidden"
-    );
-
-    // Scout walks next to the oil derrick at frame 100, spots it, and memory records it.
-    sim.session_mut_for_test().set_binary_frame_for_test(100);
-    let scout_id = sim
-        .spawn_object("E1", "Americans", 34, 10, 0, &rules)
-        .unwrap();
-    let v1 =
-        view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
-            .unwrap();
-    assert_eq!(v1.tech, vec![(oil_id, (36, 10))]);
-    let _ = v1.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
-    assert_eq!(memory.seen_frame((36, 10)), 100);
-
-    // Scout dies/leaves: at frame 500 under standard shroud (!fog_of_war), the
-    // explored oil derrick remains known in view.tech, AND `remember` must NOT
-    // refresh `seen_frame((36, 10))` while out of sight (so re-scouting still works).
-    sim.entities_mut_for_test().remove(scout_id);
-    sim.session_mut_for_test().set_binary_frame_for_test(500);
-    let v2 =
-        view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
-            .unwrap();
-    assert_eq!(
-        v2.tech,
-        vec![(oil_id, (36, 10))],
-        "explored tech building must stay in view.tech after scout leaves under shroud"
-    );
-    let _ = v2.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
-    assert_eq!(
-        memory.seen_frame((36, 10)),
-        100,
-        "remembering an out-of-sight explored tech building must not refresh seen_at"
-    );
-
-    // When `explore_again` clears `memory.explored`, `seen_at` still preserves
-    // the explored tech building under standard shroud.
-    memory.explored.clear();
-    let v_reexplore =
-        view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
-            .unwrap();
-    assert_eq!(
-        v_reexplore.tech,
-        vec![(oil_id, (36, 10))],
-        "clearing memory.explored for explore_again must not forget explored tech buildings"
-    );
-
-    // A hostile Gap Generator covering the out-of-sight explored oil derrick hides it again.
-    let gap_id = sim.spawn_object("GAP", "Russians", 36, 11, 0, &rules).unwrap();
-    let v_gapped =
-        view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
-            .unwrap();
-    assert!(
-        v_gapped.tech.is_empty(),
-        "hostile Gap Generator must re-shroud out-of-sight explored tech buildings"
-    );
-    sim.entities_mut_for_test().remove(gap_id);
-
-    // Under Fog of War, out-of-sight tech buildings must NOT be re-exposed by
-    // memory, and an active engineer trip must move safely toward the cell (never
-    // issuing CaptureBuilding while unseen) and not be hijacked by a secondary tech.
-    sim.session_mut_for_test()
-        .game_options_mut_for_test()
-        .fog_of_war = true;
-    let v3 =
-        view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
-            .unwrap();
-    assert!(
-        v3.tech.is_empty(),
-        "under fog of war, out-of-sight tech building must not be re-exposed"
-    );
+    for (frame, fog) in [(50, false), (500, true)] {
+        sim.session_mut_for_test().set_binary_frame_for_test(frame);
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = fog;
+        let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        assert_eq!(view.tech, vec![(oil_id, (36, 10))]);
+        view.remember(&mut memory);
+        assert!(memory.is_explored((36, 10)));
+    }
 
     let eng_id = sim
         .spawn_object("ENGINEER", "Americans", 12, 10, 0, &rules)
         .unwrap();
-    // Spawn a second visible oil derrick near base to verify it does not hijack
-    // the engineer already mid-trip to the fogged `oil_id`.
+    // A nearer target must not hijack a trip already in progress.
     let _oil2_id = sim
         .spawn_object("CAOILD", "Russians", 14, 10, 0, &rules)
         .unwrap();
@@ -3411,28 +4165,17 @@ fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
     assert_eq!(
         fog_state.army.hut_trips.get(&eng_id).map(|t| t.hut),
         Some(oil_id),
-        "under fog of war, an active engineer trip must not abort or be hijacked before seeing the target"
+        "the engineer keeps its objective"
     );
-    assert!(
-        groups.iter().flatten().any(|env| matches!(
-            env.payload,
-            Command::Move { entity_id, .. } if entity_id == eng_id
-        )),
-        "engineer on active fogged trip must receive Move orders while target is unseen"
-    );
-    assert!(
-        !groups.iter().flatten().any(|env| matches!(
-            env.payload,
-            Command::CaptureBuilding { engineer_id, .. } if engineer_id == eng_id
-        )),
-        "engineer on active fogged trip must NOT emit CaptureBuilding on an unseen target"
-    );
+    assert!(groups.iter().flatten().any(|env| matches!(
+        env.payload,
+        Command::Move { entity_id, .. } if entity_id == eng_id
+    ) || matches!(
+        env.payload,
+        Command::CaptureBuilding { engineer_id, .. } if engineer_id == eng_id
+    )));
 
-    // If `oil_id` is destroyed while fogged and the house gets sight of (36, 10),
-    // `think` immediately sees it is gone and terminates the trip (no 1800-frame freeze).
     sim.entities_mut_for_test().remove(oil_id);
-    sim.spawn_object("E1", "Americans", 34, 11, 0, &rules)
-        .unwrap();
     sim.session_mut_for_test().set_binary_frame_for_test(600);
     let _ = think(
         &sim,
@@ -3447,12 +4190,12 @@ fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
     assert_ne!(
         fog_state.army.hut_trips.get(&eng_id).map(|t| t.hut),
         Some(oil_id),
-        "once engineer gets sight of destroyed fogged target, trip must terminate immediately"
+        "the engineer no longer travels to a destroyed site"
     );
 }
 
 #[test]
-fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
+fn map_wide_loss_reports_respect_sales_morphs_and_mind_control() {
     use crate::rules::vera_ai::AiProfile;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     use crate::sim::combat::{KillCallback, KillSource};
@@ -3523,7 +4266,7 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
             .memory
             .clone();
         let view = view::View::read(sim, &rules, &profiles, owner, false, false).unwrap();
-        let _ = view.remember(sim, &profiles, &mut memory, 9000, &mut Vec::new());
+        view.remember(&mut memory);
         sim.houses_mut_for_test()
             .get_mut(&owner)
             .unwrap()
@@ -3532,7 +4275,7 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
             .memory = memory;
     };
 
-    // 1. Visible terminal kill via record_the_kill_by_warhead credits destroyed & destroyed_units,
+    // 1. Visible terminal kill via record_the_kill credits destroyed & destroyed_units,
     //    removes from memory.objects, updates advance progress_frame, and ignores duplicate calls.
     let tank1 = sim
         .spawn_object("MTNK", "Americans", 24, 20, 0, &rules)
@@ -3581,8 +4324,7 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
         );
     }
 
-    // 2. Unit seen at range 7 leaves sight into fog and dies in fog -> ZERO leak & ZERO credit,
-    //    even if cell (27, 20) is still watched or re-seen within 30..90 frames.
+    // 2. A remote loss counts but does not advance the attacking wave.
     let tank2 = sim
         .spawn_object("MTNK", "Americans", 27, 20, 0, &rules)
         .unwrap();
@@ -3610,12 +4352,13 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
             .unwrap()
             .memory
             .destroyed,
-        700,
-        "unit that left sight into fog and died must NOT leak through entities.get(id) == None"
+        1400,
+        "the commander learned of the remote loss"
     );
 
-    // 3. Spy Satellite active: death inside hostile Gap Generator MUST NOT credit;
-    //    death outside hostile Gap Generator DOES credit.
+    assert_eq!(sim.houses()[&owner].vera_commander().unwrap().army.progress_frame, 115);
+
+    // 3. The satellite and gaps do not change the commander's loss reports.
     sim.houses_mut_for_test()
         .get_mut(&owner)
         .unwrap()
@@ -3642,8 +4385,8 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
             .unwrap()
             .memory
             .destroyed,
-        700,
-        "death inside hostile Gap Generator must NOT be credited under Spy Satellite"
+        2100,
+        "a gap does not suppress a loss report"
     );
 
     let tank_sat = sim
@@ -3665,7 +4408,7 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
             .unwrap()
             .memory
             .destroyed,
-        1400,
+        2800,
         "un-gapped death under Spy Satellite must credit"
     );
     sim.houses_mut_for_test()
@@ -3691,7 +4434,7 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
             .unwrap()
             .memory
             .destroyed,
-        1400,
+        2800,
         "MCV deploying into ConYard must NOT fake-credit +3000 destroyed"
     );
 
@@ -3724,7 +4467,7 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
             .unwrap()
             .memory
             .destroyed,
-        2900,
+        4300,
         "destroying a real YAREFN next to SLAVs/SMINs must credit +1500"
     );
 
@@ -3749,7 +4492,7 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
             .unwrap()
             .memory
             .destroyed,
-        4400,
+        5800,
         "destroying a real SMIN near another YAREFN must credit +1500"
     );
 
@@ -3760,7 +4503,7 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
     {
         let mem = &sim.houses()[&owner].vera_commander().unwrap().memory;
         assert_eq!(
-            mem.destroyed, 4400,
+            mem.destroyed, 5800,
             "packing up YAREFN without terminal kill must NOT fake-credit +1500"
         );
         assert!(!mem.objects.contains_key(&yarefn_pack));
@@ -3787,7 +4530,7 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
     {
         let mem = &sim.houses()[&owner].vera_commander().unwrap().memory;
         assert_eq!(
-            mem.destroyed, 4400,
+            mem.destroyed, 5800,
             "temporary mind control must NOT permanently credit destroyed"
         );
         assert!(
@@ -3814,7 +4557,7 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
             .unwrap()
             .memory
             .destroyed,
-        5100,
+        6500,
         "reverted mind-controlled unit killed later must credit once"
     );
 
@@ -3839,7 +4582,7 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
             .unwrap()
             .memory
             .destroyed,
-        5100,
+        6500,
         "building sale must be skipped by witness_kill"
     );
 }
@@ -4537,7 +5280,7 @@ fn air_drops_ini_default_and_state_roundtrip_and_lift_seats_production() {
         });
     }
     let test_view = view::View {
-        sight: Default::default(),
+        formation: Default::default(),
         frame: 10_000,
         owner,
         enemies: Vec::new(),
@@ -4702,8 +5445,7 @@ fn view_sets_deploy_transitioning_for_deploying_and_undeploying_infantry() {
             .mission_leaf
             .set_infantry_doing_verified(doing)
             .unwrap();
-        let v = view::View::read_with_memory(&sim, &rules, &profiles, owner, false, true, None)
-            .unwrap();
+        let v = view::View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
         let own = v.own.iter().find(|u| u.id == gi).unwrap();
         assert_eq!(own.deployed, expect_deployed, "doing={doing} deployed mismatch");
         assert_eq!(
@@ -4714,7 +5456,7 @@ fn view_sets_deploy_transitioning_for_deploying_and_undeploying_infantry() {
 }
 
 #[test]
-fn fair_vision_structure_avoidance_respects_shroud_fog_and_order_dedupe() {
+fn structure_avoidance_sees_through_shroud_and_fog_and_deduplicates_orders() {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     use crate::sim::combat::TargetKind;
     use crate::sim::command::Command;
@@ -4760,39 +5502,19 @@ fn fair_vision_structure_avoidance_respects_shroud_fog_and_order_dedupe() {
         .unwrap();
 
     let profiles = model::Profiles::new(sim.interner(), &rules);
-    let view =
-        view::View::read_with_memory(&sim, &rules, &profiles, ai, false, true, None).unwrap();
-    let mut mem = view::Memory::default();
-    let avoid = army::StructureAvoidance::new(&sim, &rules, &view, &mem, &profiles);
-
-    // Unseen, unexplored neutral bunker does NOT leak through shroud.
-    assert_eq!(avoid.classify_cell(22, 18, false), GroundCellBlock::Clear);
-    // Visible neutral bunker IS detected.
-    assert_eq!(
-        avoid.classify_cell(14, 18, false),
-        GroundCellBlock::PassiveStructure
-    );
-
-    // Once explored with FogOfWar=false, the far bunker is remembered; with
-    // FogOfWar=true it must not leak outside current sight.
-    mem.explored_width = 16;
-    mem.mark_explored((22, 18), 10);
-    let avoid_explored = army::StructureAvoidance::new(&sim, &rules, &view, &mem, &profiles);
-    assert_eq!(
-        avoid_explored.classify_cell(22, 18, false),
-        GroundCellBlock::PassiveStructure
-    );
-    sim.session_mut_for_test()
-        .game_options_mut_for_test()
-        .fog_of_war = true;
-    let avoid_fow = army::StructureAvoidance::new(&sim, &rules, &view, &mem, &profiles);
-    assert_eq!(
-        avoid_fow.classify_cell(22, 18, false),
-        GroundCellBlock::Clear
-    );
-    sim.session_mut_for_test()
-        .game_options_mut_for_test()
-        .fog_of_war = false;
+    let view = view::View::read(&sim, &rules, &profiles, ai, false, true).unwrap();
+    for fog in [true, false] {
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = fog;
+        let avoid = army::StructureAvoidance::new(&sim, &rules, &view, &profiles);
+        for x in [14, 22] {
+            assert_eq!(
+                avoid.classify_cell(x, 18, false),
+                GroundCellBlock::PassiveStructure
+            );
+        }
+    }
 
     // Orders::attack_move snaps to the Euclidean-nearest cardinal cell (not a
     // diagonal corner) and stores the snapped key in ArmyState::orders so a
@@ -4800,10 +5522,10 @@ fn fair_vision_structure_avoidance_respects_shroud_fog_and_order_dedupe() {
     let mut state = army::ArmyState::default();
     let tank_own = view.own.iter().find(|u| u.id == tank_id).unwrap();
     let mut orders1 = army::Orders::new(ai, 10, 10).with_structure_avoidance(
-        army::StructureAvoidance::new(&sim, &rules, &view, &mem, &profiles),
+        army::StructureAvoidance::new(&sim, &rules, &view, &profiles),
     );
     orders1.attack_move(&mut state, &[tank_own], (14, 18));
-    let snapped = match &orders1.groups[0][0].payload {
+    let snapped = match &orders1.groups()[0][0].payload {
         Command::AttackMove {
             destination: Some(TargetKind::Cell(rx, ry)),
             ..
@@ -4825,13 +5547,13 @@ fn fair_vision_structure_avoidance_respects_shroud_fog_and_order_dedupe() {
     let mut arrived = tank_own.clone();
     arrived.cell = snapped;
     let mut orders2 = army::Orders::new(ai, 25, 25).with_structure_avoidance(
-        army::StructureAvoidance::new(&sim, &rules, &view, &mem, &profiles),
+        army::StructureAvoidance::new(&sim, &rules, &view, &profiles),
     );
     orders2.attack_move(&mut state, &[&arrived], (14, 18));
     assert!(
-        orders2.groups.is_empty(),
+        orders2.groups().is_empty(),
         "standing idle at snapped cell must not re-issue duplicate orders: {:?}",
-        orders2.groups
+        orders2.groups()
     );
 }
 
@@ -4943,17 +5665,16 @@ fn snapped_attack_move_and_passive_breakout_spare_neutral_bunker() {
     // the 2x2 neutral bunker completely.
     let (mut sim, ai, bunker, tank) = setup(522);
     let profiles = model::Profiles::new(sim.interner(), &rules);
-    let view =
-        view::View::read_with_memory(&sim, &rules, &profiles, ai, false, true, None).unwrap();
-    let mem = view::Memory::default();
+    let view = view::View::read(&sim, &rules, &profiles, ai, false, true).unwrap();
     let mut state = army::ArmyState::default();
     let tank_own = view.own.iter().find(|u| u.id == tank).unwrap();
     let mut orders = army::Orders::new(ai, 1, 1).with_structure_avoidance(
-        army::StructureAvoidance::new(&sim, &rules, &view, &mem, &profiles),
+        army::StructureAvoidance::new(&sim, &rules, &view, &profiles),
     );
     orders.attack_move(&mut state, &[tank_own], (18, 18));
-    assert_eq!(orders.groups.len(), 1);
-    assert!(sim.apply_command("Russians", &orders.groups[0][0].payload, Some(&rules)));
+    let groups = orders.into_groups();
+    assert_eq!(groups.len(), 1);
+    assert!(sim.apply_command("Russians", &groups[0][0].payload, Some(&rules)));
     let initial_hp = sim.entities().health(bunker).unwrap().current();
     for _ in 0..240 {
         let frame = sim
@@ -4986,24 +5707,23 @@ fn snapped_attack_move_and_passive_breakout_spare_neutral_bunker() {
         },
         Some(&rules),
     ));
-    let view_stuck =
-        view::View::read_with_memory(&sim, &rules, &profiles, ai, false, true, None).unwrap();
+    let view_stuck = view::View::read(&sim, &rules, &profiles, ai, false, true).unwrap();
     let stuck_own = view_stuck.own.iter().find(|u| u.id == tank).unwrap();
     let mut orders_break = army::Orders::new(ai, 50, 50).with_structure_avoidance(
-        army::StructureAvoidance::new(&sim, &rules, &view_stuck, &mem, &profiles),
+        army::StructureAvoidance::new(&sim, &rules, &view_stuck, &profiles),
     );
     orders_break.attack_move(&mut state, &[stuck_own], (18, 18));
     assert_eq!(
-        orders_break.groups.len(),
+        orders_break.groups().len(),
         1,
         "tank latched onto passive bunker must be redirected off it"
     );
     // Within 30 frames, repeat think does not spam commands.
     let mut orders_cooldown = army::Orders::new(ai, 60, 60).with_structure_avoidance(
-        army::StructureAvoidance::new(&sim, &rules, &view_stuck, &mem, &profiles),
+        army::StructureAvoidance::new(&sim, &rules, &view_stuck, &profiles),
     );
     orders_cooldown.attack_move(&mut state, &[stuck_own], (18, 18));
-    assert!(orders_cooldown.groups.is_empty());
+    assert!(orders_cooldown.groups().is_empty());
 }
 
 #[test]
@@ -5117,10 +5837,8 @@ fn structure_avoidance_handles_special_buildings_water_and_halts() {
         .unwrap();
 
     let profiles = model::Profiles::new(sim.interner(), &rules);
-    let view =
-        view::View::read_with_memory(&sim, &rules, &profiles, ai, false, true, None).unwrap();
-    let mem = view::Memory::default();
-    let avoid = army::StructureAvoidance::new(&sim, &rules, &view, &mem, &profiles);
+    let view = view::View::read(&sim, &rules, &profiles, ai, false, true).unwrap();
+    let avoid = army::StructureAvoidance::new(&sim, &rules, &view, &profiles);
 
     // Standalone InvisibleInGame lamp at (18, 16) is clear; real neutral
     // bunker at (16, 16) classifies as PassiveStructure.

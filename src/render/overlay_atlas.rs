@@ -26,9 +26,10 @@ use crate::render::overlay_assets::resolve_overlay_name_for_render;
 use crate::rules::art_data::{self, ArtRegistry};
 use crate::rules::crate_rules::CrateRules;
 use crate::rules::effect_asset_catalog::load_overlay_shape;
+use crate::rules::house_colors::{HouseColorIndex, NO_REMAP};
 use crate::rules::overlay_types::{
-    OverlayTypeFlags, OverlayTypeRegistry, is_bridge_overlay_index, is_high_bridge_index,
-    native_mark_overlay_data,
+    NO_OVERLAY_ID, OverlayId, OverlayTypeFlags, OverlayTypeRegistry, is_bridge_overlay_index,
+    is_high_bridge_index, native_mark_overlay_data,
 };
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_object_type::TerrainObjectType;
@@ -103,6 +104,32 @@ fn resolve_body_frame(requested: u8, frame_sizes: &[(u16, u16)]) -> Option<usize
 pub const SMUDGE_KEY_PREFIX: &str = "__smudge::";
 
 const TIBERIUM_IMAGE_PREFIX: &str = "__tiberium::";
+
+const WALL_REMAP_PREFIX: &str = "__wall_remap::";
+
+/// Palette index range reserved for house-colour remapping (`16..32`).
+const WALL_HOUSE_REMAP_START: u8 = 16;
+const WALL_HOUSE_REMAP_END: u8 = 32;
+
+/// Atlas key for a wall overlay frame baked with a specific house-colour ramp.
+///
+/// Wall types whose frames contain house-colour pixels (`16..32`) bake one
+/// remapped variant per match house colour alongside the unremapped base frame.
+pub fn wall_remapped_key(name: &str, frame: i32, color: HouseColorIndex) -> OverlaySpriteKey {
+    OverlaySpriteKey {
+        name: format!("{WALL_REMAP_PREFIX}{}::{name}", color.0),
+        frame,
+    }
+}
+
+/// Whether a decoded SHP frame contains any pixel in the house-colour remap
+/// range (`16..32`). Wall types without remap pixels need only one unremapped
+/// atlas entry.
+fn frame_uses_house_remap(pixels: &[u8]) -> bool {
+    pixels
+        .iter()
+        .any(|&idx| (WALL_HOUSE_REMAP_START..WALL_HOUSE_REMAP_END).contains(&idx))
+}
 
 /// DrawOverlay47F860..47F963 selects the SHP by Tiberium Image, but keeps
 /// the resource Convert (87F6B8) and the live resource draw offset. A selected
@@ -197,7 +224,8 @@ fn runtime_low_bridge_sprite_keys(
     frames.insert(0);
 
     let mut keys = HashSet::new();
-    for overlay_id in 0u8..=u8::MAX {
+    // Every hardcoded bridge index lies in the retail byte range.
+    for overlay_id in 0..=OverlayId::from(u8::MAX) {
         if !is_bridge_overlay_index(overlay_id) || is_high_bridge_index(overlay_id) {
             continue;
         }
@@ -233,12 +261,15 @@ fn runtime_tiberium_sprite_keys(
     for ty in tiberium_types.types() {
         let variant_ids = overlay_registry.tiberium_display_variant_ids(ty);
         for (variant, overlay_id) in variant_ids.enumerate() {
-            let Some(name) = overlay_registry.name(overlay_id as u8).map(str::to_owned) else {
+            let Ok(overlay_id) = OverlayId::try_from(overlay_id) else {
+                continue;
+            };
+            let Some(name) = overlay_registry.name(overlay_id).map(str::to_owned) else {
                 continue;
             };
             let ordinary_placement = variant < 12
                 && overlay_registry
-                    .flags(overlay_id as u8)
+                    .flags(overlay_id)
                     .is_some_and(|flags| !flags.tiberium);
             for frame in 0..ty.image().density_levels() {
                 keys.insert(tiberium_image_key(&name, frame));
@@ -262,7 +293,7 @@ fn runtime_crate_sprite_keys(
     overlay_registry: &OverlayTypeRegistry,
     crate_rules: &CrateRules,
 ) -> HashSet<OverlaySpriteKey> {
-    let selected_ids: HashSet<u8> = [
+    let selected_ids: HashSet<OverlayId> = [
         crate_rules.wood_crate_img.as_deref(),
         crate_rules.crate_img.as_deref(),
         crate_rules.water_crate_img.as_deref(),
@@ -272,7 +303,8 @@ fn runtime_crate_sprite_keys(
     .filter_map(|name| overlay_registry.id_for_name(name))
     .collect();
     let mut keys = HashSet::new();
-    for overlay_id in 0u8..=u8::MAX {
+    for overlay_id in 0..overlay_registry.len().min(usize::from(NO_OVERLAY_ID)) {
+        let overlay_id = overlay_id as OverlayId;
         let Some(flags) = overlay_registry.flags(overlay_id) else {
             continue;
         };
@@ -298,7 +330,7 @@ fn runtime_crate_sprite_keys(
         if crate::map::bridge_facts::high_bridge_stamp_for_overlay(selected_id).is_some() {
             continue;
         }
-        let mut reachable: Vec<(u8, std::ops::RangeInclusive<u8>)> = Vec::new();
+        let mut reachable: Vec<(OverlayId, std::ops::RangeInclusive<u8>)> = Vec::new();
         match selected_id {
             // Active-YR low endpoint Mark replaces the trigger with one fixed
             // identity and may fill four body variants, all with states 0/1/2.
@@ -534,7 +566,26 @@ struct RenderedOverlay {
 #[derive(Clone, Copy)]
 struct NamedPalette<'a> {
     colors: &'a Palette,
-    name: &'static str,
+    name: &'a str,
+}
+
+/// Phobos TerrainType ART `Palette=`: a base name without `.pal` or the
+/// three-letter theater suffix, which `ColorScheme::GeneratePalette` appends
+/// (`Ext/TerrainType/Body.cpp`, `PaletteFile.Read(..., "Palette")`). A terrain
+/// section that declares the key is its own switch, as with the other Phobos
+/// ART keys; stock ART has none, so retail data keeps the theater palette. A
+/// missing or unreadable file keeps the stock palette too.
+fn terrain_custom_palette(
+    terrain_type: &TerrainObjectType,
+    art: &ArtRegistry,
+    asset_manager: &AssetManager,
+    theater_ext: &str,
+) -> Option<(String, Palette)> {
+    let name = art.techno_palette(terrain_type.image_file())?;
+    let filename = format!("{name}{theater_ext}.pal");
+    let bytes = asset_manager.get_ref(&filename)?;
+    let palette = Palette::from_bytes(bytes).ok()?;
+    Some((filename, palette))
 }
 
 /// Build an overlay sprite atlas from map overlay/terrain data.
@@ -562,6 +613,7 @@ pub fn build_overlay_atlas(
     rules: &RuleSet,
     smudge_types: Option<&crate::rules::smudge_type::SmudgeTypeRegistry>,
     rubble_arts: &[crate::rules::building_rubble::RubbleArt],
+    wall_house_colors: &[HouseColorIndex],
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     rubble_shadows: &mut Vec<Option<crate::render::picture_atlas::StoredPictureFrame>>,
 ) -> Option<OverlayAtlas> {
@@ -582,6 +634,7 @@ pub fn build_overlay_atlas(
         rules,
         smudge_types,
         rubble_arts,
+        wall_house_colors,
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         rubble_shadows,
     )
@@ -606,6 +659,7 @@ pub fn build_overlay_atlas_on_device(
     rules: &RuleSet,
     smudge_types: Option<&crate::rules::smudge_type::SmudgeTypeRegistry>,
     rubble_arts: &[crate::rules::building_rubble::RubbleArt],
+    wall_house_colors: &[HouseColorIndex],
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     rubble_shadows: &mut Vec<Option<crate::render::picture_atlas::StoredPictureFrame>>,
 ) -> Option<OverlayAtlas> {
@@ -675,7 +729,8 @@ pub fn build_overlay_atlas_on_device(
     //   pack. The native crate branch always draws frame 0.
     let mut wall_names_loaded: HashSet<String> = HashSet::new();
     let mut wall_frames_loaded: u32 = 0;
-    for overlay_id in 0u8..=u8::MAX {
+    for overlay_id in 0..overlay_registry.len().min(usize::from(NO_OVERLAY_ID)) {
+        let overlay_id = overlay_id as OverlayId;
         let Some(flags) = overlay_registry.flags(overlay_id) else {
             continue;
         };
@@ -747,6 +802,28 @@ pub fn build_overlay_atlas_on_device(
         needed.len()
     );
 
+    // Deduplicated house-colour palettes for wall overlay frames that use
+    // remap indices (`16..32`). Wall types without remap pixels keep only their
+    // unremapped base frame.
+    let mut unique_wall_colors: Vec<HouseColorIndex> = wall_house_colors
+        .iter()
+        .copied()
+        .filter(|&color| color != NO_REMAP)
+        .collect();
+    unique_wall_colors.sort_unstable_by_key(|color| color.0);
+    unique_wall_colors.dedup();
+    let remapped_wall_palettes: Vec<(HouseColorIndex, Palette)> = unique_wall_colors
+        .iter()
+        .map(|&color| {
+            (
+                color,
+                unit_palette
+                    .colors
+                    .with_house_colors(rules.house_color_ramps.ramp(color)),
+            )
+        })
+        .collect();
+
     // Render each unique sprite.
     let mut rendered: Vec<RenderedOverlay> = Vec::with_capacity(needed.len());
     let mut load_fail_count: u32 = 0;
@@ -756,33 +833,6 @@ pub fn build_overlay_atlas_on_device(
 
     for key in &needed {
         let resource_image = key.name.strip_prefix(TIBERIUM_IMAGE_PREFIX);
-        // VERA-only (docs/en/picture-model-art.md): a type whose art declares
-        // `Picture=` (walls, resources, fences, rails, low bridges, ...) draws
-        // the same frame of its picture; its SHP is never opened.
-        if let Some((section, decl)) = any_picture
-            .then(|| overlay_registry.declared_picture(resource_image.unwrap_or(&key.name), art))
-            .flatten()
-        {
-            let y_offset = overlay_registry
-                .flags_by_name(resource_image.unwrap_or(&key.name))
-                .map_or(0.0, |flags| {
-                    let mut flags = flags.clone();
-                    flags.tiberium |= resource_image.is_some();
-                    flags.y_draw_offset()
-                });
-            let source = crate::render::picture_atlas::PictureSource {
-                section: section.to_owned(),
-                decl: decl.clone(),
-            };
-            match usize::try_from(key.frame).ok().and_then(|frame| {
-                let frames = pictures.frames(&source, art, asset_manager, theater_name)?;
-                render_picture_frame(frames, key.clone(), frame, y_offset)
-            }) {
-                Some(sprite) => rendered.push(sprite),
-                None => load_fail_count += 1,
-            }
-            continue;
-        }
         let mut flags: OverlayTypeFlags = overlay_registry
             .flags_by_name(resource_image.unwrap_or(&key.name))
             .cloned()
@@ -791,6 +841,44 @@ pub fn build_overlay_atlas_on_device(
             // The stored cell, not the selected type's flags, chose this
             // drawing branch. This also keeps its -12 pixel body offset.
             flags.tiberium = true;
+        }
+        // VERA-only (docs/en/picture-model-art.md): a type whose art declares
+        // `Picture=` (walls, resources, fences, rails, low bridges, ...) draws
+        // the same frame of its picture; its SHP is never opened.
+        if let Some((section, decl)) = any_picture
+            .then(|| overlay_registry.declared_picture(resource_image.unwrap_or(&key.name), art))
+            .flatten()
+        {
+            let y_offset = flags.y_draw_offset();
+            let source = crate::render::picture_atlas::PictureSource {
+                section: section.to_owned(),
+                decl: decl.clone(),
+            };
+            let wall_remap_colors = if flags.wall && !flags.tiberium {
+                unique_wall_colors.as_slice()
+            } else {
+                &[]
+            };
+            let sprites = usize::try_from(key.frame)
+                .ok()
+                .and_then(|frame| {
+                    let frames = pictures.frames(&source, art, asset_manager, theater_name)?;
+                    Some(render_picture_overlay_variants(
+                        frames,
+                        key,
+                        frame,
+                        y_offset,
+                        wall_remap_colors,
+                        &rules.house_color_ramps,
+                    ))
+                })
+                .unwrap_or_default();
+            if sprites.is_empty() {
+                load_fail_count += 1;
+            } else {
+                rendered.extend(sprites);
+            }
+            continue;
         }
         // Palette selection:
         // - Tiberium overlays → tiberium palette (e.g., temperat.pal), NO remap
@@ -803,29 +891,44 @@ pub fn build_overlay_atlas_on_device(
         } else {
             theater_palette
         };
-        match render_overlay_sprite(
-            asset_manager,
-            palette,
-            key,
-            theater_ext,
-            theater_name,
-            overlay_registry,
-            &flags,
-        ) {
-            Some(sprite) => rendered.push(sprite),
-            None => {
-                load_fail_count += 1;
-                // Only log at debug level — some overlay types (e.g., CYCL)
-                // are unused RA1 remnants with no backing SHP file.
-                let candidates =
-                    overlay_registry.shp_candidates(&key.name, theater_ext, theater_name);
-                log::debug!(
-                    "Overlay sprite not found: name={} frame={} (tried: {:?})",
-                    key.name,
-                    key.frame,
-                    candidates,
-                );
-            }
+        let sprites = if flags.wall && !flags.tiberium && !remapped_wall_palettes.is_empty() {
+            render_wall_overlay_sprites(
+                asset_manager,
+                palette,
+                &remapped_wall_palettes,
+                key,
+                theater_ext,
+                theater_name,
+                overlay_registry,
+                &flags,
+            )
+        } else {
+            render_overlay_sprite(
+                asset_manager,
+                palette,
+                key,
+                theater_ext,
+                theater_name,
+                overlay_registry,
+                &flags,
+            )
+            .into_iter()
+            .collect()
+        };
+        if sprites.is_empty() {
+            load_fail_count += 1;
+            // Only log at debug level — some overlay types (e.g., CYCL)
+            // are unused RA1 remnants with no backing SHP file.
+            let candidates =
+                overlay_registry.shp_candidates(&key.name, theater_ext, theater_name);
+            log::debug!(
+                "Overlay sprite not found: name={} frame={} (tried: {:?})",
+                key.name,
+                key.frame,
+                candidates,
+            );
+        } else {
+            rendered.extend(sprites);
         }
     }
 
@@ -860,7 +963,13 @@ pub fn build_overlay_atlas_on_device(
         let Some(shape_filename) = rules.terrain_shape_filename(name) else {
             continue;
         };
-        let palette = if terrain_type.spawns_tiberium {
+        let custom_palette = rules
+            .phobos()
+            .then(|| terrain_custom_palette(terrain_type, art, asset_manager, theater_ext))
+            .flatten();
+        let palette = if let Some((name, colors)) = &custom_palette {
+            NamedPalette { colors, name }
+        } else if terrain_type.spawns_tiberium {
             unit_palette
         } else {
             theater_palette
@@ -1042,7 +1151,8 @@ pub fn build_overlay_atlas_on_device(
     // the theater, not only the map's, for the offline upscaler.
     if std::env::var_os("VERA20K_HD_DUMP_TERRAIN").is_some() {
         let mut every: Vec<RenderedOverlay> = Vec::new();
-        for overlay_id in 0u8..=u8::MAX {
+        for overlay_id in 0..overlay_registry.len().min(usize::from(NO_OVERLAY_ID)) {
+            let overlay_id = overlay_id as OverlayId;
             let Some(flags) = overlay_registry.flags(overlay_id).cloned() else {
                 continue;
             };
@@ -1078,7 +1188,13 @@ pub fn build_overlay_atlas_on_device(
             ) else {
                 continue;
             };
-            let palette = if terrain_type.spawns_tiberium {
+            let custom_palette = rules
+                .phobos()
+                .then(|| terrain_custom_palette(terrain_type, art, asset_manager, theater_ext))
+                .flatten();
+            let palette = if let Some((name, colors)) = &custom_palette {
+                NamedPalette { colors, name }
+            } else if terrain_type.spawns_tiberium {
                 unit_palette
             } else {
                 theater_palette
@@ -1093,7 +1209,7 @@ pub fn build_overlay_atlas_on_device(
         let bodies = every
             .iter()
             .chain(&rendered)
-            .filter(|sprite| !sprite.key.name.starts_with("__terrain_shadow::"));
+            .filter(|sprite| include_in_hd_dump(&sprite.key));
         crate::render::hd_terrain::dump_rgba(
             bodies
                 .clone()
@@ -1118,6 +1234,13 @@ pub fn build_overlay_atlas_on_device(
     let mut atlas = pack_overlay_sprites(device, queue, batch, &rendered);
     atlas.zshapes = OverlayZShapes::load(device, queue, batch, asset_manager, theater_ext);
     Some(atlas)
+}
+
+/// Whether an overlay atlas sprite belongs in the offline HD terrain dump
+/// (`VERA20K_HD_DUMP_TERRAIN`). Excludes terrain shadow stencils and per-house
+/// remapped wall variants so only unremapped base theater art is dumped.
+fn include_in_hd_dump(key: &OverlaySpriteKey) -> bool {
+    !key.name.starts_with("__terrain_shadow::") && !key.name.starts_with(WALL_REMAP_PREFIX)
 }
 
 /// The HD art manifest's category of an atlas key: `terrain` for a
@@ -1212,6 +1335,101 @@ fn render_overlay_sprite(
     )
 }
 
+/// Load a wall SHP frame once and emit its unremapped base sprite plus one
+/// house-remapped variant per requested palette when the frame uses palette
+/// indices `16..32`.
+#[allow(clippy::too_many_arguments)]
+fn render_wall_overlay_sprites(
+    asset_manager: &AssetManager,
+    base_palette: NamedPalette<'_>,
+    remapped_palettes: &[(HouseColorIndex, Palette)],
+    key: &OverlaySpriteKey,
+    theater_ext: &str,
+    theater_name: &str,
+    overlay_registry: &OverlayTypeRegistry,
+    flags: &OverlayTypeFlags,
+) -> Vec<RenderedOverlay> {
+    let Some((found_name, shp)) = load_overlay_shape(
+        asset_manager,
+        overlay_registry,
+        &key.name,
+        theater_ext,
+        theater_name,
+    ) else {
+        return Vec::new();
+    };
+    log::trace!("Overlay sprite {} uses {}", key.name, found_name);
+    let frame_sizes: Vec<(u16, u16)> = shp
+        .frames
+        .iter()
+        .map(|fr| (fr.frame_width, fr.frame_height))
+        .collect();
+    let Some(frame_idx) = u8::try_from(key.frame)
+        .ok()
+        .and_then(|frame| resolve_body_frame(frame, &frame_sizes))
+    else {
+        return Vec::new();
+    };
+    render_decoded_wall_frame_variants(
+        &shp,
+        &found_name,
+        base_palette,
+        remapped_palettes,
+        key,
+        frame_idx,
+        flags.y_draw_offset(),
+    )
+}
+
+/// Emit the base sprite and any house-remapped variants for one decoded wall
+/// SHP frame. Remapped variants keep the same source palette indices and omit
+/// HD manifest source metadata so only the base frame is recorded there.
+fn render_decoded_wall_frame_variants(
+    shp: &ShpFile,
+    file: &str,
+    base_palette: NamedPalette<'_>,
+    remapped_palettes: &[(HouseColorIndex, Palette)],
+    key: &OverlaySpriteKey,
+    frame_idx: usize,
+    y_offset: f32,
+) -> Vec<RenderedOverlay> {
+    let Some(base) =
+        render_decoded_overlay_frame(shp, file, base_palette, key.clone(), frame_idx, y_offset)
+    else {
+        return Vec::new();
+    };
+    if remapped_palettes.is_empty() || !frame_uses_house_remap(&base.source_indices) {
+        return vec![base];
+    }
+    let mut sprites = Vec::with_capacity(1 + remapped_palettes.len());
+    let width = base.width;
+    let height = base.height;
+    let offset_x = base.offset_x;
+    let offset_y = base.offset_y;
+    let draw_point_offset = base.draw_point_offset;
+    let extended = base.extended;
+    sprites.push(base);
+    for &(color, ref palette) in remapped_palettes {
+        let Ok(rgba) = shp.frame_to_rgba(frame_idx, palette) else {
+            continue;
+        };
+        let source_indices = sprites[0].source_indices.clone();
+        sprites.push(RenderedOverlay {
+            key: wall_remapped_key(&key.name, key.frame, color),
+            rgba,
+            source_indices,
+            width,
+            height,
+            offset_x,
+            offset_y,
+            draw_point_offset,
+            extended,
+            source: None,
+        });
+    }
+    sprites
+}
+
 /// `DisplayClass_ReadIni_LoadVeinholeArt @ 0x4AD097` reads the fixed
 /// `VEINHOLE` image name with the current theater extension, then `.shp`.
 fn load_veinhole_shape(
@@ -1263,7 +1481,7 @@ fn render_terrain_sprites(
     };
     let name = &terrain_type.name;
     let half = shp.frames.len() / 2;
-    let frames = if terrain_type.is_animated {
+    let frames = if terrain_type.is_animated || terrain_type.has_crumbling_frames {
         0..half.max(1)
     } else {
         0..2
@@ -1331,7 +1549,7 @@ fn render_decoded_overlay_frame(
         source: Some(SpriteSource {
             file: file.to_owned(),
             frame: frame_idx,
-            palette: palette.name,
+            palette: palette.name.to_owned(),
         }),
     })
 }
@@ -1365,7 +1583,23 @@ fn render_picture_frame(
     frame: usize,
     y_offset: f32,
 ) -> Option<RenderedOverlay> {
-    let frame = frames.stored_frame(frame)?;
+    render_picture_frame_with_house(
+        frames,
+        key,
+        frame,
+        y_offset,
+        crate::render::picture_atlas::HouseColor::Own,
+    )
+}
+
+fn render_picture_frame_with_house(
+    frames: &crate::render::picture_atlas::GamePictureFrames,
+    key: OverlaySpriteKey,
+    frame: usize,
+    y_offset: f32,
+    house: crate::render::picture_atlas::HouseColor<'_>,
+) -> Option<RenderedOverlay> {
+    let frame = frames.stored_frame_with_house(frame, house)?;
     Some(RenderedOverlay {
         key,
         width: frame.sprite.size[0],
@@ -1380,6 +1614,38 @@ fn render_picture_frame(
     })
 }
 
+/// Emit the base sprite and, when a wall picture carries house-colour mask
+/// pixels, one baked variant per requested house colour.
+fn render_picture_overlay_variants(
+    frames: &crate::render::picture_atlas::GamePictureFrames,
+    key: &OverlaySpriteKey,
+    frame: usize,
+    y_offset: f32,
+    wall_colors: &[HouseColorIndex],
+    ramps: &crate::rules::house_colors::HouseColorRamps,
+) -> Vec<RenderedOverlay> {
+    let Some(base) = render_picture_frame(frames, key.clone(), frame, y_offset) else {
+        return Vec::new();
+    };
+    if wall_colors.is_empty() || !frames.frame_has_house_pixels(frame) {
+        return vec![base];
+    }
+    let mut sprites = Vec::with_capacity(1 + wall_colors.len());
+    sprites.push(base);
+    for &color in wall_colors {
+        if let Some(remapped) = render_picture_frame_with_house(
+            frames,
+            wall_remapped_key(&key.name, key.frame, color),
+            frame,
+            y_offset,
+            crate::render::picture_atlas::HouseColor::Baked(ramps.ramp(color)),
+        ) {
+            sprites.push(remapped);
+        }
+    }
+    sprites
+}
+
 /// VERA-only (docs/en/picture-model-art.md): [`render_terrain_sprites`] over a
 /// declared picture: the same body frames and their second-half shadows.
 fn render_terrain_picture(
@@ -1387,7 +1653,7 @@ fn render_terrain_picture(
     terrain_type: &TerrainObjectType,
 ) -> Vec<RenderedOverlay> {
     let half = frames.frame_count() / 2;
-    let stages = if terrain_type.is_animated {
+    let stages = if terrain_type.is_animated || terrain_type.has_crumbling_frames {
         0..half.max(1)
     } else {
         0..2
@@ -1516,14 +1782,14 @@ pub fn compute_overlay_radar_colors(
     asset_manager: &AssetManager,
     overlay_registry: &OverlayTypeRegistry,
     source: OverlayRadarColorSource,
-    overlay_names: &BTreeMap<u8, String>,
+    overlay_names: &BTreeMap<OverlayId, String>,
     theater_ext: &str,
     theater_name: &str,
     art_registry: &ArtRegistry,
-) -> HashMap<(u8, u8), [u8; 3]> {
+) -> HashMap<(OverlayId, u8), [u8; 3]> {
     // Cache: overlay_id -> loaded ShpFile
-    let mut shp_cache: HashMap<u8, ShpFile> = HashMap::new();
-    let mut result: HashMap<(u8, u8), [u8; 3]> = HashMap::new();
+    let mut shp_cache: HashMap<OverlayId, ShpFile> = HashMap::new();
+    let mut result: HashMap<(OverlayId, u8), [u8; 3]> = HashMap::new();
     // VERA-only (docs/en/picture-model-art.md): a declared picture, the type's
     // own or its CellAnim's where that is the source, gives each frame the
     // mean colour of its drawn pixels in place of the SHP header's.
@@ -1762,7 +2028,7 @@ fn render_smudge_sprite(
         source: Some(SpriteSource {
             file: found_name,
             frame: 0,
-            palette: palette.name,
+            palette: palette.name.to_owned(),
         }),
     })
 }
@@ -1839,6 +2105,16 @@ struct PackedOverlaySprites {
 
 /// One placement/copy owner for both atlas planes, used by the real GPU upload.
 fn pack_overlay_pixels(sprites: &[RenderedOverlay], max_texture_dim: u32) -> PackedOverlaySprites {
+    // The shelf plan preserves input order for equal heights. Break those
+    // ties consistently so fractional zoom samples the same texel even when
+    // a sprite lands very close to a pixel boundary.
+    let mut sprites: Vec<_> = sprites.iter().collect();
+    sprites.sort_by(|a, b| {
+        a.key
+            .name
+            .cmp(&b.key.name)
+            .then(a.key.frame.cmp(&b.key.frame))
+    });
     let sizes: Vec<[u32; 2]> = sprites
         .iter()
         .map(|sprite| [sprite.width, sprite.height])
@@ -1877,7 +2153,7 @@ fn pack_overlay_pixels(sprites: &[RenderedOverlay], max_texture_dim: u32) -> Pac
 
     for placed in &plan.placements {
         let [px, py] = placed.origin;
-        let spr: &RenderedOverlay = &sprites[placed.index];
+        let spr = sprites[placed.index];
         let w: u32 = spr.width;
         let h: u32 = spr.height;
         if py.saturating_add(h) > atlas_height || px.saturating_add(w) > atlas_width {
@@ -1944,6 +2220,42 @@ impl OverlayAtlas {
 
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
+    #[test]
+    fn equal_height_overlays_keep_their_texels_when_input_order_changes() {
+        use super::*;
+        let sprite = |name: &str, frame, pixel| RenderedOverlay {
+            key: OverlaySpriteKey {
+                name: name.into(),
+                frame,
+            },
+            rgba: vec![pixel, 0, 0, 255],
+            source_indices: vec![pixel],
+            width: 1,
+            height: 1,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            draw_point_offset: [0; 2],
+            extended: false,
+            source: None,
+        };
+        let mut sprites = [
+            sprite("ORE", 2, 1),
+            sprite("GEM", 0, 2),
+            sprite("ORE", 0, 3),
+        ];
+        let a = pack_overlay_pixels(&sprites, 64);
+        sprites.reverse();
+        let b = pack_overlay_pixels(&sprites, 64);
+        assert_eq!(a.rgba, b.rgba);
+        assert_eq!(a.source_indices, b.source_indices);
+        for sprite in sprites {
+            assert_eq!(
+                a.entries[&sprite.key].uv_origin,
+                b.entries[&sprite.key].uv_origin
+            );
+        }
+    }
+
     #[test]
     fn static_extended_pair_preserves_source_indices_through_decode_and_atlas_copy() {
         use super::*;
@@ -2180,5 +2492,245 @@ mod tests {
         assert_eq!(red(terrain_shadow_key("TREE", 0)), Some(30));
         assert_eq!(red(terrain_body_key("TREE", 1)), Some(20));
         assert_eq!(red(terrain_shadow_key("TREE", 1)), Some(40));
+    }
+
+    #[test]
+    fn wall_house_remap_variants_bake_only_when_frame_uses_remap_indices() {
+        use super::*;
+        use crate::assets::pal_file::Color;
+
+        let make_single_frame_shp = |pixels: [u8; 4]| -> ShpFile {
+            let mut bytes = vec![0u8; 32];
+            for (offset, value) in [(2, 4u16), (4, 1), (6, 1)] {
+                bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+            }
+            for (off, value) in [(0, 0u16), (2, 0), (4, 4), (6, 1)] {
+                bytes[8 + off..8 + off + 2].copy_from_slice(&value.to_le_bytes());
+            }
+            bytes[8 + 8] = 1; // uncompressed frame
+            let offset = bytes.len() as u32;
+            bytes[8 + 20..8 + 24].copy_from_slice(&offset.to_le_bytes());
+            bytes.extend_from_slice(&pixels);
+            ShpFile::from_bytes(&bytes).unwrap()
+        };
+
+        // Base palette: index 16 is grey, index 15 & 32 are fixed stone shades.
+        let mut raw_pal = [0u8; 768];
+        raw_pal[15 * 3..15 * 3 + 3].copy_from_slice(&[20, 20, 20]);
+        raw_pal[16 * 3..16 * 3 + 3].copy_from_slice(&[30, 30, 30]);
+        raw_pal[32 * 3..32 * 3 + 3].copy_from_slice(&[40, 40, 40]);
+        let base_colors = Palette::from_bytes(&raw_pal).unwrap();
+        let base_palette = NamedPalette {
+            colors: &base_colors,
+            name: "unittem.pal",
+        };
+        let red_ramp = [Color::rgb(240, 10, 20); 16];
+        let blue_ramp = [Color::rgb(10, 40, 240); 16];
+        let remapped = vec![
+            (HouseColorIndex(1), base_colors.with_house_colors(&red_ramp)),
+            (
+                HouseColorIndex(2),
+                base_colors.with_house_colors(&blue_ramp),
+            ),
+        ];
+
+        assert!(!frame_uses_house_remap(&[0, 15, 32, 255]));
+        assert!(frame_uses_house_remap(&[0, 16, 32, 0]));
+        assert!(frame_uses_house_remap(&[0, 31, 0, 0]));
+
+        // Plain stone wall (no indices in 16..32): emits only the base sprite.
+        let stone_shp = make_single_frame_shp([0, 15, 32, 15]);
+        let stone_key = OverlaySpriteKey {
+            name: "GAWALL".into(),
+            frame: 0,
+        };
+        let stone_sprites = render_decoded_wall_frame_variants(
+            &stone_shp,
+            "gawall.shp",
+            base_palette,
+            &remapped,
+            &stone_key,
+            0,
+            -12.0,
+        );
+        assert_eq!(stone_sprites.len(), 1);
+        assert_eq!(stone_sprites[0].key, stone_key);
+
+        // Remapped wall (index 16 present): emits base + one sprite per house color.
+        let yuri_shp = make_single_frame_shp([0, 15, 16, 32]);
+        let yuri_key = OverlaySpriteKey {
+            name: "GAFWLL".into(),
+            frame: 5,
+        };
+        let yuri_sprites = render_decoded_wall_frame_variants(
+            &yuri_shp,
+            "gafwll.shp",
+            base_palette,
+            &remapped,
+            &yuri_key,
+            0,
+            -12.0,
+        );
+        assert_eq!(yuri_sprites.len(), 3);
+        assert_eq!(yuri_sprites[0].key, yuri_key);
+        assert!(yuri_sprites[0].source.is_some());
+        assert!(include_in_hd_dump(&yuri_sprites[0].key));
+        let red_spr = yuri_sprites
+            .iter()
+            .find(|s| s.key == wall_remapped_key("GAFWLL", 5, HouseColorIndex(1)))
+            .expect("red remapped wall sprite");
+        let blue_spr = yuri_sprites
+            .iter()
+            .find(|s| s.key == wall_remapped_key("GAFWLL", 5, HouseColorIndex(2)))
+            .expect("blue remapped wall sprite");
+        assert!(red_spr.source.is_none());
+        assert!(blue_spr.source.is_none());
+        assert!(!include_in_hd_dump(&red_spr.key));
+        assert!(!include_in_hd_dump(&blue_spr.key));
+        assert!(!include_in_hd_dump(&terrain_shadow_key("TREE01", 0)));
+        assert_eq!(red_spr.source_indices, [0, 15, 16, 32]);
+        assert_eq!(blue_spr.source_indices, [0, 15, 16, 32]);
+        // Pixel 2 (index 16) takes each house's ramp; pixel 1 (index 15) stays unchanged.
+        assert_eq!(&red_spr.rgba[8..12], &[240, 10, 20, 255]);
+        assert_eq!(&blue_spr.rgba[8..12], &[10, 40, 240, 255]);
+        assert_eq!(&red_spr.rgba[4..8], &yuri_sprites[0].rgba[4..8]);
+        assert_eq!(&blue_spr.rgba[4..8], &yuri_sprites[0].rgba[4..8]);
+    }
+
+    #[test]
+    fn wall_picture_remap_variants_bake_only_when_mask_marks_house_pixels() {
+        use super::*;
+        use crate::render::picture_atlas::GamePictureFrames;
+        use crate::rules::color_scheme::ColorSchemeEntry;
+        use crate::rules::house_colors::HouseColorRamps;
+
+        let pic_frames = crate::assets::picture_file::PictureFrames {
+            width: 2,
+            height: 1,
+            frames: vec![vec![255, 255, 255, 255, 100, 100, 100, 255]],
+        };
+        let house_mask = crate::assets::picture_file::PictureFrames {
+            width: 2,
+            height: 1,
+            // Red >= 128 marks pixel 0 as house-colour; pixel 1 is plain.
+            frames: vec![vec![255, 0, 0, 255, 0, 0, 0, 255]],
+        };
+        let unmasked = GamePictureFrames::shrink(pic_frames.clone(), None, None).unwrap();
+        let masked = GamePictureFrames::shrink(pic_frames, Some(&house_mask), None).unwrap();
+
+        let ramps = HouseColorRamps::from_schemes(&[
+            ColorSchemeEntry {
+                name: "Red".into(),
+                hsv: [0, 255, 255],
+            },
+            ColorSchemeEntry {
+                name: "Blue".into(),
+                hsv: [170, 255, 255],
+            },
+        ]);
+        let colors = [HouseColorIndex(0), HouseColorIndex(1)];
+        let key = OverlaySpriteKey {
+            name: "GAFWLL".into(),
+            frame: 0,
+        };
+
+        let plain_sprites =
+            render_picture_overlay_variants(&unmasked, &key, 0, -12.0, &colors, &ramps);
+        assert_eq!(plain_sprites.len(), 1);
+        assert_eq!(plain_sprites[0].key, key);
+
+        let remapped_sprites =
+            render_picture_overlay_variants(&masked, &key, 0, -12.0, &colors, &ramps);
+        assert_eq!(remapped_sprites.len(), 3);
+        let red_spr = remapped_sprites
+            .iter()
+            .find(|s| s.key == wall_remapped_key("GAFWLL", 0, HouseColorIndex(0)))
+            .expect("red wall picture variant");
+        let blue_spr = remapped_sprites
+            .iter()
+            .find(|s| s.key == wall_remapped_key("GAFWLL", 0, HouseColorIndex(1)))
+            .expect("blue wall picture variant");
+        assert_ne!(&red_spr.rgba[..4], &blue_spr.rgba[..4]);
+        assert_eq!(&red_spr.rgba[4..8], &blue_spr.rgba[4..8]);
+    }
+
+    #[test]
+    fn static_crumbling_terrain_preloads_all_crumble_frames() {
+        use super::*;
+        use crate::render::picture_atlas::GamePictureFrames;
+
+        let pic_frames = crate::assets::picture_file::PictureFrames {
+            width: 2,
+            height: 2,
+            // 8 frames -> half = 4 body frames + 4 shadow frames.
+            frames: vec![vec![200u8; 16]; 8],
+        };
+        let frames = GamePictureFrames::shrink(pic_frames, None, None).unwrap();
+
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [TerrainTypes]\n0=CRUMBLE01\n1=PLAIN01\n\
+             [CRUMBLE01]\nHasCrumblingFrames=yes\n\
+             [PLAIN01]\n",
+        ))
+        .expect("crumbling rules");
+        assert!(rules.phobos());
+        let crumbling = rules
+            .terrain_object_type_case_insensitive("CRUMBLE01")
+            .expect("CRUMBLE01");
+        assert!(!crumbling.is_animated && crumbling.has_crumbling_frames);
+        let sprites = render_terrain_picture(&frames, crumbling);
+        assert_eq!(
+            sprites.len(),
+            8,
+            "static HasCrumblingFrames=yes terrain must preload all 0..half body+shadow frames"
+        );
+        for stage in 0..4 {
+            assert!(sprites.iter().any(|s| s.key == terrain_body_key("CRUMBLE01", stage)));
+            assert!(sprites.iter().any(|s| s.key == terrain_shadow_key("CRUMBLE01", stage)));
+        }
+
+        let plain = rules
+            .terrain_object_type_case_insensitive("PLAIN01")
+            .expect("PLAIN01");
+        assert!(!plain.is_animated && !plain.has_crumbling_frames);
+        let plain_sprites = render_terrain_picture(&frames, plain);
+        assert_eq!(plain_sprites.len(), 4, "plain static terrain stays on 0..2");
+    }
+
+    #[test]
+    fn phobos_terrain_minimap_color_stays_none_when_phobos_is_off() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+
+        let rules_off = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=no\n[TerrainTypes]\n0=TREE01\n[TREE01]\nMinimapColor=12,34,56\n",
+        ))
+        .expect("stock rules");
+        assert!(!rules_off.phobos());
+        assert_eq!(
+            rules_off
+                .terrain_object_type_case_insensitive("TREE01")
+                .expect("TREE01")
+                .minimap_color,
+            None,
+            "MinimapColor must stay cleared when Phobos is OFF"
+        );
+
+        let rules_on = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n[TerrainTypes]\n0=TREE01\n[TREE01]\nMinimapColor=12,34,56\n",
+        ))
+        .expect("phobos rules");
+        assert!(rules_on.phobos());
+        assert_eq!(
+            rules_on
+                .terrain_object_type_case_insensitive("TREE01")
+                .expect("TREE01")
+                .minimap_color,
+            Some([12, 34, 56]),
+            "MinimapColor must stay active when Phobos is ON"
+        );
     }
 }

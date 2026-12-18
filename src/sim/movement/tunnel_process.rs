@@ -49,7 +49,6 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::burrowing::live_cell_allows_burrowing;
 use crate::sim::movement::foot_coordinate::foot_should_be_on_bridge;
-use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::foot_path::estimate_zone_cost_in_query;
 use crate::sim::movement::ground_pose::foot_set_location_marked;
@@ -72,7 +71,6 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::vision::RevealViewers;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
@@ -82,7 +80,7 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::deselect_over_player_shroud;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::map_size_diamond;
-use crate::sim::world::mover_can_enter;
+
 use crate::sim::world::receive_own_health_c4;
 use crate::sim::world::reveal_uncached_object_sight;
 use crate::sim::world::world_orders::house_is_human_player;
@@ -286,7 +284,6 @@ pub(crate) fn tunnel_dig_effects(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -296,6 +293,7 @@ pub(crate) fn tunnel_dig_effects(
     id: u64,
     effects: DigEffects,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return;
@@ -346,7 +344,6 @@ pub(crate) fn tunnel_dig_effects(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -356,6 +353,7 @@ pub(crate) fn tunnel_dig_effects(
         rules,
         descriptor,
         world,
+        houses,
     ) {
         log::debug!("Tunnel dig anim [{anim}] did not construct: {error}");
     }
@@ -419,7 +417,7 @@ pub(crate) fn tunnel_move_to(
                 .unit_death_counter(id)
                 .unwrap_or_default(),
         )
-        || actor.parasite.is_paralyzed(frame)
+        || actor.parasite().is_paralyzed(frame)
         || status.is_warped_out()
         || actor.is_warping_in()
     {
@@ -708,7 +706,6 @@ impl Simulation {
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
                         &mut self.projectiles,
-                        &mut self.waves,
                         &mut self.map.resolved_terrain,
                         &self.map.shared_cell_dummy,
                         &mut self.map.overlay_grid,
@@ -742,7 +739,6 @@ impl Simulation {
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
                         &mut self.projectiles,
-                        &mut self.waves,
                         &mut self.map.resolved_terrain,
                         &self.map.shared_cell_dummy,
                         &mut self.map.overlay_grid,
@@ -752,6 +748,7 @@ impl Simulation {
                         id,
                         DigEffects::DIG_IN,
                         rules,
+                        Some(&self.houses),
                     );
                     let context = UninitContext::new(rules).with_effects(effects);
                     self.detach_all(id, false, context);
@@ -796,7 +793,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.houses,
                 &mut self.reveal_viewers,
                 &mut self.map,
@@ -826,15 +822,13 @@ impl Simulation {
                         Err(error) => log::debug!("Tunnel {id} arrival PerCellProcess: {error}"),
                     }
                     outcome.per_cell_ran = true;
-                    let on_map = self
-                        .substrate
-                        .entities
-                        .get_with_status(id)
-                        .is_some_and(|(entity, status)| {
+                    let on_map = self.substrate.entities.get_with_status(id).is_some_and(
+                        |(entity, status)| {
                             status.is_object_alive()
                                 && !status.in_limbo()
                                 && !entity.is_falling_down()
-                        });
+                        },
+                    );
                     if on_map {
                         tunnel_stop_moving(
                             self.playfield_bounds(),
@@ -936,7 +930,6 @@ fn tunnel_pre_dig_in(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -996,7 +989,6 @@ fn tunnel_pre_dig_in(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -1006,6 +998,7 @@ fn tunnel_pre_dig_in(
         id,
         DigEffects::DIG_IN,
         rules,
+        None,
     );
 }
 
@@ -1144,35 +1137,19 @@ impl Simulation {
             z: depth,
         };
         let cell = (location.x / 256, location.y / 256);
-        let blocked = mover_can_enter(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.substrate.slave_managers,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.fog,
-            &self.house_alliances,
-            &*self.team_script_vm,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            id,
-            (cell.0 as i16, cell.1 as i16),
-            crate::sim::movement::infantry_entry::InfantryEntryArgs {
-                direction: -1,
-                height: -1,
-                previous_cell: None,
-            },
-            crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
-            rules,
-        )
-        .is_ok_and(|code| code != 0);
+        let blocked = self
+            .entry_reads(rules)
+            .mover_can_enter(
+                id,
+                (cell.0 as i16, cell.1 as i16),
+                crate::sim::movement::infantry_entry::InfantryEntryArgs {
+                    direction: -1,
+                    height: -1,
+                    previous_cell: None,
+                },
+                crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
+            )
+            .is_ok_and(|code| code != 0);
         let in_playfield = crate::sim::cell_rect::cell_is_in_playfield_leptons(
             (location.x, location.y, location.z),
             self.playfield_bounds(),
@@ -1271,7 +1248,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -1281,29 +1257,11 @@ impl Simulation {
                     id,
                     DigEffects::SURFACING,
                     rules,
+                    Some(&self.houses),
                 );
             }
             tunnel_set_state(&mut self.substrate.entities, id, TunnelState::PreDigOut);
-            foot_mark_put(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.houses,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &self.map.structure_navigation_cells,
-                &mut self.map.resolved_terrain,
-                &mut self.map.overlay_grid,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                id,
-                rules,
-                registry,
-            );
+            self.foot_mark_put(id, rules, registry);
         }
         tunnel_set_location(
             self.playfield_bounds(),
@@ -1350,7 +1308,6 @@ fn tunnel_pre_dig_out(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     reveal_viewers: &mut RevealViewers,
     map: &mut WorldMap,
@@ -1413,7 +1370,6 @@ fn tunnel_pre_dig_out(
                 &mut *lifecycle_test_events,
                 &mut *sounds,
                 &mut *projectiles,
-                &mut *waves,
                 &mut map.resolved_terrain,
                 &map.shared_cell_dummy,
                 &mut map.overlay_grid,
@@ -1423,6 +1379,7 @@ fn tunnel_pre_dig_out(
                 id,
                 DigEffects::DIG_OUT,
                 rules,
+                Some(&*houses),
             );
         }
         return;

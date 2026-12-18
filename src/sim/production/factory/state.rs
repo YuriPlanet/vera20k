@@ -216,8 +216,9 @@ impl ProductionState {
         self.primary_factories.contains(&id)
     }
 
-    pub fn retain_primary_factory_links(&mut self, live: &BTreeSet<u64>) {
-        self.primary_factories.retain(|id| live.contains(id));
+    /// A primary flag follows its building through limbo, until removal.
+    pub fn retain_primary_factory_links(&mut self, present: impl Fn(u64) -> bool) {
+        self.primary_factories.retain(|&id| present(id));
     }
 
     /// Fold every retained primary flag in ID order; no flag folds nothing.

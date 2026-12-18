@@ -146,7 +146,9 @@ Commands and their payloads:
 | `latency_ready` | `{match_id,pings:[{source_index,round_trip_ms}]}` |
 | `renew_relay` | `{match_id}` |
 | `relay_probes` | `{relays:[{address,rtt_ms,jitter_ms?,sent,received}]}` ([Relay probes](#relay-probes)) |
-| `watch` / `renew_watch` / `unwatch` | `{match_id}` ([Watching](#watching)) |
+| `watch` | `{match_id, key?}` ([Watching](#watching)) |
+| `renew_watch` / `unwatch` | `{match_id}` ([Watching](#watching)) |
+| `watch_chat` | `{match_id,text}` ([Watching](#watching)) |
 | `kick_watcher` | `{match_id,name,ban?}` (host removes or bans a live spectator) |
 | `unban_watcher` | `{name}` (host lifts a spectator ban) |
 | `map_upload` | `{digest,byte_length,offset,data,resource?}` |
@@ -159,6 +161,7 @@ Commands and their payloads:
 | `kick` | `{name,keep_out?}` |
 | `ladder` | `{names:[name]}` |
 | `balance` | `{}` |
+| `start_prompt` | `{}` ([Start prompt](#start-prompt)) |
 
 `chat` reaches the other members of the sender's room, or with `visit:true` of the lobby
 they visit, and with `to` only those it names, by exact name; it succeeds when `to` names
@@ -215,9 +218,9 @@ for a seat, first first, each once and at most 30; the game leaves it out while 
 waits, and the host's game seats the first when a seat frees. A lobby from before it
 refuses it in the same way; the host's game then stops queueing in that room, says so
 and sends its options again, before it turns Teams Off if the lobby still refuses. `launch.options.host_rules`, the rules a VERA room plays, is
-`{terrain_deformation?:true, superweapon_limit?:2..20, building_production_queue?:true, fix_original_bugs?:true, retail_pathfinding?:true, personal_rules?:<base64>}`: the host's
+`{terrain_deformation?:true, superweapon_limit?:2..20, building_production_queue?:true, fix_original_bugs?:true, unit_rebalance?:true, retail_pathfinding?:true, personal_rules?:<base64>}`: the host's
 Terrain Deformation, Superweapon Limit, Building Production Queue,
-[Fix Original Gameplay Bugs](original-bug-fixes.md) and Retail pathfinding. `personal_rules`, the host's `VERARULES.INI`
+[Fix Original Gameplay Bugs](original-bug-fixes.md), Unit Rebalance and Retail pathfinding. `personal_rules`, the host's `VERARULES.INI`
 in standard base64 of at most 8,192 bytes (10,924 characters), came from games before the
 file was retired; current games never send it and refuse a room that has it. The game leaves each part out while it is off, and
 the object while all are; every player's match plays them in place of the player's own. A
@@ -226,7 +229,7 @@ game then turns it off, says so and sends its options again, keeping the other r
 lobby from before the Building Production Queue refuses options that carry
 `building_production_queue`; since such a lobby may list matches, the host's game turns
 the queue off on any refusal of options that carry it, says so and sends its options
-again. On refusal the host retries without `fix_original_bugs` first, then without
+again. On refusal the host retries without `unit_rebalance` first, then without `fix_original_bugs`, then without
 `retail_pathfinding`, then without No Harvester Auto-Attack, and finally without the queue.
 Omitting `retail_pathfinding` selects VERA20K. Retail games are unranked and ineligible
 for survival scores. The host may switch back to VERA20K before starting to restore
@@ -307,6 +310,7 @@ Event kinds and payloads:
 | `kicked` | `{channel:<Channel>,user:<Member>,by:<Member>}` |
 | `ladder` | `{season,records:[{name,points,os,rank,wins,losses,disconnects}],high_scores:[{name,points,rank}]}` |
 | `balance` | `{teams:[{name,team}]}` |
+| `start_prompt` | `{}` ([Start prompt](#start-prompt)) |
 | `error` | `{code,message}` |
 
 A `chat` event's `sent_at` is the Unix time in seconds the service sent it. Games
@@ -390,9 +394,10 @@ nonce); `tag` is HMAC-SHA256(relay ticket key, `VERA20k relay federation roster
 v1\0` ‖ the table through the masks ‖ index byte ‖ nonce ‖ wrapped). The client
 appends it unchanged to every CONFIRM; the first relay coordinates the start.
 The lobby federates a match only when every human's sign-in request carried the
-header `Vera-Relay-Federation: 1`, which desktop games send since they forward the
-roster. Browser games do not ([sign-in headers](#sign-in-headers)), so a match with a
-browser player stays on one relay.
+header `Vera-Relay-Federation: 1`. Both desktop and browser games send it
+([sign-in headers](#sign-in-headers)). The browser connects only to its assigned
+relay through the gateway. The relays exchange match data directly. A client
+without the header keeps the whole match on one relay.
 
 The relay room uses the fresh `match_id`, including for rematches. The server sends
 `game_started` only after all current participants agree to revision, version,
@@ -600,7 +605,7 @@ A game whose online match reached play adds `network_quality` to that match's
 `underrun_wait_ms,max_underrun_wait_ms,link},`
 `performance:{tick_ms_p50,tick_ms_p99,fps_p50,fps_p5,unfocused_seconds},`
 `pacing:{slowdowns,slowed_by,slowed_seconds},outcome:{desync_frame,reconnects,started,failure,start_hash,desync_hash},`
-`platform,game_speed}`.
+`platform,game_speed,experience?}`.
 Times are seconds, or milliseconds where the name says so; `command_round_trip_ms`
 is `{mean,max,samples}` or null, `tick_ms_p50`, `tick_ms_p99`, `fps_p50`, `fps_p5`,
 `desync_frame`, `platform` and `game_speed` may be null, and `slowed_by` lists the House each relay slowdown named.
@@ -631,11 +636,34 @@ catch-up. `link` is the relay hop as the game's relay client measured it,
 `gaps_repaired_by_push,max_arrival_jitter_ms}` (`rtt_ms_p50` may be null), or null
 without one (`services/relay/adaptive-transport/spec.md` §10.1). Older games send none
 of these three, so a service reads the report with or without them.
-A start cancelled before play and a match an external launcher formed send none. The
-service may keep reports for its operator without the player's name or address; one it
-cannot read is dropped and the match still finishes. A service that refuses the field
-gets the same finish again without it. `tests/fixtures/lobby/network_quality.json` is a
-report as the game sends it, every field filled, which the game's tests keep current.
+New clients can add an `experience` object. Its counters are independent of
+simulation state and carry no identifiers. An older client can omit the object.
+A malformed extension leaves the rest of the report usable on supporting lobbies.
+
+- `blocked_ms` measures non-overlapping intervals from first observing a missing,
+  due frame until that frame becomes contiguous. Later frames in a catch-up
+  burst cannot extend this interval. Reconnects and clock resets discard unfinished waits.
+  This can be null when the pacing clock is unavailable. The older lateness sum
+  can exceed play time because multiple deadlines can pass during one stall.
+- `tick_intervals`, `tick_gaps_250`, `tick_gaps_1000` and `tick_gap_max_ms` count
+  gaps between foreground tick completions, how many reached 250 ms and 1 s,
+  and the maximum in milliseconds. A 1 s gap counts at both thresholds.
+- `frame_intervals`, `frame_gaps_100`, `frame_gaps_250` and `frame_gap_max_ms`
+  track foreground presents at 100 and 250 ms. A picture that needed no redraw
+  breaks the interval. Zero intervals means there was no timing sample.
+  A loss of focus, game pause, campaign hold or reconnect breaks both gap series.
+- `peak_units` is the highest sampled sum of observer unit counts less buildings
+  across playing houses. Samples use committed ticks at most once per second
+  and can miss shorter peaks. The value is null before the first sample.
+
+A start cancelled before play and a locally timed solo game have no network
+sample. A launched game with a live lobby visit can attach the same report to
+its finish. The service may keep reports for its operator without the player's
+name or address. If the service cannot read one it drops that report and the
+match still finishes. A service that refuses the field gets the same finish
+again without it. `tests/fixtures/lobby/network_quality.json` is a
+base report kept current by the game's tests. The optional interval measurements
+have a separate serialization test.
 
 `POST /v1/translate` accepts exactly `{text,target}` with the bearer and returns
 `{text}`: `text` translated into `target`, a language tag such as `en` or `zh-Hans`.
@@ -776,6 +804,9 @@ not know.
 - `Vera-Version: <MAJOR.MINOR.PATCH>`: its version. Released games name it in
   `User-Agent: VERA20k/<version> multiplayer-client`, which the lobby reads when this
   header is absent; a browser cannot set its User-Agent.
+- `Vera-Platform` gives the native OS family (for example `linux` or `windows`)
+  for sign-in and launch diagnostics. Browser sessions are identified by their
+  gateway. Platform has no role in game agreement or admission.
 - `Vera-Build: <build>`: the agreement `version` its `ready` and `map_status` carry
   ([build check](Networking.md#build-check)), 1–128 characters of `0-9A-Za-z.:_+-`,
   which two builds of one version (two nightlies, or a nightly and the release) do not
@@ -800,9 +831,8 @@ not know.
   most 8192 characters; the lobby ignores a malformed one whole.
 - `Vera-Quick-Match: 1` ([Quick Match](#quick-match)), `Vera-Host-Handover: 1` (host
   handover), `Vera-Watch-AI: 1` ([Watching](#watching)) and `Vera-Relay-Federation: 1`
-  (a RelayGrant's `federation`): what it can do. A browser game sends every header but
-  this last one, which its gateway would not forward either (`FORWARDED_HEADERS` in
-  `tools/wasm/gateway/server.mjs`).
+  (a RelayGrant's `federation`): what it can do. The browser gateway forwards the
+  game's capabilities unchanged (`FORWARDED_HEADERS` in `tools/wasm/gateway/server.mjs`).
 
 Two games compare their builds when both name one, else their versions. They are on
 another version when both name what they compare and it differs: they could never start
@@ -914,6 +944,20 @@ by itself. A lobby without `auto_ready_option` gets no field, and the host's Aut
 stays ticked and greyed. Quick Match rooms never carry it. A LAN host's Auto-ready rides in
 its options the same way (`auto_ready`, missing is on).
 
+## Start prompt
+
+A lobby that lists `start_prompt` in the sign-in's `features` carries the host's call for
+Accept, the online form of the original game's LAN start prompt. In VERA's room the host's
+Start stays pressable to such a lobby: a press while anyone has not accepted the current
+options starts nothing, sends `start_prompt` with an empty payload and tells the host whom
+it waits for. Only the room's host may send it (403 otherwise). The lobby sends an empty
+`start_prompt` event to each other member who has not accepted the room's current revision,
+never to the host, and may drop a prompt that comes within a few seconds of the last one.
+A guest's game shows the line that asks for Accept and, in another window, calls its player
+(a taskbar flash, a Dock bounce or an urgency hint). A game that does not know the event
+ignores it. To a lobby without the feature, the host's Start stays greyed until everyone is
+ready.
+
 ## Watching
 
 A player in the lobby can watch a match being played. Their game runs it from its first
@@ -923,15 +967,18 @@ affect determinism or completion (relay README, "Watchers"). The lobby notifies 
 host (`watcher_joined` / `watcher_left`) so the host can kick or ban spectators mid-match.
 
 `GET /v1/matches` returns
-`{matches:[{match_id,name,room_id,map,mode,players,observers,computers,since,names:[name],watchers,max_watchers,delay_seconds,room_summary?}],running:[…]}`:
+`{matches:[{match_id,name,room_id,map,mode,players,observers,computers,since,names:[name],watchers,max_watchers,delay_seconds,keyed?,room_summary?}],running:[…]}`:
 in `matches`, the matches the caller may watch. These are matches in play between two
 or more humans, at least one of them playing (a watcher's game follows a player), or, to a caller that
 signed in with `Vera-Watch-AI: 1`, where only AI play while every human watches (a
 watcher's game then takes the first observer's seat), one human only when its
-certificate carries VO2C flags bit 1; with spectators on (the default — watching is live
-unless `watching:"off"`), in a room without a password, on a relay that lets watchers in
-and on the caller's version, that the caller plays no part in and has not been kicked or
-banned from watching. Clan rooms, generated maps
+certificate carries VO2C flags bit 1; spectating is always enabled live (0-second delay),
+ignoring any legacy `watching:"off"` field from older clients, including (to callers signed in
+with `Vera-Password-Watch: 1`) on passworded rooms (which set `keyed:true`, omit `names`, and
+require the room password in `watch`; callers without `Vera-Password-Watch: 1` keep seeing
+passworded matches in `running` with `keyed:true`), on a relay
+that lets watchers in and on the caller's version, that the caller plays no part in and (for
+public matches) has not been kicked or banned from watching. Clan rooms, generated maps
 and stock co-op missions are never listed in `matches`: a watcher's game cannot yet rebuild a start
 that splits players by squad, comes from the host's map seed or from a stock co-op
 campaign. A lobby that offers `campaign_rooms` may list an authored campaign match: its
@@ -948,20 +995,23 @@ also runs live). A lobby from before watching
 answers 404 `not_found`, and the game lists no running matches.
 
 `running` lists all other active games the caller plays no part in — including passworded
-games (`keyed:true`), spectators-off games, matches in `connecting`/`probing` startup,
-reserved Quick Match rooms, and matches on other versions/builds (`other_version:true`,
-`version`, `room_id:null`) — so the game list shows every active game: each as in `matches`
+games (`keyed:true`), non-watchable match types (clan, random map, stock co-op), matches in
+`connecting`/`probing` startup, reserved Quick Match rooms, and matches on other
+versions/builds (`other_version:true`, `version`, `room_id:null`) — so the game list shows
+every active game: each as in `matches`
 without `names`, `watchers`, `max_watchers` and `delay_seconds`, so never who plays, plus
 `keyed`, true for a room with a password. Clients that sign in with `Vera-All-Games: 1`
 also receive open rooms from other versions/builds on `GET /v1/channels?kind=41` marked
 with `other_version:true` and `version`.
 
-`watch` replies `watch_started`: what every player's game got at the start (`revision`,
+`watch` (`{match_id, key?}`) replies `watch_started`: what every player's game got at the start (`revision`,
 `version`, `rules_digest`, `seed`, `users` without `player_id`, and that revision's
 `options`), the room's `staging_digest` (empty for an authored map) and `tournament`
 value, `quick_coop:true` for a Quick Co-op room (a paired room with tournament 0), the
 `pings` of `timing_confirmed`, `delay_seconds` (0), `playing_since`, `ranked:true` for a ranked
 game, and a WatchGrant. It fails with 409 `unknown_match` when the caller may not watch that match,
+403 `room_password` when the match is password-protected and `key` is missing or incorrect (checked
+before kick/ban and watcher capacity so passworded matches do not leak host bans),
 409 `match_active` while the caller plays one, 409 `watchers_full` when the match has
 its 10 watchers, 403 `watch_kicked` if the host kicked the caller from this match, and
 403 `watch_banned` if the host banned the caller from watching their games.
@@ -974,6 +1024,10 @@ the spectator so their game disconnects at once, refuses `renew_watch` and futur
 requests for this match (or for all future matches by this host when `ban:true`, stored
 persistently for accounts and liftable via `unban_watcher` `{name}`), and emits
 `watcher_left` to the host.
+An active live watcher may also send open chat via `watch_chat` (`{match_id,text}`); the lobby
+fans it out as a soft `watcher_chat` (`{match_id,from,player_id,text}`) event to every active
+player in the match and every active watcher (including the sender), subject to the chat rate
+and byte limits, and refuses kicked, banned, expired, or non-watching callers.
 Watching the same match again, as after the game restarted, keeps the watcher's place. An account is always the same watcher of a match on a relay, its
 identity there an HMAC of the match and the player under the relay's ticket key, so a
 newer watch ticket replaces the relay session it had rather than taking another place.

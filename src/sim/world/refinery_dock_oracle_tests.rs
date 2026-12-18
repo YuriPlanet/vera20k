@@ -153,15 +153,16 @@ fn native_income_controls_reach_unit_and_slave_payment_callers() {
                     .spawn_object("SLAV", "Americans", 14, 14, 0, &scene.rules)
                     .unwrap();
                 let cargo = scene.sim.miner(scene.miner).unwrap().cargo().to_vec();
-                *scene
+                scene
                     .sim
                     .substrate
                     .entities
                     .get_mut(id)
                     .unwrap()
-                    .seldom
-                    .slave =
-                    crate::sim::slave_manager::SlaveLink::for_test(Some(scene.refinery), cargo);
+                    .set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(
+                        Some(scene.refinery),
+                        cargo,
+                    ));
                 slave_deposit(
                     &mut scene.sim.substrate,
                     &scene.sim.interner,
@@ -171,10 +172,8 @@ fn native_income_controls_reach_unit_and_slave_payment_callers() {
                     &mut scene.sim.native_unique_ids,
                     &mut scene.sim.lifecycle_test_events,
                     &mut scene.sim.projectiles,
-                    &mut scene.sim.waves,
                     &mut scene.sim.houses,
                     scene.sim.map.resolved_terrain.as_ref(),
-                    scene.sim.map.smudge_grid.as_ref(),
                     &mut scene.sim.alpha_shapes,
                     id,
                     scene.refinery,

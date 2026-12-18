@@ -51,13 +51,7 @@ fn structural_fallout_retires_effect_only_ground_victim() {
         0xD4,
     );
     assert!(!sim.substrate.entities.on_bridge(victim));
-    sim.substrate
-        .entities
-        .get_mut(victim)
-        .unwrap()
-        .seldom
-        .selection
-        .set_selected_for_test(true);
+    sim.substrate.entities.set_selected_for_test(victim, true);
     // Supplied structural47DD70 callback. Concrete ground overlays205..232
     // do not call this owner; the former hut fixture invented that dependency.
     blow_up_bridge_cell_fallout(
@@ -68,9 +62,9 @@ fn structural_fallout_retires_effect_only_ground_victim() {
         None,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    let (object, object_status) = sim.substrate.entities.get_with_status(victim).unwrap();
+    let object_status = sim.substrate.entities.status(victim).unwrap();
     assert!(!object_status.is_object_alive());
-    assert!(object_status.is_dying() && !object.seldom.selection.is_selected());
+    assert!(object_status.is_dying() && !sim.substrate.entities.is_selected(victim));
     assert!(!sim.substrate.occupancy.contains_entity(4, 4, victim));
     assert!(!sim.live_object_order_snapshot().contains(&victim));
     assert_eq!(

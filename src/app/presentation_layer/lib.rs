@@ -44,7 +44,7 @@ use vera20k_render::render;
 use vera20k_rules::assets;
 #[cfg(any(test, feature = "test-support"))]
 use vera20k_rules::test_fixture;
-use vera20k_skirmish_launch::skirmish_launch;
+use vera20k_skirmish_launch::{bot_files, skirmish_launch};
 use vera20k_ui::ui;
 use vera20k_util::util;
 

@@ -1093,24 +1093,24 @@ lobby's typed room data, not as these words, so the online wire is unchanged.
 
 ### Build check
 
-Two games play together only on one build: their `shell_network_setup::agreement::version()`,
-the package version and `VERA20K_NETWORK_BUILD` joined by `:`, must be equal. build.rs hashes
-into `VERA20K_NETWORK_BUILD` the files under `src/` and `services/relay-protocol/src`, the
-manifests, `Cargo.lock` and `build.rs`, by path and content with CRLF line endings counted as
-LF, and every enabled Cargo feature but the test groups, the browser's thread pool
-(`wasm-threads`) and the Android app library's `ui-fonts`, which do not change how the game
-plays (`network_build::add_features`): every other build has the fallback fonts whatever its
-features, and only the Android map-picture helper, which never plays, goes without
-([Android](android.md#hd-map-previews)). One
-commit built with the same features therefore matches on every platform, and any other
-difference keeps games apart: a default build (`dev-overlays`) never meets a
-`--no-default-features` release, APK or browser package, and a `--lan` browser package does
-not meet a `--network` one. A browser package built with `--threads` matches the same package
-built without it, and the desktop build with the package's other features
-(`--no-default-features --features wasm-net`), which is how a launcher seats desktop and
-browser players in one room. After a rollback to a build that counts `wasm-threads` and
-compares the build at a start, such a room is refused at its start. Earlier builds add `:0` and their Phobos, NPatch and NPBUG flags (`:0000`
-in a release), which the hash already covers; they are refused as any other build is.
+VERA Online compares the package version and `VERA20K_NETWORK_BUILD` joined by
+`:`. Matching version labels alone do not guarantee a match. The build script
+hashes the relative paths and contents under `src/` and
+`services/relay-protocol/src`, the manifests, `Cargo.lock`, `build.rs` and the
+release terrain identities. It treats CRLF and LF line endings alike.
+
+A standard desktop release (`--no-default-features`) and an online browser
+package built from the same source can play together. `network_build::add_features`
+counts every enabled feature except the test groups, the browser thread pool
+(`wasm-threads`), [Android fallback fonts](android.md#hd-map-previews) and,
+for an online browser build, `wasm`, `wasm-net` and `wasm-lan`. These last three
+select the web host and transports. WebRTC handles browser LAN traffic only.
+Both online browser packages use the same gateway and relay protocol.
+
+The offline browser package stays distinct. Development builds with
+`dev-overlays`, builds with different gameplay features and older builds
+with a different hash remain incompatible. Map, rules and startup agreement
+checks still apply.
 
 - LAN: the host denies a join from another build (reason 8), and the guest sees Request
   denied and "VERA20k build or enabled gameplay features differ." (`VERA:LanBuildDiffers`).
@@ -1217,8 +1217,13 @@ game handles the same way.
 `host_rules.fix_original_bugs` (`true`, left out while off). Its rules data fixes and its
 `[General] FixOriginalBugs=yes` land in the scenario root, so the network rules digest
 covers it. An older guest cannot read options that carry it, and an older LAN guest is
-refused at the build check. The host's game drops this switch first on refusal,
-so a lobby that supports Retail can keep the selected pathfinder.
+refused at the build check.
+
+Unit Rebalance came after that, as `host_rules.unit_rebalance` (`true`, left out while off).
+It merges optional unit balance tweaks onto unmodified retail unit/weapon sections in the
+scenario root (leaving custom mod and map overrides intact), so the network rules digest
+covers it. On refusal from an older lobby, the host drops `unit_rebalance` first and then
+`fix_original_bugs`, so a lobby that supports Retail can keep the selected pathfinder.
 
 Clearing **VERA20K Pathfinding** sends `host_rules.retail_pathfinding=true`. Every peer applies
 `[General] AStarCorridor=no` to the scenario root and includes the override in the
@@ -1345,9 +1350,11 @@ start, the game releases the watch grant with
 `unwatch` and shows the failure in the lobby. A watcher only reads the stream
 (relay README, "Watchers"). It loads the world as a returning player does, with no
 progress reports and nobody waiting for it, and then plays the stream's frames. Until
-it reaches the match's delayed present it runs them at speed, in passes of up to 50 ms
-a picture where a returning player's stop at 8 frames or 8 ms, says Catching up, and
-keeps its sounds off. It keeps every frame it has read rather than a returning player's
+it reaches the match's delayed present it catches up at full fast-forward speed: it
+pulls archive batches back-to-back as replies arrive within the relay's archive-pull
+budget, advances simulation ticks inline in passes of up to 200 ms per picture while
+deferring per-tick visual/audio/replay-hash overhead, says Catching up, and keeps its
+sounds off. It keeps every frame it has read rather than a returning player's
 64, so a long match is read to its end before the relay forgets it, 300 seconds after
 the end. It checks its world against the checksums all players reported
 alike and stops with the usual message when they differ.
@@ -1356,37 +1363,37 @@ A relay watcher has a separate connection entry in the session roster. The roste
 of playing sources still follows the admitted native nodes. Direct LAN observes
 through the classic Observer House, as do classic WOL and Skirmish. A connection
 watcher has no node, command source, or House and
-contributes no progress, readiness, or retry vote. It borrows a player's sight,
-sidebar, credits and sounds. Every House keeps its own fog in the shared world, so the watcher's map and
-radar show that House's, as the player sees them. Where only AI play, it stands in the
-first observer's seat (`live_service::followed_user`) and sees what that observer sees:
-the observer's sidebar and the whole map; Tab then has no player to follow and changes
-nothing. It sends nothing in that seat either
+contributes no progress, readiness, or retry vote. Every watched match starts in
+Observer Mode (`Simulation::observe`): it shows the observer's sidebar (each player's
+name, kills, units and money, and the time played on the credits counter), the whole
+map on the battlefield, and an active tactical radar. Where only AI play, it stands in
+the first observer's seat (`live_service::followed_user`) and sees the observer's
+sidebar and the whole map; Tab then has no human player to follow and stays in
+Observer Mode. It sends nothing in that seat either
 (`Simulation::install_watcher`): the
-followed player's records are another game's to it, so their Options opens nothing and
-their leaving ends the watch no more than it ends the other players' match. Tab follows
-the next player still in the match, in House order, also while a frame waits on the
+underlying player's records are another game's to it, so their Options opens nothing and
+their leaving ends the watch no more than it ends the other players' match. Tab cycles
+from Observer Mode through each player still in the match, in House order, and back to
+Observer Mode, also while a frame waits on the
 stream (`match_runtime::watching`): online the current House only chooses this game's
 view and result, so following rebuilds just the objects' owner and discovery bytes from
-the history every player's game keeps (`Simulation::follow_house`). After the last
-player, Tab shows the observer's sidebar as an observer in the room sees it: each
-player's name, kills, units and money, and the time played on the credits counter
-(`Simulation::observe`), with the whole map on the battlefield and the radar. The world
-keeps the last player's House for sounds and radar power. The next Tab follows the first player again, with their
-sight. A watcher gives no orders: its input is the camera (the arrow keys, the screen's
-edges, a right drag over the battlefield and a press on the radar), zoom, Tab and
-Escape, and it has no chat. Escape leaves at once; the returned transport's relay
-Leave ends the watcher's session. Defeat or departure of the followed player
-leaves the watch active. The shared elimination result leads to the score page
-and the online lobby. When every player's departure reaches the relay stream
+the history every player's game keeps (`Simulation::follow_house`), and every House
+keeps its own fog in the shared world so each player view shows that player's sight,
+sidebar, credits, radar, and sounds. After the last player, Tab returns to Observer Mode
+with the whole map and tactical radar again. A watcher gives no orders: its input is the
+camera (the arrow keys, the screen's edges, a right drag over the battlefield and a press
+on the radar), zoom, Tab and Escape, and it has no chat. Escape leaves at once; the
+returned transport's relay Leave ends the watcher's session. Defeat or departure of the
+followed player leaves the watch active. The shared elimination result leads to the score
+page and the online lobby. When every player's departure reaches the relay stream
 without that result, the watcher returns to the lobby with the match-ended line.
 The lobby renews a watcher's relay pass as it does a player's (`renew_watch`).
 
 A launcher's room watches the same way, outside the game's lobby: the launcher's lobby grants
 a watch ticket once the match plays and hands the game the spawn.ini of the match's source 0
 with that ticket in `[Relay]` ([external launches](spawn.md#watching)). Its world stands in
-source 0's seat, but the game starts on the observer's sidebar with the whole map (Tab follows the
-players as a lobby watcher's does), hears no House's verdict there, leaves without a score page
+source 0's seat, starts in Observer Mode with the whole map and radar (and Tab cycles
+through the players and back, just like a lobby watcher), hears no House's verdict there, leaves without a score page
 once the match is decided, reads the stream from its first frame, and renews its ticket by polling the launcher's match service with its watch token, which
 the service answers with `watch_renewed` and nothing else; it sends that service no command. A
 watcher whose connections hold every source of the match, rather than all but its own seat,
@@ -1729,12 +1736,11 @@ refuses every other online option: the host's match sets the rest. From the sett
 online lobby it waits, with only the game's own 5-second list poll, until the watch
 list shows a running match whose players include the host, then selects that row and
 presses Join. The grant, the map and the relay's stream must bring it into the match
-as a watcher with its followed player's sight, not the whole map. It records whether
+as a watcher in Observer Mode with the whole map revealed. It records whether
 the game was catching up and the frame where it reached the delayed present, then
 requires 300 more frames without a stop: a desync's "Scenarios do not match." or a lost
-relay's message fails it. It presses Tab until it is back on the player it started
-with, which must pass another player and the observer's sidebar; only the observer's
-sidebar may show the whole map. A right drag from the battlefield's middle must then
+relay's message fails it. It presses Tab until it is back on the observer's sidebar,
+which must pass at least two players; only the observer's sidebar may show the whole map. A right drag from the battlefield's middle must then
 move the view within 10 seconds (it turns left halfway, for a view already at the
 map's right edge), then Escape must return it to the online lobby, and it leaves for
 the Main Menu.

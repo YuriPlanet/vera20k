@@ -16,7 +16,6 @@ use crate::sim::mission::authority::queue_entity_mission_deferred;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ground_pose;
 use crate::sim::pathfinding::zone_map::ZoneQueryCell;
-use crate::sim::timer::CdTimer;
 #[cfg(all(test, tests_sim_combat_a_c))]
 use crate::sim::world::Simulation;
 use crate::util::fixed_math::ra2_speed_to_leptons_per_frame;
@@ -370,16 +369,6 @@ use admission::{
     candidate_admitted, current_target_disposition, destination_cell, primary_range_leptons,
 };
 
-/// Persistent TechnoClass state used by the active House base-defence
-/// responder. The two recruitment admission bytes are constructor-true; an
-/// authored object's scenario line ([`Self::author_recruitable`]) and
-/// `TeamClass::Add_Member` ([`Self::set_team_recruitable`]) write them. The
-/// cooldown starts only when the assigned sum strictly exceeds the budget: an
-/// assignment overshoot, or a scan whose engaged defenders left it negative. The
-/// ArchiveTarget (`+0x218`) stored here is the general Techno field, which
-/// responders, miners, the slave manager and the rally click all write.
-pub(crate) use vera20k_sim_world::sim::combat::BaseDefenseResponseState;
-
 /// Execute one complete native response transaction after the receiver owner
 /// has selected the exact Building or protected-Techno call site.
 ///
@@ -399,6 +388,7 @@ pub(crate) fn respond_to_base_attack(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entity_store: &mut EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
@@ -517,6 +507,7 @@ pub(crate) fn respond_to_base_attack(
         playfield_size_height,
         occupancy,
         entity_store,
+        spawn_managers,
         bombs,
         call_follow_ups,
         voxel_anims,
@@ -538,18 +529,6 @@ pub(crate) fn respond_to_base_attack(
     );
 }
 
-impl crate::sim::game_entity::GameEntity {
-    /// `Techno+0x421`, RecruitableA.
-    pub fn recruitable_a(&self) -> bool {
-        self.seldom.base_defense_response.recruitable_a()
-    }
-
-    /// `Techno+0x422`, RecruitableB.
-    pub fn recruitable_b(&self) -> bool {
-        self.seldom.base_defense_response.recruitable_b()
-    }
-}
-
 impl crate::sim::world::Simulation {
     /// The applier's call of [`respond_to_base_attack_scan`]
     /// ([`CallFollowUp::BaseDefenseScan`](crate::sim::world::CallFollowUp::BaseDefenseScan)),
@@ -568,6 +547,7 @@ impl crate::sim::world::Simulation {
             self.playfield_size_height(),
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &self.substrate.spawn_managers,
             &self.bombs,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
@@ -602,6 +582,7 @@ pub(crate) fn respond_to_base_attack_scan(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entity_store: &mut EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
@@ -666,6 +647,7 @@ pub(crate) fn respond_to_base_attack_scan(
             if !candidate_admitted(
                 occupancy,
                 &*entity_store,
+                spawn_managers,
                 bombs,
                 voxel_anims,
                 interner,

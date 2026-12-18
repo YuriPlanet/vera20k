@@ -4,6 +4,7 @@
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::game_entity::GameEntityRuntime;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
@@ -34,6 +35,7 @@ impl Simulation {
     pub fn takes_rally_point(&self, stable_id: u64, owner: &str, rules: &RuleSet) -> bool {
         takes_rally_point(
             &self.substrate.entities,
+            &self.substrate.spawn_managers,
             &self.interner,
             &self.session,
             &self.houses,
@@ -56,6 +58,7 @@ impl Simulation {
 /// repack's MCV then drives to the new cell.
 pub fn takes_rally_point(
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
@@ -66,7 +69,15 @@ pub fn takes_rally_point(
     entities.get(stable_id).is_some_and(|entity| {
         entity.category() == crate::map::entities::EntityCategory::Structure
             && owner.eq_ignore_ascii_case(interner.resolve(entity.owner()))
-    }) && techno_player_controllable(entities, interner, session, houses, stable_id, rules)
+    }) && techno_player_controllable(
+        entities,
+        spawn_managers,
+        interner,
+        session,
+        houses,
+        stable_id,
+        rules,
+    )
 }
 
 impl Simulation {
@@ -78,6 +89,7 @@ impl Simulation {
     ) -> bool {
         local_takes_rally_point(
             &self.substrate.entities,
+            &self.substrate.spawn_managers,
             &self.interner,
             &self.session,
             &self.houses,
@@ -90,6 +102,7 @@ impl Simulation {
 
 pub fn local_takes_rally_point(
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
@@ -99,6 +112,7 @@ pub fn local_takes_rally_point(
 ) -> bool {
     local_takes_rally_point_with(
         entities,
+        spawn_managers,
         interner,
         session,
         houses,
@@ -119,6 +133,7 @@ impl Simulation {
     ) -> bool {
         local_takes_rally_point_with(
             &self.substrate.entities,
+            &self.substrate.spawn_managers,
             &self.interner,
             &self.session,
             &self.houses,
@@ -132,6 +147,7 @@ impl Simulation {
 
 pub fn local_takes_rally_point_with(
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
@@ -143,6 +159,7 @@ pub fn local_takes_rally_point_with(
     if !session.has_custom_control_grants() {
         return takes_rally_point(
             entities,
+            spawn_managers,
             interner,
             session,
             houses,
@@ -154,7 +171,14 @@ pub fn local_takes_rally_point_with(
     entities.get(stable_id).is_some_and(|entity| {
         entity.category() == EntityCategory::Structure
             && local_techno_controllable_with(
-                entities, interner, session, houses, control, stable_id, rules,
+                entities,
+                spawn_managers,
+                interner,
+                session,
+                houses,
+                control,
+                stable_id,
+                rules,
             )
     })
 }
@@ -222,7 +246,7 @@ pub fn object_is_selectable(
         return false;
     };
     if entity.category() != crate::map::entities::EntityCategory::Structure
-        && entity.lift.swap_active()
+        && entity.lift().swap_active()
     {
         return false;
     }
@@ -256,6 +280,7 @@ impl Simulation {
     pub fn can_select_object(&self, stable_id: u64, rules: &RuleSet) -> bool {
         can_select_object(
             &self.substrate.entities,
+            &self.substrate.spawn_managers,
             &self.interner,
             &self.session,
             &self.fog,
@@ -273,6 +298,7 @@ impl Simulation {
 /// Original does not read Alive or Health here; search/click callers do.
 pub fn can_select_object(
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     fog: &FogState,
@@ -289,7 +315,15 @@ pub fn can_select_object(
             entities, interner, session, fog, alliances, stable_id, rules,
         )
         && !(entity.is_mission_only()
-            && local_techno_controllable(entities, interner, session, houses, stable_id, rules))
+            && local_techno_controllable(
+                entities,
+                spawn_managers,
+                interner,
+                session,
+                houses,
+                stable_id,
+                rules,
+            ))
         && !status.is_warped_out()
 }
 
@@ -301,9 +335,10 @@ pub fn can_select_object(
 /// command. Keep the graphical-client B73550 gate there: replaying this
 /// command must not depend on a renderer.
 /// The MCV deploy and undeploy reselections still write the byte
-/// directly ([`Selection::select`]) and raise no event 33.
+/// directly on the replacement and raise no event 33.
 pub(crate) fn try_select_object(
     entities: &mut EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -318,6 +353,7 @@ pub(crate) fn try_select_object(
 ) -> bool {
     object_select(
         entities,
+        spawn_managers,
         call_follow_ups,
         interner,
         session,
@@ -459,6 +495,7 @@ pub(crate) fn object_deselect(
 /// [`LifecycleOutput::FollowReleased`]: super::LifecycleOutput::FollowReleased
 fn object_select(
     entities: &mut EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -474,6 +511,7 @@ fn object_select(
 ) -> bool {
     if !can_select_object(
         &*entities,
+        &*spawn_managers,
         interner,
         session,
         fog,
@@ -481,17 +519,12 @@ fn object_select(
         houses,
         stable_id,
         context.rules(),
-    ) || entities
-        .get(stable_id)
-        .is_some_and(|e| e.seldom.selection.is_selected())
+    ) || entities.is_selected(stable_id)
     {
         return false;
     }
     if logic {
-        let first = entities
-            .values()
-            .find(|entity| entity.seldom.selection.is_selected())
-            .map(|entity| entity.stable_id());
+        let first = entities.selected_ids().next();
         if first.is_some_and(|first| {
             select_unselects_all(&*entities, session, houses, first, stable_id)
         }) {
@@ -507,7 +540,10 @@ fn object_select(
             );
         }
     }
-    if entities.set_selected_without_waking(stable_id, true).is_none() {
+    if entities
+        .set_selected_without_waking(stable_id, true)
+        .is_none()
+    {
         return false;
     }
     if logic {
@@ -551,6 +587,7 @@ impl Simulation {
     ) -> bool {
         techno_select(
             &mut self.substrate.entities,
+            &self.substrate.spawn_managers,
             &mut self.substrate.call_follow_ups,
             &self.interner,
             &self.session,
@@ -581,6 +618,7 @@ impl Simulation {
 /// its node's partners.
 pub(crate) fn techno_select(
     entities: &mut EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -596,6 +634,7 @@ pub(crate) fn techno_select(
     if !techno_select_admits(&*entities, session, houses, stable_id)
         || !object_select(
             entities,
+            spawn_managers,
             call_follow_ups,
             interner,
             session,

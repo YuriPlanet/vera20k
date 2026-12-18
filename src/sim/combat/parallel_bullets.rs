@@ -2,29 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
 
-//! Narrow-component parallel ECS Phase 4a projectile flight & collision probe.
+//! Advance projectiles in parallel against a read-only world. Each worker
+//! uses detached stamps. A projectile that needs the shared fallback cell
+//! or other world effects gets a full turn on the owner.
 //!
-//! Splits per-frame `BulletClass::AI` visits into:
-//! 1. [`compute_bullet_batch`]: read-only parallel computation over narrow
-//!    component/map borrows (`ProjectileCollisionWorld`) inside
-//!    `SharedCellDummy::detached_stamps`, invoking the single-source-of-truth
-//!    [`Projectile::begin_ai_visit_local`] + [`Projectile::advance_after_head_local`]
-//!    on a local copy of each non-Ares, non-module-motion projectile.
-//! 2. [`apply_pure_bullet_batch`]: deterministic commit of pure in-flight
-//!    projectiles (no trailer, no detonation, no expiration, no firestorm, no
-//!    nuke impact, no dummy stamp) directly into [`ProjectileStore`], returning
-//!    only the deferred ids for serial `visit_logic_bullet` in exact
-//!    `LogicVector` order.
-//!
-//! ## Dependency rules
-//! - Part of `sim/combat/`; takes only narrow component/map borrows and never
-//!   names `Simulation`.
-//! - Every parallel collision/target probe executes inside
-//!   `SharedCellDummy::detached_stamps`; any bullet that stamps the fallback
-//!   Dummy (or directly targets `ProjectileTarget::DummyCell`) falls back to
-//!   [`BulletPlan::Deferred`].
-
-use std::collections::BTreeMap;
+//! Commit flights together, then process impacts and deferred turns in
+//! active-object order. Only the owner sees which units are in the blast
+//! after earlier impacts have killed, moved or spawned units.
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, SharedCellDummy};
@@ -35,8 +19,10 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::projectile::{NukeImpactContext, Projectile, ProjectileStore, ProjectileTarget};
-use crate::sim::terrain_object::TerrainObjectState;
+use crate::sim::projectile::{
+    NukeImpactContext, Projectile, ProjectileDetonation, ProjectileStore, ProjectileTarget,
+};
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::ProjectileCollisionWorld;
 
 /// Read-only narrow-component view consumed by [`compute_bullet_batch`].
@@ -44,7 +30,7 @@ pub(crate) struct ParallelBulletView<'a> {
     pub(crate) projectiles: &'a ProjectileStore,
     pub(crate) entities: &'a EntityStore,
     pub(crate) occupancy: &'a OccupancyGrid,
-    pub(crate) terrain_objects: &'a BTreeMap<u64, TerrainObjectState>,
+    pub(crate) terrain_objects: &'a TerrainObjectStore,
     pub(crate) interner: &'a StringInterner,
     pub(crate) alliances: &'a HouseAlliances,
     pub(crate) terrain: Option<&'a ResolvedTerrainGrid>,
@@ -57,20 +43,64 @@ pub(crate) struct ParallelBulletView<'a> {
     pub(crate) dummy: &'a SharedCellDummy,
 }
 
-/// Deterministic Phase 4a plan for one active Bullet id.
+/// A terminal flight and the state it started from. An earlier impact
+/// may have changed the projectile before its turn to commit.
+#[derive(Debug)]
+pub(crate) struct PreparedBulletTurn {
+    before: Projectile,
+    updated: Projectile,
+    detonations: Vec<ProjectileDetonation>,
+}
+
+impl PreparedBulletTurn {
+    /// Whether `stored` still matches the exact projectile the worker read.
+    pub(crate) fn matches_stored(&self, stored: &Projectile) -> bool {
+        &self.before == stored
+    }
+
+    pub(crate) fn into_commit(self) -> (Projectile, Vec<ProjectileDetonation>) {
+        (self.updated, self.detonations)
+    }
+}
+
+/// Deterministic Phase 4a plan for one active projectile id.
 // This array is filled in place and nearly every slot is in flight. Inline
-// the result to avoid an allocation on a worker and a free on the owner
-// for every projectile on every tick.
+// `PureFlight` to avoid an allocation on a worker and a free on the owner
+// for every in-flight projectile, and box `PreparedTurn` so detonating metadata
+// never bloats every entry.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub(crate) enum BulletPlan {
     /// Projectile is waiting on its `awaited_anim` and mutates no state.
     Waiting,
     /// Pure flight step with zero trailers, detonations, expirations, nukes, or
-    /// fallback Dummy stamps.
+    /// fallback dummy stamps.
     PureFlight(Projectile),
-    /// Needs serial `visit_logic_bullet` in exact `LogicVector` order.
+    /// Flight stepped to a detonation or expiry.
+    PreparedTurn(Box<PreparedBulletTurn>),
+    /// Needs a full serial projectile turn in exact active-object order.
     Deferred,
+}
+
+const _: () = assert!(std::mem::size_of::<BulletPlan>() <= std::mem::size_of::<Projectile>() + 16);
+
+/// One non-pure projectile slot remaining after [`apply_pure_bullet_batch`] has
+/// committed all pure flights in active-object order.
+#[derive(Debug)]
+pub(crate) enum BulletPostFlight {
+    /// Flight already stepped to detonation or expiry; ready to commit without
+    /// re-flying unless an earlier detonation mutated the stored projectile.
+    Prepared(u64, Box<PreparedBulletTurn>),
+    /// Needs a full serial projectile turn.
+    Deferred(u64),
+}
+
+impl BulletPostFlight {
+    pub(crate) fn id(&self) -> u64 {
+        match *self {
+            Self::Prepared(id, _) | Self::Deferred(id) => id,
+        }
+    }
 }
 
 /// One detached cell context per worker. Each projectile gets an
@@ -107,9 +137,9 @@ fn compute_bullet_one(view: &ParallelBulletView<'_>, id: u64) -> BulletPlan {
         .projectile_type()
         .and_then(|type_id| view.interner.projectile_type(type_id, view.rules));
     let ares = view.rules.ares();
-    // Ares `ObjectClass_Update_AlphaLight` (`10047730`) runs at the head of
-    // BulletClass::AI only for bullets whose ProjectileType names an
-    // `AlphaImage=`; other bullets stay in the parallel flight phase.
+    // Under Ares, alpha-light updates run at the start of a projectile turn only
+    // for projectile types declaring an `AlphaImage=`; other projectiles stay in
+    // the batched flight pass.
     if ares && projectile_type.is_some_and(|kind| !kind.alpha_image.is_empty()) {
         return BulletPlan::Deferred;
     }
@@ -155,7 +185,7 @@ fn compute_bullet_one(view: &ParallelBulletView<'_>, id: u64) -> BulletPlan {
         dummy: view.dummy,
         occupancy: view.occupancy,
         entities: view.entities,
-        terrain_objects: view.terrain_objects,
+        terrain_objects: view.terrain_objects.objects(),
         interner: view.interner,
         alliances: view.alliances,
         overlays: view.overlays,
@@ -164,7 +194,15 @@ fn compute_bullet_one(view: &ParallelBulletView<'_>, id: u64) -> BulletPlan {
         ares_firestorm: view.ares_firestorm,
     };
     let nuke_ball_type = || crate::sim::superweapon::nuke::nuke_ball_type(view.rules);
+    let ares_ball = |warhead, nuke_sw| {
+        crate::sim::superweapon::nuke::ares_nuke_ball(view.rules, view.interner, warhead, nuke_sw)
+    };
     let nuke = NukeImpactContext::new(view.interner, &nuke_ball_type);
+    let nuke = if ares {
+        nuke.with_ares(&ares_ball)
+    } else {
+        nuke
+    };
 
     let result = local.advance_after_head_local(
         head,
@@ -182,33 +220,39 @@ fn compute_bullet_one(view: &ParallelBulletView<'_>, id: u64) -> BulletPlan {
         None,
     );
 
-    if result.detonations.is_empty()
-        && result.expired.is_empty()
-        && !result.ares_firestormed
-        && result.nuke_impacts().is_empty()
-    {
-        BulletPlan::PureFlight(local)
-    } else {
-        BulletPlan::Deferred
+    if result.ares_firestormed || !result.nuke_impacts().is_empty() {
+        return BulletPlan::Deferred;
     }
+    if result.detonations.is_empty() && result.expired.is_empty() {
+        return BulletPlan::PureFlight(local);
+    }
+
+    BulletPlan::PreparedTurn(Box::new(PreparedBulletTurn {
+        before: projectile.clone(),
+        updated: local,
+        detonations: result.detonations,
+    }))
 }
 
 /// Commit all pure Phase 4a flight updates in exact `bullet_ids` order and
-/// return the deferred Bullet ids for serial `visit_logic_bullet`.
+/// return the remaining prepared/deferred projectile slots in the same order.
 pub(crate) fn apply_pure_bullet_batch(
     projectiles: &mut ProjectileStore,
     bullet_ids: &[u64],
     plans: Vec<BulletPlan>,
-) -> Vec<u64> {
-    let mut deferred = Vec::new();
+) -> Vec<BulletPostFlight> {
+    let mut remaining = Vec::new();
     for (&id, plan) in bullet_ids.iter().zip(plans) {
         match plan {
             BulletPlan::Waiting => {}
             BulletPlan::PureFlight(updated) => projectiles.commit_pure_flight(id, updated),
-            BulletPlan::Deferred => deferred.push(id),
+            BulletPlan::PreparedTurn(prepared) => {
+                remaining.push(BulletPostFlight::Prepared(id, prepared));
+            }
+            BulletPlan::Deferred => remaining.push(BulletPostFlight::Deferred(id)),
         }
     }
-    deferred
+    remaining
 }
 
 #[cfg(all(test, tests_sim_combat_d_z))]
@@ -254,17 +298,26 @@ mod tests {
 
     fn bullet_rules() -> RuleSet {
         let rules_ini = clear_ground_ini(
-            "[Warheads]\n0=AP\n\
+            "[Warheads]\n0=AP\n1=WALLWH\n\
              [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
-             [Projectiles]\n0=Cannon\n1=Smoker\n\
+             [WALLWH]\nWall=yes\nCellSpread=1\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [OverlayTypes]\n0=GASAND\n\
+             [GASAND]\nWall=yes\nStrength=10\nArmor=concrete\n\
+             [Projectiles]\n0=Cannon\n1=Smoker\n2=Instant\n\
              [Cannon]\nSpeed=40\n\
              [Smoker]\nSpeed=40\nImage=Smoker\n\
+             [Instant]\nInviso=yes\n\
              [Animations]\n0=SMOKE\n\
-             [Weapons]\n0=105mm\n1=SmokeGun\n\
-             [105mm]\nDamage=50\nROF=60\nRange=10\nProjectile=Cannon\nWarhead=AP\nSpeed=40\n\
+             [Weapons]\n0=105mm\n1=SmokeGun\n2=InstantGun\n\
+             [105mm]\nDamage=50\nROF=15\nRange=10\nProjectile=Cannon\nWarhead=AP\nSpeed=40\n\
              [SmokeGun]\nDamage=50\nROF=60\nRange=10\nProjectile=Smoker\nWarhead=AP\nSpeed=40\n\
-             [VehicleTypes]\n0=MTNK\n\
+             [InstantGun]\nDamage=50\nROF=15\nRange=10\nProjectile=Instant\nWarhead=AP\nSpeed=100\n\
+             [VehicleTypes]\n0=MTNK\n1=SCOUT\n2=SNIPER\n\
              [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nTurret=yes\nPrimary=105mm\nSecondary=SmokeGun\n\
+             SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [SCOUT]\nStrength=30\nArmor=light\nSpeed=6\nROT=5\nPrimary=105mm\n\
+             SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [SNIPER]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nTurret=yes\nPrimary=InstantGun\n\
              SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
         );
         let art_ini = crate::rules::ini_parser::IniFile::from_str(
@@ -282,6 +335,17 @@ mod tests {
         rules
     }
 
+    fn planned_impact(plan: &BulletPlan, id: u64) -> &ProjectileDetonation {
+        let BulletPlan::PreparedTurn(prepared) = plan else {
+            panic!("expected a terminal flight for {id}, got {plan:?}")
+        };
+        let [detonation] = prepared.detonations.as_slice() else {
+            panic!("expected one impact for {id}")
+        };
+        assert_eq!(detonation.projectile_id, id);
+        detonation
+    }
+
     fn make_view<'a>(
         sim: &'a Simulation,
         rules: &'a RuleSet,
@@ -291,7 +355,7 @@ mod tests {
             projectiles: &sim.projectiles,
             entities: &sim.substrate.entities,
             occupancy: &sim.substrate.occupancy,
-            terrain_objects: sim.terrain_objects.objects(),
+            terrain_objects: &sim.terrain_objects,
             interner: &sim.interner,
             alliances: &sim.house_alliances,
             terrain: sim.map.resolved_terrain.as_ref(),
@@ -303,6 +367,25 @@ mod tests {
             rules,
             dummy,
         }
+    }
+
+    fn register_test_bullet(sim: &mut Simulation, id: u64, spawn: ProjectileSpawn) {
+        sim.projectiles.spawn(id, spawn);
+        sim.substrate
+            .logic
+            .try_push_for_test(id, crate::sim::world::ObjectKind::Projectile)
+            .expect("register bullet in active logic list");
+    }
+
+    fn step_one_frame(sim: &mut Simulation, rules: &RuleSet) {
+        sim.advance_app_frame(
+            &[],
+            rules,
+            33,
+            crate::sim::world::TickLane::Ordinary,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .expect("advance frame");
     }
 
     #[test]
@@ -337,8 +420,8 @@ mod tests {
             compute_bullet_batch(&view, &[500])
         };
         assert!(matches!(plans[0], BulletPlan::PureFlight(_)));
-        let deferred = apply_pure_bullet_batch(&mut sim_par.projectiles, &[500], plans);
-        assert!(deferred.is_empty());
+        let post_flight = apply_pure_bullet_batch(&mut sim_par.projectiles, &[500], plans);
+        assert!(post_flight.is_empty());
 
         let dummy_ser = effective_shared_cell_dummy(
             sim_ser.map.resolved_terrain.as_ref(),
@@ -381,7 +464,7 @@ mod tests {
     }
 
     #[test]
-    fn detonating_dummy_target_and_trailing_bullets_defer_to_serial() {
+    fn dummy_target_and_trailing_bullets_defer_while_detonation_prepares() {
         let rules = bullet_rules();
         let mut sim = rival_arena(&rules, 0x72);
         sim.interner.cover_types(&rules);
@@ -434,11 +517,14 @@ mod tests {
             let view = make_view(&sim, &rules, &dummy);
             compute_bullet_batch(&view, &[501, 502, 503])
         };
-        assert!(matches!(plans[0], BulletPlan::Deferred));
+        planned_impact(&plans[0], 501);
         assert!(matches!(plans[1], BulletPlan::Deferred));
         assert!(matches!(plans[2], BulletPlan::Deferred));
-        let deferred = apply_pure_bullet_batch(&mut sim.projectiles, &[501, 502, 503], plans);
-        assert_eq!(deferred, vec![501, 502, 503]);
+        let post_flight = apply_pure_bullet_batch(&mut sim.projectiles, &[501, 502, 503], plans);
+        assert_eq!(post_flight.len(), 3);
+        assert!(matches!(post_flight[0], BulletPostFlight::Prepared(501, _)));
+        assert!(matches!(post_flight[1], BulletPostFlight::Deferred(502)));
+        assert!(matches!(post_flight[2], BulletPostFlight::Deferred(503)));
     }
 
     #[test]
@@ -473,8 +559,9 @@ mod tests {
         };
         assert!(matches!(plans[0], BulletPlan::Waiting));
         assert!(matches!(plans[1], BulletPlan::Deferred));
-        let deferred = apply_pure_bullet_batch(&mut sim.projectiles, &[601, 602], plans);
-        assert_eq!(deferred, vec![602]);
+        let post_flight = apply_pure_bullet_batch(&mut sim.projectiles, &[601, 602], plans);
+        assert_eq!(post_flight.len(), 1);
+        assert!(matches!(post_flight[0], BulletPostFlight::Deferred(602)));
     }
 
     #[test]
@@ -532,5 +619,632 @@ mod tests {
         };
         assert!(matches!(plans[0], BulletPlan::PureFlight(_)));
         assert!(matches!(plans[1], BulletPlan::Deferred));
+    }
+
+    #[test]
+    fn prepared_turn_detonates_straight_and_inviso_bullets_and_retires_cleanly() {
+        let rules = bullet_rules();
+        // 1. Multi-tick straight projectile detonating on impact with a live target.
+        let mut sim = rival_arena(&rules, 0x75);
+        sim.separate_turn_streams(true);
+        sim.resolve_type_handles(&rules);
+        sim.interner.cover_types(&rules);
+        let shooter = sim
+            .spawn_object("MTNK", "Americans", 14, 16, 0, &rules)
+            .expect("spawn shooter");
+        let victim = sim
+            .spawn_object("MTNK", "Russians", 16, 16, 0, &rules)
+            .expect("spawn victim");
+        let wh = sim.interner.intern("AP");
+        let cannon = sim.interner.intern("Cannon");
+        let victim_pos = ProjectileCoord::new(16 * 256 + 128, 16 * 256 + 128, 0);
+        // Start in cell 15 (320 leptons away, airborne at z=100) with speed 160:
+        // tick 1 stays in cell 15 in PureFlight; tick 2 enters victim's cell 16
+        // and arrives on victim_pos in PreparedTurn.
+        let mut spawn = test_spawn(
+            ProjectileCoord::new(15 * 256 + 64, 16 * 256 + 128, 100),
+            ProjectileTarget::Entity(victim),
+            victim_pos,
+            wh,
+            cannon,
+            None,
+        );
+        spawn.source_id = shooter;
+        spawn.ranged_fuse = true;
+        spawn.speed_leptons_per_frame = 160;
+        spawn.velocity = ProjectileVelocity::new(160, 0, -50);
+        register_test_bullet(&mut sim, 801, spawn);
+
+        let dummy = effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let plans_tick1 = {
+            let view = make_view(&sim, &rules, &dummy);
+            compute_bullet_batch(&view, &[801])
+        };
+        assert!(
+            matches!(plans_tick1[0], BulletPlan::PureFlight(_)),
+            "tick 1 of straight flight should stay in PureFlight"
+        );
+        step_one_frame(&mut sim, &rules);
+        assert!(sim.projectiles.get(801).is_some());
+
+        let plans_tick2 = {
+            let view = make_view(&sim, &rules, &dummy);
+            compute_bullet_batch(&view, &[801])
+        };
+        assert_eq!(
+            planned_impact(&plans_tick2[0], 801).target,
+            ProjectileTarget::Entity(victim)
+        );
+
+        step_one_frame(&mut sim, &rules);
+        assert!(
+            sim.projectiles.get(801).is_none(),
+            "detonated bullet must retire from ProjectileStore"
+        );
+        assert!(
+            !sim.substrate.logic.contains(801),
+            "detonated bullet must retire from LogicVector"
+        );
+        let victim_hp = sim
+            .substrate
+            .entities
+            .get_with_core(victim)
+            .expect("victim survives one 50-damage hit")
+            .1
+            .health()
+            .current();
+        assert_eq!(victim_hp, 250, "victim should take exact 50 AP damage");
+        // Retaliation: the hit defender acquires the attacker as its target.
+        assert_eq!(
+            sim.substrate
+                .entities
+                .attack_target(victim)
+                .and_then(|tar| tar.target()),
+            Some(crate::sim::combat::TargetKind::Entity(shooter)),
+            "victim should retaliate against the attacker"
+        );
+
+        // 2. Tick-1 Inviso=yes shot spawned during Phase 3 is batched into Phase 4a
+        //    on the same tick, deals damage, and retires cleanly.
+        let mut sim_inv = rival_arena(&rules, 0x76);
+        sim_inv.separate_turn_streams(true);
+        let sniper = sim_inv
+            .spawn_object("SNIPER", "Americans", 14, 16, 0, &rules)
+            .expect("spawn instant shooter");
+        let target = sim_inv
+            .spawn_object("MTNK", "Russians", 17, 16, 0, &rules)
+            .expect("spawn target");
+        sim_inv
+            .substrate
+            .entities
+            .attack_target_mut_for_test(sniper)
+            .expect("sniper stored")
+            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(target)));
+        let mut hit_frame = None;
+        for frame in 0..25 {
+            step_one_frame(&mut sim_inv, &rules);
+            let hp = sim_inv
+                .substrate
+                .entities
+                .get_with_core(target)
+                .expect("target still alive")
+                .1
+                .health()
+                .current();
+            if hp < 300 {
+                hit_frame = Some((frame, hp));
+                break;
+            }
+        }
+        let (_, hp_after) = hit_frame.expect("Inviso=yes shooter must hit target");
+        assert_eq!(
+            hp_after, 250,
+            "Inviso=yes shot should apply exact 50 damage"
+        );
+        assert!(
+            sim_inv.projectiles.is_empty(),
+            "Inviso=yes shot batched in Phase 4a must retire on the same tick"
+        );
+
+        // 3. Multi-tick projectile fired in Phase 3 is stepped once in Phase 4a
+        //    and skipped in the tail loop (exact same launch-tick position as the
+        //    serial single-visit path, not double-advanced).
+        let run_launch = |turn_streams: bool| {
+            let mut sim_launch = rival_arena(&rules, 0x77);
+            sim_launch.separate_turn_streams(turn_streams);
+            sim_launch.resolve_type_handles(&rules);
+            let tank = sim_launch
+                .spawn_object("MTNK", "Americans", 12, 16, 0, &rules)
+                .expect("spawn tank");
+            let far_target = sim_launch
+                .spawn_object("MTNK", "Russians", 18, 16, 0, &rules)
+                .expect("spawn far target");
+            sim_launch
+                .substrate
+                .entities
+                .attack_target_mut_for_test(tank)
+                .expect("tank stored")
+                .set_for_test(Some(crate::sim::combat::TargetKind::Entity(far_target)));
+            for frame in 0..25 {
+                step_one_frame(&mut sim_launch, &rules);
+                if let Some((&id, bullet)) = sim_launch.projectiles.iter().next() {
+                    return (frame, id, bullet.position(), bullet.launch_origin());
+                }
+            }
+            panic!("multi-tick cannon shell should launch and stay in flight");
+        };
+        let (_, _, pos_par, origin_par) = run_launch(true);
+        let (_, _, pos_ser, origin_ser) = run_launch(false);
+        assert_eq!(origin_par, origin_ser);
+        assert_eq!(
+            pos_par, pos_ser,
+            "Phase-3 multi-tick projectile must advance once in Phase 4a and not double-step in the tail loop"
+        );
+    }
+
+    #[test]
+    fn simultaneous_detonating_bullets_on_low_hp_target_skip_dead_victim_cleanly() {
+        let rules = bullet_rules();
+
+        // The first impact kills the scout. The second must skip it.
+        {
+            let mut sim = rival_arena(&rules, 0x78);
+            sim.separate_turn_streams(true);
+            sim.interner.cover_types(&rules);
+            let scout = sim
+                .spawn_object("SCOUT", "Russians", 16, 16, 0, &rules)
+                .expect("spawn low-hp scout");
+            let wh = sim.interner.intern("AP");
+            let cannon = sim.interner.intern("Cannon");
+            let impact = ProjectileCoord::new(16 * 256 + 128, 16 * 256 + 128, 0);
+            for bullet_id in [901, 902] {
+                register_test_bullet(
+                    &mut sim,
+                    bullet_id,
+                    test_spawn(
+                        impact,
+                        ProjectileTarget::Cell { rx: 16, ry: 16 },
+                        impact,
+                        wh,
+                        cannon,
+                        Some(0),
+                    ),
+                );
+            }
+            let dummy = effective_shared_cell_dummy(
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+            );
+            let plans = {
+                let view = make_view(&sim, &rules, &dummy);
+                compute_bullet_batch(&view, &[901, 902])
+            };
+            for (plan, id) in plans.iter().zip([901, 902]) {
+                assert_eq!(
+                    planned_impact(plan, id).target,
+                    ProjectileTarget::Cell { rx: 16, ry: 16 }
+                );
+            }
+            step_one_frame(&mut sim, &rules);
+            assert!(
+                sim.substrate.entities.get(scout).is_none(),
+                "low-HP scout must be destroyed cleanly"
+            );
+            assert!(sim.projectiles.get(901).is_none());
+            assert!(sim.projectiles.get(902).is_none());
+            assert!(!sim.substrate.logic.contains(901));
+            assert!(!sim.substrate.logic.contains(902));
+        }
+
+        // Sub-case B: two entity-targeted detonations targeting the same 30-HP scout.
+        // Bullet 1 kills the scout and expiry updates bullet 2's target; the stored-bullet
+        // guard detects the change and completes bullet 2 cleanly with zero double-death.
+        {
+            let mut sim = rival_arena(&rules, 0x79);
+            sim.separate_turn_streams(true);
+            sim.interner.cover_types(&rules);
+            let scout = sim
+                .spawn_object("SCOUT", "Russians", 16, 16, 0, &rules)
+                .expect("spawn low-hp scout");
+            let wh = sim.interner.intern("AP");
+            let cannon = sim.interner.intern("Cannon");
+            let impact = ProjectileCoord::new(16 * 256 + 128, 16 * 256 + 128, 0);
+            for bullet_id in [911, 912] {
+                register_test_bullet(
+                    &mut sim,
+                    bullet_id,
+                    test_spawn(
+                        impact,
+                        ProjectileTarget::Entity(scout),
+                        impact,
+                        wh,
+                        cannon,
+                        Some(0),
+                    ),
+                );
+            }
+            step_one_frame(&mut sim, &rules);
+            assert!(
+                sim.substrate.entities.get(scout).is_none(),
+                "low-HP scout must be destroyed cleanly"
+            );
+            assert!(sim.projectiles.get(911).is_none());
+            assert!(sim.projectiles.get(912).is_none());
+            assert!(!sim.substrate.logic.contains(911));
+            assert!(!sim.substrate.logic.contains(912));
+        }
+    }
+
+    #[test]
+    fn multi_shooter_combat_with_inviso_and_inflight_is_identical_across_thread_counts() {
+        let rules = bullet_rules();
+        let run_scenario = || -> (Vec<u64>, usize) {
+            let mut sim = rival_arena(&rules, 0x7A);
+            sim.separate_turn_streams(true);
+            let mut attackers = Vec::new();
+            let mut defenders = Vec::new();
+            for row in 0..6u16 {
+                let kind = if row % 2 == 0 { "MTNK" } else { "SNIPER" };
+                attackers.push(
+                    sim.spawn_object(kind, "Americans", 12, 13 + row, 0, &rules)
+                        .expect("spawn attacker"),
+                );
+                let def_kind = if row % 3 == 0 { "SCOUT" } else { "MTNK" };
+                defenders.push(
+                    sim.spawn_object(def_kind, "Russians", 17, 13 + row, 0, &rules)
+                        .expect("spawn defender"),
+                );
+            }
+            for (&attacker, &defender) in attackers.iter().zip(defenders.iter()) {
+                sim.substrate
+                    .entities
+                    .attack_target_mut_for_test(attacker)
+                    .expect("attacker stored")
+                    .set_for_test(Some(crate::sim::combat::TargetKind::Entity(defender)));
+                sim.substrate
+                    .entities
+                    .attack_target_mut_for_test(defender)
+                    .expect("defender stored")
+                    .set_for_test(Some(crate::sim::combat::TargetKind::Entity(attacker)));
+            }
+            let mut hashes = Vec::with_capacity(45);
+            for _ in 0..45 {
+                step_one_frame(&mut sim, &rules);
+                hashes.push(sim.state_hash());
+            }
+            let survivors = attackers
+                .iter()
+                .chain(defenders.iter())
+                .filter(|&&id| sim.substrate.entities.get(id).is_some())
+                .count();
+            (hashes, survivors)
+        };
+
+        let mut single_result = None;
+        crate::sim::parallel::on_single_worker_for_test(|| {
+            single_result = Some(run_scenario());
+        });
+        let (hashes_1t, survivors_1t) = single_result.expect("single-thread run completed");
+
+        let pool_4t = crate::sim::parallel::worker_pool()
+            .num_threads(4)
+            .build()
+            .expect("build 4-thread pool");
+        let (hashes_4t, survivors_4t) = pool_4t.install(run_scenario);
+
+        assert!(
+            survivors_1t < 12,
+            "scenario must exercise live combat kills (survivors={survivors_1t})"
+        );
+        assert_eq!(survivors_1t, survivors_4t);
+        assert_eq!(
+            hashes_1t, hashes_4t,
+            "1-thread and 4-thread state hashes must match every frame"
+        );
+    }
+
+    #[test]
+    fn impacts_on_a_wall_and_open_ground_match_serial_damage() {
+        let rules = bullet_rules();
+        let wall_id = rules
+            .overlay_registry()
+            .id_for_name("GASAND")
+            .expect("GASAND wall overlay");
+
+        let setup = |turn_streams: bool| -> Simulation {
+            let mut sim = rival_arena(&rules, 0x7B);
+            sim.separate_turn_streams(turn_streams);
+            sim.resolve_type_handles(&rules);
+            sim.interner.cover_types(&rules);
+            let (width, height) = sim
+                .map
+                .resolved_terrain
+                .as_ref()
+                .map(|t| (t.width(), t.height()))
+                .expect("arena has resolved terrain");
+            let grid = sim
+                .map
+                .overlay_grid
+                .get_or_insert_with(|| OverlayGrid::new(width, height));
+            grid.place_overlay(16, 16, wall_id, 0);
+            let wh = sim.interner.intern("WALLWH");
+            let cannon = sim.interner.intern("Cannon");
+            let wall_coord = ProjectileCoord::new(16 * 256 + 128, 16 * 256 + 128, 0);
+            register_test_bullet(
+                &mut sim,
+                951,
+                test_spawn(
+                    wall_coord,
+                    ProjectileTarget::Cell { rx: 16, ry: 16 },
+                    wall_coord,
+                    wh,
+                    cannon,
+                    Some(0),
+                ),
+            );
+            let open_coord = ProjectileCoord::new(20 * 256 + 128, 20 * 256 + 128, 0);
+            register_test_bullet(
+                &mut sim,
+                952,
+                test_spawn(
+                    open_coord,
+                    ProjectileTarget::Cell { rx: 20, ry: 20 },
+                    open_coord,
+                    wh,
+                    cannon,
+                    Some(0),
+                ),
+            );
+            sim
+        };
+
+        let mut sim_par = setup(true);
+        let mut sim_ser = setup(false);
+
+        let dummy = effective_shared_cell_dummy(
+            sim_par.map.resolved_terrain.as_ref(),
+            &sim_par.map.shared_cell_dummy,
+        );
+        let plans = {
+            let view = make_view(&sim_par, &rules, &dummy);
+            compute_bullet_batch(&view, &[951, 952])
+        };
+        assert_eq!(
+            planned_impact(&plans[0], 951).target,
+            ProjectileTarget::Cell { rx: 16, ry: 16 }
+        );
+        assert_eq!(
+            planned_impact(&plans[1], 952).target,
+            ProjectileTarget::Cell { rx: 20, ry: 20 }
+        );
+
+        step_one_frame(&mut sim_par, &rules);
+        step_one_frame(&mut sim_ser, &rules);
+        assert_eq!(
+            sim_par.map.overlay_grid.as_ref().unwrap().cell(16, 16),
+            sim_ser.map.overlay_grid.as_ref().unwrap().cell(16, 16),
+            "wall overlay state after PreparedTurn must match serial live commit"
+        );
+        assert!(sim_par.projectiles.is_empty());
+        assert!(!sim_par.substrate.logic.contains(951));
+        assert!(!sim_par.substrate.logic.contains(952));
+    }
+
+    #[test]
+    fn a_second_impact_hits_the_crew_ejected_by_the_first() {
+        let rules_ini = clear_ground_ini(
+            "[Clear]\nBuildable=yes\nFoot=100%\nTrack=100%\n\
+             [General]\n\
+             AlliedCrew=E1\nSovietCrew=E1\nTechnician=E1\nEngineer=E1\nCrewEscape=100%\n\
+             [InfantryTypes]\n0=E1\n\
+             [E1]\nStrength=300\nArmor=none\nSpeed=4\nSpeedType=Foot\nMovementZone=Infantry\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
+             [VehicleTypes]\n0=IFV\n\
+             [IFV]\nStrength=40\nCost=600\nArmor=light\nSpeed=6\nCrewed=yes\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [Warheads]\n0=SplashWH\n\
+             [Projectiles]\n0=ShellProj\n\
+             [ShellProj]\nInviso=yes\n\
+             [SplashWH]\nCellSpread=2.0\nPercentAtMax=1.0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        let rules = RuleSet::from_ini(&rules_ini).expect("rules");
+
+        let setup = |ids: &[u64]| -> (Simulation, u64) {
+            let mut sim = rival_arena(&rules, 0xD4_77);
+            sim.separate_turn_streams(true);
+            sim.resolve_type_handles(&rules);
+            sim.interner.cover_types(&rules);
+            let veh = sim
+                .spawn_object("IFV", "Americans", 16, 16, 0, &rules)
+                .expect("spawn crewed vehicle");
+            let wh = sim.interner.intern("SplashWH");
+            let proj = sim.interner.intern("ShellProj");
+            let coord = ProjectileCoord::new(16 * 256 + 128, 16 * 256 + 128, 0);
+            for &id in ids {
+                register_test_bullet(
+                    &mut sim,
+                    id,
+                    test_spawn(
+                        coord,
+                        ProjectileTarget::Cell { rx: 16, ry: 16 },
+                        coord,
+                        wh,
+                        proj,
+                        Some(0),
+                    ),
+                );
+            }
+            (sim, veh)
+        };
+
+        let crew_summary = |sim: &Simulation| -> (usize, i32) {
+            let hp: Vec<i32> = sim
+                .substrate
+                .entities
+                .iter_sorted()
+                .filter(|(_, e)| sim.interner.resolve(e.type_ref()) == "E1")
+                .map(|(id, _)| sim.substrate.entities.health(id).map_or(0, |h| h.current()))
+                .collect();
+            (hp.len(), hp.iter().sum())
+        };
+
+        let (mut sim_one, veh1) = setup(&[961]);
+        step_one_frame(&mut sim_one, &rules);
+        assert!(sim_one.substrate.entities.get(veh1).is_none());
+        let (crew_one, hp_one) = crew_summary(&sim_one);
+        assert_eq!(crew_one, 1, "first shell must eject one crewman");
+        assert!(
+            hp_one > 0,
+            "ejected crewman must be alive after shell 1 (hp={hp_one})"
+        );
+
+        let (mut sim_two, veh2) = setup(&[961, 962]);
+        let dummy = effective_shared_cell_dummy(
+            sim_two.map.resolved_terrain.as_ref(),
+            &sim_two.map.shared_cell_dummy,
+        );
+        let plans = compute_bullet_batch(&make_view(&sim_two, &rules, &dummy), &[961, 962]);
+        planned_impact(&plans[0], 961);
+        planned_impact(&plans[1], 962);
+        step_one_frame(&mut sim_two, &rules);
+        assert!(sim_two.substrate.entities.get(veh2).is_none());
+        let (_crew_two, hp_two) = crew_summary(&sim_two);
+        assert!(
+            hp_two < hp_one,
+            "the second impact must damage the newly ejected crew (hp_one={hp_one}, hp_two={hp_two})"
+        );
+    }
+
+    #[test]
+    fn dead_dying_or_limboed_iron_curtained_unit_never_arms_ic_isolation() {
+        let rules_ini = clear_ground_ini(
+            "[Clear]\nBuildable=yes\nFoot=100%\nTrack=100%\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [MTNK]\nStrength=200\nArmor=heavy\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [Warheads]\n0=SplashWH\n\
+             [SplashWH]\nCellSpread=2.0\nPercentAtMax=1.0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        let rules = RuleSet::from_ini(&rules_ini).expect("rules");
+        let make_world = |mutate: fn(&mut Simulation, u64)| -> i32 {
+            let mut sim = rival_arena(&rules, 0xD4_88);
+            sim.resolve_type_handles(&rules);
+            sim.interner.cover_types(&rules);
+            let ic_unit = sim
+                .spawn_object("MTNK", "Americans", 16, 16, 0, &rules)
+                .expect("spawn ic unit");
+            let neighbor = sim
+                .spawn_object("MTNK", "Russians", 16, 17, 0, &rules)
+                .expect("spawn neighbor");
+            let mut ic_timer = crate::sim::timer::CdTimer::default();
+            ic_timer.start(0, 100);
+            sim.substrate
+                .entities
+                .get_mut(ic_unit)
+                .expect("ic entity")
+                .set_invulnerability(Some(
+                    crate::sim::superweapon::invulnerability::InvulnerabilityState::new(
+                        ic_timer,
+                        crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
+                    ),
+                ));
+            mutate(&mut sim, ic_unit);
+            let wh = sim.interner.intern("SplashWH");
+            let mut ic_ev = crate::sim::combat::EntityDamageEvent::area(
+                ic_unit,
+                50,
+                0,
+                crate::sim::combat::RAD_NO_ATTACKER,
+                None,
+                wh,
+            );
+            ic_ev.near_center_ic_isolation_eligible = true;
+            let mut neighbor_ev = crate::sim::combat::EntityDamageEvent::area(
+                neighbor,
+                50,
+                40,
+                crate::sim::combat::RAD_NO_ATTACKER,
+                None,
+                wh,
+            );
+            neighbor_ev.near_center_ic_isolation_eligible = true;
+            let receivers = [
+                crate::sim::combat::combat_aoe::AreaDamageReceiver::Entity(ic_ev),
+                crate::sim::combat::combat_aoe::AreaDamageReceiver::Entity(neighbor_ev),
+            ];
+            sim.commit_noncombat_aoe_receivers(
+                &rules,
+                None,
+                &receivers,
+                &mut crate::sim::world::FrameEffects::empty(),
+            );
+            sim.substrate
+                .entities
+                .health(neighbor)
+                .map_or(0, |h| h.current())
+        };
+
+        // Live IC unit arms isolation and shields its neighbor.
+        assert_eq!(make_world(|_, _| {}), 200);
+        // Dying IC unit must NOT arm isolation.
+        assert_eq!(
+            make_world(|sim, id| {
+                if let Some((_, status)) = sim.substrate.entities.get_mut_with_status(id) {
+                    status.death_mut().begin();
+                }
+            }),
+            150
+        );
+        // Limboed IC unit must NOT arm isolation.
+        assert_eq!(
+            make_world(|sim, id| {
+                if let Some((_, status)) = sim.substrate.entities.get_mut_with_status(id) {
+                    status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
+                }
+            }),
+            150
+        );
+        // 0-HP IC unit must NOT arm isolation.
+        assert_eq!(
+            make_world(|sim, id| {
+                if let Some(health) = sim.substrate.entities.health_mut(id) {
+                    health.set(0);
+                }
+            }),
+            150
+        );
+    }
+
+    #[test]
+    fn area_queries_see_live_airborne_membership_after_removal() {
+        let rules_ini = clear_ground_ini(
+            "[Clear]\nBuildable=yes\nFoot=100%\nTrack=100%\n\
+             [AircraftTypes]\n0=ORCA\n\
+             [ORCA]\nStrength=20\nArmor=light\nSpeed=12\nLocomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [MTNK]\nStrength=200\nArmor=heavy\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [Warheads]\n0=SplashWH\n\
+             [Projectiles]\n0=ShellProj\n\
+             [ShellProj]\nInviso=yes\nAA=yes\nAG=yes\n\
+             [SplashWH]\nCellSpread=2.0\nPercentAtMax=1.0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        let rules = RuleSet::from_ini(&rules_ini).expect("rules");
+        let mut sim = rival_arena(&rules, 0xD4_89);
+        sim.separate_turn_streams(true);
+        sim.resolve_type_handles(&rules);
+        sim.interner.cover_types(&rules);
+
+        let air = sim
+            .spawn_object("ORCA", "Americans", 16, 16, 0, &rules)
+            .expect("spawn aircraft");
+        // Impact queries read live membership, including a change made
+        // since flight was planned. Re-entry must still yield one receiver.
+        let entities = &mut sim.substrate.entities;
+        entities.set_air_membership(air, Some(0), 1);
+        assert!(entities.airborne_ids().eq([air]));
+        entities.set_air_membership(air, Some(0), 1);
+        assert!(entities.airborne_ids().eq([air]));
+        entities.set_air_membership(air, None, 0);
+        assert!(!entities.airborne_ids().any(|id| id == air));
     }
 }

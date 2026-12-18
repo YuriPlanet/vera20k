@@ -16,9 +16,16 @@ stehen die verfügbaren Schlüssel und die jeweiligen Einschränkungen.
 ## Der Phobos-Schalter
 
 Unter **Optionen → Spieloptionen → Erweiterungen → Phobos** (`[VERA] Phobos=` in VERA.INI)
-aktiviert **Ein** die von diesem Schalter gesteuerten Funktionen samt ihren Standardwerten.
+aktiviert **Ein** die von diesem Schalter gesteuerten Funktionen samt ihren Standardwerten sowie
+die unter [Fix Original Gameplay Bugs](../en/original-bug-fixes.md) aufgeführten Phobos-Korrekturen.
 **Aus** deaktiviert diese Funktionen. Andere Einstellungen wie `CenterPauseMenuBackground`
 und `BuildingProductionQueue` funktionieren unabhängig davon.
+
+Ein Mod kann außerdem `[Extensions] Phobos=yes` in seiner `mod.ini` deklarieren. Bei der
+Einstellung **Auto** startet das Spiel dann mit Phobos; bei **Aus** lehnt VERA20K den Mod ab
+und erklärt, wie Phobos wieder eingeschaltet wird, ohne die gespeicherte Einstellung zu ändern.
+Ein `[Settings] Phobos=Auto|On|Off` in einer `-SPAWN`-Startdatei ersetzt die Starteinstellung
+für diesen Start, und `vera20k --probe --phobos <setting>` meldet den entsprechenden Digest.
 
 In der Standardeinstellung **Auto** gilt folgende Reihenfolge.
 
@@ -47,9 +54,11 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Wiederholungsverzögerung bewaffneter Gebäude auf Wache](phobos-guard-retry-delay.md) (`[General] BuildingGuardRetryDelay` und `GuardRetryDelay` je BuildingType)
 - [Techno-Typen als andere Teammitglieder](phobos-team-member-considered-as.md)
 - [Erntefahrzeug-Steuerung](phobos-harvester.md) (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate` und `HarvesterScanAfterUnload`)
+- [Gespeicherte Tiberiumart](phobos-harvester.md#gespeicherte-tiberiumart) (`Storage.TiberiumIndex`)
 - [Globale Standardwerte](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter`, `[AudioVisual] LeptonMindControlOffset` und `MindControlRingOffset`)
 - [Kraftwerksverstärker](phobos-power-plant-enhancer.md)
 - [Schadensound von Gebäuden abschalten](phobos-disable-damage-sound.md)
+- [Kettenschaden an Mauern](phobos-adjacent-wall-damage.md) (`[CombatDamage] AdjacentWallDamage=` ersetzt die nativen 200, die eine Mauer an verbundene Nachbarn weitergibt)
 - [Airstrike flare](phobos-airstrike-flare.md)
 - [Eignung für Luftangriffsziele](phobos-airstrike-targets.md)
 - [AlternateFLH-Raumwahl](phobos-alternate-flh.md)
@@ -59,8 +68,10 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [IFV-Typauswahl nach Modus](phobos-ifv-type-select.md) (`TypeSelectUseIFVMode` global und im Client sowie `WeaponGroupAsN` je Fahrzeug)
 - [Infanterie-Auto-Deploy](phobos-infantry-auto-deploy.md)
 - [Munition beim Entfalten und Einfalten eines SimpleDeployer-Fahrzeugs](phobos-ammo-add-on-deploy.md)
+- [Fallschirme pro Typ](phobos-drop-pod.md)
 - [Spawner-Stromausfall und Raketenziel](phobos-spawner-controls.md) (`Powered.KillSpawns` und `MissileSpawnAttackCell`)
 - [Unterdrückung von Turm- und Rohr-Rückstoß](phobos-turret-recoil.md) (`TurretRecoil.Suppress` an einer Waffe)
+- [Sprengkopf-Blitzregeln und Kampflicht](phobos-warhead-combat-light.md) (`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored` und pro Sprengkopf `CombatLightDetailLevel`, `CombatLightDetailLevel.CheckColored`, `CombatLightChance` und `CLIsBlack`)
 
 <a id="supported-extensions"></a>
 ## Unterstützte Erweiterungen
@@ -73,14 +84,19 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Platzierung von Signalen](phobos-beacon-placement.md)
 - [Eigene Kielwassereffekte](phobos-custom-wake.md)
 - [Bodeneinheiten bei Luftangriffen zerstreuen](phobos-firing-force-scatter.md)
+- [Update für Schussanimationen](phobos-firing-anim-update.md) (`[AudioVisual] FiringAnim.Update`, `[WeaponType] Anim.Update`)
+- [Laser-Z-Anpassung](phobos-laser-z-adjust.md) (`[AudioVisual] LaserZAdjust`, `[WeaponType] LaserZAdjust`)
 - [Landeanimationen und Drehung beim Absturz](phobos-fly-landing-and-crash-spin.md)
 - [Steigflug und Drehung von Jumpjets](phobos-jumpjet-climb.md)
+- [Sprengkopf-Overrides für Jumpjet-Eigenschaften](phobos-jumpjet-overrides.md)
 - [Ziel beim Bewegen beibehalten](phobos-keep-target-on-move.md)
 - [Sprengkopfanimationen](phobos-warhead-animation.md)
+- [Sprengkopf-Auslösebedingungen](phobos-warhead-trigger-conditions.md) (Gesundheitsgrenzen, Rang, neutrale Ziele und `EffectsRequireVerses`)
 - [Custom radiation types](phobos-custom-radiation.md)
 - [Shields](phobos-shields.md) (Schadensabsorption, Schildleiste, Schildtönung, Bruch, Respawn und Selbstheilung)
 - [Custom ore spawners](phobos-ore-spawners.md)
 - [Animiertes Gelände und Zerstörungseffekte](phobos-terrain-animation.md) (`IsAnimated` für Nicht-Spawner, `AnimationLength`, `DestroyAnim` und `DestroySound`)
+- [Radarfarbe und Kunstpalette von Geländeobjekten](phobos-terrain-radar-palette.md) (`MinimapColor` und eine ART-`Palette`)
 - [Custom gather animations](phobos-harvester-gather-animations.md)
 - [Eigene Fallschirm-Missionen](phobos-paradrop-missions.md) (`ParadropMission` und `AIParadropMission` für Infanterie und Fahrzeuge)
 - [Abwurf-Intervalle im Fallschirmabwurf](phobos-paradrop-delays.md) (`ParadropDelay` und `ParadropEndDelay` zwischen den Abwürfen eines Fallschirmflugzeugs)
@@ -94,6 +110,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Sturzanfallschaden](phobos-falling-damage.md) (`FallingDownDamage` für Brückenstürze, mit Land-/Wasservarianten und EMP)
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md) (`InfantryAutoDeploy` für KI-GI-ähnliche Infanterie)
 - [Munition beim Entfalten und Einfalten eines SimpleDeployer-Fahrzeugs](phobos-ammo-add-on-deploy.md) (`Ammo.AddOnDeploy` ändert die Munition eines Fahrzeugtyps beim abgeschlossenen Entfalten oder Einfalten)
+- [Fallschirme pro Typ](phobos-drop-pod.md) (`DropPod.*` überschreibt Flug, Landung, Waffe und Aussehen, samt `HitLandOnly`)
 - [Dauerhaft stehende Fahrzeuge](phobos-fixed-vehicles.md) (`Speed=0` lässt einen Fahrzeugtyp Bewegung und Rumpfdrehung ablehnen)
 - [Turmlose Fahrzeuge zielen während der Abkühlung](phobos-no-turret-track-target.md) (`NoTurret.TrackTarget` dreht einen turmlosen Rumpf während der Waffenabkühlung)
 - [Fly wobble switch](phobos-fly-no-wobbles.md) (`FlyNoWobbles` für `Locomotor=Fly`, pro Typ und global)
@@ -111,10 +128,13 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Einheitenstromversorgung](phobos-unit-power.md) (`UnitPowerDrain` lässt anwesende Infanterie, Fahrzeuge und Flugzeuge ihr `Power=` zum Hausstrom beitragen)
 - [Target zone scan](phobos-target-zone.md) (`TargetZoneScanType` lässt Jagdeinheiten und Phobos-Angriffsskriptaktionen Ziele außerhalb ihrer Bewegungszone auswählen)
 - [Zielsuch- und Wachreichweiten](phobos-guard-range.md) (`AreaGuardRange` ersetzt `GuardRange` auf Area Guard, und `MaxGuardRange` begrenzt die verdoppelte Suchreichweite)
+- [Zielerfassungs-Verzögerungen und Verteilung des ersten Scans](phobos-targeting-delay.md) (`[General]` und `...TargetingDelay` je Typ nach Seite, und `DistributeTargetingFrame` verteilt die ersten Scans eines Spawns)
+- [Zielausrichtung von Feuerpartikeln und Gasdrift](phobos-particle-rotation-gas.md) (`AdjustTargetCoordsOnRotation` am Partikelsystem und `Gas.MaxDriftSpeed` am Gas-ParticleType)
 - [Wiederholungsverzögerung bewaffneter Gebäude auf Wache](phobos-guard-retry-delay.md) (`BuildingGuardRetryDelay` global und `GuardRetryDelay` je Gebäudetyp ersetzen die AARate-Wartezeit des bewaffneten `Mission_Guard`)
 - [Techno-Typen als andere Teammitglieder](phobos-team-member-considered-as.md) (`TeamMember.ConsideredAs` lässt eine vorhandene Einheit den TaskForce-Platz eines aufgelisteten Typs bei KI- und `Create Team`-Rekrutierung füllen)
 - [Unterdrückung von Turm- und Rohr-Rückstoß](phobos-turret-recoil.md) (`TurretRecoil.Suppress` hält eine abgefeuerte Waffe aus dem nativen Rückstoßarm; die Rückstoßschlüssel selbst sind nativ)
 - [Erntefahrzeug-Steuerung](phobos-harvester.md) (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate` und `HarvesterScanAfterUnload` steuern Wache, Entladen und Ernten)
+- [Gespeicherte Tiberiumart](phobos-harvester.md#gespeicherte-tiberiumart) (`Storage.TiberiumIndex` füllt in einem Gebäude mit `Refinery.UseStorage` einen gewählten Slot)
 - [Entfaltungsrichtung und -animation](phobos-deploy-direction.md) (`DeployDir`, `DeployingAnims`, `DeployingAnim.*` und `IsSimpleDeployer.*` für Fahrzeuge)
 - [Benutzerdefinierte Landeausrichtung](phobos-landing-direction.md) (`LandingDir` je Flugzeug, `AircraftDockingDirN` je Landeplatz und `AircraftDockingDir.DefaultToPoseDir` für den Rückfall auf die Gebäudeausrichtung)
 - [Chronosphäre: Teleport und Bewegung](phobos-chrono-teleport.md) (`ChronoSparkleDisplayDelay`, Funkenpositionen am Gebäude, Vor-/Nachverzögerungen, Warp-Animationslisten pro Typ und Teleport-Verzögerungsschlüssel)
@@ -131,6 +151,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [DeployFire für Gebäude](phobos-building-deploy-fire.md) (`DeployFire`, `DeployFireWeapon` und `DeployFireDelay` feuern die Waffe eines Gebäudes aus `Unload` auf die eigene Zelle)
 - [Kein AlphaImage während des Aufbaus](phobos-building-no-alpha-image-on-buildup.md) (globales und Gebäude-`NoAlphaImageOnBuildup` verstecken das AlphaImage während der Aufbauanimation)
 - [Benutzerdefinierte Verkaufsaufbau-Länge](phobos-sell-buildup-length.md) (`SellBuildupLength` ändert, wie viele Aufbau-Frames ein verkauftes `UndeploysInto=`-Gebäude spielt)
+- [Fabrikbeschränkungen und MultipleFactory](phobos-factory-plant-restrictions.md) (`ExcludeFromMultipleFactoryBonus` und `FactoryPlant.AllowTypes`/`DisallowTypes`/`MaxCount`)
 - [IFV-Typauswahl nach Modus](phobos-ifv-type-select.md) (`TypeSelectUseIFVMode`, global und im Client, sowie `WeaponGroupAsN` je Fahrzeug)
 - [Erweiterte Flugzeugmissionen](phobos-extended-aircraft-missions.md) (Wegpunkte, Wasserziele, Guard/AreaGuard/Attack Move, Schleifenpatrouille, FastScramble und alle `ExtendedAircraftMissions.*`-Schlüssel)
 - [Timer blink colour](phobos-timer-blink-color.md) (`[AudioVisual] TimerBlinkColorScheme=` benennt einen `[Colors]` Eintrag)
@@ -148,6 +169,12 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Überrollneigung und -verlangsamung](phobos-crush-tilt.md) (`TiltsWhenCrushes.*`, `CrushForwardTiltPerFrame`, `CrushOverlayExtraForwardTilt`, `CrushSlowdownMultiplier` und `SkipCrushSlowdown`)
 - [Airburst, Splits und Shrapnel](phobos-airburst-splits.md) (`Splits.*`, `Airburst.*`, `ClusterScatter.*`, `BallisticScatter.*` und `Shrapnel.*`)
 - [Warhead decloaking](phobos-decloak-damaged-targets.md) (`DecloakDamagedTargets` pro Sprengkopf und weltweit)
+- [Screen-Shake nur lokal](phobos-local-screen-shake.md) (`ShakeIsLocal` pro Sprengkopf und weltweit)
+- [Trümmeranimationen und -grenzen für Sprengköpfe](phobos-warhead-debris-anims.md) (`DebrisAnims`, `Debris.Conventional`, `DebrisTypes.Limit` und `DebrisMinimums` pro Sprengkopf sowie global `Debris.Conventional`)
+- [Kippamplituden für Sprengköpfe](phobos-rocker-amplitude.md) (`Rocker.AmplitudeMultiplier` und `Rocker.AmplitudeOverride` pro Sprengkopf)
+- [Sprengkopf-Overrides für Jumpjet-Eigenschaften](phobos-jumpjet-overrides.md) (neun nullbare `Jumpjet*`-Tasten pro Sprengkopf, angewendet beim Jumpjet-Anheben der Magnetron-Art)
+- [Parasiten-Grapple und Partikel-Overrides](phobos-parasite-grapple.md) (`Parasite.GrappleAnim`, `Parasite.ParticleSystem`, `Parasite.DisableParticleSystem` und `Parasite.CullingTarget`, global und pro Sprengkopf)
+- [Temporal-Schaden und Psychedelic-Stapelung](phobos-temporal-psychedelic.md) (`Temporal.ApplyVersus`, `Temporal.ApplyMultiplier`, `Damage.Deployed` und `Psychedelic.StackingMode`, global und pro Sprengkopf)
 - [Frachtflugzeug-Flag](phobos-is-a-loaner.md) (`IsALoaner` pro AircraftType ersetzt die Originalentscheidung bei UnLimbo)
 - [Airstrike flare](phobos-airstrike-flare.md) (`LaserTargetColor` und `AirstrikeLineColor` pro TechnoType und die Zeilentiefenkorrektur)
 - [AttachEffect](phobos-attach-effect.md) (`[AttachEffectTypes]` Katalog, Sprengkopf- und TechnoType-Anhängelisten, Stat-Multiplikatoren, Tönung, Ablegebedingungen, Waffen ablaufen/vergelten/reflektieren und die waffenseitigen Tore)
@@ -160,8 +187,22 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Startausrichtung von Gebäuden](phobos-building-start-facing.md) (global `BuildingStartFacing`/`BuildingStartFacing.Random` und je Gebäudetyp `StartFacing`/`StartFacing.Random`)
 - [Ausrichtung produzierter und auf dem Feld landender Flugzeuge](phobos-pose-dir-split.md) (`[AudioVisual] PoseDir.Production` und `PoseDir.Field` trennen die Standards für Produktion und Feldlandung)
 - [Kistenverbesserungen](phobos-crate-improvements.md) (`CrateOnlyOnLand`, `UnitCrateVehicleCap`, `FreeMCV.CreditsThreshold` und `CrateGoodie.RerollChance` eines Fahrzeugtyps)
+- [Gesteuerter MCV-Einsatz und Sichtbarkeit des Reichweitenrings](phobos-controlled-mcv-radial-visibility.md) (`[General] AllowDeployControlledMCV`, `[AudioVisual] RadialIndicatorVisibility`)
 - [Schalter gegen die Überoptimierung der Zielwahl](phobos-disable-targeting-overoptimization.md) (`DisableOveroptimizationInTargeting` lässt einen Ringscan jeden Ring besuchen, statt bei `radius/4` oder `radius/2` anzuhalten)
 - [Ziel während ApproachTarget direkt verfolgen](phobos-approach-target-pursuit.md) (`ApproachTarget.PursuitTarget` macht das Ziel selbst zum Zielort und `ApproachTarget.StopWhenInRange` hält in Reichweite an, samt alter Aliasse)
+- [Kettenschaden an Mauern](phobos-adjacent-wall-damage.md) (`[CombatDamage] AdjacentWallDamage=` bestimmt den Schaden, den eine Mauer in der vorletzten Stufe an ihre vier verbundenen Nachbarn weitergibt)
+- [Waffenkampf-Schlüssel](phobos-weapon-keys.md) (`ROF.RandomDelay`-Bereich, `DiskLaser.Radius`, `Bolt.Disable1..3`/`Bolt.Arcs` und `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`)
+- [Sprengkopf-Blitzregeln und Kampflicht](phobos-warhead-combat-light.md) (`[AudioVisual]` und pro Sprengkopf `CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`, dazu `CombatLightChance` und `CLIsBlack`)
+- [FireOnce-Reset, Ladegeschwindigkeit des Ladeturms und Auswurf von Flugzeugpassagieren](phobos-fireonce-charge-kick.md) (`FireOnce.ResetSequence`, `ChargeTurret.Delays` und `KickOutPassengers` mit `[General] AircraftWeapon.KickOutPassengers`)
+- [Verzögerte automatische Angriffe auf ferngesteuerte Einheiten](phobos-mind-control-threat-delay.md) (`[General]` und pro Warhead `MindControl.ThreatDelay`)
+- [Nonprovocative-Warheads](phobos-nonprovocative-warheads.md) (`[Warhead] Nonprovocative`)
+- [Berserk auf Verbündete](phobos-allow-berzerk-on-allies.md) (`[CombatDamage] AllowBerzerkOnAllies`)
+- [Feuer-Kinderanimationen und Trümmer-Wasseraufprall](phobos-anim-fire-and-water.md) (`SmallFire*`/`LargeFire*` für `Scorch=`/`Flamer=`, `FireAnimDisallowedLandTypes`, `ConstrainFireAnimsToCellSpots`, `AttachFireAnimsToParent` sowie `ExplodeOnWater`, `Warhead.Detonate`, `WakeAnim`, `SplashAnims*` und `ExtraShadow`)
+- [Animationswaffen, Schaden und Anhängen](phobos-animation-weapon-attach.md) (`Animation.Weapon=`, Phobos-`Damage.*`-Schlüssel, `AttachedAnimPosition=` und `Layer.UseObjectLayer=`)
+- [Krater-Erzzerstörung und unabhängiger Animationsbericht](phobos-anim-crater-sound.md) (`[General] AnimCraterDestroyTiberium`, `Crater.DestroyTiberium` pro Animation und `DetachedReport`)
+- [Animationspaletten und Beleuchtung](phobos-anim-palette.md) (`AltPalette` Besitzer-/Standardschema, `NO_REMAP` und Nebelschicht, Vorrang des Zellzeichners, `AltPalette.ApplyLighting=`, `[AudioVisual] AnimRemapDefaultColorScheme=`/`AnimRemapUseInvokerFallback=`, Gebäudeslots und `TheaterPalette=`)
+- [Tiled-Animationsabstand und -ausrichtung](phobos-tiled-anim.md) (`Tiled.Interval=`, `Tiled.AlignToCenter=` und der Tiled-`CustomPalette=`-Palettenhook)
+- [Transparenz getarnter Anhänge und Keyframes](phobos-cloaked-translucency.md) (`Translucency.Cloaked=`, Keyframes für `Translucency`/`Translucency.Cloaked`, verzögerte `Absolute=`-Auflösung, Gebäudeslot-Frames und Interpolation)
 
 <a id="reference-only"></a>
 ## Nur zur Referenz
@@ -213,6 +254,7 @@ Die hier portierten Funktionen stammen aus:
   **Starkku**.
 - Techno-Typen als andere Teammitglieder (`TeamMember.ConsideredAs`) – **NetsuNegi**.
 - Erntefahrzeug-Steuerung (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate`, `HarvesterScanAfterUnload`) – **Noble Fish**.
+- Benutzerdefinierte Tiberiumart für die Speicherung (`Storage.TiberiumIndex`) – **FS-21**.
 - Globale Standardwerte für `PreventScatter`, `LeptonMindControlOffset` und `MindControlRingOffset` – **Noble_Fish**.
 - Superwaffen-Seitenleiste – **NetsuNegi**, **CrimRecya**.
 - Anpassung der Liegegeschwindigkeit – **TaranDahl**.

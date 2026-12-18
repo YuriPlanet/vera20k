@@ -125,7 +125,7 @@ fn retail_cleg_first_attack_emits_a_copied_chrono_beam() {
     let (actor, actor_core) = sim.substrate.entities.get_with_core(source).unwrap();
     assert_eq!(actor_core.health().current(), cleg.strength);
     assert_eq!(
-        actor.temporal.warp_target(),
+        actor.temporal().warp_target(),
         None,
         "first shot has no held target"
     );

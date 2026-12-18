@@ -7,8 +7,9 @@
 //! RESIDUAL: gamemd's own writer, `Save_Scenario_Map_File` 0x00687CE0 (its
 //! one caller is `RandomMapSetupDialog__Proc` at 0x00596A8B), is not ported.
 //! This writer emits the formats gamemd's readers take (`ReadIsoMapPack5`
-//! 0x0056BB93, the overlay packs, `[Terrain]` and `[Waypoints]` at radix 1000
-//! under `NewINIFormat=4`).
+//! 0x0056BB93, the overlay packs, `[Terrain]` and `[Waypoints]` at radix 1000).
+//! A map holding an overlay id above 254 is written with `NewINIFormat=5` and
+//! the word-width `OverlayPack` that Phobos' reader expects.
 
 use std::fmt::Write as _;
 
@@ -72,9 +73,14 @@ fn write_map_text(
         .filter(|c| !c.is_control() && *c != ';')
         .collect();
     let header = &map.header;
+    let wide_overlay_pack = map
+        .overlays
+        .iter()
+        .any(|overlay| overlay.overlay_id > crate::rules::overlay_types::OverlayId::from(0xFEu8));
+    let new_ini_format = if wide_overlay_pack { 5 } else { 4 };
     write!(
         out,
-        "[Basic]\nName={name}\nNewINIFormat=4\nMultiplayerOnly=1\nOfficial=no\n\
+        "[Basic]\nName={name}\nNewINIFormat={new_ini_format}\nMultiplayerOnly=1\nOfficial=no\n\
          GameMode=standard\nMinPlayer={min_players}\nMaxPlayer={max_players}\n\
          MinPlayers={min_players}\nMaxPlayers={max_players}\n\n\
          [Map]\nTheater={}\nSize=0,0,{},{}\nLocalSize={},{},{},{}\n\n",
@@ -87,6 +93,11 @@ fn write_map_text(
         header.local_height,
     )?;
 
+    // The generated map's own extra sections (lighting, rules overrides).
+    // Every caller exports a freshly generated map whose ini holds only those:
+    // copying a *loaded* map's ini here would repeat `[Basic]`, `[Map]` and the
+    // pack sections above, and the copied `NewINIFormat`/`[OverlayPack]` would
+    // follow this writer's. Filter those before wiring a save-as-map.
     for section_name in map.ini.section_names() {
         if section_name.eq_ignore_ascii_case("VeraDerelicts") {
             continue; // Rebuilt below using the exported structure indices.
@@ -198,7 +209,12 @@ fn write_map_text(
     // (`MapHeader::cell_grid`): 512 bytes a row, 1024 on VERA's extended
     // sizes even when no overlay sits at 512 or beyond.
     let side = usize::from(header.cell_grid().side());
-    let mut ids = vec![NO_OVERLAY; side * side];
+    let no_overlay = if wide_overlay_pack {
+        usize::from(u16::MAX)
+    } else {
+        usize::from(NO_OVERLAY)
+    };
+    let mut ids = vec![no_overlay as u16; side * side];
     let mut frames = vec![0u8; side * side];
     for overlay in &map.overlays {
         let (rx, ry) = (usize::from(overlay.rx), usize::from(overlay.ry));
@@ -207,11 +223,24 @@ fn write_map_text(
             frames[ry * side + rx] = overlay.frame;
         }
     }
-    push_pack(
-        out,
-        "OverlayPack",
-        &crate::util::lcw::compress_chunks(&ids, PACK_BLOCK),
-    )?;
+    if wide_overlay_pack {
+        let mut identity_bytes = Vec::with_capacity(ids.len() * 2);
+        for id in ids {
+            identity_bytes.extend_from_slice(&id.to_le_bytes());
+        }
+        push_pack(
+            out,
+            "OverlayPack",
+            &crate::util::lcw::compress_chunks(&identity_bytes, PACK_BLOCK),
+        )?;
+    } else {
+        let narrow: Vec<u8> = ids.into_iter().map(|id| id as u8).collect();
+        push_pack(
+            out,
+            "OverlayPack",
+            &crate::util::lcw::compress_chunks(&narrow, PACK_BLOCK),
+        )?;
+    }
     push_pack(
         out,
         "OverlayDataPack",
@@ -316,6 +345,37 @@ mod tests {
             .map(|o| (o.rx, o.ry, o.overlay_id, o.frame))
             .collect();
         assert_eq!(placed, [(300, 200, 5, 3)]);
+    }
+
+    /// A placed type above 254 needs the word pack, and the export says so in
+    /// `[Basic] NewINIFormat` so the reader takes words back.
+    #[test]
+    fn an_overlay_above_the_byte_range_exports_the_word_pack() {
+        let mut map = MapFile::from_bytes(
+            b"[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n\
+              [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n",
+        )
+        .unwrap();
+        map.ini = crate::rules::ini_parser::IniFile::from_str("");
+        map.overlays = vec![OverlayEntry {
+            rx: 3,
+            ry: 1,
+            overlay_id: 300,
+            frame: 7,
+        }];
+        let text = multiplayer_map_text(&map, "WordPack", 2, 2, None, None);
+        assert!(
+            text.contains("NewINIFormat=5\n"),
+            "a type above 254 must export the word pack"
+        );
+
+        let read = MapFile::from_bytes(text.as_bytes()).unwrap();
+        let placed: Vec<_> = read
+            .overlays
+            .iter()
+            .map(|o| (o.rx, o.ry, o.overlay_id, o.frame))
+            .collect();
+        assert_eq!(placed, [(3, 1, 300, 7)]);
     }
 
     /// VERA extension: a derelict's unpowered flag survives export, where the

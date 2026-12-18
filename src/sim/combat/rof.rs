@@ -146,7 +146,6 @@ pub struct RofQuery<'a> {
     /// Phobos `ROF.RandomDelay` as `0x006FD0B5` resolves it (the weapon's,
     /// else `[CombatDamage]`). None describes the unpatched kernel for native
     /// controls; Phobos gameplay always supplies Some.
-    #[cfg(feature = "phobos")]
     pub rof_random_delay: Option<crate::rules::ini_value::PartialIntPair>,
     /// The rank holds the ROF ability: a veteran with the type's veteran byte
     /// (`+0x2A0`), or an elite with either byte (`+0x2A0`, `+0x2B2`).
@@ -220,15 +219,14 @@ pub fn get_rof(query: &RofQuery<'_>, rng: &mut SimRng) -> i32 {
         }
         return rng.next_range_u32_inclusive(3, 5) as i32;
     }
-    let jitter = rng.next_range_u32_inclusive(0, 2) as i32;
+    let stock_jitter = rng.next_range_u32_inclusive(0, 2) as i32;
     // Phobos `TechnoClass_RearmDelay_ROF` (`0x006FD0B5`) runs after that draw
-    // and replaces the jitter (EAX, stored at `0x006FD0BB`) with
-    // `GetRangedRandomOrSingleValue(ROF.RandomDelay)`.
-    #[cfg(feature = "phobos")]
+    // (`0x006FD0B0` still spends it) and replaces the jitter (EAX, stored at
+    // `0x006FD0BB`) with `GetRangedRandomOrSingleValue(ROF.RandomDelay)`.
     let jitter = match query.rof_random_delay {
         Some(range) if range.is_single() => range.low,
         Some(range) => rng.next_range_i32_inclusive(range.low, range.high),
-        None => jitter,
+        None => stock_jitter,
     };
     // Phobos 0x006FD0B5 loads `ROF * AE` (C++ double) in place of the stock
     // int `ROF`. An identity factor loads the same exact value.
@@ -342,7 +340,6 @@ mod tests {
                 house_rof: NativeF64Bits::from_bits(hex("house_bits", "3ff0000000000000")),
                 ae_rof: 1.0,
                 attached_rof: None,
-                #[cfg(feature = "phobos")]
                 rof_random_delay: None,
                 rof_ability: (veteran && veteran_byte) || (elite && (veteran_byte || elite_byte)),
                 veteran_rof: f64::from_bits(hex("veteran_bits", "3fe3333340000000")),
@@ -393,7 +390,6 @@ mod npatch_tests {
             house_rof: NativeF64Bits::ONE,
             ae_rof: 1.0,
             attached_rof: None,
-            #[cfg(feature = "phobos")]
             rof_random_delay: None,
             rof_ability: ability,
             veteran_rof: 0.8,
@@ -409,5 +405,76 @@ mod npatch_tests {
             "ftol(45 x 0.8) — the veteran reduction applies"
         );
         assert_eq!(get_rof(&query(false), &mut rng), 45, "no ability, raw ROF");
+    }
+}
+
+#[cfg(all(test, tests_sim_world))]
+mod phobos_tests {
+    use super::*;
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ini_value::PartialIntPair;
+
+    /// Phobos `TechnoClass_RearmDelay_ROF` (`0x006FD0B5`): the stock
+    /// `RandomRanged(0, 2)` at `0x006FD0B0` still runs, then a single value
+    /// replaces the jitter, a range draws `RandomRanged(low, high)` instead,
+    /// and without the hook only the stock draw happens.
+    #[test]
+    fn phobos_rof_random_delay_replaces_the_stock_jitter_after_its_draw() {
+        let ini = IniFile::from_str("[GUN]\nROF=100\nBurst=1\n");
+        let weapon = WeaponType::from_ini_section("GUN", ini.section("GUN").unwrap());
+        let query = |delay| RofQuery {
+            npatch: false,
+            building_ammo: None,
+            weapon: Some(&weapon),
+            live: LiveParticles::default(),
+            burst_index: 1,
+            unit_burst_delays: None,
+            house_rof: NativeF64Bits::ONE,
+            ae_rof: 1.0,
+            attached_rof: None,
+            rof_random_delay: delay,
+            rof_ability: false,
+            veteran_rof: 0.8,
+            occupants: None,
+            bunkered: false,
+            occupy_rof_multiplier: 1.0,
+            bunker_rof_multiplier: 1.0,
+        };
+
+        let mut stock_rng = SimRng::new(31);
+        let stock_jitter = stock_rng.next_range_u32_inclusive(0, 2) as i32;
+        let mut none_rng = SimRng::new(31);
+        assert_eq!(get_rof(&query(None), &mut none_rng), 100 + stock_jitter);
+        assert_eq!(none_rng.native_state_hex(), stock_rng.native_state_hex());
+
+        let mut single_rng = SimRng::new(31);
+        assert_eq!(
+            get_rof(&query(Some(PartialIntPair::single(5))), &mut single_rng),
+            105
+        );
+        assert_eq!(
+            single_rng.native_state_hex(),
+            stock_rng.native_state_hex(),
+            "a single value spends only the stock draw"
+        );
+
+        let mut range_rng = SimRng::new(31);
+        let rof = get_rof(
+            &query(Some(PartialIntPair {
+                low: 1,
+                high: 5,
+                values: 2,
+            })),
+            &mut range_rng,
+        );
+        let mut expected_rng = SimRng::new(31);
+        expected_rng.next_range_u32_inclusive(0, 2);
+        let expected_jitter = expected_rng.next_range_i32_inclusive(1, 5);
+        assert_eq!(rof, 100 + expected_jitter);
+        assert_eq!(
+            range_rng.native_state_hex(),
+            expected_rng.native_state_hex(),
+            "a range draws once more after the stock draw"
+        );
     }
 }

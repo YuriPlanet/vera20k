@@ -4,6 +4,7 @@ import {
   type LocalMapEntry,
 } from "../backend/tauriBridge";
 import { openColorPickerMenu } from "../features/colorPicker";
+import { skirmishSidePools } from "../features/skirmishCountries";
 import { currentDefaults, offlineCheats } from "../state/matchDefaults";
 import { renderRuleSummary } from '../features/ruleSummary';
 import { playText } from "../features/playText";
@@ -23,7 +24,7 @@ import {
   type SeatCounts,
   type SpawnPoint,
   type TeamSeatView,
-  type TeamToolId,
+  type SkirmishTeamToolId,
 } from "../features/teamTools";
 import { scheduleSkirmishPersist } from "../state/persistence";
 import { L, esc, state, tr } from "../state/store";
@@ -58,7 +59,7 @@ export interface SkirmishViewContext {
   getPreflightBannerHandlers: () => PreflightBannerHandlers;
   addSkirmishAiToTeam: (teamIdx: number, maxSeats: number, difficulty?: AiDifficultyCode) => void;
   applySkirmishSeatAction: (action: SeatActionId, maxSeats: number, mapWaypoints?: number) => void;
-  applySkirmishTeamTool: (tool: TeamToolId, maxSeats: number, maxTeams: number, spawns: readonly SpawnPoint[]) => void;
+  applySkirmishTeamTool: (tool: SkirmishTeamToolId, maxSeats: number, maxTeams: number, spawns: readonly SpawnPoint[]) => void;
   openLocalMapLightbox: (entry: LocalMapEntry | null, mapPath: string, preview: HdMapPreview | null) => void;
   openRandomMapModal: (initialShareCode?: string, target?: "skirmish" | "room") => void;
   openSkirmishMapPickerModal: () => void;
@@ -83,6 +84,12 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
   const rTr = tr().room;
   const sk = state.skirmish;
   const countries = getSelectableCountries();
+  const sidePools = skirmishSidePools(state.engine.liveProbeJson?.countries);
+  const countryWidth = sidePools.some((pool) =>
+    pool.indices.length || sk.seats.some((seat) => seat.sideIndex === pool.value)
+  )
+    ? 'sk-country-sides'
+    : 'w-24 xl:w-28';
   const colors = getSelectableColors();
   const modes = state.engine.liveProbeJson?.game_modes?.length
     ? state.engine.liveProbeJson.game_modes
@@ -222,7 +229,10 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
             ${renderNameSizedSelectHtml(
               'sk-team-menu',
               tr().teamTools.quickTeamSetup,
-              renderTeamMenuOptionsHtml(skSeatViews, false, isFfaMode ? 0 : maxTeams, true)
+              renderTeamMenuOptionsHtml(skSeatViews, false, isFfaMode ? 0 : maxTeams, true, {
+                picks: sk.seats.map((seat) => seat.start),
+                spawns: hdForMap?.markers ?? [],
+              })
             )}
             ${renderNameSizedSelectHtml('sk-seat-menu', tr().teamTools.bulkSeatActions, renderSeatMenuOptionsHtml(skSeatCounts, skExtraSeatActions))}
           </div>
@@ -276,6 +286,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
                               seat.sideIndex < 0
                                 ? null
                                 : countries.find((c) => c.index === seat.sideIndex) || null;
+                            const pickedSide = sidePools.find((pool) => pool.value === seat.sideIndex);
                             const seatFlagCode = resolveSkirmishCountryFlag(matchedCountry);
                             const seatFlagHtml = renderFlagSvg(seatFlagCode, {
                               width: 18,
@@ -283,8 +294,13 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
                             });
                             return `<span class="inline-flex items-center gap-1.5 shrink-0">
                               <span data-sk-country-flag="${safeSkSeatId}" class="inline-flex items-center justify-center w-[18px] shrink-0">${seatFlagHtml}</span>
-                              <select data-sk-country="${safeSkSeatId}" class="inline-select h-6 pl-2 text-[13px] w-24 xl:w-28 cursor-pointer">
-                                <option value="-1" data-flag="random" ${!matchedCountry ? 'selected' : ''}>${esc(tr().countries.Random || 'Random')}</option>
+                              <select data-sk-country="${safeSkSeatId}" class="inline-select h-6 pl-2 text-[13px] ${countryWidth} cursor-pointer">
+                                <option value="-1" data-flag="random" ${!matchedCountry && !pickedSide ? 'selected' : ''}>${esc(tr().countries.Random || 'Random')}</option>
+                                ${sidePools.map((pool) => {
+                                  const selected = pickedSide === pool;
+                                  if (!selected && !pool.indices.length) return '';
+                                  return `<option value="${pool.value}" data-flag="random" ${selected ? 'selected' : ''} ${pool.indices.length ? '' : 'disabled'}>${esc(tr().countries[pool.label])}</option>`;
+                                }).join('')}
                                 ${countries
                                   .map((c) => {
                                     const fl = resolveSkirmishCountryFlag(c);
@@ -557,7 +573,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
   });
   document.getElementById('sk-team-menu')?.addEventListener('change', (e) => {
     const sel = e.target as HTMLSelectElement;
-    const val = sel.value as TeamToolId | '';
+    const val = sel.value as SkirmishTeamToolId | '';
     sel.value = '';
     if (val) {
       applySkirmishTeamTool(val, mapWaypoints, isFfaMode ? 0 : maxTeams, hdForMap?.markers ?? []);
@@ -595,7 +611,9 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
     };
   });
   stage.querySelectorAll<HTMLSelectElement>('[data-sk-country]').forEach((el) => {
+    el.title = el.selectedOptions[0]?.textContent ?? '';
     el.onchange = () => {
+      el.title = el.selectedOptions[0]?.textContent ?? '';
       const s = sk.seats.find((x) => x.id === el.dataset.skCountry);
       if (s) {
         s.sideIndex = Number(el.value);

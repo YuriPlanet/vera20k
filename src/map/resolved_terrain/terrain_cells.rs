@@ -14,7 +14,132 @@
 use std::ops::{Index, IndexMut};
 
 use super::ResolvedTerrainCell;
+use crate::map::bridge_facts::{BRIDGE_FLAG_ANCHOR_SELF, BRIDGE_FLAG_STRUCTURAL};
+use crate::rules::terrain_rules::LandType;
 use crate::util::synced::ChunkedVec;
+
+/// Bridge flag mask covering every flag that can alter cliff or bridge-deck
+/// height checks in line-of-fire and range queries.
+const BRIDGE_HEIGHT_FLAGS: u32 = BRIDGE_FLAG_STRUCTURAL | BRIDGE_FLAG_ANCHOR_SELF;
+
+/// Monotonic whole-grid summary maintained alongside [`TerrainCells::hot`].
+///
+/// Whenever `TerrainCells::hot_fast_valid` is true, this summary is a sound
+/// superset of every cell in the grid (exact after construction or full
+/// `refresh_hot`, and monotonically widened by incremental/shadow updates).
+/// When `hot_fast_valid` is false, readers receive [`Self::CONSERVATIVE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TerrainSummary {
+    pub has_water: bool,
+    pub any_slope: bool,
+    pub any_bridge_height_flag: bool,
+    pub min_level_signed: i8,
+    pub max_level_signed: i8,
+    pub min_level_unsigned: u8,
+    pub max_level_unsigned: u8,
+    pub empty: bool,
+}
+
+impl TerrainSummary {
+    pub const EMPTY: Self = Self {
+        has_water: false,
+        any_slope: false,
+        any_bridge_height_flag: false,
+        min_level_signed: i8::MAX,
+        max_level_signed: i8::MIN,
+        min_level_unsigned: u8::MAX,
+        max_level_unsigned: u8::MIN,
+        empty: true,
+    };
+
+    pub const CONSERVATIVE: Self = Self {
+        has_water: true,
+        any_slope: true,
+        any_bridge_height_flag: true,
+        min_level_signed: i8::MIN,
+        max_level_signed: i8::MAX,
+        min_level_unsigned: 0,
+        max_level_unsigned: u8::MAX,
+        empty: false,
+    };
+
+    #[inline]
+    pub fn include(&mut self, cell: HotTerrainCell) {
+        if cell.land_type == LandType::Water.as_index() {
+            self.has_water = true;
+        }
+        if cell.slope_type != 0 {
+            self.any_slope = true;
+        }
+        if (cell.raw_flags & BRIDGE_HEIGHT_FLAGS) != 0 {
+            self.any_bridge_height_flag = true;
+        }
+        let signed = cell.level as i8;
+        if self.empty {
+            self.min_level_signed = signed;
+            self.max_level_signed = signed;
+            self.min_level_unsigned = cell.level;
+            self.max_level_unsigned = cell.level;
+            self.empty = false;
+        } else {
+            self.min_level_signed = self.min_level_signed.min(signed);
+            self.max_level_signed = self.max_level_signed.max(signed);
+            self.min_level_unsigned = self.min_level_unsigned.min(cell.level);
+            self.max_level_unsigned = self.max_level_unsigned.max(cell.level);
+        }
+    }
+
+    #[inline]
+    pub fn merge(&mut self, other: Self) {
+        if other.empty {
+            return;
+        }
+        if self.empty {
+            *self = other;
+            return;
+        }
+        self.has_water |= other.has_water;
+        self.any_slope |= other.any_slope;
+        self.any_bridge_height_flag |= other.any_bridge_height_flag;
+        self.min_level_signed = self.min_level_signed.min(other.min_level_signed);
+        self.max_level_signed = self.max_level_signed.max(other.max_level_signed);
+        self.min_level_unsigned = self.min_level_unsigned.min(other.min_level_unsigned);
+        self.max_level_unsigned = self.max_level_unsigned.max(other.max_level_unsigned);
+    }
+
+    /// Single level shared by every cell when the grid is non-empty and has no
+    /// sloped cells.
+    #[inline]
+    pub const fn uniform_flat_level(&self) -> Option<u8> {
+        if !self.empty && !self.any_slope && self.min_level_unsigned == self.max_level_unsigned {
+            Some(self.min_level_unsigned)
+        } else {
+            None
+        }
+    }
+
+    /// True when no pair of cells in the grid can satisfy a cliff step (`>= 4`
+    /// levels) under either signed or unsigned level rules, and no cell has a
+    /// bridge-deck height flag.
+    #[inline]
+    pub const fn no_cliffs(&self) -> bool {
+        if self.any_bridge_height_flag {
+            return false;
+        }
+        if self.empty {
+            return true;
+        }
+        (self.max_level_signed as i32 - self.min_level_signed as i32) < 4
+            && (self.max_level_unsigned as i32 - self.min_level_unsigned as i32) < 4
+    }
+
+    /// True when every cell shares one flat level with zero slopes and zero
+    /// bridge-deck height flags.
+    #[inline]
+    pub const fn uniform_flat_no_cliffs(&self) -> bool {
+        self.uniform_flat_level().is_some() && !self.any_bridge_height_flag
+    }
+}
 
 /// Dense 8-byte per-cell hot terrain column (level, slope, land, zone, raw
 /// bridge flags). Keeps hot ground-height, bridge-flag, and `PlainCell` reads
@@ -49,6 +174,8 @@ pub struct TerrainCells {
     cells: ChunkedVec<ResolvedTerrainCell>,
     /// Dense 8-byte hot column kept in sync with `cells` outside active shadows.
     hot: Vec<HotTerrainCell>,
+    /// Maintained whole-grid summary valid whenever `hot_fast_valid` is true.
+    summary: TerrainSummary,
     /// True iff `shadow.is_none() && !hot_all_dirty && hot_dirty_indices.is_empty()`.
     /// Lets `hot_cell` dispatch to a single branch + indexed load in hot loops.
     hot_fast_valid: bool,
@@ -60,6 +187,9 @@ pub struct TerrainCells {
     hot_dirty_indices: Vec<usize>,
     /// The recalc's private copy of one cell, by index.
     shadow: Option<(usize, ResolvedTerrainCell)>,
+    /// Lock-free per-cell memo of `recalc_resident_bridge_cell_is_noop`.
+    /// Transient and never synced or cloned; cleared on any terrain cell write.
+    recalc_noop_memo: super::recalc_catalog::RecalcNoopMemo,
 }
 
 impl Default for TerrainCells {
@@ -67,29 +197,52 @@ impl Default for TerrainCells {
         Self {
             cells: ChunkedVec::new(),
             hot: Vec::new(),
+            summary: TerrainSummary::EMPTY,
             hot_fast_valid: true,
             hot_all_dirty: false,
             hot_dirty_indices: Vec::new(),
             shadow: None,
+            recalc_noop_memo: super::recalc_catalog::RecalcNoopMemo::default(),
         }
     }
 }
 
 impl TerrainCells {
     pub(super) fn new(cells: Vec<ResolvedTerrainCell>) -> Self {
-        let hot = cells.iter().map(HotTerrainCell::of).collect();
+        let mut hot = Vec::with_capacity(cells.len());
+        let mut summary = TerrainSummary::EMPTY;
+        for cell in &cells {
+            let entry = HotTerrainCell::of(cell);
+            summary.include(entry);
+            hot.push(entry);
+        }
         Self {
             cells: cells.into(),
             hot,
+            summary,
             hot_fast_valid: true,
             hot_all_dirty: false,
             hot_dirty_indices: Vec::new(),
             shadow: None,
+            recalc_noop_memo: super::recalc_catalog::RecalcNoopMemo::default(),
+        }
+    }
+
+    /// Sound whole-grid summary: O(1) read of the maintained summary when
+    /// `hot_fast_valid` is true, or conservative fallback while unrefreshed
+    /// direct mutations or an active shadow exist.
+    #[inline]
+    pub(super) fn summary(&self) -> TerrainSummary {
+        if self.hot_fast_valid {
+            self.summary
+        } else {
+            TerrainSummary::CONSERVATIVE
         }
     }
 
     #[inline]
     fn mark_hot_dirty(&mut self, index: usize) {
+        self.recalc_noop_memo.clear();
         self.hot_fast_valid = false;
         if self.hot_all_dirty {
             return;
@@ -148,23 +301,43 @@ impl TerrainCells {
     /// Re-mirror any cells mutated directly outside a shadow into `hot`.
     pub(super) fn refresh_hot(&mut self) {
         if self.hot_all_dirty {
+            let mut summary = TerrainSummary::EMPTY;
             if self.hot.len() == self.cells.len() {
                 for (dst, cell) in self.hot.iter_mut().zip(self.cells.iter()) {
-                    *dst = HotTerrainCell::of(cell);
+                    let entry = HotTerrainCell::of(cell);
+                    summary.include(entry);
+                    *dst = entry;
                 }
             } else {
-                self.hot = self.cells.iter().map(HotTerrainCell::of).collect();
+                self.hot.clear();
+                self.hot.reserve(self.cells.len());
+                for cell in self.cells.iter() {
+                    let entry = HotTerrainCell::of(cell);
+                    summary.include(entry);
+                    self.hot.push(entry);
+                }
             }
+            self.summary = summary;
             self.hot_all_dirty = false;
             self.hot_dirty_indices.clear();
         } else if !self.hot_dirty_indices.is_empty() {
             if self.hot.len() != self.cells.len() {
-                self.hot = self.cells.iter().map(HotTerrainCell::of).collect();
+                let mut summary = TerrainSummary::EMPTY;
+                self.hot.clear();
+                self.hot.reserve(self.cells.len());
+                for cell in self.cells.iter() {
+                    let entry = HotTerrainCell::of(cell);
+                    summary.include(entry);
+                    self.hot.push(entry);
+                }
+                self.summary = summary;
                 self.hot_dirty_indices.clear();
             } else {
                 for index in self.hot_dirty_indices.drain(..) {
                     if let Some(cell) = self.cells.get(index) {
-                        self.hot[index] = HotTerrainCell::of(cell);
+                        let entry = HotTerrainCell::of(cell);
+                        self.hot[index] = entry;
+                        self.summary.include(entry);
                     }
                 }
             }
@@ -180,6 +353,16 @@ impl TerrainCells {
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.cells.is_empty()
+    }
+
+    #[inline]
+    pub(super) fn recalc_noop_memo(&self) -> &super::recalc_catalog::RecalcNoopMemo {
+        &self.recalc_noop_memo
+    }
+
+    #[inline]
+    pub(super) fn clear_recalc_noop_memo(&mut self) {
+        self.recalc_noop_memo.clear();
     }
 
     pub(super) fn writes(&self) -> u64 {
@@ -212,6 +395,7 @@ impl TerrainCells {
     /// A write still copies only the chunk it lands in.
     pub(super) fn all_mut(&mut self) -> &mut ChunkedVec<ResolvedTerrainCell> {
         debug_assert!(self.shadow.is_none(), "whole-grid write inside a recalc");
+        self.recalc_noop_memo.clear();
         self.hot_fast_valid = false;
         self.hot_all_dirty = true;
         self.hot_dirty_indices.clear();
@@ -259,12 +443,14 @@ impl TerrainCells {
                 "a recalc wrote a field recalc_fields_eq does not compare"
             );
             if !unchanged {
+                self.recalc_noop_memo.clear();
                 let hot_entry = HotTerrainCell::of(&cell);
                 self.cells[index] = cell;
                 published = true;
                 if let Some(dst) = self.hot.get_mut(index) {
                     *dst = hot_entry;
                 }
+                self.summary.include(hot_entry);
             }
         }
         self.hot_fast_valid = !self.hot_all_dirty && self.hot_dirty_indices.is_empty();
@@ -282,17 +468,26 @@ impl TerrainCells {
         mirror.refresh_hot();
         let src_hot = &self.hot;
         let dst_hot = &mut mirror.hot;
+        let mut replaced_all = false;
+        let mut synced_ranges = false;
         self.cells.sync_into_ranges(&mut mirror.cells, |range| {
-            if range.start == 0 && range.end == src_hot.len() {
+            synced_ranges = true;
+            if (range.start == 0 && range.end == src_hot.len()) || dst_hot.len() != src_hot.len() {
                 dst_hot.clone_from(src_hot);
-            } else if dst_hot.len() != src_hot.len() {
-                dst_hot.clone_from(src_hot);
+                replaced_all = true;
             } else {
                 dst_hot[range.clone()].copy_from_slice(&src_hot[range]);
             }
         });
         mirror.shadow = None;
         mirror.hot_fast_valid = true;
+        if replaced_all {
+            mirror.recalc_noop_memo.clear();
+            mirror.summary = self.summary;
+        } else if synced_ranges {
+            mirror.recalc_noop_memo.clear();
+            mirror.summary.merge(self.summary);
+        }
     }
 }
 
@@ -318,6 +513,7 @@ pub(super) fn recalc_fields_eq(a: &ResolvedTerrainCell, b: &ResolvedTerrainCell)
         variant: _,
         terrain_object_blocks: _,
         terrain_object_occupation: _,
+        terrain_object_minimap_color: _,
         bridge_facts: _,
         radar_left: _,
         radar_right: _,
@@ -584,5 +780,50 @@ mod tests {
         live.end_shadow();
         assert_eq!(live.hot_cell(25).level, 8);
         assert_eq!(live.hot_cell(26).level, 5);
+    }
+
+    #[test]
+    fn terrain_summary_tracks_water_flat_and_cliff_invariants() {
+        let mut live = cells();
+        let s = live.summary();
+        assert!(!s.has_water);
+        assert_eq!(s.uniform_flat_level(), Some(0));
+        assert!(s.uniform_flat_no_cliffs());
+        assert!(s.no_cliffs());
+
+        // Shadow write adding a small elevation change (< 4) breaks flat, keeps no_cliffs.
+        live.begin_shadow(5);
+        // Mid-shadow reads conservative fallback.
+        assert!(live.summary().has_water);
+        assert!(!live.summary().no_cliffs());
+        live[5].level = 3;
+        live.end_shadow();
+        let s = live.summary();
+        assert!(!s.has_water);
+        assert_eq!(s.uniform_flat_level(), None);
+        assert!(!s.uniform_flat_no_cliffs());
+        assert!(s.no_cliffs());
+
+        // Raising a cell to level 4 breaks no_cliffs (4 - 0 >= 4).
+        live.begin_shadow(6);
+        live[6].level = 4;
+        live.end_shadow();
+        assert!(!live.summary().no_cliffs());
+        assert!(!live.summary().has_water);
+
+        // Direct write sets hot_fast_valid = false -> conservative until refresh_hot.
+        live[10].land_type = LandType::Water.as_index();
+        assert!(live.summary().has_water);
+        live.refresh_hot();
+        assert!(live.summary().has_water);
+
+        // Structural bridge flag breaks uniform_flat_no_cliffs and no_cliffs.
+        let mut flat = cells();
+        flat[2].bridge_facts.raw_flags = BRIDGE_FLAG_STRUCTURAL;
+        assert!(!flat.summary().no_cliffs());
+        flat.refresh_hot();
+        assert!(!flat.summary().no_cliffs());
+        assert!(!flat.summary().uniform_flat_no_cliffs());
+        assert_eq!(flat.summary().uniform_flat_level(), Some(0));
     }
 }

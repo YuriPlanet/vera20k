@@ -14,9 +14,9 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::economy::Economy;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
-use vera20k_sim_world::sim::snapshot::retired_driver::{Discarded, SavedDriverPolicy};
 use crate::sim::timer::CdTimer;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
+use vera20k_sim_world::sim::snapshot::retired_driver::{Discarded, SavedDriverPolicy};
 
 /// Native per-house AI difficulty index stored by `HouseClass`.
 ///
@@ -1406,12 +1406,26 @@ impl HouseState {
     }
 
     /// The House factors TechnoType `Cost_Of` (`0x00711F00`) reads: its
-    /// country's `Cost*Mult=` and its FactoryPlant products.
+    /// country's `Cost*Mult=` and its FactoryPlant products. The restricted
+    /// plant factor is neutral until a target type resolves it.
     pub fn cost_factors(&self) -> crate::rules::ruleset::HouseCostFactors {
         crate::rules::ruleset::HouseCostFactors {
             country: self.country_cost_mults.0,
             factory_plant: self.base_projection.factory_plant_factors(),
+            restricted_factory_plant: crate::util::native_x87::NativeF32Bits::ONE,
         }
+    }
+
+    /// [`Self::cost_factors`] with the Phobos restricted-plant factor for
+    /// `object`: the target-type-dependent half of `Cost_Of` (`0x711F39`).
+    pub(crate) fn cost_factors_for(
+        &self,
+        object: &crate::rules::object_type::ObjectType,
+    ) -> crate::rules::ruleset::HouseCostFactors {
+        let mut factors = self.cost_factors();
+        factors.restricted_factory_plant =
+            self.base_projection.restricted_factory_plant_factor(object);
+        factors
     }
 
     // ---- Sub-owners: their own operations carry the rules ----------------
@@ -1752,7 +1766,7 @@ impl HouseState {
     }
 
     /// Whether VERA AI's commander owns this house's unit orders and suppresses
-    /// native computer auto-hijacks (`RespondToBaseAttack` and idle `AreaGuard`).
+    /// automatic base responses, idle patrols and stock MCV regroups.
     pub(crate) fn commander_controls_units(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
         self.plays_commander()
             && self
@@ -3003,21 +3017,22 @@ impl HouseState {
         }
     }
 
-    /// Lend the spatial threat grid out, leaving none
-    /// ([`crate::sim::house_threat::HouseSpatialThreat::none`]).
-    pub(crate) fn take_spatial_threat(&mut self) -> crate::sim::house_threat::HouseSpatialThreat {
-        std::mem::replace(
+    /// A frame needs the commander seat and house rules. The enemy
+    /// observations and threat plane stay with the live simulation.
+    pub(crate) fn presentation_copy(&mut self) -> Self {
+        let grid = std::mem::replace(
             &mut self.spatial_threat,
             crate::sim::house_threat::HouseSpatialThreat::none(),
-        )
-    }
-
-    /// Give back the grid [`Self::take_spatial_threat`] lent out.
-    pub(crate) fn restore_spatial_threat(
-        &mut self,
-        grid: crate::sim::house_threat::HouseSpatialThreat,
-    ) {
+        );
+        let memory = self
+            .vera_commander_mut()
+            .map(|ai| std::mem::take(&mut ai.memory));
+        let copy = self.clone();
+        if let Some(memory) = memory {
+            self.vera_commander_mut().expect("same commander").memory = memory;
+        }
         self.spatial_threat = grid;
+        copy
     }
 
     pub(crate) fn configure_spatial_threat_grid(&mut self, grid: crate::map::cell_index::CellGrid) {
@@ -3055,6 +3070,16 @@ impl HouseState {
     /// skipped ([`crate::sim::house_threat::HouseSpatialThreat`]'s `adjust`).
     pub fn adjust_spatial_threat(&mut self, cell: (i16, i16), delta: i32, ares: bool) {
         self.spatial_threat.adjust(cell, delta, ares);
+        self.spatial_threat_generation = self.spatial_threat_generation.wrapping_add(1);
+    }
+
+    /// [`Self::adjust_spatial_threat`] with the per-cell kernel shared across
+    /// all receiver Houses of one publication.
+    pub(crate) fn adjust_spatial_threat_with_kernel(
+        &mut self,
+        kernel: &crate::sim::house_threat::ThreatAdjustKernel,
+    ) {
+        self.spatial_threat.apply_kernel(kernel);
         self.spatial_threat_generation = self.spatial_threat_generation.wrapping_add(1);
     }
 
@@ -3711,10 +3736,12 @@ pub struct MatchStatistics {
 mod statistics_tests;
 
 impl MatchStatistics {
+    #[cfg(any(test, feature = "test-support"))]
     pub const fn units_killed(&self) -> u32 {
         self.units_killed
     }
 
+    #[cfg(test)]
     pub const fn buildings_killed(&self) -> u32 {
         self.buildings_killed
     }
@@ -4723,5 +4750,14 @@ impl HouseState {
     /// [`Self::set_ai_triggers_active`] for a fixture's house.
     pub fn set_ai_triggers_active_for_test(&mut self, active: bool) {
         self.set_ai_triggers_active(active)
+    }
+}
+
+impl crate::rules::ruleset::HouseCostFactorSource for HouseState {
+    fn factors_for(
+        &self,
+        object: &crate::rules::object_type::ObjectType,
+    ) -> crate::rules::ruleset::HouseCostFactors {
+        self.cost_factors_for(object)
     }
 }

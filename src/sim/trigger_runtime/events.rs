@@ -97,7 +97,7 @@ pub(super) fn has_occurred(
     // The definition is read in place: every predicate below reads
     // through `&self`, and the one write (the entered-House arm's
     // retained Event+54) follows its last read of the condition.
-    let condition = &triggers.definitions.trigger_types[type_index].events[ordinal].condition;
+    let condition = &triggers.definitions.event(type_index, ordinal).condition;
     // Ares 3.0 TEventExt::HasOccured (1004F7A0, hook 0x71E949) answers
     // its own kinds before the stock switch.
     let ares = rules.ares_form();
@@ -363,8 +363,9 @@ pub(super) fn has_occurred(
             if condition.value != -1 && selected_house != Some(owner) {
                 return false;
             }
-            triggers.definitions.trigger_types[type_index].events[ordinal].retained_house =
-                Some(owner);
+            triggers
+                .definitions
+                .retain_house(type_index, ordinal, Some(owner));
             *persistence = true;
             true
         }
@@ -727,14 +728,12 @@ pub(super) fn register_live_trigger_event(
     let incoming_house = resolve_trigger_house(
         interner,
         houses,
-        triggers.definitions.trigger_types[type_index]
-            .owner
-            .as_deref(),
+        triggers.tables().trigger_types[type_index].owner.as_deref(),
         rules,
     );
     let mut result = true;
     if !input.force {
-        let count = triggers.definitions.trigger_types[type_index].events.len();
+        let count = triggers.tables().trigger_types[type_index].events.len();
         for ordinal in 0..count {
             let bit = 1u32.wrapping_shl(ordinal as u32);
             let completed = triggers
@@ -776,7 +775,9 @@ pub(super) fn register_live_trigger_event(
                     result = false;
                     continue;
                 }
-                let kind = triggers.definitions.trigger_types[type_index].events[ordinal]
+                let kind = triggers
+                    .definitions
+                    .event(type_index, ordinal)
                     .condition
                     .kind;
                 //726564..726582 uses the current mutable flag, then BOTH
@@ -822,8 +823,10 @@ pub(super) fn register_live_trigger_event(
             }
             //726584 forwards shared TEvent+54 even for an already latched
             //node. Null never clears the Live+2C retained House.
-            if let Some(house) =
-                triggers.definitions.trigger_types[type_index].events[ordinal].retained_house
+            if let Some(house) = triggers
+                .definitions
+                .event(type_index, ordinal)
+                .retained_house
             {
                 triggers.triggers[index]
                     .as_mut()

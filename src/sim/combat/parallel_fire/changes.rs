@@ -6,12 +6,12 @@
 //! Each local plan lives only until the worker has emitted its changes.
 //! Clocks and unchanged infantry sleep decisions take one bit each. Only
 //! a change of action, aim or special state needs an individual record.
-//! Hand-outs that feed the entity journals stay in candidate order, as
-//! do sound calls, Gattling updates and deferred visits within each phase.
+//! Consume the page masks in actor order. The entity store records
+//! each write as it happens, including repeated visits to the same slot.
 
 use super::{
     FireAnswer, FireAnswers, GattlingTail, MoveCandidate, MoveSoundPlan, PostMovePlan,
-    PostTurnPlan, PureFacingWrite,
+    PostTurnPlan, PreparedShot, PureFacingWrite,
 };
 use crate::map::resolved_terrain::{DetachedRun, SharedCellDummy};
 use crate::sim::entity_store::EntityStore;
@@ -31,18 +31,28 @@ fn members(mut mask: Mask) -> impl Iterator<Item = usize> {
     })
 }
 
-pub(crate) struct Batch(Vec<Page>);
+#[derive(Default)]
+pub(crate) struct Batch {
+    pages: Vec<Page>,
+    deferred: Vec<Deferred>,
+}
 
 #[derive(Default)]
 struct Page {
+    page_idx: usize,
     bodies: Mask,
-    countdowns: Vec<(u8, i32)>,
-    sounds: Vec<(usize, u32)>,
+    /// Members whose moving sound's countdown is updated, one entry each in
+    /// `countdowns`, in member order.
+    counts: Mask,
+    countdowns: Vec<i32>,
+    sounds: Vec<(usize, MoveSoundPlan)>,
     pure: Mask,
     turrets: Mask,
     clear_sleep: Mask,
     edits: Mask,
     infantry: Mask,
+    /// Pure infantrymen whose turn sets their team's leaving-map byte.
+    latches: Mask,
     actions: Vec<Action>,
     units: Vec<Unit>,
     tails: Vec<GattlingTail>,
@@ -66,37 +76,63 @@ struct Unit {
     jumpjet: Option<u16>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Deferred {
     pub(crate) index: usize,
     pub(crate) survived: bool,
     pub(crate) answer: Option<FireAnswer>,
+    pub(crate) prepared: Option<Box<PreparedShot>>,
 }
 
 impl Page {
+    fn new(page_idx: usize) -> Self {
+        Self {
+            page_idx,
+            ..Self::default()
+        }
+    }
+
+    fn clear(&mut self) {
+        self.bodies = 0;
+        self.counts = 0;
+        self.countdowns.clear();
+        self.sounds.clear();
+        self.pure = 0;
+        self.turrets = 0;
+        self.clear_sleep = 0;
+        self.edits = 0;
+        self.infantry = 0;
+        self.latches = 0;
+        self.actions.clear();
+        self.units.clear();
+        self.tails.clear();
+        self.deferred.clear();
+        self.loops = 0;
+        self.blocked = 0;
+        self.disguisers = 0;
+    }
     #[inline]
     fn push(
         &mut self,
-        entities: &EntityStore,
         index: usize,
         candidate: MoveCandidate,
-        motion: PostMovePlan,
+        motion: Option<PostMovePlan>,
         turn: PostTurnPlan,
     ) {
         let local = index % WIDTH;
         let bit = 1 << local;
-        if let Some(slot) = motion.slot {
+        if let Some(motion) = motion {
             if motion.body_frame_due {
                 self.bodies |= bit;
             }
             match motion.move_sound {
                 MoveSoundPlan::NoOp => {}
-                MoveSoundPlan::UpdateCountdown(count) => self.countdowns.push((local as u8, count)),
-                MoveSoundPlan::RunFull => {
-                    let before = candidate
-                        .body_frame_before_process
-                        .unwrap_or_else(|| entities.body_frame_counter_at(slot).get());
-                    self.sounds.push((index, before));
+                MoveSoundPlan::UpdateCountdown(count) => {
+                    self.counts |= bit;
+                    self.countdowns.push(count);
+                }
+                edge @ (MoveSoundPlan::Start | MoveSoundPlan::Release) => {
+                    self.sounds.push((index, edge))
                 }
             }
         }
@@ -137,10 +173,14 @@ impl Page {
                 sleep,
                 loop_over,
                 blocked,
+                latch_team,
                 ..
             } => {
                 self.loops += u8::from(loop_over);
                 self.blocked += u8::from(blocked);
+                if latch_team {
+                    self.latches |= bit;
+                }
                 if decrement_fear
                     || clear_firing_latch
                     || snap_facing.is_some()
@@ -160,14 +200,21 @@ impl Page {
                     self.clear_sleep |= bit;
                 }
             }
-            PostTurnPlan::Deferred | PostTurnPlan::DeferredFire(_) => {
+            PostTurnPlan::Deferred
+            | PostTurnPlan::DeferredFire(_)
+            | PostTurnPlan::DeferredPrepared(..) => {
+                let (answer, prepared) = match turn {
+                    PostTurnPlan::DeferredFire(answer) => (Some(answer), None),
+                    PostTurnPlan::DeferredPrepared(answer, prepared) => {
+                        (Some(answer), Some(prepared))
+                    }
+                    _ => (None, None),
+                };
                 self.deferred.push(Deferred {
                     index,
-                    survived: motion.slot.is_some(),
-                    answer: match turn {
-                        PostTurnPlan::DeferredFire(answer) => Some(answer),
-                        _ => None,
-                    },
+                    survived: motion.is_some(),
+                    answer,
+                    prepared,
                 });
                 return;
             }
@@ -229,50 +276,61 @@ impl Page {
         }
         debug_assert!(actions.next().is_none() && units.next().is_none());
     }
+
 }
 
 impl Batch {
-    pub(super) fn build(
-        entities: &EntityStore,
+    pub(super) fn build_into(
+        &mut self,
         candidates: &[MoveCandidate],
         dummy: &SharedCellDummy,
-        plan: impl Fn(&mut DetachedRun, usize) -> (PostMovePlan, PostTurnPlan) + Sync,
-    ) -> Self {
-        Self(crate::sim::parallel::map_indices_with_worker_init(
-            candidates.len().div_ceil(WIDTH),
-            || dummy.detach(),
-            |detached, page| {
-                let start = page * WIDTH;
-                let end = (start + WIDTH).min(candidates.len());
-                let mut out = Page::default();
-                for index in start..end {
-                    let (motion, turn) = plan(detached, index);
-                    out.push(entities, index, candidates[index], motion, turn);
-                }
-                out
-            },
-        ))
+        plan: impl Fn(&mut DetachedRun, usize) -> (Option<PostMovePlan>, PostTurnPlan) + Sync,
+    ) {
+        let count = candidates.len();
+        let needed = count.div_ceil(WIDTH);
+        self.pages.truncate(needed);
+        self.pages.extend((self.pages.len()..needed).map(Page::new));
+        crate::sim::parallel::for_each_mut(&mut self.pages, |out| {
+            out.clear();
+            let start = out.page_idx * WIDTH;
+            let end = (start + WIDTH).min(count);
+            let mut detached = dummy.detach();
+            for index in start..end {
+                let (motion, turn) = plan(&mut detached, index);
+                out.push(index, candidates[index], motion, turn);
+            }
+        });
     }
 
+    #[cfg(test)]
+    pub(super) fn build(
+        candidates: &[MoveCandidate],
+        dummy: &SharedCellDummy,
+        plan: impl Fn(&mut DetachedRun, usize) -> (Option<PostMovePlan>, PostTurnPlan) + Sync,
+    ) -> Self {
+        let mut batch = Self::default();
+        batch.build_into(candidates, dummy, plan);
+        batch
+    }
+
+    /// Apply the motion clocks before delivering sounds.
     pub(crate) fn apply_motion(&self, entities: &mut EntityStore, candidates: &[MoveCandidate]) {
-        for (page, actors) in self.0.iter().zip(candidates.chunks(WIDTH)) {
+        for (page, actors) in self.pages.iter().zip(candidates.chunks(WIDTH)) {
             for offset in members(page.bodies) {
                 let c = actors[offset];
-                if let Some(counter) = entities.body_frame_counter_mut_at_slot(c.slot, c.id) {
-                    crate::sim::animation::tick_foot_body_frame_counter(counter, true);
-                }
+                entities.advance_body_frame_at(c.slot, c.id);
             }
-            for &(offset, count) in &page.countdowns {
-                let c = actors[usize::from(offset)];
-                if let Some(state) = entities.move_sound_mut_at_slot(c.slot, c.id) {
-                    state.update_countdown(count);
-                }
+            for (offset, &count) in members(page.counts).zip(&page.countdowns) {
+                let c = actors[offset];
+                entities.update_move_sound_countdown_at(c.slot, c.id, count);
             }
         }
     }
 
-    pub(crate) fn sounds(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
-        self.0.iter().flat_map(|page| page.sounds.iter().copied())
+    pub(crate) fn sounds(&self) -> impl Iterator<Item = (usize, MoveSoundPlan)> + '_ {
+        self.pages
+            .iter()
+            .flat_map(|page| page.sounds.iter().copied())
     }
 
     pub(crate) fn apply_turns(
@@ -283,41 +341,92 @@ impl Batch {
         sleep: bool,
         answers: &mut FireAnswers,
     ) {
-        for (page, actors) in self.0.iter().zip(candidates.chunks(WIDTH)) {
+        for (page, actors) in self.pages.iter().zip(candidates.chunks(WIDTH)) {
             answers.finished_loops += u64::from(page.loops);
             answers.blocked_men += u64::from(page.blocked);
             answers.disguisers += u64::from(page.disguisers);
-            answers.note_gattling_tails(&page.tails);
+            answers.team_latches += u64::from(page.latches.count_ones());
+            if !page.tails.is_empty() {
+                answers.note_gattling_tails(&page.tails);
+            }
             page.apply_turns(entities, actors, frame, sleep);
         }
     }
 
     pub(crate) fn tails(&self) -> impl Iterator<Item = GattlingTail> + '_ {
-        self.0.iter().flat_map(|page| page.tails.iter().copied())
+        self.pages
+            .iter()
+            .flat_map(|page| page.tails.iter().copied())
+    }
+
+    /// The pure infantrymen whose turn sets their team's leaving-map byte
+    /// again, in candidate order, for the world caller to latch after the
+    /// pure plans (`PostTurnPlan::PureInfantry::latch_team`).
+    pub(crate) fn team_latches<'a>(
+        &'a self,
+        candidates: &'a [MoveCandidate],
+    ) -> impl Iterator<Item = u64> + 'a {
+        self.pages
+            .iter()
+            .zip(candidates.chunks(WIDTH))
+            .flat_map(|(page, actors)| members(page.latches).map(move |offset| actors[offset].id))
     }
 
     pub(crate) fn looping_sounds(&self) -> impl Iterator<Item = usize> + '_ {
-        self.0.iter().enumerate().flat_map(|(page, changes)| {
+        self.pages.iter().enumerate().flat_map(|(page, changes)| {
             members(changes.pure).map(move |offset| page * WIDTH + offset)
         })
     }
 
-    /// The ordered firing visits need lookahead for prefetch. Retain just
-    /// these records when the rest of the batch is released.
-    pub(crate) fn into_deferred(self) -> Vec<Deferred> {
-        let mut deferred = Vec::with_capacity(self.0.iter().map(|p| p.deferred.len()).sum());
-        for page in self.0 {
-            deferred.extend(page.deferred);
+    /// Flatten each page's deferred firing records into `self.deferred` in
+    /// candidate order while retaining both page and deferred capacities.
+    pub(crate) fn collect_deferred(&mut self) {
+        self.deferred.clear();
+        let total: usize = self.pages.iter().map(|p| p.deferred.len()).sum();
+        self.deferred.reserve(total);
+        for page in &mut self.pages {
+            self.deferred.extend(page.deferred.drain(..));
         }
-        deferred
+    }
+
+    /// Mutable view of the flattened deferred records populated by
+    /// [`Self::collect_deferred`].
+    #[inline]
+    pub(crate) fn deferred_mut(&mut self) -> &mut [Deferred] {
+        &mut self.deferred
     }
 }
 
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod tests {
     use super::*;
-    use crate::sim::combat::gattling::UnitFireOutcome;
+    use crate::sim::combat::fire_error::FireError;
+    use crate::sim::combat::gattling::{GattlingState, UnitFireOutcome, unit_fire_update_tail};
     use crate::sim::movement::parallel_pass::apply_post_move_batch;
+    use crate::sim::rng::SimRng;
+    use crate::sim::world::{FrameChannel, FrameEffects, SimSoundEvent};
+
+    /// What a commit leaves on one object that the pure plans and the
+    /// Gattling tails write, wakes or stamp.
+    fn object_after(entities: &EntityStore, id: u64) -> String {
+        format!(
+            "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {} {}",
+            entities.get(id).map(|entity| *entity.gattling()),
+            entities.body_frame_counter(id),
+            entities.move_sound(id),
+            entities.turret_anim_frame(id),
+            entities.sleeps_until(id),
+            entities.stage(id),
+            entities.body_facing(id),
+            entities.mission(id),
+            entities.written_this_pass(id),
+            entities.is_steady(id),
+        )
+    }
+
+    fn events(sounds: &FrameChannel<SimSoundEvent>) -> Vec<String> {
+        sounds.iter().map(|event| format!("{event:?}")).collect()
+    }
 
     #[test]
     fn mixed_pages_match_individual_commits_and_preserve_event_order() {
@@ -340,22 +449,17 @@ mod tests {
                 )
                 .unwrap();
             let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
-            actors.push(MoveCandidate {
-                id,
-                slot,
-                entered_quiet: false,
-                body_frame_before_process: (index % 3 == 0).then_some(index as u32),
-            });
+            actors.push(MoveCandidate::new(id, slot, false));
             let dead = matches!(index, 0 | 127 | 130 | 256);
-            motions.push(PostMovePlan {
-                slot: (!dead).then_some(slot),
-                body_frame_due: !dead && index % 3 != 0,
+            motions.push((!dead).then_some(PostMovePlan {
+                body_frame_due: index % 3 != 0,
                 move_sound: match index % 4 {
-                    0 => MoveSoundPlan::RunFull,
+                    0 => MoveSoundPlan::Start,
+                    2 => MoveSoundPlan::Release,
                     1 => MoveSoundPlan::UpdateCountdown(index as i32),
                     _ => MoveSoundPlan::NoOp,
                 },
-            });
+            }));
             turns.push(if dead || index % 7 == 0 {
                 PostTurnPlan::Deferred
             } else if infantry {
@@ -368,15 +472,19 @@ mod tests {
                     sleep: (index % 8 == 0).then_some((370, 1)),
                     loop_over: index % 4 == 0,
                     blocked: index % 10 == 0,
+                    latch_team: index % 9 < 2,
                 }
             } else {
+                // A tank's tail makes no stage call and leaves its turret
+                // count alone.
+                let gattling = (index % 5 == 0).then_some(UnitFireOutcome::NoTarget);
                 PostTurnPlan::PureUnit {
                     slot,
                     clear_ion_lift: index % 5 == 0,
                     advance_turret_anim: index % 3 == 0,
                     facing_write: None,
                     jumpjet_facing: None,
-                    gattling: (index % 5 == 0).then_some(UnitFireOutcome::NoTarget),
+                    gattling,
                     disguiser: index % 3 == 1,
                 }
             });
@@ -387,8 +495,9 @@ mod tests {
         );
         let mut original = sim.substrate.entities.clone();
         let mut changed = sim.substrate.entities.clone();
+        let mut batch = Batch::default();
         for frame in 40..43 {
-            let batch = Batch::build(&changed, &actors, &dummy, |_, i| (motions[i], turns[i]));
+            batch.build_into(&actors, &dummy, |_, i| (motions[i], turns[i].clone()));
             let sounds = apply_post_move_batch(&mut original, &actors, &motions);
             batch.apply_motion(&mut changed, &actors);
             assert_eq!(batch.sounds().collect::<Vec<_>>(), sounds);
@@ -403,6 +512,24 @@ mod tests {
             let mut answers = FireAnswers::default();
             batch.apply_turns(&mut changed, &actors, frame, true, &mut answers);
             assert_eq!(batch.tails().collect::<Vec<_>>(), tails);
+            // The team latches, in candidate order across the pages.
+            let latches: Vec<u64> = actors
+                .iter()
+                .zip(&turns)
+                .filter(|(_, turn)| {
+                    matches!(
+                        turn,
+                        PostTurnPlan::PureInfantry {
+                            latch_team: true,
+                            ..
+                        }
+                    )
+                })
+                .map(|(actor, _)| actor.id)
+                .collect();
+            assert!(latches.len() > 2, "pages carry latches");
+            assert_eq!(batch.team_latches(&actors).collect::<Vec<_>>(), latches);
+            assert_eq!(answers.team_latches(), latches.len() as u64);
             assert_eq!(
                 batch
                     .looping_sounds()
@@ -410,32 +537,289 @@ mod tests {
                     .collect::<Vec<_>>(),
                 loops
             );
+            batch.collect_deferred();
             assert_eq!(
                 batch
-                    .into_deferred()
-                    .into_iter()
+                    .deferred_mut()
+                    .iter()
                     .map(|visit| (visit.index, visit.answer, visit.survived))
                     .collect::<Vec<_>>(),
                 deferred
                     .into_iter()
-                    .map(|(i, a)| (i, a, motions[i].slot.is_some()))
+                    .map(|(i, a)| (i, a, motions[i].is_some()))
                     .collect::<Vec<_>>()
             );
+            assert_eq!(original.hand_outs(), changed.hand_outs());
             for actor in &actors {
-                let id = actor.id;
                 assert_eq!(
-                    original.body_frame_counter(id),
-                    changed.body_frame_counter(id)
+                    object_after(&original, actor.id),
+                    object_after(&changed, actor.id)
                 );
-                assert_eq!(original.move_sound(id), changed.move_sound(id));
-                assert_eq!(
-                    original.turret_anim_frame(id),
-                    changed.turret_anim_frame(id)
-                );
-                assert_eq!(original.sleeps_until(id), changed.sleeps_until(id));
-                assert_eq!(original.stage(id), changed.stage(id));
-                assert_eq!(original.body_facing(id), changed.body_facing(id));
             }
+            original.begin_pass();
+            changed.begin_pass();
+        }
+        batch.build_into(&[], &dummy, |_, _| unreachable!());
+        batch.collect_deferred();
+        assert!(batch.deferred_mut().is_empty());
+        assert!(batch.sounds().next().is_none());
+        assert!(batch.tails().next().is_none());
+    }
+
+    /// Compare the page stream with an individual visit, including the
+    /// order of stage changes, sound events and the main RNG.
+    #[test]
+    fn gattling_tails_keep_candidate_order() {
+        let rules = super::super::tests::gattling_rules();
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 2718);
+        let mut actors = Vec::new();
+        for index in 0..(WIDTH + 40) {
+            let name = if index % 4 == 3 { "MTNK" } else { "GATL" };
+            let id = sim
+                .spawn_object(
+                    name,
+                    "Americans",
+                    3 + (index % 25) as u16,
+                    4 + (index / 25) as u16,
+                    0,
+                    &rules,
+                )
+                .unwrap();
+            if index % 3 == 0 {
+                let entity = sim.substrate.entities.get_mut(id).unwrap();
+                *entity.gattling_mut() = GattlingState::from_fields(
+                    (index / 3 % 3) as i32,
+                    (index % 7) as i32,
+                    index % 2 == 0,
+                );
+                if index % 5 == 0 {
+                    entity.veterancy.set_elite();
+                }
+            }
+            if index % 6 == 1 {
+                sim.substrate.entities.lift_by_ion_blast_for_test(id, 3);
+            }
+            let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+            actors.push(MoveCandidate::new(id, slot, false));
+        }
+        let outcome = |index: usize, frame: u32| match (index + frame as usize) % 6 {
+            0 | 1 => UnitFireOutcome::Code(FireError::Ok),
+            2 => UnitFireOutcome::Code(FireError::Facing),
+            3 => UnitFireOutcome::Code(FireError::Rearm),
+            4 => UnitFireOutcome::Code(FireError::Range),
+            _ => UnitFireOutcome::NoTarget,
+        };
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let motions = vec![None; actors.len()];
+        let mut original = sim.substrate.entities.clone();
+        let mut changed = sim.substrate.entities.clone();
+        let (mut serial_rng, mut planned_rng) = (SimRng::new(0x5EED), SimRng::new(0x5EED));
+        let mut serial_sounds = FrameChannel::<SimSoundEvent>::default();
+        let mut planned_sounds = FrameChannel::<SimSoundEvent>::default();
+        let mut charges = 0;
+        for frame in 50..62 {
+            for (index, actor) in actors.iter().enumerate() {
+                for store in [&mut original, &mut changed] {
+                    if (index + frame as usize) % 5 == 0 {
+                        store.sleep_until(actor.id, frame + 30, 1);
+                    }
+                    if index % 4 == 1 {
+                        store.count_mission_ai_visit(actor.id);
+                    }
+                }
+            }
+            let turns: Vec<PostTurnPlan> = actors
+                .iter()
+                .enumerate()
+                .map(|(index, actor)| PostTurnPlan::PureUnit {
+                    slot: actor.slot,
+                    clear_ion_lift: index % 6 == 1,
+                    advance_turret_anim: index % 8 == 3,
+                    facing_write: None,
+                    jumpjet_facing: (index % 9 == 2).then_some(64),
+                    gattling: (index % 4 != 3).then(|| outcome(index, frame)),
+                    disguiser: false,
+                })
+                .collect();
+            let batch = Batch::build(&actors, &dummy, |_, i| (motions[i], turns[i].clone()));
+
+            let (_, _, tails) = super::super::apply_pure_post_turn_batch(
+                &mut original,
+                frame,
+                true,
+                false,
+                &actors,
+                &turns,
+            );
+            for tail in &tails {
+                unit_fire_update_tail(
+                    &mut original,
+                    &sim.interner,
+                    &sim.session,
+                    &mut serial_rng,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &mut serial_sounds,
+                    &sim.houses,
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.super_weapons,
+                    tail.id,
+                    tail.outcome,
+                    &rules,
+                    &mut FrameEffects::default(),
+                );
+            }
+
+            let mut answers = FireAnswers::default();
+            batch.apply_turns(&mut changed, &actors, frame, true, &mut answers);
+            for tail in batch.tails() {
+                unit_fire_update_tail(
+                    &mut changed,
+                    &sim.interner,
+                    &sim.session,
+                    &mut planned_rng,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &mut planned_sounds,
+                    &sim.houses,
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.super_weapons,
+                    tail.id,
+                    tail.outcome,
+                    &rules,
+                    &mut FrameEffects::default(),
+                );
+            }
+
+            assert_eq!(batch.tails().collect::<Vec<_>>(), tails);
+            let (planned, charging) = answers.gattling_tails();
+            assert_eq!(planned, tails.len() as u64);
+            charges += charging;
+            assert_eq!(original.hand_outs(), changed.hand_outs(), "frame {frame}");
+            assert_eq!(serial_rng.state(), planned_rng.state(), "frame {frame}");
+            assert_eq!(
+                events(&serial_sounds),
+                events(&planned_sounds),
+                "frame {frame}"
+            );
+            for actor in &actors {
+                assert_eq!(
+                    object_after(&original, actor.id),
+                    object_after(&changed, actor.id),
+                    "frame {frame}"
+                );
+            }
+            original.begin_pass();
+            changed.begin_pass();
+        }
+        let reports = planned_sounds
+            .iter()
+            .filter(|event| matches!(event, SimSoundEvent::GattlingLoop { .. }))
+            .count();
+        assert!(
+            charges > 100 && reports > 20,
+            "{charges} charging tails, {reports} reports"
+        );
+        assert!(
+            planned_sounds
+                .iter()
+                .any(|event| matches!(event, SimSoundEvent::GattlingLoopStop { .. })),
+            "a stage-up stops a loop"
+        );
+    }
+
+    #[test]
+    fn a_shared_slot_commits_in_candidate_order() {
+        let rules = super::super::tests::gattling_rules();
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 3141);
+        let mut actors = Vec::new();
+        for index in 0..6u16 {
+            let id = sim
+                .spawn_object("GATL", "Americans", 5 + index, 6, 0, &rules)
+                .unwrap();
+            let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+            actors.push(MoveCandidate::new(id, slot, false));
+        }
+        actors.push(actors[2]);
+        let motions = vec![
+            Some(PostMovePlan {
+                body_frame_due: true,
+                move_sound: MoveSoundPlan::UpdateCountdown(4)
+            });
+            actors.len()
+        ];
+        let turns: Vec<PostTurnPlan> = actors
+            .iter()
+            .map(|actor| PostTurnPlan::PureUnit {
+                slot: actor.slot,
+                clear_ion_lift: false,
+                advance_turret_anim: false,
+                facing_write: None,
+                jumpjet_facing: None,
+                gattling: Some(UnitFireOutcome::Code(FireError::Rearm)),
+                disguiser: false,
+            })
+            .collect();
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let mut original = sim.substrate.entities.clone();
+        let mut changed = sim.substrate.entities.clone();
+        let batch = Batch::build(&actors, &dummy, |_, i| (motions[i], turns[i].clone()));
+        apply_post_move_batch(&mut original, &actors, &motions);
+        batch.apply_motion(&mut changed, &actors);
+        let (_, _, tails) = super::super::apply_pure_post_turn_batch(
+            &mut original,
+            70,
+            true,
+            false,
+            &actors,
+            &turns,
+        );
+        let mut answers = FireAnswers::default();
+        batch.apply_turns(&mut changed, &actors, 70, true, &mut answers);
+        assert_eq!(batch.tails().collect::<Vec<_>>(), tails);
+        let mut rngs = [SimRng::new(7), SimRng::new(7)];
+        let mut sounds = [
+            FrameChannel::<SimSoundEvent>::default(),
+            FrameChannel::<SimSoundEvent>::default(),
+        ];
+        for ((store, rng), channel) in [&mut original, &mut changed]
+            .into_iter()
+            .zip(&mut rngs)
+            .zip(&mut sounds)
+        {
+            for tail in &tails {
+                unit_fire_update_tail(
+                    store,
+                    &sim.interner,
+                    &sim.session,
+                    rng,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    channel,
+                    &sim.houses,
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.super_weapons,
+                    tail.id,
+                    tail.outcome,
+                    &rules,
+                    &mut FrameEffects::default(),
+                );
+            }
+        }
+        assert_eq!(original.hand_outs(), changed.hand_outs());
+        assert_eq!(rngs[0].state(), rngs[1].state());
+        assert_eq!(events(&sounds[0]), events(&sounds[1]));
+        for actor in &actors {
+            assert_eq!(
+                object_after(&original, actor.id),
+                object_after(&changed, actor.id)
+            );
         }
     }
 }

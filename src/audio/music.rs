@@ -87,6 +87,14 @@ enum MusicOutput {
     any(test, feature = "test-support", feature = "video")
 ))]
 impl MusicOutput {
+    fn newer_generation(&self) -> Option<u64> {
+        None
+    }
+
+    fn uses_tapped_output(&self) -> bool {
+        false
+    }
+
     fn mixer(&self) -> &rodio::mixer::Mixer {
         match self {
             Self::Device(device) => device.mixer(),
@@ -195,11 +203,18 @@ pub struct MusicPlayer {
     not(any(test, feature = "test-support", feature = "video"))
 ))]
 fn open_music_sink(
-    health: &crate::audio::output_health::OutputHealth,
-    _device: Option<rodio::cpal::Device>,
-) -> Result<crate::audio::tap_output::SharedOutput, String> {
-    crate::audio::tap_output::SharedOutput::open(health.choice())
-        .ok_or_else(|| "no audio output".to_owned())
+    mut health: crate::audio::output_health::OutputHealth,
+    device: Option<rodio::cpal::Device>,
+    allow_other_device_fallback: bool,
+) -> Result<(MusicOutput, crate::audio::output_health::OutputHealth), String> {
+    let output = crate::audio::tap_output::SharedOutput::open(
+        &mut health,
+        device,
+        "Music",
+        allow_other_device_fallback,
+    )
+    .ok_or_else(|| "no audio output".to_owned())?;
+    Ok((output, health))
 }
 
 /// Tests and a capture (`--features video`) keep rodio's own sink.
@@ -208,9 +223,10 @@ fn open_music_sink(
     any(test, feature = "test-support", feature = "video")
 ))]
 fn open_music_sink(
-    health: &crate::audio::output_health::OutputHealth,
+    health: crate::audio::output_health::OutputHealth,
     device: Option<rodio::cpal::Device>,
-) -> Result<MixerDeviceSink, rodio::DeviceSinkError> {
+    _allow_other_device_fallback: bool,
+) -> Result<(MusicOutput, crate::audio::output_health::OutputHealth), rodio::DeviceSinkError> {
     // With no usable device, rodio's own opener tries every other.
     let mut sink = device
         .ok_or(rodio::DeviceSinkError::NoDevice)
@@ -223,7 +239,7 @@ fn open_music_sink(
         .or_else(|_| DeviceSinkBuilder::open_default_sink())?;
     // Rodio's drop message can panic when stderr is a closed pipe.
     sink.log_on_drop(false);
-    Ok(sink)
+    Ok((MusicOutput::Device(sink), health))
 }
 
 impl MusicPlayer {
@@ -232,20 +248,19 @@ impl MusicPlayer {
     /// should be on and carry the song over.
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     fn reopen_lost_output(&mut self, now_ms: u64) {
-        if !self.health.reopen_due(now_ms) {
+        if !self
+            .health
+            .reopen_due(now_ms, self._device.newer_generation())
+        {
             return;
         }
+        let allow_other = self.health.is_lost();
         let (health, target) =
             crate::audio::output_health::OutputHealth::for_choice(self.health.choice());
-        let Ok(device) = open_music_sink(&health, target) else {
+        let Ok((device, health)) = open_music_sink(health, target, allow_other) else {
             return;
         };
         log::info!("Music output reopened");
-        #[cfg(all(
-            not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-            any(test, feature = "test-support", feature = "video")
-        ))]
-        let device = MusicOutput::Device(device);
         self.move_to(device);
         self.health = health;
     }
@@ -313,18 +328,13 @@ impl MusicPlayer {
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let _ = saved;
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let device = open_music_sink(&health, target)
+        let (device, health) = open_music_sink(health, target, true)
             .map_err(|error| log::error!("Failed to initialize music audio: {error}"))
             .ok()?;
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let device = crate::audio::web_output::WebAudioSink::open()
             .map_err(|error| log::error!("Failed to initialize music audio: {error:?}"))
             .ok()?;
-        #[cfg(all(
-            not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-            any(test, feature = "test-support", feature = "video")
-        ))]
-        let device = MusicOutput::Device(device);
         #[cfg_attr(
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
             expect(unused_mut, reason = "the browser build sets no output health")
@@ -502,13 +512,30 @@ impl MusicPlayer {
         }
     }
 
+    /// Whether this player currently rides the shared tapped output rather
+    /// than a standalone fallback sink, offline mixer, or browser output.
+    pub fn uses_tapped_output(&self) -> bool {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            self._device.uses_tapped_output()
+        }
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        {
+            false
+        }
+    }
+
     /// Gate the primary music output on the application-activation edge.
     ///
     /// gamemd-derived: `WM_ACTIVATEAPP` at `0x007778AC` reaches primary
     /// Stop/restore through `0x00407020`/`0x00407040`; secondary cursors keep
     /// advancing.
     pub fn set_focus_output_active(&mut self, active: bool) {
-        self.focus_output_scale = if active { 1.0 } else { 0.0 };
+        let scale = if active { 1.0 } else { 0.0 };
+        if self.focus_output_scale == scale {
+            return;
+        }
+        self.focus_output_scale = scale;
         self.apply_effective_volume();
     }
 

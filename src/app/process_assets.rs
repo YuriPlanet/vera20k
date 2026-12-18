@@ -49,12 +49,15 @@ struct StartupRuleSettings {
 }
 
 impl StartupRuleSettings {
-    fn from_rules(rules: Option<&crate::rules::ruleset::RuleSet>) -> Self {
+    fn from_rules(
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+        fixed_art: &crate::rules::ini_parser::IniFile,
+    ) -> Self {
         let Some(rules) = rules else {
             return Self::default();
         };
         Self {
-            kratos: rules.kratos(),
+            kratos: rules.kratos_with_art_ini(fixed_art),
             phobos: rules.phobos(),
             npatch: rules.npatch(),
             npatch_fixes: rules.npatch_fixes(),
@@ -118,6 +121,8 @@ pub struct ProcessAssets {
     /// [`Self::set_per_factory_queues`]).
     /// A network match plays its room's instead ([`Self::use_personal_rules`]).
     personal_rules: crate::rules::personal_rules::PersonalRules,
+    /// A scenario can select its rules before an assetless launch recovers.
+    deferred_personal_rules: Option<Box<crate::rules::personal_rules::PersonalRules>>,
     manager: Option<AssetManager>,
     leased: bool,
     /// Frozen launch policy, including deferred recovery after assetless startup.
@@ -271,6 +276,7 @@ impl ProcessAssets {
             mod_name: None,
             selected_ini_roots: None,
             personal_rules: Default::default(),
+            deferred_personal_rules: None,
             manager: None,
             leased: false,
             load_audio_index,
@@ -519,6 +525,22 @@ impl ProcessAssets {
         }
     }
 
+    /// The skirmish/multiplayer Game Options' Unit Rebalance box: the next
+    /// offline scenario's rules read it.
+    pub fn set_unit_rebalance(&mut self, on: bool) {
+        self.personal_rules.set_unit_rebalance(on);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_unit_rebalance(on);
+        }
+    }
+
+    pub fn set_production_queue_limit(&mut self, total: i32) {
+        self.personal_rules.set_production_queue_limit(total);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_production_queue_limit(total);
+        }
+    }
+
     pub fn set_retail_pathfinding(&mut self, on: bool) {
         self.personal_rules.set_retail_pathfinding(on);
         if let Some(rules) = self.native_rules.as_mut() {
@@ -535,6 +557,15 @@ impl ProcessAssets {
         }
     }
 
+    /// The Allow Automation switch (`AutomationAllowed`, RFC 0001 6i): the
+    /// next offline scenario's rules read it.
+    pub fn set_automation_allowed(&mut self, on: bool) {
+        self.personal_rules.set_automation_allowed(on);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_automation_allowed(on);
+        }
+    }
+
     /// The player's own rule switches, which offline games play and a
     /// network room's host shares.
     pub fn personal_rules(&self) -> &crate::rules::personal_rules::PersonalRules {
@@ -543,21 +574,46 @@ impl ProcessAssets {
 
     /// Play `rules` from the next scenario on, and digest them for a network
     /// start (`NativeRulesProcessOwner::use_personal_rules`); a network match
-    /// plays the ones `MatchSession::network_personal_rules` picks. Before the
-    /// rules load the player's own apply when the sources select.
-    pub fn use_personal_rules(
-        &mut self,
-        rules: crate::rules::personal_rules::PersonalRules,
-    ) {
+    /// plays the ones `MatchSession::network_personal_rules` picks. Keep the
+    /// scenario's selection through a failed or deferred source load.
+    pub fn use_personal_rules(&mut self, rules: crate::rules::personal_rules::PersonalRules) {
         if let Some(owner) = self.native_rules.as_mut() {
             owner.use_personal_rules(rules);
+        } else {
+            self.deferred_personal_rules = Some(Box::new(rules));
         }
+    }
+
+    /// Effective Phobos setting played by the active rules owner, or the
+    /// process's launch setting before rules load.
+    pub fn active_phobos_setting(&self) -> crate::util::phobos_launch::PhobosSetting {
+        self.native_rules
+            .as_ref()
+            .map(crate::rules::process_owner::NativeRulesProcessOwner::phobos_setting)
+            .unwrap_or(self.phobos_setting)
+    }
+
+    /// Play `setting` from the next scenario on, as a replay plays the Phobos
+    /// setting it was recorded with.
+    pub fn use_phobos_setting(&mut self, setting: crate::util::phobos_launch::PhobosSetting) {
+        if let Some(owner) = self.native_rules.as_mut() {
+            owner.use_phobos_setting(setting);
+        }
+    }
+
+    /// Restore the process's launch Phobos setting onto the active rules owner.
+    pub fn use_own_phobos_setting(&mut self) {
+        self.use_phobos_setting(self.phobos_setting);
     }
 
     /// Offline games play the player's own switches.
     pub fn use_own_personal_rules(&mut self) {
         self.clear_room_inis();
-        self.use_personal_rules(self.personal_rules.clone());
+        self.deferred_personal_rules = None;
+        if let Some(owner) = self.native_rules.as_mut() {
+            owner.use_personal_rules(self.personal_rules.clone());
+        }
+        self.use_own_phobos_setting();
     }
 
     /// Whether every INI root the rules agreement compares
@@ -732,13 +788,19 @@ impl ProcessAssets {
         let sounds =
             std::sync::Arc::clone(self.audio_catalog.as_ref().unwrap().definitions.sounds());
         let eva = std::sync::Arc::clone(self.audio_catalog.as_ref().unwrap().definitions.eva());
+        let selected = self
+            .deferred_personal_rules
+            .as_deref()
+            .unwrap_or(&self.personal_rules);
         let startup = crate::rules::retail_sources::RetailRulesSources::select(assets)?
-            .with_personal_rules(self.personal_rules.clone())
+            .with_personal_rules(selected.clone())
             .into_startup(sounds, eva)?;
+        self.deferred_personal_rules = None;
         let (rules, projection, owner) = startup.into_parts();
+        let startup_rules = StartupRuleSettings::from_rules(rules.as_ref(), owner.fixed_art());
         self.native_rules = Some(owner);
         self.auto_mounts_ares = assets.auto_mounts_ares();
-        self.startup_rules = StartupRuleSettings::from_rules(rules.as_ref());
+        self.startup_rules = startup_rules;
         Ok((rules, projection))
     }
 
@@ -1227,8 +1289,10 @@ impl ProcessAssets {
             building_production_queue: rules.personal_rules().building_production_queue(),
             original_ai: rules.personal_rules().original_ai(),
             fix_original_bugs: rules.personal_rules().fix_original_bugs(),
+            unit_rebalance: rules.personal_rules().unit_rebalance(),
             retail_pathfinding: rules.personal_rules().retail_pathfinding(),
             per_factory_queues: rules.personal_rules().per_factory_queues(),
+            production_queue_limit: rules.personal_rules().production_queue_limit(),
             wasm_budget: rules.personal_rules().wasm_budget(),
             automation_allowed: rules.personal_rules().automation_allowed(),
             // As the digest counts it.
@@ -2017,6 +2081,51 @@ mod tests {
         assert_ne!(digest(PhobosSetting::Auto), digest(PhobosSetting::On));
     }
 
+    #[test]
+    fn art_only_kratos_keys_reach_the_room_digest_and_parts() {
+        use crate::assets::asset_manager::test_support::audio_test_install;
+        use crate::util::kratos_launch::KratosSetting;
+
+        let install = audio_test_install("kratos-rules-agreement");
+        for (name, text) in [
+            (
+                "rulesmd.ini",
+                "[General]\nBuildSpeed=.7\n[Animations]\n0=KRAT\n",
+            ),
+            ("artmd.ini", "[KRAT]\nDamage.KillByCreater=yes\n"),
+            ("aimd.ini", "[AI]\nValue=1\n"),
+        ] {
+            std::fs::write(install.path().join(name), text).unwrap();
+        }
+        let started = |setting| {
+            let mut assets =
+                AssetManager::new(install.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
+            assets.set_kratos_setting(setting);
+            let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false)
+                .with_kratos_setting(setting);
+            process.initialize_sources_if_needed(&assets).unwrap();
+            process.return_from_loading(assets);
+            process
+        };
+        let auto = started(KratosSetting::Auto);
+        let off = started(KratosSetting::Off);
+        assert!(
+            auto.startup_kratos(),
+            "an AnimType ART key turns Auto on before the match binds ART"
+        );
+        assert!(!off.startup_kratos());
+        assert_ne!(
+            auto.multiplayer_rules_digest("").unwrap(),
+            off.multiplayer_rules_digest("").unwrap(),
+            "Auto with a Kratos ART key must not agree with Kratos=Off"
+        );
+        let auto_parts =
+            serde_json::to_value(auto.multiplayer_rules_parts(&[""]).unwrap()).unwrap();
+        let off_parts = serde_json::to_value(off.multiplayer_rules_parts(&[""]).unwrap()).unwrap();
+        assert_eq!(auto_parts[0]["settings"]["kratos"], serde_json::json!(true));
+        assert_ne!(off_parts[0]["settings"]["kratos"], serde_json::json!(true));
+    }
+
     /// VERA: a theater's tiles decide its cells' land and height, and map
     /// loading picks each cell's variant by how many files its tile has. The
     /// original game leaves a game-folder tile that adds a variant, and a
@@ -2171,6 +2280,63 @@ mod tests {
     }
 
     #[test]
+    fn production_queue_limit_stays_out_of_campaign_after_rules_recovery() {
+        use crate::map::source::test_support::TestDirectory;
+
+        let dir = TestDirectory::new("campaign-queue-recovery");
+        let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+        process.set_production_queue_limit(1_000);
+        let mut campaign = process.personal_rules().clone();
+        campaign.set_production_queue_limit(0);
+        process.use_personal_rules(campaign);
+        let missing = AssetManager::from_loose_root_for_test(dir.path());
+        assert!(process.initialize_sources_if_needed(&missing).is_err());
+        assert!(!process.has_native_rules());
+
+        dir.write("rulesmd.ini", b"[General]\nBuildSpeed=.7\n");
+        dir.write("artmd.ini", b"[Test]\n");
+        let manager = AssetManager::from_loose_root_for_test(dir.path());
+        process.initialize_sources_if_needed(&manager).unwrap();
+        let limit = |process: &ProcessAssets| {
+            process
+                .native_rules()
+                .unwrap()
+                .personal_rules()
+                .production_queue_limit()
+        };
+        assert_eq!(limit(&process), None);
+        assert_eq!(
+            process.personal_rules().production_queue_limit(),
+            Some(1_000)
+        );
+        process.use_own_personal_rules();
+        assert_eq!(limit(&process), Some(1_000));
+    }
+
+    #[test]
+    fn production_queue_limit_follows_the_latest_selection_before_rules_load() {
+        use crate::map::source::test_support::TestDirectory;
+
+        let dir = TestDirectory::new("deferred-queue-return");
+        dir.write("rulesmd.ini", b"[General]\nBuildSpeed=.7\n");
+        dir.write("artmd.ini", b"[Test]\n");
+        let manager = AssetManager::from_loose_root_for_test(dir.path());
+        let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+        process.use_personal_rules(Default::default());
+        process.use_own_personal_rules();
+        process.set_production_queue_limit(1_000);
+        process.initialize_sources_if_needed(&manager).unwrap();
+        assert_eq!(
+            process
+                .native_rules()
+                .unwrap()
+                .personal_rules()
+                .production_queue_limit(),
+            Some(1_000)
+        );
+    }
+
+    #[test]
     fn failed_rules_recovery_retains_selected_empty_audio_and_same_sound_owner() {
         use crate::map::source::test_support::TestDirectory;
         use crate::rules::ini_parser::IniFile;
@@ -2279,5 +2445,55 @@ mod tests {
         process.original_files.unpatched = false;
         process.original_files.edited.push("ra2md.mix".to_owned());
         assert!(!process.shipped_art_differs(Some("TEMPERATE")));
+    }
+
+    #[test]
+    fn replay_phobos_setting_overrides_loaded_rules_and_restores_own_setting() {
+        use crate::map::source::test_support::TestDirectory;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::process_owner::NativeScenarioRulesPrefix;
+        use crate::util::phobos_launch::PhobosSetting;
+
+        let dir = TestDirectory::new("replay-phobos-override");
+        dir.write("rulesmd.ini", b"[General]\nBuildSpeed=.7\n");
+        dir.write("artmd.ini", b"[Test]\n");
+
+        let mut manager = AssetManager::from_loose_root_for_test(dir.path());
+        manager.set_phobos_setting(PhobosSetting::Off);
+        let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false)
+            .with_phobos_setting(PhobosSetting::Off);
+        process.initialize_sources_if_needed(&manager).unwrap();
+        assert_eq!(process.active_phobos_setting(), PhobosSetting::Off);
+
+        let load_rules = |process: &mut ProcessAssets| {
+            let owner = process.native_rules.as_mut().unwrap();
+            owner.reset_for_network_match().unwrap();
+            owner
+                .load_scenario(NativeScenarioRulesPrefix::NonCampaign(None), &IniFile::empty())
+                .unwrap()
+                .into_parts()
+                .0
+        };
+
+        let rules_off = load_rules(&mut process);
+        assert!(!rules_off.phobos());
+
+        process.use_phobos_setting(PhobosSetting::On);
+        assert_eq!(process.active_phobos_setting(), PhobosSetting::On);
+        let rules_on = load_rules(&mut process);
+        assert!(rules_on.phobos());
+        assert_ne!(
+            rules_on.simulation_config_hash(),
+            rules_off.simulation_config_hash()
+        );
+
+        process.use_own_personal_rules();
+        assert_eq!(process.active_phobos_setting(), PhobosSetting::Off);
+        let rules_restored = load_rules(&mut process);
+        assert!(!rules_restored.phobos());
+        assert_eq!(
+            rules_restored.simulation_config_hash(),
+            rules_off.simulation_config_hash()
+        );
     }
 }

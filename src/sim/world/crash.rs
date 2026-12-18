@@ -50,7 +50,6 @@ use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_mark::foot_mark_put;
-use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
@@ -63,7 +62,6 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
@@ -133,54 +131,6 @@ pub(super) fn spin_rate_bits(
     X87Chop53::store_f32(value).expect("a spin rate is a finite f32")
 }
 
-/// `FootClass+0x425`, the crash latch, and `+0x426`, the latch as the
-/// previous `FootClass::AI` saw it (whose rising edge plays the crash voice
-/// and sound, `0x004DACDD..0x004DADC2`). The constructor clears both
-/// (`0x006F2FF9`). A crashing object is alive (Object+90) with Health 0 (a
-/// dropped one keeps its Health) and falls under its locomotor until the
-/// impact.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct CrashLatch {
-    crashing: bool,
-    seen: bool,
-}
-
-impl CrashLatch {
-    /// `FootClass+0x425`: the object is crashing.
-    pub const fn is_crashing(self) -> bool {
-        self.crashing
-    }
-
-    /// `FootClass+0x426`: the latch as the previous `FootClass::AI` saw it.
-    pub const fn seen(self) -> bool {
-        self.seen
-    }
-
-    /// Whether [`Simulation::crash_edge_sounds`] has an unobserved transition
-    /// to emit or latch this frame.
-    pub(crate) const fn sound_edge_pending(self) -> bool {
-        self.crashing != self.seen
-    }
-
-    /// Raise the latch: `FootClass::Crash @ 0x004DEBB0` (`0x004DEC7F`,
-    /// [`Simulation::foot_crash`]) and a Magnetron dropping an airborne
-    /// object (`0x0070FF25`, `sim::locomotor_lift`).
-    pub(crate) fn raise(&mut self) {
-        self.crashing = true;
-    }
-
-    /// Lower the latch: a Jumpjet Descend touchdown (`0x0054CA12`).
-    pub(crate) fn lower(&mut self) {
-        self.crashing = false;
-    }
-
-    /// Install a fixture's latch.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_crashing_for_test(&mut self, crashing: bool) {
-        self.crashing = crashing;
-    }
-}
-
 impl Simulation {
     /// `FootClass::Crash @ 0x004DEBB0`, the shared vtable `+0x3DC` body of
     /// Unit, Infantry and Aircraft. Returns false, and changes nothing, for an
@@ -248,7 +198,7 @@ impl Simulation {
                 return true;
             }
             if let Some((entity, health)) = self.substrate.entities.get_mut_with_health(id)
-                && !entity.lift.swap_active()
+                && !entity.lift().swap_active()
             {
                 health.set(0);
             }
@@ -256,20 +206,7 @@ impl Simulation {
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.crash.raise();
         }
-        crate::sim::radio::transmit_object_message_to_contact(
-            &mut self.substrate,
-            &self.interner,
-            &self.house_alliances,
-            &self.houses,
-            &self.ares_tunnels,
-            &self.terrain_objects,
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            &mut self.lifecycle_test_events,
-            id,
-            crate::sim::radio::RadioMessage::Break,
-            rules,
-        );
+        self.transmit_object_message_to_contact(id, crate::sim::radio::RadioMessage::Break, rules);
         self.stun(id, UninitContext::new(rules).with_effects(frame_effects));
         kill_passengers(
             &mut self.substrate.call_follow_ups,
@@ -334,7 +271,9 @@ impl Simulation {
             }
             let vel_forwards = spin_rate(forwards, SPIN_TENTH, None, spin_multiplier);
             if let Some(entity) = self.substrate.entities.get_mut(id) {
-                RockingState::spin_for_crash(&mut entity.rocking, vel_sideways, vel_forwards);
+                entity.with_rocking_slot(|rocking| {
+                    RockingState::spin_for_crash(rocking, vel_sideways, vel_forwards);
+                });
             }
         }
         announce_detach_all(
@@ -507,31 +446,7 @@ impl Simulation {
             return;
         }
         self.substrate.aircraft_tracker_remove(id);
-        set_object_height(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.building_upgrade_art_names,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &mut self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            self.map.bridge_state.as_ref(),
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            &mut self.dirty_cells,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            0,
-            rules,
-            frame_effects,
-        );
+        self.set_object_height(id, 0, rules, frame_effects);
         fire_death_weapon(
             &mut self.substrate,
             &mut self.interner,
@@ -590,7 +505,7 @@ impl Simulation {
             category,
             EntityCategory::Unit | EntityCategory::Aircraft
         ));
-        let lifted = entity.lift.swap_active();
+        let lifted = entity.lift().swap_active();
         let (crashable, balloon_hover) = self
             .object_type(entity.type_ref(), rules)
             .map_or((false, false), |object| {
@@ -610,31 +525,7 @@ impl Simulation {
                 false
             }
         } else if crashable {
-            set_object_height(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &self.interner,
-                &self.building_upgrade_art_names,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.houses,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &mut self.map.structure_navigation_cells,
-                &mut self.map.resolved_terrain,
-                self.map.bridge_state.as_ref(),
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                id,
-                0,
-                rules,
-                frame_effects,
-            );
+            self.set_object_height(id, 0, rules, frame_effects);
             if balloon_hover || rules.npatch_fixes() {
                 fire_death_weapon(
                     &mut self.substrate,
@@ -660,7 +551,7 @@ impl Simulation {
             .substrate
             .entities
             .get(id)
-            .is_some_and(|entity| entity.lift.swap_active())
+            .is_some_and(|entity| entity.lift().swap_active())
         {
             self.falling_damage(
                 id,
@@ -808,21 +699,11 @@ impl Simulation {
                     payload: bullet.payload(),
                     reason: crate::sim::projectile::ProjectileDetonationReason::DeathWeapon,
                 };
-                bridge_state_changed |= self.commit_logic_projectile_detonations(
-                    rules,
-                    registry,
-                    &[detonation],
-                    effects,
-                );
+                bridge_state_changed |=
+                    self.commit_projectile_detonations(rules, registry, &[detonation], effects);
                 // Release7462E2/74637A destroys this Bullet before the next
                 // constructor, including its common pointer-expiry broadcast.
-                destroy_unfired_projectile(
-                    &self.substrate.display,
-                    &mut self.substrate.call_follow_ups,
-                    &mut self.substrate.pending_delete,
-                    &self.projectiles,
-                    bullet_id,
-                );
+                destroy_unfired_projectile(&mut self.substrate, &self.projectiles, bullet_id);
                 self.apply_call_follow_ups(rules, effects);
             }
         }
@@ -929,10 +810,10 @@ impl Simulation {
         let Some(entity) = substrate.entities.get(id) else {
             return;
         };
-        if entity.crash.crashing == entity.crash.seen {
+        if !entity.crash.sound_edge_pending() {
             return;
         }
-        if entity.crash.crashing {
+        if entity.crash.is_crashing() {
             // Foot4DAD01 releases the shared handle even if its MoveSound
             // latch was already cleared by the preceding tail.
             sound_events.emit(super::SimSoundEvent::ObjectSoundReleased { owner: id });
@@ -972,10 +853,10 @@ impl Simulation {
         if let Some(entity) = substrate.entities.get_mut(id) {
             // Falling crash edge4DADA9..4DADB7 leaves an active MoveSound's
             // shared handle alone; otherwise it releases the crash sound.
-            if !entity.crash.crashing && !move_sound_active {
+            if !entity.crash.is_crashing() && !move_sound_active {
                 sound_events.emit(super::SimSoundEvent::ObjectSoundReleased { owner: id });
             }
-            entity.crash.seen = entity.crash.crashing;
+            entity.crash.observe();
         }
     }
 }
@@ -999,7 +880,6 @@ pub(crate) fn aircraft_crash_smoke(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
@@ -1071,7 +951,6 @@ pub(crate) fn aircraft_crash_smoke(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         houses,
         resolved_terrain,
         shared_cell_dummy,

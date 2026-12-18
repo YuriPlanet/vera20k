@@ -182,7 +182,7 @@ fn stock_tank_bunker_entry_contacts_before_arrival_then_installs() {
             .known(),
         Some(MissionType::Guard)
     );
-    assert!(!unit.seldom.selection.is_selected());
+    assert!(!sim.substrate.entities.is_selected(tank));
 }
 
 #[test]
@@ -362,7 +362,13 @@ fn magnetron_at_a_tank_that_drives_into_a_bunker(fix: bool) {
         "the tank is not yet bunkered, so the Magnetron aims at the tank"
     );
     let held = |sim: &Simulation| {
-        sim.substrate.entities.get(magnetron).unwrap().lift.target() == Some(tank)
+        sim.substrate
+            .entities
+            .get(magnetron)
+            .unwrap()
+            .lift()
+            .target()
+            == Some(tank)
     };
     let mut installed = false;
     for _ in 0..900 {
@@ -403,7 +409,7 @@ fn magnetron_at_a_tank_that_drives_into_a_bunker(fix: bool) {
         );
     } else {
         assert!(lifted, "off: the original lifts the tank out of its bunker");
-        assert_eq!(unit.lift.source(), Some(magnetron));
+        assert_eq!(unit.lift().source(), Some(magnetron));
         assert_eq!(
             unit.bunker.link(),
             BunkerLink::Installed(bunker),

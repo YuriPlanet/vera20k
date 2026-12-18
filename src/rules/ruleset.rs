@@ -191,22 +191,56 @@ pub struct CountryRules {
 }
 
 /// The House factors [`RuleSet::cost_of`] multiplies in, each indexed by
-/// [`ObjectType::factor_slot`]: the country's `Cost*Mult=` and the
-/// House's FactoryPlant product (House `+0x5390..+0x53A0`).
+/// [`ObjectType::factor_slot`]: the country's `Cost*Mult=`, the House's
+/// unrestricted FactoryPlant product (House `+0x5390..+0x53A0`), and the
+/// Phobos restricted-plant factor for the type being priced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HouseCostFactors {
     pub country: [NativeF32Bits; 5],
     pub factory_plant: [NativeF32Bits; 5],
+    /// Phobos `GetRestrictedFactoryPlantMult`: the product of the restricted
+    /// `FactoryPlant=` buildings that admit this target type, with the target
+    /// type's Ares `FactoryPlant.Multiplier` folded in. `1.0` when the House
+    /// has no restricted plants or Phobos is off.
+    pub restricted_factory_plant: NativeF32Bits,
+}
+
+/// Who supplies the target-type-dependent cost factors of a House.
+///
+/// [`HouseCostFactors`] itself is the stock answer for one already-resolved
+/// type; a simulation House answers each nested type (`FreeUnit=`,
+/// `PadAircraft=`) with its own restricted-plant factor.
+pub trait HouseCostFactorSource {
+    fn factors_for(&self, object: &ObjectType) -> HouseCostFactors;
+}
+
+impl HouseCostFactorSource for HouseCostFactors {
+    fn factors_for(&self, _object: &ObjectType) -> HouseCostFactors {
+        *self
+    }
 }
 
 impl HouseCostFactors {
+    /// Multiply a FactoryPlant factor by the restricted-plant factor.
+    pub fn apply_restricted(&self, factor: NativeF32Bits) -> NativeF32Bits {
+        use crate::util::native_x87::MaskedX87Chop53 as X87;
+        X87::store_f32_masked_chop(X87::mul(
+            X87::load_f32(factor),
+            X87::load_f32(self.restricted_factory_plant),
+        ))
+    }
+
     /// `TechnoTypeClass::Cost_Of @ 0x00711F00` past its null-House arm:
     /// `ftol(cost * plant * country)` for factor `slot`
-    /// (`0x00711F35..0x00711F41`).
+    /// (`0x00711F35..0x00711F41`). Phobos' `0x711F39` hook multiplies the
+    /// FactoryPlant factor by [`Self::restricted_factory_plant`] first.
     pub fn adjust(&self, cost: i32, slot: usize) -> i32 {
         use crate::util::native_x87::MaskedX87Chop53 as X87;
         X87::ftol_i32_low_masked(X87::mul(
-            X87::mul(X87::load_i32(cost), X87::load_f32(self.factory_plant[slot])),
+            X87::mul(
+                X87::load_i32(cost),
+                X87::load_f32(self.apply_restricted(self.factory_plant[slot])),
+            ),
             X87::load_f32(self.country[slot]),
         ))
     }
@@ -253,7 +287,7 @@ impl HouseCostFactors {
         X87::ftol_i32_low_masked(X87::mul(
             X87::mul(
                 X87::load_i32(cost),
-                X87::load_f32(self.ares_factory_plant(slot, multiplier)),
+                X87::load_f32(self.apply_restricted(self.ares_factory_plant(slot, multiplier))),
             ),
             X87::load_f32(self.country[slot]),
         ))
@@ -900,6 +934,9 @@ pub struct RuleSet {
     pub phobos_airburst: crate::rules::phobos_airburst::PhobosAirburstGlobals,
     /// Phobos `[CombatDamage]` shrapnel defaults.
     pub phobos_globals: crate::rules::phobos_globals::PhobosGlobals,
+    /// Phobos `[AudioVisual]` presentation settings (turret shadows, shadow
+    /// scaling, voxel light). They never enter a rules digest.
+    pub phobos_visuals: crate::rules::phobos_globals::PhobosVisuals,
     /// Phobos `[SIDE] SuperWeaponSidebar.*PCX=` names, in `[Sides]` order.
     side_sw_sidebar_art: Vec<crate::rules::phobos_sw_sidebar::SuperWeaponSidebarSideArt>,
     /// Effective side for each country after `[Sides]` membership and the
@@ -915,6 +952,14 @@ pub struct RuleSet {
     /// house-color producer (loading-bar backing, lobby swatch, map `Color=`,
     /// skirmish slot priority).
     pub color_schemes: Vec<crate::rules::color_scheme::ColorSchemeEntry>,
+    /// Phobos `[AudioVisual] AnimRemapDefaultColorScheme=` resolved against
+    /// `color_schemes` (case-insensitive; unknown, empty and blank names fall
+    /// back to entry 0, the first `[Colors]` entry). Used by AltPalette
+    /// animations without an owning house.
+    pub anim_remap_default_color_scheme: crate::rules::house_colors::HouseColorIndex,
+    /// Phobos `[AudioVisual] AnimRemapUseInvokerFallback=` (default false):
+    /// allows an ownerless AltPalette animation to use its invoker's house.
+    pub anim_remap_use_invoker_fallback: bool,
     /// The warm colours enemies draw in under VERA's team-colour view
     /// (Alt+T), team A first, taken from the colours a lobby already offers
     /// ([`crate::rules::team_colors`]). Empty when the rules list no warm
@@ -1035,6 +1080,15 @@ pub struct RuleSet {
     /// processed rules and projection made by `rules::kratos_switch`. Read
     /// through [`Self::kratos`].
     kratos: bool,
+    /// Whether the Kratos automatic decision is still open for AnimType ART
+    /// keys (`auto` setting and no `[General] Kratos=`), decided in
+    /// `from_processed_rules`; `install_art_data` may turn `kratos` on.
+    kratos_auto_from_art: bool,
+    /// Kratos DamageText's global `[AudioVisual] DamageText.Hidden` kill
+    /// switch, including the `DamageText.0.` layer its `Awake` reads.
+    kratos_damage_text_disabled: bool,
+    /// Kratos DamageText config for a synthetic warhead with no section.
+    kratos_damage_text_default: crate::rules::kratos_damage_text::DamageTextData,
     /// Whether NPatch plays in this game, decided once from the reads its
     /// processed rules and projection made by `rules::npatch_switch`. Read
     /// through [`Self::npatch`]. Individual NPatch keys may turn this on so
@@ -1160,6 +1214,14 @@ pub struct RuleSet {
     pub super_weapon_order: Vec<String>,
     /// Default particle systems from `[CombatDamage]` (smoke, sparks, debris, fire-stream).
     pub combat_damage: CombatDamageDefaults,
+    /// Kratos `[CombatDamage] AllowAIAttackFriendlies=`.
+    pub kratos_ai_attack_friendlies:
+        crate::rules::kratos_ai_attack_friendlies::KratosAiAttackFriendlies,
+    /// Kratos debris and water-landing switches.
+    pub kratos_debris: crate::rules::kratos_debris::KratosDebrisRules,
+    /// Kratos `[CombatDamage] AllowUnitAsBaseNormal=`,
+    /// `AllowJumpjetAsBaseNormal=` and `AllowStandAsBaseNormal=`.
+    pub kratos_base_normal: crate::rules::kratos_base_normal::KratosBaseNormal,
     /// Pre-resolved bridge-related warhead names (`[CombatDamage]
     /// IonCannonWarhead=`, `C4Warhead=`, `CrushWarhead=`). Resolution to interned IDs happens
     /// at world init.

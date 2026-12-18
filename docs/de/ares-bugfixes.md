@@ -40,7 +40,7 @@ Status: **portiert**; **Präsentation** (Zeichnungen, Sounds, UI-Text: nicht por
 | `0x47243F` | `1005C680` | Ein eingenommener Computer steht in der Warteschlange eines Gebäudes. Wache, kein Schicksalswurf | ported: `capture_manager::decide_unit_fate` |
 | `0x4748A0` | `1005CC40` | ReadPip ohne die Standard-als-Index-Verzerrung; Ganzzahlwerte | ported: `IniSection::read_pip` (`rules/ini_value.rs`); a negative integer keeps the current frame |
 | `0x4759D4` | `1005CD00` | WriteEdge mit einer Kante außerhalb des Bereichs | n/a: INI-Writer |
-| `0x47F9A4` | `1005C6F0` | Wände in der Farbe ihres Besitzers gezeichnet | Präsentation |
+| `0x47F9A4` | `1005C6F0` | Wände in der Farbe ihres Besitzers gezeichnet | ported (presentation): `app::presentation::instances::overlays` & `render::overlay_atlas` wall house-colour remap |
 | `0x483BF1`, `0x565215` | `1006ADE0`, `1006AEC0` | A loaded save keeps its crates: CellClass::Load no longer clears a CRATE or WCRATE overlay (179, 242) and Map's no-init constructor no longer empties the crate slots (#895374, `Misc/Savegame.cpp`) | equivalent: every game keeps its saved crates (a save bug VERA fixes without a switch; `Simulation::restore_map_authority_after_user_load`, `crates::runtime` tests) |
 | `0x48A4F9` | `1005D070` | Ein negatives Schadenspaket wählt seine Explosion nach Stärke aus | ported: `detonation_anim::select_with_context` |
 | `0x4B5EB0`, `0x4B5F9E`, `0x4B619F` | `1005C8B0`, `1005C890`, `1005C870` | Rauch des Pod-Anhängers ohne Waffe abwerfen, Meldung durch Null teilen, keine Atmosphäreneintrittsanimation, wenn nicht aktiviert | Superwaffe: Der DropPod-Lokomotor (`0x004B5B70`, `0x004B6040`) hat noch keinen Port |
@@ -69,7 +69,7 @@ Status: **portiert**; **Präsentation** (Zeichnungen, Sounds, UI-Text: nicht por
 | `0x5F698F` | `1005CE70` | GetCell überspringt eine Duplikatsuche | n/a: keine Verhaltensänderung |
 | `0x5F77F0` | `1005CE80` | Pip-SHPs mit `delete` | freigegeben n/a: Speicher |
 | `0x621B80` | `1005C720` | FillRect auf die Oberfläche zugeschnitten | Präsentation |
-| `0x62A2F8` | `1005CF20` | Ein Parasit, dessen Opfer zwei Ebenen höher stirbt, fällt als Bombe vom Opfer ab | ported: `parasite::parasite_pointer_expired` (no test: parasite fixture) |
+| `0x62A2F8` | `1005CF20` | Ein Parasit, dessen Opfer zwei Ebenen höher stirbt, fällt als Bombe vom Opfer ab | ported: `parasite::ares_bomb_drop` (no test: parasite fixture) |
 | `0x62C2ED`, `0x62CDE8` | `1005CFE0`, `1005CFA0` | Gas- und Brandpartikel nennen ihren Techno-Besitzer und sein Haus als Angreifer | ported: `particles::gas`, `particles::fire` (no test: attribution only) |
 | `0x65D8FB`, `0x65EC4A` | `1005D170` | Verstärkungen (Aktionen 7, 80, 107) benötigen ein bestehendes Haus, kein besiegtes `Player@X` im Mehrspielermodus | ported: `team_script_vm::reinforcements` (no test) |
 | `0x671152` | `1005D040` | PrismSupportModifier | früher portiert (`ruleset`) |

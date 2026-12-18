@@ -30,7 +30,7 @@
 compile_error!("browser builds require --features wasm");
 
 // Lower crates at the exact `crate::...` paths the simulation expects.
-use vera20k_map::{map, rules};
+use vera20k_map::{map, rules, skirmish_modes};
 use vera20k_skirmish_launch::skirmish_launch;
 use vera20k_util::util;
 
@@ -42,36 +42,92 @@ pub mod sim {
     pub use vera20k_sim_base::sim::*;
     pub use vera20k_sim_bridge::sim::{bridge_specs, bridge_state, overlay_grid};
     pub use vera20k_sim_pathfinding::sim::pathfinding;
+    pub use vera20k_sim_storage::sim::{paged_index, touch_log};
 
     #[cfg(any(test, feature = "test-support"))]
     pub mod ai_team_oracle_fixture;
+    pub mod airstrike_state;
+    pub mod ammo_state;
+    pub mod animation_state;
+    pub mod ares_firestorm_state;
+    pub mod ares_garrison_state;
+    pub mod ares_tiberium_storage_state;
+    pub mod ares_transports_state;
+    pub mod attach_effect_state;
     pub mod authority_tokens;
+    pub mod auto_death_state;
+    pub mod bomb_state;
     pub mod bounce;
+    pub mod bounty_state;
     #[cfg(any(test, feature = "test-support"))]
     pub mod bridge_hierarchy_fixture;
+    pub mod building_art_admission_state;
+    pub mod building_art_state;
     pub mod building_construction;
+    pub mod building_entry_state;
+    pub mod building_power_state;
+    pub mod building_upgrades_state;
+    pub mod c4_plant_state;
+    pub mod capture_manager_state;
     pub mod cell_kernel_math;
     pub mod cell_neighbors_state;
+    pub mod cloak_disguise_state;
     pub mod command;
     pub mod command_queue;
     pub mod components;
+    pub mod credit_income_state;
+    pub mod crew_survival_state;
+    pub mod debug_event_log_state;
+    pub mod deploy_state;
     pub mod flashing_state;
+    pub mod game_entity_state;
+    pub mod gate_runtime_state;
+    pub mod house_diplomacy_state;
+    pub mod house_threat_state;
+    pub mod house_tracking_state;
+    pub mod hunter_seeker_state;
+    pub mod infantry_state;
     pub mod limpet_state;
-    pub mod selection;
+    pub mod locomotor_lift_state;
+    pub mod mcv_deploy_state;
+    pub mod occupancy_buckets;
+    pub mod occupancy_state;
+    pub mod passenger_state;
+    pub mod power_system_state;
+    pub mod powered_by_state;
+    pub mod powered_unit_state;
+    pub mod projectile_state;
+    pub mod radar_jammer_state;
+    pub mod scenario_session_state;
+    pub mod sensor_lifecycle_state;
+    pub mod shield_state;
+    pub mod slave_manager_state;
+    pub mod spawn_manager_state;
+    pub mod spy_infiltration_state;
+    pub mod temporal_state;
+    pub mod tesla_charging_state;
+    pub mod transport_unload_state;
+    pub mod vehicle_theft_state;
+    pub mod visceroid_state;
 
     pub mod anim_class {
+        pub mod damage_fire_state;
         pub mod runtime_state;
         pub mod world_coord;
 
+        /// An animation's stable id.
+        pub type AnimId = u64;
+
         pub use runtime_state::{
             AnimDisplayState, AnimDrawRuntime, AnimRemap, AnimRuntime, COMBAT_EXPLOSION_DRAW_FLAGS,
-            COMBAT_EXPLOSION_Z_ADJUST,
+            COMBAT_EXPLOSION_Z_ADJUST, DAMAGE_FIRE_SLOT_COUNT, TRAILER_DRAW_FLAGS,
         };
         pub use world_coord::AnimWorldCoord;
     }
 
     pub mod combat {
         pub mod burst;
+        pub mod combat_state;
         pub mod damage_event;
         pub mod gattling_state;
         pub mod health_state;
@@ -83,6 +139,7 @@ pub mod sim {
         pub mod target_kind;
         pub mod threat_mask;
         pub mod veterancy_state;
+        pub mod world_fire_state;
 
         pub use damage_event::{
             DamageWriteback, EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags,
@@ -96,7 +153,8 @@ pub mod sim {
         };
         pub use state::{
             BUNKER_AIR_WEAPON, BaseDefenseResponseState, BerserkState, CombatLightRequest,
-            KillRecord, LastFireFrame, RetargetAfterStop, ScreenShakeUpdate, WeaponSlot,
+            KillRecord, LastFireFrame, LocalTacticalView, RetargetAfterStop, ScreenShakeUpdate,
+            WeaponSlot,
         };
         pub use tar_com::TarCom;
         pub use target_kind::TargetKind;
@@ -107,11 +165,19 @@ pub mod sim {
     }
 
     pub mod crates {
+        pub mod effects_state;
         pub mod state;
 
         pub use state::{
             CRATE_SLOT_CAPACITY, CrateAuthority, CrateSlot, CrateSlotUpdates, crate_timer_words,
         };
+    }
+
+    pub mod docking {
+        pub mod airfield_reload_state;
+        pub mod building_dock_state;
+        pub mod bunker_install_state;
+        pub mod bunker_link_state;
     }
 
     pub mod radio {
@@ -123,8 +189,10 @@ pub mod sim {
     }
 
     pub mod mission {
+        pub mod authority_state;
         pub mod control;
         pub mod leaf;
+        pub mod mega_mission_state;
         pub mod state;
         pub mod timer;
         pub mod verb;
@@ -141,8 +209,9 @@ pub mod sim {
         pub mod drive_state;
         pub mod facing_class;
         pub mod fly_height;
-        pub mod group_destination;
+        pub mod ground_pose_state;
         pub mod hover_state;
+        pub mod infantry_action_state;
         pub mod infantry_entry;
         pub mod jumpjet_state;
         pub use jumpjet_state::jumpjet_flight;
@@ -152,7 +221,6 @@ pub mod sim {
             pub use piggyback::{BeginOutcome, LocomotorRuntimePayload, StashedLocomotor};
         }
         pub mod locomotor;
-        pub mod locomotor_ready;
         pub mod movement_bridge;
         pub mod nav_state;
         pub mod position;
@@ -165,8 +233,8 @@ pub mod sim {
         pub mod tunnel_movement;
 
         pub use drive_state::{
-            DriveLocomotionRuntime, DriveRuntime, ShipLocomotionRuntime, ShipRuntime,
-            TrackStateMutation,
+            DriveLocomotionRuntime, DriveRuntime, ShipLocomotionRuntime, ShipRuntime, TrackMotion,
+            TrackRuntime,
         };
         pub use facing_class::FacingClass;
         pub use hover_state::HoverRuntime;
@@ -223,6 +291,7 @@ pub mod sim {
 
     pub mod superweapon {
         pub mod airstrike_tint;
+        pub mod invulnerability_state;
         pub mod state;
 
         pub use state::{
@@ -235,12 +304,86 @@ pub mod sim {
         pub mod table;
     }
 
+    pub mod house_tracking {
+        pub mod phobos_state;
+    }
+
+    pub mod vision {
+        pub mod fog_objects_state;
+        pub mod shroud_knowledge_state;
+        pub mod vision_state;
+    }
+
+    pub mod aircraft {
+        pub mod aircraft_state;
+        pub mod carryall_state;
+        pub mod kratos_attitude_state;
+    }
+
+    pub mod game_entity {
+        pub mod attach_effect_state;
+        pub mod distributed_fire_state;
+        pub mod emp_state;
+        pub mod foot_air_state;
+        pub mod gunner_state;
+        pub mod pip_fill_state;
+        pub mod simple_deploy_state;
+        pub mod voxel_recoil_state;
+    }
+
+    pub mod miner {
+        pub mod miner_state;
+        pub mod refinery_dock_state;
+    }
+
+    pub mod particles {
+        pub mod spawn_state;
+    }
+
+    pub mod ext_state {
+        pub mod ext_state_state;
+        pub mod modifiers_state;
+    }
+
+    pub mod tiberium {
+        pub mod tiberium_state;
+    }
+
+    pub mod rocking {
+        pub mod rocking_state;
+    }
+
+    pub mod attach_effect {
+        pub mod stats_state;
+        pub mod update_state;
+    }
+
+    pub mod entity_store;
+
     pub mod world {
+        pub mod ares_prism_forwarding_state;
+        pub mod building_missions_state;
+        pub mod construction_state;
+        pub mod crash_state;
+        pub mod foot_patrol_state;
         pub mod frame_channel;
+        pub mod gap_generator_state;
+        pub mod lifecycle_state;
+        pub mod move_sound_state;
+        pub mod mover_facts_state;
         pub mod network_queue;
+        pub mod passive_scan_state;
         #[cfg(feature = "unit-ai-split")]
         pub mod per_cell_profile;
+        pub mod playfield_membership_state;
+        pub mod selection_voice_state;
+        pub mod sinking_state;
         pub mod sound_target;
+        pub mod turret_rotate_state;
+        pub mod unit_post_state;
+        pub mod world_orders_state;
+        pub mod world_spawn_state;
+        pub mod world_state;
 
         pub use network_queue::{
             NetworkInterruption, NetworkQueueContext, NetworkQueueError, NetworkQueuePass,

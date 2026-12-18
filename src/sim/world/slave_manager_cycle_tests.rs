@@ -11,6 +11,7 @@ use super::slave_manager_oracle_tests::{SlaveScene, row_scene, row_scene_edited}
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::NavTargetRef;
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::mission::MissionType;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::slave_manager::{ManagerState, SlaveState};
@@ -638,6 +639,7 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
         let owner = s.scene.sim.entities().get(old).unwrap().owner();
         assert!(takes_rally_point(
             &s.scene.sim.substrate.entities,
+            &s.scene.sim.substrate.spawn_managers,
             &s.scene.sim.interner,
             &s.scene.sim.session,
             &s.scene.sim.houses,
@@ -905,7 +907,7 @@ fn a_temporal_attack_on_a_slave_erases_it_or_lets_it_go_when_freed() {
                 .substrate
                 .entities
                 .get(slave)
-                .is_some_and(|entity| entity.temporal.chain_head() == Some(cleg))
+                .is_some_and(|entity| entity.temporal().chain_head() == Some(cleg))
         };
         let mut warping = false;
         for _ in 0..120 {
@@ -939,7 +941,7 @@ fn a_temporal_attack_on_a_slave_erases_it_or_lets_it_go_when_freed() {
             // erased, and holds no warp.
             let (entity, status) = target.expect("the freed slave");
             assert!(!erased, "the freed slave lives");
-            assert_eq!(entity.temporal.chain_head(), None);
+            assert_eq!(entity.temporal().chain_head(), None);
             assert!(!status.is_warped_out());
         } else {
             assert!(erased, "the warp erases the slave");
@@ -954,7 +956,7 @@ fn a_temporal_attack_on_a_slave_erases_it_or_lets_it_go_when_freed() {
         let (attacker, attacker_status) = sim.substrate.entities.get_with_status(cleg).unwrap();
         assert!(attacker_status.is_object_alive());
         assert!(
-            attacker.temporal.references().next().is_none(),
+            attacker.temporal().references().next().is_none(),
             "free_mid_warp={free_mid_warp}: no link outlives the warp"
         );
     }

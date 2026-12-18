@@ -91,6 +91,47 @@ impl ObjectType {
         category: ObjectCategory,
         jumpjet_defaults: &JumpjetDefaults,
     ) -> Self {
+        Self::from_ini_section_with_health_text_defaults(
+            id,
+            section,
+            category,
+            jumpjet_defaults,
+            &crate::rules::kratos_health_text::KratosHealthTextGlobals::default(),
+        )
+    }
+
+    /// Includes the game's `[AudioVisual] HealthText.*` defaults beneath this
+    /// section's per-type Kratos `HealthText` overrides.
+    pub fn from_ini_section_with_health_text_defaults(
+        id: &str,
+        section: &IniSection,
+        category: ObjectCategory,
+        jumpjet_defaults: &JumpjetDefaults,
+        health_text_globals: &crate::rules::kratos_health_text::KratosHealthTextGlobals,
+    ) -> Self {
+        Self::from_ini_section_with_kratos_defaults(
+            id,
+            section,
+            category,
+            jumpjet_defaults,
+            health_text_globals,
+            &crate::rules::kratos_building_range::KratosBuildingRangeGlobals::default(),
+            &crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeGlobals::default(),
+        )
+    }
+
+    /// Includes the game's `[AudioVisual] HealthText.*`,
+    /// `BuildingRange.*` and `AircraftAttitude.*` defaults beneath this
+    /// section's per-type Kratos overrides.
+    pub fn from_ini_section_with_kratos_defaults(
+        id: &str,
+        section: &IniSection,
+        category: ObjectCategory,
+        jumpjet_defaults: &JumpjetDefaults,
+        health_text_globals: &crate::rules::kratos_health_text::KratosHealthTextGlobals,
+        building_range_globals: &crate::rules::kratos_building_range::KratosBuildingRangeGlobals,
+        aircraft_attitude_globals: &crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeGlobals,
+    ) -> Self {
         let armor = section.read_string("Armor", "none", 0x80);
         let (locomotor, locomotor_alias) =
             crate::rules::locomotor_type::resolve_installed_kind_with_alias(
@@ -99,6 +140,16 @@ impl ObjectType {
         // `TechnoTypeClass::ReadINI` reads `Organic=` into `+0xD97`; the
         // InfantryType constructor stores 1 and the other classes 0.
         let organic = section.read_bool("Organic", category == ObjectCategory::Infantry);
+        // Stock BuildingType keys; Kratos extends them to non-buildings with
+        // its own defaults (BaseNormal defaults to Eligible, both false).
+        let (base_normal, eligibile_for_ally_building) = if category == ObjectCategory::Building {
+            (
+                section.read_bool("BaseNormal", true),
+                section.read_bool("EligibileForAllyBuilding", false),
+            )
+        } else {
+            crate::rules::kratos_base_normal::read_type_fields(section)
+        };
         // BuildingTypeReadINI46492E; the same value sizes the Phobos docking
         // direction vector below.
         let number_of_docks = section.read_int("NumberOfDocks", 1);
@@ -106,6 +157,23 @@ impl ObjectType {
         // its unset default only at use: `SelfHealGainType::NoHeal` must stay
         // distinct from an absent key.
         let self_heal_gain_type = phobos_read(|| SelfHealGainType::read_ini(section, None));
+        // `DebrisMaximums=`/`DebrisMinimums=` are read before the literal so
+        // the Phobos `DebrisTypes.Limit` default can see the maximum's length.
+        let debris_maximums: Vec<i32> = if crate::rules::ares_switch::ares_way() {
+            crate::rules::ares_switch::not_ares_read(|| {
+                section.read_ares_int_list("DebrisMaximums")
+            })
+        } else {
+            section.read_int_list("DebrisMaximums")
+        }
+        .unwrap_or_default();
+        let debris_minimums = phobos_read(|| {
+            section
+                .read_phobos_int_list("DebrisMinimums")
+                .unwrap_or_default()
+        });
+        let debris_types_limit =
+            phobos_read(|| section.read_phobos_nullable_bool("DebrisTypes.Limit", None));
         if category == ObjectCategory::Aircraft {
             // Phobos `AircraftTypeExt::LoadFromINIFile` reads `VoicePickup`
             // here; the probe makes the key itself select Phobos. The fixed
@@ -291,6 +359,9 @@ impl ObjectType {
             health_bar_hide: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("HealthBar.Hide", false)
             }),
+            kratos_health_text: health_text_globals.read_type(section, category),
+            kratos_building_range: building_range_globals.read_type(section, category),
+            kratos_aircraft_attitude: aircraft_attitude_globals.read_type(section, category),
             health_bar_hide_pips: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("HealthBar.HidePips", false)
             }),
@@ -709,6 +780,11 @@ impl ObjectType {
             target_zone_scan_type: crate::rules::phobos_switch::phobos_read(|| {
                 TargetZoneScanType::read_ini(section)
             }),
+            // Phobos TechnoTypeExt reads the six per-side targeting delays and
+            // DistributeTargetingFrame= here, as Nullable values.
+            targeting_delays: phobos_read(|| {
+                crate::rules::targeting_delay::TargetingDelayOverrides::read(section)
+            }),
             area_guard_range: phobos_read(|| {
                 section.read_phobos_nullable_leptons("AreaGuardRange", None)
             }),
@@ -796,7 +872,7 @@ impl ObjectType {
             phobos_passengers_by_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_bool("Passengers.BySize", true)
             }),
-phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
+            phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
                 crate::rules::invulnerability_rules::PhobosInvulnerability::parse(section)
             }),
             phobos_warp_out: crate::rules::phobos_switch::phobos_read(|| {
@@ -843,8 +919,8 @@ phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
             adjacent: section.read_int("Adjacent", 3),
             protect_with_wall: section.read_bool("ProtectWithWall", false),
             wants_extra_space: section.read_bool("WantsExtraSpace", false),
-            base_normal: section.read_bool("BaseNormal", true),
-            eligibile_for_ally_building: section.read_bool("EligibileForAllyBuilding", false),
+            base_normal,
+            eligibile_for_ally_building,
             crewed: section.read_bool("Crewed", false),
             // Constructor empty vectors and -1 scalars: RuleSet's fixed
             // SOUNDMD binder owns the selection, order and feedback voice
@@ -2055,14 +2131,9 @@ phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
             debris_types: Vec::new(),
             // Ares 3.0 TechnoTypeClass_LoadFromINI_ListLength (1005BF90,
             // hook 0x7125DF) reads it through ParseList<int> (1005B030).
-            debris_maximums: if ares_way {
-                crate::rules::ares_switch::not_ares_read(|| {
-                    section.read_ares_int_list("DebrisMaximums")
-                })
-            } else {
-                section.read_int_list("DebrisMaximums")
-            }
-            .unwrap_or_default(),
+            debris_maximums,
+            debris_minimums,
+            debris_types_limit,
             debris_anims: Vec::new(),
             close_range: section.read_bool("CloseRange", false),
             stupid_hunt: section.read_bool("StupidHunt", false),
@@ -2164,6 +2235,37 @@ phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
                 // TechnoType is ignored and does not turn Phobos on.
                 1.0
             },
+            exclude_from_multiple_factory_bonus: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_bool("ExcludeFromMultipleFactoryBonus", false))
+            } else {
+                false
+            },
+            factory_plant_allow_types: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_list("FactoryPlant.AllowTypes", 0x800)
+                        .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                        .unwrap_or_default()
+                })
+            } else {
+                Vec::new()
+            },
+            factory_plant_disallow_types: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_list("FactoryPlant.DisallowTypes", 0x800)
+                        .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                        .unwrap_or_default()
+                })
+            } else {
+                Vec::new()
+            },
+            factory_plant_max_count: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_int("FactoryPlant.MaxCount", -1))
+            } else {
+                -1
+            },
+            phobos_drop_pod: Default::default(),
         }
     }
 }

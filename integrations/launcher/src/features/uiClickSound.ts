@@ -33,7 +33,6 @@ export const UI_CLICKABLE_SELECTOR = [
   '[data-pick-local-map]',
   '[data-opt-toggle]',
   '[data-ban-toggle]',
-  '[data-room-allow-spec]',
   '[data-lobby-player-card]',
   '[data-social-player]',
 ].join(', ');

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::sim::anim_class::present_effect_anims;
+use crate::sim::game_entity::GameEntityFixtures;
 
 /// One hit from `source` (an unarmed tank `source_cells` west of the victim)
 /// on a VICTIM tank, through the production receiver. Returns whether the
@@ -101,7 +102,10 @@ fn retaliates(case: RetaliationCase) -> bool {
         MissionId::NONE,
     );
     insert_marked(&mut entities, victim);
-    entities.body_facing_mut_for_test(2).unwrap().snap(0xC000, 0);
+    entities
+        .body_facing_mut_for_test(2)
+        .unwrap()
+        .snap(0xC000, 0);
 
     let mut occupancy = OccupancyGrid::new();
     for (id, rx) in [(1, source_rx), (2, victim_rx)] {
@@ -262,7 +266,9 @@ fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
     );
     assert!(!combat_targeting::should_retaliate(
         &sim.substrate.occupancy,
-        &sim.substrate.entities, &sim.substrate.slave_managers,
+        &sim.substrate.entities,
+        &sim.substrate.slave_managers,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -299,7 +305,9 @@ fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
         .add_for_test(occupant_id);
     assert!(combat_targeting::should_retaliate(
         &sim.substrate.occupancy,
-        &sim.substrate.entities, &sim.substrate.slave_managers,
+        &sim.substrate.entities,
+        &sim.substrate.slave_managers,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -429,10 +437,10 @@ fn gsi_04_07_damage_invulnerability_impact_precedes_warping_and_postlude() {
             .spawn_object("VICTIM", "VictimHouse", rx, 5, 0, &rules)
             .expect("protected victim spawns");
         let victim = sim.substrate.entities.get_mut(id).unwrap();
-        victim.invulnerability = Some(InvulnerabilityState::new(
+        victim.set_invulnerability(Some(InvulnerabilityState::new(
             crate::sim::timer::CdTimer::started(0, 100),
             kind,
-        ));
+        )));
         if warping {
             victim.install_teleport_state_for_test(Some(TeleportState::for_test(
                 TeleportPhase::Relocate,
@@ -450,11 +458,14 @@ fn gsi_04_07_damage_invulnerability_impact_precedes_warping_and_postlude() {
         .spawn_object("VICTIM", "VictimHouse", 12, 5, 0, &rules)
         .expect("ignore-defenses control spawns");
     for id in [healing_id, ignored_id] {
-        sim.substrate.entities.get_mut(id).unwrap().invulnerability =
-            Some(InvulnerabilityState::new(
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .set_invulnerability(Some(InvulnerabilityState::new(
                 crate::sim::timer::CdTimer::started(0, 100),
                 InvulnKind::IronCurtain,
-            ));
+            )));
     }
     sim.substrate
         .entities
@@ -495,20 +506,12 @@ fn gsi_04_07_damage_invulnerability_impact_precedes_warping_and_postlude() {
         assert_eq!(victim.seldom.damage_smoke_system_id.system(), None);
     }
     assert_eq!(
-        sim.substrate
-            .entities
-            .health(healing_id)
-            .unwrap()
-            .current(),
+        sim.substrate.entities.health(healing_id).unwrap().current(),
         100,
         "negative healing bypasses IC without an impact"
     );
     assert_eq!(
-        sim.substrate
-            .entities
-            .health(ignored_id)
-            .unwrap()
-            .current(),
+        sim.substrate.entities.health(ignored_id).unwrap().current(),
         90,
         "ignoreDefenses bypasses IC without an impact"
     );
@@ -683,7 +686,7 @@ fn gsi_04_07_damage_full_capture_manager_blocks_retaliation() {
             let mut controlled = make_entity(id, "LINK", 10 + offset as u16, 5, 100);
             controlled.set_owner_for_test(victim_owner);
             controlled.set_type_ref_for_test(link_type);
-            controlled.seldom.mind_control =
+            *controlled.seldom.mind_control =
                 crate::sim::capture_manager::MindControlLink::controlled_by_for_test(2);
             insert_marked(&mut entities, controlled);
         }
@@ -940,6 +943,7 @@ fn fix_original_bugs_keeps_the_target_against_an_equal_threat() {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.substrate.slave_managers,
+            &sim.substrate.spawn_managers,
             &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,
@@ -970,5 +974,116 @@ fn fix_original_bugs_keeps_the_target_against_an_equal_threat() {
     assert!(
         !retaliates(false, 20, 200) && !retaliates(true, 20, 200),
         "a damaged, higher-scoring target is kept either way"
+    );
+}
+
+/// Phobos `MindControl.ThreatDelay=` (hook `0x7089E8`): a victim whose
+/// original owner is allied to the retaliator does not retaliate against its
+/// captor until `BeControlledThreatFrame`; a non-allied retaliator or a
+/// berserk retaliator is not delayed.
+#[test]
+fn phobos_mind_control_threat_delay_blocks_retaliation_until_expiry() {
+    let (mut sim, mut rules) = retaliation_gate_world_with(
+        "",
+        "VICTIM",
+        EntityCategory::Unit,
+        "SOURCE",
+        EntityCategory::Unit,
+        false,
+    );
+    rules.set_phobos_for_test(true);
+    let controller_owner = sim.interner.intern("Controller");
+    sim.houses
+        .register(HouseState::new(controller_owner, 2, None, false, 0, 10));
+    let source_type = sim.interner.intern("SOURCE");
+    let mut controller = GameEntity::test_default(3, "SOURCE", "Test", 16, 5);
+    controller.set_owner_for_test(controller_owner);
+    controller.set_type_ref_for_test(source_type);
+    controller.set_category_for_test(EntityCategory::Unit);
+    controller.set_capture_manager_for_test(Box::new(
+        crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(1, false, &[]),
+    ));
+    insert_marked(&mut sim.substrate.entities, controller);
+    assert!(sim.capture_unit_with_ring(
+        3,
+        GATE_SOURCE,
+        None,
+        120,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    assert_eq!(
+        sim.substrate.entities.get(GATE_SOURCE).unwrap().owner(),
+        controller_owner,
+        "capture transfers ownership to the controller"
+    );
+    let mut alliances = crate::map::houses::HouseAllianceMap::new();
+    alliances.insert(
+        "VICTIM".to_owned(),
+        std::collections::BTreeSet::from(["SOURCE".to_owned()]),
+    );
+    sim.install_house_alliances(
+        crate::sim::house_diplomacy::HouseAllianceAdmission::Admitted(alliances),
+        &rules,
+    );
+    let retaliates = |sim: &mut Simulation| {
+        combat_targeting::should_retaliate(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.slave_managers,
+            &sim.substrate.spawn_managers,
+            &sim.bombs,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &*sim.team_script_vm,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &sim.power_states,
+            &rules,
+            GATE_VICTIM,
+            GATE_SOURCE,
+        )
+    };
+    assert!(
+        !retaliates(&mut sim),
+        "allied original owner waits for the threat delay"
+    );
+    sim.session.set_binary_frame_for_test(120);
+    assert!(retaliates(&mut sim), "the delay expires on frame 120");
+
+    sim.session.set_binary_frame_for_test(0);
+    sim.substrate
+        .entities
+        .get_mut(GATE_VICTIM)
+        .unwrap()
+        .berserk_mut()
+        .set_active_for_test(true);
+    assert!(
+        retaliates(&mut sim),
+        "a berserk retaliator ignores the delay"
+    );
+
+    sim.substrate
+        .entities
+        .get_mut(GATE_VICTIM)
+        .unwrap()
+        .berserk_mut()
+        .set_active_for_test(false);
+    sim.install_house_alliances(
+        crate::sim::house_diplomacy::HouseAllianceAdmission::Admitted(
+            crate::map::houses::HouseAllianceMap::new(),
+        ),
+        &rules,
+    );
+    assert!(
+        retaliates(&mut sim),
+        "a retaliator not allied to the original owner ignores the delay"
     );
 }

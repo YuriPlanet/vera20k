@@ -15,7 +15,7 @@ use std::hash::{Hash, Hasher};
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::shp_file::ShpFile;
 use crate::rules::art_data;
-use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::overlay_types::{OverlayId, OverlayTypeRegistry};
 use crate::rules::ruleset::RuleSet;
 
 /// Raw and consumer-visible frame counts for one authoritative effect asset.
@@ -37,14 +37,14 @@ pub struct EffectAssetCatalog {
     /// with this catalog so failed requests never borrow another group.
     extra_building_palette_names: BTreeSet<String>,
     /// Header admission for each declared overlay picture, by overlay ID.
-    overlay_pictures: BTreeMap<u8, OverlayPicture>,
+    overlay_pictures: BTreeMap<OverlayId, OverlayPicture>,
     /// VERA: the overlay types without a CellAnim that have an image at
     /// bind, from a picture or an SHP ([`overlay_admitted`]). A CellAnim
     /// admits the overlay on its own (ReadMapOverlayPacks 0x005FD36D), so
     /// these are the admissions authored placement reads from files: what
     /// `RuleSet::file_inputs_hash` folds ([`Self::fold_overlay_admission`]),
     /// whatever file gave them. Not in [`Hash`].
-    overlay_admission: BTreeSet<u8>,
+    overlay_admission: BTreeSet<OverlayId>,
 }
 
 /// VERA-only, experimental (docs/en/picture-model-art.md): a declared overlay
@@ -168,8 +168,8 @@ impl EffectAssetCatalog {
         let overlays = rules.overlay_registry();
         if rules.art().declares_any_picture() {
             let folder = crate::rules::retail_sources::FolderFiles::new(asset_manager);
-            for id in 0..overlays.len().min(256) {
-                let id = id as u8;
+            for id in 0..overlays.len().min(usize::from(u16::MAX)) {
+                let id = id as OverlayId;
                 let Some(name) = overlays.name(id) else {
                     continue;
                 };
@@ -208,8 +208,8 @@ impl EffectAssetCatalog {
         }
         // VERA: every placing overlay's admission, from its picture or its
         // SHP, as authored placement takes it (`resolved_overlay_shp_ids`).
-        let admission = (0..overlays.len().min(256))
-            .map(|id| id as u8)
+        let admission = (0..overlays.len().min(usize::from(u16::MAX)))
+            .map(|id| id as OverlayId)
             .filter(|&id| {
                 overlays
                     .flags(id)
@@ -533,6 +533,25 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
     // AnimType constructors even when no other producer names them. The
     // keys are ignored while Phobos is off, so their art stays unbound then.
     if rules.phobos() {
+        // Phobos `[AudioVisual] SmallFire=`/`LargeFire=` and AnimTypeExt fire
+        // and water-impact lists are constructor roots even when no other list
+        // names them.
+        insert(&rules.general.small_fire.name);
+        insert(&rules.general.large_fire.name);
+        for anim_type in &rules.anim_type_names {
+            let Some(config) = rules.art().anim_runtime_config(anim_type) else {
+                continue;
+            };
+            for name in config
+                .phobos_wake_anim
+                .iter()
+                .chain(config.phobos_splash_anims.iter().flatten())
+                .chain(&config.phobos_small_fire_anims)
+                .chain(&config.phobos_large_fire_anims)
+            {
+                insert(name);
+            }
+        }
         for name in [
             rules.general.wake_grapple.as_deref(),
             rules.general.wake_sinking.as_deref(),
@@ -559,8 +578,37 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
             }
         }
     }
+    // Kratos `AnimType [WakeAnimOnWater=]`/`ExpireAnimOnWater=` replace the
+    // stock landing anims with a Kratos-only constructor when Kratos is on;
+    // keep their registered types bound even when no rules list names them.
+    if rules.kratos() {
+        for anim_type in &rules.anim_type_names {
+            let Some(config) = rules.art().anim_runtime_config(anim_type) else {
+                continue;
+            };
+            for name in [
+                config.kratos_wake_anim_on_water.as_deref(),
+                config.kratos_expire_anim_on_water.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if rules.has_anim_type(name) {
+                    insert(name);
+                }
+            }
+        }
+    }
     for name in &rules.combat_damage.splash_list {
         insert(name);
+    }
+    // Phobos `VoxelAnimTypeExt::WakeAnim`/`SplashAnims`: a water landing may
+    // construct one of these instead of the two stock lists.
+    for kind in rules.voxel_anim_types_iter() {
+        let authored = kind.splash_anims.iter().flatten();
+        for name in kind.wake_anims.iter().chain(authored) {
+            insert(name);
+        }
     }
     // SelectAnim48A594 returns this retained AnimType for LightningWarhead.
     insert(&rules.general.weather_con_bolt_explosion);
@@ -689,6 +737,24 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
     insert(NUKE_BALL_ANIM);
     insert(PSI_WARNING_ANIM);
     insert(SQUID_GRAPPLE_ANIM);
+    // Phobos `Parasite.GrappleAnim` (global and per warhead) replaces the
+    // stock squid grapple animation; with Phobos off the keys are ignored, so
+    // their ART stays unbound then.
+    if rules.phobos() {
+        if let Some(Some(name)) = rules
+            .general
+            .parasite_grapple_anim
+            .as_ref()
+            .map(|name| name.as_deref())
+        {
+            insert(name);
+        }
+        for warhead in rules.warheads_iter() {
+            if let Some(Some(name)) = warhead.parasite_grapple_anim() {
+                insert(name);
+            }
+        }
+    }
     roots.into_iter().collect()
 }
 
@@ -754,9 +820,9 @@ pub(super) fn resolved_overlay_shp_ids(
     asset_manager: &AssetManager,
     theater_ext: &str,
     theater_name: &str,
-) -> BTreeSet<u8> {
-    (0..registry.len().min(usize::from(u8::MAX) + 1))
-        .map(|raw_id| raw_id as u8)
+) -> BTreeSet<OverlayId> {
+    (0..registry.len().min(usize::from(u16::MAX)))
+        .map(|raw_id| raw_id as OverlayId)
         .filter(|&overlay_id| {
             overlay_admitted(
                 registry,
@@ -778,7 +844,7 @@ fn overlay_admitted(
     registry: &OverlayTypeRegistry,
     catalog: &EffectAssetCatalog,
     asset_manager: &AssetManager,
-    overlay_id: u8,
+    overlay_id: OverlayId,
     theater_ext: &str,
     theater_name: &str,
 ) -> bool {
@@ -943,6 +1009,36 @@ mod anim_class_root_tests {
             roots
                 .iter()
                 .all(|root| root != "NONE" && root != "<NONE>" && root != "UNREGISTERED")
+        );
+    }
+
+    /// Phobos `Parasite.GrappleAnim` names add their animation types to the
+    /// loader roots only while the Phobos switch is on.
+    #[test]
+    fn roots_include_phobos_parasite_grapple_animations_only_while_on() {
+        // The Ares electrocuted-death projection may name AnimTypes[1] when
+        // no ELECTRO is registered, so keep a filler there instead of either
+        // grapple animation this test checks.
+        let fixture = |phobos: &str| {
+            format!(
+                "[General]\n{phobos}\n[AudioVisual]\nParasite.GrappleAnim=GLOBAL_G\n\
+                 [Warheads]\n0=W\n[W]\nParasite.GrappleAnim=WH_G\n\
+                 [Animations]\n100=GLOBAL_G\n101=FILLER\n102=WH_G\n"
+            )
+        };
+        let rules = RuleSet::from_ini(&IniFile::from_str(&fixture("Phobos=yes"))).unwrap();
+        let roots = anim_class_roots(&rules);
+        for name in ["GLOBAL_G", "WH_G"] {
+            assert!(roots.iter().any(|root| root == name), "{name}: {roots:?}");
+        }
+        let off = RuleSet::from_ini(&IniFile::from_str(&fixture("Phobos=no"))).unwrap();
+        assert!(!off.phobos(), "master switch stays off");
+        let roots = anim_class_roots(&off);
+        assert!(
+            roots
+                .iter()
+                .all(|root| root != "GLOBAL_G" && root != "WH_G"),
+            "{roots:?}"
         );
     }
 }

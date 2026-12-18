@@ -1,6 +1,7 @@
 // Transport only: every binary WS message is one unchanged UDP datagram to the
 // listed relay its upgrade path names, or one the lobby names. Optional LAN
 // signaling lives in signal.mjs and never carries game datagrams.
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import dgram from 'node:dgram';
@@ -26,7 +27,44 @@ export const LIMITS = Object.freeze({
 // src/app/shell_wol/live_service/http.rs). The lobby's trust headers, such as
 // vera-gateway-key and vera-client-address, come only from this gateway.
 const FORWARDED_HEADERS = Object.freeze(['authorization', 'content-type', 'vera-version',
-  'vera-build', 'vera-quick-match', 'vera-host-handover', 'vera-watch-ai', 'vera-all-games', 'vera-language', 'vera-changes']);
+  'vera-build', 'vera-relay-federation', 'vera-quick-match', 'vera-host-handover', 'vera-watch-ai',
+  'vera-all-games', 'vera-password-watch', 'vera-language', 'vera-changes']);
+
+// Normalize a browser request path before matching and forwarding it upstream:
+// reject malformed %-escapes, encoded separators/NUL, backslashes, and empty
+// segments (`//`), resolve dot segments after percent-decoding, block every
+// `/v1/gateway` route, and re-encode each segment so upstream routers see the
+// exact normalized path we checked.
+export function normalizeLobbyPath(requestPath) {
+  if (typeof requestPath !== 'string' || !requestPath.startsWith('/v1/')) return null;
+  const rawPath = requestPath.split(/[?#]/, 1)[0];
+  if (rawPath.includes('//') || rawPath.includes('\\') || /%(?:2f|5c|00)/i.test(rawPath)) {
+    return null;
+  }
+  let parsed;
+  try { parsed = new URL(requestPath, 'http://gateway'); } catch { return null; }
+  if (parsed.origin !== 'http://gateway') return null;
+  let decoded;
+  try { decoded = decodeURIComponent(parsed.pathname); } catch { return null; }
+  if (decoded.includes('//') || decoded.includes('\\') || decoded.includes('\0')) {
+    return null;
+  }
+  const trailingSlash = decoded.endsWith('/');
+  const segments = [];
+  for (const part of decoded.split('/').slice(1)) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      if (segments.length === 0) return null;
+      segments.pop();
+    } else {
+      segments.push(part);
+    }
+  }
+  if (segments[0] !== 'v1' || segments.length < 2) return null;
+  if (segments[1].toLowerCase() === 'gateway') return null;
+  const normalized = '/' + segments.map(encodeURIComponent).join('/') + (trailingSlash ? '/' : '');
+  return normalized + parsed.search;
+}
 
 function originUrl(value, allowLocalHttp = false) {
   const url = new URL(value);
@@ -154,6 +192,17 @@ function readLobbyRelays(upstream, lobbyKey, forwarding, reads) {
     request.on('error', () => finish(null));
     request.end(body);
   });
+}
+
+// The lobby can run one of the game's relay probes without a browser
+// origin. Its short-lived signature authorizes this exact primary route.
+// The usual route allowlist, connection and traffic limits still apply.
+function lobbyProbe(req, key, now) {
+  if (!key || req.headers.origin !== undefined || !req.url.startsWith('/game/primary/')) return false;
+  const signed = /^(\d{1,12})\.([0-9a-f]{64})$/.exec(req.headers['vera-relay-probe'] ?? '');
+  if (!signed || Math.abs(Math.floor(now / 1000) - Number(signed[1])) > 30) return false;
+  const mac = createHmac('sha256', key).update('VERA20k relay probe v1\0' + req.url + '\0' + signed[1]).digest();
+  return timingSafeEqual(mac, Buffer.from(signed[2], 'hex'));
 }
 
 const loopback = address => /^(::ffff:)?127\./.test(address ?? '') || address === '::1';
@@ -303,11 +352,9 @@ export function createGateway({
       res.setHeader('Vary', 'Origin');
     }
     const requestPath = req.url ?? '';
-    if (!requestPath.startsWith('/v1/')) { res.writeHead(404).end(); return; }
     // The gateway's own read of the relays is no player's, as the lobby reads its path.
-    let lobbyPath = null;
-    try { lobbyPath = new URL(requestPath, 'http://gateway').pathname; } catch { /* refused below */ }
-    if (!lobbyPath?.startsWith('/v1/') || lobbyPath.startsWith('/v1/gateway/')) { res.writeHead(404).end(); return; }
+    const forwardPath = normalizeLobbyPath(requestPath);
+    if (forwardPath === null) { res.writeHead(404).end(); return; }
     if (req.method === 'OPTIONS') {
       const headers = (req.headers['access-control-request-headers'] ?? '')
         .split(',').map(header => header.trim().toLowerCase()).filter(Boolean);
@@ -377,11 +424,11 @@ export function createGateway({
         headers['vera-client-address'] = address;
       }
       const client = upstream.protocol === 'https:' ? https : http;
-      // Fixed authority; the request contributes only the existing /v1/ path.
+      // Fixed authority; the request contributes only the validated, normalized /v1/ path.
       // Node's request API does not follow redirects or rewrite JSON bodies.
       outgoing = client.request({
         protocol: upstream.protocol, hostname: upstream.hostname.replace(/^\[|\]$/g, ''),
-        port: upstream.port, path: requestPath, method: req.method, headers,
+        port: upstream.port, path: forwardPath, method: req.method, headers,
       }, response => {
         if (ended) { response.destroy(); return; }
         incoming = response;
@@ -426,7 +473,8 @@ export function createGateway({
     const relay = routeOf(req.url);
     const network = networkOf(req);
     // Only an admissible upgrade spends the gateway's handshake budget.
-    if (closing || !allowed.has(req.headers.origin) || !relay || network === null
+    if (closing || !relay || network === null
+      || (!allowed.has(req.headers.origin) && !lobbyProbe(req, lobbyKey, now()))
       || networkSockets.full(network) || closeSockets.size >= LIMITS.connections || !handshakes()) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;

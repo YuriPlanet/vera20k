@@ -27,11 +27,7 @@ fn install(sim: &mut Simulation, rules: &RuleSet, value: i32) -> usize {
              [Tags]\nRESTORETAG=0,Restore,RESTORE\n"
         ),
     );
-    let tag_type = sim
-        .trigger_runtime
-        .definitions
-        .tag_type("RESTORETAG")
-        .unwrap();
+    let tag_type = sim.trigger_runtime.tag_type_for_test("RESTORETAG").unwrap();
     let tag = shared_trigger_tag(
         &sim.session,
         &mut sim.scenario_rng,

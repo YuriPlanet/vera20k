@@ -74,25 +74,7 @@ use crate::sim::world::refresh_object_sight_border;
 use crate::sim::world::unlimbo_class_entry;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation, UninitContext};
 
-/// `FootClass+0x424` IsOnCarryall: the cargo a Carryall took aboard
-/// (`0x00417297`) until its drop (`0x00416C66`) or an ordinary aircraft
-/// unload (`0x00415548`) clears it; the constructor clears it (`0x006F2FF3`).
-/// The aircraft unload's team gate reads it (`0x0041556A`), and the Unit and
-/// Techno drawing (`0x0073C36C`, `0x00706481`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct OnCarryall(bool);
-
-impl OnCarryall {
-    /// Whether a Carryall carries the object.
-    pub const fn get(self) -> bool {
-        self.0
-    }
-
-    pub(crate) fn set(&mut self, carried: bool) {
-        self.0 = carried;
-    }
-}
+pub use vera20k_sim_world::sim::aircraft::carryall_state::OnCarryall;
 
 /// What a Carryall's What_Action makes of an allied Unit
 /// ([`Simulation::carryall_tote_action`]).
@@ -357,7 +339,7 @@ pub(crate) fn ares_carryall_can_lift(
     ) else {
         return false;
     };
-    if unit.parasite.eater().is_some() {
+    if unit.parasite().eater().is_some() {
         return false;
     }
     let liftable = unit_type
@@ -824,34 +806,8 @@ impl Simulation {
             .and_then(|entity| entity.seldom.radio_contacts.slot(0))
             == Some(cargo)
         {
-            crate::sim::radio::transmit_object_message_to_contact(
-                &mut self.substrate,
-                &self.interner,
-                &self.house_alliances,
-                &self.houses,
-                &self.ares_tunnels,
-                &self.terrain_objects,
-                self.map.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                &mut self.lifecycle_test_events,
-                aircraft,
-                RadioMessage::Untether,
-                rules,
-            );
-            crate::sim::radio::transmit_object_message_to_contact(
-                &mut self.substrate,
-                &self.interner,
-                &self.house_alliances,
-                &self.houses,
-                &self.ares_tunnels,
-                &self.terrain_objects,
-                self.map.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                &mut self.lifecycle_test_events,
-                aircraft,
-                RadioMessage::Break,
-                rules,
-            );
+            self.transmit_object_message_to_contact(aircraft, RadioMessage::Untether, rules);
+            self.transmit_object_message_to_contact(aircraft, RadioMessage::Break, rules);
         }
         // Ares 3.0 AircraftClass_Carryall_Unload_Guard (100489D0, hook
         // 0x416CF4): the cargo's Transporter (`+0x11C`) cleared, Guard queued

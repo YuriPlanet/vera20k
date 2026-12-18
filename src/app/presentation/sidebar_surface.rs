@@ -284,11 +284,11 @@ pub fn message_lane_view(
         settings,
         crate::ui::field_layout::FieldPart::Messages,
     );
-    let (_, tactical_y, _, _) =
+    let (_, tactical_y, _, tactical_h) =
         tactical_viewport_px_for_spec(platform, renderer, screen, spec, settings);
     let top = renderer.performance_overlay.message_top();
     #[cfg(target_os = "android")]
-    let (x, y) = {
+    let (x, mut y) = {
         let window = platform.window.inner_size();
         let (dx, dy) = crate::util::display_insets::frame_offset(
             (renderer.render_width(screen), renderer.render_height(screen)),
@@ -297,7 +297,13 @@ pub fn message_lane_view(
         (x + dx, y.max(tactical_y as i32 + top + dy))
     };
     #[cfg(not(target_os = "android"))]
-    let y = y.max(tactical_y as i32 + top);
+    let mut y = y.max(tactical_y as i32 + top);
+    // Keep at least the chat input and recent rows inside the tactical area on
+    // small windows even when the performance overlay is tall.
+    if top > 0 && tactical_h > 0 {
+        let max_y = (tactical_y + tactical_h).saturating_sub(48).max(tactical_y) as i32;
+        y = y.min(max_y);
+    }
     MessageLaneView {
         x,
         y,

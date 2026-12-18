@@ -96,7 +96,7 @@ fn band(
     local_owner: Option<&str>,
 ) -> SelectionMutation {
     let order = encounter_order(sim);
-    compute_box_selection_snapshot_with_playfield(
+    compute_box_selection_snapshot_for_source(
         source,
         &order,
         &order,
@@ -111,7 +111,6 @@ fn band(
         None,
         Some(sim.houses()),
         Some(sim.interner()),
-        false,
     )
     .expect("the box covers drawn objects")
 }
@@ -203,7 +202,7 @@ fn bare_store_band_box_keeps_exact_local_owner_identity() {
 /// One T tap over the fixture world with `selected` already selected.
 fn type_select_tap(sim: &Simulation, selected: &[u64]) -> TypeSelectTapResult {
     let order = encounter_order(sim);
-    compute_type_select_tap_with_playfield(
+    compute_type_select_tap(
         sim,
         &order,
         &order,
@@ -212,7 +211,6 @@ fn type_select_tap(sim: &Simulation, selected: &[u64]) -> TypeSelectTapResult {
         Some("Russians"),
         None,
         Some(sim.interner()),
-        false,
         false,
         false,
     )

@@ -49,7 +49,7 @@ fn post_foot_dead_aircraft_skips_sink_suffix() {
             .entities
             .get(aircraft)
             .unwrap()
-            .parasite
+            .parasite()
             .eater(),
         Some(drone)
     );

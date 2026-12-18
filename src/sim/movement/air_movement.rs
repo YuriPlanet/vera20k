@@ -11,7 +11,8 @@ use crate::map::entities::EntityCategory;
 use crate::sim::components::DriveCoord;
 #[cfg(test)]
 use crate::util::fixed_math::SimFixed;
-use crate::util::native_x87::{NativeF64Bits, X87Chop53 as X};
+#[cfg(test)]
+use crate::util::native_x87::NativeF64Bits;
 
 pub use vera20k_sim_world::sim::movement::state::{
     FlySlowFacts, FlySpeedFacts, MIN_CREEP_SPEED, current_fly_speed, fly_may_slow,
@@ -62,7 +63,7 @@ pub(crate) fn fly_speed_facts(
                 .is_some_and(|leaf| leaf.action_latch() != 0),
             fly_by: aircraft && object.is_some_and(|o| o.fly_by),
             strafe_or_fighter,
-            ammo: entity.ammo().map_or(-1, |a| a.current()),
+            ammo: entity.ammo_current(),
         },
         hunter_seeker: object.is_some_and(|o| o.hunter_seeker),
         target: has_target,
@@ -144,37 +145,80 @@ pub fn aircraft_landing_base(
 
 /// [`current_fly_height`] through the caller's cell query. A draw passes its
 /// isolated query, so a miss stamps its own dummy, not the simulation's.
+#[inline]
 pub fn queried_flight_height(
     entity: &crate::sim::game_entity::GameEntity,
     on_bridge: bool,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> i32 {
+    queried_flight_height_with_quiet(entity, on_bridge, cells).0
+}
+
+/// [`queried_flight_height`] together with whether the lookup stamped nothing
+/// (no lookup needed, or the single lookup resolved a real allocated cell).
+/// Avoids issuing a second terrain lookup to check quietness in hot range loops.
+#[inline]
+pub(crate) fn queried_flight_height_with_quiet(
+    entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
+    cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+) -> (i32, bool) {
     let Some(z) = entity.position.exact_z_leptons() else {
-        return 0;
+        return (0, true);
     };
-    object_height_in_query(
-        DriveCoord {
-            z,
-            ..super::ground_pose::position_world_coord(&entity.position)
-        },
-        on_bridge,
-        cells,
-    )
+    let Some(cells) = cells else {
+        return (super::ground_pose::height_at_z(z, 0, on_bridge), true);
+    };
+    let [x, y] = super::ground_pose::position_world_xy(&entity.position);
+    let coord = DriveCoord { x, y, z };
+    let cell = cells.lookup_world(x, y);
+    let quiet = matches!(cell, crate::map::cell_index::NativeCellIdentity::Real(_));
+    (height_in_resolved_cell(coord, on_bridge, cells, cell), quiet)
+}
+
+#[inline]
+fn height_in_resolved_cell(
+    coord: DriveCoord,
+    on_bridge: bool,
+    cells: &crate::map::resolved_terrain::NativeCellQuery<'_>,
+    cell: crate::map::cell_index::NativeCellIdentity,
+) -> i32 {
+    if matches!(cell, crate::map::cell_index::NativeCellIdentity::Real(_))
+        && !on_bridge
+        && let Some(level) = cells.terrain().uniform_flat_level()
+    {
+        let surface = crate::util::lepton::flat_ground_height_leptons(level);
+        debug_assert_eq!(
+            Ok(surface),
+            crate::sim::sim_geo::ground_height_in_cell(cells, cell, coord)
+        );
+        return coord.z.wrapping_sub(surface);
+    }
+    if on_bridge && let Some(deck) = super::ground_pose::corrected_deck_z(cells.terrain(), cell) {
+        return coord.z.wrapping_sub(deck);
+    }
+    match crate::sim::sim_geo::ground_height_in_cell(cells, cell, coord) {
+        Ok(ground) => coord
+            .z
+            .wrapping_sub(super::ground_pose::z_at_height(ground, 0, on_bridge)),
+        Err(_) => super::ground_pose::height_at_z(coord.z, 0, on_bridge),
+    }
 }
 
 /// Object5F5F40: retained Location less the live ground and optional deck.
 /// Techno, Terrain and the Anim draw (DrawIt42310A) queries use the same
 /// ground/height boundary; a draw passes its isolated query.
+#[inline]
 pub fn object_height_in_query(
     coord: DriveCoord,
     on_bridge: bool,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> i32 {
-    match cells.and_then(|cells| super::ground_pose::query_surface_z(cells, coord, on_bridge).ok())
-    {
-        Some(surface) => coord.z.wrapping_sub(surface),
-        None => super::ground_pose::height_at_z(coord.z, 0, on_bridge),
-    }
+    let Some(cells) = cells else {
+        return super::ground_pose::height_at_z(coord.z, 0, on_bridge);
+    };
+    let cell = cells.lookup_world(coord.x, coord.y);
+    height_in_resolved_cell(coord, on_bridge, cells, cell)
 }
 
 /// Object virtual+50 /5F6B60. A marked grounded object is low; an unmarked
@@ -251,20 +295,27 @@ fn query_flight_predicate(
     if !status.cell_marked() {
         return false;
     }
-    // Fast path: when exact Z is in `[0, HIGH_FLIGHT_THRESHOLD_LEPTONS)`, off a
-    // bridge, on a grid whose signed cell levels are all non-negative (so any
-    // real cell's ground height is >= 0), and `find_world` confirms a real cell
-    // (so `lookup_world` would not stamp `SharedCellDummy`), `z - surface <= z
-    // < HIGH_FLIGHT_THRESHOLD_LEPTONS` holds without loading the cell array.
-    if let Some(z) = entity.position.exact_z_leptons()
-        && (0..crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32).contains(&z)
-        && !status.on_bridge()
+    // Fast paths for grounded off-bridge entities on real cells: avoid loading
+    // the hot terrain cell array or evaluating slope formulas when the map's
+    // level bounds or uniform flat level already settle the threshold test.
+    if !status.on_bridge()
         && let Some(cells) = cells
-        && cells.terrain().level_span_min() >= 0
     {
-        let xy = super::ground_pose::position_world_xy(&entity.position);
-        if cells.find_world(xy[0], xy[1]).is_some() {
+        let Some(z) = entity.position.exact_z_leptons() else {
             return !high;
+        };
+        let threshold = crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32;
+        if (0..threshold).contains(&z) && cells.terrain().level_span_min() >= 0 {
+            let xy = super::ground_pose::position_world_xy(&entity.position);
+            if cells.find_world(xy[0], xy[1]).is_some() {
+                return !high;
+            }
+        } else if let Some(level) = cells.terrain().uniform_flat_level() {
+            let xy = super::ground_pose::position_world_xy(&entity.position);
+            if cells.find_world(xy[0], xy[1]).is_some() {
+                let height = z.wrapping_sub(crate::util::lepton::flat_ground_height_leptons(level));
+                return (height >= threshold) == high;
+            }
         }
     }
     let height = queried_flight_height(entity, status.on_bridge(), cells);

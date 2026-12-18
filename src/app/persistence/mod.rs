@@ -13,19 +13,19 @@ mod resource_load;
 pub(crate) mod save_migration {
     pub(crate) use crate::sim::snapshot::repository::SaveMigrationError;
 }
+#[cfg(any(feature = "dev-overlays", test))]
+pub(crate) use crate::sim::snapshot::repository::SaveWriteStage;
+pub(crate) use crate::sim::snapshot::repository::{SaveRepository, SaveWriteError};
+pub(crate) use resource_load::{PreparedSavedGame, SavedGamePreparationView};
+pub(crate) use state::{PersistenceState, PreparedLoadError};
 #[cfg(target_os = "android")]
 pub(crate) use vera20k_app_leaf::app::persistence::chat_hint;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) use vera20k_app_leaf::app::persistence::startup_backend;
 pub(crate) use vera20k_app_leaf::app::persistence::{
-    account, intro_play, keyboard, options, options_profile, phobos_settings, play_profiles,
-    profile_file, rules_profile, state,
+    intro_play, keyboard, options, options_profile, phobos_settings, play_profiles, profile_file,
+    rules_profile, state,
 };
-pub(crate) use crate::sim::snapshot::repository::{SaveEntry, SaveRepository, SaveWriteError};
-#[cfg(any(feature = "dev-overlays", test))]
-pub(crate) use crate::sim::snapshot::repository::SaveWriteStage;
-pub(crate) use resource_load::{PreparedSavedGame, SavedGamePreparationView};
-pub(crate) use state::{PersistenceState, PreparedLoadError};
 
 #[cfg(test)]
 use crate::util::time::SystemTime;
@@ -36,9 +36,9 @@ use std::path::{Path, PathBuf};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 #[cfg(test)]
 use crate::rules::ruleset::RuleSet;
-#[cfg(test)]
-use crate::sim::snapshot::{GameSnapshot, GameSnapshotHeader, SnapshotError, SnapshotRestoreError};
 use crate::sim::snapshot::SnapshotMapRestoreOutput;
+#[cfg(test)]
+use crate::sim::snapshot::{GameSnapshot, GameSnapshotHeader, SnapshotRestoreError};
 use crate::sim::world::Simulation;
 
 /// Fully validated, cache-rebuilt replacement state ready for one infallible commit.
@@ -458,7 +458,7 @@ mod tests {
         screen: GameScreen,
         pacer_admits_same_bucket: bool,
         pacer_admits_next_bucket: bool,
-        overlay_render_index: Vec<(u16, u16, u8, u8)>,
+        overlay_render_index: Vec<(u16, u16, crate::rules::overlay_types::OverlayId, u8)>,
         lighting_tint: [f32; 3],
         in_game_menu: crate::ui::pause_menu::InGameMenuState,
     }
@@ -863,7 +863,9 @@ mod tests {
             options_profile::RetailOptionsProfile::from_ini_text("[VERA]\nSaveCompression=yes\n");
         let mut compressed_state = PersistenceState::new(opted_in.save_compression());
         // Isolating a capture keeps the player's chosen storage form.
-        compressed_state.isolate_capture_saves(&compressed_dir).unwrap();
+        compressed_state
+            .isolate_capture_saves(&compressed_dir)
+            .unwrap();
         let compressed_path = compressed_state
             .repository
             .write_named("compressed.bin", &bytes)
@@ -877,10 +879,16 @@ mod tests {
                 .description,
             "option-driven slot"
         );
-        assert_eq!(compressed_state.repository.read(&compressed_path).unwrap(), bytes);
+        assert_eq!(
+            compressed_state.repository.read(&compressed_path).unwrap(),
+            bytes
+        );
 
         plain_state.repository.delete(&plain_path).unwrap();
-        compressed_state.repository.delete(&compressed_path).unwrap();
+        compressed_state
+            .repository
+            .delete(&compressed_path)
+            .unwrap();
         std::fs::remove_dir_all(directory).unwrap();
     }
 }

@@ -328,11 +328,9 @@ pub(super) fn emit_projectile_shrapnel(
                 &mut world.lifecycle_outputs,
                 &mut world.lifecycle_test_events,
                 &mut world.projectiles,
-                &mut world.waves,
                 &world.effect_anims,
                 world.map.resolved_terrain.as_ref(),
                 &world.map.shared_cell_dummy,
-                world.map.smudge_grid.as_ref(),
                 &mut world.alpha_shapes,
                 world.session.binary_frame(),
                 rules,
@@ -486,6 +484,9 @@ pub(super) fn emit_projectile_shrapnel(
     }
 }
 
+#[cfg(all(test, tests_sim_combat_d_z))]
+#[path = "phobos_shrapnel_keys_tests.rs"]
+mod keys_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "phobos_shrapnel_trigger_tests.rs"]
 mod trigger_tests;

@@ -359,7 +359,7 @@ fn spawn_snapshots_preserve_current_type_and_ordered_pool_without_advancing_stat
     let owner = sim.intern("Player");
     let carrier_type = sim.intern("CARRIER");
     let hornet_type = sim.intern("HORNET");
-    let (mut entity, _hot) = GameEntity::new_at_frame_zero_for_test(
+    let (entity, _hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         10,
         10,
@@ -405,7 +405,7 @@ fn spawn_snapshots_preserve_current_type_and_ordered_pool_without_advancing_stat
     manager.set_rates_for_test(600, 150);
     manager.set_update_timer_for_test(CdTimer::from_raw(i32::MIN, 10));
     manager.set_target(Some(TargetKind::Entity(42)));
-    entity.set_spawn_manager_for_test(Box::new(manager.clone()));
+    sim.install_spawn_manager_for_test(entity.stable_id(), manager.clone());
     let hash = sim.state_hash();
     let rng = sim.rng_state();
     let snapshot = spawn_observation(&sim, &entity, &rules).unwrap();
@@ -438,7 +438,7 @@ fn spawn_snapshots_preserve_current_type_and_ordered_pool_without_advancing_stat
         assert_eq!(snapshot["slots"][index]["is_missile"], index == 3);
     }
     assert_eq!(spawn_sample_count(&snapshot), 8);
-    assert_eq!(entity.spawn_manager(), Some(&manager));
+    assert_eq!(sim.spawn_manager(entity.stable_id()), Some(&manager));
     assert_eq!(sim.state_hash(), hash);
     assert_eq!(sim.rng_state(), rng);
 }
@@ -512,9 +512,16 @@ fn wave_snapshot_reads_owner_and_geometry_without_advancing_state() {
     let rows = snapshot.waves.as_ref().unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["stable_id"], 41);
+    assert_eq!(rows[0]["in_logic_vector"], false);
     assert_eq!(rows[0]["source_leptons"], json!([1024, 1280, 0]));
     assert_eq!(rows[0]["lifetime"], Wave::DEFAULT_LIFETIME);
     assert_eq!(sim.state_hash(), hash);
+    assert_eq!(sim.rng_state(), rng);
+    assert!(sim.register_live_object(41));
+    let scheduled = sim.state_hash();
+    let snapshot = MapEffectObservation::capture(&sim, &rules, &profile).unwrap();
+    assert_eq!(snapshot.waves.unwrap()[0]["in_logic_vector"], true);
+    assert_eq!(sim.state_hash(), scheduled);
     assert_eq!(sim.rng_state(), rng);
     profile.observe_waves = None;
     let absent = MapEffectObservation::capture(&sim, &rules, &profile).unwrap();

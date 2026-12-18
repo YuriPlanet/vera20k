@@ -29,8 +29,8 @@ pub trait PickSource: Copy {
     fn terrain(&self) -> Option<&crate::map::resolved_terrain::ResolvedTerrainGrid> {
         None
     }
-    /// Last displayed unit anchor in projected world pixels, independent of camera motion.
-    fn painted_anchor(&self, _id: u64) -> Option<[f32; 2]> {
+    /// Anchors of the units actually drawn, independent of camera motion.
+    fn painted_anchors(&self) -> Option<&PaintedAnchors> {
         None
     }
     /// Type facts are supplied by the live presentation view. Bare stores used
@@ -208,8 +208,8 @@ impl PickSource for PresentedWorld<'_> {
     fn terrain(&self) -> Option<&crate::map::resolved_terrain::ResolvedTerrainGrid> {
         self.sim.resolved_terrain()
     }
-    fn painted_anchor(&self, id: u64) -> Option<[f32; 2]> {
-        self.painted_anchors?.get(&id).copied()
+    fn painted_anchors(&self) -> Option<&PaintedAnchors> {
+        self.painted_anchors
     }
     fn type_invisible(&self, entity: &crate::sim::game_entity::GameEntity) -> bool {
         self.rules
@@ -249,7 +249,10 @@ impl PickSource for PresentedWorld<'_> {
 }
 impl ScreenPickSource for PresentedWorld<'_> {
     fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32) {
-        if let Some([x, y]) = self.painted_anchor(entity.stable_id()) {
+        if let Some(&[x, y]) = self
+            .painted_anchors
+            .and_then(|drawn| drawn.get(&entity.stable_id()))
+        {
             return (x, y);
         }
         let (x, y) = crate::render::locomotor_visual::screen_position(entity, self.high_terrain);
@@ -345,28 +348,27 @@ pub fn hover_object_at_point(
     local_owner: &str,
     ignore_visibility: bool,
 ) -> Option<HoverObject> {
-    hover_object_with_spans(
+    tactical_hover_object_at_point(
         source,
-        None,
+        None::<std::iter::Empty<_>>,
         world_x,
         world_y,
         local_owner,
         ignore_visibility,
+        false,
     )
 }
 
-/// [`hover_object_at_point`], scoring only the objects whose span in
-/// `pick_spans` lies near the point ([`may_pick`]), without reading the
-/// others. `pick_spans` is captured from `source`'s world; the pick finds the
-/// same object.
-pub fn hover_object_with_spans(
+/// Pick from nearby spans in display order. Tooltips need just the
+/// object, including in an observer view with no player to classify it for.
+pub fn pick_object_with_spans<'a>(
     source: impl PickWorld,
-    pick_spans: Option<&[(u64, ScreenSpan)]>,
+    pick_spans: Option<impl Iterator<Item = (&'a u64, ScreenSpan)>>,
     world_x: f32,
     world_y: f32,
-    local_owner: &str,
+    viewer: Option<InternedId>,
     ignore_visibility: bool,
-) -> Option<HoverObject> {
+) -> Option<CellObjectMember> {
     let sim = source.simulation();
     let fog = (!ignore_visibility).then_some(sim.fog());
     let pick = |order: &mut dyn Iterator<Item = &u64>| {
@@ -374,27 +376,29 @@ pub fn hover_object_with_spans(
             source,
             order,
             fog,
-            sim.interner().get(local_owner),
+            viewer,
             world_x,
             world_y,
             sim.resolved_terrain(),
         )
     };
-    let picked = match pick_spans {
+    match pick_spans {
         Some(spans) => {
-            let picked = pick(
-                &mut spans
-                    .iter()
-                    .filter(|&&(id, span)| {
-                        // The committed span can already be past a unit the player
-                        // still sees under the cursor. Keep native encounter order.
-                        may_pick(span, world_x, world_y)
-                            || source.painted_anchor(id).is_some_and(|[x, y]| {
-                                pick_distance_sq(x - world_x, y - world_y) < PICK_DISTANCE_THRESHOLD
-                            })
-                    })
-                    .map(|(id, _)| id),
-            );
+            // A drawn unit may have moved beyond the span at its new position.
+            // Test the anchors on screen once, keeping the draw list's order
+            // for ties. Most cursor positions have no more than one candidate.
+            let nearby: Vec<u64> = source
+                .painted_anchors()
+                .into_iter()
+                .flatten()
+                .filter_map(|(&id, &[x, y])| {
+                    (pick_distance_sq(x - world_x, y - world_y) < PICK_DISTANCE_THRESHOLD)
+                        .then_some(id)
+                })
+                .collect();
+            let picked = pick(&mut spans.filter_map(|(id, span)| {
+                (may_pick(span, world_x, world_y) || nearby.contains(id)).then_some(id)
+            }));
             // The cross-check picks again over every drawn object: debug
             // builds only.
             if cfg!(debug_assertions) {
@@ -408,12 +412,7 @@ pub fn hover_object_with_spans(
             picked
         }
         None => pick(&mut tactical_queries::display_draw_ids(sim, source.rules()).iter()),
-    };
-    let stable_id = match picked? {
-        CellObjectMember::Entity(id) => id,
-        CellObjectMember::Terrain(id) => return Some(HoverObject::Terrain(id)),
-    };
-    hover_object_by_id(sim, stable_id, local_owner)
+    }
 }
 
 /// Whether an object whose span is `span` can win the pick at `x`, `y`: its
@@ -430,9 +429,9 @@ fn may_pick(span: ScreenSpan, x: f32, y: f32) -> bool {
 /// Native Display (0x004AAEEC) sets Techno+0x431 and Techno AI (0x006F9E65)
 /// clears it. This immediate suppression does not retain that old flag until
 /// its object's next AI visit; lock/pause transition timing remains a residual.
-pub fn tactical_hover_object_at_point(
+pub fn tactical_hover_object_at_point<'a>(
     source: impl PickWorld,
-    pick_spans: Option<&[(u64, ScreenSpan)]>,
+    pick_spans: Option<impl Iterator<Item = (&'a u64, ScreenSpan)>>,
     world_x: f32,
     world_y: f32,
     local_owner: &str,
@@ -442,14 +441,18 @@ pub fn tactical_hover_object_at_point(
     if input_locked {
         return None;
     }
-    hover_object_with_spans(
+    let sim = source.simulation();
+    match pick_object_with_spans(
         source,
         pick_spans,
         world_x,
         world_y,
-        local_owner,
+        sim.interner().get(local_owner),
         ignore_visibility,
-    )
+    )? {
+        CellObjectMember::Entity(id) => hover_object_by_id(sim, id, local_owner),
+        CellObjectMember::Terrain(id) => Some(HoverObject::Terrain(id)),
+    }
 }
 
 /// Classify an identity already picked by a retained input source (radar or
@@ -536,7 +539,7 @@ pub fn compute_click_selection_snapshot(
     rules: Option<&RuleSet>,
     interner: Option<&crate::sim::intern::StringInterner>,
 ) -> Option<SelectionMutation> {
-    compute_click_selection_snapshot_with_playfield(
+    compute_click_selection_snapshot_for_source(
         entities,
         encounter_order,
         current_selection,
@@ -547,12 +550,11 @@ pub fn compute_click_selection_snapshot(
         additive,
         rules,
         interner,
-        false,
         None,
     )
 }
 
-pub fn compute_click_selection_snapshot_with_playfield(
+pub fn compute_click_selection_snapshot_for_source(
     source: impl ScreenPickSource,
     encounter_order: &[u64],
     current_selection: &[u64],
@@ -563,7 +565,6 @@ pub fn compute_click_selection_snapshot_with_playfield(
     additive: bool,
     rules: Option<&RuleSet>,
     interner: Option<&crate::sim::intern::StringInterner>,
-    require_playfield_membership: bool,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> Option<SelectionMutation> {
     let entities = source.entities();
@@ -597,13 +598,7 @@ pub fn compute_click_selection_snapshot_with_playfield(
     let object_fog_active = player.is_none_or(|p| source.object_fog_active(p));
     let admitted = (!current_selection.is_empty()
         || !no_selection_refuses_select(picked, fog, player, object_fog_active))
-        && static_selection_gate(
-            picked,
-            picked_core,
-            type_str,
-            rules,
-            require_playfield_membership,
-        );
+        && static_selection_gate(picked, picked_core, type_str, rules);
     // A shift-click adds when the selection it is joining is the local player's,
     // whatever was clicked. The native toggle-select arm (action 8,
     // `cmp ebx, 8` at 0x004ABD24; the ordinary ACTION_SELECT arm at
@@ -780,7 +775,7 @@ pub fn pick_admits_object(
 }
 
 /// Would the local player see this object drawn right now? Presentation's
-/// screen-selection rule ([`crate::app::presentation::instances::object_shown_to_local_owner`]).
+/// screen-selection rule ([`crate::app::match_runtime::tactical_queries::object_shown_to_local_owner`]).
 ///
 /// Deliberately distinct from the eligibility gate's visibility tail: with no
 /// fog state at all (the sandbox full-visibility switch) everything is drawn,
@@ -837,7 +832,7 @@ pub fn compute_box_selection_snapshot(
     houses: Option<&HouseStates>,
     interner: Option<&crate::sim::intern::StringInterner>,
 ) -> Option<SelectionMutation> {
-    compute_box_selection_snapshot_with_playfield(
+    compute_box_selection_snapshot_for_source(
         entities,
         preflight_order,
         encounter_order,
@@ -852,11 +847,10 @@ pub fn compute_box_selection_snapshot(
         rules,
         houses,
         interner,
-        false,
     )
 }
 
-pub fn compute_box_selection_snapshot_with_playfield(
+pub fn compute_box_selection_snapshot_for_source(
     source: impl ScreenPickSource,
     preflight_order: &[u64],
     encounter_order: &[u64],
@@ -871,7 +865,6 @@ pub fn compute_box_selection_snapshot_with_playfield(
     rules: Option<&RuleSet>,
     houses: Option<&HouseStates>,
     interner: Option<&crate::sim::intern::StringInterner>,
-    require_playfield_membership: bool,
 ) -> Option<SelectionMutation> {
     if !band_rect_contains_drawn_object(source, preflight_order, min_x, min_y, max_x, max_y) {
         return None;
@@ -888,7 +881,6 @@ pub fn compute_box_selection_snapshot_with_playfield(
         rules,
         houses,
         interner,
-        require_playfield_membership,
     );
     if additive {
         // The native band callback only ever calls Select — there is no Deselect
@@ -913,7 +905,7 @@ pub fn compute_box_selection_snapshot_with_playfield(
     })
 }
 
-pub fn compute_type_select_tap_with_playfield(
+pub fn compute_type_select_tap(
     source: impl PickSource,
     screen_order: &[u64],
     map_order: &[u64],
@@ -924,7 +916,6 @@ pub fn compute_type_select_tap_with_playfield(
     interner: Option<&crate::sim::intern::StringInterner>,
     ifv_type_select: bool,
     across_map: bool,
-    require_playfield_membership: bool,
 ) -> TypeSelectTapResult {
     let entities = source.entities();
     let control = source.selection_control();
@@ -972,15 +963,10 @@ pub fn compute_type_select_tap_with_playfield(
             interner,
             ifv_type_select,
             true,
-            require_playfield_membership,
         );
         if visible.iter().any(|id| !selected.contains(id)) {
             mutation.select.extend(type_select_final_admissions(
-                entities,
-                &visible,
-                rules,
-                interner,
-                require_playfield_membership,
+                entities, &visible, rules, interner,
             ));
             return TypeSelectTapResult {
                 mutation,
@@ -1001,14 +987,12 @@ pub fn compute_type_select_tap_with_playfield(
         interner,
         ifv_type_select,
         false,
-        require_playfield_membership,
     );
     mutation.select.extend(type_select_final_admissions(
         entities,
         &map_candidates,
         rules,
         interner,
-        require_playfield_membership,
     ));
     TypeSelectTapResult {
         mutation,
@@ -1232,7 +1216,6 @@ fn type_select_candidates(
     interner: Option<&crate::sim::intern::StringInterner>,
     ifv_type_select: bool,
     screen_only: bool,
-    require_playfield_membership: bool,
 ) -> Vec<u64> {
     let entities = source.entities();
     let criteria = TypeSelectionCriteria::from_seeds(seeds);
@@ -1261,8 +1244,7 @@ fn type_select_candidates(
                 return None;
             }
             let dynamic = selection_dynamic_prefix(entity, entities, rules, interner)
-                && type_is_selectable(type_id, rules)
-                && (!require_playfield_membership || status.in_playfield());
+                && type_is_selectable(type_id, rules);
             // The ID match's independent building arm (732C61..732C83)
             // admits UndeploysInto even when the dynamic virtual refuses it.
             let structure_admission = entity.category() == EntityCategory::Structure
@@ -1298,7 +1280,6 @@ fn type_select_final_admissions(
     candidates: &[u64],
     rules: Option<&RuleSet>,
     interner: Option<&crate::sim::intern::StringInterner>,
-    require_playfield_membership: bool,
 ) -> Vec<u64> {
     candidates
         .iter()
@@ -1306,13 +1287,13 @@ fn type_select_final_admissions(
         .filter(|id| {
             entities.get_with_core(*id).is_some_and(|(entity, core)| {
                 let type_id = interner.map_or("", |i| i.resolve(entity.type_ref()));
-                static_selection_gate(entity, core, type_id, rules, require_playfield_membership)
+                static_selection_gate(entity, core, type_id, rules)
             })
         })
         .collect()
 }
 
-pub fn compute_type_select_click_mutation_with_playfield(
+pub fn compute_type_select_click_mutation(
     source: impl PickSource,
     scope_order: &[u64],
     current_selection: &[u64],
@@ -1322,7 +1303,6 @@ pub fn compute_type_select_click_mutation_with_playfield(
     rules: Option<&RuleSet>,
     interner: Option<&crate::sim::intern::StringInterner>,
     ifv_type_select: bool,
-    require_playfield_membership: bool,
 ) -> SelectionMutation {
     let Some(clicked) = source.entities().get(clicked_id) else {
         return SelectionMutation::default();
@@ -1344,7 +1324,6 @@ pub fn compute_type_select_click_mutation_with_playfield(
                 interner,
                 ifv_type_select,
                 false,
-                require_playfield_membership,
             )
             .into_iter()
             .filter(|id| current_selection.contains(id))
@@ -1364,7 +1343,6 @@ pub fn compute_type_select_click_mutation_with_playfield(
             interner,
             ifv_type_select,
             true,
-            require_playfield_membership,
         ),
         ..Default::default()
     }
@@ -1381,7 +1359,7 @@ pub fn compute_type_select_click_mutation_with_playfield(
 /// on-screen member keeps just that member selected, where the T tap would
 /// widen the scope to the whole map. VERA-only, reached only under the
 /// `RightClickOrders` option.
-pub fn compute_double_click_type_select_with_playfield(
+pub fn compute_double_click_type_select(
     source: impl ScreenPickSource,
     click_order: &[u64],
     screen_order: &[u64],
@@ -1392,7 +1370,6 @@ pub fn compute_double_click_type_select_with_playfield(
     rules: Option<&RuleSet>,
     interner: Option<&crate::sim::intern::StringInterner>,
     ifv_type_select: bool,
-    require_playfield_membership: bool,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> Option<SelectionMutation> {
     let clicked_id = pick_entity_at_point(
@@ -1412,13 +1389,7 @@ pub fn compute_double_click_type_select_with_playfield(
         return None;
     }
     let type_id = interner.map_or("", |i| i.resolve(clicked.type_ref()));
-    if !static_selection_gate(
-        clicked,
-        clicked_core,
-        type_id,
-        rules,
-        require_playfield_membership,
-    ) {
+    if !static_selection_gate(clicked, clicked_core, type_id, rules) {
         return None;
     }
     let mut seeds = Vec::new();
@@ -1434,15 +1405,8 @@ pub fn compute_double_click_type_select_with_playfield(
         interner,
         ifv_type_select,
         true,
-        require_playfield_membership,
     );
-    let select = type_select_final_admissions(
-        entities,
-        &visible,
-        rules,
-        interner,
-        require_playfield_membership,
-    );
+    let select = type_select_final_admissions(entities, &visible, rules, interner);
     if select.is_empty() {
         // Never let a double-click select less than its first click would.
         return None;
@@ -1454,7 +1418,7 @@ pub fn compute_double_click_type_select_with_playfield(
     })
 }
 
-pub fn compute_type_select_box_mutation_with_playfield(
+pub fn compute_type_select_box_mutation(
     source: impl ScreenPickSource,
     screen_order: &[u64],
     scope_order: &[u64],
@@ -1469,7 +1433,6 @@ pub fn compute_type_select_box_mutation_with_playfield(
     rules: Option<&RuleSet>,
     interner: Option<&crate::sim::intern::StringInterner>,
     ifv_type_select: bool,
-    require_playfield_membership: bool,
 ) -> SelectionMutation {
     let entities = source.entities();
     let mut represented_types = Vec::new();
@@ -1508,7 +1471,6 @@ pub fn compute_type_select_box_mutation_with_playfield(
             interner,
             ifv_type_select,
             true,
-            require_playfield_membership,
         ));
     }
     select.retain(|id| !additive || !current_selection.contains(id));
@@ -1529,7 +1491,6 @@ fn matching_type_group(
     interner: Option<&crate::sim::intern::StringInterner>,
     ifv_type_select: bool,
     selecting: bool,
-    require_playfield_membership: bool,
 ) -> Vec<u64> {
     let criteria = TypeSelectionCriteria::from_seeds(std::slice::from_ref(&type_ref));
     source_order
@@ -1543,14 +1504,7 @@ fn matching_type_group(
                 || status.in_limbo()
                 || !criteria.matches(&candidate, rules, interner)
                 || !type_select_owner_admits(control, local_owner, entity, interner)
-                || (selecting
-                    && !static_selection_gate(
-                        entity,
-                        core,
-                        type_id,
-                        rules,
-                        require_playfield_membership,
-                    ))
+                || (selecting && !static_selection_gate(entity, core, type_id, rules))
             {
                 return None;
             }
@@ -1571,7 +1525,6 @@ fn entities_in_rect(
     rules: Option<&RuleSet>,
     _houses: Option<&HouseStates>,
     interner: Option<&crate::sim::intern::StringInterner>,
-    require_playfield_membership: bool,
 ) -> Vec<u64> {
     let entities = source.entities();
     let control = source.selection_control();
@@ -1595,7 +1548,6 @@ fn entities_in_rect(
                 core,
                 type_str,
                 rules,
-                require_playfield_membership,
             ) {
                 return None;
             }
@@ -1947,30 +1899,28 @@ pub fn no_selection_refuses_select(
 }
 
 /// Final object admission shared by selection callers. Ownership and the
-/// band/TypeSelect dynamic virtual are caller gates: an ordinary discovered
-/// nonlocal click may reach this gate, the band collects the candidates whose
-/// House `IsHumanPlayer` admits ([ControlProjection::can_order]), and
-/// TypeSelect collects only exact-local candidates. Newly selected objects
-/// still have to be alive, present, statically selectable, and outside
-/// active warp-out.
+/// band/TypeSelect dynamic gates are applied by callers: an ordinary discovered
+/// nonlocal click may reach this gate, the band collects candidates the player
+/// can order ([ControlProjection::can_order]), and TypeSelect collects
+/// selectable local candidates. Newly selected objects must be alive, present,
+/// statically selectable, and outside active warp-out.
+///
+/// Playfield membership is intentionally not checked here: retail click,
+/// band-box, and type-selection all admit objects whose origin cell lies
+/// outside the inner playfield rect (such as buildings placed along the right
+/// map border). Only next/previous-object cycling checks playfield membership
+/// (see [`is_local_player_selectable_object`]).
 fn static_selection_gate(
     _entity: &crate::sim::game_entity::GameEntity,
     core: crate::sim::entity_store::HotCore,
     entity_type: &str,
     rules: Option<&RuleSet>,
-    require_playfield_membership: bool,
 ) -> bool {
     let status = core.status();
     status.is_object_alive()
-        // `0x006F32D3`: no Health — a crashing aircraft falls alive at 0.
         && core.is_alive()
         && !status.in_limbo()
         && !status.is_warped_out()
-        // The mouse/type caller's aggregate admission includes +0x3D5.
-        // This helper is not the complete virtual+64; see its owner above.
-        // The app supplies the live MapClass authority gate;
-        // headless selection fixtures leave it disabled.
-        && (!require_playfield_membership || status.in_playfield())
         && type_is_selectable(entity_type, rules)
 }
 
@@ -1978,11 +1928,11 @@ fn type_is_selectable(entity_type: &str, rules: Option<&RuleSet>) -> bool {
     rules.is_none_or(|r| r.object(entity_type).is_none_or(|obj| obj.selectable))
 }
 
-/// The band callback `0x004AC2B0` in VERA's order: the owning House's
-/// `IsHumanPlayer` (`0x004AC2BE`, see [ControlProjection::can_order])
-/// and then the static admission. A world without a local player keeps the
-/// band open to every owner, as the headless fixtures always have; a source
-/// without a house table falls back to exact local-owner identity.
+/// Band-box selection filter: the owning house must be player-orderable
+/// ([ControlProjection::can_order]) and pass [`static_selection_gate`]. A world
+/// without a local player keeps the band open to every owner, as headless
+/// fixtures expect; a source without a house table falls back to exact
+/// local-owner identity.
 fn is_local_band_candidate(
     control: Option<&ControlProjection<'_>>,
     local_owner: Option<&str>,
@@ -1991,19 +1941,12 @@ fn is_local_band_candidate(
     core: crate::sim::entity_store::HotCore,
     entity_type: &str,
     rules: Option<&RuleSet>,
-    require_playfield_membership: bool,
 ) -> bool {
     local_owner.is_none_or(|local| {
         control
             .map(|control| control.can_order(entity.owner()))
             .unwrap_or_else(|| entity_owner.eq_ignore_ascii_case(local))
-    }) && static_selection_gate(
-        entity,
-        core,
-        entity_type,
-        rules,
-        require_playfield_membership,
-    )
+    }) && static_selection_gate(entity, core, entity_type, rules)
 }
 
 #[cfg(all(test, tests_app_input_d_z))]
@@ -2051,7 +1994,7 @@ mod tests {
         category: EntityCategory,
         selected: bool,
     ) -> (GameEntity, crate::sim::entity_store::HotRow) {
-        let (mut entity, mut hot) = GameEntity::new_at_frame_with_hot_for_test(
+        let (entity, mut hot) = GameEntity::new_at_frame_for_test(
             id,
             rx,
             ry,
@@ -2072,7 +2015,7 @@ mod tests {
         hot.status_mut_for_test()
             .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
-        entity.seldom.selection.set_selected_for_test(selected);
+        hot.set_selected_for_test(selected);
         (entity, hot)
     }
 
@@ -2240,7 +2183,7 @@ mod tests {
                 .insert_with_hot_for_test(entity, hot);
         }
         for selection in [&[][..], &[2]] {
-            let tap = compute_type_select_tap_with_playfield(
+            let tap = compute_type_select_tap(
                 sim.entities(),
                 &[1, 2],
                 &[1, 2],
@@ -2251,11 +2194,55 @@ mod tests {
                 Some(sim.interner()),
                 false,
                 false,
-                false,
             );
             assert_eq!(tap.outcome, crate::app::types::TypeSelectOutcome::Empty);
             assert!(tap.across_map, "selection {selection:?}");
         }
+    }
+
+    #[test]
+    fn a_moving_unit_remains_selectable_at_its_painted_anchor() {
+        let mut sim = crate::sim::world::Simulation::new();
+        let viewer = sim.intern("viewer");
+        let typ = sim.intern("HTNK");
+        let (unit, hot) = item83_entity(1, 10, 10, viewer, typ, EntityCategory::Unit, false);
+        let (x, y) =
+            crate::render::locomotor_visual::screen_position(&unit, HighTerrainLift::Native);
+        sim.entities_mut_for_test()
+            .insert_with_hot_for_test(unit, hot);
+        sim.resubmit_entity_display_for_test(1);
+        let mut drawn = PaintedAnchors::default();
+        drawn.insert(1, [x + 48.0, y]);
+        let world = PresentedWorld {
+            sim: &sim,
+            rules: None,
+            painted_anchors: Some(&drawn),
+            translucent_viewer: None,
+            high_terrain: HighTerrainLift::Native,
+        };
+        let span = ScreenSpan {
+            x,
+            top: y,
+            bottom: y,
+        };
+        let pick = |pixel| {
+            tactical_hover_object_at_point(
+                world,
+                Some(std::iter::once((&1, span))),
+                pixel,
+                y,
+                "viewer",
+                true,
+                false,
+            )
+        };
+        assert_eq!(
+            pick(x + 48.0)
+                .and_then(|hit| hit.techno())
+                .map(|hit| hit.stable_id),
+            Some(1)
+        );
+        assert_eq!(pick(x), None);
     }
 
     #[test]
@@ -2503,7 +2490,7 @@ mod tests {
             "raw-location overlap reproduces the wrong pick"
         );
         sim.entity_mut_for_test(1).unwrap().position = native_position;
-        let selection = compute_click_selection_snapshot_with_playfield(
+        let selection = compute_click_selection_snapshot_for_source(
             sim.entities(),
             &[2, 1],
             &[],
@@ -2514,7 +2501,6 @@ mod tests {
             false,
             Some(&retail.rules),
             Some(sim.interner()),
-            true,
             sim.resolved_terrain(),
         )
         .unwrap();
@@ -2534,5 +2520,252 @@ mod tests {
             Some(crate::sim::combat::TargetKind::Entity(3))
         );
         assert_eq!(sim.entities().get(2).unwrap().bunker.occupant(), Some(1));
+    }
+
+    #[test]
+    fn edge_building_outside_playfield_bounds_remains_selectable_by_click_box_and_type_select() {
+        use crate::map::resolved_terrain::test_flat_ground_grid;
+        use crate::rules::art_data::ArtRegistry;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::native_processing::RulesLayerStack;
+        use crate::sim::cell_rect::PlayfieldBounds;
+        use crate::sim::house_state::HouseState;
+        use crate::sim::scenario_session::ScenarioGameMode;
+        use crate::sim::world::Simulation;
+
+        let art = IniFile::from_str("[CACABT]\nFoundation=2x2\n");
+        let processed = RulesLayerStack::new(IniFile::from_str(
+            "[BuildingTypes]\n0=CACABT\n\
+             [VehicleTypes]\n0=HTNK\n\
+             [CACABT]\nStrength=600\nSelectable=yes\n\
+             [HTNK]\nStrength=300\nSelectable=yes\nSpeed=4\n\
+             Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n",
+        ))
+        .process_with_fixed_art(&art)
+        .expect("processed rules");
+        let mut rules = RuleSet::from_processed_rules(&processed).expect("rules");
+        rules.install_art_data(ArtRegistry::from_ini(&art));
+
+        let mut sim = Simulation::new();
+        let width = 32u16;
+        let height = 32u16;
+        sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(width));
+        let bounds =
+            PlayfieldBounds::from_raw_local_size(i32::from(width), i32::from(height), [2, 2, 12, 12]);
+        sim.set_playfield_bounds_for_test(Some(bounds));
+
+        let local = sim.intern("Americans");
+        let neutral = sim.intern("Neutral");
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(local));
+        sim.session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Skirmish);
+        sim.houses_mut_for_test()
+            .register(HouseState::new(local, 0, None, true, 0, 10));
+        let mut neutral_house = HouseState::new(neutral, 1, None, false, 0, 10);
+        neutral_house.set_multiplay_passive_for_test(true);
+        sim.houses_mut_for_test().register(neutral_house);
+
+        // Pick three separated border origins outside LocalSize whose SW
+        // footprint cell (rx, ry + 1) lies inside LocalSize.
+        let mut edge_origins: Vec<(u16, u16)> = Vec::new();
+        for y in 2..(height - 3) {
+            for x in 2..(width - 3) {
+                let origin_in = crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                    (i32::from(x), i32::from(y)),
+                    Some(bounds),
+                    sim.resolved_terrain(),
+                );
+                let inner_in = crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                    (i32::from(x), i32::from(y + 1)),
+                    Some(bounds),
+                    sim.resolved_terrain(),
+                );
+                if !origin_in
+                    && inner_in
+                    && edge_origins.iter().all(|&(ox, oy)| {
+                        x.abs_diff(ox) >= 3 || y.abs_diff(oy) >= 3
+                    })
+                {
+                    edge_origins.push((x, y));
+                }
+            }
+        }
+        assert!(
+            edge_origins.len() >= 3,
+            "map border must have at least 3 separated straddling origins, found {edge_origins:?}"
+        );
+        let (bx, by) = edge_origins[0];
+        let (nbx, nby) = edge_origins[1];
+        let (ux, uy) = edge_origins[2];
+
+        // 1. Player-owned (e.g. garrisoned) edge building with in_playfield == false.
+        let building_id = sim
+            .with_object_placement_scope(|sim| {
+                sim.spawn_object("CACABT", "Americans", bx, by, 0, &rules)
+            })
+            .expect("spawn player edge building");
+        assert!(
+            !sim.entities().in_playfield(building_id),
+            "building origin at ({bx}, {by}) must be outside LocalSize"
+        );
+        let encounter =
+            crate::app::match_runtime::tactical_queries::tactical_entity_encounter_order(
+                &sim,
+                Some(&rules),
+            );
+        assert!(encounter.contains(&building_id));
+
+        // Clicking either the building's anchor or its in-playfield footprint cell selects it.
+        let (anchor_x, anchor_y) = crate::render::locomotor_visual::screen_position(
+            sim.entities().get(building_id).unwrap(),
+            HighTerrainLift::Native,
+        );
+        let (fx, fy) = crate::map::terrain::iso_to_screen(bx, by + 1, 0);
+        let footprint_click = (
+            fx + crate::map::terrain::TILE_WIDTH / 2.0,
+            fy + crate::map::terrain::TILE_HEIGHT / 2.0,
+        );
+        for (label, (wx, wy)) in [
+            ("anchor", (anchor_x, anchor_y)),
+            ("in-playfield footprint", footprint_click),
+        ] {
+            let mutation = compute_click_selection_snapshot_for_source(
+                &sim,
+                &encounter,
+                &[],
+                None,
+                Some("Americans"),
+                wx,
+                wy,
+                false,
+                Some(&rules),
+                Some(sim.interner()),
+                sim.resolved_terrain(),
+            )
+            .unwrap_or_else(|| panic!("expected click selection on {label}"));
+            assert_eq!(
+                mutation.select,
+                vec![building_id],
+                "edge building must be click-selectable at {label}"
+            );
+            assert!(sim.can_select_object(building_id, &rules));
+            assert!(sim.techno_select_admits(building_id));
+        }
+
+        // 2. Discovered neutral edge building (ungarrisoned civilian structure).
+        let neutral_building_id = sim
+            .with_object_placement_scope(|sim| {
+                sim.spawn_object("CACABT", "Neutral", nbx, nby, 0, &rules)
+            })
+            .expect("spawn neutral edge building");
+        assert!(!sim.entities().in_playfield(neutral_building_id));
+        let encounter =
+            crate::app::match_runtime::tactical_queries::tactical_entity_encounter_order(
+                &sim,
+                Some(&rules),
+            );
+        let (nx, ny) = crate::render::locomotor_visual::screen_position(
+            sim.entities().get(neutral_building_id).unwrap(),
+            HighTerrainLift::Native,
+        );
+        let neutral_click = compute_click_selection_snapshot_for_source(
+            &sim,
+            &encounter,
+            &[],
+            None,
+            Some("Americans"),
+            nx,
+            ny,
+            false,
+            Some(&rules),
+            Some(sim.interner()),
+            sim.resolved_terrain(),
+        )
+        .expect("neutral edge building click selection");
+        assert_eq!(neutral_click.select, vec![neutral_building_id]);
+        assert!(sim.can_select_object(neutral_building_id, &rules));
+        assert!(sim.techno_select_admits(neutral_building_id));
+
+        // 3. Edge mobile unit outside LocalSize: selectable by click, band-box, and
+        //    type-select, while Next/Prev object navigation still requires playfield membership.
+        let unit_id = sim
+            .with_object_placement_scope(|sim| {
+                sim.spawn_object("HTNK", "Americans", ux, uy, 0, &rules)
+            })
+            .expect("spawn edge tank");
+        assert!(!sim.entities().in_playfield(unit_id));
+        let encounter =
+            crate::app::match_runtime::tactical_queries::tactical_entity_encounter_order(
+                &sim,
+                Some(&rules),
+            );
+        let (unit_sx, unit_sy) = crate::render::locomotor_visual::screen_position(
+            sim.entities().get(unit_id).unwrap(),
+            HighTerrainLift::Native,
+        );
+        let box_sel = compute_box_selection_snapshot_for_source(
+            &sim,
+            &encounter,
+            &encounter,
+            &[],
+            None,
+            Some("Americans"),
+            unit_sx - 20.0,
+            unit_sy - 20.0,
+            unit_sx + 20.0,
+            unit_sy + 20.0,
+            false,
+            Some(&rules),
+            Some(sim.houses()),
+            Some(sim.interner()),
+        )
+        .expect("band-box over edge unit");
+        assert_eq!(box_sel.select, vec![unit_id]);
+
+        let tap = compute_type_select_tap(
+            &sim,
+            &encounter,
+            &encounter,
+            &[unit_id],
+            None,
+            Some("Americans"),
+            Some(&rules),
+            Some(sim.interner()),
+            false,
+            true,
+        );
+        assert_eq!(tap.mutation.select, vec![unit_id]);
+
+        let dbl = compute_double_click_type_select(
+            &sim,
+            &encounter,
+            &encounter,
+            None,
+            Some("Americans"),
+            unit_sx,
+            unit_sy,
+            Some(&rules),
+            Some(sim.interner()),
+            false,
+            sim.resolved_terrain(),
+        )
+        .expect("double-click edge unit");
+        assert_eq!(dbl.select, vec![unit_id]);
+
+        // Next/Prev object cycling still honors playfield membership.
+        let (unit_entity, unit_core) = sim.entities().get_with_core(unit_id).unwrap();
+        let control = sim.control_projection();
+        assert!(
+            !is_local_player_selectable_object(
+                sim.interner(),
+                &control,
+                Some(&rules),
+                unit_entity,
+                unit_core.status(),
+                unit_core.health(),
+            ),
+            "next/previous object cycling must still reject objects outside the playfield"
+        );
     }
 }

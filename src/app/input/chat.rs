@@ -56,6 +56,8 @@ pub struct ChatEffects {
     pub pause_commands: Vec<bool>,
     /// Offline skirmish slash commands to execute (e.g. `/money 10000`, `/spawn ...`).
     pub skirmish_commands: Vec<String>,
+    /// Open chat lines typed by a drop-in live spectator, sent through the lobby.
+    pub watcher_chats: Vec<String>,
     /// True when opening skirmish chat or pressing Esc with a skirmish spawn
     /// armed should cancel the armed spawn order.
     pub cancel_skirmish_spawn: bool,
@@ -264,6 +266,8 @@ pub enum ChatTarget {
     Allies,
     /// 3, `\` or End: everyone.
     All,
+    /// Open chat typed by a drop-in live spectator (routed via the lobby).
+    Watcher,
 }
 
 /// The chat target and the chat mask. Init_Game (`0x0052CAC8`) and
@@ -336,6 +340,29 @@ impl ChatState {
         }
     }
 
+    /// Consume one edit event for drop-in live spectator open chat.
+    fn watcher_post(&mut self, result: EditInput) -> Option<String> {
+        match result {
+            EditInput::Sent(line) => {
+                self.target = ChatTarget::None;
+                self.overflow = None;
+                let trimmed = line.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_owned())
+            }
+            EditInput::Overflowed(chunk) => {
+                self.overflow = Some(LineKind::Message);
+                let trimmed = chunk.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_owned())
+            }
+            EditInput::Ended => {
+                self.target = ChatTarget::None;
+                self.overflow = None;
+                None
+            }
+            _ => None,
+        }
+    }
+
     pub fn listens(&self, house_index: usize) -> bool {
         // VERA extends the native eight-byte mask to actual House indices,
         // including player Houses after Neutral/Special in a large roster.
@@ -377,6 +404,54 @@ fn start_target(logical: &Key, ctrl: bool, alt: bool) -> Option<ChatTarget> {
 /// The plain chat keys in Skirmish. Modified keys remain available to hotkey bindings.
 fn opens_skirmish_chat(key: &Key, modifiers: ModifiersState) -> bool {
     modifiers.is_empty() && matches!(key, Key::Named(NamedKey::Enter | NamedKey::Backspace))
+}
+
+/// Keys that open live drop-in spectator open chat (Enter, End, or `\`).
+/// Rejects Alt+Enter / Ctrl+Enter so window chords (e.g. fullscreen) never
+/// open chat, while keeping AltGr (Ctrl+Alt) working for `\` on European
+/// layouts.
+fn opens_watcher_chat(logical: &Key, ctrl: bool, alt: bool) -> bool {
+    match logical {
+        Key::Named(NamedKey::End | NamedKey::Enter) => !ctrl && !alt,
+        Key::Character(text) if text.as_str() == "\\" => !(ctrl && !alt),
+        _ => false,
+    }
+}
+
+/// Handle one in-game key edge for a drop-in live spectator's open chat.
+/// Returns `true` when the key opened chat or was consumed by an open chat edit.
+pub fn watcher_key_edge(
+    ctx: &mut MessageCtx<'_>,
+    strings: &Strings,
+    modifiers: ModifiersState,
+    watcher_name: Option<&str>,
+    edge: &InGameKeyEdge<'_>,
+    effects: &mut ChatEffects,
+) -> bool {
+    let list = ctx.messages.list();
+    if !list.editing() {
+        if !edge.state.is_pressed()
+            || edge.repeat
+            || modifiers.super_key()
+            || !opens_watcher_chat(edge.logical, modifiers.control_key(), modifiers.alt_key())
+        {
+            return false;
+        }
+        let _ = open_watcher_edit(ctx, strings, watcher_name);
+        return true;
+    }
+    if !edge.state.is_pressed() {
+        return true;
+    }
+    for key in edit_keys(edge) {
+        let font = ctx.bit_font;
+        let (list, chat) = ctx.messages.list_and_chat_mut();
+        let result = list.input(key, &|text| font.text_width(text) as i32);
+        if let Some(line) = chat.watcher_post(result) {
+            effects.watcher_chats.push(line);
+        }
+    }
+    true
 }
 
 /// The keys one press feeds Input `0x005D4510`. The window procedure drops
@@ -513,8 +588,10 @@ pub fn commit_text(
         );
     }
     // VERA: the label shows the committed text now (see the module notes).
-    if ctx.messages.chat().target != ChatTarget::Skirmish
-        && beacons::own_selected(beacons, ctx.sim_runtime)
+    if !matches!(
+        ctx.messages.chat().target,
+        ChatTarget::Skirmish | ChatTarget::Watcher
+    ) && beacons::own_selected(beacons, ctx.sim_runtime)
     {
         follow_label(
             ime,
@@ -541,8 +618,10 @@ pub fn composition_changed(
     session_mode: SessionMode,
     radar_events: &mut Vec<(u16, u16)>,
 ) {
-    if messages.chat().target != ChatTarget::Skirmish
-        && messages.editing()
+    if !matches!(
+        messages.chat().target,
+        ChatTarget::Skirmish | ChatTarget::Watcher
+    ) && messages.editing()
         && composition(ime).is_some()
     {
         follow_label(
@@ -652,12 +731,65 @@ pub fn right_button(
     }
 }
 
-/// Android: the message lane's long press opens the chat as Enter does: the
-/// Skirmish target in an offline skirmish (which also cancels a pending spawn
-/// order), the listeners otherwise. The browser's touch HUD opens it the
-/// same way for the line it sends ([`send_line`]). Returns whether the edit
-/// opened.
+/// Open the in-game chat edit in watcher mode (observer prefix and color,
+/// routing submission into `ChatEffects::watcher_chats`).
+fn open_watcher_edit(
+    ctx: &mut MessageCtx<'_>,
+    strings: &Strings,
+    watcher_name: Option<&str>,
+) -> bool {
+    let fallback = strings.label("GUI:Observer", "Observer");
+    let name = watcher_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&fallback);
+    let template = strings.text("TXT_FROM");
+    let prefix = crate::assets::csf_file::format_csf(
+        &template,
+        &[crate::assets::csf_file::CsfArg::Str(name)],
+    );
+    let rgb = crate::app::input::messages::observer_chat_rgb(ctx.rules);
+    let (list, chat) = ctx.messages.list_and_chat_mut();
+    if list.add_edit(&prefix, rgb, true) {
+        chat.target = ChatTarget::Watcher;
+        chat.overflow = None;
+        true
+    } else {
+        false
+    }
+}
+
+/// Target for touch-initiated chat (`open_touch_edit` / `send_line`):
+/// refused during replay playback, routed to `ChatTarget::Watcher` for live
+/// watchers, and matching keyboard Enter (`Skirmish` or `Listeners`) otherwise.
 #[cfg(any(
+    test,
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+fn touch_chat_target(
+    watching: bool,
+    replay: bool,
+    skirmish_available: bool,
+) -> Option<ChatTarget> {
+    if replay {
+        None
+    } else if watching {
+        Some(ChatTarget::Watcher)
+    } else if skirmish_available {
+        Some(ChatTarget::Skirmish)
+    } else {
+        Some(ChatTarget::Listeners)
+    }
+}
+
+/// Android: the message lane's long press opens the chat as Enter does:
+/// refused in replays, `ChatTarget::Watcher` when watching a live match, the
+/// Skirmish target in an offline skirmish (which also cancels a pending spawn
+/// order), and listeners otherwise. The browser's touch HUD opens it the same
+/// way for the line it sends ([`send_line`]). Returns whether the edit opened.
+#[cfg(any(
+    test,
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
@@ -665,21 +797,22 @@ pub fn open_touch_edit(
     ctx: &mut MessageCtx<'_>,
     session: &MatchSession,
     strings: &Strings,
+    watching: bool,
+    watcher_name: Option<&str>,
     skirmish_available: bool,
     effects: &mut ChatEffects,
 ) -> bool {
     if ctx.messages.editing() {
         return false;
     }
-    // Enter's own choice: plain Enter in a skirmish session is the Skirmish
-    // chat (`opens_skirmish_chat`), so a long press must not pick a target the
-    // keyboard would not, or a pending spawn order survives it.
-    let target = if skirmish_available {
-        ChatTarget::Skirmish
-    } else {
-        ChatTarget::Listeners
+    let Some(target) = touch_chat_target(watching, ctx.replay_playback, skirmish_available) else {
+        return false;
     };
-    let opened = open_edit(ctx, session, strings, target, effects);
+    let opened = if target == ChatTarget::Watcher {
+        open_watcher_edit(ctx, strings, watcher_name)
+    } else {
+        open_edit(ctx, session, strings, target, effects)
+    };
     #[cfg(target_os = "android")]
     if opened {
         ctx.messages.mark_touch_opened();
@@ -691,9 +824,11 @@ pub fn open_touch_edit(
 /// (the phone's keyboard and input methods are the page's), sent as Enter
 /// sends the edit.
 #[cfg(any(
+    test,
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
+#[allow(clippy::too_many_arguments)]
 pub fn send_line(
     ctx: &mut MessageCtx<'_>,
     session: &mut MatchSession,
@@ -701,13 +836,27 @@ pub fn send_line(
     ime: &ImeState,
     strings: &Strings,
     session_mode: SessionMode,
+    watching: bool,
+    watcher_name: Option<&str>,
     skirmish_available: bool,
     text: &str,
     effects: &mut ChatEffects,
 ) {
+    if ctx.replay_playback {
+        return;
+    }
     let editing = ctx.messages.editing();
     if text.trim().is_empty()
-        || (!editing && !open_touch_edit(ctx, session, strings, skirmish_available, effects))
+        || (!editing
+            && !open_touch_edit(
+                ctx,
+                session,
+                strings,
+                watching,
+                watcher_name,
+                skirmish_available,
+                effects,
+            ))
     {
         return;
     }
@@ -898,6 +1047,12 @@ fn apply_input(
     let font = ctx.bit_font;
     let (list, chat) = ctx.messages.list_and_chat_mut();
     let result = list.input(key, &|text| font.text_width(text) as i32);
+    if chat.target == ChatTarget::Watcher {
+        if let Some(line) = chat.watcher_post(result) {
+            effects.watcher_chats.push(line);
+        }
+        return;
+    }
     if chat.target == ChatTarget::Skirmish {
         match chat.skirmish_post(result) {
             Some(SkirmishPost::Message(text)) => {
@@ -1207,7 +1362,7 @@ fn route_houses(
     houses: &[ChatHouse],
 ) -> (Vec<usize>, bool) {
     let inside = |house: &ChatHouse| match target {
-        ChatTarget::None | ChatTarget::Skirmish => false,
+        ChatTarget::None | ChatTarget::Skirmish | ChatTarget::Watcher => false,
         ChatTarget::Listeners => chat.listens(house.index),
         ChatTarget::Allies => house.allied,
         ChatTarget::All => true,
@@ -1645,5 +1800,57 @@ mod tests {
             parse_skirmish_command("/ore now"),
             Err("VERA:CheatUsage")
         );
+    }
+
+    #[test]
+    fn watcher_chat_opens_on_open_chat_keys_and_submits_or_cancels() {
+        assert!(opens_watcher_chat(&Key::Named(NamedKey::Enter), false, false));
+        assert!(opens_watcher_chat(&Key::Named(NamedKey::End), false, false));
+        assert!(opens_watcher_chat(&Key::Character("\\".into()), false, false));
+        assert!(opens_watcher_chat(&Key::Character("\\".into()), true, true));
+        assert!(!opens_watcher_chat(&Key::Named(NamedKey::Enter), true, false));
+        assert!(!opens_watcher_chat(&Key::Named(NamedKey::Enter), false, true));
+        assert!(!opens_watcher_chat(&Key::Named(NamedKey::End), false, true));
+        assert!(!opens_watcher_chat(&Key::Named(NamedKey::Backspace), false, false));
+
+        let mut chat = ChatState::default();
+        let mut list = crate::ui::messages::MessageList::scenario();
+        list.set_width(640);
+        chat.target = ChatTarget::Watcher;
+        assert!(list.add_edit("Watcher: ", [0.8; 3], true));
+        for unit in "gg wp!".encode_utf16() {
+            assert_eq!(
+                chat.watcher_post(list.input(EditKey::Unit(unit), &|s| s.len() as i32)),
+                None
+            );
+        }
+        assert_eq!(
+            chat.watcher_post(list.input(EditKey::Enter, &|s| s.len() as i32)),
+            Some("gg wp!".into())
+        );
+        assert_eq!(chat.target, ChatTarget::None);
+
+        // Escape cancels without emitting chat.
+        chat.target = ChatTarget::Watcher;
+        assert!(list.add_edit("Watcher: ", [0.8; 3], true));
+        for unit in "draft".encode_utf16() {
+            let _ = chat.watcher_post(list.input(EditKey::Unit(unit), &|s| s.len() as i32));
+        }
+        assert_eq!(
+            chat.watcher_post(list.input(EditKey::Escape, &|s| s.len() as i32)),
+            None
+        );
+        assert_eq!(chat.target, ChatTarget::None);
+    }
+
+    #[test]
+    fn touch_chat_target_routes_watchers_and_refuses_replays() {
+        assert_eq!(touch_chat_target(false, true, false), None);
+        assert_eq!(touch_chat_target(true, true, false), None);
+        assert_eq!(touch_chat_target(false, true, true), None);
+        assert_eq!(touch_chat_target(true, false, false), Some(ChatTarget::Watcher));
+        assert_eq!(touch_chat_target(true, false, true), Some(ChatTarget::Watcher));
+        assert_eq!(touch_chat_target(false, false, true), Some(ChatTarget::Skirmish));
+        assert_eq!(touch_chat_target(false, false, false), Some(ChatTarget::Listeners));
     }
 }

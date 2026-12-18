@@ -28,7 +28,7 @@ pub(crate) fn apply_air_state(entity: &mut GameEntity, input: &Value) {
             state.finish_destination();
         }
         // Distance60/slowdown100 projects exactly the supplied angle.
-        entity.flight_attitude.approach(
+        entity.flight_attitude_mut().approach(
             60,
             100,
             SimFixed::from_num(input["pitch"].as_f64().unwrap()),

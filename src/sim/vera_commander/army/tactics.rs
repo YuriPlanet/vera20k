@@ -190,7 +190,7 @@ pub(super) fn manage_flank_wing(
                     !state.avoid.iter().any(|(a, _)| *a == id)
                         && !state.unreachable.contains(&id)
                         && distance_sq(cell, wing.cell) <= 14 * 14
-                        && building_worth(sim, rules, type_id) > 0
+                        && building_worth(profiles, type_id) > 0
                 })
                 .min_by_key(|&&(id, cell, _)| (distance_sq(cell, center), id))
                 .map(|&(id, cell, _)| (id, cell));
@@ -372,7 +372,12 @@ pub(super) fn manage_flank_wing(
             if !unit_reaches(sim, profiles, unit, cell, 5) {
                 continue;
             }
-            let unit_val = force_of(&[unit], profiles).value;
+            let unit_val = crate::sim::vera_commander::model::unit_value(
+                profiles,
+                unit.type_id,
+                unit.hp,
+                &unit.cargo,
+            );
             if !chosen.is_empty() && chosen_value + unit_val > max_budget {
                 continue;
             }
@@ -471,12 +476,15 @@ pub(super) fn manage_flank_wing(
     clippy::too_many_arguments,
     reason = "route evaluation inputs, kept explicit"
 )]
-pub(super) fn maybe_flank_way(
+pub(super) fn maybe_flank_way_with_fire(
     sim: &Simulation,
     memory: &Memory,
     profiles: &Profiles,
     tuning: &BrainTuning,
     dangers: &Dangers,
+    fire: &[i64],
+    hp: i64,
+    reach: Option<Reach>,
     lean: u32,
     group: &[&Own],
     center: (u16, u16),
@@ -489,16 +497,23 @@ pub(super) fn maybe_flank_way(
     let Some(bend) = flank(sim, memory, profiles, tuning, lean, group, center, target) else {
         return direct;
     };
-    let Some(leg1) = army_way(sim, profiles, dangers, group, center, bend) else {
+    let direct_len = isqrt(distance_sq(center, target)).max(1);
+    let bent_len = isqrt(distance_sq(center, bend)) + isqrt(distance_sq(bend, target));
+    if bent_len * 100 > direct_len * 145 {
+        return direct;
+    }
+    let max_loss = direct.lost.saturating_add(150);
+    let Some(leg1) = army_way_with_fire(sim, dangers, fire, hp, reach, center, bend) else {
         return direct;
     };
-    let Some(leg2) = army_way(sim, profiles, dangers, group, bend, target) else {
+    if leg1.lost > max_loss {
+        return direct;
+    }
+    let Some(leg2) = army_way_with_fire(sim, dangers, fire, hp, reach, bend, target) else {
         return direct;
     };
     let combined_loss = leg1.lost.saturating_add(leg2.lost);
-    let direct_len = isqrt(distance_sq(center, target)).max(1);
-    let bent_len = isqrt(distance_sq(center, bend)) + isqrt(distance_sq(bend, target));
-    if combined_loss <= direct.lost.saturating_add(150) && bent_len * 100 <= direct_len * 145 {
+    if combined_loss <= max_loss {
         let mut turns = leg1.turns;
         if turns.last().copied() != Some(bend) {
             turns.push(bend);
@@ -509,11 +524,9 @@ pub(super) fn maybe_flank_way(
             }
         }
         let mut passes = leg1.passes;
-        for threat in leg2.passes {
-            if !passes.contains(&threat) {
-                passes.push(threat);
-            }
-        }
+        passes.extend(leg2.passes);
+        passes.sort_unstable();
+        passes.dedup();
         let mut path = leg1.path;
         for cell in leg2.path {
             if path.last().copied() != Some(cell) {
@@ -1044,7 +1057,7 @@ pub(super) fn manage_spies(
 /// high-value `CanC4=yes` enemy buildings during an attack or flank.
 pub(super) fn manage_c4(
     sim: &Simulation,
-    rules: &RuleSet,
+    _rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     tuning: &BrainTuning,
@@ -1096,7 +1109,7 @@ pub(super) fn manage_c4(
             })
             .max_by_key(|enemy| {
                 (
-                    building_worth(sim, rules, enemy.type_id)
+                    building_worth(profiles, enemy.type_id)
                         * 100
                         / (10 + i64::from(isqrt(distance_sq(enemy.cell, unit.cell)))),
                     std::cmp::Reverse(enemy.id),

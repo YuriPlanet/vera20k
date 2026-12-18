@@ -6,13 +6,16 @@ use crate::sim::components::{FootPathQueue, FootPathRuntime, NavTargetRef};
 use crate::util::native_x87::NativeF64Bits;
 
 /// Cold/rare navigation fields kept out of line behind a `Sparse` pointer.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct NavOverflow {
     nav_com_aux: Option<NavTargetRef>,
     suspended_nav_com: Option<NavTargetRef>,
     nav_queue: Vec<NavTargetRef>,
     nav_list: Vec<NavTargetRef>,
     nav_list_loops: bool,
+    /// The coefficient an unlimbo retains for path threat avoidance. Only
+    /// a few objects ever hold one other than positive zero.
+    threat_avoidance_coefficient: NativeF64Bits,
 }
 
 static DEFAULT_NAV_OVERFLOW: NavOverflow = NavOverflow {
@@ -21,7 +24,14 @@ static DEFAULT_NAV_OVERFLOW: NavOverflow = NavOverflow {
     nav_queue: Vec::new(),
     nav_list: Vec::new(),
     nav_list_loops: false,
+    threat_avoidance_coefficient: default_threat_avoidance_coefficient(),
 };
+
+impl Default for NavOverflow {
+    fn default() -> Self {
+        DEFAULT_NAV_OVERFLOW.clone()
+    }
+}
 
 impl crate::util::sparse::SparseDefault for NavOverflow {
     fn sparse_default() -> &'static Self {
@@ -30,7 +40,8 @@ impl crate::util::sparse::SparseDefault for NavOverflow {
 }
 
 /// Per-unit navigation state: neighbor history, path runtime/replay, NavCom,
-/// auxiliary/suspended slots, NavQueue, NavList, and threat avoidance coefficient.
+/// auxiliary/suspended slots, NavQueue, NavList, and threat avoidance
+/// coefficient. The rare ones live in the out-of-line [`NavOverflow`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NavigationState {
     neighbor_state: FootNeighborState,
@@ -39,7 +50,6 @@ pub struct NavigationState {
     nav_com: Option<NavTargetRef>,
     overflow: crate::util::sparse::Sparse<NavOverflow>,
     pending_destination_setter: bool,
-    threat_avoidance_coefficient: NativeF64Bits,
 }
 
 #[derive(serde::Serialize)]
@@ -98,7 +108,7 @@ impl serde::Serialize for NavigationState {
             nav_list: &self.overflow.nav_list,
             nav_list_loops: self.overflow.nav_list_loops,
             pending_destination_setter: self.pending_destination_setter,
-            threat_avoidance_coefficient: self.threat_avoidance_coefficient,
+            threat_avoidance_coefficient: self.overflow.threat_avoidance_coefficient,
         }
         .serialize(serializer)
     }
@@ -113,6 +123,7 @@ impl<'de> serde::Deserialize<'de> for NavigationState {
             nav_queue: wire.nav_queue,
             nav_list: wire.nav_list,
             nav_list_loops: wire.nav_list_loops,
+            threat_avoidance_coefficient: wire.threat_avoidance_coefficient,
         });
         Ok(Self {
             neighbor_state: wire.neighbor_state,
@@ -121,7 +132,6 @@ impl<'de> serde::Deserialize<'de> for NavigationState {
             nav_com: wire.nav_com,
             overflow,
             pending_destination_setter: wire.pending_destination_setter,
-            threat_avoidance_coefficient: wire.threat_avoidance_coefficient,
         })
     }
 }
@@ -199,7 +209,6 @@ impl NavigationState {
             nav_com: None,
             overflow: crate::util::sparse::Sparse::default(),
             pending_destination_setter: false,
-            threat_avoidance_coefficient: default_threat_avoidance_coefficient(),
         }
     }
 
@@ -416,12 +425,12 @@ impl NavigationState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub const fn path_threat_coefficient_for_test(&self) -> NativeF64Bits {
+    pub fn path_threat_coefficient_for_test(&self) -> NativeF64Bits {
         self.path_threat_coefficient()
     }
 
-    pub const fn path_threat_coefficient(&self) -> NativeF64Bits {
-        self.threat_avoidance_coefficient
+    pub fn path_threat_coefficient(&self) -> NativeF64Bits {
+        self.overflow.threat_avoidance_coefficient
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -437,7 +446,10 @@ impl NavigationState {
         }
     }
 
+    /// Positive zero, which nearly every object keeps, stores nothing.
     pub fn retain_threat_avoidance_after_unlimbo(&mut self, coefficient: NativeF64Bits) {
-        self.threat_avoidance_coefficient = coefficient;
+        if coefficient != default_threat_avoidance_coefficient() || self.overflow.is_stored() {
+            self.overflow.threat_avoidance_coefficient = coefficient;
+        }
     }
 }

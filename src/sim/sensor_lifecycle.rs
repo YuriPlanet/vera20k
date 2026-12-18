@@ -32,47 +32,6 @@ use crate::sim::world::entity_object_type;
 use crate::sim::world::lifecycle::LifecycleOutput;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 
-/// Ares BuildingExt+4C SensorArrayActiveCounter: Activate (10016D60) counts
-/// every call and adds the sensors only from zero; Deactivate (10016DB0)
-/// removes them only while the count is positive, then clears it.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
-)]
-#[serde(transparent)]
-pub(crate) struct SensorArrayCounter(i32);
-
-impl SensorArrayCounter {
-    /// Counts one activation; true when it was the first, so the sensors go up.
-    fn activate(&mut self) -> bool {
-        let was = self.0;
-        self.0 = was.wrapping_add(1);
-        was == 0
-    }
-
-    /// True when the count was positive, so the sensors come down; the count
-    /// is then cleared. A zero or wrapped negative count is kept.
-    fn deactivate(&mut self) -> bool {
-        if self.0 <= 0 {
-            return false;
-        }
-        self.0 = 0;
-        true
-    }
-
-    pub(crate) fn is_active(self) -> bool {
-        self.0 > 0
-    }
-
-    pub(crate) fn is_zero(self) -> bool {
-        self.0 == 0
-    }
-
-    #[cfg(test)]
-    fn count(self) -> i32 {
-        self.0
-    }
-}
-
 /// NPATCH (#2972): the circle a building's opening actually stamped, so the
 /// limbo removal debits exactly that owner, centre and radius pair. Native
 /// re-reads the live owner and `CloakRadiusInCells=` at removal.
@@ -1067,6 +1026,9 @@ pub(crate) fn refresh_unit_sensor_at_per_cell(
     let Some(entity) = entities.get(stable_id) else {
         return;
     };
+    if unit_sensor_parameters(&*entities, interner, stable_id, rules).is_none() {
+        return;
+    }
     let old = if is_jumpjet_unit(entity) {
         let current = (entity.position.rx() as i16, entity.position.ry() as i16);
         match unit_sensor_deposit_cell(&*entities, &*fog, stable_id) {
@@ -1111,6 +1073,7 @@ mod tests {
     use crate::map::entities::{EntityCategory, MapEntity};
     use crate::map::playfield::PlayfieldBounds;
     use crate::rules::ini_parser::IniFile;
+    use crate::sim::game_entity::EntityStoreFixtures;
 
     fn rules() -> RuleSet {
         RuleSet::from_ini_with_fixed_art_for_test(
@@ -1454,6 +1417,7 @@ mod tests {
         sim.fog.mark_visible_for_owner(soviet, 40, 30);
         for id in [older, newer] {
             sim.substrate
+                .entities
                 .update_cloak(id, |cloak| cloak.set_state_for_test(0));
         }
 
@@ -1495,6 +1459,7 @@ mod tests {
 
         for id in [older, newer] {
             sim.substrate
+                .entities
                 .update_cloak(id, |cloak| cloak.set_state_for_test(0));
         }
         let removed = resident_callbacks(|| {

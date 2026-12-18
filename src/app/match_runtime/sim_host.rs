@@ -234,6 +234,21 @@ impl SimHost {
         self.runtime().map(|rt| &rt.resources.rules)
     }
 
+    /// Use the installed Country's effective Side, never its house color.
+    pub fn campaign_text_color(&self, enabled: bool) -> Option<[f32; 3]> {
+        if !enabled {
+            return None;
+        }
+        let rt = self.runtime()?;
+        let sim = &rt.simulation;
+        let house = sim.houses().get(&sim.session().current_house()?)?;
+        crate::render::campaign_ui::Theme::battlefield(
+            sim.session().game_mode(),
+            &rt.resources.rules,
+            sim.interner().resolve(house.house_type_id()),
+        )
+    }
+
     /// The live scenario's pinned player, including a successfully restored save.
     pub fn local_player_owner(&self) -> Option<&str> {
         let sim = &self.runtime()?.simulation;
@@ -300,6 +315,8 @@ impl SimHost {
         ))]
         return sim_thread_available()
             && self.worker.as_ref().is_some_and(|worker| worker.running)
+            // The browser's decoder is also a JavaScript instance owned by this thread.
+            && !crate::util::content_crypt::installed()
             && !self.has_ext_modules();
         #[cfg(not(all(
             feature = "wasm-threads",

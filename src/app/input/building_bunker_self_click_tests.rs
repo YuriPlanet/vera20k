@@ -8,7 +8,7 @@ use crate::app::input::commands::schedule_command_in_sim;
 use crate::app::input::cursor::capability_cursor_for_hover;
 use crate::app::input::dispatch::selected_stable_ids_in_order;
 use crate::app::input::entity_pick::{
-    compute_click_selection_snapshot_with_playfield, hover_target_at_point,
+    compute_click_selection_snapshot_for_source, hover_target_at_point,
 };
 use crate::app::types::CursorFeedbackKind;
 use crate::headless_scenario::{HeadlessScenario, battle_session, load_session};
@@ -62,7 +62,7 @@ fn point_select(scene: &mut HeadlessScenario, id: u64, local: &str) -> HoverTarg
         );
         let encounter: Vec<_> = sim.display_layers().ordered_ids().copied().collect();
         let current = selected_stable_ids_in_order(Some(sim), Some(rules), &[], false);
-        let mutation = compute_click_selection_snapshot_with_playfield(
+        let mutation = compute_click_selection_snapshot_for_source(
             sim,
             &encounter,
             &current,
@@ -73,7 +73,6 @@ fn point_select(scene: &mut HeadlessScenario, id: u64, local: &str) -> HoverTarg
             false,
             Some(rules),
             Some(sim.interner()),
-            true,
             sim.resolved_terrain(),
         )
         .expect("actual click selection mutation");
@@ -458,7 +457,9 @@ fn stock_installed_tank_bunker_self_click_is_inert_but_its_tank_can_deploy() {
             serde_json::to_value(b.building.bunker_runtime).unwrap()["state"],
             "Occupied"
         );
-        assert!(!t_status.in_limbo() && t_status.in_playfield() && !t.seldom.selection.is_selected());
+        assert!(
+            !t_status.in_limbo() && t_status.in_playfield() && !sim.entities().is_selected(tank)
+        );
     }
     let hover = point_select(&mut scene, bunker, &local);
     let before = query_snapshot(&scene, bunker, tank);

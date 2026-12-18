@@ -27,7 +27,7 @@ use crate::app::input::dispatch::{
     selection_navigation,
 };
 use crate::app::input::entity_pick::{
-    compute_type_select_tap_with_playfield, map_entity_creation_order,
+    compute_type_select_tap, map_entity_creation_order,
 };
 use crate::app::input::hotkeys::{HotkeyCommand, HotkeyFallback, HotkeyResolution};
 use crate::app::maps::Maps;
@@ -151,7 +151,7 @@ pub(crate) fn execute_type_select_tap(
         );
         let fog = (!match_state.control.sandbox_full_visibility())
             .then_some((sim.fog(), sim.house_alliances().as_map()));
-        compute_type_select_tap_with_playfield(
+        compute_type_select_tap(
             sim,
             &screen_order,
             &map_order,
@@ -169,7 +169,6 @@ pub(crate) fn execute_type_select_tap(
                 .toggles()
                 .type_select_use_ifv_mode(),
             match_state.input.type_select().across_map(),
-            sim.playfield_bounds().is_some(),
         )
     };
     let outcome = result.outcome;
@@ -423,6 +422,29 @@ fn handle_hotkey_pressed_inner(
         audio,
         settings,
     );
+}
+
+/// Pure presentation and camera hotkeys allowed while watching a live match or
+/// playing back a replay (never issues orders or mutates simulation state).
+pub(crate) fn viewer_presentation_command(
+    resolution: HotkeyResolution,
+) -> Option<HotkeyCommand> {
+    match resolution {
+        HotkeyResolution::Command(
+            command @ (HotkeyCommand::PerformanceStats
+            | HotkeyCommand::ThreadStats
+            | HotkeyCommand::LockCursor
+            | HotkeyCommand::FullScreen
+            | HotkeyCommand::StringKeys
+            | HotkeyCommand::SuperweaponTimers
+            | HotkeyCommand::ConvenienceHelp
+            | HotkeyCommand::RelationColors
+            | HotkeyCommand::TeamColours
+            | HotkeyCommand::ToggleHdArt
+            | HotkeyCommand::CenterOnRadarEvent),
+        ) => Some(command),
+        _ => None,
+    }
 }
 
 pub(crate) fn dispatch_retail_hotkey(

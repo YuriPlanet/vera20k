@@ -98,7 +98,8 @@ fn projected_bounds(cells: &[PreviewCell]) -> Option<(i32, i32, i32, i32)> {
 }
 
 /// Density (growth stage) of each overlay cell, keyed by cell position.
-pub type OverlayDensities = std::collections::HashMap<(u16, u16), (u8, u8)>;
+pub type OverlayDensities =
+    std::collections::HashMap<(u16, u16), (crate::rules::overlay_types::OverlayId, u8)>;
 
 /// Index a map's overlays by cell so the preview can look up id and density.
 pub fn overlay_densities(map: &crate::map::map_file::MapFile) -> OverlayDensities {
@@ -162,7 +163,11 @@ impl PreviewPalette {
 pub fn preview_cells_from_map(
     map: &crate::map::map_file::MapFile,
     resolved: &crate::map::resolved_terrain::ResolvedTerrainGrid,
-    overlay_radar: &dyn Fn(u8, u8, PreviewColorPair) -> Option<PreviewColorPair>,
+    overlay_radar: &dyn Fn(
+        crate::rules::overlay_types::OverlayId,
+        u8,
+        PreviewColorPair,
+    ) -> Option<PreviewColorPair>,
     terrain_radar: &dyn Fn(u16, u16, PreviewColorPair) -> Option<PreviewColorPair>,
 ) -> Vec<PreviewCell> {
     let playfield = PlayfieldBounds::from_map_header(&map.header);

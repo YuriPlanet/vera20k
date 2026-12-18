@@ -280,6 +280,9 @@ impl Default for SkirmishShellState {
             statics: SkirmishStatics::default(),
             bots: BotChoices::default(),
             profile_choices: Vec::new(),
+            copilots: Vec::new(),
+            selected_copilot: String::new(),
+            menu_plan: crate::util::play_profiles::MenuPlan::full(),
         }
     }
 }

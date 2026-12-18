@@ -312,6 +312,23 @@ impl ProcessedRulesLayers {
             .rules_missing_cameo
     }
 
+    /// Phobos `[CombatDamage] Parasite.DisableParticleSystem=`, retained with
+    /// the Rules scalars across the ordered passes.
+    pub(crate) fn parasite_disable_particle_system(&self) -> bool {
+        self.native_type_construction_trace
+            .registry_state()
+            .rules_parasite_disable_particle_system
+    }
+
+    /// Phobos `[AudioVisual] Parasite.GrappleAnim=`, retained with the Rules
+    /// scalars across the ordered passes.
+    pub(crate) fn parasite_grapple_anim(&self) -> &Option<Option<String>> {
+        &self
+            .native_type_construction_trace
+            .registry_state()
+            .rules_parasite_grapple_anim
+    }
+
     /// `[General] PrerequisiteProcAlternate=` (Rules `+0x400`), the stored ID
     /// of its UnitType.
     pub fn prerequisite_proc_alternate(&self) -> Option<&str> {

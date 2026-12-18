@@ -19,7 +19,8 @@
 //!    Construction Yard so new Refineries place right beside the fresh ore.
 
 use super::{
-    ArmyState, Orders, Reach, army_way, ore_fields, reach_at, reach_of, reaches, turns_before_end,
+    ArmyState, Orders, Reach, UNDEPLOY_BUILDING, army_way, reach_at, reach_of, reaches,
+    turns_before_end,
 };
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
@@ -29,7 +30,7 @@ use crate::rules::vera_ai::BrainTuning;
 use crate::sim::build_site::{LiftedUnit, can_place_building_at};
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::pathfinding::zone_map::ZONE_INVALID;
+use crate::sim::pathfinding::zone_map::{ZONE_INVALID, ZoneId};
 use crate::sim::vera_commander::model::{self, Kind, Profiles, distance_sq};
 use crate::sim::vera_commander::route::Dangers;
 use crate::sim::vera_commander::view::{Memory, Own, View};
@@ -55,6 +56,128 @@ const UNDEPLOY_COAST_MAX_DIST: i32 = 35;
 /// Maximum drive distance when shifting a starting MCV (0 yards) toward water
 /// on frame 0 so it stays near its starting ore field.
 const START_MCV_COAST_MAX_DIST: i32 = 16;
+
+/// `ShorePackCheck=`: frames it waits after ordering a Construction Yard to
+/// pack up before it orders that yard again; a yard still standing then did
+/// not take the order.
+const SHORE_PACK_RETRY_FRAMES: u32 = 3_000;
+/// `ShorePackCheck=`: water reaches the enemy when it comes this near the
+/// enemy's base, as for the army's reach by water.
+const ENEMY_WATER_CELLS: i32 = 14;
+/// `ShorePackCheck=`: how near an end of a broken bridge a repair hut it
+/// has seen stands for the hut to be the bridge's.
+const BRIDGE_HUT_CELLS: i32 = 16;
+
+/// `ShorePackCheck=`: whether a way by land from `from` to the enemy base at
+/// `to` is open or can be opened, as far as it knows: by ground that only
+/// walls or crushable things block (they can be broken), or across broken
+/// bridges its engineers can mend. Engineers walk, so a bridge counts only
+/// when a repair hut it has seen within `BRIDGE_HUT_CELLS` of an end stands
+/// on its own side or across a bridge it can already repair.
+pub(crate) fn land_way_can_open(
+    sim: &Simulation,
+    view: &View,
+    from: (u16, u16),
+    to: (u16, u16),
+) -> bool {
+    let Some(map) = sim
+        .zone_grid()
+        .and_then(|grid| grid.map_for(MovementZone::Destroyer))
+    else {
+        return false;
+    };
+    // The ground zones within `radius` cells of `cell`.
+    let zones_near = |cell: (u16, u16), radius: i32| -> Vec<ZoneId> {
+        let mut zones = Vec::new();
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                let (Ok(x), Ok(y)) = (
+                    u16::try_from(i32::from(cell.0) + dx),
+                    u16::try_from(i32::from(cell.1) + dy),
+                ) else {
+                    continue;
+                };
+                let zone = map.zone_at(x, y, MovementLayer::Ground);
+                if zone != ZONE_INVALID && !zones.contains(&zone) {
+                    zones.push(zone);
+                }
+            }
+        }
+        zones
+    };
+    let home = zones_near(from, 4);
+    let enemy = zones_near(to, 5);
+    if home.is_empty() || enemy.is_empty() {
+        return false;
+    }
+    // The zones the broken bridges it may mend join, as a small union-find.
+    let mut parent: std::collections::BTreeMap<ZoneId, ZoneId> = std::collections::BTreeMap::new();
+    fn root(parent: &std::collections::BTreeMap<ZoneId, ZoneId>, mut zone: ZoneId) -> ZoneId {
+        while let Some(&up) = parent.get(&zone)
+            && up != zone
+        {
+            zone = up;
+        }
+        zone
+    }
+    // Whether one of `zones` is joined to its home ground.
+    let at_home = |parent: &std::collections::BTreeMap<ZoneId, ZoneId>, zones: &[ZoneId]| {
+        zones.iter().any(|&zone| {
+            let zone = root(parent, zone);
+            home.iter().any(|&h| root(parent, h) == zone)
+        })
+    };
+    let near = |a: (u16, u16), b: (u16, u16), cells: i32| distance_sq(a, b) <= cells * cells;
+    // Each broken bridge with the ground zones by its two ends.
+    let mut broken: Vec<((u16, u16), (u16, u16), Vec<ZoneId>, Vec<ZoneId>)> = sim
+        .bridge_state()
+        .map(|bridges| {
+            bridges
+                .endpoint_records()
+                .iter()
+                .filter(|record| !record.active)
+                .map(|record| {
+                    let (a, b) = (record.endpoint_a, record.endpoint_b);
+                    (a, b, zones_near(a, 2), zones_near(b, 2))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    // The ground zones by each repair hut it has seen.
+    let huts: Vec<((u16, u16), Vec<ZoneId>)> = view
+        .huts
+        .iter()
+        .map(|&(_, hut)| (hut, zones_near(hut, 2)))
+        .collect();
+    // A bridge mended from its side joins the land beyond to that side, from
+    // where the next one may be mended; each bridge joins once.
+    loop {
+        let found = broken.iter().position(|(a, b, _, _)| {
+            huts.iter().any(|(hut, zones)| {
+                (near(*hut, *a, BRIDGE_HUT_CELLS) || near(*hut, *b, BRIDGE_HUT_CELLS))
+                    && at_home(&parent, zones)
+            })
+        });
+        let Some(index) = found else {
+            break;
+        };
+        let (_, _, mut ends, zones_b) = broken.swap_remove(index);
+        ends.extend(zones_b);
+        let Some((&first, rest)) = ends.split_first() else {
+            continue;
+        };
+        for &zone in rest {
+            let (x, y) = (root(&parent, first), root(&parent, zone));
+            if x != y {
+                parent.insert(x.max(y), x.min(y));
+            }
+        }
+    }
+    home.iter().any(|&h| {
+        let h = root(&parent, h);
+        enemy.iter().any(|&e| root(&parent, e) == h)
+    })
+}
 
 /// Whether any standing Construction Yard of `owner` can currently place a
 /// Naval Yard via the engine's exact placement check.
@@ -320,6 +443,7 @@ pub(crate) fn coastal_mcv_site(
     anchor: (u16, u16),
     max_radius: i32,
     enemy_home: Option<(u16, u16)>,
+    enemy_water_only: bool,
 ) -> Option<(u16, u16)> {
     let terrain = sim.resolved_terrain()?;
     let footprint = shipyard_footprint(sim, rules, view.owner)?;
@@ -338,19 +462,38 @@ pub(crate) fn coastal_mcv_site(
     let lifted = mcv_id.map(|id| LiftedUnit::of(sim, id));
 
     // Prefer water reachable toward the enemy if a water zone near the enemy
-    // base or start place is known; fall back to any navigable water footprint.
-    let enemy_water_zone =
-        enemy_home
-            .or_else(|| view.starts.get(1).copied())
-            .and_then(|enemy_start| {
-                let water_cell = crate::sim::commander_bridge::nearby_floating_cell(
-                    sim,
-                    (i32::from(enemy_start.0), i32::from(enemy_start.1)),
-                    footprint.0,
-                    footprint.1,
-                )?;
-                water_zone_at(sim, water_cell)
-            });
+    // base or start place is known; fall back to any navigable water footprint
+    // (`ShorePackCheck=`: to water that comes near the enemy's base).
+    let enemy_cell = enemy_home.or_else(|| view.rival_start());
+    let mut water_reaches_enemy: Vec<(u32, bool)> = Vec::new();
+    let mut zone_reaches_enemy = |zone: u32| -> bool {
+        match water_reaches_enemy.iter().find(|(z, _)| *z == zone) {
+            Some(&(_, known)) => known,
+            None => {
+                let known = enemy_cell.is_some_and(|enemy| {
+                    reaches(
+                        sim,
+                        Reach::new(MovementZone::Water, zone),
+                        enemy,
+                        ENEMY_WATER_CELLS,
+                    )
+                });
+                water_reaches_enemy.push((zone, known));
+                known
+            }
+        }
+    };
+    let enemy_water_zone = enemy_cell
+        .and_then(|enemy_start| {
+            let water_cell = crate::sim::commander_bridge::nearby_floating_cell(
+                sim,
+                (i32::from(enemy_start.0), i32::from(enemy_start.1)),
+                footprint.0,
+                footprint.1,
+            )?;
+            water_zone_at(sim, water_cell)
+        })
+        .filter(|&zone| !enemy_water_only || zone_reaches_enemy(zone));
 
     let max_sq = max_radius * max_radius;
     let min_x = 2i32;
@@ -399,8 +542,12 @@ pub(crate) fn coastal_mcv_site(
             let Some(water_cell) = shipyard_water_near(sim, rules, cell, footprint) else {
                 return;
             };
+            let water_zone = water_zone_at(sim, water_cell);
+            if enemy_water_only && !water_zone.is_some_and(|z| zone_reaches_enemy(z)) {
+                return;
+            }
             if let Some(zone) = enemy_water_zone
-                && water_zone_at(sim, water_cell) == Some(zone)
+                && water_zone == Some(zone)
             {
                 if better_match {
                     best_matching = Some((d_sq, cell.1, cell.0));
@@ -464,28 +611,13 @@ pub(crate) fn expansion_ore_site(
         })
         .map(|object| object.cell)
         .collect();
-    let fallback_ore: Vec<(u16, u16)> = if state.ore.is_empty() {
-        let Some(terrain) = sim.resolved_terrain() else {
-            return None;
-        };
-        let ore = LandType::Tiberium.as_index();
-        ore_fields(view, &[], |(x, y)| {
-            terrain.cell(x, y).is_some_and(|cell| cell.land_type == ore)
-        })
-    } else {
-        Vec::new()
-    };
-    let ore_centers: &[(u16, u16)] = if state.ore.is_empty() {
-        &fallback_ore
-    } else {
-        &state.ore
-    };
+    // An empty survey means there is no remote field left. The
+    // harvester and bridge planners use the same remaining bales.
     let mut best: Option<(i32, u16, u16)> = None;
-    for &ore_cell in ore_centers {
-        if own_anchors
-            .iter()
-            .any(|&anchor| distance_sq(ore_cell, anchor) < REMOTE_ORE_MIN_DIST * REMOTE_ORE_MIN_DIST)
-        {
+    for &ore_cell in &state.ore {
+        if own_anchors.iter().any(|&anchor| {
+            distance_sq(ore_cell, anchor) < REMOTE_ORE_MIN_DIST * REMOTE_ORE_MIN_DIST
+        }) {
             continue;
         }
         if count_ore_near(sim, ore_cell, 10) < REMOTE_ORE_MIN_CELLS {
@@ -541,15 +673,7 @@ pub(crate) fn enemy_home_hint(
         })
         .min_by_key(|object| distance_sq(object.cell, view.base_center))
         .map(|object| object.cell)
-        .or_else(|| {
-            view.starts
-                .iter()
-                .skip(1)
-                .copied()
-                .filter(|&cell| !memory.start_seen(cell))
-                .min_by_key(|&cell| distance_sq(cell, view.base_center))
-        })
-        .or_else(|| view.starts.get(1).copied())
+        .or_else(|| view.rival_start())
 }
 
 /// Whether the commander wants to train an extra MCV from its War Factory
@@ -572,6 +696,7 @@ pub(crate) fn wants_expansion_mcv(
     slave_miner_economy: bool,
     money: i32,
     own_army_value: i64,
+    enemy_water_only: bool,
 ) -> bool {
     let enemy_home = enemy_home_hint(sim, rules, view, memory);
     if has_mcv || yard_count == 0 || yard_count >= 2 || war_factories == 0 {
@@ -598,6 +723,7 @@ pub(crate) fn wants_expansion_mcv(
             view.base_center,
             45,
             enemy_home,
+            enemy_water_only,
         )
         .is_some()
     {
@@ -676,10 +802,9 @@ pub(super) fn manage_mcv(
         .iter()
         .filter(|object| {
             object.kind.building()
-                && sim
-                    .interner()
-                    .object_type(object.type_id, rules)
-                    .is_some_and(|ty| ty.construction_yard)
+                && profiles
+                    .get(object.type_id)
+                    .is_some_and(|p| p.construction_yard)
         })
         .collect();
     let mcvs: Vec<&Own> = view
@@ -703,24 +828,35 @@ pub(super) fn manage_mcv(
     // Pack up a single inland Construction Yard to relocate to the shore on
     // water/island maps when a War Factory and Refinery already stand, the base
     // is quiet, the Building factory is idle, and cash is too tight for a 2nd MCV.
-    if needs_coastal_yard && mcvs.is_empty() && yards.len() == 1 && !raided && alarms_empty {
+    // `ShorePackCheck=`: not again while an order to pack this yard up is
+    // fresh (a yard still standing did not take it).
+    let pack_fresh = |yard: &Own| {
+        tuning.shore_pack_check
+            && state.orders.get(&yard.id).is_some_and(|last| {
+                last.kind == UNDEPLOY_BUILDING
+                    && view.frame.saturating_sub(last.frame) < SHORE_PACK_RETRY_FRAMES
+            })
+    };
+    if needs_coastal_yard
+        && mcvs.is_empty()
+        && yards.len() == 1
+        && !raided
+        && alarms_empty
+        && !pack_fresh(yards[0])
+    {
         let yard = yards[0];
         let has_war_factory = view.own.iter().any(|object| {
             object.kind.building()
-                && sim
-                    .interner()
-                    .object_type(object.type_id, rules)
-                    .is_some_and(|ty| {
-                        ty.factory_type() == Some(crate::rules::object_type::FactoryType::UnitType)
-                            && !ty.naval
-                    })
+                && profiles.get(object.type_id).is_some_and(|p| {
+                    p.factory == Some(crate::rules::object_type::FactoryType::UnitType)
+                        && !p.naval_factory
+                })
         });
         let has_refinery = view.own.iter().any(|object| {
             object.kind.building()
-                && sim
-                    .interner()
-                    .object_type(object.type_id, rules)
-                    .is_some_and(|ty| model::is_refinery(rules, ty))
+                && profiles
+                    .get(object.type_id)
+                    .is_some_and(|p| p.refinery)
         });
         let has_harvester = view.own.iter().any(|object| object.kind == Kind::Harvester);
         let building_busy = sim
@@ -749,17 +885,26 @@ pub(super) fn manage_mcv(
             && let Some(yard_ty) = yard_ty
         {
             let reach = reach_at(sim, MovementZone::Normal, yard.cell);
-            if let Some(site) = coastal_mcv_site(
-                sim,
-                view,
-                rules,
-                reach,
-                None,
-                yard_ty,
-                yard.cell,
-                UNDEPLOY_COAST_MAX_DIST,
-                enemy_home,
-            ) {
+            // `ShorePackCheck=`: only while no way by land can be opened. When
+            // `RepairableReach=` is already on, `land_open` already accounts
+            // for breakable walls and repairable low/high bridges accurately.
+            let cut_off = !tuning.shore_pack_check
+                || tuning.repairable_reach
+                || enemy_home.is_some_and(|home| !land_way_can_open(sim, view, yard.cell, home));
+            if cut_off
+                && let Some(site) = coastal_mcv_site(
+                    sim,
+                    view,
+                    rules,
+                    reach,
+                    None,
+                    yard_ty,
+                    yard.cell,
+                    UNDEPLOY_COAST_MAX_DIST,
+                    enemy_home,
+                    tuning.shore_pack_check,
+                )
+            {
                 log.push(format!(
                     "conyard {} packs up to relocate near water at {:?}",
                     yard.id, site
@@ -801,6 +946,7 @@ pub(super) fn manage_mcv(
                     mcv.cell,
                     coast_radius,
                     enemy_home,
+                    tuning.shore_pack_check,
                 ) {
                     (Some(site), "coastal naval yard")
                 } else if yards.is_empty() {
@@ -898,10 +1044,12 @@ pub(super) fn manage_mcv(
                 || (!needs_coastal_yard && d_sq <= 6 * 6)
                 || (needs_coastal_yard && here_reaches_water && d_sq <= 6 * 6));
         if ready_to_deploy {
-            log.push(format!(
-                "mcv {} deploys at {:?} ({})",
-                mcv.id, mcv.cell, reason
-            ));
+            if super::super::logging_enabled() {
+                log.push(format!(
+                    "mcv {} deploys at {:?} ({})",
+                    mcv.id, mcv.cell, reason
+                ));
+            }
             orders.deploy_mcv(state, mcv);
             continue;
         }
@@ -909,7 +1057,9 @@ pub(super) fn manage_mcv(
             .and_then(|dangers| army_way(sim, profiles, dangers, &[mcv], mcv.cell, dest))
             .and_then(|way| turns_before_end(&way).first().copied())
             .unwrap_or(dest);
-        if view.frame % 300 < tuning.think_frames.max(1) as u32 {
+        if super::super::logging_enabled()
+            && view.frame % 300 < tuning.think_frames.max(1) as u32
+        {
             log.push(format!(
                 "mcv {} moves toward {:?} ({})",
                 mcv.id, dest, reason
@@ -918,3 +1068,7 @@ pub(super) fn manage_mcv(
         orders.move_to(state, &[mcv], step);
     }
 }
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "expand_tests.rs"]
+mod tests;

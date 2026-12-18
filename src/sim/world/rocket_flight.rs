@@ -17,9 +17,6 @@ use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
-use crate::sim::movement::foot_mark::foot_mark_put;
-use crate::sim::movement::foot_mark::foot_mark_remove;
-use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::movement::rocket_movement::{self, RocketHost};
 use crate::sim::projectile::ProjectileCoord;
@@ -47,14 +44,6 @@ impl<'a> RocketProcessHost<'a> {
             .substrate
             .entities
             .get(self.id)
-            .expect("Rocket Process owner exists until its UnInit returns")
-    }
-
-    fn owner_mut(&mut self) -> &mut GameEntity {
-        self.sim
-            .substrate
-            .entities
-            .get_mut(self.id)
             .expect("Rocket Process owner exists until its UnInit returns")
     }
 
@@ -93,22 +82,7 @@ impl RocketHost for RocketProcessHost<'_> {
     fn set_location(&mut self, coord: [i32; 3]) {
         // A marked rocket takes 0x004DB810's Mark(UP)/Mark(DOWN) pair.
         let [x, y, z] = coord;
-        foot_set_location_marked(
-            self.sim.playfield_bounds(),
-            self.sim.object_placement_scope_depth(),
-            &mut self.sim.substrate,
-            &self.sim.interner,
-            &self.sim.session,
-            &self.sim.fog,
-            &mut self.sim.lifecycle_test_events,
-            &mut self.sim.houses,
-            &mut self.sim.map.zone_grid,
-            &mut self.sim.map.path_grid,
-            &self.sim.map.structure_navigation_cells,
-            &mut self.sim.map.resolved_terrain,
-            &mut self.sim.map.overlay_grid,
-            &mut self.sim.power_states,
-            &self.sim.trigger_runtime,
+        self.sim.foot_set_location_marked(
             self.id,
             DriveCoord { x, y, z },
             self.rules,
@@ -150,41 +124,11 @@ impl RocketHost for RocketProcessHost<'_> {
     }
     fn mark(&mut self, put: bool) {
         if put {
-            foot_mark_put(
-                self.sim.playfield_bounds(),
-                self.sim.object_placement_scope_depth(),
-                &mut self.sim.substrate,
-                &self.sim.interner,
-                &self.sim.session,
-                &self.sim.fog,
-                &mut self.sim.lifecycle_test_events,
-                &mut self.sim.houses,
-                &mut self.sim.map.zone_grid,
-                &mut self.sim.map.path_grid,
-                &self.sim.map.structure_navigation_cells,
-                &mut self.sim.map.resolved_terrain,
-                &mut self.sim.map.overlay_grid,
-                &mut self.sim.power_states,
-                &self.sim.trigger_runtime,
-                self.id,
-                self.rules,
-                Some(self.rules.overlay_registry()),
-            );
+            self.sim
+                .foot_mark_put(self.id, self.rules, Some(self.rules.overlay_registry()));
         } else {
-            foot_mark_remove(
-                self.sim.playfield_bounds(),
-                &mut self.sim.substrate,
-                &self.sim.interner,
-                &mut self.sim.lifecycle_test_events,
-                &mut self.sim.map.zone_grid,
-                &mut self.sim.map.path_grid,
-                &self.sim.map.structure_navigation_cells,
-                &mut self.sim.map.resolved_terrain,
-                &mut self.sim.map.overlay_grid,
-                self.id,
-                self.rules,
-                Some(self.rules.overlay_registry()),
-            );
+            self.sim
+                .foot_mark_remove(self.id, self.rules, Some(self.rules.overlay_registry()));
         }
     }
     fn submit_display(&mut self) {
@@ -255,7 +199,6 @@ impl RocketHost for RocketProcessHost<'_> {
             &mut self.sim.lifecycle_test_events,
             &mut self.sim.sound_events,
             &mut self.sim.projectiles,
-            &mut self.sim.waves,
             &mut self.sim.map.resolved_terrain,
             &self.sim.map.shared_cell_dummy,
             &mut self.sim.map.overlay_grid,
@@ -335,7 +278,6 @@ impl RocketHost for RocketProcessHost<'_> {
                 &mut self.sim.lifecycle_test_events,
                 &mut self.sim.sound_events,
                 &mut self.sim.projectiles,
-                &mut self.sim.waves,
                 &mut self.sim.houses,
                 &self.sim.effect_anims,
                 &mut self.sim.map.resolved_terrain,
@@ -350,7 +292,15 @@ impl RocketHost for RocketProcessHost<'_> {
         }
     }
     fn combat_light(&mut self, damage: i32, warhead: &str, coord: [i32; 3]) {
-        if self.rules.warhead(warhead).is_none() {
+        let rules = self.rules;
+        let Some(warhead_type) = rules.warhead(warhead) else {
+            return;
+        };
+        if !crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+            rules.phobos(),
+            Some(warhead_type),
+            &mut self.sim.main_rng,
+        ) {
             return;
         }
         let warhead_ref = self.sim.interner.intern(warhead);
@@ -431,20 +381,14 @@ impl RocketHost for RocketProcessHost<'_> {
             payload: bullet.payload(),
             reason: ProjectileDetonationReason::DeathWeapon,
         };
-        self.bridge_state_changed |= self.sim.commit_logic_projectile_detonations(
+        self.bridge_state_changed |= self.sim.commit_projectile_detonations(
             self.rules,
             Some(self.rules.overlay_registry()),
             &[detonation],
             &mut self.frame_effects,
         );
         // UnInit (vtable +0xF8) of the never-Fired Bullet.
-        destroy_unfired_projectile(
-            &self.sim.substrate.display,
-            &mut self.sim.substrate.call_follow_ups,
-            &mut self.sim.substrate.pending_delete,
-            &self.sim.projectiles,
-            bullet_id,
-        );
+        destroy_unfired_projectile(&mut self.sim.substrate, &self.sim.projectiles, bullet_id);
         self.sim
             .apply_call_follow_ups(self.rules, &mut self.frame_effects);
     }

@@ -1,6 +1,7 @@
 //! Native evidence for [`super`]: `tools/spatial_oracle/building_retaliation.json`
 //! replayed through [`Simulation::building_hit_response`], and sourced hits
-//! through the production receiver (`combat::world_receiver::commit_entities`).
+//! through the damage receiver's test entry
+//! (`combat::world_receiver::commit_entities`).
 
 use serde_json::Value;
 
@@ -270,6 +271,7 @@ fn the_block_matches_the_original() {
             source,
             result(input["result"].as_i64().unwrap_or(1)),
             true,
+            true,
             &rules,
             &mut effects,
         );
@@ -306,7 +308,10 @@ fn the_block_matches_the_original() {
         if name != "ai_artillary_out_of_range" {
             assert_eq!(
                 (after_hot.mission().current(), after_hot.mission().queued()),
-                (before_hot.mission().current(), before_hot.mission().queued()),
+                (
+                    before_hot.mission().current(),
+                    before_hot.mission().queued()
+                ),
                 "{name} mission"
             );
         }

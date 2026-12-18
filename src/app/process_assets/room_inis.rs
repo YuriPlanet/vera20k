@@ -160,6 +160,7 @@ impl ProcessAssets {
             }
         };
         let (rules, _, owner) = startup.into_parts();
+        let startup_rules = StartupRuleSettings::from_rules(rules.as_ref(), owner.fixed_art());
         let original = self.native_rules.replace(owner).expect("checked above");
         if let Some(active) = &mut self.active_room_inis {
             active.manifest = manifest.clone();
@@ -177,7 +178,7 @@ impl ProcessAssets {
             });
         }
         self.room_countries_changed = true;
-        self.startup_rules = StartupRuleSettings::from_rules(rules.as_ref());
+        self.startup_rules = startup_rules;
         Ok(())
     }
 
@@ -243,6 +244,7 @@ impl ProcessAssets {
             }
             self.native_rules = Some(active.original);
             self.startup_rules = active.original_settings;
+            self.use_own_phobos_setting();
         }
     }
 }

@@ -926,6 +926,7 @@ mod tests {
         options.queue = vec!["Guest".into()];
         options.host_rules.superweapon_limit = 5;
         options.host_rules.retail_pathfinding = true;
+        options.host_rules.unit_rebalance = true;
         host.set_network_options(options).unwrap();
         host.set_network_row_kind(9, NetworkRowKind::Ai(AiDifficulty::Easy))
             .unwrap();

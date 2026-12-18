@@ -124,17 +124,26 @@ pub(crate) fn digital_display_instances(
     }
     let is_building = entity.category() == EntityCategory::Structure;
     let is_infantry = entity.category() == EntityCategory::Infantry;
-    let viewer = local_owner.and_then(|name| sim.interner().get(name));
-    let observer = viewer.is_none();
-    let selected = entity.selection.is_selected();
+    // Any observer view (live watch Observer Mode, replay Observer Mode, a
+    // seated multiplayer observer house, or no current house) uses the
+    // `VisibleToHouses.Observer` branch instead of testing against a player.
+    let player = (!sim.session().is_observer_view())
+        .then(|| {
+            local_owner
+                .and_then(|name| sim.interner().get(name))
+                .filter(|&viewer| !sim.session().is_observer_house(viewer))
+        })
+        .flatten();
+    let selected = entity.selected;
     let hovering = hovered_id == Some(entity.stable_id());
-    let frame = sim.session().binary_frame() as i32;
+    let shield = entity.shield(rules);
+    let has_shield = shield.is_some_and(|(shield, _)| shield.shows_bar);
     // Phobos `TemporalTargetingMe || IsIronCurtained()`. `IsIronCurtained`
     // (`0x0041BF40`) only tests the timer, so a Force Shield counts too.
-    let special_state = entity.temporal.is_warped()
+    let special_state = entity.warped
         || crate::sim::superweapon::invulnerability::is_invulnerable(
-            entity.invulnerability.as_ref(),
-            frame as u32,
+            entity.details().invulnerability.as_ref(),
+            sim.session().binary_frame(),
         );
     let owner = entity.owner();
     let (sx, sy) = screen_point(entity);
@@ -143,24 +152,19 @@ pub(crate) fn digital_display_instances(
 
     for (slot, index) in indices.enumerate() {
         let display = &rules.digital_display_types().types()[index];
-        // `DigitalDisplayTypeClass::CanShow`.
-        if observer {
-            if !display.visible_to_houses_observer {
-                continue;
-            }
-        } else {
-            let viewer = viewer.expect("non-observer viewer");
-            // `CanTargetHouse(flags, Owner, CurrentPlayer)` tests the viewer.
-            if !crate::sim::combat::can_target_house(
+        let visible = match player {
+            Some(player) => crate::sim::combat::can_target_house(
                 display.visible_to_houses,
                 owner,
-                viewer,
+                player,
                 sim.houses(),
                 sim.house_alliances(),
                 sim.interner(),
-            ) {
-                continue;
-            }
+            ),
+            None => display.visible_to_houses_observer,
+        };
+        if !visible {
+            continue;
         }
         if !display.visible_in_special_state && special_state {
             continue;
@@ -182,14 +186,6 @@ pub(crate) fn digital_display_instances(
             maximum = (maximum / divisor).max(1);
         }
 
-        let has_shield = entity
-            .shield()
-            .zip(
-                entity
-                    .shield()
-                    .and_then(|s| rules.shield_type(s.type_name())),
-            )
-            .is_some_and(|(shield, ty)| !shield.broken_non_respawning(ty, frame));
         let mut position = if is_building {
             building_bracket(entity, object, rules, display.anchor_building)
         } else {
@@ -197,9 +193,7 @@ pub(crate) fn digital_display_instances(
         };
         position.1 += object.pixel_selection_bracket_delta as f32;
         if display.info_type == DigitalInfoType::Shield
-            && let Some(delta) = entity
-                .shield()
-                .and_then(|shield| rules.shield_type(shield.type_name()))
+            && let Some((_, delta)) = shield
         {
             position.1 += delta.bracket_delta() as f32;
         }
@@ -266,7 +260,7 @@ pub(crate) fn digital_display_instances(
 }
 
 fn screen_point(entity: &ObjectRecord) -> (f32, f32) {
-    let coord = entity.hud.get_coords;
+    let coord = entity.hud.center();
     crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z)
 }
 

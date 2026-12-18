@@ -32,7 +32,6 @@ use crate::sim::overlay_grid::{OverlayGrid, recalc_overlay_passability};
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{
     AlphaShapes, FrameChannel, ObjectSubstrate, SimSoundEvent, Simulation, WorldMap,
@@ -52,7 +51,6 @@ pub(crate) struct VeinWorld<'a> {
     pub(crate) lifecycle_test_events: &'a mut LifecycleTestEvents,
     pub(crate) sound_events: &'a mut FrameChannel<SimSoundEvent>,
     pub(crate) projectiles: &'a mut ProjectileStore,
-    pub(crate) waves: &'a mut WaveStore,
     pub(crate) map: &'a mut WorldMap,
     pub(crate) dirty_cells: &'a mut DirtyCells,
     pub(crate) alpha_shapes: &'a mut AlphaShapes,
@@ -88,8 +86,8 @@ const RAMP_SOUTH: u8 = 4;
 /// The fixed Phobos overlay identities. The page requires a mod to keep these
 /// exact indices because the stock `[OverlayTypes]` entries at 126/167/178 are
 /// other types in retail YR.
-pub const VEINS_OVERLAY_ID: u8 = 0x7E;
-pub const VEINHOLE_OVERLAY_ID: u8 = 0xA7;
+pub const VEINS_OVERLAY_ID: crate::rules::overlay_types::OverlayId = 0x7E;
+pub const VEINHOLE_OVERLAY_ID: crate::rules::overlay_types::OverlayId = 0xA7;
 
 /// `VeinholeMonsterClass::Draw_It` and its point-pick anchor lift the hole
 /// shape 49 px above the cell centre. The renderer and input picker share it.
@@ -1378,7 +1376,9 @@ pub(crate) fn tick(world: &mut VeinWorld<'_>, rules: &RuleSet, registry: &Overla
         // is empty; it does not wait for the shrink timer.
         let finished = runtime.dead && runtime.growth_queue.is_empty();
         if !finished {
-            world.terrain_objects.put_veinhole_runtime(stable_id, runtime);
+            world
+                .terrain_objects
+                .put_veinhole_runtime(stable_id, runtime);
         } else {
             // TS `Destroy_Monster` ends with the hole replaced by veins; the
             // destructor then clears the remaining 5x5 patch. VERA owns a
@@ -1492,16 +1492,17 @@ pub(crate) fn plan_anim_attack(
         occupants
             .iter()
             .map(|&id| {
-                let height = substrate
-                    .entities
-                    .get_with_status(id)
-                    .map_or(0, |(entity, status)| {
-                        crate::sim::movement::air_movement::queried_flight_height(
-                            entity,
-                            status.on_bridge(),
-                            cells.as_ref(),
-                        )
-                    });
+                let height =
+                    substrate
+                        .entities
+                        .get_with_status(id)
+                        .map_or(0, |(entity, status)| {
+                            crate::sim::movement::air_movement::queried_flight_height(
+                                entity,
+                                status.on_bridge(),
+                                cells.as_ref(),
+                            )
+                        });
                 (id, height)
             })
             .collect()
@@ -1590,7 +1591,6 @@ fn spawn_vein_attack(world: &mut VeinWorld<'_>, cell: (u16, u16), rules: &RuleSe
         world.lifecycle_test_events,
         world.sound_events,
         world.projectiles,
-        world.waves,
         &mut world.map.resolved_terrain,
         &world.map.shared_cell_dummy,
         &mut world.map.overlay_grid,
@@ -1632,9 +1632,7 @@ fn spawn_vein_gas(world: &mut VeinWorld<'_>, cell: (u16, u16), rules: &RuleSet) 
         world.native_unique_ids,
         world.lifecycle_test_events,
         world.projectiles,
-        world.waves,
         world.map.resolved_terrain.as_ref(),
-        world.map.smudge_grid.as_ref(),
         world.alpha_shapes,
         kind,
         coords,
@@ -1685,7 +1683,7 @@ pub(crate) fn trigger_veins_at(world: &mut VeinWorld<'_>, rules: &RuleSet, cell:
         .map
         .resolved_terrain
         .as_ref()
-        .and_then(|terrain| terrain.cell(cell.0, cell.1))
+        .and_then(|terrain| terrain.hot_cell_at(cell.0, cell.1))
         .is_none_or(|data| data.slope_type != 0)
     {
         return;
@@ -1784,7 +1782,6 @@ mod tests {
             lifecycle_test_events: &mut sim.lifecycle_test_events,
             sound_events: &mut sim.sound_events,
             projectiles: &mut sim.projectiles,
-            waves: &mut sim.waves,
             map: &mut sim.map,
             dirty_cells: &mut sim.dirty_cells,
             alpha_shapes: &mut sim.alpha_shapes,
@@ -1945,20 +1942,21 @@ mod tests {
         ));
         let owner = sim.interner.intern("Americans");
         let type_ref = sim.interner.intern("PLAIN");
-        let (mut entity, entity_hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
-            1,
-            VEINHOLE.0,
-            VEINHOLE.1,
-            0,
-            0,
-            owner,
-            crate::sim::combat::Health::new(100),
-            type_ref,
-            crate::map::entities::EntityCategory::Unit,
-            0,
-            5,
-            false,
-        );
+        let (mut entity, entity_hot) =
+            crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+                1,
+                VEINHOLE.0,
+                VEINHOLE.1,
+                0,
+                0,
+                owner,
+                crate::sim::combat::Health::new(100),
+                type_ref,
+                crate::map::entities::EntityCategory::Unit,
+                0,
+                5,
+                false,
+            );
         entity.set_category_for_test(crate::map::entities::EntityCategory::Unit);
         sim.substrate.entities.insert_pair((entity, entity_hot));
         sim.map.overlay_grid.as_mut().unwrap().place_overlay(

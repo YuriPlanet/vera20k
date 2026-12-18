@@ -44,8 +44,8 @@ und nach jedem Schuss der Strafe- und letzten Bomben-States auf, stets mit der
 hinter die Aufrufe zurück, wenn
 `AircraftTypeExt::FiringForceScatter.Get(RulesExt::Global()->
 AircraftFiringForceScatter)` false ist. VERA liest dieselbe Kette aus Typ und
-Global in `rules::phobos_firing_force_scatter`; `CombatStrike::scatter` kehrt
-bei false zurück, bevor es die Zelle berührt.
+Global in `rules::phobos_firing_force_scatter`; bei false lässt
+der Angriff in `combat::aircraft_release` die Zelle unberührt.
 
 Der Schalter steuert nur das Streuen, das ein Flugzeugangriff auf seiner
 Zielzelle erzwingt. Streuen durch Schaden, Platzierung, Gebäudeverkauf oder

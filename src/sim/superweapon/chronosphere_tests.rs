@@ -12,7 +12,6 @@
 //! commands at the frame's tail, so the warp's first Process frame is the
 //! one after the destination click.
 
-use super::SuperWeaponInstance;
 use crate::map::resolved_terrain::test_grid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
@@ -308,7 +307,11 @@ fn retail_chrono_warped_harrier_takes_off_at_its_next_order() {
             .entities
             .get_with_status(harrier)
             .expect("alive");
-        current_fly_height(entity, status.on_bridge(), sim.map.resolved_terrain.as_ref())
+        current_fly_height(
+            entity,
+            status.on_bridge(),
+            sim.map.resolved_terrain.as_ref(),
+        )
     };
     assert_eq!(height(&sim), 0);
     charge_chronosphere(&mut sim, americans);

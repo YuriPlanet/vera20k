@@ -32,10 +32,10 @@ use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::mark_entity_put_leaving_discovery;
 use crate::sim::world::lifecycle::unmark_entity_remove;
 use crate::sim::world::{FrameEffects, Simulation};
-use crate::util::fixed_math::SimFixed;
 use crate::util::lepton::{
     BRIDGE_DECK_HEIGHT_LEPTONS, GROUND_LEVEL_HEIGHT_LEPTONS, ground_height_leptons,
 };
+pub use vera20k_sim_world::sim::movement::ground_pose_state::object_center_xy;
 
 pub use vera20k_sim_world::sim::movement::position::{
     Position, corrected_deck_z_at_xy, ground_at, ground_surface_z_at, height_at_z,
@@ -169,11 +169,11 @@ pub(crate) fn set_object_z(
     }
 }
 
+use crate::sim::sim_geo::ground_height_in_cell;
 pub use crate::sim::sim_geo::{
     corrected_deck_z, deck_surface_z, query_ground_height, query_object_cell,
     query_object_cell_height, query_surface_z, z_at_height,
 };
-use crate::sim::sim_geo::ground_height_in_cell;
 
 /// Techno70C620, virtual+2B0: compare Map6D6410's terrain projection to
 /// Object41BEA0's current packed cell. Both consume raw Location XY; Z is
@@ -333,15 +333,21 @@ pub(crate) fn foot_set_location(
     let changed = position_world_coord(&entity.position) != coord;
     entity.position.put_location(coord);
     if changed {
-        // Ares 3.0 FootClass_SetLocation_Parasite (1005CA50, hook 0x4DB87E),
-        // ahead of the riders: the parasite eating this Foot takes the new
-        // Location through its own SetLocation.
-        if rules.parasite_follows_set_location()
-            && let Some(eater) = entities.get(id).and_then(|victim| victim.parasite.eater())
-        {
+        let eater = rules
+            .parasite_follows_set_location()
+            .then(|| entity.parasite().eater())
+            .flatten();
+        let has_passengers = entity
+            .passenger_role()
+            .cargo()
+            .is_some_and(|cargo| !cargo.passengers().is_empty());
+        // A parasite eating this unit follows its updated position before riders.
+        if let Some(eater) = eater {
             foot_set_location(entities, eater, coord, rules, interner);
         }
-        crate::sim::passenger::open_topped_riders_follow(entities, id, rules, interner);
+        if has_passengers {
+            crate::sim::passenger::open_topped_riders_follow(entities, id, rules, interner);
+        }
     }
 }
 
@@ -408,34 +414,6 @@ pub fn building_render_order_parts(
         location,
         i32::from(turret_anim_is_voxel) * 32 - i32::from(gate) * 16,
     )
-}
-
-/// `BuildingClass::GetCoords @ 0x00447AC0`'s XY: a building's Location plus
-/// `(dimension - 1) * 128` leptons along each axis of its foundation. The
-/// Location is its north-west cell's centre, so the result is the
-/// foundation's geometric centre.
-fn foundation_center_xy(
-    location: [i32; 2],
-    foundation: &crate::rules::foundation::Foundation,
-) -> [i32; 2] {
-    let (width, height) = foundation.dimensions();
-    [
-        location[0].wrapping_add(i32::from(width).wrapping_mul(128).wrapping_sub(128)),
-        location[1].wrapping_add(i32::from(height).wrapping_mul(128).wrapping_sub(128)),
-    ]
-}
-
-/// The XY of an object's GetCoords (virtual +0x48). A Unit, Infantry or
-/// Aircraft returns its Location (`ObjectClass::GetCoords @ 0x005F65A0`). A
-/// building returns its foundation centre ([`foundation_center_xy`]), read
-/// from the foundation its type stamped on it at construction.
-pub fn object_center_xy(entity: &crate::sim::game_entity::GameEntity) -> [i32; 2] {
-    let location = position_world_xy(&entity.position);
-    if entity.category() == crate::map::entities::EntityCategory::Structure {
-        foundation_center_xy(location, entity.seldom.type_facts.foundation())
-    } else {
-        location
-    }
 }
 
 /// An object's Location (`ObjectClass+0x9C..+0xA4`) at its world Z
@@ -981,14 +959,32 @@ pub fn entity_navigation_cell_identity(
         &crate::sim::intern::StringInterner,
     )>,
 ) -> Result<NativeCellIdentity, String> {
-    let coordinate = super::navcom::object_navigation_coordinate(
-        entity,
-        None,
-        Some(cells.terrain()),
-        rules,
-        || Err("a null requester has no coordinate".into()),
-    )?;
-    Ok(navigation_cell_lookup(coordinate, cells))
+    entity_navigation_cell_words(entity, Some(cells.terrain()), rules)
+        .map(|cell| cells.lookup(cell))
+}
+
+/// Radar clicks and visibility use the same navigation point. Capture it
+/// from the object already in hand, even in a frame without terrain.
+pub fn entity_navigation_cell_words(
+    entity: &crate::sim::game_entity::GameEntity,
+    terrain: Option<&ResolvedTerrainGrid>,
+    rules: Option<(
+        &crate::rules::ruleset::RuleSet,
+        &crate::sim::intern::StringInterner,
+    )>,
+) -> Result<(i16, i16), String> {
+    let point = super::navcom::object_navigation_coordinate(entity, None, terrain, rules, || {
+        Err("a null requester has no coordinate".into())
+    })?;
+    Ok(navigation_cell_words(point))
+}
+
+fn navigation_cell_words(point: DriveCoord) -> (i16, i16) {
+    use crate::util::lepton::lepton_to_cell_packed;
+    (
+        lepton_to_cell_packed(point.x),
+        lepton_to_cell_packed(point.y),
+    )
 }
 
 /// GetCell's tail (`0x005F6A1F..0x005F6A5A`): the XY truncated toward zero to
@@ -997,5 +993,5 @@ fn navigation_cell_lookup(
     coordinate: DriveCoord,
     cells: &NativeCellQuery<'_>,
 ) -> NativeCellIdentity {
-    cells.lookup(((coordinate.x / 256) as i16, (coordinate.y / 256) as i16))
+    cells.lookup(navigation_cell_words(coordinate))
 }

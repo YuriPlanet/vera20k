@@ -22,38 +22,34 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::sound_ini::SoundReference;
 use crate::sim::ares_firestorm::{FirestormHouses, ares_foot_firestorm_could_apply};
 use crate::sim::bomb::BombList;
-use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::combat::world_receiver::{foot_radiation_could_apply, radiation_reaches_building};
+use crate::sim::combat::world_receiver::{radiation_reaches_building, radiation_reaches_foot};
 use crate::sim::entity_store::{EntitySlot, EntityStore};
 use crate::sim::ext_modules::ExtModules;
-use crate::sim::house_diplomacy::HouseAlliances;
-use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionId;
 use crate::sim::mission::authority::rate_epilogue;
 use crate::sim::movement::air_movement::is_high_flying;
 use crate::sim::movement::parallel_pass::MoveCandidate;
 use crate::sim::occupancy::{HiddenOccupationGrid, OccupancyGrid};
-use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::radiation::RadiationState;
 use crate::sim::rng::SimRng;
-use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::wave::ActiveWaveLinks;
-use crate::sim::world::TypeTechLevels;
 use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::idle_sleep::{IdleSleep, infantry_disturbed, power_note};
 use crate::sim::world::planning::PlanningState;
 #[cfg(debug_assertions)]
 use crate::sim::world::quiet_units::check_quiet;
-use crate::sim::world::steady_ai::{passive_block_due, steady_candidate, steady_visit_acts};
+use crate::sim::game_entity::GameEntity;
+use crate::sim::world::steady_ai::{
+    LOCAL_TICK_CHARGE, LOCAL_TICK_FIRING_COUNTER, LOCAL_TICK_FLASHING, LOCAL_TICK_ROCKING,
+    LOCAL_TICK_VOXEL_RECOIL, passive_block_due, planned_local_ticks, steady_visit,
+};
 use crate::sim::world::techno_ai::{
-    AdmissionScan, PassiveScanWorld, ScanBatch, SteadyHandler, commit_empty_passive_scan,
-    passive_scan_finds_nothing, steady_due_handler,
+    Healing, PlannedPassiveScan, ScanAnswer, ScanBatch, SteadyHandler, area_guard_rate_epilogue,
+    commit_planned_passive_scan, plan_passive_scan, steady_due_handler,
 };
 use crate::sim::world::turn_streams::{enter_turn_stream, leave_turn_stream};
 
@@ -111,46 +107,53 @@ pub(super) struct Phase1EnvCheck<'a> {
     pub(super) rules: &'a RuleSet,
 }
 
-/// Narrow read-only component snapshot for parallel Phase 1 pre-movement AI
-/// admission. Holds zero `&Simulation` references.
-pub(super) struct PreMoveView<'a> {
-    pub(super) playfield_bounds: Option<PlayfieldBounds>,
-    pub(super) playfield_size_height: Option<i32>,
-    pub(super) occupancy: &'a OccupancyGrid,
-    pub(super) hidden_occupation: &'a HiddenOccupationGrid,
-    pub(super) entities: &'a EntityStore,
-    pub(super) slave_managers: &'a crate::sim::slave_manager::SlaveManagerStore,
-    pub(super) miners: &'a crate::sim::miner::MinerStore,
-    pub(super) bombs: &'a BombList,
-    pub(super) voxel_anims: &'a VoxelAnimStore,
-    pub(super) interner: &'a StringInterner,
-    pub(super) type_tech_levels: &'a TypeTechLevels,
-    pub(super) terrain_objects: &'a TerrainObjectStore,
-    pub(super) session: &'a ScenarioSession,
-    pub(super) fog: &'a FogState,
-    pub(super) alliances: &'a HouseAlliances,
-    pub(super) object_custom_sounds: &'a BTreeMap<u64, SoundReference>,
-    pub(super) active_wave_links: &'a ActiveWaveLinks,
-    pub(super) teams: &'a dyn TeamRoster,
-    pub(super) houses: &'a Houses,
-    pub(super) zone_grid: Option<&'a crate::sim::pathfinding::zone_map::ZoneGrid>,
-    pub(super) resolved_terrain: Option<&'a ResolvedTerrainGrid>,
-    pub(super) overlay_grid: Option<&'a OverlayGrid>,
-    pub(super) power_states: &'a PowerStates,
-    pub(super) planning: &'a PlanningState,
-    pub(super) receiver_fixture: &'a ReceiverFixture,
+/// The actor pass borrows these components again after movement.
+/// Each borrow ends before the next ordered commit.
+pub(crate) struct ActorView<'a> {
+    pub(in crate::sim) world: crate::sim::combat::greatest_threat::ScanWorld<'a>,
+    pub(super) healing: Healing,
+    pub(in crate::sim) hidden_occupation: &'a HiddenOccupationGrid,
+    pub(in crate::sim) slave_managers: &'a crate::sim::slave_manager::SlaveManagerStore,
+    pub(in crate::sim) miners: &'a crate::sim::miner::MinerStore,
+    pub(in crate::sim) fog: &'a FogState,
+    pub(in crate::sim) object_custom_sounds: &'a BTreeMap<u64, SoundReference>,
+    pub(in crate::sim) planning: &'a PlanningState,
+    pub(in crate::sim) receiver_fixture: &'a ReceiverFixture,
+    pub(super) check_foot_radiation: bool,
     pub(super) radiation: &'a RadiationState,
-    pub(super) ares_firestorm: &'a FirestormHouses,
-    pub(super) ext_modules: &'a ExtModules,
+    pub(in crate::sim) ares_firestorm: &'a FirestormHouses,
+    pub(in crate::sim) ext_modules: &'a ExtModules,
     pub(super) module_mission_step_active: bool,
     pub(super) overlay_registry: Option<&'a OverlayTypeRegistry>,
-    pub(super) idle_sleep: &'a IdleSleep,
+    pub(super) check_sleep: bool,
+    pub(in crate::sim) idle_sleep_on: bool,
+    pub(in crate::sim) triggers: &'a crate::sim::trigger_runtime::TriggerRuntime,
+    pub(in crate::sim) debug_tools: &'a crate::sim::world::gated::DebugTools,
+    pub(in crate::sim) placement_depth: u32,
     /// The pass's batched scan answers (`techno_ai::scan_batch`), which a
     /// due passive scan's plan reads.
+    #[cfg(test)]
     pub(super) scan_batch: Option<&'a ScanBatch>,
     pub(super) check_gattling_sound: bool,
-    pub(super) rules: &'a RuleSet,
-    pub(super) dummy: &'a SharedCellDummy,
+    pub(in crate::sim) rules: &'a RuleSet,
+    pub(in crate::sim) dummy: &'a SharedCellDummy,
+}
+impl ActorView<'_> {
+    #[inline]
+    pub(super) fn irradiated(&self, id: u64) -> bool {
+        self.check_foot_radiation
+            && radiation_reaches_foot(
+                self.world.entities,
+                self.world.voxel_anims,
+                self.world.terrain_objects,
+                self.receiver_fixture,
+                self.world.terrain,
+                self.radiation,
+                self.world.session.binary_frame(),
+                self.rules,
+                id,
+            )
+    }
 }
 
 /// Deterministic Phase 1 plan produced for one `LogicVector` slot.
@@ -158,7 +161,7 @@ pub(super) struct PreMoveView<'a> {
 pub(super) enum PreMovePlan {
     /// Slot is a non-Entity Logic object (Bullet, Wave, Anim, etc.) for Phase 4.
     NonEntity,
-    /// A sleeping entity's Phase 1 visit, counted: it owes one AI visit. A
+    /// Count a sleeping actor's visit directly in its mission. A
     /// building's visit is its whole turn, so the count also runs the world
     /// work the turn ends with at its slot. An infantryman's turn goes on in
     /// Phases 2 and 3, so the count wakes him and hands him on
@@ -169,81 +172,64 @@ pub(super) enum PreMovePlan {
         note: u8,
         category: EntityCategory,
     },
-    /// Steady Foot skips full Techno AI and Foot prelude, advancing only its
-    /// mission AI visit counter, its optional stage tick and its estimated
-    /// health's recover (`Techno6F9F6E`) before Phase 2, plus the steps its
-    /// plan carries: a due Move handler's cadence and a due passive block's
-    /// empty scan. A
-    /// Gattling (`gattling`) still makes its sound step after the commit
-    /// ([`super::steady_ai::steady_gattling_sound_at`]).
-    SteadyFoot {
-        slot: EntitySlot,
-        entered_quiet: bool,
-        newly_steady: bool,
-        /// Populated `SteadySummary` when `newly_steady == true`, published
-        /// alongside the `STEADY` mark before Phase 1 commits.
-        newly_steady_summary: Option<crate::sim::entity_store::SteadySummary>,
-        advance_stage: bool,
-        /// Actual health when `estimated_health` recovers this frame (`None` on
-        /// the ~98% of visits where the estimate stays put), so the commit
-        /// skips loading the cold `GameEntity`.
-        recover_health: Option<i32>,
-        /// Whether this counted visit stands in for a sixteenth-frame target
-        /// check (`idle_sleep.steady_target_checks`).
-        target_check_counted: bool,
-        body_frame_before_process: Option<u32>,
-        gattling: bool,
-        /// Its due mission handler, if any, when it only arms the dispatch
-        /// timer ([`steady_due_handler`]).
-        due_handler: SteadyHandler,
-        /// Dependency bitmask (`DEP_*`) for narrowed Phase 1 world invalidation.
-        plan_deps: u8,
-        /// Entity attack target read while planning this steady Foot (even on
-        /// non-dispatch frames, where `steady_visit_acts` checked illegal /
-        /// allied / reach drops against it).
-        watch_target_id: Option<u64>,
-        /// Its passive block is due and its scan finds nothing
-        /// ([`passive_scan_finds_nothing`]): the commit takes the pass's
-        /// answer, stamps, draws the jitter after any cadence and arms the
-        /// targeting timer, as the visit would.
-        passive_scan: bool,
-    },
+    /// One visit with its clocks and any due mission or scan.
+    SteadyFoot(FootVisit),
     /// Needs serial Phase 1 execution (`visit_live_object(PreMovement)`).
     Deferred,
     /// Needs serial Phase 1 execution after parallel planning already proved
     /// this steady object's AI visit must run in full (`mission_handler_due`,
-    /// `steady_visit_acts`, or `passive_block_due`), so the serial walk skips
-    /// re-running `steady_visit_acts`.
+    /// `steady_visit`, or `passive_block_due`), so the serial walk skips
+    /// re-running `steady_visit`.
     DeferredFullAi,
 }
 
+/// Carried unchanged from the worker to the ordered turn. Only a
+/// newly steady actor needs to publish its eligibility before the turns begin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FootVisit {
+    slot: EntitySlot,
+    entered_quiet: bool,
+    newly_steady: bool,
+    advance_stage: bool,
+    recover_health: bool,
+    target_check_counted: bool,
+    pub(super) gattling: bool,
+    due_handler: SteadyHandler,
+    /// The handler and passive scan both read the actor's current target.
+    watch_target_slot: Option<EntitySlot>,
+    plan_deps: u8,
+    passive_scan: Option<PlannedPassiveScan>,
+    local_ticks: u8,
+}
+
 mod admission;
-pub(super) use admission::{Batch, Visit, WorkPage};
+pub(super) use admission::{Batch, WorkPage};
 
 /// Full plans for the field-by-field comparison tests.
 #[cfg(test)]
-pub(super) fn compute_pre_move_batch(
-    view: &PreMoveView<'_>,
-    logic_ids: &[u64],
-) -> Vec<PreMovePlan> {
+pub(super) fn compute_pre_move_batch(view: &ActorView<'_>, logic_ids: &[u64]) -> Vec<PreMovePlan> {
     let decide = planner(view);
     Batch::plan(logic_ids.len(), view.dummy, |index| {
+        let id = logic_ids[index];
+        let Some(slot) = view.world.entities.slot_of(id) else {
+            return PreMovePlan::NonEntity;
+        };
         decide(
-            logic_ids[index],
-            None,
-            AdmissionScan::Installed(view.scan_batch),
+            id,
+            slot,
+            view.scan_batch
+                .and_then(|batch| batch.answer_record(logic_ids[index])),
         )
     })
     .ordered()
-    .map(Visit::expand)
     .collect()
 }
 
 /// Capture the owner thread's switches once, before distributing pages.
 /// A page's scans are independent of all other pages and of route searches.
 pub(super) fn planner(
-    view: &PreMoveView<'_>,
-) -> impl Fn(u64, Option<EntitySlot>, AdmissionScan<'_>) -> PreMovePlan + Sync {
+    view: &ActorView<'_>,
+) -> impl Fn(u64, EntitySlot, Option<&ScanAnswer>) -> PreMovePlan + Sync {
     let serial_handler = serial_move_handler();
     let serial_scan = serial_passive_scan();
     let counted_recover = super::steady_ai::counted_recover();
@@ -256,20 +242,11 @@ pub(super) fn planner(
     let approach_oracle_active = crate::sim::movement::approach_oracle_seam::has_approach_returns();
     #[cfg(not(test))]
     let approach_oracle_active = false;
-    let frame = view.session.binary_frame();
-    let firestorm_possible = view.rules.ares() && view.ares_firestorm.any_active();
-    let radiation_possible = crate::sim::combat::world_receiver::foot_radiation_globally_possible(
-        view.receiver_fixture,
-        view.radiation,
-        frame,
-        view.rules,
-    );
-    let house_heal_due_frame = super::techno_ai::house_heal_frame(frame, view.rules);
-    move |stable_id, cached_slot, scan| {
+    move |stable_id, slot, scan| {
         compute_pre_move_one(
             view,
             stable_id,
-            cached_slot,
+            slot,
             scan,
             serial_handler,
             serial_scan,
@@ -277,39 +254,31 @@ pub(super) fn planner(
             target_check,
             observe_fire_visit,
             approach_oracle_active,
-            firestorm_possible,
-            radiation_possible,
-            house_heal_due_frame,
         )
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn compute_pre_move_one(
-    view: &PreMoveView<'_>,
+    view: &ActorView<'_>,
     stable_id: u64,
-    cached_slot: Option<EntitySlot>,
-    scan: AdmissionScan<'_>,
+    slot: EntitySlot,
+    scan: Option<&ScanAnswer>,
     serial_handler: bool,
     serial_scan: bool,
     counted_recover: bool,
     target_check: bool,
     observe_fire_visit: bool,
     approach_oracle_active: bool,
-    firestorm_possible: bool,
-    radiation_possible: bool,
-    house_heal_due_frame: bool,
 ) -> PreMovePlan {
-    let Some(slot) = view.entities.resolve_slot(cached_slot, stable_id) else {
-        return PreMovePlan::NonEntity;
-    };
+    let world = &view.world;
     if cfg!(feature = "debug-tools") {
         return PreMovePlan::Deferred;
     }
-    let frame = view.session.binary_frame();
-    let category = view.entities.category_at(slot);
-    if view.idle_sleep.is_on()
-        && let Some((wake_at, note)) = view.entities.sleeps_until_at(slot)
+    let frame = world.session.binary_frame();
+    let category = world.entities.category_at(slot);
+    if view.idle_sleep_on
+        && let Some((wake_at, note)) = world.entities.sleeps_until_at(slot)
     {
         // A pending voice is one peer's (the local player's units, with
         // sound on): it must not choose where a visit runs, or an object
@@ -317,13 +286,13 @@ fn compute_pre_move_one(
         // the others. The commit falls back to the full visit for it, at
         // the same place on every peer.
         let sleeps_on = frame < wake_at
-            && !view.bombs.has_bomb(stable_id)
+            && !world.bombs.has_bomb(stable_id)
             && match category {
                 EntityCategory::Structure => {
-                    power_note(view.power_states, frame, view.entities.owner_at(slot)) == note
+                    power_note(world.power_states, frame, world.entities.owner_at(slot)) == note
                         && !radiation_reaches_building(
-                            view.entities,
-                            view.interner,
+                            world.entities,
+                            world.interner,
                             view.receiver_fixture,
                             view.radiation,
                             frame,
@@ -332,13 +301,13 @@ fn compute_pre_move_one(
                         )
                 }
                 EntityCategory::Infantry => !infantry_disturbed(
-                    view.occupancy,
-                    view.entities,
-                    view.voxel_anims,
-                    view.interner,
-                    view.terrain_objects,
+                    world.occupancy,
+                    world.entities,
+                    world.voxel_anims,
+                    world.interner,
+                    world.terrain_objects,
                     view.receiver_fixture,
-                    view.resolved_terrain,
+                    world.terrain,
                     view.radiation,
                     view.ares_firestorm,
                     frame,
@@ -362,216 +331,69 @@ fn compute_pre_move_one(
     if !matches!(category, EntityCategory::Unit | EntityCategory::Infantry) {
         return PreMovePlan::Deferred;
     }
-    let already_steady = view.entities.is_steady_at(slot);
-    if !already_steady && view.entities.is_steady_impossible_at(slot) {
+    let already_steady = world.entities.is_steady_at(slot);
+    if !already_steady && world.entities.is_steady_impossible_at(slot) {
         return PreMovePlan::Deferred;
     }
-    if already_steady {
-        let entered_quiet = view.entities.is_quiet_at(slot);
-        let summary = view.entities.steady_summary_at(slot);
-        if summary.is_valid() {
-            let passive_due = view.entities.passive_scan_at(slot).timer().due(frame);
-            if !summary.dispatch_timer().due(frame)
-                && !passive_due
-                && !summary.has_target()
-                && !summary.has_queued()
-                && !(summary.is_hurt() && house_heal_due_frame)
-                && !view.bombs.has_bomb(stable_id)
-                && !firestorm_possible
-                && !radiation_possible
-                && (entered_quiet || !summary.has_idle_entry_latch())
-                && !summary.out_of_playfield_balloon()
-                && !summary.may_be_high_or_offmap()
-            {
-                let actual_health = summary.health();
-                let recovers = view
-                    .entities
-                    .estimated_health_at(slot)
-                    .recovers(actual_health, frame);
-                if counted_recover || !recovers {
-                    #[cfg(debug_assertions)]
-                    {
-                        if entered_quiet {
-                            check_quiet(
-                                view.entities,
-                                view.slave_managers,
-                                view.miners,
-                                view.bombs,
-                                view.interner,
-                                view.houses,
-                                frame,
-                                stable_id,
-                                view.rules,
-                            );
-                        }
-                        if let Some(entity) = view.entities.get_slot(slot)
-                            && let Some(object) =
-                                view.interner.object_type(entity.type_ref(), view.rules)
-                        {
-                            let status = view.entities.status_at(slot);
-                            debug_assert!(
-                                !status.is_dying()
-                                    && status.is_object_alive()
-                                    && !entity.ai_frozen(status)
-                                    && entity.active_tube().is_none(),
-                                "steady entity {stable_id} failed basic steady invariants"
-                            );
-                            debug_assert!(!view.entities.mission_handler_due_at(slot, frame));
-                            debug_assert!(view.entities.attack_target_at(slot).target().is_none());
-                            debug_assert_eq!(view.entities.mission_at(slot).queued(), MissionId::NONE);
-                            debug_assert_eq!(view.entities.health_at(slot).current(), actual_health);
-                            debug_assert_eq!(actual_health < object.strength, summary.is_hurt());
-                            debug_assert_eq!(status.on_bridge(), summary.on_bridge());
-                            debug_assert_eq!(object.is_gattling, summary.is_gattling());
-                            debug_assert!(
-                                entered_quiet || entity.mission_leaf.foot_idle_entry_latch() == 0
-                            );
-                            debug_assert!(status.in_playfield() || !object.balloon_hover);
-                            debug_assert!(!is_high_flying(
-                                entity,
-                                status,
-                                view.resolved_terrain,
-                                Some((view.rules, view.interner)),
-                            ));
-                        }
-                    }
-                    let advance_stage =
-                        !entered_quiet && view.entities.stage_at(slot).advances(frame as i32);
-                    let plan_deps = (u8::from(summary.is_hurt()) * DEP_HURT)
-                        | (u8::from(summary.on_bridge()) * DEP_ON_BRIDGE);
-                    let body_frame_before_process = if entered_quiet && !recovers {
-                        None
-                    } else {
-                        Some(view.entities.body_frame_counter_at(slot).get())
-                    };
-                    let gattling = view.check_gattling_sound && summary.is_gattling();
-                    return PreMovePlan::SteadyFoot {
-                        slot,
-                        entered_quiet,
-                        newly_steady: false,
-                        newly_steady_summary: None,
-                        advance_stage,
-                        recover_health: recovers.then_some(actual_health),
-                        target_check_counted: false,
-                        body_frame_before_process,
-                        gattling,
-                        due_handler: SteadyHandler::None,
-                        plan_deps,
-                        watch_target_id: None,
-                        passive_scan: false,
-                    };
-                }
-            }
-        }
-    }
-    let Some(entity) = view.entities.get_slot(slot) else {
+    let Some(entity) = world.entities.get_slot(slot) else {
         return PreMovePlan::NonEntity;
     };
-    let mut cached_object = None;
-    let newly_steady = if already_steady {
-        false
-    } else {
-        let Some(object) = view.interner.object_type(entity.type_ref(), view.rules) else {
-            return PreMovePlan::Deferred;
-        };
-        if !steady_candidate(
-            view.hidden_occupation,
-            view.entities,
-            view.slave_managers,
-            slot,
-            entity,
-            object,
-            view.bombs,
-            view.interner,
-            view.terrain_objects,
-            view.session,
-            view.object_custom_sounds,
-            view.idle_sleep,
-            view.resolved_terrain,
-            stable_id,
-            view.rules,
-        ) {
-            return PreMovePlan::Deferred;
-        }
-        cached_object = Some(object);
-        true
+    let Some(handle) = world.interner.type_handle(entity.type_ref(), view.rules) else {
+        return PreMovePlan::Deferred;
     };
-    let entered_quiet = !newly_steady && view.entities.is_quiet_at(slot);
+    let object = view.rules.object_by_handle(handle);
+    let local_ticks = if already_steady {
+        0
+    } else if let Some(ticks) = planned_local_ticks(view, slot, entity, object, handle) {
+        ticks
+    } else {
+        return PreMovePlan::Deferred;
+    };
+    let newly_steady = !already_steady && local_ticks == 0;
+    let entered_quiet = already_steady && world.entities.is_quiet_at(slot);
     #[cfg(debug_assertions)]
     if entered_quiet {
         check_quiet(
-            view.entities,
+            world.entities,
+            world.spawn_managers,
             view.slave_managers,
             view.miners,
-            view.bombs,
-            view.interner,
-            view.houses,
+            world.bombs,
+            world.interner,
+            world.houses,
             frame,
             stable_id,
             view.rules,
         );
     }
-    let ai = view.entities.ai_columns();
-    let status = ai.status(slot);
-    // `ai_rests` guarantees alive, not dying, not warping/frozen, and no active
-    // tube for every `already_steady || newly_steady` entity; keep a lightweight
-    // guard only for tests that manually call `set_steady` without `SteadySummary`.
-    if !newly_steady && !view.entities.steady_summary_at(slot).is_valid() {
-        if status.is_dying()
-            || !status.is_object_alive()
-            || (!entered_quiet && (entity.ai_frozen(status) || entity.active_tube().is_some()))
-        {
-            return PreMovePlan::Deferred;
-        }
-    } else {
-        debug_assert!(
-            !status.is_dying()
-                && status.is_object_alive()
-                && (entered_quiet || (!entity.ai_frozen(status) && entity.active_tube().is_none())),
-            "steady entity {stable_id} violated basic ai_rests gates"
-        );
+    let status = world.entities.status_at(slot);
+    if status.is_dying() || !status.is_object_alive() {
+        return PreMovePlan::Deferred;
     }
-    // A due handler that only arms the dispatch timer (Move, Guard/Sticky, or
-    // no-op Attack) is planned with the visit; any other due handler sends the
-    // object to the serial walk.
-    let due_handler = if view.entities.mission_handler_due_at(slot, frame) {
+    // Both the cached decision and a fresh plan require an actor outside
+    // tunnels with no warp work. Entering either wakes the actor.
+    debug_assert!(!entity.ai_frozen(status) && entity.active_tube().is_none());
+    let retry = if already_steady {
+        PreMovePlan::DeferredFullAi
+    } else {
+        PreMovePlan::Deferred
+    };
+    // A due handler that only arms the dispatch timer (Move, Guard/Sticky,
+    // no-op Attack, or no-op targeted AreaGuard) is planned with the visit;
+    // any other due handler sends the object to the serial walk.
+    let due_handler = if world.entities.mission_handler_due_at(slot, frame) {
         if serial_handler {
-            return PreMovePlan::DeferredFullAi;
+            return retry;
         }
-        let Some(object) =
-            cached_object.or_else(|| view.interner.object_type(entity.type_ref(), view.rules))
-        else {
-            return PreMovePlan::DeferredFullAi;
-        };
-        cached_object = Some(object);
         let Some(handler) = steady_due_handler(
-            view.playfield_bounds,
-            view.occupancy,
-            view.entities,
-            view.slave_managers,
-            view.voxel_anims,
-            view.interner,
-            view.type_tech_levels,
-            view.terrain_objects,
-            view.session,
-            view.alliances,
-            view.houses,
-            view.zone_grid,
-            view.resolved_terrain,
-            view.overlay_grid,
-            view.ext_modules,
-            view.module_mission_step_active,
-            view.overlay_registry,
+            view,
+            slot,
             entity,
-            status,
-            view.entities.mission_at(slot),
             object,
-            stable_id,
-            view.rules,
             observe_fire_visit,
             approach_oracle_active,
         ) else {
-            return PreMovePlan::DeferredFullAi;
+            return retry;
         };
         handler
     } else {
@@ -579,80 +401,30 @@ fn compute_pre_move_one(
     };
     // No pending voices here, as for the sleeper above: the commit falls
     // back for them.
-    if steady_visit_acts(
-        false,
-        false,
-        counted_recover,
-        target_check,
-        view.playfield_bounds,
-        view.playfield_size_height,
-        view.occupancy,
-        view.entities,
-        &view.miners,
-        view.bombs,
-        view.voxel_anims,
-        view.interner,
-        view.type_tech_levels,
-        view.terrain_objects,
-        view.session,
-        view.fog,
-        view.alliances,
-        &BTreeSet::new(),
-        view.active_wave_links,
-        view.teams,
-        view.houses,
-        view.zone_grid,
-        view.resolved_terrain,
-        view.overlay_grid,
-        view.power_states,
-        view.planning,
-        slot,
-        entity,
-        stable_id,
-        view.rules,
-    ) {
-        return PreMovePlan::DeferredFullAi;
-    }
-    // A due passive block whose scan finds nothing is planned with the
-    // visit; any other due block sends the object to the serial walk.
-    let passive_scan = passive_block_due(
-        view.occupancy,
-        view.entities,
-        view.bombs,
-        view.voxel_anims,
-        view.interner,
-        view.terrain_objects,
-        view.session,
-        view.fog,
-        view.alliances,
-        view.active_wave_links,
-        view.teams,
-        view.houses,
-        view.resolved_terrain,
-        view.overlay_grid,
-        view.power_states,
-        view.planning,
-        slot,
-        stable_id,
-        view.rules,
-    );
-    if passive_scan
-        && (serial_scan
-            || !passive_scan_finds_nothing(
-                entity,
-                view.entities.attack_target_at(slot),
-                scan,
-                view.rules,
-            ))
-    {
-        return PreMovePlan::DeferredFullAi;
-    }
+    let Some(watch) = steady_visit(view, slot, entity, false, counted_recover, target_check) else {
+        return retry;
+    };
+    // A due passive block whose batched scan found nothing or whose held target
+    // stays valid is planned on the worker and committed directly without
+    // re-running the acquisition gate on the main thread.
+    let passive_due = passive_block_due(view, slot, entity);
+    let passive_scan = if passive_due {
+        if serial_scan {
+            return retry;
+        }
+        let Some(planned) = plan_passive_scan(view, slot, entity, object, scan) else {
+            return retry;
+        };
+        Some(planned)
+    } else {
+        None
+    };
     if view.rules.ares()
         && ares_foot_firestorm_could_apply(
-            view.occupancy,
-            view.entities,
-            view.interner,
-            view.resolved_terrain,
+            world.occupancy,
+            world.entities,
+            world.interner,
+            world.terrain,
             view.ares_firestorm,
             stable_id,
             view.rules,
@@ -663,131 +435,74 @@ fn compute_pre_move_one(
     if !entered_quiet && entity.mission_leaf.foot_idle_entry_latch() != 0 {
         return PreMovePlan::Deferred;
     }
-    if foot_radiation_could_apply(
-        view.entities,
-        view.voxel_anims,
-        view.terrain_objects,
-        view.receiver_fixture,
-        view.resolved_terrain,
-        view.radiation,
-        frame,
-        view.rules,
-        stable_id,
-    ) {
+    if view.irradiated(stable_id) {
         return PreMovePlan::Deferred;
     }
-    if !status.in_playfield() {
-        let object =
-            cached_object.or_else(|| view.interner.object_type(entity.type_ref(), view.rules));
-        if object.is_some_and(|object| object.balloon_hover) {
-            return PreMovePlan::Deferred;
-        }
-        cached_object = object;
+    if !status.in_playfield() && object.balloon_hover {
+        return PreMovePlan::Deferred;
     }
     if is_high_flying(
         entity,
         status,
-        view.resolved_terrain,
-        Some((view.rules, view.interner)),
+        world.terrain,
+        Some((view.rules, world.interner)),
     ) {
         return PreMovePlan::Deferred;
     }
 
-    let advance_stage = !entered_quiet && view.entities.stage_at(slot).advances(frame as i32);
+    let advance_stage = !entered_quiet && world.entities.stage_at(slot).advances(frame as i32);
     // The commit recovers the estimate (Techno6F9F6E) as the counted visit
     // does. An object no visit writes before its commit reads the same
     // estimate and health there.
-    let core = view.entities.core_at(slot);
+    let core = world.entities.core_at(slot);
     let actual_health = core.health().current();
-    let recovers = view
+    let recover_health = world
         .entities
         .estimated_health_at(slot)
         .recovers(actual_health, frame);
-    let recover_health = recovers.then_some(actual_health);
     let attack_target = core.attack_target().target();
     let has_target = attack_target.is_some();
-    let watch_target_id = match attack_target {
-        Some(crate::sim::combat::TargetKind::Entity(tid)) => Some(tid),
-        _ => None,
-    };
+    let watch_target_slot = watch.slot;
+    if matches!(
+        attack_target,
+        Some(crate::sim::combat::TargetKind::Entity(_))
+    ) && watch_target_slot.is_none()
+    {
+        return PreMovePlan::Deferred;
+    }
     let target_check_counted = super::techno_ai::illegal_target_drop_frame(frame) && has_target;
-    let object_strength = cached_object
-        .or_else(|| view.interner.object_type(entity.type_ref(), view.rules))
-        .map_or(i32::MAX, |object| object.strength);
     // Between legality checks a team member or a unit already navigating
     // skips the reachability test. For a non-allied target the stock drop
     // check then reads only ownership. Keep the full dependency for riders,
     // extensions, handlers and Guard's weapon-dependent acquisition gate.
-    let mission = view.entities.mission_at(slot);
-    let owner_only = watch_target_id.is_some_and(|target| {
-        !target_check_counted
-            && matches!(due_handler, SteadyHandler::None)
-            && !passive_scan
-            && !view.rules.ares()
-            && mission.queued() == MissionId::NONE
-            && entity.passenger_role().transporter().is_none()
-            && (mission.known_current() != crate::sim::mission::MissionType::Guard
-                || !view.entities.passive_scan_at(slot).timer().due(frame))
-            && !super::techno_ai::target_reach_asks(view.teams, stable_id, entity)
-            && view.entities.owner_of(target).is_some_and(|owner| {
-                !crate::sim::combat::combat_weapon::is_ally_by_object(
-                    Some(view.alliances),
-                    view.interner,
-                    entity.owner(),
-                    owner,
-                )
-            })
-    });
+    let mission = world.entities.mission_at(slot);
+    let owner_only = watch.owner_only
+        && !target_check_counted
+        && matches!(due_handler, SteadyHandler::None)
+        && passive_scan.is_none()
+        && mission.queued() == MissionId::NONE
+        && (mission.known_current() != crate::sim::mission::MissionType::Guard
+            || !world.entities.passive_scan_at(slot).timer().due(frame));
     let plan_deps = (u8::from(has_target) * DEP_HAS_TARGET)
         | (u8::from(owner_only) * DEP_TARGET_OWNER_ONLY)
         | (u8::from(mission.queued() != MissionId::NONE) * DEP_HAS_QUEUED)
-        | (u8::from(actual_health < object_strength) * DEP_HURT)
+        | (u8::from(actual_health < object.strength) * DEP_HURT)
         | (u8::from(status.on_bridge()) * DEP_ON_BRIDGE);
-    // The handler's, the scan's and the recover's writes clear the quiet
-    // mark, so the Process that follows reads the body frame counter as a
-    // loud object's does.
-    let body_frame_before_process = if entered_quiet
-        && matches!(due_handler, SteadyHandler::None)
-        && !passive_scan
-        && !recovers
-    {
-        None
-    } else {
-        Some(view.entities.body_frame_counter_at(slot).get())
-    };
-    let gattling = view.check_gattling_sound
-        && cached_object
-            .or_else(|| view.interner.object_type(entity.type_ref(), view.rules))
-            .is_some_and(|object| object.is_gattling);
-    let newly_steady_summary = if newly_steady {
-        cached_object
-            .or_else(|| view.interner.object_type(entity.type_ref(), view.rules))
-            .map(|object| {
-                crate::sim::entity_store::SteadySummary::of(
-                    entity,
-                    view.entities.hot_at(slot),
-                    object,
-                    view.resolved_terrain,
-                )
-            })
-    } else {
-        None
-    };
-    PreMovePlan::SteadyFoot {
+    let gattling = view.check_gattling_sound && object.is_gattling;
+    PreMovePlan::SteadyFoot(FootVisit {
         slot,
         entered_quiet,
         newly_steady,
-        newly_steady_summary,
         advance_stage,
         recover_health,
         target_check_counted,
-        body_frame_before_process,
         gattling,
         due_handler,
         plan_deps,
-        watch_target_id,
+        watch_target_slot,
         passive_scan,
-    }
+        local_ticks,
+    })
 }
 
 #[cfg(test)]
@@ -883,24 +598,14 @@ pub(super) fn try_commit_pure_sleeper(
     {
         return false;
     }
-    entities.owe_visit_at_slot(actual_slot, stable_id);
+    entities.count_mission_ai_visit_at_slot(actual_slot, stable_id);
     idle_sleep.counted += 1;
     true
 }
 
-/// The rest of a counted infantryman's turn. In the phased pass his turn
-/// goes on after his Phase 1 visit: his movement turn in Phase 2 and his
-/// post-movement turn in Phase 3, where `InfantryClass::AI` asks
-/// Ready_To_Commence again (`0x0051BF03`). A count stands for the Phase 1
-/// visit alone, so an order that reaches him after it, later in the frame,
-/// is commenced on the same frame as when nothing sleeps
-/// (`world::idle_sleep`). So the count wakes him, settling the
-/// owed counters his later turns may read, and hands him on as his visit
-/// would; the wake clears his marks, so he enters them loud. The count
-/// stands for a resting turn, as a checked one does
-/// (`Simulation::visit_sleeper`), so he stays rested: if his post-movement
-/// turn leaves him fit, he sleeps again on this frame, as a sleeper whose
-/// visit is counted stays asleep.
+/// A sleeping infantryman skips only his first visit. Wake him before
+/// movement so an order arriving later this frame can still start. He can
+/// rest again after movement if nothing changed.
 pub(super) fn counted_infantry_candidate(
     entities: &mut EntityStore,
     binary_frame: u32,
@@ -908,318 +613,324 @@ pub(super) fn counted_infantry_candidate(
     slot: EntitySlot,
 ) -> Option<MoveCandidate> {
     let slot = entities.wake_for_counted_infantry_at_slot(slot, stable_id, binary_frame)?;
-    Some(MoveCandidate {
-        id: stable_id,
-        slot,
-        entered_quiet: false,
-        body_frame_before_process: Some(entities.body_frame_counter_at(slot).get()),
-    })
+    Some(MoveCandidate::new(stable_id, slot, false))
 }
 
-/// What a `PreMovePlan::SteadyFoot` commit needs for the steps its plan
-/// carries beyond the count: the Scenario stream, whose turn stream for the
-/// object gives their draws, the rules, and for a passive scan the world its
-/// answer is checked against.
-pub(super) struct SteadyTurnCommit<'a> {
+/// The owners that commit an actor's local writes. World effects run
+/// through the ordinary visit when any dependency has changed.
+pub(super) struct VisitCommit<'a> {
+    pub(super) entities: &'a mut EntityStore,
+    pub(super) bombs: &'a BombList,
+    pub(super) unit_voice_visit_interest: &'a BTreeSet<u64>,
+    pub(super) idle_sleep: &'a mut IdleSleep,
+    pub(super) binary_frame: u32,
     pub(super) scenario_rng: &'a mut SimRng,
-    pub(super) turn_streams: bool,
     pub(super) rules: &'a RuleSet,
-    /// The due handler planned for this steady Foot (or `SteadyHandler::None`).
-    pub(super) due_handler: SteadyHandler,
-    /// The plan carries the due passive block's empty scan.
-    pub(super) passive_scan: Option<PassiveScanWorld<'a>>,
+    pub(super) interner: &'a StringInterner,
+    pub(super) scan_batch: &'a mut Option<ScanBatch>,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn try_commit_pure_steady_foot(
-    entities: &mut EntityStore,
-    bombs: &BombList,
-    unit_voice_visit_interest: &BTreeSet<u64>,
-    idle_sleep: &mut IdleSleep,
-    binary_frame: u32,
-    invalidation: Phase1WorldInvalidation,
-    env: Option<&Phase1EnvCheck<'_>>,
-    stable_id: u64,
-    slot: EntitySlot,
-    entered_quiet: bool,
-    advance_stage: bool,
-    recover_health: Option<i32>,
-    target_check_counted: bool,
-    plan_deps: u8,
-    watch_target_id: Option<u64>,
-    body_frame_before_process: Option<u32>,
-    turn: Option<SteadyTurnCommit<'_>>,
-) -> Option<MoveCandidate> {
-    if bombs.has_bomb(stable_id) {
-        entities.wake(stable_id);
-        return None;
-    }
-    // Narrowed world invalidation: only fall back when a world change earlier
-    // in this Phase 1 pass could actually alter what this Foot's plan read.
-    if invalidation.affects(plan_deps)
-        || (!unit_voice_visit_interest.is_empty() && unit_voice_visit_interest.contains(&stable_id))
-        || turn.as_ref().is_some_and(|turn| {
-            !turn.turn_streams
-                && (turn.passive_scan.is_some()
-                    || matches!(turn.due_handler, SteadyHandler::Cadence { .. }))
-        })
-    {
-        return None;
-    }
-    if invalidation.radiation_changed {
-        let Some(env) = env else {
-            return None;
-        };
-        if foot_radiation_could_apply(
+impl FootVisit {
+    pub(super) fn commit(
+        self,
+        stable_id: u64,
+        commit: VisitCommit<'_>,
+        invalidation: Phase1WorldInvalidation,
+        env: Option<&Phase1EnvCheck<'_>>,
+    ) -> Option<MoveCandidate> {
+        let Self {
+            slot,
+            entered_quiet,
+            advance_stage,
+            recover_health,
+            target_check_counted,
+            plan_deps,
+            watch_target_slot,
+            due_handler,
+            passive_scan,
+            local_ticks,
+            ..
+        } = self;
+        let VisitCommit {
             entities,
-            env.voxel_anims,
-            env.terrain_objects,
-            env.receiver_fixture,
-            env.resolved_terrain,
-            env.radiation,
+            bombs,
+            unit_voice_visit_interest,
+            idle_sleep,
             binary_frame,
-            env.rules,
-            stable_id,
-        ) {
+            scenario_rng,
+            rules,
+            interner,
+            scan_batch,
+        } = commit;
+        if bombs.has_bomb(stable_id) {
+            entities.wake(stable_id);
             return None;
         }
-    }
-    if invalidation.firestorm_active
-        && let Some(env) = env
-        && env.rules.ares()
-        && ares_foot_firestorm_could_apply(
-            env.occupancy,
-            entities,
-            env.interner,
-            env.resolved_terrain,
-            env.ares_firestorm,
-            stable_id,
-            env.rules,
-        )
-    {
-        return None;
-    }
-    let actual_slot = entities.resolve_slot(Some(slot), stable_id)?;
-    if !entities.is_steady_at(actual_slot) {
-        return None;
-    }
-    if let Some(tid) = watch_target_id {
-        let target = entities.slot_of(tid)?;
-        if plan_deps & DEP_TARGET_OWNER_ONLY == 0 && entities.written_this_pass_at(target) {
+        // Narrowed world invalidation: only fall back when a world change earlier
+        // in this Phase 1 pass could actually alter what this Foot's plan read.
+        if invalidation.affects(plan_deps)
+            || (!unit_voice_visit_interest.is_empty()
+                && unit_voice_visit_interest.contains(&stable_id))
+        {
             return None;
         }
-    }
-    if let Some(turn_ref) = turn.as_ref() {
-        let (target_id, nav_id, reads_approach) = match turn_ref.due_handler {
-            SteadyHandler::None => (None, None, false),
-            SteadyHandler::FixedDelay { target_id, .. } => (target_id, None, false),
-            SteadyHandler::Cadence {
-                target_id,
-                nav_id,
-                reads_approach,
-                ..
-            } => (target_id, nav_id, reads_approach),
-        };
-        if reads_approach
+        if invalidation.radiation_changed {
+            let Some(env) = env else {
+                return None;
+            };
+            if !env.radiation.is_empty()
+                && radiation_reaches_foot(
+                    entities,
+                    env.voxel_anims,
+                    env.terrain_objects,
+                    env.receiver_fixture,
+                    env.resolved_terrain,
+                    env.radiation,
+                    binary_frame,
+                    env.rules,
+                    stable_id,
+                )
+            {
+                return None;
+            }
+        }
+        if invalidation.firestorm_active
+            && let Some(env) = env
+            && env.rules.ares()
+            && ares_foot_firestorm_could_apply(
+                env.occupancy,
+                entities,
+                env.interner,
+                env.resolved_terrain,
+                env.ares_firestorm,
+                stable_id,
+                env.rules,
+            )
+        {
+            return None;
+        }
+        let actual_slot = entities.resolve_slot(Some(slot), stable_id)?;
+        if local_ticks == 0 {
+            if !entities.is_steady_at(actual_slot) {
+                return None;
+            }
+        } else {
+            let status = entities.status_at(actual_slot);
+            if entities.written_this_pass_at(actual_slot)
+                || !status.is_object_alive()
+                || status.is_dying()
+                || status.in_limbo()
+            {
+                return None;
+            }
+        }
+        if let Some(target) = watch_target_slot
+            && (!entities.slot_matches(target)
+                || (plan_deps & DEP_TARGET_OWNER_ONLY == 0
+                    && entities.written_this_pass_at(target)))
+        {
+            return None;
+        }
+        if let SteadyHandler::Cadence {
+            mission:
+                crate::sim::mission::MissionType::Attack | crate::sim::mission::MissionType::AreaGuard,
+            nav,
+            ..
+        } = due_handler
             && (invalidation.building_entries_changed
                 || invalidation.destroyed_structure
                 || invalidation.bridge_state_changed
-                || invalidation.zone_grid_changed)
+                || invalidation.zone_grid_changed
+                || nav.is_some_and(|slot| {
+                    !entities.slot_matches(slot) || entities.written_this_pass_at(slot)
+                }))
         {
             return None;
         }
-        if let Some(tid) = target_id
-            && watch_target_id != Some(tid)
-            && (entities.written_this_pass(tid) || !entities.contains(tid))
-        {
-            return None;
-        }
-        if let Some(nid) = nav_id
-            && (entities.written_this_pass(nid) || !entities.contains(nid))
-        {
-            return None;
-        }
-    }
-    let mut turn = turn;
-    let scan = match turn.as_mut() {
-        Some(SteadyTurnCommit {
-            passive_scan: Some(world),
-            rules,
-            ..
-        }) => {
-            // The plan asked the block at the phase's start. At the object's
-            // turn its gate asks again (`TechnoClass::PassiveAcquireGate @
-            // 0x00709290`), with what the visits before it left and on the
-            // shared cell Dummy, as the serial block asks it. If the block no
-            // longer acts, the full visit runs it and the answer stays untaken.
-            if !passive_block_due(
-                world.occupancy,
-                entities,
-                bombs,
-                world.voxel_anims,
-                world.interner,
-                world.terrain_objects,
-                world.session,
-                world.fog,
-                world.alliances,
-                world.active_wave_links,
-                world.teams,
-                world.houses,
-                world.terrain,
-                world.overlays,
-                world.power_states,
-                world.planning,
-                actual_slot,
-                stable_id,
-                rules,
-            ) {
+        if let Some(planned) = passive_scan {
+            if invalidation.ownership_changed {
                 return None;
             }
-            Some(world.take(entities, bombs, rules, stable_id)?)
+            if planned.met_idle_disguise
+                && scan_batch.as_ref().is_some_and(ScanBatch::blink_started)
+            {
+                return None;
+            }
+            let live_scan = entities.passive_scan_at(actual_slot);
+            let live_target = entities.attack_target_at(actual_slot).target();
+            if !live_scan.timer().due(binary_frame)
+                || live_target.is_some() != planned.requires_held_target
+                || (planned.passively_acquired && !live_scan.acquired())
+            {
+                return None;
+            }
         }
-        _ => None,
-    };
-    if target_check_counted {
-        idle_sleep.steady_target_checks += 1;
-    }
-    // The estimate's recover (Techno6F9F6E), which clears resting marks when
-    // it moves the estimate, then the counter and the stage clock — all in
-    // dense SoA columns without loading the cold `GameEntity`.
-    if let Some(actual_health) = recover_health
-        && entities.apply_estimated_health_recover_at_slot(
+        if target_check_counted {
+            idle_sleep.steady_target_checks += 1;
+        }
+        // Keep visual changes before the mission counter as in the full visit.
+        if local_ticks != 0 {
+            entities.focus_slot(actual_slot, stable_id);
+            if local_ticks & LOCAL_TICK_FIRING_COUNTER != 0
+                && let Some(counter) =
+                    entities.unit_firing_counter_mut_if(stable_id, |counter| counter.counting())
+            {
+                crate::sim::animation::tick_unit_firing_counter(counter);
+            }
+            if local_ticks & LOCAL_TICK_ROCKING != 0 {
+                let body_facing = entities.body_facing_at(actual_slot).current(binary_frame);
+                if let Some(entity) = entities.get_mut_if(stable_id, crate::sim::rocking::updates)
+                    && let Some(object) = interner.object_type(entity.type_ref(), rules)
+                {
+                    let needs_damage = crate::sim::rocking::update(
+                        entity,
+                        object,
+                        rules.general.fallback_coefficient,
+                        body_facing,
+                    );
+                    debug_assert!(
+                        !needs_damage,
+                        "planned local rocking tick for {stable_id} must not require self-damage"
+                    );
+                }
+            }
+            if local_ticks & LOCAL_TICK_VOXEL_RECOIL != 0
+                && let Some(entity) = entities.get_mut_if(stable_id, GameEntity::voxel_recoil_moves)
+            {
+                entity.update_voxel_recoil();
+            }
+            if local_ticks & LOCAL_TICK_CHARGE != 0 {
+                super::techno_ai::charge_turret_step(
+                    interner,
+                    binary_frame,
+                    entities,
+                    stable_id,
+                    rules,
+                );
+            }
+        }
+        // The estimate's recover, then the counter and the stage clock — all in
+        // dense SoA columns without loading the cold `GameEntity`.
+        if recover_health
+            && entities.recover_estimated_health(stable_id, Some(actual_slot), binary_frame)
+        {
+            idle_sleep.steady_recovers += 1;
+        }
+        entities.count_visit_and_tick_stage_at_slot(
             actual_slot,
             stable_id,
-            actual_health,
-            binary_frame,
-        )
-    {
-        idle_sleep.steady_recovers += 1;
-    }
-    entities.count_visit_and_tick_stage_at_slot(
-        actual_slot,
-        stable_id,
-        advance_stage.then_some(binary_frame as i32),
-    );
-    let Some(SteadyTurnCommit {
-        scenario_rng,
-        turn_streams,
-        rules,
-        due_handler,
-        ..
-    }) = turn
-    else {
-        idle_sleep.steady += 1;
-        return Some(MoveCandidate {
-            id: stable_id,
-            slot: actual_slot,
-            entered_quiet,
-            body_frame_before_process,
-        });
-    };
-    let draws_rng = scan.is_some() || matches!(due_handler, SteadyHandler::Cadence { .. });
-    if draws_rng {
-        enter_turn_stream(scenario_rng, turn_streams, stable_id);
-    }
-    match due_handler {
-        SteadyHandler::None => {}
-        SteadyHandler::FixedDelay { delay, .. } => {
-            entities.write_steady_dispatch_epilogue_at_slot(
-                actual_slot,
-                stable_id,
-                binary_frame as i32,
-                delay,
-            );
-            idle_sleep.steady_move_handlers += 1;
-        }
-        SteadyHandler::Cadence {
-            mission,
-            half_cadence,
-            ..
-        } => {
-            let cadence = rate_epilogue(rules, mission, scenario_rng);
-            let delay = if half_cadence { cadence / 2 } else { cadence };
-            // The slot was just read: the hand-out finds the object.
-            entities.write_steady_dispatch_epilogue_at_slot(
-                actual_slot,
-                stable_id,
-                binary_frame as i32,
-                delay,
-            );
-            idle_sleep.steady_move_handlers += 1;
-        }
-    }
-    if let Some(outcome) = scan {
-        commit_empty_passive_scan(
-            entities,
-            scenario_rng,
-            outcome,
-            binary_frame,
-            rules,
-            stable_id,
+            advance_stage.then_some(binary_frame as i32),
         );
-        idle_sleep.steady_scans += 1;
+        let draws_rng =
+            passive_scan.is_some() || matches!(due_handler, SteadyHandler::Cadence { .. });
+        if draws_rng {
+            enter_turn_stream(scenario_rng, true, stable_id);
+        }
+        let delay = match due_handler {
+            SteadyHandler::None => None,
+            SteadyHandler::FixedDelay { delay } => Some(delay),
+            SteadyHandler::Cadence {
+                mission: crate::sim::mission::MissionType::AreaGuard,
+                close,
+                ..
+            } => Some(area_guard_rate_epilogue(rules, scenario_rng, close)),
+            SteadyHandler::Cadence { mission, close, .. } => {
+                let cadence = rate_epilogue(rules, mission, scenario_rng);
+                Some(if close { cadence / 2 } else { cadence })
+            }
+        };
+        if let Some(delay) = delay {
+            entities.write_steady_dispatch_epilogue_at_slot(
+                actual_slot,
+                stable_id,
+                binary_frame as i32,
+                delay,
+            );
+            idle_sleep.steady_move_handlers += u64::from(local_ticks == 0);
+        }
+        if let Some(planned) = passive_scan {
+            commit_planned_passive_scan(
+                entities,
+                scenario_rng,
+                scan_batch,
+                planned,
+                actual_slot,
+                binary_frame,
+                stable_id,
+            );
+            idle_sleep.steady_scans += u64::from(local_ticks == 0);
+        }
+        if draws_rng {
+            leave_turn_stream(scenario_rng, true, stable_id);
+        }
+        if local_ticks & LOCAL_TICK_FLASHING != 0 {
+            entities.focus_slot(actual_slot, stable_id);
+            if let Some(flashing) = entities.flashing_mut(stable_id) {
+                flashing.tick();
+            }
+        }
+        if local_ticks == 0 && delay.is_none() && passive_scan.is_none() {
+            idle_sleep.steady += 1;
+        }
+        Some(MoveCandidate::new(stable_id, actual_slot, entered_quiet))
     }
-    if draws_rng {
-        leave_turn_stream(scenario_rng, turn_streams, stable_id);
-    }
-    Some(MoveCandidate {
-        id: stable_id,
-        slot: actual_slot,
-        entered_quiet,
-        body_frame_before_process,
-    })
+}
+
+#[cfg(test)]
+pub(super) fn make_view<'a>(
+    sim: &'a crate::sim::world::Simulation,
+    rules: &'a RuleSet,
+    dummy: &'a SharedCellDummy,
+) -> ActorView<'a> {
+    sim.actor_view(rules, dummy, None, true)
 }
 
 #[cfg(all(test, tests_sim_world_p_s))]
 mod tests {
     use super::*;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
-    use crate::sim::world::Simulation;
 
-    fn make_view<'a>(
-        sim: &'a Simulation,
-        rules: &'a RuleSet,
-        dummy: &'a SharedCellDummy,
-    ) -> PreMoveView<'a> {
-        PreMoveView {
-            playfield_bounds: sim.playfield_bounds(),
-            playfield_size_height: sim.playfield_size_height(),
-            occupancy: &sim.substrate.occupancy,
-            hidden_occupation: &sim.substrate.hidden_occupation,
-            entities: &sim.substrate.entities,
-            slave_managers: &sim.substrate.slave_managers,
-            miners: &sim.substrate.miners,
-            bombs: &sim.bombs,
-            voxel_anims: &sim.substrate.voxel_anims,
-            interner: &sim.interner,
-            type_tech_levels: &sim.type_tech_levels,
-            terrain_objects: &sim.terrain_objects,
-            session: &sim.session,
-            fog: &sim.fog,
-            alliances: &sim.house_alliances,
-            object_custom_sounds: &sim.object_custom_sounds,
-            active_wave_links: &sim.active_wave_links,
-            teams: &*sim.team_script_vm,
-            houses: &sim.houses,
-            zone_grid: sim.map.zone_grid.as_ref(),
-            resolved_terrain: sim.map.resolved_terrain.as_ref(),
-            overlay_grid: sim.map.overlay_grid.as_ref(),
-            power_states: &sim.power_states,
-            planning: &sim.planning,
-            receiver_fixture: &sim.receiver_fixture,
-            radiation: &sim.radiation,
-            ares_firestorm: &sim.ares_firestorm,
-            ext_modules: &sim.ext_modules,
-            module_mission_step_active: sim
-                .trigger_runtime
-                .module_decides(vera20k_wasm_ext_abi::decide::EVENT_MISSION_STEP),
-            overlay_registry: None,
-            idle_sleep: &sim.idle_sleep,
-            scan_batch: sim.scan_batch.as_ref(),
-            check_gattling_sound: true,
-            rules,
-            dummy,
+    fn local_visit(slot: EntitySlot) -> FootVisit {
+        FootVisit {
+            slot,
+            entered_quiet: false,
+            newly_steady: false,
+            advance_stage: false,
+            recover_health: false,
+            target_check_counted: false,
+            gattling: false,
+            due_handler: SteadyHandler::None,
+            plan_deps: 0,
+            watch_target_slot: None,
+            passive_scan: None,
+            local_ticks: 0,
         }
+    }
+
+    fn commit_visit(
+        frame: u32,
+        sim: &mut crate::sim::world::Simulation,
+        rules: &RuleSet,
+        id: u64,
+        visit: FootVisit,
+        invalidation: Phase1WorldInvalidation,
+    ) -> Option<MoveCandidate> {
+        visit.commit(
+            id,
+            VisitCommit {
+                entities: &mut sim.substrate.entities,
+                bombs: &sim.bombs,
+                unit_voice_visit_interest: &sim.unit_voice_visit_interest,
+                idle_sleep: &mut sim.idle_sleep,
+                binary_frame: frame,
+                scenario_rng: &mut sim.scenario_rng,
+                rules,
+                interner: &sim.interner,
+                scan_batch: &mut sim.scan_batch,
+            },
+            invalidation,
+            None,
+        )
     }
 
     fn minimal_rules() -> RuleSet {
@@ -1283,7 +994,7 @@ mod tests {
             EntityCategory::Structure,
         ));
         assert_eq!(sim.idle_sleep.counted, counted_before + 1);
-        assert_eq!(sim.substrate.entities.owed_visits(bld), 1);
+        assert_eq!(sim.substrate.entities.mission_ai_counter(bld), Some(1));
 
         // Waking the sleeper invalidates a stale SleepCounted plan cleanly.
         sim.substrate.entities.wake(bld);
@@ -1335,7 +1046,7 @@ mod tests {
                 let view = make_view(&sim, &rules, &dummy);
                 if matches!(
                     compute_pre_move_batch(&view, &[tank])[0],
-                    PreMovePlan::SteadyFoot { .. }
+                    PreMovePlan::SteadyFoot(_)
                 ) {
                     settled = true;
                     break;
@@ -1357,49 +1068,28 @@ mod tests {
         );
         let view = make_view(&sim, &rules, &dummy);
         let plans = compute_pre_move_batch(&view, &[tank]);
-        let PreMovePlan::SteadyFoot {
-            slot: planned_slot,
-            entered_quiet,
-            newly_steady: false,
-            newly_steady_summary: _,
-            advance_stage,
-            recover_health,
-            target_check_counted,
-            body_frame_before_process,
-            gattling: false,
-            due_handler: SteadyHandler::None,
-            plan_deps,
-            watch_target_id,
-            passive_scan: false,
-        } = plans[0]
-        else {
+        let PreMovePlan::SteadyFoot(visit) = plans[0] else {
             panic!("expected SteadyFoot, got {:?}", plans[0]);
         };
-        assert_eq!(planned_slot, slot);
+        assert_eq!(visit.slot, slot);
+        assert!(!visit.newly_steady);
+        assert!(!visit.gattling);
+        assert_eq!(visit.due_handler, SteadyHandler::None);
+        assert!(visit.passive_scan.is_none());
+        assert_eq!(visit.local_ticks, 0);
 
         let before_visits = sim
             .substrate
             .entities
             .mission_ai_counter(tank)
             .expect("tank");
-        let candidate = try_commit_pure_steady_foot(
-            &mut sim.substrate.entities,
-            &sim.bombs,
-            &sim.unit_voice_visit_interest,
-            &mut sim.idle_sleep,
+        let candidate = commit_visit(
             frame,
-            Phase1WorldInvalidation::default(),
-            None,
+            &mut sim,
+            &rules,
             tank,
-            planned_slot,
-            entered_quiet,
-            advance_stage,
-            recover_health,
-            target_check_counted,
-            plan_deps,
-            watch_target_id,
-            body_frame_before_process,
-            None,
+            visit,
+            Phase1WorldInvalidation::default(),
         )
         .expect("pure steady foot commits");
         assert_eq!(candidate.id, tank);
@@ -1424,12 +1114,42 @@ mod tests {
         };
         assert!(matches!(
             plans_rediscovered[0],
-            PreMovePlan::SteadyFoot {
-                slot: s,
-                newly_steady: true,
-                ..
-            } if s == slot
+            PreMovePlan::SteadyFoot(FootVisit {slot: s, newly_steady: true, ..}) if s == slot
         ));
+    }
+
+    #[test]
+    fn both_warp_writers_cancel_a_steady_turn_before_planning() {
+        let rules = minimal_rules();
+        for delayed in [false, true] {
+            let mut sim = rival_arena(&rules, 0x33);
+            sim.session_mut_for_test()
+                .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+            sim.sleep_idle_objects(true);
+            let tank = sim
+                .spawn_object("MTNK", "Americans", 12, 12, 0, &rules)
+                .unwrap();
+            let entities = &mut sim.substrate.entities;
+            entities.set_steady(tank);
+            assert!(entities.is_steady(tank));
+            if delayed {
+                entities
+                    .get_mut(tank)
+                    .unwrap()
+                    .seldom
+                    .warp_in_extra_delay
+                    .keep_until(2);
+            } else {
+                entities.status_mut(tank).unwrap().enter_warp_out();
+            }
+            assert!(!entities.is_steady(tank));
+            let dummy = sim.effective_shared_cell_dummy();
+            let view = make_view(&sim, &rules, &dummy);
+            assert!(matches!(
+                compute_pre_move_batch(&view, &[tank])[0],
+                PreMovePlan::Deferred
+            ));
+        }
     }
 
     #[test]
@@ -1451,24 +1171,13 @@ mod tests {
         let _ = sim.substrate.entities.get_mut(tank);
         assert!(!sim.substrate.entities.is_steady_at(slot));
         assert!(
-            try_commit_pure_steady_foot(
-                &mut sim.substrate.entities,
-                &sim.bombs,
-                &sim.unit_voice_visit_interest,
-                &mut sim.idle_sleep,
+            commit_visit(
                 sim.session.binary_frame(),
-                Phase1WorldInvalidation::default(),
-                None,
+                &mut sim,
+                &rules,
                 tank,
-                slot,
-                false,
-                false,
-                None,
-                false,
-                0,
-                None,
-                Some(0),
-                None,
+                local_visit(slot),
+                Phase1WorldInvalidation::default()
             )
             .is_none()
         );
@@ -1548,7 +1257,7 @@ mod tests {
             power,
             EntityCategory::Structure,
         ));
-        assert_eq!(sim.substrate.entities.owed_visits(bld), 1);
+        assert_eq!(sim.substrate.entities.mission_ai_counter(bld), Some(1));
     }
 
     #[test]
@@ -1612,12 +1321,12 @@ mod tests {
 
     #[test]
     fn logic_remove_and_reappend_is_filtered_by_initial_append_watermark() {
-        let mut logic = crate::sim::world::logic_vector::LogicVector::new();
+        let mut logic = crate::sim::world::LogicVector::new();
         logic
-            .try_push(10, crate::sim::world::ObjectKind::Entity)
+            .try_push_for_test(10, crate::sim::world::ObjectKind::Entity)
             .unwrap();
         logic
-            .try_push(20, crate::sim::world::ObjectKind::Entity)
+            .try_push_for_test(20, crate::sim::world::ObjectKind::Entity)
             .unwrap();
         let initial_mark = logic.append_watermark();
         let removals_before = logic.removals();
@@ -1627,7 +1336,7 @@ mod tests {
 
         assert!(logic.remove_first(20));
         logic
-            .try_push(20, crate::sim::world::ObjectKind::Entity)
+            .try_push_for_test(20, crate::sim::world::ObjectKind::Entity)
             .unwrap();
         assert_ne!(logic.removals(), removals_before);
         // Re-appended id has append_number >= initial_mark, so Phase 1-3 skips
@@ -1638,8 +1347,12 @@ mod tests {
                 .is_some_and(|n| n < initial_mark)
         );
         let mut mark = initial_mark;
-        assert_eq!(logic.next_appended_since(&mut mark), Some(20));
-        assert_eq!(logic.next_appended_since(&mut mark), None);
+        let mut cursor = 0;
+        assert_eq!(
+            logic.next_appended_entry_at(&mut mark, &mut cursor),
+            Some((20, initial_mark))
+        );
+        assert_eq!(logic.next_appended_entry_at(&mut mark, &mut cursor), None);
     }
 
     #[test]
@@ -1692,7 +1405,7 @@ mod tests {
         let view = make_view(&sim, &rules, &dummy);
         let plans = compute_pre_move_batch(&view, &[plain, alpha]);
         assert!(
-            matches!(plans[0], PreMovePlan::SteadyFoot { .. }),
+            matches!(plans[0], PreMovePlan::SteadyFoot(_)),
             "ordinary unit under Ares=yes must run in parallel Phase 1, got {:?}",
             plans[0]
         );
@@ -1744,38 +1457,26 @@ mod tests {
         );
 
         // 2. Defense-in-depth: even if `STEADY` was set while a bomb is present,
-        // `try_commit_pure_steady_foot` wakes the slot and returns `None`.
+        // `a planned visit` wakes the slot and returns `None`.
         sim.substrate.entities.set_steady(target);
         assert!(sim.substrate.entities.is_steady_at(slot));
         assert!(
-            try_commit_pure_steady_foot(
-                &mut sim.substrate.entities,
-                &sim.bombs,
-                &sim.unit_voice_visit_interest,
-                &mut sim.idle_sleep,
+            commit_visit(
                 sim.session.binary_frame(),
-                Phase1WorldInvalidation::default(),
-                None,
+                &mut sim,
+                &rules,
                 target,
-                slot,
-                false,
-                false,
-                None,
-                false,
-                0,
-                None,
-                Some(0),
-                None,
+                local_visit(slot),
+                Phase1WorldInvalidation::default()
             )
             .is_none()
         );
         assert!(
             !sim.substrate.entities.is_steady_at(slot),
-            "try_commit_pure_steady_foot must wake bombed unit before serial fallback"
+            "a planned visit must wake bombed unit before serial fallback"
         );
 
-        // 3. Defense-in-depth: `steady_visit_acts` reports `true` (vs `false`
-        // for an unbombed sibling), `compute_pre_move_batch` refuses
+        // 3. A bomb forces a full visit. The batch refuses
         // `SleepCounted`, `try_commit_pure_sleeper` refuses and wakes both
         // infantry and structure sleepers, and `visit_sleeper` wakes bombed
         // carriers even if marks were manually set.
@@ -1791,76 +1492,30 @@ mod tests {
         sim.substrate.entities.set_steady(unbombed);
         let unbombed_entity = sim.substrate.entities.get(unbombed).expect("unbombed");
         assert!(
-            !steady_visit_acts(
-                false,
-                false,
-                true,
-                true,
-                None,
-                None,
-                &sim.substrate.occupancy,
-                &sim.substrate.entities,
-            &sim.substrate.miners,
-                &sim.bombs,
-                &sim.substrate.voxel_anims,
-                &sim.interner,
-                &sim.type_tech_levels,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.fog,
-                &sim.house_alliances,
-                &sim.unit_voice_visit_interest,
-                &sim.active_wave_links,
-                &*sim.team_script_vm,
-                &sim.houses,
-                sim.map.zone_grid.as_ref(),
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                &sim.power_states,
-                &sim.planning,
+            steady_visit(
+                &make_view(&sim, &rules, &sim.effective_shared_cell_dummy()),
                 unbombed_slot,
                 unbombed_entity,
-                unbombed,
-                &rules,
-            ),
-            "unbombed steady control should return false"
+                false,
+                true,
+                true
+            )
+            .is_some(),
+            "the unbombed control should stay steady"
         );
         sim.substrate.entities.set_steady(target);
         let entity = sim.substrate.entities.get(target).expect("target");
         assert!(
-            steady_visit_acts(
-                false,
-                false,
-                true,
-                true,
-                None,
-                None,
-                &sim.substrate.occupancy,
-                &sim.substrate.entities,
-            &sim.substrate.miners,
-                &sim.bombs,
-                &sim.substrate.voxel_anims,
-                &sim.interner,
-                &sim.type_tech_levels,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.fog,
-                &sim.house_alliances,
-                &sim.unit_voice_visit_interest,
-                &sim.active_wave_links,
-                &*sim.team_script_vm,
-                &sim.houses,
-                sim.map.zone_grid.as_ref(),
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                &sim.power_states,
-                &sim.planning,
+            steady_visit(
+                &make_view(&sim, &rules, &sim.effective_shared_cell_dummy()),
                 slot,
                 entity,
-                target,
-                &rules,
-            ),
-            "steady_visit_acts must not skip a bombed carrier"
+                false,
+                true,
+                true
+            )
+            .is_none(),
+            "steady_visit must not skip a bombed carrier"
         );
         sim.sleep_idle_objects(true);
         let sleeper = sim
@@ -2001,14 +1656,8 @@ mod tests {
             .0;
 
         // Drain touch logs and snapshot hand_outs before any client-local UI ops.
-        let _ = sim
-            .substrate
-            .entities
-            .take_touched(crate::sim::entity_store::TouchReader::BlockerPlane);
-        let _ = sim
-            .substrate
-            .entities
-            .take_touched(crate::sim::entity_store::TouchReader::ExpiryListeners);
+        let _ = sim.substrate.entities.take_blocker_sources(false);
+        let _ = sim.substrate.entities.take_expiry_touches_for_test();
         let hand_outs_before = sim.substrate.entities.hand_outs();
 
         // Selecting a steady+quiet unit via Command::Select must not wake it,
@@ -2024,10 +1673,8 @@ mod tests {
         assert!(
             sim.substrate
                 .entities
-                .get(selected_id)
+                .hot_of(selected_id)
                 .expect("selected")
-                .seldom
-                .selection
                 .is_selected()
         );
         assert!(sim.substrate.entities.is_steady_at(selected_slot));
@@ -2102,10 +1749,8 @@ mod tests {
         assert!(
             !sim.substrate
                 .entities
-                .get(selected_id)
+                .hot_of(selected_id)
                 .expect("selected")
-                .seldom
-                .selection
                 .is_selected()
         );
         assert!(sim.substrate.entities.is_steady_at(selected_slot));
@@ -2124,13 +1769,13 @@ mod tests {
         assert!(matches!(
             sim.substrate
                 .entities
-                .take_touched(crate::sim::entity_store::TouchReader::BlockerPlane),
+                .take_blocker_sources(false),
             crate::sim::touch_log::Touched::Ids(ref list) if list.is_empty()
         ));
         assert!(matches!(
             sim.substrate
                 .entities
-                .take_touched(crate::sim::entity_store::TouchReader::ExpiryListeners),
+                .take_expiry_touches_for_test(),
             crate::sim::touch_log::Touched::Ids(ref list) if list.is_empty()
         ));
     }
@@ -2163,51 +1808,32 @@ mod tests {
             house_heal_due: true,
             firestorm_active: false,
         };
-        let committed = try_commit_pure_steady_foot(
-            &mut sim.substrate.entities,
-            &sim.bombs,
-            &sim.unit_voice_visit_interest,
-            &mut sim.idle_sleep,
+        let committed = commit_visit(
             sim.session.binary_frame(),
-            inv,
-            None,
+            &mut sim,
+            &rules,
             tank,
-            slot,
-            false,
-            false,
-            None,
-            false,
-            0,
-            None,
-            Some(0),
-            None,
+            local_visit(slot),
+            inv,
         );
         assert!(
             committed.is_some(),
             "unrelated world changes must not invalidate a targetless full-health ground SteadyFoot"
         );
         // Conversely, `DEP_HAS_TARGET` DOES invalidate on `ownership_changed`.
-        let rejected = try_commit_pure_steady_foot(
-            &mut sim.substrate.entities,
-            &sim.bombs,
-            &sim.unit_voice_visit_interest,
-            &mut sim.idle_sleep,
+        let rejected = commit_visit(
             sim.session.binary_frame(),
+            &mut sim,
+            &rules,
+            tank,
+            FootVisit {
+                plan_deps: DEP_HAS_TARGET,
+                ..local_visit(slot)
+            },
             Phase1WorldInvalidation {
                 ownership_changed: true,
                 ..Phase1WorldInvalidation::default()
             },
-            None,
-            tank,
-            slot,
-            false,
-            false,
-            None,
-            false,
-            DEP_HAS_TARGET,
-            None,
-            Some(0),
-            None,
         );
         assert!(
             rejected.is_none(),
@@ -2215,55 +1841,39 @@ mod tests {
         );
         // `DEP_HAS_QUEUED` falls back on building/structure changes (weapons-factory hold).
         assert!(
-            try_commit_pure_steady_foot(
-                &mut sim.substrate.entities,
-                &sim.bombs,
-                &sim.unit_voice_visit_interest,
-                &mut sim.idle_sleep,
+            commit_visit(
                 sim.session.binary_frame(),
+                &mut sim,
+                &rules,
+                tank,
+                FootVisit {
+                    plan_deps: DEP_HAS_QUEUED,
+                    ..local_visit(slot)
+                },
                 Phase1WorldInvalidation {
                     destroyed_structure: true,
                     ..Phase1WorldInvalidation::default()
-                },
-                None,
-                tank,
-                slot,
-                false,
-                false,
-                None,
-                false,
-                DEP_HAS_QUEUED,
-                None,
-                Some(0),
-                None,
+                }
             )
             .is_none(),
             "DEP_HAS_QUEUED must fall back when a structure is destroyed"
         );
-        // `DEP_HAS_TARGET` falls back when `zone_grid_changed` or when `watch_target_id`
+        // `DEP_HAS_TARGET` falls back when `zone_grid_changed` or when the watched target
         // was written earlier in Phase 1 (even on non-dispatch frames).
         assert!(
-            try_commit_pure_steady_foot(
-                &mut sim.substrate.entities,
-                &sim.bombs,
-                &sim.unit_voice_visit_interest,
-                &mut sim.idle_sleep,
+            commit_visit(
                 sim.session.binary_frame(),
+                &mut sim,
+                &rules,
+                tank,
+                FootVisit {
+                    plan_deps: DEP_HAS_TARGET,
+                    ..local_visit(slot)
+                },
                 Phase1WorldInvalidation {
                     zone_grid_changed: true,
                     ..Phase1WorldInvalidation::default()
-                },
-                None,
-                tank,
-                slot,
-                false,
-                false,
-                None,
-                false,
-                DEP_HAS_TARGET,
-                None,
-                Some(0),
-                None,
+                }
             )
             .is_none(),
             "DEP_HAS_TARGET must fall back when zone_grid changed"
@@ -2274,98 +1884,77 @@ mod tests {
         let nav_ent = sim
             .spawn_object("MTNK", "Americans", 16, 12, 0, &rules)
             .expect("spawn nav entity");
+        let foe_slot = sim.substrate.entities.slot_of(foe);
         sim.substrate.entities.begin_pass();
         let _ = sim.substrate.entities.get_mut(foe);
         assert!(
-            try_commit_pure_steady_foot(
-                &mut sim.substrate.entities,
-                &sim.bombs,
-                &sim.unit_voice_visit_interest,
-                &mut sim.idle_sleep,
+            commit_visit(
                 sim.session.binary_frame(),
-                Phase1WorldInvalidation::default(),
-                None,
+                &mut sim,
+                &rules,
                 tank,
-                slot,
-                false,
-                false,
-                None,
-                false,
-                DEP_HAS_TARGET,
-                Some(foe),
-                Some(0),
-                None,
+                FootVisit {
+                    plan_deps: DEP_HAS_TARGET,
+                    watch_target_slot: foe_slot,
+                    ..local_visit(slot)
+                },
+                Phase1WorldInvalidation::default()
             )
             .is_none(),
-            "watch_target_id mutated earlier in Phase 1 must fall back even with SteadyHandler::None"
+            "the watched target mutated earlier in Phase 1 must fall back even with SteadyHandler::None"
         );
         // A non-dispatch turn that only checked the target's owner can
         // tolerate an unrelated write. It must still reject a capture or
         // the disappearance of that target.
-        let mut try_owner_only = |target, ownership_changed| {
-            try_commit_pure_steady_foot(
-                &mut sim.substrate.entities,
-                &sim.bombs,
-                &sim.unit_voice_visit_interest,
-                &mut sim.idle_sleep,
+        let removed = sim
+            .spawn_object("MTNK", "Russians", 17, 12, 0, &rules)
+            .unwrap();
+        let stale = sim.substrate.entities.slot_of(removed);
+        sim.substrate.entities.remove(removed).unwrap();
+        let mut try_owner_only = |target_slot, ownership_changed| {
+            commit_visit(
                 sim.session.binary_frame(),
+                &mut sim,
+                &rules,
+                tank,
+                FootVisit {
+                    plan_deps: DEP_HAS_TARGET | DEP_TARGET_OWNER_ONLY,
+                    watch_target_slot: target_slot,
+                    ..local_visit(slot)
+                },
                 Phase1WorldInvalidation {
                     ownership_changed,
                     ..Phase1WorldInvalidation::default()
                 },
-                None,
-                tank,
-                slot,
-                false,
-                false,
-                None,
-                false,
-                DEP_HAS_TARGET | DEP_TARGET_OWNER_ONLY,
-                Some(target),
-                Some(0),
-                None,
             )
         };
-        assert!(try_owner_only(foe, true).is_none());
-        assert!(try_owner_only(u64::MAX, false).is_none());
-        assert!(try_owner_only(foe, false).is_some());
-        // `SteadyHandler::Cadence` with `nav_id != target_id` falls back when `nav_id` is written.
+        assert!(try_owner_only(foe_slot, true).is_none());
+        assert!(try_owner_only(stale, false).is_none());
+        assert!(try_owner_only(foe_slot, false).is_some());
+        // `SteadyHandler::Cadence` reads a distinct navigation object and must notice a write to it.
         sim.substrate.entities.begin_pass();
+        let nav = sim.substrate.entities.slot_of(nav_ent);
         let _ = sim.substrate.entities.get_mut(nav_ent);
         assert!(
-            try_commit_pure_steady_foot(
-                &mut sim.substrate.entities,
-                &sim.bombs,
-                &sim.unit_voice_visit_interest,
-                &mut sim.idle_sleep,
+            commit_visit(
                 sim.session.binary_frame(),
-                Phase1WorldInvalidation::default(),
-                None,
+                &mut sim,
+                &rules,
                 tank,
-                slot,
-                false,
-                false,
-                None,
-                false,
-                DEP_HAS_TARGET,
-                Some(foe),
-                Some(0),
-                Some(SteadyTurnCommit {
-                    scenario_rng: &mut sim.scenario_rng,
-                    turn_streams: true,
-                    rules: &rules,
+                FootVisit {
+                    plan_deps: DEP_HAS_TARGET,
+                    watch_target_slot: foe_slot,
                     due_handler: SteadyHandler::Cadence {
                         mission: crate::sim::mission::MissionType::Attack,
-                        half_cadence: false,
-                        target_id: Some(foe),
-                        nav_id: Some(nav_ent),
-                        reads_approach: true,
+                        close: false,
+                        nav,
                     },
-                    passive_scan: None,
-                }),
+                    ..local_visit(slot)
+                },
+                Phase1WorldInvalidation::default()
             )
             .is_none(),
-            "SteadyHandler::Cadence nav_id mutated earlier in Phase 1 must fall back"
+            "navigation object mutated earlier in Phase 1 must fall back"
         );
     }
 
@@ -2710,14 +2299,14 @@ mod tests {
     #[test]
     fn steady_foot_targeting_lower_id_steady_foot_commits_purely() {
         let rules = RuleSet::from_ini(&clear_ground_ini(
-            "[VehicleTypes]\n0=MTNK\n\
-             [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nSpeedType=Track\n\
-             MovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\nPrimary=Vulcan\nSight=6\n\
-             [Vulcan]\nDamage=10\nROF=30\nRange=5\nProjectile=Invisible\nWarhead=SA\n\
-             [Invisible]\nInviso=yes\n\
-             [SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-        ))
-        .expect("rules");
+                "[VehicleTypes]\n0=MTNK\n\
+                 [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nSpeedType=Track\n\
+                 MovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\nPrimary=Vulcan\nSight=6\n\
+                 [Vulcan]\nDamage=10\nROF=30\nRange=5\nProjectile=Invisible\nWarhead=SA\n\
+                 [Invisible]\nInviso=yes\n\
+                 [SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+            ))
+            .expect("rules");
         let mut sim = rival_arena(&rules, 0x77);
         let target_id = sim
             .spawn_object("MTNK", "Russians", 6, 6, 0, &rules)
@@ -2737,26 +2326,18 @@ mod tests {
         let target_slot = sim.substrate.entities.slot_of(target_id).unwrap();
         let watcher_slot = sim.substrate.entities.slot_of(watcher_id).unwrap();
         // Debit estimated health before marking steady so the target's pure
-        // commit exercises `apply_estimated_health_recover_at_slot` as well as
+        // commit exercises `recover_estimated_health` as well as
         // `count_visit_and_tick_stage_at_slot`.
         sim.substrate.entities.debit_estimated_health(target_id, 10);
         sim.substrate.entities.publish_resting_marks_at_slot(
             target_slot,
             target_id,
-            None,
-            true,
-            false,
-            false,
-            None,
+            crate::sim::entity_store::RestDecision::STEADY,
         );
         sim.substrate.entities.publish_resting_marks_at_slot(
             watcher_slot,
             watcher_id,
-            None,
-            true,
-            false,
-            false,
-            None,
+            crate::sim::entity_store::RestDecision::STEADY,
         );
         sim.substrate.entities.begin_pass();
 
@@ -2764,24 +2345,17 @@ mod tests {
         // recovering estimated health): none of these should mark `target_id`
         // written for other entities' Phase 1 target validity checks.
         assert!(!sim.substrate.entities.written_this_pass(target_id));
-        let target_commit = try_commit_pure_steady_foot(
-            &mut sim.substrate.entities,
-            &sim.bombs,
-            &sim.unit_voice_visit_interest,
-            &mut sim.idle_sleep,
+        let target_commit = commit_visit(
             10,
-            Phase1WorldInvalidation::default(),
-            None,
+            &mut sim,
+            &rules,
             target_id,
-            target_slot,
-            false,
-            true,
-            Some(300),
-            false,
-            0,
-            None,
-            Some(0),
-            None,
+            FootVisit {
+                advance_stage: true,
+                recover_health: true,
+                ..local_visit(target_slot)
+            },
+            Phase1WorldInvalidation::default(),
         );
         assert!(target_commit.is_some(), "target commits purely");
         assert!(
@@ -2789,31 +2363,24 @@ mod tests {
             "pure steady commit must not falsely mark target written"
         );
 
-        let watcher_commit = try_commit_pure_steady_foot(
-            &mut sim.substrate.entities,
-            &sim.bombs,
-            &sim.unit_voice_visit_interest,
-            &mut sim.idle_sleep,
+        let watcher_commit = commit_visit(
             10,
-            Phase1WorldInvalidation::default(),
-            None,
+            &mut sim,
+            &rules,
             watcher_id,
-            watcher_slot,
-            false,
-            false,
-            None,
-            false,
-            DEP_HAS_TARGET,
-            Some(target_id),
-            Some(0),
-            None,
+            FootVisit {
+                plan_deps: DEP_HAS_TARGET,
+                watch_target_slot: Some(target_slot),
+                ..local_visit(watcher_slot)
+            },
+            Phase1WorldInvalidation::default(),
         );
         assert!(
             watcher_commit.is_some(),
             "watcher targeting lower-ID pure steady Foot must commit purely instead of falling back"
         );
 
-        // Counting a sleeping target via `owe_visit_at_slot`, waking a counted
+        // Counting a sleeping target via `count_mission_ai_visit_at_slot`, waking a counted
         // infantryman via `wake_for_counted_infantry_at_slot`, stale-slot
         // `count_visit_and_tick_stage_at_slot`, and serial
         // `tick_non_building_stage_if_due` must all leave `written_this_pass`
@@ -2822,10 +2389,10 @@ mod tests {
         sim.substrate.entities.begin_pass();
         sim.substrate
             .entities
-            .owe_visit_at_slot(target_slot, target_id);
+            .count_mission_ai_visit_at_slot(target_slot, target_id);
         assert!(
             !sim.substrate.entities.written_this_pass(target_id),
-            "owe_visit_at_slot must not mark sleeping target written"
+            "count_mission_ai_visit_at_slot must not mark sleeping target written"
         );
         assert!(
             sim.substrate

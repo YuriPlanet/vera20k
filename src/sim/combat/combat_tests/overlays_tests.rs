@@ -163,7 +163,11 @@ fn build_minimal_sim_with_gawall(rx: u16, ry: u16) -> (Simulation, RuleSet, Over
 /// A world with overlay `overlay_id` at (5,5) on flat 10x10 terrain and a
 /// `veh_type` vehicle (id 2) standing on it, its crusher flag and locomotor
 /// taken from the type.
-fn vehicle_on_overlay(rules: &RuleSet, veh_type: &str, overlay_id: u8) -> Simulation {
+fn vehicle_on_overlay(
+    rules: &RuleSet,
+    veh_type: &str,
+    overlay_id: crate::rules::overlay_types::OverlayId,
+) -> Simulation {
     let mut sim = Simulation::new();
     let mut grid = OverlayGrid::new(10, 10);
     grid.place_overlay(5, 5, overlay_id, 0);
@@ -185,7 +189,6 @@ fn vehicle_on_overlay(rules: &RuleSet, veh_type: &str, overlay_id: u8) -> Simula
         .mover_facts_mut_for_test(veh_id)
         .unwrap()
         .set_regular_crusher_for_test(obj.crusher);
-    sim.substrate.entities.rebuild_class_registries();
     sim
 }
 
@@ -430,7 +433,6 @@ fn crushed_wall_detaches_its_attacker_with(fix: bool) {
         .attack_target_mut_for_test(3)
         .unwrap()
         .set_for_test(Some(TargetKind::Cell(5, 5)));
-    sim.substrate.entities.rebuild_class_registries();
 
     sim.per_cell_process(
         2,
@@ -480,7 +482,9 @@ fn crushable_fence_falls_to_any_crusher_and_plays_its_crush_sound() {
         Some("WallCrushBlack")
     );
 
-    let build = |veh_type: &str, overlay_id: u8| vehicle_on_overlay(&rules, veh_type, overlay_id);
+    let build = |veh_type: &str, overlay_id: crate::rules::overlay_types::OverlayId| {
+        vehicle_on_overlay(&rules, veh_type, overlay_id)
+    };
     let wall_present = |sim: &Simulation| -> bool {
         sim.map
             .overlay_grid
@@ -580,8 +584,7 @@ fn crushable_fence_falls_to_any_crusher_and_plays_its_crush_sound() {
         sim.entities()
             .get(2)
             .unwrap()
-            .rocking
-            .as_ref()
+            .rocking()
             .unwrap()
             .native_bits()[3],
         u32::from_str_radix(expected["output"]["velocity_bits"].as_str().unwrap(), 16).unwrap()
@@ -609,7 +612,7 @@ fn build_minimal_sim_with_gawall_seeded(
 #[test]
 fn wall_damage_deterministic_across_replays() {
     let seed: u64 = 0x1234_5678;
-    let snapshot_a: (Option<u8>, u8) = {
+    let snapshot_a: (Option<crate::rules::overlay_types::OverlayId>, u8) = {
         let (mut sim, rules, registry) = build_minimal_sim_with_gawall_seeded(5, 5, seed);
         for _ in 0..5 {
             sim.apply_wall_damage(WallPointerTarget::Real(5, 5), 100, &rules, &registry);
@@ -617,7 +620,7 @@ fn wall_damage_deterministic_across_replays() {
         let cell = sim.map.overlay_grid.as_ref().unwrap().cell(5, 5);
         (cell.overlay_id, cell.overlay_data)
     };
-    let snapshot_b: (Option<u8>, u8) = {
+    let snapshot_b: (Option<crate::rules::overlay_types::OverlayId>, u8) = {
         let (mut sim, rules, registry) = build_minimal_sim_with_gawall_seeded(5, 5, seed);
         for _ in 0..5 {
             sim.apply_wall_damage(WallPointerTarget::Real(5, 5), 100, &rules, &registry);

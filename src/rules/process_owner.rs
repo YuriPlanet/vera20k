@@ -794,6 +794,17 @@ impl NativeRulesProcessOwner {
         &self.sources.personal_rules
     }
 
+    /// VERA: play the Phobos setting `setting` from the next scenario on, as
+    /// a replay plays the setting it was recorded with.
+    pub fn use_phobos_setting(&mut self, setting: crate::util::phobos_launch::PhobosSetting) {
+        self.sources.phobos_setting = setting;
+    }
+
+    /// Effective Phobos setting at the admitted scenario root.
+    pub fn phobos_setting(&self) -> crate::util::phobos_launch::PhobosSetting {
+        self.sources.phobos_setting
+    }
+
     /// The skirmish Game Options' Terrain Deformation box, read by the next scenario.
     pub fn set_terrain_deformation(&mut self, on: bool) {
         self.sources.personal_rules.set_terrain_deformation(on);
@@ -835,6 +846,18 @@ impl NativeRulesProcessOwner {
         self.sources.personal_rules.set_fix_original_bugs(on);
     }
 
+    /// The skirmish/multiplayer Game Options' Unit Rebalance box, read by the
+    /// next scenario.
+    pub fn set_unit_rebalance(&mut self, on: bool) {
+        self.sources.personal_rules.set_unit_rebalance(on);
+    }
+
+    pub fn set_production_queue_limit(&mut self, total: i32) {
+        self.sources
+            .personal_rules
+            .set_production_queue_limit(total);
+    }
+
     pub fn set_retail_pathfinding(&mut self, on: bool) {
         self.sources.personal_rules.set_retail_pathfinding(on);
     }
@@ -842,6 +865,12 @@ impl NativeRulesProcessOwner {
     /// Experimental per-factory independent queues, read by the next scenario.
     pub fn set_per_factory_queues(&mut self, on: bool) {
         self.sources.personal_rules.set_per_factory_queues(on);
+    }
+
+    /// The Allow Automation switch (`AutomationAllowed`, RFC 0001 6i), read by
+    /// the next scenario.
+    pub fn set_automation_allowed(&mut self, on: bool) {
+        self.sources.personal_rules.set_automation_allowed(on);
     }
 
     /// The root every scenario's Rules start from: the selected root with the

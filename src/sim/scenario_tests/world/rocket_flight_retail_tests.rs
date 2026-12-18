@@ -116,10 +116,10 @@ fn retail_v3_strike_flies_its_rocket_into_the_target() {
         sim.resolve_type_handles(rules);
         let strength = sim.test_parts().substrate.entities.health(target).unwrap().current();
         let missile = sim
-            .test_parts().substrate
-            .entities
+            .test_parts()
+            .substrate
+            .spawn_managers
             .get(v3)
-            .and_then(|e| e.spawn_manager())
             .and_then(|m| m.slots()[0].spawn())
             .expect("the V3 builds its missile");
         let mut seen_anims: BTreeSet<_> = sim.anims().map(|(&id, _)| id).collect();
@@ -454,10 +454,10 @@ fn retail_dreadnought_volleys_land_on_the_target_and_regenerate() {
             .expect("advance production frame");
         let sim = &runtime.simulation;
         let slots = sim
-            .test_parts().substrate
-            .entities
+            .test_parts()
+            .substrate
+            .spawn_managers
             .get(dred)
-            .and_then(|e| e.spawn_manager())
             .map(|m| m.slots().to_vec())
             .unwrap_or_default();
         for (slot, missile) in slots
@@ -622,10 +622,10 @@ fn retail_carrier_hornets_strike_reload_and_launch_again() {
             .expect("advance production frame");
         let sim = &runtime.simulation;
         let slots = sim
-            .test_parts().substrate
-            .entities
+            .test_parts()
+            .substrate
+            .spawn_managers
             .get(carrier)
-            .and_then(|e| e.spawn_manager())
             .map(|m| m.slots().to_vec())
             .unwrap_or_default();
         states.resize(slots.len(), Vec::new());
@@ -827,10 +827,10 @@ fn retail_flak_tracks_shoot_down_a_v3_rocket_in_flight() {
     let target_z =
         position_world_coord(&sim.test_parts_mut().substrate.entities.get(target).unwrap().position).z;
     let missile = sim
-        .test_parts().substrate
-        .entities
+        .test_parts()
+        .substrate
+        .spawn_managers
         .get(v3)
-        .and_then(|e| e.spawn_manager())
         .and_then(|m| m.slots()[0].spawn())
         .expect("the V3 builds its missile");
     let mut seen_anims: BTreeSet<_> = sim.anims().map(|(&id, _)| id).collect();
@@ -860,10 +860,10 @@ fn retail_flak_tracks_shoot_down_a_v3_rocket_in_flight() {
             .collect();
         seen_anims.extend(sim.anims().map(|(&id, _)| id));
         let slot = sim
-            .test_parts().substrate
-            .entities
+            .test_parts()
+            .substrate
+            .spawn_managers
             .get(v3)
-            .and_then(|e| e.spawn_manager())
             .map(|m| m.slots()[0].clone())
             .expect("the V3's slot");
         assert_eq!(

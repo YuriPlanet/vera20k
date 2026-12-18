@@ -116,6 +116,7 @@ pub struct ReplayStartOptions {
     pub every_frame_network: bool,
     pub quick_coop_starts: bool,
     pub personal_rules: crate::rules::personal_rules::PersonalRules,
+    pub phobos_setting: Option<crate::util::phobos_launch::PhobosSetting>,
     pub campaign_carry_over: Option<crate::sim::campaign_carry_over::CampaignCarryOver>,
 }
 
@@ -127,6 +128,8 @@ pub struct ReplayStartup {
     version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room_inis: Option<crate::rules::room_inis::RecordedRoomRules>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    phobos_setting: Option<crate::util::phobos_launch::PhobosSetting>,
     #[serde(default)]
     native_id_prefix: Option<u32>,
     /// Raw computer slots that used either VERA commander at frame zero.
@@ -148,6 +151,10 @@ pub struct ReplayStartup {
 impl ReplayStartup {
     pub fn map_sha256(&self) -> &str {
         &self.map_sha256
+    }
+
+    pub fn phobos_setting(&self) -> Option<crate::util::phobos_launch::PhobosSetting> {
+        self.phobos_setting
     }
 
     pub fn blueprint(&self) -> &MatchStartBlueprint {
@@ -268,10 +275,12 @@ impl ReplayStartup {
             "invalid replay tick duration"
         );
         let every_frame_network = options.every_frame_network;
+        let phobos_setting = options.phobos_setting;
         let blueprint = MatchStartBlueprint::capture(launch, sim.session(), options)?;
         Ok(Self {
             version: REPLAY_STARTUP_VERSION,
             room_inis: None,
+            phobos_setting,
             vera_commander_slots: match launch {
                 ReplayLaunchInput::MapHouses(_) => Vec::new(),
                 ReplayLaunchInput::Slots(session) => session

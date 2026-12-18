@@ -13,7 +13,10 @@ use crate::app::external_launch::ExternalLaunch;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
+use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::state::MatchState;
+use crate::app::online_driver::setup;
+use crate::app::online_driver::wol::{self, WolCall};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_network_setup::{NetworkSetupEvent, NetworkSetupRequest};
@@ -21,7 +24,6 @@ use crate::app::shell_wol::live_service::{
     self as svc, LiveService, POLL_INTERVAL, match_report, problem_chat_open,
     sign_in::forget_deleted_account_storage,
 };
-use crate::app::online_driver::wol::service_event;
 use crate::app::shell_wol::{
     WolApiStatus, WolPage, WolProvider, WolServer, WolServerList, WolServiceEvent,
     WolServiceRequest, WolVisit, lobby, quick_match,
@@ -31,10 +33,11 @@ use crate::i18n::tr;
 use crate::ui::shell::controller::DialogController;
 use crate::util::time::{Duration, Instant};
 use anyhow::anyhow;
+use serde_json::Value;
+use std::collections::VecDeque;
 
 use match_start::{cancel_watch_start, fail_watch, poll_relay, poll_spawned_exit, poll_watch};
-use requests::{poll_start_preparation, request_service, request_setup, restore_accepted_options};
-use responses::apply_response;
+use requests::{pair_for_start, request_service, request_setup, restore_accepted_options};
 
 /// The lobby has deleted this account. Forget only credentials and profile
 /// entries that still name it, even if the original form has closed.
@@ -88,6 +91,198 @@ pub(super) fn put_service(frontend: &mut FrontendState, service: LiveService) {
     }
 }
 
+/// What a lobby step leaves for the client once it has decided with the
+/// owners it reads, in order: the client's reducers, and the later steps
+/// that read what those changed.
+enum Effect {
+    /// The WOL pages' reducer.
+    Wol(WolServiceEvent),
+    /// The room setup's reducer; its refusal ends the step with its error.
+    Setup(NetworkSetupEvent),
+    /// As [`Effect::Setup`], logging this line on a refusal.
+    SetupWarned(NetworkSetupEvent, &'static str),
+    /// The room setup's reducer, whose refusal changes nothing here.
+    SetupIgnored(NetworkSetupEvent),
+    /// The host's accepted options again; a refusal says so in the chat.
+    Restore(Vec<NetworkSetupEvent>),
+    /// A line in the room's chat ([`notice`]).
+    Notice(String),
+    /// The start failed, and the player hears why ([`failed_start`]).
+    FailStart(String),
+    /// A network loading under way ends with this line.
+    CancelLoading(String),
+    /// A launcher's match ends with this reason.
+    FailExternalLaunch(String),
+    /// The setup's start is aborted.
+    StartAborted,
+    /// The Quick Match runner's start is aborted.
+    QuickMatchAborted,
+    /// The lobby refused a join, create, visit or watch.
+    RequestFailed {
+        id: u64,
+        code: u32,
+    },
+    /// A watch that could not begin ([`fail_watch`]).
+    FailWatch(&'static str),
+    /// The room's map transfer ([`poll_maps`]).
+    PollMaps,
+    /// The step fails here with this error.
+    Fail(anyhow::Error),
+    /// A lobby event; a rejected one is logged and noted in the chat.
+    Event {
+        kind: String,
+        payload: Value,
+    },
+    Events(events::Step),
+    Responses(responses::Step),
+    Requests(requests::Step),
+    Start(match_start::Step),
+}
+
+/// The route: a lobby step's effects in order, each later step's own before
+/// the rest. A refused setup event or a failed step ends them with its error.
+fn run(
+    state: &mut AppState,
+    service: &mut LiveService,
+    effects: Vec<Effect>,
+) -> anyhow::Result<()> {
+    let mut effects = VecDeque::from(effects);
+    while let Some(effect) = effects.pop_front() {
+        let next = match effect {
+            Effect::Wol(event) => {
+                wol::route(state, WolCall::Service(event));
+                Vec::new()
+            }
+            Effect::Setup(event) => {
+                setup::service_event(state, event)?;
+                Vec::new()
+            }
+            Effect::SetupWarned(event, line) => {
+                setup::service_event(state, event).inspect_err(|_| log::warn!("{line}"))?;
+                Vec::new()
+            }
+            Effect::SetupIgnored(event) => {
+                let _ = setup::service_event(state, event);
+                Vec::new()
+            }
+            Effect::Restore(events) => events
+                .into_iter()
+                .try_for_each(|event| setup::service_event(state, event))
+                .err()
+                .map(|_| Effect::Notice(tr("VERA:HostSettingsUnavailable")))
+                .into_iter()
+                .collect(),
+            Effect::Notice(text) => {
+                notice(
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.platform.window,
+                    &state.match_state,
+                    &state.renderer,
+                    &text,
+                );
+                Vec::new()
+            }
+            Effect::FailStart(text) => {
+                if crate::app::loading::pump::cancel_network_loading(state, &text) {
+                    Vec::new()
+                } else {
+                    failed_start(&mut state.frontend, text)
+                }
+            }
+            Effect::CancelLoading(text) => {
+                crate::app::loading::pump::cancel_network_loading(state, &text);
+                Vec::new()
+            }
+            Effect::FailExternalLaunch(text) => {
+                crate::app::App::fail_external_launch(state, &text);
+                Vec::new()
+            }
+            Effect::StartAborted => {
+                wol::route(state, WolCall::StartAborted);
+                Vec::new()
+            }
+            Effect::QuickMatchAborted => {
+                wol::route(state, WolCall::QuickMatchStartAborted);
+                Vec::new()
+            }
+            Effect::RequestFailed { id, code } => {
+                wol::route(state, WolCall::RequestFailed { id, code });
+                Vec::new()
+            }
+            Effect::FailWatch(key) => {
+                fail_watch(
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
+                    &state.platform.window,
+                    &mut state.match_state,
+                    &state.strings,
+                    service,
+                    key,
+                );
+                Vec::new()
+            }
+            Effect::PollMaps => {
+                poll_maps(
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
+                    &state.platform,
+                    &state.config,
+                    &mut state.match_state,
+                    &mut state.process_assets,
+                    &state.strings,
+                    &state.renderer,
+                    service,
+                );
+                Vec::new()
+            }
+            Effect::Fail(error) => return Err(error),
+            // The reason goes in the log: a guest who sees too little of the
+            // host's room can only tell from it which check refused it.
+            Effect::Event { kind, payload } => match events::decide(
+                &mut state.frontend,
+                &mut state.match_state,
+                &state.platform.window,
+                service,
+                &kind,
+                payload,
+            )
+            .and_then(|effects| run(state, service, effects))
+            {
+                Ok(()) => Vec::new(),
+                Err(error) => {
+                    log::warn!("Online lobby update rejected: kind={kind}: {error:#}");
+                    vec![Effect::Notice(tr("VERA:InvalidLobbyUpdate"))]
+                }
+            },
+            Effect::Events(step) => events::route(state, service, step)?,
+            Effect::Responses(step) => responses::route(state, service, step),
+            Effect::Requests(step) => requests::step(
+                &mut state.frontend,
+                state.config.game_config(),
+                &mut state.match_state,
+                &mut state.process_assets,
+                &state.random,
+                &state.maps,
+                &state.platform.window,
+                service,
+                step,
+            )?,
+            Effect::Start(step) => match_start::route(state, service, step)?,
+        };
+        for effect in next.into_iter().rev() {
+            effects.push_front(effect);
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
     crate::app::lan_service::poll_online_retirement(&mut state.match_state.lan_service);
     let relay_pending =
@@ -124,8 +319,11 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
             .unwrap_or_default();
         let mut kept = Vec::new();
         for request in requests {
-            if !answer_local_request(state, &request) {
-                kept.push(request);
+            match local_answer(&request) {
+                Some(events) => events.into_iter().for_each(|event| {
+                    wol::route(state, WolCall::Service(event));
+                }),
+                None => kept.push(request),
             }
         }
         if let Some(visit) = state.frontend.wol.as_mut() {
@@ -165,7 +363,10 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
                     .any(|request| matches!(request, WolServiceRequest::EnsureApi))
                 {
                     log::warn!("Online play could not start its lobby service: {error:#}");
-                    service_event(state, WolServiceEvent::Api(WolApiStatus::Missing));
+                    wol::route(
+                        state,
+                        WolCall::Service(WolServiceEvent::Api(WolApiStatus::Missing)),
+                    );
                 }
                 return Some(Instant::now() + Duration::from_secs(1));
             }
@@ -193,7 +394,8 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
             let Some(response) = service.try_recv_response() else {
                 break;
             };
-            apply_response(state, &mut service, response);
+            let effects = vec![Effect::Responses(responses::Step::Received(response))];
+            applied(run(state, &mut service, effects));
         }
         if state.frontend.shell_exit.is_some() || state.frontend.wol.is_none() {
             // Created/Joined may begin a slide during the drain. Native slides
@@ -209,16 +411,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
             .map(|visit| visit.take_service_requests())
             .unwrap_or_default();
         for request in requests {
-            if (service.admission_blocked() || relay_pending)
-                && matches!(
-                    request,
-                    WolServiceRequest::JoinChannel { .. }
-                        | WolServiceRequest::CreateChannel { .. }
-                        | WolServiceRequest::Watch { .. }
-                        | WolServiceRequest::Connect { .. }
-                        | WolServiceRequest::VisitLobby
-                )
-            {
+            if (service.admission_blocked() || relay_pending) && admits_visit(&request) {
                 // Keep the existing UI request queued until acknowledged
                 // cleanup has drained old room events. Never bind a new attempt
                 // while an old success could still arrive.
@@ -226,7 +419,17 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
                     visit.requests_mut().push(request);
                 }
             } else {
-                request_service(state, &mut service, request);
+                let effects = request_service(
+                    &mut state.frontend,
+                    state.config.game_config(),
+                    &mut state.match_state,
+                    &state.process_assets,
+                    &state.platform.window,
+                    &state.external_launch,
+                    &mut service,
+                    request,
+                );
+                applied(run(state, &mut service, effects));
             }
         }
         service.poll_cleanup(Instant::now());
@@ -243,96 +446,51 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
             }
             service.set_switching_room(None);
         }
-        if service.watching().is_some() || service.spawned_watch().is_some() {
-            // A watcher's setup is no room's: it tells the lobby nothing.
-            if let Some(protocol) = state.frontend.network_setup_protocol.as_mut() {
-                protocol.take_service_requests();
-            }
-        } else if state.match_state.session_mode()
-            == crate::app::match_runtime::session::SessionMode::Wol
-        {
-            let requests = state
-                .frontend
-                .network_setup_protocol
-                .as_mut()
-                .map(|protocol| protocol.take_service_requests())
-                .unwrap_or_default();
-            let prepares_start = requests
-                .iter()
-                .any(|request| matches!(request, NetworkSetupRequest::StartGame { .. }));
-            let publishes_options = requests.iter().any(|request| {
-                matches!(
-                    request,
-                    NetworkSetupRequest::PublishOptions | NetworkSetupRequest::PublishRoster
-                )
-            });
-            for request in requests {
-                // Start publishes one immutable final snapshot. Sending both
-                // native roster/options observations separately would create
-                // an agreement revision between publication and StartGame.
-                if prepares_start
-                    && matches!(
-                        request,
-                        NetworkSetupRequest::PublishOptions | NetworkSetupRequest::PublishRoster
-                    )
-                {
-                    continue;
-                }
-                // The options this batch publishes already carry the C0.
-                if (prepares_start || publishes_options)
-                    && matches!(request, NetworkSetupRequest::PublishCooperativeCampaign(_))
-                {
-                    continue;
-                }
-                let starts = matches!(request, NetworkSetupRequest::StartGame { .. });
-                if let Err(error) = request_setup(state, &mut service, request) {
-                    log::warn!("Online setup request failed: {error:#}");
-                    let text = if let Some(svc::requests::MapTooSmall(capacity)) =
-                        error.downcast_ref()
-                    {
-                        crate::assets::csf_file::format_csf(
-                            &state
-                                .strings
-                                .label("TXT_SCENARIO_TOO_SMALL", "TXT_SCENARIO_TOO_SMALL"),
-                            &[crate::assets::csf_file::CsfArg::Int(i64::from(*capacity))],
-                        )
-                    } else {
-                        tr("VERA:OnlineRequestMismatch")
-                    };
-                    if starts {
-                        service.set_start_preparation(None);
-                        fail_start(state, &text);
-                    } else {
-                        notice(
-                            &mut state.frontend,
-                            &mut state.dialogs,
-                            &state.shell_layout,
-                            &state.platform.window,
-                            &state.match_state,
-                            &state.renderer,
-                            &text,
-                        );
-                    }
-                }
+        let session_mode = state.match_state.session_mode();
+        for request in setup_requests(&mut state.frontend, session_mode, &service) {
+            let starts = matches!(request, NetworkSetupRequest::StartGame { .. });
+            let sent = request_setup(
+                &mut state.frontend,
+                state.config.game_config(),
+                &mut state.match_state,
+                &mut state.process_assets,
+                &state.random,
+                &state.maps,
+                &state.platform.window,
+                &mut service,
+                request,
+            )
+            .and_then(|effects| run(state, &mut service, effects));
+            if let Err(error) = sent {
+                log::warn!("Online setup request failed: {error:#}");
+                let text = refused_setup_text(&state.strings, &error);
+                let effect = if starts {
+                    service.set_start_preparation(None);
+                    Effect::FailStart(text)
+                } else {
+                    Effect::Notice(text)
+                };
+                applied(run(state, &mut service, vec![effect]));
             }
         }
         if service.room_mut().choices_unanswered(Instant::now()) {
-            restore_accepted_options(state, &service);
-            notice(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.platform.window,
-                &state.match_state,
-                &state.renderer,
-                &tr("VERA:ChoicesNotAcknowledged"),
-            );
+            let mut effects =
+                restore_accepted_options(&mut state.frontend, &state.match_state.session, &service);
+            effects.push(Effect::Notice(tr("VERA:ChoicesNotAcknowledged")));
+            applied(run(state, &mut service, effects));
         }
         service.poll_room_options(Instant::now());
-        if let Err(error) = poll_start_preparation(state, &mut service) {
+        let effects = pair_for_start(
+            &mut state.frontend,
+            &state.match_state.session,
+            &mut state.process_assets,
+            &mut state.shell_rules,
+        );
+        if let Err(error) = run(state, &mut service, effects) {
             log::warn!("Online start preparation failed: {error:#}");
             service.set_start_preparation(None);
-            fail_start(state, &tr("VERA:SettingsNotAgreed"));
+            let effects = vec![Effect::FailStart(tr("VERA:SettingsNotAgreed"))];
+            applied(run(state, &mut service, effects));
         }
         let spawned_exiting = state
             .frontend
@@ -343,63 +501,46 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
         if !spawned_exiting {
             let admission = match service.expired_admission(Instant::now()) {
                 Some(line) => Err((line, anyhow!("the start's admission barrier timed out"))),
-                None => poll_relay(state, &mut service)
-                    .map_err(|error| ("VERA:RelayConnectionFailed", error)),
+                None => poll_relay(
+                    &mut state.match_state,
+                    state.platform.network_build_version(),
+                    &mut service,
+                )
+                .and_then(|effects| run(state, &mut service, effects))
+                .map_err(|error| ("VERA:RelayConnectionFailed", error)),
             };
             if let Err((line, error)) = admission {
-                if service.watching().is_some() {
+                let effect = if service.watching().is_some() {
                     log::warn!("Could not watch the match: {error:#}");
-                    fail_watch(
-                        &mut state.shell_art,
-                        &mut state.frontend,
-                        &mut state.dialogs,
-                        &state.shell_layout,
-                        &state.maps,
-                        &state.platform.window,
-                        &mut state.match_state,
-                        &state.strings,
-                        &mut service,
-                        "VERA:RelayConnectionFailed",
-                    );
+                    Effect::FailWatch("VERA:RelayConnectionFailed")
                 } else {
                     log::warn!("Online relay admission failed ({line}): {error:#}");
-                    let abort_match_id = service.pending_abort_match_id();
-                    cancel_pending(&mut state.frontend, &mut state.match_state, &mut service);
-                    if let Some(match_id) = abort_match_id {
-                        service.hold_match(Some(match_id));
-                        service.begin_finish(Instant::now());
-                    }
-                    fail_start(state, &tr(line));
-                }
+                    abandon_admission(
+                        &mut state.frontend,
+                        &mut state.match_state,
+                        &mut service,
+                        line,
+                    )
+                };
+                applied(run(state, &mut service, vec![effect]));
             }
         }
-        poll_maps(
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &state.platform,
-            &state.config,
+        applied(run(state, &mut service, vec![Effect::PollMaps]));
+        let watch = poll_watch(
+            state.frontend.wol.as_ref(),
+            state.config.game_config(),
             &mut state.match_state,
             &mut state.process_assets,
-            &state.strings,
-            &state.renderer,
             &mut service,
-        );
-        if let Err(error) = poll_watch(state, &mut service) {
+        )
+        .and_then(|effects| run(state, &mut service, effects));
+        if let Err(error) = watch {
             log::warn!("Could not watch the match: {error:#}");
-            fail_watch(
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.maps,
-                &state.platform.window,
-                &mut state.match_state,
-                &state.strings,
+            applied(run(
+                state,
                 &mut service,
-                "VERA:WatchCouldNotStart",
-            );
+                vec![Effect::FailWatch("VERA:WatchCouldNotStart")],
+            ));
         }
         if crate::app::lan_service::has_online_relay_route(
             state.match_state.lan_service.as_ref(),
@@ -446,6 +587,104 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
         }
     }
     Some(Instant::now() + POLL_INTERVAL)
+}
+
+/// Effects that refuse nothing: only a setup event or a failed step ends
+/// them early, and these carry neither.
+fn applied(result: anyhow::Result<()>) {
+    if let Err(error) = result {
+        log::warn!("Online lobby step stopped: {error:#}");
+    }
+}
+
+/// A request that binds a new room, watch or sign-in attempt.
+fn admits_visit(request: &WolServiceRequest) -> bool {
+    matches!(
+        request,
+        WolServiceRequest::JoinChannel { .. }
+            | WolServiceRequest::CreateChannel { .. }
+            | WolServiceRequest::Watch { .. }
+            | WolServiceRequest::Connect { .. }
+            | WolServiceRequest::VisitLobby
+    )
+}
+
+/// The room setup's requests this poll sends to the lobby.
+fn setup_requests(
+    frontend: &mut FrontendState,
+    session_mode: SessionMode,
+    service: &LiveService,
+) -> Vec<NetworkSetupRequest> {
+    if service.watching().is_some() || service.spawned_watch().is_some() {
+        // A watcher's setup is no room's: it tells the lobby nothing.
+        if let Some(protocol) = frontend.network_setup_protocol.as_mut() {
+            protocol.take_service_requests();
+        }
+        return Vec::new();
+    }
+    if session_mode != SessionMode::Wol {
+        return Vec::new();
+    }
+    let requests = frontend
+        .network_setup_protocol
+        .as_mut()
+        .map(|protocol| protocol.take_service_requests())
+        .unwrap_or_default();
+    let prepares_start = requests
+        .iter()
+        .any(|request| matches!(request, NetworkSetupRequest::StartGame { .. }));
+    let publishes_options = requests.iter().any(|request| {
+        matches!(
+            request,
+            NetworkSetupRequest::PublishOptions | NetworkSetupRequest::PublishRoster
+        )
+    });
+    requests
+        .into_iter()
+        .filter(|request| {
+            // Start publishes one immutable final snapshot. Sending both
+            // native roster/options observations separately would create
+            // an agreement revision between publication and StartGame.
+            let published_by_start = prepares_start
+                && matches!(
+                    request,
+                    NetworkSetupRequest::PublishOptions | NetworkSetupRequest::PublishRoster
+                );
+            // The options this batch publishes already carry the C0.
+            let carried = (prepares_start || publishes_options)
+                && matches!(request, NetworkSetupRequest::PublishCooperativeCampaign(_));
+            !published_by_start && !carried
+        })
+        .collect()
+}
+
+/// The chat line for a setup request the lobby could not be sent.
+fn refused_setup_text(strings: &Strings, error: &anyhow::Error) -> String {
+    if let Some(svc::requests::MapTooSmall(capacity)) = error.downcast_ref() {
+        crate::assets::csf_file::format_csf(
+            &strings.label("TXT_SCENARIO_TOO_SMALL", "TXT_SCENARIO_TOO_SMALL"),
+            &[crate::assets::csf_file::CsfArg::Int(i64::from(*capacity))],
+        )
+    } else {
+        tr("VERA:OnlineRequestMismatch")
+    }
+}
+
+/// A start whose relay admission failed: it is cancelled, and a lobby match
+/// already formed for it finishes, then the start fails with `line`.
+fn abandon_admission(
+    frontend: &mut FrontendState,
+    match_state: &mut MatchState,
+    service: &mut LiveService,
+    line: &str,
+) -> Effect {
+    let abort_match_id = service.pending_abort_match_id();
+    cancel_pending(frontend, match_state, service);
+    if let Some(match_id) = abort_match_id {
+        service.hold_match(Some(match_id));
+        service.begin_finish(Instant::now());
+    }
+    Effect::FailStart(tr(line))
 }
 
 pub(super) fn notice(
@@ -543,44 +782,30 @@ fn show_problem_line(
     }
 }
 
-pub(super) fn fail_start(state: &mut AppState, text: &str) {
-    if crate::app::loading::pump::cancel_network_loading(state, text) {
-        return;
-    }
-    if crate::app::shell_wol::spawned_visit(state.frontend.wol.as_ref()) {
+/// The start failed: a launch has nothing to return to; a setup the lobby
+/// runner has not taken keeps its screen and hears why in its chat; else the
+/// reason waits for the chat the player lands in.
+fn failed_start(frontend: &mut FrontendState, text: String) -> Vec<Effect> {
+    if crate::app::shell_wol::spawned_visit(frontend.wol.as_ref()) {
         // No room or setup to return to: the launch itself failed.
-        crate::app::App::fail_external_launch(state, text);
-        return;
+        return vec![Effect::FailExternalLaunch(text)];
     }
     let verifying =
-        crate::app::shell_network_setup::verify(state.frontend.network_setup_protocol.as_ref())
-            .is_some();
-    if !verifying && let Some(protocol) = state.frontend.network_setup_protocol.as_mut() {
+        crate::app::shell_network_setup::verify(frontend.network_setup_protocol.as_ref()).is_some();
+    if !verifying && let Some(protocol) = frontend.network_setup_protocol.as_mut() {
         // A rejected HTTP Start has not handed the setup to the lobby runner.
         // Keep the ordinary host/join screen and release its pending input.
         protocol.set_start_phase(crate::app::shell_network_setup::StartPhase::Idle);
-        notice(
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.platform.window,
-            &state.match_state,
-            &state.renderer,
-            text,
-        );
-        return;
+        return vec![Effect::Notice(text)];
     }
     // VERA: the abort leaves the room, and the setup's chat with it
     // (`start_aborted`), so the reason waits for the chat the player lands in.
-    crate::app::shell_wol::hold_problem_line(state.frontend.wol.as_mut(), text.to_owned());
-    if verifying {
-        let _ = crate::app::online_driver::setup::service_event(
-            state,
-            NetworkSetupEvent::Negotiated { result: 1 },
-        );
+    crate::app::shell_wol::hold_problem_line(frontend.wol.as_mut(), text);
+    vec![if verifying {
+        Effect::SetupIgnored(NetworkSetupEvent::Negotiated { result: 1 })
     } else {
-        crate::app::online_driver::wol::start_aborted(state);
-    }
+        Effect::StartAborted
+    }]
 }
 
 pub(super) fn cancel_pending(
@@ -681,33 +906,24 @@ pub(crate) fn retire_visit_for_exit(
     frontend.wol = None;
 }
 
-/// Answer a request that needs no lobby; false for any other.
-pub(super) fn answer_local_request(state: &mut AppState, request: &WolServiceRequest) -> bool {
+/// The answer to a request that needs no lobby; none for any other.
+fn local_answer(request: &WolServiceRequest) -> Option<Vec<WolServiceEvent>> {
     match request {
-        WolServiceRequest::EnsureApi => {
-            service_event(state, WolServiceEvent::Api(WolApiStatus::Available))
-        }
-        WolServiceRequest::FetchServers { .. } => {
-            service_event(
-                state,
-                WolServiceEvent::ServerList(Ok(WolServerList {
-                    servers: vec![
-                        WolServer {
-                            name: "VERA:".into(),
-                        },
-                        WolServer {
-                            name: "VERA:Online".into(),
-                        },
-                    ],
-                    selected: 1,
-                })),
-            );
-            service_event(
-                state,
-                WolServiceEvent::NetStatus(crate::app::shell_wol::SERVER_STATUS_READY),
-            );
-        }
-        _ => return false,
+        WolServiceRequest::EnsureApi => Some(vec![WolServiceEvent::Api(WolApiStatus::Available)]),
+        WolServiceRequest::FetchServers { .. } => Some(vec![
+            WolServiceEvent::ServerList(Ok(WolServerList {
+                servers: vec![
+                    WolServer {
+                        name: "VERA:".into(),
+                    },
+                    WolServer {
+                        name: "VERA:Online".into(),
+                    },
+                ],
+                selected: 1,
+            })),
+            WolServiceEvent::NetStatus(crate::app::shell_wol::SERVER_STATUS_READY),
+        ]),
+        _ => None,
     }
-    true
 }

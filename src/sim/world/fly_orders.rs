@@ -355,16 +355,7 @@ impl Simulation {
             {
                 return ControlFlow::Break(());
             }
-            crate::sim::radio::transmit_object_message_to_contact(
-                &mut self.substrate,
-                &self.interner,
-                &self.house_alliances,
-                &self.houses,
-                &self.ares_tunnels,
-                &self.terrain_objects,
-                self.map.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                &mut self.lifecycle_test_events,
+            self.transmit_object_message_to_contact(
                 id,
                 crate::sim::radio::RadioMessage::Break,
                 rules,
@@ -387,16 +378,7 @@ impl Simulation {
                 frame_effects,
             );
             if answer != RadioResponse::Roger {
-                crate::sim::radio::transmit_object_message_to_contact(
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.house_alliances,
-                    &self.houses,
-                    &self.ares_tunnels,
-                    &self.terrain_objects,
-                    self.map.resolved_terrain.as_ref(),
-                    self.session.binary_frame(),
-                    &mut self.lifecycle_test_events,
+                self.transmit_object_message_to_contact(
                     id,
                     crate::sim::radio::RadioMessage::Break,
                     rules,
@@ -935,6 +917,7 @@ pub(crate) fn fly_power_off(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -977,6 +960,7 @@ pub(crate) fn fly_power_off(
         occupancy,
         raw_occupation,
         &*entities,
+        &*spawn_managers,
         call_follow_ups,
         voxel_anims,
         interner,
@@ -1025,6 +1009,7 @@ pub(crate) fn fly_stop_moving(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -1049,6 +1034,7 @@ pub(crate) fn fly_stop_moving(
         occupancy,
         raw_occupation,
         entities,
+        spawn_managers,
         voxel_anims,
         interner,
         terrain_objects,
@@ -1128,6 +1114,7 @@ pub(crate) fn fly_stop_order(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -1203,6 +1190,7 @@ pub(crate) fn fly_stop_order(
             occupancy,
             raw_occupation,
             entities,
+            spawn_managers,
             voxel_anims,
             interner,
             terrain_objects,

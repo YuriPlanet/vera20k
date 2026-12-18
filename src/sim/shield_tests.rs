@@ -44,7 +44,9 @@ fn scene(rules: &RuleSet) -> (Simulation, u64) {
         .set_for_test(200);
     let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-    status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
     (sim, 1)
 }
 
@@ -107,9 +109,10 @@ fn enabled_by_checks_the_owners_building_and_pauses_when_offline() {
         .spawn_object("TEST", "Neutral", 10, 10, 0, &rules)
         .expect("fixture vehicle");
     let owner = sim.substrate.entities.get(vehicle).unwrap().owner();
-    sim.houses.register(crate::sim::house_state::HouseState::new(
-        owner, 0, None, false, 0, 10,
-    ));
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            owner, 0, None, false, 0, 10,
+        ));
     sim.substrate
         .entities
         .get_mut(vehicle)
@@ -118,7 +121,7 @@ fn enabled_by_checks_the_owners_building_and_pauses_when_offline() {
         .shield
         .as_mut()
         .unwrap()
-        .hp = 40;
+        .fill(40);
     sim.session.set_binary_frame_for_test(0);
 
     tick_world(&mut sim, &rules, vehicle);
@@ -140,7 +143,11 @@ fn enabled_by_checks_the_owners_building_and_pauses_when_offline() {
     tick_world(&mut sim, &rules, vehicle);
     sim.session.set_binary_frame_for_test(90);
     tick_world(&mut sim, &rules, vehicle);
-    assert_eq!(points(&sim, vehicle), 65, "the owned builder enables healing");
+    assert_eq!(
+        points(&sim, vehicle),
+        65,
+        "the owned builder enables healing"
+    );
 
     sim.substrate
         .entities
@@ -162,10 +169,18 @@ fn enabled_by_checks_the_owners_building_and_pauses_when_offline() {
     tick_world(&mut sim, &rules, vehicle);
     sim.session.set_binary_frame_for_test(200);
     tick_world(&mut sim, &rules, vehicle);
-    assert_eq!(points(&sim, vehicle), 65, "the paused clock has not ripened");
+    assert_eq!(
+        points(&sim, vehicle),
+        65,
+        "the paused clock has not ripened"
+    );
     sim.session.set_binary_frame_for_test(210);
     tick_world(&mut sim, &rules, vehicle);
-    assert_eq!(points(&sim, vehicle), 90, "the paused clock resumes its remainder");
+    assert_eq!(
+        points(&sim, vehicle),
+        90,
+        "the paused clock resumes its remainder"
+    );
 }
 
 #[test]
@@ -184,7 +199,11 @@ fn an_unresolved_warhead_break_weapon_falls_back_to_the_shield_type() {
     let warhead = rules.warhead("TestWH").expect("fixture warhead");
     let ty = rules.shield_type("TestShield").expect("fixture shield");
     assert!(rules.weapon("RealBreak").is_some(), "fixture weapon parsed");
-    assert_eq!(ty.break_weapon(), Some("RealBreak"), "shield type weapon parsed");
+    assert_eq!(
+        ty.break_weapon(),
+        Some("RealBreak"),
+        "shield type weapon parsed"
+    );
     assert_eq!(
         super::break_weapon_name(&rules, &warhead.shield, ty),
         Some("RealBreak".to_owned())
@@ -205,7 +224,10 @@ fn an_unresolved_warhead_respawn_weapon_falls_back_to_the_shield_type() {
     ))
     .expect("respawn weapon fixture rules");
     let ty = rules.shield_type("TestShield").expect("fixture shield");
-    assert!(rules.weapon("RealRespawn").is_some(), "fixture weapon parsed");
+    assert!(
+        rules.weapon("RealRespawn").is_some(),
+        "fixture weapon parsed"
+    );
     let mut state = ShieldState::new("TestShield".to_owned(), 100, 100);
     state.set_respawn(
         &rules,
@@ -222,9 +244,9 @@ fn an_unresolved_warhead_respawn_weapon_falls_back_to_the_shield_type() {
     );
     assert_eq!(
         state
-            .respawn_modifier
+            .respawn_modifier()
             .as_ref()
-            .and_then(|modifier| modifier.weapon.as_deref()),
+            .and_then(|modifier| modifier.weapon().as_deref()),
         Some("RealRespawn")
     );
 }
@@ -233,7 +255,7 @@ fn an_unresolved_warhead_respawn_weapon_falls_back_to_the_shield_type() {
 fn sinking_object_drops_its_shield() {
     let rules = rules("SelfHealing=0.25\nSelfHealing.Rate=0.1", "");
     let (mut sim, _) = scene(&rules);
-    sim.substrate.entities.get_mut(1).unwrap().sinking =
+    *sim.substrate.entities.get_mut(1).unwrap().sinking_mut() =
         crate::sim::world::SinkingState::active_for_test();
     tick_world(&mut sim, &rules, 1);
     assert!(
@@ -265,7 +287,6 @@ fn tick_world(sim: &mut Simulation, rules: &RuleSet, id: u64) {
         lifecycle_test_events: &mut sim.lifecycle_test_events,
         sounds: &mut sim.sound_events,
         projectiles: &mut sim.projectiles,
-        waves: &mut sim.waves,
         resolved_terrain: &mut sim.map.resolved_terrain,
         shared_cell_dummy: &sim.map.shared_cell_dummy,
         overlay_grid: &mut sim.map.overlay_grid,
@@ -280,7 +301,7 @@ fn tick_world(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     drop(world);
     let detonations =
         super::shield_break_detonations(&mut sim.interner, emissions.into_shots(), rules);
-    sim.commit_attach_effect_detonations(&detonations, rules, None, &mut effects);
+    sim.commit_projectile_detonations(rules, None, &detonations, &mut effects);
 }
 fn health(sim: &Simulation) -> i32 {
     sim.substrate.entities.health(1).unwrap().current()
@@ -298,7 +319,7 @@ fn self_healing_restores_points_on_its_rate() {
         .shield
         .as_mut()
         .unwrap()
-        .hp = 40;
+        .fill(40);
     sim.session.set_binary_frame_for_test(0);
 
     tick_world(&mut sim, &rules, 1);
@@ -353,7 +374,7 @@ fn temporal_freeze_preserves_recovery_time_until_the_object_resumes() {
         .shield
         .as_mut()
         .unwrap()
-        .hp = 40;
+        .fill(40);
     tick_world(&mut sim, &rules, target);
     sim.session.set_binary_frame_for_test(30);
     sim.temporal_initiate_warp(
@@ -403,7 +424,7 @@ fn thawed_target_resumes_shield_recovery_under_a_living_erase_head() {
         &mut FrameEffects::default(),
     );
     sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
-    assert!(shield(&sim).temporal);
+    assert!(shield(&sim).temporal());
 
     sim.session.set_binary_frame_for_test(300);
     sim.substrate
@@ -417,11 +438,11 @@ fn thawed_target_resumes_shield_recovery_under_a_living_erase_head() {
             .entities
             .get(target)
             .unwrap()
-            .temporal
+            .temporal()
             .chain_head(),
         Some(warper)
     );
-    assert!(!shield(&sim).temporal);
+    assert!(!shield(&sim).temporal());
     sim.session.set_binary_frame_for_test(360);
     sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
     assert_eq!(shield(&sim).hp(), 65);
@@ -458,7 +479,7 @@ fn a_broken_shield_draws_only_while_it_can_respawn() {
     let fixed = rules("Respawn=0", "");
     let ty = fixed.shield_type("TestShield").unwrap();
     let mut state = ShieldState::new("TestShield".to_owned(), 100, 100);
-    state.hp = 0;
+    state.fill(0);
     assert!(state.broken_non_respawning(ty, 0));
 
     let respawning = rules("Respawn=0.5", "");
@@ -496,17 +517,17 @@ fn absorbed_psychedelic_damage_restarts_both_combat_delays() {
     assert_eq!(shield(&sim).hp(), 40);
     assert_eq!(
         shield(&sim)
-            .timers
+            .timers()
             .self_healing_combat_restart
-            .timer
+            .timer()
             .remaining(30),
         10,
     );
     assert_eq!(
         shield(&sim)
-            .timers
+            .timers()
             .respawn_combat_restart
-            .timer
+            .timer()
             .remaining(30),
         7,
     );
@@ -560,8 +581,8 @@ fn idle_anim_is_created_switched_and_removed() {
     sim.session.set_binary_frame_for_test(0);
 
     tick_world(&mut sim, &rules, 1);
-    let first = shield(&sim).idle_anim.expect("the idle anim is attached");
-    assert_eq!(shield(&sim).idle_anim_name.as_deref(), Some("IDLE"));
+    let first = shield(&sim).idle_anim().expect("the idle anim is attached");
+    assert_eq!(shield(&sim).idle_anim_name().as_deref(), Some("IDLE"));
     assert!(sim.substrate.anims.get(first).is_some());
 
     sim.substrate
@@ -572,11 +593,13 @@ fn idle_anim_is_created_switched_and_removed() {
         .shield
         .as_mut()
         .unwrap()
-        .hp = 50;
+        .fill(50);
     tick_world(&mut sim, &rules, 1);
-    let second = shield(&sim).idle_anim.expect("the yellow anim is attached");
+    let second = shield(&sim)
+        .idle_anim()
+        .expect("the yellow anim is attached");
     assert_ne!(first, second);
-    assert_eq!(shield(&sim).idle_anim_name.as_deref(), Some("IDLE2"));
+    assert_eq!(shield(&sim).idle_anim_name().as_deref(), Some("IDLE2"));
     assert!(sim.substrate.anims.get(first).is_none());
 
     sim.substrate
@@ -587,10 +610,10 @@ fn idle_anim_is_created_switched_and_removed() {
         .shield
         .as_mut()
         .unwrap()
-        .hp = 0;
+        .fill(0);
     tick_world(&mut sim, &rules, 1);
-    assert!(shield(&sim).idle_anim.is_none());
-    assert!(shield(&sim).idle_anim_name.is_none());
+    assert!(shield(&sim).idle_anim().is_none());
+    assert!(shield(&sim).idle_anim_name().is_none());
     assert!(sim.substrate.anims.get(second).is_none());
 }
 
@@ -600,9 +623,8 @@ fn idle_anim_is_created_switched_and_removed() {
 #[test]
 fn removing_a_shield_kills_its_idle_animation() {
     let mut rules = rules("IdleAnim=IDLE", "Shield.RemoveTypes=TestShield");
-    let mut art = crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(
-        "[IDLE]\nRate=100\n",
-    ));
+    let mut art =
+        crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str("[IDLE]\nRate=100\n"));
     art.bind_anim_frame_count_for_test("IDLE", 1);
     rules.replace_art_registry_for_test(art);
     let (mut sim, _) = scene(&rules);
@@ -610,7 +632,7 @@ fn removing_a_shield_kills_its_idle_animation() {
     sim.session.set_map_height_for_test(16);
     sim.session.set_binary_frame_for_test(0);
     tick_world(&mut sim, &rules, 1);
-    let anim = shield(&sim).idle_anim.expect("the idle anim is attached");
+    let anim = shield(&sim).idle_anim().expect("the idle anim is attached");
 
     let warhead = rules.warhead("WH").expect("fixture warhead");
     let scope_depth = sim.object_placement_scope_depth();
@@ -629,7 +651,6 @@ fn removing_a_shield_kills_its_idle_animation() {
         lifecycle_test_events: &mut sim.lifecycle_test_events,
         sounds: &mut sim.sound_events,
         projectiles: &mut sim.projectiles,
-        waves: &mut sim.waves,
         resolved_terrain: &mut sim.map.resolved_terrain,
         shared_cell_dummy: &sim.map.shared_cell_dummy,
         overlay_grid: &mut sim.map.overlay_grid,
@@ -673,7 +694,7 @@ fn idle_anim_offline_and_temporal_actions_hide_it() {
     sim.session.set_binary_frame_for_test(0);
 
     tick_world(&mut sim, &rules, 1);
-    let anim = shield(&sim).idle_anim.expect("the idle anim is attached");
+    let anim = shield(&sim).idle_anim().expect("the idle anim is attached");
 
     sim.substrate
         .entities
@@ -683,9 +704,9 @@ fn idle_anim_offline_and_temporal_actions_hide_it() {
         .shield
         .as_mut()
         .unwrap()
-        .online = false;
+        .go_offline();
     tick_world(&mut sim, &rules, 1);
-    assert!(shield(&sim).idle_anim.is_none());
+    assert!(shield(&sim).idle_anim().is_none());
     assert!(sim.substrate.anims.get(anim).is_none());
 
     sim.substrate
@@ -696,9 +717,9 @@ fn idle_anim_offline_and_temporal_actions_hide_it() {
         .shield
         .as_mut()
         .unwrap()
-        .online = true;
+        .go_online();
     tick_world(&mut sim, &rules, 1);
-    let anim = shield(&sim).idle_anim.expect("online restores the anim");
+    let anim = shield(&sim).idle_anim().expect("online restores the anim");
 
     let ty = rules.shield_type("TestShield").expect("fixture type");
     let mut state = shield(&sim).clone();
@@ -718,7 +739,6 @@ fn idle_anim_offline_and_temporal_actions_hide_it() {
         lifecycle_test_events: &mut sim.lifecycle_test_events,
         sounds: &mut sim.sound_events,
         projectiles: &mut sim.projectiles,
-        waves: &mut sim.waves,
         resolved_terrain: &mut sim.map.resolved_terrain,
         shared_cell_dummy: &sim.map.shared_cell_dummy,
         overlay_grid: &mut sim.map.overlay_grid,
@@ -730,7 +750,7 @@ fn idle_anim_offline_and_temporal_actions_hide_it() {
         power_states: &sim.power_states,
     };
     super::apply_temporal_idle_action(&mut world, ty, &mut state);
-    assert!(state.idle_anim.is_none());
+    assert!(state.idle_anim().is_none());
     assert!(sim.substrate.anims.get(anim).is_none());
 }
 
@@ -770,9 +790,10 @@ fn a_temporal_warhead_still_applies_the_minimum_shield_damage() {
 
 fn conversion_rules(shield_keys: &str) -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(&format!(
-        "[VehicleTypes]\n0=TEST\n1=TEST2\n\
+        "[VehicleTypes]\n0=TEST\n1=TEST2\n2=PLAIN\n\
          [TEST]\nStrength=200\nArmor=heavy\nShieldType=TestShield\n\
          [TEST2]\nStrength=200\nArmor=heavy\nShieldType=NewShield\n\
+         [PLAIN]\nStrength=200\nArmor=heavy\n\
          [ShieldTypes]\n0=TestShield\n1=NewShield\n\
          [TestShield]\nStrength=100\nInitialStrength=100\nArmor=none\n{shield_keys}\n\
          [NewShield]\nStrength=200\nInitialStrength=200\nArmor=none\n"
@@ -785,20 +806,33 @@ fn conversion_rules(shield_keys: &str) -> RuleSet {
 #[test]
 fn a_retype_keeps_points_above_strength_and_restores_an_empty_enabled_by() {
     let rules = conversion_rules("AllowTransfer=no");
-    let old = rules.shield_type("TestShield").expect("fixture old type").clone();
-    let new = rules.shield_type("NewShield").expect("fixture new type").clone();
+    let old = rules
+        .shield_type("TestShield")
+        .expect("fixture old type")
+        .clone();
+    let new = rules
+        .shield_type("NewShield")
+        .expect("fixture new type")
+        .clone();
     let mut state = ShieldState::new(
         "TestShield".to_owned(),
         old.initial_strength(),
         old.strength(),
     );
-    state.hp = 150;
-    state.self_healing_enabled = false;
+    state.fill(150);
+    state.allow_self_healing(false);
 
     state.retype(&old, &new, 0);
 
-    assert_eq!(state.hp, 300, "150/100 becomes 300/200, above Strength=200");
-    assert!(state.self_healing_enabled, "empty EnabledBy sets the flag");
+    assert_eq!(
+        state.hp(),
+        300,
+        "150/100 becomes 300/200, above Strength=200"
+    );
+    assert!(
+        state.self_healing_enabled(),
+        "empty EnabledBy sets the flag"
+    );
 }
 
 /// `ShieldClass::ConvertCheck`: with `AllowTransfer` off, the shield adopts
@@ -816,7 +850,7 @@ fn a_non_transferring_shield_retypes_and_scales_on_conversion() {
         .shield
         .as_mut()
         .unwrap()
-        .hp = 40;
+        .fill(40);
 
     let _ = super::convert_shield_for_type_change(
         &mut sim.substrate.entities,
@@ -846,7 +880,7 @@ fn the_conversion_entry_binds_the_destination_types_shield() {
         .shield
         .as_mut()
         .unwrap()
-        .hp = 40;
+        .fill(40);
     let target = crate::rules::superweapon_type::DeliveryType {
         category: crate::rules::object_type::ObjectCategory::Vehicle,
         id: "TEST2".to_owned(),
@@ -873,7 +907,7 @@ fn sync_shield_to_another_moves_or_retypes_on_the_destination() {
         .shield
         .as_mut()
         .unwrap()
-        .hp = 40;
+        .fill(40);
     super::sync_shield_to_another(
         &mut sim.substrate.entities,
         &sim.interner,
@@ -905,7 +939,7 @@ fn sync_shield_to_another_moves_or_retypes_on_the_destination() {
         .shield
         .as_mut()
         .unwrap()
-        .hp = 40;
+        .fill(40);
     super::sync_shield_to_another(
         &mut sim.substrate.entities,
         &sim.interner,
@@ -941,7 +975,9 @@ fn add_conversion_target(sim: &mut Simulation, id: u64, type_name: &str) {
         .set_for_test(200);
     let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-    status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
 }
 
 /// `AllowTransfer=yes`: the old type survives a type conversion unchanged,
@@ -971,8 +1007,197 @@ fn allow_transfer_keeps_the_old_shield_and_convert_can_override_it() {
     assert_eq!(shield(&sim).type_name(), "NewShield");
 }
 
-/// A destination with no shield type drops the old shield (`ConvertCheck`
-/// case 1), while a transferring shield survives even then.
+/// `ConvertCheck` tests `SelfHealing.EnabledBy` on the type the shield keeps:
+/// an old type with a non-empty list does not inherit the destination's empty
+/// list when `AllowTransfer` keeps it.
+#[test]
+fn allow_transfer_keeps_the_old_types_self_healing_rule() {
+    let rules = conversion_rules("AllowTransfer=yes\nSelfHealing.EnabledBy=GAPOWR");
+    let (mut sim, _) = scene(&rules);
+    let state = sim
+        .substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap();
+    state.fill(40);
+    state.allow_self_healing(false);
+
+    let _ = super::convert_shield_for_type_change(
+        &mut sim.substrate.entities,
+        sim.session.binary_frame() as i32,
+        1,
+        &rules,
+        Some("NewShield"),
+    );
+
+    let converted = shield(&sim);
+    assert_eq!(converted.type_name(), "TestShield");
+    assert_eq!(converted.hp(), 40);
+    assert!(
+        !converted.self_healing_enabled(),
+        "the kept old type still gates self-healing by its EnabledBy list"
+    );
+}
+
+/// A parked shield restored into a different `ShieldType` runs the same
+/// `AllowTransfer.Convert` decision as a direct conversion, including the
+/// kept type's `SelfHealing.EnabledBy` answer.
+#[test]
+fn a_parked_shield_follows_convert_rules_when_restored_into_another_type() {
+    let rules = conversion_rules("AllowTransfer.Convert=yes\nSelfHealing.EnabledBy=GAPOWR");
+    let (mut sim, _) = scene(&rules);
+    let state = sim
+        .substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap();
+    state.fill(40);
+    state.allow_self_healing(false);
+
+    let _ = super::convert_shield_for_type_change(
+        &mut sim.substrate.entities,
+        sim.session.binary_frame() as i32,
+        1,
+        &rules,
+        None,
+    );
+    let _ = super::convert_shield_for_type_change(
+        &mut sim.substrate.entities,
+        sim.session.binary_frame() as i32,
+        1,
+        &rules,
+        Some("NewShield"),
+    );
+
+    let restored = shield(&sim);
+    assert_eq!(restored.type_name(), "TestShield");
+    assert_eq!(restored.hp(), 40);
+    assert!(!restored.self_healing_enabled());
+
+    let rules = conversion_rules("AllowTransfer.Convert=no");
+    let (mut sim, _) = scene(&rules);
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .fill(40);
+    let _ = super::convert_shield_for_type_change(
+        &mut sim.substrate.entities,
+        sim.session.binary_frame() as i32,
+        1,
+        &rules,
+        None,
+    );
+    let _ = super::convert_shield_for_type_change(
+        &mut sim.substrate.entities,
+        sim.session.binary_frame() as i32,
+        1,
+        &rules,
+        Some("NewShield"),
+    );
+    let restored = shield(&sim);
+    assert_eq!(restored.type_name(), "NewShield");
+    assert_eq!(restored.hp(), 80, "40/100 becomes 80/200");
+}
+
+/// A missing destination or an unknown old type returns before consuming the
+/// source shield.
+#[test]
+fn sync_shield_to_another_validates_before_consuming_the_source_shield() {
+    let rules = conversion_rules("AllowTransfer=yes");
+    let (mut sim, _) = scene(&rules);
+    add_conversion_target(&mut sim, 2, "TEST2");
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .fill(40);
+
+    super::sync_shield_to_another(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.session.binary_frame() as i32,
+        1,
+        99,
+        &rules,
+    );
+    let source = sim
+        .substrate
+        .entities
+        .get(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_ref()
+        .expect("source shield stays intact when the destination is missing");
+    assert_eq!(source.type_name(), "TestShield");
+    assert_eq!(source.hp(), 40);
+    assert!(
+        sim.substrate
+            .entities
+            .get(2)
+            .unwrap()
+            .seldom
+            .shield
+            .is_none(),
+        "destination keeps no partial shield"
+    );
+
+    sim.substrate.entities.get_mut(1).unwrap().seldom.shield = Some(Box::new(ShieldState::new(
+        "GoneShield".to_owned(),
+        100,
+        100,
+    )));
+    super::sync_shield_to_another(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.session.binary_frame() as i32,
+        1,
+        2,
+        &rules,
+    );
+
+    let source = sim
+        .substrate
+        .entities
+        .get(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_ref()
+        .expect("source shield stays intact when its old type is unknown");
+    assert_eq!(source.type_name(), "GoneShield");
+    assert_eq!(source.hp(), 100);
+    assert!(
+        sim.substrate
+            .entities
+            .get(2)
+            .unwrap()
+            .seldom
+            .shield
+            .is_none(),
+        "destination keeps no partial shield"
+    );
+}
+
+/// A destination with no shield type parks the old shield
+/// (`ConvertCheck` case 1), while a transferring shield survives even then.
 #[test]
 fn a_destination_without_a_shield_removes_a_non_transferring_shield() {
     let rules = RuleSet::from_ini(&IniFile::from_str(
@@ -1000,4 +1225,348 @@ fn a_destination_without_a_shield_removes_a_non_transferring_shield() {
             .shield
             .is_none()
     );
+    let parked = sim
+        .substrate
+        .entities
+        .get(1)
+        .unwrap()
+        .seldom
+        .saved_shield
+        .as_ref()
+        .expect("the shield is parked while the type has none");
+    assert_eq!(parked.type_name(), "TestShield");
+    assert_eq!(parked.hp(), 100);
+
+    let _ = super::convert_shield_for_type_change(
+        &mut sim.substrate.entities,
+        sim.session.binary_frame() as i32,
+        1,
+        &rules,
+        Some("TestShield"),
+    );
+    assert_eq!(shield(&sim).type_name(), "TestShield");
+    assert_eq!(shield(&sim).hp(), 100);
+    assert!(
+        sim.substrate
+            .entities
+            .get(1)
+            .unwrap()
+            .seldom
+            .saved_shield
+            .is_none()
+    );
+}
+
+/// Phobos healing target evaluation (`HealthRatio_Wrapper` / AresScheme):
+/// a negative-damage weapon treats a full-health unit whose active shield is
+/// damaged as healable, unless the warhead penetrates shields.
+#[test]
+fn negative_damage_fire_error_sees_a_damaged_unpenetrated_shield() {
+    use crate::sim::combat::fire_error::FireError;
+    use crate::sim::combat::fire_error_world::FireSubject;
+
+    let heal_rules = |warhead_keys: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[VehicleTypes]\n0=MEDV\n1=TANK\n\
+             [MEDV]\nStrength=300\nArmor=heavy\nPrimary=Mend\n\
+             [TANK]\nStrength=300\nArmor=heavy\nShieldType=TestShield\n\
+             [ShieldTypes]\n0=TestShield\n\
+             [TestShield]\nStrength=100\nInitialStrength=100\nArmor=none\n\
+             [Mend]\nDamage=-50\nROF=30\nRange=6\nWarhead=HealWH\nOmniFire=yes\n\
+             [HealWH]\nCellSpread=0\nPercentAtMax=1\n{VERSES}\n{warhead_keys}\n"
+        )))
+        .expect("heal fixture rules")
+    };
+    let scene = |rules: &RuleSet| {
+        let mut sim = Simulation::with_seed(1);
+        let firer = sim
+            .spawn_object("MEDV", "Neutral", 10, 10, 0, rules)
+            .expect("firer");
+        let target = sim
+            .spawn_object("TANK", "Neutral", 11, 10, 0, rules)
+            .expect("target");
+        for id in [firer, target] {
+            if let Some((_, mut hot)) = sim.substrate.entities.hot_slot_mut_for_test(id) {
+                hot.health_mut().set_for_test(300);
+                hot.status_mut()
+                    .lifecycle_mut_for_test()
+                    .set_in_limbo_for_test(false);
+            }
+        }
+        (sim, firer, target)
+    };
+    let error = |sim: &Simulation, rules: &RuleSet, firer: u64, target: u64| {
+        FireSubject {
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            spawn_managers: &sim.substrate.spawn_managers,
+            bombs: &sim.bombs,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
+            rules,
+            fog: None,
+            firer: sim.substrate.entities.get(firer).unwrap(),
+            obj: rules.object("MEDV").unwrap(),
+            target: Some(crate::sim::combat::TargetKind::Entity(target)),
+            weapon_index: 0,
+        }
+        .fire_error(true)
+    };
+
+    let rules = heal_rules("");
+    let (mut sim, firer, target) = scene(&rules);
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(target)
+            .unwrap()
+            .seldom
+            .shield
+            .as_ref()
+            .expect("spawn binds ShieldType")
+            .type_name(),
+        "TestShield"
+    );
+    assert_eq!(
+        error(&sim, &rules, firer, target),
+        FireError::Illegal,
+        "a full-health target with a full shield is not a heal target"
+    );
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .fill(50);
+    assert_ne!(
+        error(&sim, &rules, firer, target),
+        FireError::Illegal,
+        "the damaged shield makes the full-health target healable"
+    );
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .fill(0);
+    assert_eq!(
+        error(&sim, &rules, firer, target),
+        FireError::Illegal,
+        "a broken shield no longer counts"
+    );
+
+    let pen_rules = heal_rules("Shield.Penetrate=yes");
+    let (mut sim, firer, target) = scene(&pen_rules);
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .fill(50);
+    assert_eq!(
+        error(&sim, &pen_rules, firer, target),
+        FireError::Illegal,
+        "Shield.Penetrate skips the shield health check"
+    );
+
+    use crate::sim::world::HealArmKeys;
+    use crate::sim::world::UnitRepairAction;
+    use crate::sim::world::world_orders::unit_repair_action;
+    let repair_action = |sim: &Simulation, rules: &RuleSet, actor: u64, target: u64| {
+        unit_repair_action(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            actor,
+            target,
+            sim.interner.get("Neutral").expect("Neutral house"),
+            HealArmKeys::default(),
+            rules,
+        )
+    };
+    let (mut sim, firer, target) = scene(&rules);
+    let neutral = sim.interner.intern("Neutral");
+    sim.houses_mut_for_test()
+        .register(crate::sim::house_state::HouseState::new(
+            neutral, 0, None, true, 0, 10,
+        ));
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(neutral));
+    assert_eq!(
+        repair_action(&sim, &rules, firer, target),
+        None,
+        "a full-health, full-shield ally is not a repair target"
+    );
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .fill(50);
+    assert_eq!(
+        repair_action(&sim, &rules, firer, target),
+        Some(UnitRepairAction::Repair),
+        "a damaged shield makes a full-health ally a repair target"
+    );
+    let (mut sim, firer, target) = scene(&pen_rules);
+    let neutral = sim.interner.intern("Neutral");
+    sim.houses_mut_for_test()
+        .register(crate::sim::house_state::HouseState::new(
+            neutral, 0, None, true, 0, 10,
+        ));
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(neutral));
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .fill(50);
+    assert_eq!(
+        repair_action(&sim, &pen_rules, firer, target),
+        None,
+        "Shield.Penetrate repairs by hull health only"
+    );
+}
+
+/// Phobos `ShieldClass::SyncShieldToAnother` evaluates
+/// `AllowTransfer.Get(Attached)` on the receiving shield before copying the
+/// source's `Attached`: a fresh receiver defaults to `Attached=false`, so an
+/// attached source retypes by default, while an existing attached receiver
+/// keeps the source type with the same `AllowTransfer` default.
+#[test]
+fn sync_shield_to_another_reads_the_receiving_shields_attached_flag() {
+    let rules = conversion_rules("");
+    let attach_source = |sim: &mut Simulation| {
+        let old_ty = rules.shield_type("TestShield").unwrap();
+        let mut attached = ShieldState::new_attached(
+            "TestShield".to_owned(),
+            old_ty.initial_strength(),
+            old_ty.strength(),
+        );
+        attached.fill(40);
+        sim.substrate.entities.get_mut(1).unwrap().seldom.shield = Some(Box::new(attached));
+    };
+
+    let (mut sim, _) = scene(&rules);
+    attach_source(&mut sim);
+    add_conversion_target(&mut sim, 2, "TEST2");
+    super::sync_shield_to_another(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.session.binary_frame() as i32,
+        1,
+        2,
+        &rules,
+    );
+    let destination = sim
+        .substrate
+        .entities
+        .get(2)
+        .unwrap()
+        .seldom
+        .shield
+        .as_ref()
+        .expect("the attached source retypes onto a fresh receiver");
+    assert_eq!(destination.type_name(), "NewShield");
+    assert_eq!(destination.hp(), 80, "40/100 becomes 80/200");
+    assert!(
+        destination.is_attached(),
+        "the converted shield copies the source's Attached afterward"
+    );
+
+    let (mut sim, _) = scene(&rules);
+    attach_source(&mut sim);
+    add_conversion_target(&mut sim, 2, "TEST2");
+    let new_ty = rules.shield_type("NewShield").unwrap();
+    sim.substrate.entities.get_mut(2).unwrap().seldom.shield =
+        Some(Box::new(ShieldState::new_attached(
+            "NewShield".to_owned(),
+            new_ty.initial_strength(),
+            new_ty.strength(),
+        )));
+    super::sync_shield_to_another(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.session.binary_frame() as i32,
+        1,
+        2,
+        &rules,
+    );
+    let destination = sim
+        .substrate
+        .entities
+        .get(2)
+        .unwrap()
+        .seldom
+        .shield
+        .as_ref()
+        .expect("an attached receiver keeps the source shield type");
+    assert_eq!(destination.type_name(), "TestShield");
+    assert_eq!(destination.hp(), 40);
+    assert!(destination.is_attached());
+}
+
+/// Production conversion path: converting to a type with no `ShieldType=`
+/// keeps the original shield parked until a later conversion restores it.
+#[test]
+fn production_conversion_parks_the_shield_across_a_shieldless_type() {
+    let rules = conversion_rules("AllowTransfer=no");
+    let (mut sim, _) = scene(&rules);
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .seldom
+        .shield
+        .as_mut()
+        .unwrap()
+        .fill(40);
+    let plain = crate::rules::superweapon_type::DeliveryType {
+        category: crate::rules::object_type::ObjectCategory::Vehicle,
+        id: "PLAIN".to_owned(),
+    };
+    assert!(sim.convert_techno_type(1, &plain, &rules, &mut FrameEffects::default()));
+    let entity = sim.substrate.entities.get(1).unwrap();
+    assert!(entity.seldom.shield.is_none());
+    assert_eq!(
+        entity.seldom.saved_shield.as_deref().map(ShieldState::hp),
+        Some(40)
+    );
+    let back = crate::rules::superweapon_type::DeliveryType {
+        category: crate::rules::object_type::ObjectCategory::Vehicle,
+        id: "TEST".to_owned(),
+    };
+    assert!(sim.convert_techno_type(1, &back, &rules, &mut FrameEffects::default()));
+    assert_eq!(shield(&sim).type_name(), "TestShield");
+    assert_eq!(shield(&sim).hp(), 40);
 }

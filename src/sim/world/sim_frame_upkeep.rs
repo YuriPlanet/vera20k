@@ -46,30 +46,17 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::vision::RevealViewers;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::DiscoveryFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::gated::HouseAiActivationOrderTestTrace;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::shroud_refresh::house_maps;
 use crate::sim::world::shroud_refresh::refresh_sight_sources;
-use crate::sim::world::shroud_refresh::reset_shroud_for_owner;
-use crate::sim::world::shroud_refresh::reveal_map_for_owner;
 use crate::sim::world::sim_house_ownership::building_services_require_discovery;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_map_services::trace_house_ai_activation_order;
-
-impl Simulation {
-    pub(crate) fn default_vision_range_for_category(category: EntityCategory) -> u16 {
-        match category {
-            EntityCategory::Infantry => 5,
-            EntityCategory::Unit => 6,
-            EntityCategory::Aircraft => 8,
-            EntityCategory::Structure => 7,
-        }
-    }
-}
 
 /// Find whether this House has a native-eligible SpySat provider. This is
 /// the House-rung edge detector; consumers read the persisted house latch.
@@ -152,50 +139,25 @@ pub(super) fn assess_house_spy_sat(
         rules,
     );
     if houses[&owner].spy_sat_active() != active {
-        //509064/509012 call Map while577A still has its OLD value.
-        if active {
-            reveal_map_for_owner(
-                playfield_bounds,
-                playfield_size_height,
-                object_placement_scope_depth,
-                substrate,
-                interner,
-                session,
-                fog,
-                alliances,
-                houses,
-                reveal_viewers,
-                path_grid_slot,
-                resolved_terrain,
-                native_allocated_cell_cursor_slot,
-                dirty_cells,
-                power_states,
-                triggers,
-                owner,
-                rules,
-            );
-        } else {
-            reset_shroud_for_owner(
-                playfield_bounds,
-                playfield_size_height,
-                object_placement_scope_depth,
-                substrate,
-                interner,
-                session,
-                fog,
-                alliances,
-                houses,
-                reveal_viewers,
-                path_grid_slot,
-                resolved_terrain,
-                native_allocated_cell_cursor_slot,
-                dirty_cells,
-                power_states,
-                triggers,
-                owner,
-                rules,
-            );
-        }
+        house_maps(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            session,
+            fog,
+            alliances,
+            houses,
+            reveal_viewers,
+            path_grid_slot,
+            resolved_terrain,
+            native_allocated_cell_cursor_slot,
+            dirty_cells,
+            power_states,
+            triggers,
+        )
+        .set_explored(owner, active, rules);
         if let Some(house) = houses.get_mut(&owner) {
             house.record_spy_sat(active);
             // House509069/509017 stores577A after the Map callback;
@@ -484,8 +446,7 @@ impl Simulation {
             // The visit is the Selling mission's handler; Assign_Mission
             // (which Selling does not refuse) can end it early.
             if !entity.building_down(hot_mission)
-                || hot_mission.current().known()
-                    != Some(crate::sim::mission::MissionType::Selling)
+                || hot_mission.current().known() != Some(crate::sim::mission::MissionType::Selling)
                 || entity.ai_frozen(hot_status)
                 || !entity.is_ai_alive_with(hot_status, hot.health())
                 || hot_status.in_limbo()
@@ -563,7 +524,6 @@ pub(crate) fn spawn_wakes_for_frame(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
@@ -580,6 +540,9 @@ pub(crate) fn spawn_wakes_for_frame(
     let Some(terrain) = resolved_terrain.as_ref() else {
         return;
     };
+    if !terrain.has_water() {
+        return;
+    }
     let binary_frame = session.binary_frame();
     let rules_context = crate::sim::movement::SpeedRules::new(rules, &*interner, houses);
     let water_land = crate::rules::terrain_rules::LandType::Water.as_index();
@@ -596,7 +559,7 @@ pub(crate) fn spawn_wakes_for_frame(
             let entity = slot.entity()?;
             // Check cell water and bridge before loading ObjectType or
             // evaluating locomotor speed: 99%+ of ground units are on land.
-            if entity.sinking.is_active()
+            if entity.sinking().is_active()
                 || terrain
                     .cell(entity.position.rx(), entity.position.ry())
                     .is_none_or(|cell| cell.land_type != water_land)
@@ -653,7 +616,6 @@ pub(crate) fn spawn_wakes_for_frame(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             resolved_terrain,
             shared_cell_dummy,
             overlay_grid,
@@ -663,6 +625,7 @@ pub(crate) fn spawn_wakes_for_frame(
             rules,
             descriptor,
             world,
+            Some(houses),
         ) {
             log::debug!("wake [{name}] did not construct: {error}");
         }
@@ -702,6 +665,13 @@ impl Simulation {
     /// fixed frame count, so the same commands always hash the same frames.
     pub fn hash_state_every(&mut self, frames: std::num::NonZeroU64) {
         hash_state_every(&mut self.state_hash_interval, frames)
+    }
+
+    /// Skip periodic full-world replay hashing until [`Self::hash_state_every`]
+    /// is called again, while keeping terminal-frame hashes and multiplayer
+    /// checksums intact (used while a live watcher fast-forwards through history).
+    pub fn skip_periodic_state_hashing(&mut self) {
+        self.state_hash_interval = None;
     }
 }
 
@@ -744,6 +714,16 @@ impl Simulation {
     /// The telemetry build and the in-game performance panel turn it on.
     pub fn set_frame_profiling(&mut self, enabled: bool) {
         set_frame_profiling(&mut self.frame_profiling, &mut self.frame_profile, enabled)
+    }
+
+    /// Install the client's current tactical battlefield rectangle for
+    /// presentation-only detonation gates. The app replaces it before each
+    /// tick; `None` (headless simulation) treats every point as visible.
+    pub fn publish_local_tactical_view(
+        &mut self,
+        view: Option<crate::sim::combat::LocalTacticalView>,
+    ) {
+        self.local_tactical_view = view;
     }
 }
 

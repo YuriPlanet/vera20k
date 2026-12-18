@@ -31,6 +31,25 @@ pub enum CombatLightRequest {
     },
 }
 
+impl CombatLightRequest {
+    /// Phobos `DoFlash_CombatLightOptions` (`Misc/Hooks.LightEffects.cpp`,
+    /// hook `0x48A62E`): with the Phobos switch on, every flash that carries a
+    /// warhead consumes one `Randomizer::Global` draw (`main_rng`, the process
+    /// Main cell) before anything else in the hook; the flash is skipped when
+    /// `CombatLightChance < rolled double`. Default 1.0 still consumes the
+    /// draw. Without Phobos, or for a null warhead, the hook does not draw.
+    pub fn phobos_flash_chance_passes(
+        phobos: bool,
+        warhead: Option<&crate::rules::warhead_type::WarheadType>,
+        main_rng: &mut crate::sim::rng::SimRng,
+    ) -> bool {
+        let (true, Some(warhead)) = (phobos, warhead) else {
+            return true;
+        };
+        !(warhead.combat_light_chance() < main_rng.random_double())
+    }
+}
+
 /// One projectile detonation's screen-shake writes, in X-then-Y order.
 /// `None` leaves that axis' prior value untouched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +57,10 @@ pub struct ScreenShakeUpdate {
     pub x: Option<i32>,
     pub y: Option<i32>,
 }
+
+// Shared geometry for local screen shake and drawing. The viewport stays
+// outside the saved and synchronized simulation.
+pub use crate::util::rect::LocalTacticalView;
 
 /// Which weapon slot a unit is using for an engagement.
 ///
@@ -85,13 +108,18 @@ pub struct BerserkState {
 }
 
 impl BerserkState {
+    /// Not berserk, with no time left. Equal to the `Default` value.
+    pub const CALM: Self = Self {
+        active: false,
+        timer: 0,
+    };
+
     /// The object is berserk.
     pub const fn is_active(self) -> bool {
         self.active
     }
 
     /// The time left.
-    #[cfg(any(test, feature = "test-support"))]
     pub const fn timer(self) -> i32 {
         self.timer
     }
@@ -119,6 +147,17 @@ impl BerserkState {
     pub fn start(&mut self, time: i32) -> bool {
         self.timer = time;
         !std::mem::replace(&mut self.active, true)
+    }
+
+    /// Phobos Psychedelic transition write: install the combined `duration`;
+    /// `activates` is true when the hook resumes the stock active/team/target
+    /// block (`duration > 0`). A zero/negative Phobos result writes the timer
+    /// and jumps past `0x701D71..0x701DB9`, leaving `active` untouched.
+    pub fn apply_psychedelic(&mut self, duration: i32, activates: bool) {
+        self.timer = duration;
+        if activates {
+            self.active = true;
+        }
     }
 
     /// Advance the per-frame berserk countdown; returns true when it expires.
@@ -257,7 +296,14 @@ impl RetargetAfterStop {
     }
 }
 
-/// Per-entity recruitment flags, archive target, and base-defense response cooldown.
+/// Persistent TechnoClass state used by the active House base-defence
+/// responder. The two recruitment admission bytes are constructor-true; an
+/// authored object's scenario line ([`Self::author_recruitable`]) and
+/// `TeamClass::Add_Member` ([`Self::set_team_recruitable`]) write them. The
+/// cooldown starts only when the assigned sum strictly exceeds the budget: an
+/// assignment overshoot, or a scan whose engaged defenders left it negative. The
+/// ArchiveTarget (`+0x218`) stored here is the general Techno field, which
+/// responders, miners, the slave manager and the rally click all write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct BaseDefenseResponseState {
     recruitable_a: bool,

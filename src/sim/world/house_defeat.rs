@@ -717,7 +717,7 @@ fn house_holds_nothing(
                     .is_some_and(|(entity, status)| {
                         entity.category() == category
                             && entity.owner() == owner
-                            && (!status.in_limbo() || entity.parasite.class().is_some())
+                            && (!status.in_limbo() || entity.parasite().class().is_some())
                     })
             })
         },
@@ -1253,11 +1253,12 @@ fn publish_accepted_house_outcome(
             },
         ]);
     }
-    // VERA watching: on the observer's sidebar a watcher takes no side,
-    // so the House it stands in has no verdict to say to it.
+    // Observer Mode (live watch or replay) takes no side, so the House it
+    // stands in has no personal victory or defeat voice line to speak.
     if (kind == crate::sim::house_state::HouseOutcomeKind::Defeat
         && session.is_observer_house(owner))
         || session.watcher_observes()
+        || session.replay_observer()
     {
         return;
     }
@@ -1501,7 +1502,6 @@ impl Simulation {
             let id = self.substrate.entities.techno_registry_at(ordinal).unwrap();
             if !blown_up_with(
                 &mut self.substrate.entities,
-                &mut self.substrate.capture_managers,
                 &self.interner,
                 &self.houses,
                 id,
@@ -1533,7 +1533,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(id)
-                .and_then(|entity| entity.temporal.chain_head())
+                .and_then(|entity| entity.temporal().chain_head())
             {
                 temporal_release_chain_no_idle(&mut self.substrate, head, rules, frame_effects);
                 self.apply_call_follow_ups(rules, frame_effects);
@@ -1666,7 +1666,6 @@ impl Simulation {
 /// a Civilian-side original owner and escape this sweep.
 fn blown_up_with(
     entities: &mut EntityStore,
-    capture_managers: &mut crate::sim::capture_manager::CaptureManagerStore,
     interner: &StringInterner,
     houses: &Houses,
     id: u64,
@@ -1710,15 +1709,7 @@ fn blown_up_with(
     if owner == house {
         return true;
     }
-    !set_original_owner_to_civilian(
-        entities,
-        capture_managers,
-        interner,
-        houses,
-        controller,
-        id,
-        rules,
-    )
+    !set_original_owner_to_civilian(entities, interner, houses, controller, id, rules)
 }
 
 /// TechnoGetOriginalOwner70F820: MindControlledBy's CaptureManager is
@@ -1821,7 +1812,7 @@ pub(crate) fn civilian_side_house_in_pass(
     let memo = &*civilian_house_memo;
     if let Some((_, house)) = memo.answer.filter(|&(walked, _)| walked == key) {
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || house == civilian_side_house(interner, houses, rules),
             "the remembered Civilian-side house is current"
         );
@@ -1881,7 +1872,6 @@ pub(crate) fn house_kind(
 /// the controller's manager. False when no such house exists.
 fn set_original_owner_to_civilian(
     entities: &mut EntityStore,
-    capture_managers: &mut crate::sim::capture_manager::CaptureManagerStore,
     interner: &StringInterner,
     houses: &Houses,
     controller: u64,
@@ -1891,12 +1881,7 @@ fn set_original_owner_to_civilian(
     let Some(civilian) = civilian_side_house(interner, houses, rules) else {
         return false;
     };
-    if capture_managers.get(controller).is_none()
-        && let Some(entity) = entities.get(controller)
-    {
-        capture_managers.import_cache(entity, controller);
-    }
-    capture_managers.update(entities, controller, |manager| {
+    entities.update_capture_manager(controller, |manager| {
         manager.set_original_owner(victim, civilian);
     });
     true

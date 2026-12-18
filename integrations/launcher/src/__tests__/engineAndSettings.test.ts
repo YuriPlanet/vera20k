@@ -31,6 +31,21 @@ afterEach(() => {
 });
 
 describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => {
+  it('saves opt-in launcher reporting independently of automatic checks', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.openAccountModal('launcher');
+    const toggle = document.querySelector<HTMLInputElement>('#ln-launcher-counts')!;
+    expect(toggle.checked).toBe(false);
+    for (const enabled of [true, false]) {
+      toggle.click();
+      await flushAsync();
+      expect(app.state.engine.shareLauncherCounts).toBe(enabled);
+      expect(mocks.saveConfig).toHaveBeenLastCalledWith(
+        expect.objectContaining({ shareLauncherCounts: enabled, autoCheckUpdates: true })
+      );
+    }
+  });
+
   it('scales smoothly from a maximized window into fullscreen and through 4K', () => {
     expect(launcherViewportScale(1024, 680)).toBe(1);
     expect(launcherViewportScale(3440, 720)).toBe(1);

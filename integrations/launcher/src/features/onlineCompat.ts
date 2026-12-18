@@ -1,4 +1,5 @@
 import type { ProbeResult } from '../backend/tauriBridge';
+import type { RoomAiSeatMetadata, RoomBotSeat } from '../state/catalog';
 
 /**
  * All 30 selectable player colors in VERA20k (`docs/en/skirmish-colors.md`):
@@ -759,4 +760,220 @@ export async function computeStagingDigestHex(startStaging: unknown): Promise<st
       .join('');
   }
   return '';
+}
+
+const KNOWN_BOOLEAN_HOST_RULES = new Set([
+  'unit_rebalance',
+  'fix_original_bugs',
+  'retail_pathfinding',
+  'automation_allowed',
+]);
+
+/**
+ * Extracts active `launch.options.host_rules` entries that the Desktop Launcher does not
+ * directly edit so host handover and subsequent host publishes keep them intact.
+ * Whitelists known `HostRules` schema fields (because the engine uses `deny_unknown_fields`)
+ * and omits retired `personal_rules` and default/inactive values (`false`, `0`, `null`).
+ */
+export function extractPreservedHostRules(prevHostRules: unknown): Record<string, unknown> {
+  if (!prevHostRules || typeof prevHostRules !== 'object' || Array.isArray(prevHostRules)) {
+    return {};
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(prevHostRules as Record<string, unknown>)) {
+    if (KNOWN_BOOLEAN_HOST_RULES.has(key)) {
+      if (value === true) out[key] = true;
+      continue;
+    }
+    if (key === 'wasm_budget') {
+      if (typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 0xffff_ffff) {
+        out[key] = value;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Clears preserved unmodeled room rules and options from a cached `hostOptions` snapshot
+ * when the host explicitly clicks Reset Rules, while keeping map metadata intact.
+ */
+export function stripPreservedHostOptionsForReset(
+  prevHostOptions: Record<string, unknown> | null
+): Record<string, unknown> | null {
+  if (!prevHostOptions) return null;
+  const next: Record<string, unknown> = { ...prevHostOptions };
+  delete next.auto_ready;
+  delete next.cooperative_difficulty;
+  if (next.launch && typeof next.launch === 'object' && !Array.isArray(next.launch)) {
+    const nextLaunch: Record<string, unknown> = { ...(next.launch as Record<string, unknown>) };
+    if (nextLaunch.options && typeof nextLaunch.options === 'object' && !Array.isArray(nextLaunch.options)) {
+      const nextOpts: Record<string, unknown> = { ...(nextLaunch.options as Record<string, unknown>) };
+      delete nextOpts.host_rules;
+      delete nextOpts.shroud;
+      delete nextOpts.tiberium_grows;
+      delete nextOpts.default_ai_difficulty;
+      nextLaunch.options = nextOpts;
+    }
+    next.launch = nextLaunch;
+  }
+  return next;
+}
+
+const BOT_FILE_NAME_MAX_BYTES = 64;
+const BOT_SHA256_RE = /^[0-9a-f]{64}$/;
+const BOT_FILE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._ -]*\.wasm$/i;
+
+export function isValidBotFileName(name: string): boolean {
+  return (
+    name.length > '.wasm'.length &&
+    name.length <= BOT_FILE_NAME_MAX_BYTES &&
+    BOT_FILE_NAME_RE.test(name)
+  );
+}
+
+export function isValidBotSha256(digest: string): boolean {
+  return BOT_SHA256_RE.test(digest);
+}
+
+function parseSlotIndexSet(raw: unknown): Set<number> {
+  const out = new Set<number>();
+  if (!Array.isArray(raw)) return out;
+  for (const item of raw) {
+    if (typeof item === 'number' && Number.isInteger(item) && item >= 0 && item <= 255) {
+      out.add(item);
+    }
+  }
+  return out;
+}
+
+export function cloneAiSeatMetadata(meta?: RoomAiSeatMetadata): RoomAiSeatMetadata | undefined {
+  if (!meta) return undefined;
+  const out: RoomAiSeatMetadata = {};
+  if (meta.modAi) out.modAi = true;
+  if (meta.originalAi) out.originalAi = true;
+  if (meta.legacyCommander) out.legacyCommander = true;
+  if (meta.previousVera) out.previousVera = true;
+  if (meta.botSeat && !meta.modAi) {
+    out.botSeat = { file: meta.botSeat.file, sha256: meta.botSeat.sha256 };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * Extracts per-AI-seat controller overrides and Wasm bot assignments from a wire `launch` object,
+ * indexed by each opponent's wire `raw_slot_index`.
+ */
+export function extractAiSeatMetadataBySlot(
+  launch: Record<string, unknown>
+): Map<number, RoomAiSeatMetadata> {
+  const modAiSlots = parseSlotIndexSet(launch.mod_ai_slots);
+  const originalAiSlots = parseSlotIndexSet(launch.original_ai_slots);
+  const legacyCommanderSlots = parseSlotIndexSet(launch.legacy_commander_slots);
+  const previousVeraSlots = parseSlotIndexSet(launch.previous_vera_slots);
+  const botSeatsBySlot = new Map<number, RoomBotSeat>();
+  if (Array.isArray(launch.bot_seats)) {
+    for (const raw of launch.bot_seats) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const entry = raw as Record<string, unknown>;
+      const slot = entry.raw_slot_index;
+      const file = entry.file;
+      const sha256 = entry.sha256;
+      if (
+        typeof slot !== 'number' ||
+        !Number.isInteger(slot) ||
+        slot < 0 ||
+        slot > 255 ||
+        typeof file !== 'string' ||
+        typeof sha256 !== 'string' ||
+        !isValidBotFileName(file) ||
+        !isValidBotSha256(sha256) ||
+        modAiSlots.has(slot) ||
+        botSeatsBySlot.has(slot)
+      ) {
+        continue;
+      }
+      botSeatsBySlot.set(slot, { file, sha256 });
+    }
+  }
+
+  const allSlots = new Set<number>([
+    ...modAiSlots,
+    ...originalAiSlots,
+    ...legacyCommanderSlots,
+    ...previousVeraSlots,
+    ...botSeatsBySlot.keys(),
+  ]);
+  const out = new Map<number, RoomAiSeatMetadata>();
+  for (const slot of allSlots) {
+    const meta: RoomAiSeatMetadata = {};
+    if (modAiSlots.has(slot)) meta.modAi = true;
+    if (originalAiSlots.has(slot)) meta.originalAi = true;
+    if (legacyCommanderSlots.has(slot)) meta.legacyCommander = true;
+    if (previousVeraSlots.has(slot)) meta.previousVera = true;
+    const botSeat = botSeatsBySlot.get(slot);
+    if (botSeat && !meta.modAi) meta.botSeat = botSeat;
+    if (Object.keys(meta).length > 0) out.set(slot, meta);
+  }
+  return out;
+}
+
+export interface WireBotSeat {
+  raw_slot_index: number;
+  file: string;
+  sha256: string;
+}
+
+export interface LaunchAiControllerWireFields {
+  mod_ai_slots?: number[];
+  original_ai_slots?: number[];
+  legacy_commander_slots?: number[];
+  previous_vera_slots?: number[];
+  bot_seats?: WireBotSeat[];
+}
+
+/**
+ * Re-indexes preserved AI controller overrides and Wasm bot seats to match each AI opponent's
+ * current `raw_slot_index` (`firstAiSlotIndex + i`), omitting empty arrays.
+ */
+export function buildLaunchAiControllerFields(
+  aiSeats: readonly { aiMetadata?: RoomAiSeatMetadata }[],
+  firstAiSlotIndex: number
+): LaunchAiControllerWireFields {
+  const modAiSlots: number[] = [];
+  const originalAiSlots: number[] = [];
+  const legacyCommanderSlots: number[] = [];
+  const previousVeraSlots: number[] = [];
+  const botSeats: WireBotSeat[] = [];
+
+  aiSeats.forEach((seat, i) => {
+    const meta = seat.aiMetadata;
+    if (!meta) return;
+    const rawSlotIndex = firstAiSlotIndex + i;
+    if (rawSlotIndex < 0 || rawSlotIndex > 255) return;
+    if (meta.modAi) modAiSlots.push(rawSlotIndex);
+    if (meta.originalAi) originalAiSlots.push(rawSlotIndex);
+    if (meta.legacyCommander) legacyCommanderSlots.push(rawSlotIndex);
+    if (meta.previousVera) previousVeraSlots.push(rawSlotIndex);
+    if (
+      meta.botSeat &&
+      !meta.modAi &&
+      isValidBotFileName(meta.botSeat.file) &&
+      isValidBotSha256(meta.botSeat.sha256)
+    ) {
+      botSeats.push({
+        raw_slot_index: rawSlotIndex,
+        file: meta.botSeat.file,
+        sha256: meta.botSeat.sha256,
+      });
+    }
+  });
+
+  const out: LaunchAiControllerWireFields = {};
+  if (modAiSlots.length > 0) out.mod_ai_slots = modAiSlots;
+  if (originalAiSlots.length > 0) out.original_ai_slots = originalAiSlots;
+  if (legacyCommanderSlots.length > 0) out.legacy_commander_slots = legacyCommanderSlots;
+  if (previousVeraSlots.length > 0) out.previous_vera_slots = previousVeraSlots;
+  if (botSeats.length > 0) out.bot_seats = botSeats;
+  return out;
 }

@@ -5,6 +5,7 @@
 //! comparisons exercise the production shared tail, not shot admission,
 //! Bullet destruction, bomb attachment or the complete native Logic walk.
 
+use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
@@ -107,10 +108,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
             assert_eq!(before["burst"], 0);
             assert_eq!(before["scan"], 0);
             assert_eq!(before["nav_queue_count"], 0);
-            let status = sim
-                .entities_mut_for_test()
-                .status_mut_for_test(id)
-                .unwrap();
+            let status = sim.entities_mut_for_test().status_mut_for_test(id).unwrap();
             status
                 .lifecycle_mut_for_test()
                 .set_object_alive_for_test(integer(&before["alive"]) != 0);
@@ -459,4 +457,219 @@ fn fire_once_tail_matches_12_original_retained_state_and_rng_boundaries() {
         compared += 1;
     }
     assert_eq!(compared, 12);
+}
+
+/// Phobos `FireOnce.ResetSequence=no` (`0x6FF905` -> `0x51B20E`): a
+/// team-attached infantryman's `FireOnce` shot clears its target without
+/// `Do_Action` resetting `Doing`, while the stock value, a Phobos game with a
+/// non-team infantryman and stock play keep the original reset.
+#[test]
+fn phobos_fire_once_reset_sequence_skips_the_infantry_do_action() {
+    let Some(rules) = crate::test_fixture::once_per_process("phobos fireonce reset rules", || {
+        let (ini, art) = crate::rules::retail_ini_fixture::retail_rules_and_art()?;
+        let mut layers = crate::rules::native_processing::RulesLayerStack::new(ini);
+        layers.push(
+            crate::rules::native_processing::RulesLayerKind::Scenario,
+            IniFile::from_str("[General]\nAircraftWeapon.KickOutPassengers=yes\n"),
+        );
+        let mut rules =
+            RuleSet::from_processed_rules(&layers.process_with_fixed_art(&art).unwrap()).unwrap();
+        rules.install_art_data(crate::rules::retail_ini_fixture::art_registry(&art));
+        Some(rules.with_fresh_serial())
+    }) else {
+        return;
+    };
+    assert!(rules.phobos());
+    let base_weapon = rules
+        .weapon(rules.object("E1").unwrap().primary().unwrap())
+        .unwrap()
+        .clone();
+    for (in_team, reset_sequence, expected_doing) in
+        [(true, false, 1), (true, true, 0), (false, false, 0)]
+    {
+        let mut weapon = base_weapon.clone();
+        weapon.fire_once = true;
+        weapon.phobos_fire_once_reset_sequence = reset_sequence;
+        let mut sim = Simulation::with_seed(1);
+        crate::sim::team_script_vm::attach(&mut sim);
+        let house = sim.interner_mut_for_test().intern("Americans");
+        sim.houses_mut_for_test()
+            .register(crate::sim::house_state::HouseState::new(
+                house, 0, None, true, 0, 10,
+            ));
+        let (mut actor, actor_hot) =
+            crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+                1,
+                10,
+                10,
+                0,
+                0,
+                house,
+                crate::sim::combat::Health::new(100),
+                sim.interner_mut_for_test().intern("E1"),
+                crate::map::entities::EntityCategory::Infantry,
+                0,
+                0,
+                false,
+            );
+        actor.mission_leaf.set_infantry_doing_verified(1).unwrap();
+        actor.mission_leaf.set_foot_firing_sequence(5);
+        sim.entities_mut_for_test()
+            .insert_with_hot_for_test(actor, actor_hot);
+        sim.entities_mut_for_test()
+            .status_mut_for_test(1)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        let recipient = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+            2,
+            11,
+            10,
+            0,
+            0,
+            house,
+            crate::sim::combat::Health::new(100),
+            sim.interner_mut_for_test().intern("MTNK"),
+            crate::map::entities::EntityCategory::Unit,
+            0,
+            0,
+            true,
+        );
+        sim.entities_mut_for_test().insert_pair(recipient);
+        sim.entities_mut_for_test()
+            .attack_target_mut_for_test(1)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Entity(2)));
+        if in_team {
+            let script = sim.interner_mut_for_test().intern("FireOnce reset script");
+            sim.team_script_vm_mut()
+                .vm_mut()
+                .register_script(TeamScriptDefinition {
+                    id: script,
+                    source: crate::rules::team_ai_ini::TeamAiDefinitionSource::Scenario,
+                    actions: vec![
+                        TeamScriptAction {
+                            action_id: 63,
+                            argument: 0,
+                        },
+                        TeamScriptAction {
+                            action_id: 49,
+                            argument: 0,
+                        },
+                    ],
+                });
+            sim.team_script_vm_mut()
+                .vm_mut()
+                .create_team(house, script, vec![1], 0);
+        }
+        sim.session_mut_for_test().set_binary_frame_for_test(0);
+        let (source, source_hot) = sim.entities().get_with_hot(1).unwrap();
+        let snap = build_attacker_snapshot(
+            source,
+            source_hot.body_facing(),
+            source_hot.mission(),
+            TargetKind::Entity(2),
+            None,
+        );
+        sim.fireat_tail_for_test(
+            &rules,
+            &snap,
+            &weapon,
+            Some(u64::MAX),
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        let (actor, actor_hot) = sim.entities().get_with_hot(1).unwrap();
+        let case = format!("team={in_team} reset={reset_sequence}");
+        assert_eq!(
+            actor.mission_leaf.as_infantry().unwrap().doing(),
+            expected_doing,
+            "{case}: Doing"
+        );
+        assert_eq!(
+            actor.mission_leaf.foot_firing_sequence_latch(),
+            0,
+            "{case}: latch"
+        );
+        assert!(
+            !actor
+                .mission_leaf
+                .infantry_skip_target_change_reset_sequence(),
+            "{case}: flag consumed"
+        );
+        assert_eq!(actor_hot.attack_target().target(), None, "{case}: target");
+    }
+}
+
+/// Infantry `Assign_Target @ 0x51B1FB` returns before the Phobos FireOnce
+/// hook at `0x51B20E` when the requested target equals the current one.
+/// Assigning `None` to an infantryman with no target must neither consume the
+/// reset-skip flag nor clear its firing latch or Doing.
+#[test]
+fn phobos_fire_once_reset_flag_survives_an_unchanged_null_assignment() {
+    let Some(rules) =
+        crate::test_fixture::once_per_process("phobos fireonce unchanged target rules", || {
+            let (ini, art) = crate::rules::retail_ini_fixture::retail_rules_and_art()?;
+            let mut layers = crate::rules::native_processing::RulesLayerStack::new(ini);
+            layers.push(
+                crate::rules::native_processing::RulesLayerKind::Scenario,
+                IniFile::from_str("[General]\nAircraftWeapon.KickOutPassengers=yes\n"),
+            );
+            let mut rules =
+                RuleSet::from_processed_rules(&layers.process_with_fixed_art(&art).unwrap())
+                    .unwrap();
+            rules.install_art_data(crate::rules::retail_ini_fixture::art_registry(&art));
+            Some(rules.with_fresh_serial())
+        })
+    else {
+        return;
+    };
+    let mut sim = Simulation::with_seed(1);
+    let house = sim.interner_mut_for_test().intern("Americans");
+    sim.houses_mut_for_test()
+        .register(crate::sim::house_state::HouseState::new(
+            house, 0, None, true, 0, 10,
+        ));
+    let (mut actor, actor_hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+        1,
+        10,
+        10,
+        0,
+        0,
+        house,
+        crate::sim::combat::Health::new(100),
+        sim.interner_mut_for_test().intern("E1"),
+        crate::map::entities::EntityCategory::Infantry,
+        0,
+        0,
+        false,
+    );
+    actor.mission_leaf.set_infantry_doing_verified(1).unwrap();
+    actor.mission_leaf.set_foot_firing_sequence(5);
+    actor
+        .mission_leaf
+        .arm_infantry_skip_target_change_reset_sequence();
+    sim.entities_mut_for_test()
+        .insert_with_hot_for_test(actor, actor_hot);
+    sim.entities_mut_for_test()
+        .status_mut_for_test(1)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    sim.assign_target_represented(
+        1,
+        None,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    )
+    .unwrap();
+    let (actor, actor_hot) = sim.entities().get_with_hot(1).unwrap();
+    assert_eq!(actor_hot.attack_target().target(), None);
+    assert_eq!(actor.mission_leaf.as_infantry().unwrap().doing(), 1);
+    assert_eq!(actor.mission_leaf.foot_firing_sequence_latch(), 5);
+    assert!(
+        actor
+            .mission_leaf
+            .infantry_skip_target_change_reset_sequence(),
+        "an unchanged target never reaches the Phobos hook"
+    );
 }

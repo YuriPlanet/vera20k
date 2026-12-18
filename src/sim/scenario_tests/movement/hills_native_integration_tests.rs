@@ -12,7 +12,7 @@ use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_path::astar_code2_chain;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::world::foot_can_enter;
+
 use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::rng_state;
 
@@ -222,33 +222,17 @@ fn spawn_supplied_ground_mtnk(
         .unwrap();
     let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
     assert_eq!(
-        foot_can_enter(
-            sim.playfield_bounds(),
-            sim.object_placement_scope_depth(),
-            &sim.test_parts().substrate.occupancy,
-            &sim.test_parts().substrate.raw_cell_occupation,
-            &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
-            &sim.test_parts().interner,
-            &sim.test_parts().terrain_objects,
-            &sim.test_parts().session,
-            &sim.test_parts().debug_tools,
-            &sim.test_parts().fog,
-            &sim.test_parts().house_alliances,
-            &*sim.test_parts().team_script_vm,
-            &sim.test_parts().houses,
-            sim.test_parts().map.resolved_terrain.as_ref(),
-            sim.test_parts().map.overlay_grid.as_ref(),
-            &sim.test_parts().ares_firestorm,
-            id,
-            terrain.native_cell_identity((cell.0 as i16, cell.1 as i16)),
-            InfantryEntryArgs {
-                direction: 0,
-                height: i32::from(height),
-                previous_cell: None,
-            },
-            &resources.rules,
-        )
-        .unwrap(),
+        sim.entry_reads(&resources.rules)
+            .foot_can_enter(
+                id,
+                terrain.native_cell_identity((cell.0 as i16, cell.1 as i16)),
+                InfantryEntryArgs {
+                    direction: 0,
+                    height: i32::from(height),
+                    previous_cell: None,
+                }
+            )
+            .unwrap(),
         0
     );
     sim.reveal_constructed_object_at_height(
@@ -387,33 +371,18 @@ fn hills_native_fields_and_mtnk_admission_feed_an_ordinary_ramp_move() {
             row["coord"][1].as_i64().unwrap() as i16,
         );
         assert!(row["previous_cell"].is_null());
-        let result = foot_can_enter(
-            sim.playfield_bounds(),
-            sim.object_placement_scope_depth(),
-            &sim.test_parts().substrate.occupancy,
-            &sim.test_parts().substrate.raw_cell_occupation,
-            &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
-            &sim.test_parts().interner,
-            &sim.test_parts().terrain_objects,
-            &sim.test_parts().session,
-            &sim.test_parts().debug_tools,
-            &sim.test_parts().fog,
-            &sim.test_parts().house_alliances,
-            &*sim.test_parts().team_script_vm,
-            &sim.test_parts().houses,
-            sim.test_parts().map.resolved_terrain.as_ref(),
-            sim.test_parts().map.overlay_grid.as_ref(),
-            &sim.test_parts().ares_firestorm,
-            id,
-            terrain.native_cell_identity(coord),
-            InfantryEntryArgs {
-                direction: row["direction"].as_i64().unwrap() as i32,
-                height: row["height"].as_i64().unwrap() as i32,
-                previous_cell: None,
-            },
-            &scenario.runtime.resources.rules,
-        )
-        .expect("live Unit entry receiver");
+        let result = sim
+            .entry_reads(&scenario.runtime.resources.rules)
+            .foot_can_enter(
+                id,
+                terrain.native_cell_identity(coord),
+                InfantryEntryArgs {
+                    direction: row["direction"].as_i64().unwrap() as i32,
+                    height: row["height"].as_i64().unwrap() as i32,
+                    previous_cell: None,
+                },
+            )
+            .expect("live Unit entry receiver");
         assert_eq!(
             u64::from(result),
             row["result"].as_u64().unwrap(),
@@ -583,13 +552,11 @@ fn hills_stationary_friendly_deck_blocker_matches_original_repath() {
     );
 }
 
-#[test]
-#[ignore = "requires the physical retail Hills.mmx and original native receipt"]
-fn hills_opposing_ordinary_moves_repath_on_the_deck() {
+/// The second order can be issued on the same tick or just after
+/// the first vehicle chose its lane. Both must keep their deck height.
+fn opposing_moves(stagger: bool) -> [usize; 2] {
     let mut scenario = load_hills();
     let owner = prepare_commanding_house(&mut scenario);
-    // Opposing orders are issued before either mover enters the deck. Their
-    // future meeting is absent from the initial static occupation lists.
     let forward = spawn_mtnk(&mut scenario, &owner, (75, 75));
     assert!(issue_ordinary_move(
         &mut scenario,
@@ -597,6 +564,21 @@ fn hills_opposing_ordinary_moves_repath_on_the_deck() {
         forward,
         (98, 75)
     ));
+    if stagger {
+        scenario.tick();
+        let route = scenario
+            .sim()
+            .entities()
+            .get(forward)
+            .unwrap()
+            .navigation
+            .path_replay();
+        assert_eq!(
+            route.first_direction(),
+            Some(2),
+            "first route takes the middle lane"
+        );
+    }
     let reverse = spawn_mtnk(&mut scenario, &owner, (98, 75));
     assert!(issue_ordinary_move(
         &mut scenario,
@@ -604,58 +586,81 @@ fn hills_opposing_ordinary_moves_repath_on_the_deck() {
         reverse,
         (74, 75)
     ));
-    let mut previous = scenario
-        .sim()
-        .entities()
-        .get(forward)
-        .unwrap()
-        .navigation
-        .path_replay()
-        .clone();
-    let mut deck_rebuilds = 0;
+    let ids = [forward, reverse];
+    let goals = [(98, 75), (74, 75)];
+    let mut previous = ids.map(|id| {
+        scenario
+            .sim()
+            .entities()
+            .get(id)
+            .unwrap()
+            .navigation
+            .path_replay()
+            .clone()
+    });
+    let mut deck_rebuilds = [0; 2];
     let mut met_on_deck = false;
+    let mut reached = [false; 2];
     for _ in 0..MAX_TICKS {
         scenario.tick();
         let sim = scenario.sim();
-        let actor = sim.entities().get(forward).unwrap();
-        let other = sim.entities().get(reverse).unwrap();
-        let cell = (actor.position.rx(), actor.position.ry());
-        let facts = sim.path_grid().unwrap().cell(cell.0, cell.1).unwrap();
-        if facts.bridge_structural {
-            assert!(
-                sim.entities().on_bridge(forward),
-                "blocked mover fell beneath its deck at {cell:?}"
-            );
-            assert_eq!(actor.movement_layer_or_ground(), MovementLayer::Bridge);
-            assert_eq!(actor.position.z(), facts.ground_level + 4);
-            met_on_deck |= sim.entities().on_bridge(reverse)
-                && actor.position.rx().abs_diff(other.position.rx()) <= 2
-                && actor.position.ry().abs_diff(other.position.ry()) <= 1;
-        }
-        if crate::sim::movement::motion_query::is_moving(&actor) == Some(true) {
-            let queue = actor.navigation.path_replay();
-            if route_reinstalled(&previous, queue) && facts.bridge_structural {
-                deck_rebuilds += 1;
+        let mut cells = [(0, 0); 2];
+        for (i, id) in ids.into_iter().enumerate() {
+            let actor = sim.entities().get(id).unwrap();
+            let cell = (actor.position.rx(), actor.position.ry());
+            cells[i] = cell;
+            let facts = sim.path_grid().unwrap().cell(cell.0, cell.1).unwrap();
+            if facts.bridge_structural {
+                assert!(
+                    sim.entities().on_bridge(id),
+                    "mover fell below the deck at {cell:?}"
+                );
+                assert_eq!(actor.movement_layer_or_ground(), MovementLayer::Bridge);
+                assert_eq!(actor.position.z(), facts.ground_level + 4);
             }
-            previous = queue.clone();
-            assert_eq!(
-                crate::sim::movement::movement_goal_cell(actor),
-                Some((98, 75))
-            );
+            let goal = goals[i];
+            if !reached[i] && crate::sim::movement::motion_query::is_moving(actor) == Some(true) {
+                let queue = actor.navigation.path_replay();
+                if facts.bridge_structural && route_reinstalled(&previous[i], queue) {
+                    deck_rebuilds[i] += 1;
+                }
+                previous[i] = queue.clone();
+                assert_eq!(crate::sim::movement::movement_goal_cell(actor), Some(goal));
+            }
+            reached[i] |= cell == goal;
         }
-        if cell == (98, 75) {
+        let [a, b] = cells;
+        if ids.into_iter().all(|id| sim.entities().on_bridge(id)) {
+            assert_ne!(a, b, "vehicles overlapped on deck");
+            met_on_deck |= a.0.abs_diff(b.0) <= 2 && a.1.abs_diff(b.1) <= 1;
+        }
+        if reached == [true, true] {
             break;
         }
     }
+    assert!(met_on_deck, "the movers never met on the deck");
+    assert_eq!(reached, [true, true], "both movers must finish crossing");
+    deck_rebuilds
+}
+
+#[test]
+#[ignore = "requires the physical retail Hills.mmx and original native receipt"]
+fn hills_opposing_ordinary_moves_repath_on_the_deck() {
+    // The first search cannot see the other vehicle yet. Each encounters
+    // a live blocker in the middle lane and finds a new route on the deck.
+    let rebuilt = opposing_moves(true);
     assert!(
-        met_on_deck,
-        "opposing movers never formed the live deck occupancy control"
+        rebuilt.into_iter().all(|count| count > 0),
+        "rebuilds on deck {rebuilt:?}"
     );
-    assert!(
-        deck_rebuilds > 0,
-        "no route rebuild was observed on the occupied deck"
-    );
-    eprintln!("Hills opposing Move control: {deck_rebuilds} route rebuilds on deck");
+}
+
+#[test]
+#[ignore = "requires the physical retail Hills.mmx and original native receipt"]
+fn hills_opposing_ordinary_moves_can_take_separate_lanes() {
+    // The second vehicle starts at the first one's goal. The first
+    // search can already route around it on a neighbouring deck lane.
+    assert_eq!(opposing_moves(false), [0, 0]);
 }
 
 #[test]
@@ -835,35 +840,20 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
                 .foot_speed
                 .set_speed_fraction(speed);
             let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
-            let entry = foot_can_enter(
-                sim.playfield_bounds(),
-                sim.object_placement_scope_depth(),
-                &sim.test_parts().substrate.occupancy,
-                &sim.test_parts().substrate.raw_cell_occupation,
-                &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
-                &sim.test_parts().interner,
-                &sim.test_parts().terrain_objects,
-                &sim.test_parts().session,
-                &sim.test_parts().debug_tools,
-                &sim.test_parts().fog,
-                &sim.test_parts().house_alliances,
-                &*sim.test_parts().team_script_vm,
-                &sim.test_parts().houses,
-                sim.test_parts().map.resolved_terrain.as_ref(),
-                sim.test_parts().map.overlay_grid.as_ref(),
-                &sim.test_parts().ares_firestorm,
-                mover,
-                terrain.native_cell_identity((peer_cell.0 as i16, peer_cell.1 as i16)),
-                InfantryEntryArgs {
-                    direction: 0,
-                    height: case["height"].as_i64().unwrap() as i32,
-                    previous_cell: Some(
-                        terrain.native_cell_identity((source.0 as i16, source.1 as i16)),
-                    ),
-                },
-                &resources.rules,
-            )
-            .unwrap();
+            let entry = sim
+                .entry_reads(&resources.rules)
+                .foot_can_enter(
+                    mover,
+                    terrain.native_cell_identity((peer_cell.0 as i16, peer_cell.1 as i16)),
+                    InfantryEntryArgs {
+                        direction: 0,
+                        height: case["height"].as_i64().unwrap() as i32,
+                        previous_cell: Some(
+                            terrain.native_cell_identity((source.0 as i16, source.1 as i16)),
+                        ),
+                    },
+                )
+                .unwrap();
             assert_eq!(
                 u64::from(entry),
                 control["concrete_class"].as_u64().unwrap()

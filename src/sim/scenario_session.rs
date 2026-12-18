@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::hash::Hash;
+pub use vera20k_sim_world::sim::scenario_session_state::{ExecutionTopology, ScenarioGameMode};
 
 use crate::rules::rule_policy::{BootstrapRuleProfile, RulePolicy};
 use crate::sim::control_authority::{
@@ -635,140 +636,6 @@ impl Default for ScenarioLightingState {
             1,
             crate::map::lighting::NUKE_CHANGE_RATE_DEFAULT,
         )
-    }
-}
-
-/// The scenario's execution semantics. Replaying a LAN/WOL game preserves
-/// its lockstep semantics without requiring live transport.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub enum ExecutionTopology {
-    LocalOffline,
-    LockstepNetwork,
-}
-
-impl ExecutionTopology {
-    pub const fn is_lockstep(self) -> bool {
-        matches!(self, Self::LockstepNetwork)
-    }
-
-    /// Queue_AI at 0x00647260 uses the multiplayer body for lockstep.
-    pub const fn command_queue_route(self) -> crate::sim::world::CommandQueueRoute {
-        match self {
-            Self::LockstepNetwork => crate::sim::world::CommandQueueRoute::Multiplayer,
-            Self::LocalOffline => crate::sim::world::CommandQueueRoute::SinglePlayer,
-        }
-    }
-}
-
-/// SessionClass GameMode A8B238. The exact active mode survives startup and
-/// save/restore; zero/nonzero tests are projections of this single value.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub enum ScenarioGameMode {
-    #[default]
-    Campaign,
-    Lan,
-    Wol,
-    Skirmish,
-    Other,
-}
-
-impl ScenarioGameMode {
-    pub const fn from_game_mode(raw: i32) -> Self {
-        match raw {
-            0 => Self::Campaign,
-            3 => Self::Lan,
-            4 => Self::Wol,
-            5 => Self::Skirmish,
-            _ => Self::Other,
-        }
-    }
-    /// Compatibility input for callers that only described offline sessions.
-    pub const fn from_legacy_nonzero(nonzero: bool) -> Self {
-        if nonzero {
-            Self::Skirmish
-        } else {
-            Self::Campaign
-        }
-    }
-    /// `g_GameMode` 0 or 5: campaign or skirmish.
-    pub const fn is_single_player(self) -> bool {
-        matches!(self, Self::Campaign | Self::Skirmish)
-    }
-    pub const fn is_network(self) -> bool {
-        self.execution_topology().is_lockstep()
-    }
-    pub const fn execution_topology(self) -> ExecutionTopology {
-        match self {
-            Self::Lan | Self::Wol => ExecutionTopology::LockstepNetwork,
-            Self::Campaign | Self::Skirmish | Self::Other => ExecutionTopology::LocalOffline,
-        }
-    }
-    pub const fn stock_rule_policy(
-        self,
-        class: Option<crate::skirmish_modes::MpModeClass>,
-    ) -> RulePolicy {
-        self.stock_rule_policy_for_bootstrap(self.bootstrap_rule_profile(), class)
-    }
-    pub const fn stock_rule_policy_for_bootstrap(
-        self,
-        profile: BootstrapRuleProfile,
-        class: Option<crate::skirmish_modes::MpModeClass>,
-    ) -> RulePolicy {
-        let lockstep = self.execution_topology().is_lockstep();
-        let rules = match profile {
-            BootstrapRuleProfile::Campaign => RulePolicy::stock_campaign(),
-            BootstrapRuleProfile::Multiplayer => RulePolicy::stock_multiplayer(),
-        }
-        .with_allows_ownerless_terrain_logic(self.is_single_player());
-        // A recorded multiplayer execution mode can rebuild a campaign map.
-        // Campaign construction never uses the multiplayer mode object's rules.
-        if matches!(profile, BootstrapRuleProfile::Campaign) {
-            return rules.with_counts_player_control_as_human(!lockstep);
-        }
-        match class {
-            Some(class) => {
-                let policy = class.policy();
-                rules
-                    .with_mod_map_additions(
-                        rules.mod_map_additions() && policy.allows_mod_map_additions,
-                    )
-                    .with_shared_allied_victory(policy.shared_allied_victory)
-                    .with_skips_network_score_dialog(policy.skips_network_score_dialog)
-                    .with_paranoid_ignores_allies_allowed(policy.permits_all_allied)
-                    .with_network_diplomacy_briefing(policy.restates_mission_for_diplomacy)
-                    .with_starting_house_role_alliances(policy.allies_starting_houses_by_role)
-                    .with_ares_psychic_reveal_exclusions(
-                        rules.ares_psychic_reveal_exclusions() && !policy.permits_all_allied,
-                    )
-            }
-            // A legacy network startup can lack an MPGameMode object.
-            None if lockstep => rules.with_ares_psychic_reveal_exclusions(false),
-            None => rules,
-        }
-    }
-    pub const fn is_nonzero(self) -> bool {
-        !matches!(self, Self::Campaign)
-    }
-    pub const fn bootstrap_rule_profile(self) -> BootstrapRuleProfile {
-        match self {
-            Self::Campaign => BootstrapRuleProfile::Campaign,
-            Self::Lan | Self::Wol | Self::Skirmish | Self::Other => {
-                BootstrapRuleProfile::Multiplayer
-            }
-        }
-    }
-    /// The stable wire spelling shared by every consumer that names a session's
-    /// `GameMode` as text (dashboard telemetry).
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Campaign => "campaign",
-            Self::Lan => "lan",
-            Self::Wol => "wol",
-            Self::Skirmish => "skirmish",
-            Self::Other => "other",
-        }
     }
 }
 
@@ -1605,6 +1472,32 @@ impl ScenarioSession {
         self.rule_policy
     }
 
+    /// Keep campaign and extension orders on their authored rules.
+    pub(crate) fn stock_battle_orders(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        !self.uses_campaign_world()
+            && !rules.ares()
+            && !rules.ares_form()
+            && !rules.phobos()
+            && !rules.kratos()
+            && !rules.npatch()
+    }
+
+    /// Repeated orders can share a turn in very large corridor battles.
+    /// This decision reads only game state. Campaign scripts, modules
+    /// and extensions keep their authored timings.
+    pub fn can_stagger_orders(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+        modules: &crate::sim::ext_state::ExtModules,
+        objects: usize,
+    ) -> bool {
+        objects >= 32_768
+            && rules.general.astar_corridor
+            && self.rule_policy.allows_idle_object_sleep()
+            && modules.is_empty()
+            && self.stock_battle_orders(rules)
+    }
+
     /// Map House construction and campaign presentation survive a lockstep
     /// admission. A stock slot launch can independently use campaign rules.
     pub const fn uses_campaign_world(&self) -> bool {
@@ -1903,6 +1796,12 @@ impl ScenarioSession {
         self.view.watching = true;
     }
 
+    /// Whether this local session is watching a live match as a drop-in
+    /// spectator (either in Observer Mode or following a player's sidebar).
+    pub fn is_watching(&self) -> bool {
+        self.view.watching
+    }
+
     /// VERA watching: the watcher shows the observer's sidebar.
     pub fn watcher_observes(&self) -> bool {
         self.view.observer_sidebar
@@ -1916,6 +1815,27 @@ impl ScenarioSession {
     /// Whether the app is showing this replay through its observer view.
     pub fn replay_observer(&self) -> bool {
         self.view.replay_observer
+    }
+
+    /// Whether the local view is an all-seeing observer view: live watch in
+    /// Observer Mode, replay in Observer Mode, or a seated multiplayer
+    /// observer house.
+    pub fn is_observer_view(&self) -> bool {
+        self.watcher_observes()
+            || self.replay_observer()
+            || self
+                .current_house()
+                .is_some_and(|house| self.is_observer_house(house))
+    }
+
+    /// The playing house the local view represents, or `None` while in any
+    /// observer view (`watcher_observes`, `replay_observer`, or a seated
+    /// observer house).
+    pub fn active_player_view_house(&self) -> Option<InternedId> {
+        (!self.watcher_observes() && !self.replay_observer())
+            .then(|| self.current_house())
+            .flatten()
+            .filter(|&house| !self.is_observer_house(house))
     }
 
     pub(crate) fn enter_replay_observer_view(&mut self) {

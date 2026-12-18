@@ -1,4 +1,5 @@
 use super::*;
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::world::Simulation;
 
 /// An all-berserk selection's left release follows the best object's
@@ -25,7 +26,7 @@ fn an_all_berserk_click_follows_the_best_objects_class() {
             .unwrap();
         sim.entity_mut_for_test(id)
             .unwrap()
-            .berserk
+            .berserk_mut()
             .set_active_for_test(berserk);
         id
     };
@@ -53,11 +54,8 @@ fn an_all_berserk_click_follows_the_best_objects_class() {
     assert_eq!(click(&[tank, gi], None, (3, 5)), Dispatch);
     assert_eq!(click(&[gi, tank], None, (6, 5)), Nothing);
     // 0 over an object already selected does nothing (`0x004ABE0B`).
-    sim.entity_mut_for_test(friend)
-        .unwrap()
-        .seldom
-        .selection
-        .set_selected_for_test(true);
+    sim.entities_mut_for_test()
+        .set_selected_for_test(friend, true);
     assert_eq!(
         berserk_selection_click(&sim, &rules, &[orca], Some(&over_friend), (3, 5), owner),
         Nothing
@@ -598,7 +596,7 @@ fn represented_infantry_controllability_gates_match_native_hut_clicks() {
         if gates["paralysis_start"].is_number() {
             sim.entity_mut_for_test(engineer)
                 .unwrap()
-                .parasite
+                .parasite_mut()
                 .set_paralysis_for_test(CdTimer::from_raw(
                     gates["paralysis_start"].as_i64().unwrap() as i32,
                     gates["paralysis_duration"].as_i64().unwrap() as i32,
@@ -627,8 +625,12 @@ fn represented_infantry_controllability_gates_match_native_hut_clicks() {
                 ));
         }
         if gates["slave_owner"] == true {
-            *sim.entity_mut_for_test(engineer).unwrap().seldom.slave =
-                crate::sim::slave_manager::SlaveLink::for_test(Some(hover.stable_id), vec![]);
+            sim.entity_mut_for_test(engineer)
+                .unwrap()
+                .set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(
+                    Some(hover.stable_id),
+                    vec![],
+                ));
         }
         if let Some(native_slots) = gates["spawn_slots"].as_array() {
             let mut slots = Vec::new();
@@ -659,11 +661,10 @@ fn represented_infantry_controllability_gates_match_native_hut_clicks() {
                 ));
             }
             let spawn_type = sim.intern("ENGINEER");
-            sim.entity_mut_for_test(engineer)
-                .unwrap()
-                .set_spawn_manager_for_test(Box::new(SpawnManagerState::for_test(
-                    spawn_type, slots,
-                )));
+            sim.install_spawn_manager_for_test(
+                engineer,
+                SpawnManagerState::for_test(spawn_type, slots),
+            );
         }
         let before = sim.state_hash();
         let actor = serde_json::to_value(sim.entities().get(engineer).unwrap()).unwrap();

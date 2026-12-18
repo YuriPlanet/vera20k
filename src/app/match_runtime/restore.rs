@@ -278,11 +278,7 @@ pub(crate) fn commit_prepared_load(
         &mut state.audio.sfx_player,
         sounds,
     );
-    state
-        .match_state
-        .match_presentation
-        .voxel_images_mut()
-        .load_game();
+    state.renderer.unit_frame.load_game();
 
     // MouseLoad5BE092 restores incoming Power; SidebarNoInit6A4F89/94
     // rearms only slide. Sample after world adoption so diagnostic time uses
@@ -351,8 +347,7 @@ pub(crate) fn commit_prepared_load(
     state
         .match_state
         .match_presentation
-        .sinking_waterlines_mut()
-        .restore(committed.details.sinking_waterlines);
+        .restore_waterlines(committed.details.sinking_waterlines);
     state
         .match_state
         .match_presentation
@@ -462,7 +457,7 @@ pub(crate) fn commit_prepared_load(
     );
     // Apply after the incoming local view, so lock cleanup cannot be undone
     // by the saved targeting/cursor projection.
-    super::sim_tick_driver::apply_trigger_effects(state, &pause_effects);
+    super::sim_tick_driver::apply_trigger_effects(state, &pause_effects, false);
     // A save carries no client module (RFC 0001 section 10): the restored
     // match reads the mod's and the map's again and installs them as a new
     // match does; `client_on_start` comes with its first frame.
@@ -504,5 +499,15 @@ pub(crate) fn commit_prepared_load(
         settings: &state.settings,
     };
     crate::app::ui_modules::install(&mut ui_ctx, &mod_key, ui_sources);
+    if from_menu {
+        // Main-menu loads have no in-game State_Machine exit to reconcile a
+        // negative client cursor depth left by the previous scenario.
+        let locked = state.match_state.is_input_locked();
+        state
+            .match_state
+            .input
+            .cursor_visibility_mut()
+            .reconcile_for_loaded_scenario(locked);
+    }
     log::info!("Load: restored simulation from {}", path.display());
 }

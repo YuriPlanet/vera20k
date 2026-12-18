@@ -264,9 +264,7 @@ fn install_system(
         &mut sim.native_unique_ids,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         sim.map.resolved_terrain.as_ref(),
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         ty,
         coords(&before["coords"]),
@@ -352,19 +350,17 @@ fn original_smoke_follows_owner_offset_leaves_trail_and_suppresses_tube_births()
                     y: c.y,
                     z: c.z,
                 });
-            entity.low_bridge_tube_state = (step["tube"] == true).then(|| {
-                Box::new(
-                    crate::sim::movement::tube_movement::LowBridgeTubeMovementState::for_test(
-                        crate::map::tube_facts::TubeId(0),
-                        0,
-                        crate::sim::components::DriveCoord {
-                            x: c.x,
-                            y: c.y,
-                            z: c.z,
-                        },
-                    ),
+            entity.set_low_bridge_tube_state((step["tube"] == true).then(|| {
+                crate::sim::movement::tube_movement::LowBridgeTubeMovementState::for_test(
+                    crate::map::tube_facts::TubeId(0),
+                    0,
+                    crate::sim::components::DriveCoord {
+                        x: c.x,
+                        y: c.y,
+                        z: c.z,
+                    },
                 )
-            });
+            }));
             sim.session.set_binary_frame_for_test(0);
             assert!(super::super::system_ai::tick_particle_system(
                 &mut sim,
@@ -474,9 +470,7 @@ fn original_stored_smoke_accumulator_preserves_long_run_rng_boundaries() {
         &mut sim.native_unique_ids,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         sim.map.resolved_terrain.as_ref(),
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         ParticleSystemTypeId(0),
         IVec3::new(11392, 12416, 0),

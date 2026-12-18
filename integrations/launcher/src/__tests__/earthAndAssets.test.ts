@@ -251,7 +251,20 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
     expect(wavBuf.subarray(8, 12).toString('ascii')).toBe('WAVE');
   });
 
-  it('maintains complete key and value-type parity across all 13 engine-aligned UI languages and script-aware CSS typography', () => {
+  it('keeps the launcher and engine language inventories aligned except for engine-only Ukrainian', () => {
+    // #6421 added Ukrainian to the engine. Keep the difference explicit
+    // until the launcher has a complete Ukrainian catalog of its own.
+    const engineI18nDir = path.resolve(__dirname, '../../../../src/i18n');
+    const engineLangCodes = fs
+      .readdirSync(engineI18nDir)
+      .filter((f) => /^vera20k\.[^.]+\.ini$/.test(f))
+      .map((f) => f.slice('vera20k.'.length, -'.ini'.length))
+      .sort();
+    const launcherCodes = UI_LANG_OPTIONS.map((o) => o.code);
+    expect([...launcherCodes, 'uk'].sort()).toEqual(engineLangCodes);
+  });
+
+  it('maintains complete key and value-type parity across all launcher languages and script-aware CSS typography', () => {
     const expectedOrder = [
       'en',
       'zh-CN',
@@ -268,15 +281,6 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
       'sv',
     ] as const;
     const nonEnglishLangs = expectedOrder.filter((l) => l !== 'en');
-
-    // Verify exact parity with every shipped engine language file (src/i18n/vera20k.<lang>.ini)
-    const engineI18nDir = path.resolve(__dirname, '../../../../src/i18n');
-    const engineLangCodes = fs
-      .readdirSync(engineI18nDir)
-      .filter((f) => /^vera20k\.[^.]+\.ini$/.test(f))
-      .map((f) => f.slice('vera20k.'.length, -'.ini'.length))
-      .sort();
-    expect(UI_LANG_OPTIONS.map((o) => o.code).slice().sort()).toEqual(engineLangCodes);
 
     const enShape = collectShape(I18N.en);
     for (const lang of nonEnglishLangs) {
@@ -377,6 +381,7 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
       expect(translatedDisplayLang).not.toBe('Display Language');
       expect(translatedDisplayLang.length).toBeGreaterThan(0);
       for (const requiredKey of [
+        'Share launcher opens, update outcomes and online game exit types with VERA20k. Optional. No account or device ID is sent.',
         'Cycle Display Language',
         'Switch Display Language',
         'Competitive Standard',

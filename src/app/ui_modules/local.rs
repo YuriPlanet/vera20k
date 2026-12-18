@@ -28,15 +28,20 @@ use vera20k_wasm_ext::client::{
     CLIENT_CAMERA, CLIENT_CURSOR, CLIENT_FRAME_EVENTS, CLIENT_SETTINGS, REF_KIND_CLIENT_GLOBAL,
     client_action, client_event,
 };
-use vera20k_wasm_ext::{ActionParams, ClientEvent, Invalid, Order, Source, Status, property_name};
+use vera20k_wasm_ext::triggers::{EVENT_COMMANDED, EVENT_ORDER_REFUSED, EventRecord};
+use vera20k_wasm_ext::{
+    ActionParams, ClientEvent, Invalid, Order, Source, Status, command_issuer, property_name,
+    refuse_reason,
+};
 
-use super::{UiModuleCtx, Viewer};
 use super::reads::{self, ClientView};
+use super::{UiModuleCtx, Viewer};
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::sim::command::Command;
+use crate::sim::ext_modules::orders::{CommandRequest, command_request};
 use crate::sim::ext_modules::{
-    ClientOutbox, check_client_order, client_cell, client_cell_ref, client_object,
+    ClientOutbox, Ref, check_client_order, client_cell, client_cell_ref, client_object, decode_ref,
 };
 
 /// Frames of the order and message windows (RFC 15.4).
@@ -55,10 +60,18 @@ pub(crate) const MAX_HOTKEYS: usize = 256;
 const MAX_HOTKEY_NAME: usize = 64;
 /// Events waiting for one source's module (the delivery backlog of 15.4).
 pub(crate) const MAX_PENDING_EVENTS: usize = 32_768;
-/// `EventRecord` size and the offset of its `other` field (appendix
-/// "Fixed layouts").
-const EVENT_RECORD_SIZE: usize = 120;
+/// In-flight client-module unit orders tracked locally to tag their
+/// `Commanded` `SimEvent`s with [`command_issuer::CLIENT_MODULE`].
+const MAX_PENDING_CLIENT_ORDERS: usize = 4_096;
+/// `EventRecord` size and field offsets (appendix "Fixed layouts").
+const EVENT_RECORD_SIZE: usize = EventRecord::SIZE;
+const RECORD_KIND: usize = 4;
+const RECORD_SUBJECT: usize = 24;
 const RECORD_OTHER: usize = 32;
+const RECORD_CELL: usize = 64;
+const RECORD_VALUE: usize = 72;
+const RECORD_ID: usize = 88;
+const RECORD_FRAME: usize = 92;
 
 /// Modifier bits of an encoded key, as `KEYBOARDMD.INI` and the game's
 /// bindings encode them (`app::input::hotkeys`): Win32 virtual key in the
@@ -98,11 +111,43 @@ pub(crate) enum LocalEffect {
     BeginPlacement { tab: crate::ui::sidebar::SidebarTab },
 }
 
+/// Metadata attached to a command from `client_send_order`: used to report a
+/// local `OrderRefused` if the command fails to enter the stream and to tag
+/// matching `Commanded` `SimEvent`s as [`command_issuer::CLIENT_MODULE`].
+#[derive(Debug, Clone)]
+pub(crate) struct TrackedOrderCommand {
+    pub source: Source,
+    pub house: i64,
+    pub frame: u32,
+    pub request: CommandRequest,
+}
+
+/// One command queued for the local player's command stream.
+#[derive(Debug, Clone)]
+pub(crate) struct QueuedClientCommand {
+    pub command: Command,
+    pub order: Option<TrackedOrderCommand>,
+}
+
+/// One in-flight unit command scheduled by `client_send_order` on this client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PendingClientOrder {
+    actor: u64,
+    command: i32,
+    other: u64,
+    cell: i64,
+    /// True for cell-targeted MegaMissions (`Move`, `AttackMove`, `Guard` area,
+    /// `Harvest`) whose destination cell may be adjusted by formation spreading.
+    spreadable: bool,
+    min_frame: u32,
+    max_frame: u32,
+}
+
 /// What the app applies after a module call.
 #[derive(Default)]
 pub(crate) struct LocalEffects {
     /// Commands for the local player's command stream, in order.
-    pub commands: Vec<Command>,
+    pub commands: Vec<QueuedClientCommand>,
     /// Local effects, in order.
     pub effects: Vec<LocalEffect>,
 }
@@ -136,19 +181,22 @@ struct MessageWindow {
 /// Per-match local client state.
 pub(crate) struct LocalState {
     /// Each source's hotkeys; the ID is the index.
-    hotkeys: [Vec<Hotkey>; 2],
+    hotkeys: [Vec<Hotkey>; Source::COUNT],
     /// Every encoded key a game command is bound to, the always-owned keys
     /// included ([`Self::set_game_keys`]).
     game_keys: BTreeSet<u16>,
     /// The local selection last observed, sorted.
     selection: Vec<u64>,
     /// Events waiting for each source's module.
-    pending: [VecDeque<ClientEvent>; 2],
+    pending: [VecDeque<ClientEvent>; Source::COUNT],
+    /// Which client sources have a loaded, live slot draining `pending`.
+    /// Unloaded or retired sources drop pushed events without buffering.
+    active: [bool; Source::COUNT],
     /// The last frame each unit got a client order in.
     unit_orders: HashMap<u64, u32>,
     /// The frames of the house-wide client orders of the current window.
     house_orders: VecDeque<u32>,
-    messages: [MessageWindow; 2],
+    messages: [MessageWindow; Source::COUNT],
     /// A replay plays: its command stream is the recording's, so orders and
     /// messages are `Refused` ([`Self::set_playback`]).
     playback: bool,
@@ -162,23 +210,56 @@ pub(crate) struct LocalState {
     /// `None` before the first observation: the input owner's count runs
     /// across matches.
     placement_submits: Option<u32>,
+    /// In-flight unit commands scheduled via `client_send_order`, used only on
+    /// this client to tag matching `Commanded` `SimEvent`s with
+    /// [`command_issuer::CLIENT_MODULE`].
+    pending_client_orders: VecDeque<PendingClientOrder>,
+    /// Latest simulation frame observed for `pending_client_orders` pruning.
+    last_order_frame: u32,
 }
 
 impl LocalState {
     pub(crate) fn new() -> Self {
         Self {
-            hotkeys: [Vec::new(), Vec::new()],
+            hotkeys: std::array::from_fn(|_| Vec::new()),
             game_keys: GAME_OWNED_KEYS.into_iter().collect(),
             selection: Vec::new(),
-            pending: [VecDeque::new(), VecDeque::new()],
+            pending: std::array::from_fn(|_| VecDeque::new()),
+            active: [true; Source::COUNT],
             unit_orders: HashMap::new(),
             house_orders: VecDeque::new(),
-            messages: [MessageWindow::default(), MessageWindow::default()],
+            messages: std::array::from_fn(|_| MessageWindow::default()),
             playback: false,
             input_orders: 0,
             placement: None,
             placement_submits: None,
+            pending_client_orders: VecDeque::new(),
+            last_order_frame: 0,
         }
+    }
+
+    /// Records which client sources have live loaded slots, clearing queues
+    /// for any unloaded source so events never accumulate unread.
+    pub(crate) fn set_active_sources(&mut self, active: [bool; Source::COUNT]) {
+        self.active = active;
+        for source in Source::ALL {
+            if !active[source as usize] {
+                self.pending[source as usize].clear();
+            }
+        }
+    }
+
+    /// Stops queuing events for a retired or unloaded source and drops its
+    /// unread backlog.
+    pub(crate) fn deactivate(&mut self, source: Source) {
+        self.active[source as usize] = false;
+        self.pending[source as usize].clear();
+    }
+
+    /// Drops tracked in-flight client orders (catch-up or frame rewind).
+    pub(crate) fn clear_pending_orders(&mut self) {
+        self.pending_client_orders.clear();
+        self.last_order_frame = 0;
     }
 
     /// Whether a replay plays (set by the runtime each render frame).
@@ -426,7 +507,7 @@ impl LocalState {
             return false;
         }
         let mut fired = false;
-        for source in [Source::Mod, Source::Map] {
+        for source in Source::ALL {
             let ids: Vec<i32> = self.hotkeys[source as usize]
                 .iter()
                 .enumerate()
@@ -452,8 +533,8 @@ impl LocalState {
     }
 
     /// The local selection this render frame; a change of its members (not
-    /// of their order) raises `SelectionChanged` for both modules.
-    /// `PlacementEnded` (appendix 4.6) for both modules: `value` 1 for a
+    /// of their order) raises `SelectionChanged` for loaded client modules.
+    /// `PlacementEnded` (appendix 4.6) for loaded client modules: `value` 1 for a
     /// placement a click handed to the simulation since the last
     /// observation (counted where it is submitted, so frames the modules
     /// missed lose none), 0 for an armed placement that went without one.
@@ -467,12 +548,12 @@ impl LocalState {
         };
         if self.placement_submits.is_some_and(|seen| seen != count) {
             if let Some(id) = submitted.or(self.placement) {
-                self.push_both(ended(id, 1));
+                self.push_all(ended(id, 1));
             }
         } else if let Some(id) = self.placement
             && armed != Some(id)
         {
-            self.push_both(ended(id, 0));
+            self.push_all(ended(id, 0));
         }
         self.placement = armed;
         self.placement_submits = Some(count);
@@ -486,16 +567,104 @@ impl LocalState {
             return;
         }
         self.selection = sorted;
-        self.push_both(simple_event(client_event::SELECTION_CHANGED));
+        self.push_all(simple_event(client_event::SELECTION_CHANGED));
     }
 
     /// The frame's simulation outbox: the notifications and simulation
-    /// events for this player ([`outbox_events`]), for both modules.
+    /// events for this player ([`outbox_events`]), for all loaded client modules.
     pub(crate) fn deliver_outbox(&mut self, outbox: &ClientOutbox, view: &ClientView<'_>) {
-        for event in outbox_events(outbox, view.viewer, |handle| {
-            reads::sees_object(view, handle)
-        }) {
-            self.push_both(event);
+        let current_frame = view.runtime.simulation.session().binary_frame();
+        if current_frame < self.last_order_frame {
+            self.pending_client_orders.clear();
+        }
+        let events = outbox_events(
+            outbox,
+            view.viewer,
+            &mut self.pending_client_orders,
+            |handle| reads::sees_object(view, handle),
+        );
+        self.last_order_frame = current_frame;
+        self.pending_client_orders
+            .retain(|order| order.max_frame >= current_frame);
+        for event in events {
+            self.push_all(event);
+        }
+    }
+
+    /// Records a unit command accepted by `try_schedule_command` so its later
+    /// `Commanded` `SimEvent` is tagged with [`command_issuer::CLIENT_MODULE`].
+    ///
+    /// Orders whose wire encoding (`MegaMission(Unload)`) currently raises no
+    /// `Commanded` event (`DeployMcv` 6, `UnloadPassengers` 16,
+    /// `ToggleInfantryDeploy` 20) are skipped so stale entries cannot linger
+    /// and mislabel a later player deploy command.
+    pub(crate) fn record_scheduled_order(&mut self, tracked: TrackedOrderCommand, max_frame: u32) {
+        if tracked.request.actors.is_empty() || matches!(tracked.request.number, 6 | 16 | 20) {
+            return;
+        }
+        if tracked.frame < self.last_order_frame {
+            self.pending_client_orders.clear();
+        }
+        self.last_order_frame = tracked.frame;
+        let cell = tracked
+            .request
+            .cell
+            .map_or(0, |(x, y)| client_cell_ref(x, y));
+        let spreadable = tracked.request.cell.is_some()
+            && matches!(tracked.request.number, 0 | 4 | 5 | 26);
+        let max_frame = max_frame.max(tracked.frame);
+        for actor in tracked.request.actors {
+            if self.pending_client_orders.len() >= MAX_PENDING_CLIENT_ORDERS {
+                self.pending_client_orders.pop_front();
+            }
+            self.pending_client_orders.push_back(PendingClientOrder {
+                actor,
+                command: tracked.request.number,
+                other: tracked.request.other,
+                cell,
+                spreadable,
+                min_frame: tracked.frame,
+                max_frame,
+            });
+        }
+    }
+
+    /// Queues a local `OrderRefused` `SimEvent` for the sending module when a
+    /// command accepted by `client_send_order` failed to enter the command
+    /// stream in [`apply`].
+    pub(crate) fn push_dropped_order_refusal(
+        &mut self,
+        tracked: &TrackedOrderCommand,
+        reason: i64,
+    ) {
+        let cell = tracked
+            .request
+            .cell
+            .map_or(0, |(x, y)| client_cell_ref(x, y));
+        let subjects: &[u64] = if tracked.request.actors.is_empty() {
+            &[0]
+        } else {
+            &tracked.request.actors
+        };
+        for &subject in subjects {
+            let record = EventRecord {
+                subject: subject as i64,
+                other: tracked.request.other as i64,
+                house: tracked.house,
+                cell,
+                value: i64::from(tracked.request.number),
+                value2: reason,
+                id: if subject == 0 { tracked.request.id } else { -1 },
+                frame: tracked.frame as i32,
+                ..EventRecord::empty(EVENT_ORDER_REFUSED)
+            };
+            self.push(
+                tracked.source,
+                ClientEvent {
+                    data: record.to_bytes().to_vec(),
+                    ..simple_event(client_event::SIM_EVENT)
+                },
+            );
         }
     }
 
@@ -505,8 +674,13 @@ impl LocalState {
     /// ([`super::tree::UiTree::module_input`]), and one per distinct key
     /// among its `Hotkey` events, so hotkey names sharing a key give one.
     /// What a click on a module's button orders is the player's input, as
-    /// a click on the native sidebar is.
+    /// a click on the native sidebar is. Player co-pilots (`Source::Player`)
+    /// are private automation modules and never receive this exemption.
     pub(crate) fn begin_input(&mut self, source: Source, events: &[ClientEvent], clicks: usize) {
+        if source == Source::Player {
+            self.input_orders = 0;
+            return;
+        }
         let hotkeys = &self.hotkeys[source as usize];
         let mut keys: Vec<u16> = events
             .iter()
@@ -538,13 +712,14 @@ impl LocalState {
         &mut self,
         effects: &mut LocalEffects,
         view: &ClientView<'_>,
+        source: Source,
         automation_allowed: bool,
         order: &Order,
     ) -> Result<Status, Invalid> {
         if self.playback || view.viewer.spectator || view.viewer.house == 0 {
             return Ok(Status::Refused);
         }
-        let input = self.input_orders > 0;
+        let input = source != Source::Player && self.input_orders > 0;
         if !input && !automation_allowed {
             return Ok(Status::Refused);
         }
@@ -561,6 +736,9 @@ impl LocalState {
             Ok(checked) => checked,
             Err(status) => return Ok(status),
         };
+        if checked.target_object().is_some() && !reads::sees_object(view, order.target) {
+            return Ok(Status::Gone);
+        }
         let now = sim.session().binary_frame();
         if !input && !self.order_allowed(now, checked.house_wide(), checked.units()) {
             return Ok(Status::Refused);
@@ -573,7 +751,26 @@ impl LocalState {
         } else {
             self.record_order(now, checked.house_wide(), checked.units());
         }
-        effects.commands.extend(commands);
+        let tracked = commands.into_iter().map(|command| {
+            let order = command_request(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.interner(),
+                sim.session(),
+                sim.houses(),
+                sim.resolved_terrain(),
+                rules,
+                &command,
+            )
+            .map(|request| TrackedOrderCommand {
+                source,
+                house: view.viewer.house,
+                frame: now,
+                request,
+            });
+            QueuedClientCommand { command, order }
+        });
+        effects.commands.extend(tracked);
         Ok(Status::Ok)
     }
 
@@ -629,7 +826,11 @@ impl LocalState {
         source: Source,
         data: &[u8],
     ) -> Status {
-        if viewer.spectator || viewer.house == 0 || data.len() > MAX_MESSAGE_BYTES {
+        if source == Source::Player
+            || viewer.spectator
+            || viewer.house == 0
+            || data.len() > MAX_MESSAGE_BYTES
+        {
             return Status::Refused;
         }
         let window = &mut self.messages[source as usize];
@@ -639,9 +840,12 @@ impl LocalState {
             return Status::Refused;
         }
         window.sent.push_back(now);
-        effects.commands.push(Command::ModuleMessage {
-            source: source as u8,
-            data: data.to_vec(),
+        effects.commands.push(QueuedClientCommand {
+            command: Command::ModuleMessage {
+                source: source as u8,
+                data: data.to_vec(),
+            },
+            order: None,
         });
         Status::Ok
     }
@@ -658,6 +862,9 @@ impl LocalState {
     }
 
     fn push(&mut self, source: Source, event: ClientEvent) {
+        if !self.active[source as usize] {
+            return;
+        }
         let pending = &mut self.pending[source as usize];
         if pending.len() >= MAX_PENDING_EVENTS {
             log::warn!("ui.wasm {source:?}: client event backlog full, event dropped");
@@ -666,9 +873,10 @@ impl LocalState {
         pending.push_back(event);
     }
 
-    fn push_both(&mut self, event: ClientEvent) {
+    fn push_all(&mut self, event: ClientEvent) {
         self.push(Source::Mod, event.clone());
-        self.push(Source::Map, event);
+        self.push(Source::Map, event.clone());
+        self.push(Source::Player, event);
     }
 }
 
@@ -761,16 +969,115 @@ fn simple_event(kind: i32) -> ClientEvent {
     }
 }
 
+/// Reads a little-endian `i32` from an `EventRecord` byte slice.
+fn record_i32(record: &[u8], at: usize) -> i32 {
+    i32::from_le_bytes(record[at..at + 4].try_into().unwrap_or_default())
+}
+
+/// Reads a little-endian `i64` from an `EventRecord` byte slice.
+fn record_i64(record: &[u8], at: usize) -> i64 {
+    i64::from_le_bytes(record[at..at + 8].try_into().unwrap_or_default())
+}
+
+/// Maximum Chebyshev cell spread allowed when matching a formation-spread
+/// `Commanded` destination back to a pending `client_send_order` entry.
+const MAX_SPREAD_CELLS: u16 = 8;
+
+/// Whether two encoded cell references lie within `max_cells` Chebyshev distance.
+fn cell_within_spread(expected_ref: i64, actual_ref: i64, max_cells: u16) -> bool {
+    let (Ok(Some(Ref::Cell { x: ax, y: ay })), Ok(Some(Ref::Cell { x: bx, y: by }))) =
+        (decode_ref(expected_ref), decode_ref(actual_ref))
+    else {
+        return false;
+    };
+    ax.abs_diff(bx).max(ay.abs_diff(by)) <= max_cells
+}
+
+/// Number of local command slots `try_schedule_command` needs for `command`.
+fn required_slots_for_command(command: &Command) -> usize {
+    match command {
+        Command::SetRally { producer_ids, .. } => producer_ids.len().max(1),
+        _ => 1,
+    }
+}
+
+/// Matches a `Commanded` (`id == PLAYER`) or unit `OrderRefused` record against
+/// locally scheduled client-module orders in two passes: exact target match
+/// first, then formation-spread cell match within [`MAX_SPREAD_CELLS`].
+/// Matching `Commanded` records are tagged with [`command_issuer::CLIENT_MODULE`];
+/// matching `OrderRefused` records consume their pending entry without altering `id`.
+fn tag_client_sim_events(records: &mut [Vec<u8>], pending: &mut VecDeque<PendingClientOrder>) {
+    if pending.is_empty() {
+        return;
+    }
+    let mut matched = vec![false; records.len()];
+    for allow_spread in [false, true] {
+        for (record, done) in records.iter_mut().zip(&mut matched) {
+            if *done {
+                continue;
+            }
+            let kind = record_i32(record, RECORD_KIND);
+            let is_commanded =
+                kind == EVENT_COMMANDED && record_i32(record, RECORD_ID) == command_issuer::PLAYER;
+            let is_refused = kind == EVENT_ORDER_REFUSED;
+            if !is_commanded && !is_refused {
+                continue;
+            }
+            let Ok(subject) = u64::try_from(record_i64(record, RECORD_SUBJECT)) else {
+                continue;
+            };
+            if subject == 0 {
+                continue;
+            }
+            let Ok(command) = i32::try_from(record_i64(record, RECORD_VALUE)) else {
+                continue;
+            };
+            let Ok(other) = u64::try_from(record_i64(record, RECORD_OTHER)) else {
+                continue;
+            };
+            let cell = record_i64(record, RECORD_CELL);
+            let Ok(frame) = u32::try_from(record_i32(record, RECORD_FRAME)) else {
+                continue;
+            };
+            if allow_spread && cell == 0 {
+                continue;
+            }
+            let pos = pending.iter().position(|entry| {
+                entry.actor == subject
+                    && entry.command == command
+                    && entry.other == other
+                    && (entry.min_frame..=entry.max_frame).contains(&frame)
+                    && if allow_spread {
+                        entry.spreadable && cell_within_spread(entry.cell, cell, MAX_SPREAD_CELLS)
+                    } else {
+                        entry.cell == cell
+                    }
+            });
+            if let Some(index) = pos {
+                pending.remove(index);
+                *done = true;
+                if is_commanded {
+                    record[RECORD_ID..RECORD_ID + 4]
+                        .copy_from_slice(&command_issuer::CLIENT_MODULE.to_le_bytes());
+                }
+            }
+        }
+    }
+}
+
 /// The outbox's events for `viewer` (RFC 10, "Notifications" and
 /// "Simulation events"; appendix 4.6), notifications first:
 /// - `Notify`: those sent to the viewer's house; a spectator gets those
 ///   sent to spectators (`to` 0). A replay viewer reads as the player whose
 ///   view it shows, or as a spectator: whatever its [`Viewer`] says.
 /// - `SimEvent`: those of the viewer's house (spectators have none), with
-///   `other` zeroed when `sees(other)` says this player cannot see it.
+///   `Commanded` records from this client's `client_send_order` tagged
+///   [`command_issuer::CLIENT_MODULE`] before `other` is zeroed when
+///   `sees(other)` says this player cannot see it.
 fn outbox_events(
     outbox: &ClientOutbox,
     viewer: Viewer,
+    pending_orders: &mut VecDeque<PendingClientOrder>,
     sees: impl Fn(i64) -> bool,
 ) -> Vec<ClientEvent> {
     let notify_to = if viewer.spectator { 0 } else { viewer.house };
@@ -786,23 +1093,27 @@ fn outbox_events(
             value: 0,
             data: notify.data.clone(),
         });
-    let sim_events = outbox
+    let mut records: Vec<Vec<u8>> = outbox
         .sim_events
         .iter()
         .filter(|event| !viewer.spectator && viewer.house != 0 && event.house == viewer.house)
         .map(|event| {
-            let mut record = event.record.to_vec();
-            debug_assert_eq!(record.len(), EVENT_RECORD_SIZE);
-            let field = RECORD_OTHER..RECORD_OTHER + 8;
-            let other = i64::from_le_bytes(record[field.clone()].try_into().unwrap_or_default());
-            if other != 0 && !sees(other) {
-                record[field].fill(0);
-            }
-            ClientEvent {
-                data: record,
-                ..simple_event(client_event::SIM_EVENT)
-            }
-        });
+            debug_assert_eq!(event.record.len(), EVENT_RECORD_SIZE);
+            event.record.to_vec()
+        })
+        .collect();
+    tag_client_sim_events(&mut records, pending_orders);
+    let sim_events = records.into_iter().map(|mut record| {
+        let field = RECORD_OTHER..RECORD_OTHER + 8;
+        let other = record_i64(&record, RECORD_OTHER);
+        if other != 0 && !sees(other) {
+            record[field].fill(0);
+        }
+        ClientEvent {
+            data: record,
+            ..simple_event(client_event::SIM_EVENT)
+        }
+    });
     notifies.chain(sim_events).collect()
 }
 
@@ -929,8 +1240,9 @@ pub(crate) fn key_text(encoded: u16) -> Option<String> {
 
 /// Applies a call's queued effects to the app: local effects first, in
 /// order, then the commands into the local player's command stream, as the
-/// player's own input would send them (`input::commands`). A command the
-/// stream does not take (replay playback, locked input) is dropped.
+/// player's own input would send them (`input::commands`). A client order
+/// the stream does not take (replay playback, locked input, full queue, or
+/// missing owner) queues a local `OrderRefused` `SimEvent` for its sender.
 pub(crate) fn apply(effects: LocalEffects, ctx: &mut UiModuleCtx<'_>) {
     use crate::app::match_runtime::sim_host::SimWrite;
     for effect in effects.effects {
@@ -1066,18 +1378,50 @@ pub(crate) fn apply(effects: LocalEffects, ctx: &mut UiModuleCtx<'_>) {
     if effects.commands.is_empty() {
         return;
     }
-    let Some(owner) =
-        crate::app::input::commands::preferred_command_owner(ctx.match_state.sim_runtime)
-    else {
-        return;
-    };
-    for command in effects.commands {
-        if ctx
-            .match_state
-            .try_schedule_command(&owner, command)
-            .is_none()
-        {
-            log::debug!("ui.wasm: a module's command did not enter the command stream");
+    let owner = crate::app::input::commands::preferred_command_owner(ctx.match_state.sim_runtime);
+    for queued in effects.commands {
+        let required_slots = required_slots_for_command(&queued.command);
+        let scheduled = owner
+            .as_deref()
+            .and_then(|owner| ctx.match_state.try_schedule_command(owner, queued.command));
+        match (scheduled, queued.order) {
+            (Some(_), Some(tracked)) => {
+                let max_frame = u32::try_from(crate::app::input::commands::command_executed_by(
+                    ctx.match_state.sim_runtime,
+                    ctx.match_state.live_network,
+                    u64::from(tracked.frame),
+                ))
+                .unwrap_or(u32::MAX);
+                if let Some(ui) = ctx.match_state.ui_modules.as_mut() {
+                    ui.local.record_scheduled_order(tracked, max_frame);
+                }
+            }
+            (None, Some(tracked)) => {
+                log::debug!("ui.wasm: a module's command did not enter the command stream");
+                let rate_limited = owner.is_some()
+                    && ctx.match_state.sim_runtime.runtime().is_some_and(|r| {
+                        let has_local_source = !r
+                            .simulation
+                            .session()
+                            .execution_topology()
+                            .is_lockstep()
+                            || r.simulation.control_projection().local_command_house().is_some();
+                        has_local_source
+                            && r.simulation.available_local_command_slots() < required_slots
+                    });
+                let reason = if rate_limited {
+                    refuse_reason::RATE_LIMITED
+                } else {
+                    refuse_reason::OTHER
+                };
+                if let Some(ui) = ctx.match_state.ui_modules.as_mut() {
+                    ui.local.push_dropped_order_refusal(&tracked, reason);
+                }
+            }
+            (None, None) => {
+                log::debug!("ui.wasm: a module's command did not enter the command stream");
+            }
+            (Some(_), None) => {}
         }
     }
 }
@@ -1226,9 +1570,10 @@ mod tests {
         );
         assert_eq!(effects.commands.len(), 2 + 1 + 14 + 2);
         assert!(matches!(
-            &effects.commands[2],
+            &effects.commands[2].command,
             Command::ModuleMessage { source: 1, data } if data == &[1]
         ));
+        assert!(effects.commands[2].order.is_none());
     }
 
     #[test]
@@ -1279,7 +1624,8 @@ mod tests {
             sim_events: vec![record(5, 40), record(5, 41), record(6, 42), record(5, 0)],
         };
         let sees = |handle: i64| handle == 40;
-        let events = outbox_events(&outbox, player(5), sees);
+        let mut pending = VecDeque::new();
+        let events = outbox_events(&outbox, player(5), &mut pending, sees);
         let notifies: Vec<_> = events
             .iter()
             .filter(|e| e.kind == client_event::NOTIFY)
@@ -1297,9 +1643,428 @@ mod tests {
             .collect();
         assert_eq!(others, vec![40, 0, 0]);
 
-        let events = outbox_events(&outbox, SPECTATOR, |_| true);
+        let events = outbox_events(&outbox, SPECTATOR, &mut pending, |_| true);
         assert_eq!(events.len(), 1);
         assert_eq!((events[0].kind, events[0].id), (client_event::NOTIFY, 3));
+    }
+
+    #[test]
+    fn event_record_offsets_match_abi_layout() {
+        let record = EventRecord {
+            kind: 1016,
+            subject: 0x1122_3344_5566,
+            other: 0x2233_4455_6677,
+            cell: 0x3344_5566_7788,
+            value: 26,
+            id: 2,
+            frame: 420,
+            ..EventRecord::empty(1016)
+        };
+        let bytes = record.to_bytes();
+        assert_eq!(bytes.len(), EVENT_RECORD_SIZE);
+        assert_eq!(record_i32(&bytes, RECORD_KIND), 1016);
+        assert_eq!(record_i64(&bytes, RECORD_SUBJECT), 0x1122_3344_5566);
+        assert_eq!(record_i64(&bytes, RECORD_OTHER), 0x2233_4455_6677);
+        assert_eq!(record_i64(&bytes, RECORD_CELL), 0x3344_5566_7788);
+        assert_eq!(record_i64(&bytes, RECORD_VALUE), 26);
+        assert_eq!(record_i32(&bytes, RECORD_ID), 2);
+        assert_eq!(record_i32(&bytes, RECORD_FRAME), 420);
+    }
+
+    fn sim_event_bytes(record: EventRecord, house: i64) -> ClientSimEvent {
+        ClientSimEvent {
+            house,
+            record: record.to_bytes(),
+        }
+    }
+
+    #[test]
+    fn commanded_issuer_tags_client_orders_handles_spread_and_preserves_player_and_sim() {
+        let house = 5;
+        let mut local = LocalState::new();
+        // Client module schedules a Move(10, 10) for units 101 & 102, and an Attack(900) for 103.
+        local.record_scheduled_order(
+            TrackedOrderCommand {
+                source: Source::Mod,
+                house,
+                frame: 50,
+                request: CommandRequest {
+                    number: 0,
+                    actors: vec![101, 102],
+                    other: 0,
+                    cell: Some((10, 10)),
+                    id: -1,
+                },
+            },
+            140,
+        );
+        local.record_scheduled_order(
+            TrackedOrderCommand {
+                source: Source::Mod,
+                house,
+                frame: 50,
+                request: CommandRequest {
+                    number: 3,
+                    actors: vec![103],
+                    other: 900,
+                    cell: None,
+                    id: -1,
+                },
+            },
+            140,
+        );
+        let mk_cmd = |subject: i64, cmd: i64, other: i64, cell: i64, id: i32, frame: i32| {
+            sim_event_bytes(
+                EventRecord {
+                    subject,
+                    other,
+                    house,
+                    cell,
+                    value: cmd,
+                    id,
+                    frame,
+                    ..EventRecord::empty(EVENT_COMMANDED)
+                },
+                house,
+            )
+        };
+        let outbox = ClientOutbox {
+            notifies: Vec::new(),
+            sim_events: vec![
+                // Human orders unit 101 to (50, 50) in the same frame as the module's Move(10, 10):
+                // Pass 1 matches (10, 10) exactly, so human's (50, 50) stays PLAYER (0).
+                mk_cmd(101, 0, 0, client_cell_ref(50, 50), command_issuer::PLAYER, 51),
+                mk_cmd(101, 0, 0, client_cell_ref(10, 10), command_issuer::PLAYER, 51),
+                // Unit 102's Move was formation-spread to (11, 10): Pass 2 matches spreadable.
+                mk_cmd(102, 0, 0, client_cell_ref(11, 10), command_issuer::PLAYER, 51),
+                // Unit 103's Attack on unseen enemy 900 matches before fog hides `other`.
+                mk_cmd(103, 3, 900, 0, command_issuer::PLAYER, 51),
+                // A simulation/bot module command arrives with SIM_MODULE (2) and stays 2.
+                mk_cmd(104, 0, 0, client_cell_ref(10, 10), command_issuer::SIM_MODULE, 51),
+            ],
+        };
+        // Enemy 900 is now in fog (`sees` returns false).
+        let events = outbox_events(&outbox, player(house), &mut local.pending_client_orders, |_| {
+            false
+        });
+        let got: Vec<(i64, i64, i32)> = events
+            .iter()
+            .map(|e| {
+                (
+                    record_i64(&e.data, RECORD_SUBJECT),
+                    record_i64(&e.data, RECORD_OTHER),
+                    record_i32(&e.data, RECORD_ID),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (101, 0, command_issuer::PLAYER),
+                (101, 0, command_issuer::CLIENT_MODULE),
+                (102, 0, command_issuer::CLIENT_MODULE),
+                (103, 0, command_issuer::CLIENT_MODULE),
+                (104, 0, command_issuer::SIM_MODULE),
+            ]
+        );
+        assert!(local.pending_client_orders.is_empty());
+    }
+
+    #[test]
+    fn order_refused_consumes_pending_client_order_so_next_player_order_stays_player() {
+        let house = 5;
+        let mut local = LocalState::new();
+        local.record_scheduled_order(
+            TrackedOrderCommand {
+                source: Source::Mod,
+                house,
+                frame: 80,
+                request: CommandRequest {
+                    number: 2,
+                    actors: vec![77],
+                    other: 0,
+                    cell: None,
+                    id: -1,
+                },
+            },
+            170,
+        );
+        let outbox = ClientOutbox {
+            notifies: Vec::new(),
+            sim_events: vec![
+                sim_event_bytes(
+                    EventRecord {
+                        subject: 77,
+                        house,
+                        value: 2,
+                        value2: refuse_reason::OTHER,
+                        id: -1,
+                        frame: 81,
+                        ..EventRecord::empty(EVENT_ORDER_REFUSED)
+                    },
+                    house,
+                ),
+                sim_event_bytes(
+                    EventRecord {
+                        subject: 77,
+                        house,
+                        value: 2,
+                        id: command_issuer::PLAYER,
+                        frame: 82,
+                        ..EventRecord::empty(EVENT_COMMANDED)
+                    },
+                    house,
+                ),
+            ],
+        };
+        let events = outbox_events(&outbox, player(house), &mut local.pending_client_orders, |_| {
+            true
+        });
+        assert_eq!(record_i32(&events[0].data, RECORD_KIND), EVENT_ORDER_REFUSED);
+        assert_eq!(record_i32(&events[0].data, RECORD_ID), -1);
+        assert_eq!(record_i32(&events[1].data, RECORD_KIND), EVENT_COMMANDED);
+        assert_eq!(
+            record_i32(&events[1].data, RECORD_ID),
+            command_issuer::PLAYER
+        );
+    }
+
+    #[test]
+    fn dropped_client_orders_queue_order_refused_for_unit_and_house_orders() {
+        let house = 5;
+        let mut local = LocalState::new();
+        // Unit order (two units) dropped due to backpressure -> two unit OrderRefused events.
+        local.push_dropped_order_refusal(
+            &TrackedOrderCommand {
+                source: Source::Mod,
+                house,
+                frame: 200,
+                request: CommandRequest {
+                    number: 0,
+                    actors: vec![11, 12],
+                    other: 0,
+                    cell: Some((4, 9)),
+                    id: -1,
+                },
+            },
+            refuse_reason::RATE_LIMITED,
+        );
+        // House-wide order (production) dropped -> one OrderRefused with subject 0 and type id.
+        local.push_dropped_order_refusal(
+            &TrackedOrderCommand {
+                source: Source::Map,
+                house,
+                frame: 201,
+                request: CommandRequest {
+                    number: 9,
+                    actors: Vec::new(),
+                    other: 0,
+                    cell: None,
+                    id: 42,
+                },
+            },
+            refuse_reason::OTHER,
+        );
+
+        let mut mod_events = Vec::new();
+        local.take_events(Source::Mod, &mut mod_events);
+        assert_eq!(mod_events.len(), 2);
+        for (event, expected_unit) in mod_events.iter().zip([11i64, 12]) {
+            assert_eq!(event.kind, client_event::SIM_EVENT);
+            assert_eq!(record_i32(&event.data, RECORD_KIND), EVENT_ORDER_REFUSED);
+            assert_eq!(record_i64(&event.data, RECORD_SUBJECT), expected_unit);
+            assert_eq!(record_i64(&event.data, RECORD_CELL), client_cell_ref(4, 9));
+            assert_eq!(record_i64(&event.data, RECORD_VALUE), 0);
+            assert_eq!(
+                i64::from_le_bytes(event.data[80..88].try_into().unwrap()),
+                refuse_reason::RATE_LIMITED
+            );
+            assert_eq!(record_i32(&event.data, RECORD_ID), -1);
+            assert_eq!(record_i32(&event.data, RECORD_FRAME), 200);
+        }
+
+        let mut map_events = Vec::new();
+        local.take_events(Source::Map, &mut map_events);
+        assert_eq!(map_events.len(), 1);
+        assert_eq!(record_i32(&map_events[0].data, RECORD_KIND), EVENT_ORDER_REFUSED);
+        assert_eq!(record_i64(&map_events[0].data, RECORD_SUBJECT), 0);
+        assert_eq!(record_i64(&map_events[0].data, RECORD_VALUE), 9);
+        assert_eq!(
+            i64::from_le_bytes(map_events[0].data[80..88].try_into().unwrap()),
+            refuse_reason::OTHER
+        );
+        assert_eq!(record_i32(&map_events[0].data, RECORD_ID), 42);
+        assert_eq!(record_i32(&map_events[0].data, RECORD_FRAME), 201);
+    }
+
+    #[test]
+    fn unload_wire_commands_are_not_tracked_and_spread_matching_is_radius_bounded() {
+        let house = 5;
+        let mut local = LocalState::new();
+        // DeployMcv (6), UnloadPassengers (16), ToggleInfantryDeploy (20) encode to
+        // MegaMission(Unload) which raises no Commanded; they must not leave pending
+        // entries that could mislabel a later player D-key DeployMcv.
+        for number in [6, 16, 20] {
+            local.record_scheduled_order(
+                TrackedOrderCommand {
+                    source: Source::Mod,
+                    house,
+                    frame: 50,
+                    request: CommandRequest {
+                        number,
+                        actors: vec![10],
+                        other: 0,
+                        cell: None,
+                        id: -1,
+                    },
+                },
+                140,
+            );
+        }
+        assert!(local.pending_client_orders.is_empty());
+
+        // Move to (20, 20) can match a spread destination within MAX_SPREAD_CELLS (<= 8)
+        // but must not match a distant manual click at (40, 20).
+        local.record_scheduled_order(
+            TrackedOrderCommand {
+                source: Source::Mod,
+                house,
+                frame: 60,
+                request: CommandRequest {
+                    number: 0,
+                    actors: vec![20],
+                    other: 0,
+                    cell: Some((20, 20)),
+                    id: -1,
+                },
+            },
+            150,
+        );
+        let outbox = ClientOutbox {
+            notifies: Vec::new(),
+            sim_events: vec![
+                sim_event_bytes(
+                    EventRecord {
+                        subject: 20,
+                        house,
+                        cell: client_cell_ref(40, 20),
+                        value: 0,
+                        id: command_issuer::PLAYER,
+                        frame: 62,
+                        ..EventRecord::empty(EVENT_COMMANDED)
+                    },
+                    house,
+                ),
+                sim_event_bytes(
+                    EventRecord {
+                        subject: 20,
+                        house,
+                        cell: client_cell_ref(24, 22),
+                        value: 0,
+                        id: command_issuer::PLAYER,
+                        frame: 62,
+                        ..EventRecord::empty(EVENT_COMMANDED)
+                    },
+                    house,
+                ),
+            ],
+        };
+        let events = outbox_events(&outbox, player(house), &mut local.pending_client_orders, |_| {
+            true
+        });
+        assert_eq!(
+            record_i32(&events[0].data, RECORD_ID),
+            command_issuer::PLAYER,
+            "distant move outside formation radius stays Player"
+        );
+        assert_eq!(
+            record_i32(&events[1].data, RECORD_ID),
+            command_issuer::CLIENT_MODULE,
+            "nearby spread move within radius tags ClientModule"
+        );
+        assert!(local.pending_client_orders.is_empty());
+    }
+
+    #[test]
+    fn pending_orders_clear_on_frame_rewind_and_required_slots_counts_set_rally_producers() {
+        let mut local = LocalState::new();
+        local.record_scheduled_order(
+            TrackedOrderCommand {
+                source: Source::Mod,
+                house: 5,
+                frame: 100,
+                request: CommandRequest {
+                    number: 0,
+                    actors: vec![1],
+                    other: 0,
+                    cell: Some((5, 5)),
+                    id: -1,
+                },
+            },
+            190,
+        );
+        assert_eq!(local.pending_client_orders.len(), 1);
+        // Frame rewind (e.g. save load to earlier frame 10) clears prior pending entries.
+        local.record_scheduled_order(
+            TrackedOrderCommand {
+                source: Source::Mod,
+                house: 5,
+                frame: 10,
+                request: CommandRequest {
+                    number: 0,
+                    actors: vec![2],
+                    other: 0,
+                    cell: Some((6, 6)),
+                    id: -1,
+                },
+            },
+            100,
+        );
+        assert_eq!(local.pending_client_orders.len(), 1);
+        assert_eq!(local.pending_client_orders[0].actor, 2);
+
+        // SetRally reserves one command slot per producer; single commands reserve 1.
+        assert_eq!(
+            required_slots_for_command(&Command::SetRally {
+                producer_ids: vec![1, 2, 3],
+                rx: 4,
+                ry: 5,
+            }),
+            3
+        );
+        assert_eq!(
+            required_slots_for_command(&Command::SetRally {
+                producer_ids: Vec::new(),
+                rx: 4,
+                ry: 5,
+            }),
+            1
+        );
+        assert_eq!(
+            required_slots_for_command(&Command::Move {
+                entity_id: 1,
+                target_rx: 4,
+                target_ry: 5,
+            }),
+            1
+        );
+    }
+
+    #[test]
+    fn inactive_and_deactivated_sources_drop_events_without_backlog() {
+        let mut local = LocalState::new();
+        local.set_active_sources([true, false, false]);
+        local.observe_selection(&[1]);
+        assert_eq!(local.pending[Source::Mod as usize].len(), 1);
+        assert!(local.pending[Source::Map as usize].is_empty());
+        assert!(local.pending[Source::Player as usize].is_empty());
+
+        // Deactivating a previously active source clears its pending queue
+        // and drops future events.
+        local.deactivate(Source::Mod);
+        assert!(local.pending[Source::Mod as usize].is_empty());
+        local.observe_selection(&[1, 2]);
+        assert!(local.pending[Source::Mod as usize].is_empty());
     }
 
     #[test]

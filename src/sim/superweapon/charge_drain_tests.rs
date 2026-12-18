@@ -264,7 +264,7 @@ fn authored_drain_provider_commands_effects_and_saved_phase_follow_native_conver
                         sim.entities()
                             .get(self.provider)
                             .unwrap()
-                            .invulnerability
+                            .invulnerability()
                             .is_none()
                     );
                     assert!(!events.iter().any(|event| matches!(event,
@@ -337,8 +337,7 @@ fn authored_drain_provider_commands_effects_and_saved_phase_follow_native_conver
         .entities
         .get(provider)
         .unwrap()
-        .invulnerability
-        .as_ref()
+        .invulnerability()
         .unwrap();
     assert_eq!(curtain.kind(), InvulnKind::ForceShield);
     assert_eq!(curtain.timer().remaining(5001), 500);
@@ -410,8 +409,7 @@ fn authored_drain_provider_commands_effects_and_saved_phase_follow_native_conver
             .entities
             .get(provider)
             .unwrap()
-            .invulnerability
-            .as_ref()
+            .invulnerability()
             .unwrap()
             .timer()
             .remaining(5101),
@@ -456,8 +454,7 @@ fn authored_drain_provider_commands_effects_and_saved_phase_follow_native_conver
             .entities
             .get(provider)
             .unwrap()
-            .invulnerability
-            .as_ref()
+            .invulnerability()
             .unwrap()
             .timer()
             .remaining(5366),

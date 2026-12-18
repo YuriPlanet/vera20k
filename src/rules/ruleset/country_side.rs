@@ -314,22 +314,40 @@ impl RuleSet {
             .map_or([NativeF32Bits::ONE; 3], |country| country.speed_mults)
     }
 
+    /// Per-category armor multipliers for country `id`:
+    /// `[infantry, vehicle, aircraft, combat_building, other_building]`.
+    /// Defaults to `[1.0; 5]` for an unknown country.
+    pub fn country_armor_mults(&self, id: &str) -> [f32; 5] {
+        self.country_rules(id).map_or([1.0; 5], |country| {
+            [
+                country.armor_infantry_mult,
+                country.armor_units_mult,
+                country.armor_aircraft_mult,
+                country.armor_defenses_mult,
+                country.armor_buildings_mult,
+            ]
+        })
+    }
+
+    /// Slot index into [`Self::country_armor_mults`] for `object`.
+    #[inline]
+    pub const fn country_armor_mult_slot(object: &ObjectType) -> usize {
+        match object.category {
+            ObjectCategory::Infantry => 0,
+            ObjectCategory::Vehicle => 1,
+            ObjectCategory::Aircraft => 2,
+            ObjectCategory::Building if matches!(object.build_cat, Some(BuildCategory::Combat)) => {
+                3
+            }
+            ObjectCategory::Building => 4,
+        }
+    }
+
     /// `HouseClass::GetArmorMultForType @ 0x0050BD30` for a house of country
     /// `id`: its per-category float for `object` (a `BuildCat=Combat`
     /// building takes `ArmorDefensesMult=`), 1.0 for an unknown country.
     pub fn country_armor_mult_for_type(&self, id: &str, object: &ObjectType) -> f32 {
-        let Some(country) = self.country_rules(id) else {
-            return 1.0;
-        };
-        match object.category {
-            ObjectCategory::Infantry => country.armor_infantry_mult,
-            ObjectCategory::Vehicle => country.armor_units_mult,
-            ObjectCategory::Aircraft => country.armor_aircraft_mult,
-            ObjectCategory::Building if object.build_cat == Some(BuildCategory::Combat) => {
-                country.armor_defenses_mult
-            }
-            ObjectCategory::Building => country.armor_buildings_mult,
-        }
+        self.country_armor_mults(id)[Self::country_armor_mult_slot(object)]
     }
 
     /// `HouseClass @ 0x0050C0A0` for a house of country `id`: its
@@ -540,6 +558,89 @@ impl RuleSet {
         warhead
             .decloak_damaged_targets()
             .unwrap_or(self.general.decloak_damaged_targets)
+    }
+
+    /// Phobos `WarheadTypeExt::ShakeIsLocal.Get([General] ...)`: the warhead's
+    /// own nullable value, then the global, defaulting to false. While the
+    /// Phobos switch is off, the hook does not run and the retail shake path
+    /// always plays.
+    pub fn shake_is_local_for(&self, warhead: &WarheadType) -> bool {
+        self.phobos()
+            && warhead
+                .shake_is_local()
+                .unwrap_or(self.general.shake_is_local)
+    }
+
+    /// Phobos `WarheadTypeExt::Debris.Conventional.Get([General] ...)`: the
+    /// warhead's own nullable value, then the global, defaulting to false.
+    /// Only the Phobos debris hook consults it, so the answer is false when
+    /// the Phobos switch is off.
+    pub fn debris_conventional_for(&self, warhead: &WarheadType) -> bool {
+        self.phobos()
+            && warhead
+                .debris_conventional()
+                .unwrap_or(self.general.debris_conventional)
+    }
+
+    /// Phobos `WarheadTypeExt::Parasite.CullingTarget`: victim classes that
+    /// take the parasite's instant-kill culling arm. The default is
+    /// `AffectedTarget::Infantry`, matching the stock `WhatAmI() == 0xF`
+    /// check; with the Phobos switch off the authored key is ignored.
+    pub fn parasite_culling_target_for(
+        &self,
+        warhead: &WarheadType,
+    ) -> crate::rules::phobos_crit::AffectedTarget {
+        if self.phobos() {
+            warhead.parasite_culling_target()
+        } else {
+            crate::rules::phobos_crit::AffectedTarget::INFANTRY
+        }
+    }
+
+    /// Phobos `Parasite.DisableParticleSystem`: the warhead's nullable value,
+    /// then `[CombatDamage]`, defaulting to false. The whole feature is off
+    /// while the Phobos switch is off.
+    pub fn parasite_disable_particle_system_for(&self, warhead: &WarheadType) -> bool {
+        self.phobos()
+            && warhead
+                .parasite_disable_particle_system()
+                .unwrap_or(self.combat_damage.parasite_disable_particle_system)
+    }
+
+    /// Phobos `Parasite.ParticleSystem`: the warhead's registered system,
+    /// then `[CombatDamage] DefaultSparkSystem`. With the Phobos switch off
+    /// the stock default remains.
+    pub fn parasite_particle_system_for<'a>(&'a self, warhead: &'a WarheadType) -> Option<&'a str> {
+        if self.phobos()
+            && let Some(name) = warhead.parasite_particle_system()
+        {
+            return Some(name);
+        }
+        self.combat_damage.default_spark_system.as_deref()
+    }
+
+    /// Phobos `Parasite.GrappleAnim`: the warhead's nullable animation, then
+    /// `[AudioVisual] Parasite.GrappleAnim`, then the stock `SQDG`. An authored
+    /// `none` suppresses the animation; an unregistered name is skipped as
+    /// `AnimTypeClass::FindIndex` returns -1. With the Phobos switch off only
+    /// the stock `SQDG` is consulted.
+    pub fn parasite_grapple_anim_for<'a>(&'a self, warhead: &'a WarheadType) -> Option<&'a str> {
+        let default = || {
+            self.has_anim_type(crate::rules::effect_asset_catalog::SQUID_GRAPPLE_ANIM)
+                .then_some(crate::rules::effect_asset_catalog::SQUID_GRAPPLE_ANIM)
+        };
+        let chosen = if !self.phobos() {
+            default()
+        } else {
+            match warhead.parasite_grapple_anim() {
+                Some(anim) => anim,
+                None => match self.general.parasite_grapple_anim.as_ref() {
+                    Some(anim) => anim.as_deref(),
+                    None => default(),
+                },
+            }
+        };
+        chosen.filter(|name| self.has_anim_type(name))
     }
 
     /// Phobos `InfantryAutoDeploy`, resolved the way `InfantryClass::

@@ -61,7 +61,7 @@ impl OverlayZoneFacts {
 
     /// The facts for every overlay id the rules list, in id order.
     pub fn from_registry(registry: &OverlayTypeRegistry) -> Vec<Self> {
-        (0..=u8::MAX)
+        (0..u16::MAX)
             .map_while(|id| registry.flags(id).map(Self::from_flags))
             .collect()
     }

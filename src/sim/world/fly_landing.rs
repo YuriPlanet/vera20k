@@ -6,7 +6,6 @@ use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::ruleset::RuleSet;
-use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::cell_passability_map;
@@ -19,7 +18,6 @@ use crate::sim::houses::Houses;
 use crate::sim::hunter_seeker::acquire_hunter_seeker_target;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_queue_exact;
-use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::movement::{air_movement, ground_pose, locomotor::MovementLayer};
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
@@ -326,8 +324,11 @@ impl Simulation {
             .airport_bound();
         let sound = object.and_then(|o| o.aux_sound2.clone());
         let entity = self.substrate.entities.get_mut(id).unwrap();
-        if dropship && height == 0 {
-            entity.flight_attitude.settle();
+        if dropship
+            && height == 0
+            && let Some(attitude) = entity.flight_attitude_if_stored_mut()
+        {
+            attitude.settle();
         }
         entity
             .locomotor
@@ -452,30 +453,7 @@ impl Simulation {
                     draw_flags: 0x600,
                     ..crate::sim::components::AnimClassSpawnDescriptor::new(name, rx, ry, sx, sy, z)
                 };
-                if let Err(error) = spawn_anim_at_world(
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &mut self.terrain_objects,
-                    &self.ore_growth_config,
-                    &mut self.ore_growth_state,
-                    &self.session,
-                    &mut self.scenario_rng,
-                    &mut self.native_unique_ids,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    &mut self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    &mut self.map.overlay_grid,
-                    &mut self.map.smudge_grid,
-                    &mut self.dirty_cells,
-                    &mut self.alpha_shapes,
-                    rules,
-                    descriptor,
-                    world,
-                ) {
+                if let Err(error) = self.spawn_anim_at_world(rules, descriptor, world) {
                     log::debug!("landing animation [{animation}] did not construct: {error}");
                 }
             }
@@ -490,7 +468,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
-        if height > base || entity.flight_attitude.blocks_landing() {
+        if height > base || entity.flight_attitude().blocks_landing() {
             return;
         }
         let coord = ground_pose::position_world_coord(&entity.position);
@@ -514,31 +492,7 @@ impl Simulation {
                     .store(true);
             }
         }
-        set_object_height(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.building_upgrade_art_names,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &mut self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            self.map.bridge_state.as_ref(),
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            &mut self.dirty_cells,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            base,
-            rules,
-            frame_effects,
-        );
+        self.set_object_height(id, base, rules, frame_effects);
         self.substrate.aircraft_tracker_remove(id);
         let entity = self.substrate.entities.get_mut(id).unwrap();
         let fly = entity
@@ -658,6 +612,7 @@ pub(super) fn foot_land_zone_clear(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -725,7 +680,7 @@ pub(super) fn foot_land_zone_clear(
                 .object_type(e.type_ref(), rules)
                 .is_some_and(|o| o.spawned)
                 && entities.get(other).is_some_and(|o| {
-                    o.spawn_manager().is_some()
+                    spawn_managers.get(other).is_some()
                         || interner
                             .object_type(o.type_ref(), rules)
                             .is_some_and(|o| o.spawned)
@@ -1114,7 +1069,7 @@ mod tests {
         let fly = l.fly_runtime_mut().unwrap();
         fly.set_target_speed_for_test(SimFixed::lit("0.75"));
         fly.set_current_speed_for_test(SimFixed::lit("0.5"));
-        e.flight_attitude=serde_json::from_value::<FlightAttitude>(serde_json::json!({"pitch":SimFixed::from_num(input["owner_float_2e8"].as_f64().unwrap_or(0.0))})).unwrap();
+        *e.flight_attitude_mut()=serde_json::from_value::<FlightAttitude>(serde_json::json!({"pitch":SimFixed::from_num(input["owner_float_2e8"].as_f64().unwrap_or(0.0))})).unwrap();
         e.navigation.set_neighbor_state_for_test(
             serde_json::from_value(serde_json::json!({"cell": before["neighbor_cell"]})).unwrap(),
         );
@@ -1448,16 +1403,16 @@ mod tests {
                 other.position.set_sub_y_for_test(SimFixed::from_num(128));
                 other.position.set_exact_z_leptons_for_test(Some(0));
                 if input["spawn_manager"].as_bool().unwrap_or(false) {
-                    other.install_spawn_manager(
-                        crate::sim::spawn_manager::init_spawn_manager(
-                            rules.object("BLOCKER").unwrap(),
-                            &rules,
-                            &mut sim.interner,
-                            100,
-                        )
-                        .expect("BLOCKER spawn manager"),
-                    );
-                    assert!(other.spawn_manager().is_some());
+                    let manager = crate::sim::spawn_manager::init_spawn_manager(
+                        rules.object("BLOCKER").unwrap(),
+                        &rules,
+                        &mut sim.interner,
+                        100,
+                    )
+                    .expect("BLOCKER spawn manager");
+                    sim.substrate
+                        .spawn_managers
+                        .install(other.stable_id(), *manager);
                 }
                 {
                     let status = other_hot.status_mut_for_test();
@@ -1521,6 +1476,7 @@ mod tests {
                     &sim.substrate.occupancy,
                     &sim.substrate.raw_cell_occupation,
                     &sim.substrate.entities,
+                    &sim.substrate.spawn_managers,
                     &sim.substrate.voxel_anims,
                     &sim.interner,
                     &sim.terrain_objects,

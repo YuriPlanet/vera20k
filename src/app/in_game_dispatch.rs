@@ -29,14 +29,14 @@ use crate::app::input::dispatch::{
     selected_stable_ids_in_order, selection_navigation, unselect_all,
 };
 use crate::app::input::entity_pick::{
-    SelectionMutation, compute_box_selection_snapshot_with_playfield,
-    compute_click_selection_snapshot_with_playfield,
-    compute_double_click_type_select_with_playfield,
-    compute_type_select_box_mutation_with_playfield,
-    compute_type_select_click_mutation_with_playfield, map_entity_creation_order,
+    SelectionMutation, compute_box_selection_snapshot_for_source,
+    compute_click_selection_snapshot_for_source, compute_double_click_type_select,
+    compute_type_select_box_mutation, compute_type_select_click_mutation,
+    map_entity_creation_order,
     pick_entity_at_point,
 };
 use crate::app::input::sidebar_eva;
+use crate::app::input::state::SelectAction;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
@@ -48,7 +48,6 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
-use crate::sim::selection::SelectAction;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::sidebar::SidebarAction;
 
@@ -78,7 +77,14 @@ pub(crate) fn tactical_mouse(
     }
     match button {
         MouseButton::Left => {
+            let outside = crate::app::input::camera::cursor_outside_map(
+                &match_state.input,
+                &match_state.sim_runtime,
+            );
             if btn_state.is_pressed() {
+                if outside {
+                    return;
+                }
                 let refused = {
                     let (input, mut bus, match_audio, sidebar_layout_spec) = match_state
                         .planning_ctx(
@@ -187,6 +193,12 @@ pub(crate) fn tactical_mouse(
                 // whether or not the capture below is still held.
                 let formation = match_state.input.formation_line_mut().finish();
                 if !match_state.input.tactical_mouse_mut().end_left_press() {
+                    return;
+                }
+                // Release capture even in the black border. A selection drag
+                // can end there, but never turn it into a map command.
+                if outside && !match_state.input.selection_state().is_band_box_active() {
+                    match_state.input.selection_state_mut().cancel_drag();
                     return;
                 }
                 // A drawn line or block orders the group; a line too short
@@ -796,6 +808,14 @@ fn tactical_left_up(
             action = SelectAction::Click(release_point.0, release_point.1);
         }
     }
+    if matches!(action, SelectAction::Click(..))
+        && crate::app::input::camera::cursor_outside_map(
+            &match_state.input,
+            &match_state.sim_runtime,
+        )
+    {
+        return;
+    }
     // A click over a beacon with nothing selected answers 0x3D
     // (0x006927C5); the release selects the beacon (0x004ABE88).
     if let SelectAction::Click(sx, sy) = action
@@ -998,7 +1018,7 @@ fn tactical_left_up(
                         sim.resolved_terrain(),
                     );
                     queued_selection = if let Some(clicked_id) = picked {
-                        Some(compute_type_select_click_mutation_with_playfield(
+                        Some(compute_type_select_click_mutation(
                             sim,
                             scope_order,
                             &current_selection,
@@ -1015,10 +1035,9 @@ fn tactical_left_up(
                                 .match_presentation
                                 .toggles()
                                 .type_select_use_ifv_mode(),
-                            sim.playfield_bounds().is_some(),
                         ))
                     } else {
-                        compute_click_selection_snapshot_with_playfield(
+                        compute_click_selection_snapshot_for_source(
                             match_state.presented_world(
                                 config,
                                 crate::app::shell_rules::active_rules(
@@ -1041,13 +1060,12 @@ fn tactical_left_up(
                                 match_state.sim_runtime.rules(),
                             ),
                             Some(sim.interner()),
-                            sim.playfield_bounds().is_some(),
                             sim.resolved_terrain(),
                         )
                     };
                     held_type_select_batch = true;
                 } else {
-                    queued_selection = compute_click_selection_snapshot_with_playfield(
+                    queued_selection = compute_click_selection_snapshot_for_source(
                         match_state.presented_world(
                             config,
                             crate::app::shell_rules::active_rules(
@@ -1070,7 +1088,6 @@ fn tactical_left_up(
                             match_state.sim_runtime.rules(),
                         ),
                         Some(sim.interner()),
-                        sim.playfield_bounds().is_some(),
                         sim.resolved_terrain(),
                     );
                 }
@@ -1089,7 +1106,7 @@ fn tactical_left_up(
                     max_y / z + match_state.input.camera_y(),
                 );
                 if held_type_select {
-                    queued_selection = Some(compute_type_select_box_mutation_with_playfield(
+                    queued_selection = Some(compute_type_select_box_mutation(
                         match_state.presented_world(
                             config,
                             crate::app::shell_rules::active_rules(
@@ -1119,14 +1136,13 @@ fn tactical_left_up(
                             .match_presentation
                             .toggles()
                             .type_select_use_ifv_mode(),
-                        sim.playfield_bounds().is_some(),
                     ));
                     held_type_select_batch = true;
                 } else {
                     let preflight_order = band_preflight_order
                         .as_deref()
                         .unwrap_or(screen_order.as_slice());
-                    queued_selection = compute_box_selection_snapshot_with_playfield(
+                    queued_selection = compute_box_selection_snapshot_for_source(
                         match_state.presented_world(
                             config,
                             crate::app::shell_rules::active_rules(
@@ -1153,7 +1169,6 @@ fn tactical_left_up(
                         ),
                         Some(sim.houses()),
                         Some(sim.interner()),
-                        sim.playfield_bounds().is_some(),
                     );
                 }
             }
@@ -1260,7 +1275,7 @@ fn double_click_type_select(
     let world_y = sy / match_state.input.zoom_level() + match_state.input.camera_y();
     let fog = (!match_state.control.sandbox_full_visibility())
         .then_some((sim.fog(), sim.house_alliances().as_map()));
-    compute_double_click_type_select_with_playfield(
+    compute_double_click_type_select(
         match_state.presented_world(config, rules, sim),
         &click_order,
         &screen_order,
@@ -1274,7 +1289,6 @@ fn double_click_type_select(
             .match_presentation
             .toggles()
             .type_select_use_ifv_mode(),
-        sim.playfield_bounds().is_some(),
         sim.resolved_terrain(),
     )
 }
@@ -1359,6 +1373,12 @@ fn handle_tactical_right_click(
     // admission, modifiers, audio, feedback and network scheduling. Never
     // fall through to selection on a refused right-click command.
     if settings.right_click_orders() {
+        if crate::app::input::camera::cursor_outside_map(
+            &match_state.input,
+            &match_state.sim_runtime,
+        ) {
+            return;
+        }
         let cursor = (match_state.input.cursor_x(), match_state.input.cursor_y());
         {
             let (input, painted_anchors, sandbox_full_visibility, mut bus, match_audio, target_lines) =

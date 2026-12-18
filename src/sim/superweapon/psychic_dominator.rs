@@ -78,7 +78,6 @@ use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
 use crate::sim::superweapon::targeting::ares_house_relation;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
@@ -231,7 +230,6 @@ pub(super) fn launch(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -266,7 +264,6 @@ pub(super) fn launch(
         sounds,
         lighting_sources,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -309,7 +306,6 @@ fn start(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -349,7 +345,6 @@ fn start(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -400,7 +395,6 @@ pub(super) fn process(
             &mut sim.sound_events,
             &mut sim.lighting_sources,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.map,
             &mut sim.dirty_cells,
             &sim.lightning_storm,
@@ -559,7 +553,6 @@ fn mind_control_area(
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.map.resolved_terrain,
         &sim.map.shared_cell_dummy,
         &mut sim.map.overlay_grid,
@@ -813,7 +806,6 @@ fn ares_process<'r>(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
     lightning_storm: &LightningStorm,
@@ -868,7 +860,6 @@ fn ares_process<'r>(
                     lifecycle_test_events,
                     sounds,
                     projectiles,
-                    waves,
                     &mut map.resolved_terrain,
                     &map.shared_cell_dummy,
                     &mut map.overlay_grid,
@@ -1048,7 +1039,6 @@ fn ares_fire(
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
             &mut sim.map.overlay_grid,
@@ -1121,7 +1111,7 @@ fn ares_fire(
         );
         let controlled = entity.seldom.mind_control.controller().is_some();
         if crate::sim::superweapon::invulnerability::is_invulnerable(
-            entity.invulnerability.as_ref(),
+            entity.invulnerability(),
             frame,
         ) || object.balloon_hover
             || crate::sim::movement::air_movement::is_high_flying(

@@ -441,6 +441,15 @@ impl Simulation {
         &self.projectiles
     }
 
+    /// Object `id`'s experience, for a module's `Rank` and `AddExperience`.
+    pub fn veterancy_mut(
+        &mut self,
+        id: u64,
+    ) -> Option<&mut crate::sim::combat::veterancy::Veterancy> {
+        let entity = self.substrate.entities.get_mut(id)?;
+        Some(&mut entity.veterancy)
+    }
+
     pub fn waves(&self) -> &crate::sim::wave::WaveStore {
         &self.waves
     }
@@ -1014,10 +1023,7 @@ impl Simulation {
 
 /// Whether `viewer` is a defeated house (including seated lobby observers
 /// after frame 1).
-pub fn viewer_is_defeated(
-    houses: &crate::sim::houses::Houses,
-    viewer: Option<InternedId>,
-) -> bool {
+pub fn viewer_is_defeated(houses: &crate::sim::houses::Houses, viewer: Option<InternedId>) -> bool {
     viewer
         .and_then(|owner| houses.get(&owner))
         .is_some_and(|house| house.is_defeated())
@@ -1098,7 +1104,6 @@ impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn bomb_defuse_for_test(&mut self, carrier: u64) {
         bomb_defuse_for_test(
-            &mut self.substrate,
             &mut self.sound_events,
             &mut self.bombs,
             carrier,
@@ -1108,12 +1113,11 @@ impl Simulation {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn bomb_defuse_for_test(
-    substrate: &mut crate::sim::world::ObjectSubstrate,
     sounds: &mut crate::sim::world::FrameChannel<crate::sim::world::SimSoundEvent>,
     bombs: &mut crate::sim::bomb::BombList,
     carrier: u64,
 ) {
-    crate::sim::world::Simulation::bomb_defuse(&mut *substrate, &mut *bombs, &mut *sounds, carrier);
+    crate::sim::world::Simulation::bomb_defuse(&mut *bombs, &mut *sounds, carrier);
 }
 
 impl Simulation {
@@ -1536,7 +1540,7 @@ impl Simulation {
     pub fn place_overlay_for_test(
         &mut self,
         cell: (u16, u16),
-        overlay_id: u8,
+        overlay_id: crate::rules::overlay_types::OverlayId,
         data: u8,
         registry: &crate::rules::overlay_types::OverlayTypeRegistry,
     ) {
@@ -1559,7 +1563,7 @@ pub fn place_overlay_for_test(
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
     cell: (u16, u16),
-    overlay_id: u8,
+    overlay_id: crate::rules::overlay_types::OverlayId,
     data: u8,
     registry: &crate::rules::overlay_types::OverlayTypeRegistry,
 ) {
@@ -1894,6 +1898,18 @@ impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn main_rng_mut_for_test(&mut self) -> &mut SimRng {
         &mut self.main_rng
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn warhead_anim_runtime_for_test(&self) -> &crate::sim::warhead_anim::WarheadAnimRuntime {
+        &self.warhead_anim_runtime
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn warhead_anim_runtime_mut_for_test(
+        &mut self,
+    ) -> &mut crate::sim::warhead_anim::WarheadAnimRuntime {
+        &mut self.warhead_anim_runtime
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -2264,9 +2280,12 @@ impl Simulation {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn reserve_base_cell_for_test(&mut self, rx: i32, ry: i32, reservation_arg: i32) {
-        self.substrate
-            .base_reservations
-            .reserve(self.map.resolved_terrain.as_ref(), rx, ry, reservation_arg);
+        self.substrate.base_reservations.reserve(
+            self.map.resolved_terrain.as_ref(),
+            rx,
+            ry,
+            reservation_arg,
+        );
     }
 
     #[cfg(any(test, feature = "test-support"))]

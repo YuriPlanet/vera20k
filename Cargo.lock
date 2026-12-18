@@ -3923,6 +3923,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-rayon",
+ "wayland-client",
  "web-sys",
  "wgpu",
  "windows",
@@ -4535,6 +4536,7 @@ dependencies = [
  "vera20k-headless",
  "vera20k-i18n",
  "vera20k-map",
+ "vera20k-render-voxel",
  "vera20k-rules",
  "vera20k-sim",
  "vera20k-ui",
@@ -4548,12 +4550,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "vera20k-render-voxel"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "serde_json",
+ "vera20k-assets",
+ "vera20k-map",
+ "vera20k-util",
+]
+
+[[package]]
 name = "vera20k-rules"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "flate2",
  "glam",
+ "libm",
  "log",
  "num-bigint",
  "serde",
@@ -4574,13 +4588,13 @@ dependencies = [
 name = "vera20k-sim-base"
 version = "0.1.0"
 dependencies = [
- "log",
- "rayon",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
  "vera20k-map",
  "vera20k-rules",
+ "vera20k-sim-execution",
+ "vera20k-sim-storage",
  "vera20k-util",
 ]
 
@@ -4616,6 +4630,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vera20k-sim-execution"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "rayon",
+ "serde",
+ "serde_json",
+ "vera20k-util",
+]
+
+[[package]]
 name = "vera20k-sim-ext"
 version = "0.1.0"
 dependencies = [
@@ -4633,6 +4658,23 @@ dependencies = [
  "vera20k-wasm-ext",
  "vera20k-wasm-ext-abi",
  "wat",
+]
+
+[[package]]
+name = "vera20k-sim-formations"
+version = "0.1.0"
+dependencies = [
+ "vera20k-util",
+]
+
+[[package]]
+name = "vera20k-sim-order"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vera20k-sim-storage",
+ "vera20k-util",
 ]
 
 [[package]]
@@ -4694,9 +4736,13 @@ dependencies = [
  "vera20k-rules",
  "vera20k-sim-base",
  "vera20k-sim-bridge",
+ "vera20k-sim-formations",
+ "vera20k-sim-order",
  "vera20k-sim-pathfinding",
  "vera20k-sim-production",
  "vera20k-sim-radiation",
+ "vera20k-sim-storage",
+ "vera20k-sim-tracks",
  "vera20k-sim-world",
  "vera20k-skirmish-launch",
  "vera20k-util",
@@ -4724,6 +4770,7 @@ dependencies = [
  "vera20k-sim-pathfinding",
  "vera20k-sim-runtime",
  "vera20k-sim-snapshot",
+ "vera20k-sim-teams",
  "vera20k-skirmish-launch",
  "vera20k-util",
 ]
@@ -4753,6 +4800,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "vera20k-sim-storage"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vera20k-util",
+]
+
+[[package]]
 name = "vera20k-sim-teams"
 version = "0.1.0"
 dependencies = [
@@ -4770,6 +4826,14 @@ dependencies = [
  "vera20k-skirmish-launch",
  "vera20k-util",
  "vera20k-wasm-ext-abi",
+]
+
+[[package]]
+name = "vera20k-sim-tracks"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4791,6 +4855,8 @@ dependencies = [
  "vera20k-sim-base",
  "vera20k-sim-bridge",
  "vera20k-sim-pathfinding",
+ "vera20k-sim-storage",
+ "vera20k-sim-tracks",
  "vera20k-skirmish-launch",
  "vera20k-util",
  "vera20k-wasm-ext-abi",

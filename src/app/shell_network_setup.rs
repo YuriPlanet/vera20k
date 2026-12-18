@@ -16,9 +16,15 @@ mod network_build;
 mod ready_policy;
 pub use ready_policy::{hand_ready_room, published_auto_ready};
 pub(crate) use ready_policy::room_policy;
+pub mod lan_join;
+mod lan_steps;
+pub use lan_steps::{
+    AgreedRequest, LanGoStep, LanOptionsPublished, LanRecheckError, SetupRequestStep, lan_go_step,
+    lan_setup_request, publish_lan_options, recheck_lan, send_agreed_request,
+};
 mod service;
 pub use service::{
-    HOST_LEFT_LABEL, HostOptions, NetworkSetupEvent, SetupServiceOutcome,
+    GoFailure, HOST_LEFT_LABEL, HostOptions, NetworkSetupEvent, SetupServiceOutcome,
     accept_network_map_source, accept_network_random_map_preview, fail_go_handoff_with_notice,
     invalidate_network_agreement, poll, prepare_lan_guest_handoff, refuse_local_acceptance,
     service_event, set_network_map_progress,
@@ -34,10 +40,10 @@ pub use actions::{
 };
 pub use view::{SetupViewContext, view};
 pub use wol::{
-    WolStartUser, balance_teams, guest_users_listed, kicked_key, local_left, map_status,
-    open_wol_joined_setup, player_choices, player_ready, resident_seed, send_first_choices,
-    user_joined, user_kicked, user_left, verify, verify_layout, verify_mismatch_parts,
-    verify_pointer, verify_poll_scroll, verify_sync,
+    RoomMemberEvent, WolStartUser, balance_teams, guest_users_listed, kicked_key, local_left,
+    map_status, open_wol_joined_setup, player_choices, player_ready, resident_seed,
+    room_member_event, send_first_choices, user_joined, user_kicked, user_left, verify,
+    verify_layout, verify_mismatch_parts, verify_pointer, verify_poll_scroll, verify_sync,
 };
 
 use crate::app::PlatformState;
@@ -129,10 +135,9 @@ pub struct NetworkSetupProtocol {
     /// guest first hears from everyone already there, and an online host's
     /// room seats the players back from a match again as joiners.
     quiet_joins_until: Option<Instant>,
-    /// VERA's online room: whether spectators may watch live, driven by the
-    /// single Allow spectators setting (`Some(true)` -> `"live"`,
-    /// `Some(false)` -> `"off"`). `None` in Quick Match, LAN, guest rooms, or
-    /// once a legacy lobby without `/v1/matches` refuses it.
+    /// VERA's online room: live watching is always enabled (`Some(true)` ->
+    /// `"live"`), `None` in Quick Match, LAN, guest rooms, or once a legacy
+    /// lobby without `/v1/matches` refuses it.
     watching: Option<bool>,
     /// VERA's rooms: what the room policy keeps for the local player
     /// (`ready_policy`).
@@ -368,12 +373,24 @@ impl NetworkSetupProtocol {
         self.start_phase = phase;
     }
 
-    /// The host aborts its countdown: the start preparation ends and the
-    /// lobby's `start` is never sent.
+    /// The host aborts its countdown: any unpolled StartGame request is pruned,
+    /// start preparation ends, and the lobby's `start` is never sent.
     pub fn abort_start(&mut self) {
         self.start_held = false;
         self.set_start_phase(StartPhase::Idle);
+        self.requests
+            .retain(|request| !matches!(request, NetworkSetupRequest::StartGame { .. }));
         self.requests.push(NetworkSetupRequest::CancelStart);
+    }
+
+    /// Called by the live service after it drops `StartPreparation` for a
+    /// `CancelStart` request. Resets any stale `Preparing` phase back to `Idle`
+    /// without clobbering a newer countdown (`start_held == true` or
+    /// `StartPhase::Submitted`) armed between `abort_start` and poll drain.
+    pub fn on_cancel_start_processed(&mut self) {
+        if !self.start_held && !matches!(self.start_phase, StartPhase::Submitted) {
+            self.set_start_phase(StartPhase::Idle);
+        }
     }
 
     /// Holds the lobby's `start` while the host's countdown runs, or lets it go.
@@ -868,8 +885,12 @@ pub fn open_host_setup(
     // change in the room's Game Options. Each room starts on VERA20K
     // pathfinding. Quick Match skips all personal overrides.
     if !(dialog.wol() && crate::app::shell_wol::lobby::quick_match_runner(wol)) {
-        launch.options.host_rules =
+        let mut host_rules =
             crate::skirmish_launch::HostRules::from_own(process_assets.personal_rules());
+        // Offline Skirmish automation never carries silently into hosted rooms;
+        // a host opts in explicitly through the room's Game Options.
+        host_rules.automation_allowed = false;
+        launch.options.host_rules = host_rules;
     }
     if let Err(error) = install_setup(
         platform,
@@ -1085,13 +1106,12 @@ fn install_setup(
                 session.set_network_vacancy(row as u8, vacancy)?;
             }
         }
-        // A VERA room holds the people its host allowed at Create Game and
-        // opens its spectator row if spectators may join, but for Quick
-        // Match's matchbot game.
+        // A VERA room holds the people its host chose at Create Game and always
+        // opens its spectator row, except for Quick Match's matchbot game.
         if dialog.modern && !quick_match {
             let limits = room_prefs.room_limits();
             session.set_network_people_limit(limits.players)?;
-            session.set_network_spectators(limits.spectators)?;
+            session.set_network_spectators(true)?;
         }
         if let Some(file) = session
             .network_setup()
@@ -1120,15 +1140,11 @@ fn install_setup(
     {
         protocol.campaign_catalog = campaign_room::discover(config.game_config(), process_assets);
     }
-    // VERA's online room publishes live watching whenever Allow spectators is
-    // on (and defaults to on for legacy online rooms too); Quick Match leaves
-    // watching omitted so the lobby makes it live-watchable.
+    // VERA's online room always publishes live watching; Quick Match leaves
+    // watching omitted so the lobby makes it live-watchable (passworded rooms
+    // require the room password to watch).
     if dialog.host && dialog.wol() && !quick_match {
-        protocol.watching = Some(if dialog.modern {
-            room_prefs.room_limits().spectators
-        } else {
-            true
-        });
+        protocol.watching = Some(true);
     }
     // A host's room starts with its host's last Auto-ready.
     if dialog.host && dialog.modern && !quick_match {
@@ -1885,5 +1901,77 @@ mod tests {
             session.network_return_context(),
             Some(NetworkReturnContext::Wol)
         );
+    }
+
+    #[test]
+    fn abort_start_prunes_queued_start_game_and_allows_subsequent_start() {
+        let dialog = SetupDialog {
+            flavor: SetupFlavor::Wol,
+            modern: true,
+            host: true,
+        };
+        let mut protocol = NetworkSetupProtocol::new(dialog, false);
+        protocol.set_auto_ready(false);
+        let _ = protocol.take_service_requests();
+
+        // Host clicks Start (submitting StartGame) and immediately cancels before
+        // poll drains requests.
+        protocol.hold_start(true);
+        assert!(protocol.submit_start(vec!["Host".into(), "Guest".into()]));
+        assert!(protocol.start_phase.in_progress());
+        protocol.abort_start();
+
+        assert_eq!(protocol.start_phase, StartPhase::Idle);
+        assert!(!protocol.start_held());
+        let drained = protocol.take_service_requests();
+        assert!(
+            !drained
+                .iter()
+                .any(|req| matches!(req, NetworkSetupRequest::StartGame { .. })),
+            "abort_start must prune queued StartGame before poll drains requests: {drained:?}"
+        );
+        assert_eq!(drained, vec![NetworkSetupRequest::CancelStart]);
+
+        // Even if StartGame had already published auto-ready on an earlier poll,
+        // resetting phase to Idle lets take_ready_reask re-publish auto_ready: false
+        // and lets a subsequent Start click succeed.
+        protocol.set_start_phase(StartPhase::Preparing);
+        protocol.start_sent_as_auto_ready();
+        assert!(!protocol.take_ready_reask());
+        protocol.hold_start(false);
+        protocol.set_start_phase(StartPhase::Idle);
+        assert!(protocol.take_ready_reask());
+        assert!(
+            protocol.submit_start(vec!["Host".into(), "Guest".into()]),
+            "subsequent Start must succeed after cancel returns phase to Idle"
+        );
+
+        // Rapid Cancel -> Start before poll drains requests produces
+        // `[CancelStart, StartGame]` with `start_held == true` and
+        // `StartPhase::Submitted`. Processing `CancelStart` must NOT clear
+        // `start_held` or reset the newly armed StartGame's phase.
+        protocol.abort_start();
+        protocol.hold_start(true);
+        assert!(protocol.submit_start(vec!["Host".into(), "Guest".into()]));
+        let rapid = protocol.take_service_requests();
+        assert_eq!(rapid.len(), 2);
+        assert!(matches!(rapid[0], NetworkSetupRequest::CancelStart));
+        assert!(matches!(rapid[1], NetworkSetupRequest::StartGame { .. }));
+        protocol.on_cancel_start_processed();
+        assert!(
+            protocol.start_held(),
+            "CancelStart must preserve start_held for a newer StartGame queued behind it"
+        );
+        assert_eq!(
+            protocol.start_phase,
+            StartPhase::Submitted,
+            "CancelStart must preserve Submitted phase for a newer StartGame queued behind it"
+        );
+
+        // Stale Preparing phase with no newer start armed is still reset to Idle.
+        protocol.hold_start(false);
+        protocol.set_start_phase(StartPhase::Preparing);
+        protocol.on_cancel_start_processed();
+        assert_eq!(protocol.start_phase, StartPhase::Idle);
     }
 }

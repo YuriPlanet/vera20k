@@ -395,10 +395,9 @@ pub(crate) fn update_super_weapon_anims(
         } else {
             (SUPER_ANIM_OPEN, SUPER_ANIM_CLOSING)
         };
-        let present = substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.building_art.anim_slots[usize::from(occupied)].is_some());
+        let present = substrate.entities.get(id).is_some_and(|entity| {
+            entity.building_art.anim_slots()[usize::from(occupied)].is_some()
+        });
         if !present {
             continue;
         }
@@ -408,9 +407,7 @@ pub(crate) fn update_super_weapon_anims(
             &mut *fog,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut *expiry_listeners,
-            map.smudge_grid.as_ref(),
             &mut *alpha_shapes,
             id,
             occupied,
@@ -572,19 +569,7 @@ mod tests {
             .unwrap();
         // The spawn's own opening is not the row's: start from empty slots.
         for slot in SUPER_ANIM..=SUPER_ANIM_CLOSING {
-            crate::sim::building_art::clear_building_anim_slot(
-                &mut sim.substrate,
-                &mut sim.terrain_objects,
-                &mut sim.fog,
-                &mut sim.sound_events,
-                &mut sim.projectiles,
-                &mut sim.waves,
-                &mut sim.expiry_listeners,
-                sim.map.smudge_grid.as_ref(),
-                &mut sim.alpha_shapes,
-                id,
-                slot,
-            );
+            sim.clear_building_anim_slot(id, slot);
         }
         let weapons = sim
             .super_weapons
@@ -623,7 +608,7 @@ mod tests {
         let entity = entities.get(id).unwrap();
         (SUPER_ANIM..=SUPER_ANIM_CLOSING)
             .filter_map(|slot| {
-                let anim = entity.building_art.anim_slots[usize::from(slot)]?;
+                let anim = entity.building_art.anim_slots()[usize::from(slot)]?;
                 let anim = anims.get(anim)?;
                 Some((slot, interner.resolve(anim.type_id()).to_string()))
             })
@@ -701,38 +686,8 @@ mod tests {
             for slot in row["slots"].as_array().unwrap() {
                 let slot = u8::try_from(int(slot)).unwrap();
                 assert!(
-                    crate::sim::building_art::set_building_anim_slot(
-                        sim.object_placement_scope_depth(),
-                        &mut sim.substrate,
-                        &mut sim.interner,
-                        &sim.building_upgrade_art_names,
-                        &mut sim.terrain_objects,
-                        &sim.ore_growth_config,
-                        &mut sim.ore_growth_state,
-                        &sim.session,
-                        &mut sim.scenario_rng,
-                        &mut sim.native_unique_ids,
-                        &mut sim.fog,
-                        &mut sim.lifecycle_test_events,
-                        &mut sim.sound_events,
-                        &mut sim.projectiles,
-                        &mut sim.waves,
-                        &mut sim.expiry_listeners,
-                        &mut sim.map.resolved_terrain,
-                        &sim.map.shared_cell_dummy,
-                        &mut sim.map.overlay_grid,
-                        &mut sim.map.smudge_grid,
-                        &mut sim.dirty_cells,
-                        &sim.power_states,
-                        &mut sim.alpha_shapes,
-                        id,
-                        slot,
-                        damaged,
-                        false,
-                        0,
-                        &rules
-                    )
-                    .is_some(),
+                    sim.set_building_anim_slot(id, slot, damaged, false, 0, &rules)
+                        .is_some(),
                     "{row}"
                 );
             }

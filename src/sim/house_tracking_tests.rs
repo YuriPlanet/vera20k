@@ -128,7 +128,7 @@ fn factory_counts_match_original_raw_class_dispatch() {
                     _ => panic!("unreviewed original counter offset {offset:x}"),
                 });
                 assert_eq!(
-                    TrackingFacts::of(EntityCategory::Structure, Some(ty), &rules).factory,
+                    TrackingFacts::of(EntityCategory::Structure, ty, &rules).factory(),
                     expected,
                     "{} {row} Naval={naval}",
                     table["name"],
@@ -260,6 +260,7 @@ fn nominal_active_counts_match_executed_native_histories() {
     let factors = HouseCostFactors {
         country: [NativeF32Bits::ONE; 5],
         factory_plant: [NativeF32Bits::ONE; 5],
+        restricted_factory_plant: NativeF32Bits::ONE,
     };
     let mut compared = 0;
     for row in corpus["count_histories"].as_array().unwrap() {
@@ -572,3 +573,20 @@ fn a_captured_human_construction_yard_cancels_placement() {
     );
 }
 
+/// Phobos `GetFactoryCount` subtracts the `ExcludeFromMultipleFactoryBonus=`
+/// counters from the raw per-slot count and clamps at zero.
+#[test]
+fn phobos_multiple_factory_count_subtracts_non_mfb_and_clamps() {
+    let mut tracking = super::HouseTracking::default();
+    let slot = super::FactorySlot::Vehicle;
+    tracking.factories[slot as usize] = 3;
+    tracking.non_mfb_factories[slot as usize] = 1;
+    assert_eq!(tracking.factory_count_for_multiple_factory(slot), 2);
+    tracking.factories[slot as usize] = 1;
+    tracking.non_mfb_factories[slot as usize] = 2;
+    assert_eq!(
+        tracking.factory_count_for_multiple_factory(slot),
+        0,
+        "the native subtraction clamps at zero"
+    );
+}

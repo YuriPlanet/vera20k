@@ -141,7 +141,6 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
 use crate::sim::trigger_runtime::raise_ares_super_event;
 use crate::sim::vehicle_theft::ares_is_operated;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
@@ -243,7 +242,6 @@ pub(super) fn spawn_cell_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -269,7 +267,6 @@ pub(super) fn spawn_cell_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -321,7 +318,6 @@ pub(super) fn spawn_super_anim<'k>(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -369,7 +365,6 @@ pub(super) fn spawn_super_anim<'k>(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -379,6 +374,7 @@ pub(super) fn spawn_super_anim<'k>(
         rules,
         descriptor,
         world,
+        None,
     ) {
         Ok(anim) => Some(anim),
         Err(error) => {
@@ -3968,8 +3964,8 @@ pub(crate) fn grant_super_for_trainer(
             false,
         );
     }
-    let upgrade_permanent = (!prev_active && !one_time)
-        || (prev_active && (!one_time || prev_suspended));
+    let upgrade_permanent =
+        (!prev_active && !one_time) || (prev_active && (!one_time || prev_suspended));
     if let Some(instance) = super_weapons.instance_mut(&owner, &type_id) {
         if upgrade_permanent {
             instance.set_trainer_permanent();

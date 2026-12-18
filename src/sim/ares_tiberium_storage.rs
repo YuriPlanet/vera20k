@@ -62,7 +62,6 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::LoadObjectLifecycle;
@@ -76,21 +75,10 @@ use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF32Bits};
 
-/// `OwnedTiberiumStruct::Size`: a StorageClass holds four slots, one per
-/// tiberium type index.
-pub(crate) const STORAGE_SLOTS: usize = 4;
-
-const ZERO: NativeF32Bits = NativeF32Bits::POSITIVE_ZERO;
-
-/// `amount > 0.0` as the x87 compare tests it.
-fn positive(amount: NativeF32Bits) -> bool {
-    X87::compare(X87::load_f32(amount), X87::load_i32(0)) == MaskedX87Ordering::Greater
-}
-
-/// `lhs - rhs` stored to a float.
-fn minus(lhs: NativeF32Bits, rhs: NativeF32Bits) -> NativeF32Bits {
-    X87::store_f32_masked_chop(X87::sub(X87::load_f32(lhs), X87::load_f32(rhs)))
-}
+pub(crate) use vera20k_sim_world::sim::ares_tiberium_storage_state::{
+    STORAGE_SLOTS, TiberiumStore,
+};
+use vera20k_sim_world::sim::ares_tiberium_storage_state::{ZERO, minus, positive};
 
 /// `Game::F2I(amount * Value * IncomeMult)`: Ares' price of an amount in
 /// DepositTiberium and GiveTiberium's cash arm (x87, truncating).
@@ -104,107 +92,6 @@ fn worth(amount: NativeF32Bits, value: i32, income: NativeF32Bits) -> i32 {
 /// An integer stored to a float (`FILD`, `FSTP dword`).
 fn as_float(value: i32) -> NativeF32Bits {
     X87::store_f32_masked_chop(X87::load_i32(value))
-}
-
-/// A StorageClass: one float amount per tiberium type (Techno `+0x33C`,
-/// House `+0x2FC`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct TiberiumStore([NativeF32Bits; STORAGE_SLOTS]);
-
-impl Default for TiberiumStore {
-    fn default() -> Self {
-        Self::EMPTY
-    }
-}
-
-impl TiberiumStore {
-    /// The constructor's store (`0x006C95E0`).
-    pub(crate) const EMPTY: Self = Self([ZERO; STORAGE_SLOTS]);
-
-    pub(crate) const fn from_amounts(amounts: [NativeF32Bits; STORAGE_SLOTS]) -> Self {
-        Self(amounts)
-    }
-
-    pub(crate) const fn amounts(self) -> [NativeF32Bits; STORAGE_SLOTS] {
-        self.0
-    }
-
-    fn is_empty(self) -> bool {
-        self.0.iter().all(|amount| amount.is_zero())
-    }
-
-    /// `StorageClass::GetTotalAmount @ 0x006C9650`: each slot joins an
-    /// integer total through `ftol`, so every slot truncates (Ares' own
-    /// `OwnedTiberiumStruct::GetTotalAmount @ 10048830` truncates each slot
-    /// before adding: the same for the non-negative amounts stored). The one
-    /// port: the refinery and silo art read their store through it too
-    /// (`sim::building_art_storage`).
-    pub(crate) fn total_amount(self) -> i32 {
-        self.0.iter().fold(0, |total, &amount| {
-            X87::ftol_i32_low_masked(X87::add(X87::load_i32(total), X87::load_f32(amount)))
-        })
-    }
-
-    fn amount(self, slot: usize) -> NativeF32Bits {
-        self.0[slot]
-    }
-
-    /// `StorageClass::AddAmount @ 0x006C9690`.
-    fn add_amount(&mut self, amount: NativeF32Bits, slot: usize) {
-        self.0[slot] = X87::store_f32_masked_chop(X87::add(
-            X87::load_f32(amount),
-            X87::load_f32(self.0[slot]),
-        ));
-    }
-
-    /// `StorageClass::RemoveAmount @ 0x006C96B0`: at most the slot's
-    /// amount leaves; returns what left.
-    fn remove_amount(&mut self, amount: NativeF32Bits, slot: usize) -> NativeF32Bits {
-        let held = self.0[slot];
-        let removed = if X87::compare(X87::load_f32(held), X87::load_f32(amount))
-            == MaskedX87Ordering::Less
-        {
-            held
-        } else {
-            amount
-        };
-        self.0[slot] = minus(held, removed);
-        removed
-    }
-
-    /// `StorageClass::FindFirstNonEmptySlot @ 0x006C9820`.
-    fn first_non_empty(self) -> Option<usize> {
-        (0..STORAGE_SLOTS).find(|&slot| positive(self.0[slot]))
-    }
-
-    /// `StorageClass::AddFrom @ 0x006C9740` (`operator+=`).
-    fn add_from(&mut self, other: Self) {
-        for slot in 0..STORAGE_SLOTS {
-            self.add_amount(other.0[slot], slot);
-        }
-    }
-
-    /// `StorageClass::SubtractFrom` (`operator-=`), Removed_From_Game's
-    /// flag-0 arm.
-    fn subtract_from(&mut self, other: Self) {
-        for slot in 0..STORAGE_SLOTS {
-            self.0[slot] = minus(self.0[slot], other.0[slot]);
-        }
-    }
-
-    /// `StorageClass::GetTotalAsInt @ 0x006C9600`: each positive slot adds
-    /// `ftol(Value * amount + total)`.
-    fn total_value(self, values: &[i32; STORAGE_SLOTS]) -> i32 {
-        (0..STORAGE_SLOTS).fold(0, |total, slot| {
-            if !positive(self.0[slot]) {
-                return total;
-            }
-            X87::ftol_i32_low_masked(X87::add(
-                X87::mul(X87::load_i32(values[slot]), X87::load_f32(self.0[slot])),
-                X87::load_i32(total),
-            ))
-        })
-    }
 }
 
 /// What prices a store: each tiberium's `Value=` and the HouseType's
@@ -630,6 +517,80 @@ pub(crate) fn ares_deposit_tiberium(
     }
 }
 
+/// Phobos `[General] Storage.TiberiumIndex=`: a unit's raw unload at a
+/// `Refinery.UseStorage` refinery is stored as the configured tiberium type
+/// instead of the harvested one (`RulesExt::Storage_TiberiumIndex`, hook
+/// `0x0073E474`). Phobos converts the bales by value,
+/// `amount * actual.Value / stored.Value`, stores the result with
+/// `HouseClass::GiveTiberium` and zeroes the raw amount; the purifier bonus
+/// still takes the ordinary cash path. Returns whether the raw amount was
+/// redirected.
+///
+/// Outside values are refused: a target outside the four storage slots or
+/// the loaded tiberium types, or a non-positive actual/stored value, keeps
+/// the stock payment instead of dividing by zero or dropping the load.
+pub(crate) fn phobos_store_tiberium(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &mut Houses,
+    building: u64,
+    actual_slot: TiberiumTypeId,
+    amount: NativeF32Bits,
+    rules: &RuleSet,
+) -> bool {
+    // The data master switch and the player's setting are stronger than the
+    // key: rules keep the parsed value so the switch decision can see it, but
+    // a game with Phobos off must keep the stock unload.
+    if !rules.phobos() {
+        return false;
+    }
+    let index = rules.general.phobos_storage_tiberium_index;
+    let Ok(target) = usize::try_from(index) else {
+        return false;
+    };
+    if target >= STORAGE_SLOTS || target >= rules.tiberium_types.types().len() {
+        return false;
+    }
+    let Some(entity) = entities.get(building) else {
+        return false;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return false;
+    };
+    if !object.techno_combat().tiberium().refinery_use_storage() {
+        return false;
+    }
+    let (actual, stored) = (
+        tiberium_value(rules, usize::from(actual_slot.0)),
+        tiberium_value(rules, target),
+    );
+    if actual <= 0 || stored <= 0 {
+        return false;
+    }
+    let amount = f32::from_bits(amount.bits());
+    if !(amount > 0.0) {
+        return false;
+    }
+    // Phobos builds with SSE2 and default `/fp:precise`: each float
+    // operation rounds to binary32 before the next.
+    let converted = amount * actual as f32 / stored as f32;
+    if !converted.is_finite() {
+        return false;
+    }
+    give_tiberium(
+        entities,
+        interner,
+        session,
+        houses,
+        entity.owner(),
+        NativeF32Bits::from_bits(converted.to_bits()),
+        target,
+        rules,
+    );
+    true
+}
+
 /// `HouseClass::GiveTiberium @ 0x004F9610` (stock Add_Tiberium_Credits)
 /// for `owner`: `amount` units of tiberium type `slot`, as
 /// [`Self::tiberium_gift`] picks it. Its callers come here: the
@@ -791,7 +752,6 @@ pub(crate) fn ares_destroy_refinery_storage(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -844,7 +804,6 @@ pub(crate) fn ares_destroy_refinery_storage(
         sounds,
         lighting_sources,
         projectiles,
-        waves,
         &*houses,
         map,
         dirty_cells,
@@ -893,7 +852,6 @@ fn ares_refinery_spill_cells(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     world_map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -942,7 +900,6 @@ fn ares_refinery_spill_cells(
                     sounds,
                     lighting_sources,
                     projectiles,
-                    waves,
                     houses,
                     world_map,
                     dirty_cells,

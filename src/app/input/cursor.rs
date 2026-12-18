@@ -90,6 +90,14 @@ impl CursorVisibility {
             self.level = 0;
         }
     }
+
+    /// Main-menu loads have no in-game `State_Machine` exit to reconcile a
+    /// depth left by the previous scenario. Start from the visible menu depth
+    /// and apply the restored Scenario lock.
+    pub fn reconcile_for_loaded_scenario(&mut self, locked: bool) {
+        self.reset();
+        self.apply_input_lock(locked, false);
+    }
 }
 
 /// What the cursor's action reads, once per draw: the selection in order
@@ -254,7 +262,7 @@ fn find_cursor_feedback_kind(
     if facts.over_left_sw_bar {
         return Some(CursorFeedbackKind::Default);
     }
-    if facts.over_super_timer_toggle {
+    if facts.over_super_timer_toggle || super::camera::cursor_outside_map(input, sim_runtime) {
         return Some(CursorFeedbackKind::Default);
     }
     if input.skirmish_spawn().is_some()
@@ -266,6 +274,7 @@ fn find_cursor_feedback_kind(
             facts.camera_world.sidebar_layout_spec,
             settings,
             facts.pointer_over_chrome,
+            sim_runtime,
         )
         .is_some()
     {
@@ -1256,7 +1265,7 @@ pub(super) fn capability_cursor_for_hover(
     if selected == [hover.stable_id]
         && let (Some(rules), Some(entity), Some(viewer)) = (rules, hovered_entity, viewer)
         && super::transport_orders::can_order_self(&control, entity, viewer)
-        && !entity.berserk.is_active()
+        && !entity.berserk().is_active()
         && !sim.entities().is_warped_out(hover.stable_id)
     {
         if super::context_order::self_click_command(
@@ -2006,7 +2015,7 @@ pub fn select_best_for_action(
             [centre(cx), centre(cy), 0]
         }
         ActionDistanceTarget::Object(id) => {
-            let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
             let coords = crate::sim::movement::ground_pose::target_get_coords(
                 combat::TargetKind::Entity(id),
                 sim.entities(),
@@ -2027,7 +2036,7 @@ pub fn select_best_for_action(
             continue;
         };
         let obj = rules.and_then(|r| sim.interner().object_type(entity.type_ref(), r));
-        let priority = if entity.berserk.is_active() {
+        let priority = if entity.berserk().is_active() {
             0
         } else if sim
             .entities()
@@ -3093,7 +3102,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         assert_eq!(best(&sim), Some(tank));
         sim.entity_mut_for_test(tank)
             .unwrap()
-            .berserk
+            .berserk_mut()
             .set_active_for_test(true);
         assert_eq!(best(&sim), Some(truck));
     }

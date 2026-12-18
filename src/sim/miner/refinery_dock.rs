@@ -88,7 +88,6 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -103,28 +102,7 @@ use crate::sim::world::gated::BaleEvents;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 
-/// The type whose model a harvester shows while its unload latch
-/// (Unit+0x6D1) is set: the type's `UnloadingClass=`, which raising the latch
-/// installs and dropping it clears. Only the latch's two writers here touch
-/// it; the unit drawers read it in place of the object's own type.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct UnloadImage {
-    image: Option<crate::sim::intern::InternedId>,
-}
-
-impl UnloadImage {
-    /// The unloading type, while the latch is set.
-    pub const fn image(self) -> Option<crate::sim::intern::InternedId> {
-        self.image
-    }
-
-    /// Install a fixture's image.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_for_test(&mut self, image: Option<crate::sim::intern::InternedId>) {
-        self.image = image;
-    }
-}
+pub(crate) use vera20k_sim_world::sim::miner::refinery_dock_state::drain_first_slot;
 
 /// The body facing the Unload window centres on (`0x0073DF8A`).
 const UNLOAD_FACING: u16 = crate::sim::radio::receive::DOCK_FACING;
@@ -480,7 +458,7 @@ fn unload_dumping(
             building,
         );
         let drained = substrate
-            .update_miner(id, |miner| drain_first_slot(&mut miner.cargo, dump_limit))
+            .update_miner(id, |miner| miner.drain_cargo(dump_limit))
             .flatten();
         if let Some((slot, bales)) = drained {
             pay_refinery_owner(
@@ -819,24 +797,22 @@ fn set_unload_latch(
                 .and_then(|object| object.unloading_class.clone())
         })
         .map(|name| interner.intern(&name));
-    substrate.update_miner(id, |miner| miner.unload_active = true);
+    substrate.update_miner(id, super::Miner::start_unload);
     let Some(entity) = substrate.entities.get_mut(id) else {
         return;
     };
-    entity.seldom.display_type_override.image = image;
+    entity.seldom.display_type_override.show(image);
 }
 
 /// Drop Unit+0x6D1: the ordinary image returns. The StageClass keeps
 /// ticking at its rate until Mission_Harvest re-arms it. Returns whether the
 /// latch was set.
 pub(crate) fn clear_unload_latch(substrate: &mut ObjectSubstrate, id: u64) -> bool {
-    let Some(was_set) = substrate.update_miner(id, |miner| {
-        std::mem::replace(&mut miner.unload_active, false)
-    }) else {
+    let Some(was_set) = substrate.update_miner(id, super::Miner::end_unload) else {
         return false;
     };
     if let Some(entity) = substrate.entities.get_mut(id) {
-        entity.seldom.display_type_override.image = None;
+        entity.seldom.display_type_override.show(None);
     }
     was_set
 }
@@ -854,10 +830,8 @@ pub(crate) fn clear_unload_anim_for_destination(
     fog: &mut FogState,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     expiry_listeners: &mut ExpiryListeners,
     terrain: Option<&ResolvedTerrainGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     id: u64,
@@ -882,9 +856,7 @@ pub(crate) fn clear_unload_anim_for_destination(
             fog,
             sounds,
             projectiles,
-            waves,
             expiry_listeners,
-            smudge_grid,
             alpha_shapes,
             building,
             10,
@@ -1034,39 +1006,6 @@ fn epilogue(
     Simulation::mission_rate_epilogue_for(scenario_rng, substrate, rules, id, MissionType::Unload)
 }
 
-/// StorageClass FindFirstUsedSlot6C9820 scans native type slots in ascending
-/// order; RemoveAmount6C96B0 removes that slot only. Both vehicle Unload and
-/// slave deposit use this owner. Native controls: refinery_dock.json.
-pub(crate) fn drain_first_slot(
-    cargo: &mut Vec<super::CargoBale>,
-    limit: i32,
-) -> Option<(crate::rules::tiberium_type::TiberiumTypeId, i32)> {
-    let slot = cargo.iter().map(|bale| bale.tiberium_type).min()?;
-    let available = cargo
-        .iter()
-        .filter(|bale| bale.tiberium_type == slot)
-        .count();
-    // Phobos `HarvesterDumpAmount`: a positive cap drains that many bales, a
-    // slot with fewer drains what it holds; `limit` 0 keeps the whole slot.
-    let drained = if limit <= 0 {
-        available
-    } else {
-        available.min(limit as usize)
-    };
-    let mut bales: i32 = 0;
-    let mut drained_bales = 0usize;
-    cargo.retain(|bale| {
-        if bale.tiberium_type == slot && drained_bales < drained {
-            drained_bales += 1;
-            bales += 1;
-            false
-        } else {
-            true
-        }
-    });
-    Some((slot, bales))
-}
-
 /// The two `HouseClass::Add_Tiberium_Credits` calls (`0x004F9610`, at
 /// `0x0073E4A9` and `0x0073E4C9`, [`Simulation::give_tiberium`]) for one
 /// drained slot, paid to the unload building's owner (`vt+0x3C`): the
@@ -1079,7 +1018,9 @@ pub(crate) fn drain_first_slot(
 ///
 /// A `Weeder=` unloader takes the other arm (`0x0073E474`): `GiveWeed` adds
 /// the removed amount to its own House's `+0x314` weed store, capped by
-/// `[General] WeedCapacity=`, with no cash or score. `unloader` names the
+/// `[General] WeedCapacity=`, with no cash or score. Phobos' storage hook at
+/// the same address runs before that arm; when it redirects the load it has
+/// already zeroed the amount, so the arm stores no weed. `unloader` names the
 /// Unit whose `Mission_Unload` type decides that arm and whose House receives
 /// the weeds; a slave's `Slave_UnloadAt_Storage` has no Weeder arm and passes
 /// `None`. Fixtures also pass `None`, which keeps the cash arm.
@@ -1114,7 +1055,21 @@ pub(crate) fn pay_refinery_owner(
         })
         .map(|entity| entity.owner());
     if let Some(weeder_owner) = weeder_owner {
-        if bales > 0 {
+        // Phobos' `0x0073E474` hook runs before the native Weeder arm and can
+        // redirect a Weeder's load too; it then leaves a zero amount, so the
+        // arm must give no weed.
+        let redirected = rules.ares_form()
+            && crate::sim::ares_tiberium_storage::phobos_store_tiberium(
+                entities,
+                interner,
+                session,
+                houses,
+                building,
+                slot,
+                X87::store_f32_masked_chop(X87::load_i32(bales)),
+                rules,
+            );
+        if !redirected && bales > 0 {
             if let Some(house) = houses.get_mut(&weeder_owner) {
                 house.economy_mut().give_weed(
                     bales,
@@ -1137,6 +1092,18 @@ pub(crate) fn pay_refinery_owner(
     //stored to float BEFORE the base payment and positive-bonus test.
     let bonus = purifier_bonus_amount(amount, purifiers, rules.general.purifier_bonus);
     if rules.ares_form() {
+        let amount = if unloader.is_some()
+            && crate::sim::ares_tiberium_storage::phobos_store_tiberium(
+                entities, interner, session, houses, building, slot, amount, rules,
+            ) {
+            // Phobos' `0x0073E474` hook (six bytes) stores the configured type
+            // and zeroes the raw amount before native resumes at `0x0073E47A`;
+            // a non-Weeder unloader then reaches `DepositTiberium` for the
+            // bonus.
+            crate::util::native_x87::NativeF32Bits::from_bits(0)
+        } else {
+            amount
+        };
         ares_deposit_tiberium(
             entities, interner, session, houses, building, slot, amount, bonus, rules,
         );

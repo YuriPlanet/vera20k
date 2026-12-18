@@ -286,7 +286,7 @@ pub(crate) fn team_can_add(
 ) -> Option<usize> {
     let vm = teams;
     let team = vm.teams.get(&team_id)?;
-    let current_team = vm.member_team.get(&entity_id).copied();
+    let current_team = vm.team_of(entity_id);
     if current_team == Some(team_id) {
         return None;
     }
@@ -352,7 +352,7 @@ pub(crate) fn team_can_add(
     if !constrained && team.slot_counts[slot] >= entries[slot].count {
         return None;
     }
-    if !ra2 && entity.lift.source().is_some() {
+    if !ra2 && entity.lift().source().is_some() {
         return None;
     }
     Some(slot)
@@ -410,7 +410,7 @@ pub(crate) fn team_add_member(
     ) else {
         return false;
     };
-    if let Some(old_team) = teams.member_team.get(&entity_id).copied() {
+    if let Some(old_team) = teams.team_of(entity_id) {
         let left = call_follow_ups.len();
         team_remove_member(
             object_placement_scope.depth(),
@@ -508,7 +508,7 @@ pub(crate) fn team_join_member(
     }
     let initiated = team.members.is_empty();
     let centreless = team.zone.is_none();
-    vm.link_member(
+    vm.teams.link_member(
         team_id,
         TeamMember {
             id: entity_id,

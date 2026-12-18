@@ -15,6 +15,38 @@ use crate::sim::world::path_grid_snapshot;
 use crate::util::fixed_math::{SIM_ONE, SimFixed};
 
 impl Simulation {
+    fn search_inputs<'a>(
+        &'a self,
+        rules: &'a RuleSet,
+        facts: Option<&'a EntryFacts>,
+    ) -> SearchInputs<'a> {
+        SearchInputs::new(
+            self.entry_reads(rules).prepared(facts),
+            &self.map,
+            &self.movement_pass_cache,
+            &self.approach_threat_memos,
+            self.playfield_size_height(),
+        )
+    }
+
+    fn search_only(&self, work: &PathTurn, rules: &RuleSet) -> PathAnswers {
+        let rng =
+            crate::sim::world::rng_state(&self.scenario_rng, &self.main_rng, &self.mapgen_rng);
+        let answers = self
+            .search_inputs(rules, entry_facts(&self.path_batch))
+            .run_path_turn(
+                self.path_batch.as_ref(),
+                work,
+                &mut [],
+                |_: &mut ()| unreachable!(),
+            );
+        assert_eq!(
+            rng,
+            crate::sim::world::rng_state(&self.scenario_rng, &self.main_rng, &self.mapgen_rng)
+        );
+        answers
+    }
+
     /// Exercise the batch's correction decisions and the real destination
     /// setter without running an unrelated movement tick.
     fn apply_formation_requests(&mut self, rules: &RuleSet) {
@@ -38,9 +70,9 @@ impl Simulation {
     }
 
     /// A pass's searches alone, within `bounds`.
-    fn answer_searches_within(&mut self, rules: &RuleSet, bounds: RepathBounds) {
-        if let Some(work) = self.prepare_path_turn(rules) {
-            let (answers, _) = self.run_path_turn(&work, rules, bounds, (0, |_| None::<()>));
+    fn answer_searches_within(&mut self, rules: &RuleSet, limits: [usize; LANES]) {
+        if let Some(work) = self.prepare_path_turn(rules, limits) {
+            let answers = self.search_only(&work, rules);
             self.commit_path_turn(rules, work, answers);
         }
     }
@@ -174,27 +206,11 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
     let request =
         code2_ladder_request(sim.playfield_bounds(), &sim.substrate.entities, tank, 1).unwrap();
     let answer = find_path_target_answer(
-        sim.playfield_bounds(),
+        &sim.entry_reads(&rules),
         sim.playfield_size_height(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities, &sim.substrate.slave_managers,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.fog,
-        &sim.house_alliances,
-        &*sim.team_script_vm,
-        &sim.houses,
         sim.map.zone_grid.as_ref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
         tank,
         request.destination,
-        &rules,
     )
     .unwrap();
     assert_eq!(answer, Some(7), "the hut on the destination answers code 7");
@@ -270,7 +286,7 @@ fn redirected(
     if batched {
         batch_path_searches(&mut sim.path_batch);
         register_as(&mut sim, &[tank], WaitingRequest::NoQueue);
-        sim.answer_searches_within(rules, RepathBounds::PASS);
+        sim.answer_searches_within(rules, ROUTES_PER_TURN);
     }
     (sim, tank)
 }
@@ -357,23 +373,24 @@ fn a_redirect_to_the_zero_cell_is_left_to_the_foot() {
     });
 }
 
-/// A re-path whose Find_Path redirects searches outside its turn's budget,
-/// as its Foot's own search did before the batch searched redirects: only
-/// its expansions before the redirect's search count toward the budget. A
-/// tank sent where a hut then stands asks first in its turn and a plain tank
-/// after it; a budget the redirected one's whole search would spend still
-/// answers both, at either urgency.
+/// A redirect is one turn. Its expansion count still includes finding
+/// the new destination at either urgency.
 #[test]
-fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
+fn a_redirected_repath_counts_its_redirects_expansions() {
     let rules = rules();
-    for repath in [CODE2, URGENT] {
+    let setup = || {
         let (mut sim, tank) = redirected(&rules, false, |_, _| {});
         let plain = spawn(&mut sim, &rules, "TANK", (10, 14));
         send(&mut sim, &rules, plain, (20, 14));
         batch_path_searches(&mut sim.path_batch);
+        (sim, tank, plain)
+    };
+    for repath in [CODE2, URGENT] {
+        let (mut sim, tank, _) = setup();
         let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
         sim.movement_pass_cache.blocker_plane(
             &mut sim.substrate.entities,
+            None,
             &grid,
             sim.map.resolved_terrain.as_ref(),
             &sim.terrain_objects,
@@ -387,7 +404,6 @@ fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
             .as_ref()
             .unwrap()
             .shared_cell_dummy();
-        let mut redirected_at = None;
         let before = search_steps();
         let answer = dummy.detached(|| {
             batched_search(
@@ -396,23 +412,30 @@ fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
                 repath,
                 GroupRoute::default(),
                 None,
-                &mut redirected_at,
             )
         });
         let all = search_steps() - before;
-        let counted = redirected_at.expect("Find_Path redirects") - before;
-        assert!(answer.is_some(), "the redirect's search finds a route");
-        assert!(
-            counted < all,
-            "{counted} of {all} expansions before the redirect's search"
+        let answer = answer.expect("the redirect's search finds a route");
+        assert_ne!(
+            answer.key.goal,
+            (20, 10),
+            "the search heads for the redirect"
         );
-        register_as(&mut sim, &[tank, plain], repath);
-        sim.answer_searches_within(&rules, within(counted + 1));
-        assert_eq!(
-            sim.path_batch.as_ref().unwrap().answered,
-            [tank, plain],
-            "{repath:?}"
-        );
+        assert!(all > 0, "the redirect's search expands");
+        for limit in 1..=2 {
+            let (mut sim, tank, plain) = setup();
+            register_as(&mut sim, &[tank, plain], repath);
+            sim.answer_searches_within(&rules, [limit, limit, 0]);
+            let batch = sim.path_batch.as_ref().unwrap();
+            assert_eq!(batch.answered, [tank, plain][..limit], "{repath:?}");
+            assert_eq!(batch.ready[&tank].answer.as_ref(), Some(&answer));
+            let steps = batch.stats.stats().steps;
+            if limit == 1 {
+                assert_eq!(steps, all);
+            } else {
+                assert!(steps > all);
+            }
+        }
     }
 }
 
@@ -487,7 +510,7 @@ fn opposing_vehicle_groups_take_separate_gaps_in_one_batch() {
     batch_path_searches(&mut sim.path_batch);
     let ids = group.iter().map(|&(id, _, _)| id).collect::<Vec<_>>();
     register_as(&mut sim, &ids, WaitingRequest::NoQueue);
-    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    sim.answer_searches_within(&rules, ROUTES_PER_TURN);
     for (id, x, y) in group {
         let steps = sim.path_batch.as_ref().unwrap().ready[&id]
             .answer
@@ -583,7 +606,7 @@ fn queues_at_the_opening(beside: Beside) -> bool {
     }
     batch_path_searches(&mut sim.path_batch);
     register_as(&mut sim, &[driver], URGENT);
-    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    sim.answer_searches_within(&rules, ROUTES_PER_TURN);
     let steps = sim.path_batch.as_ref().unwrap().ready[&driver]
         .answer
         .as_ref()
@@ -637,7 +660,7 @@ fn the_outer_row_sees_the_far_gap_and_a_closure_releases_only_the_affected_files
     }
     batch_path_searches(&mut sim.path_batch);
     register_as(&mut sim, &ids, WaitingRequest::NoQueue);
-    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    sim.answer_searches_within(&rules, ROUTES_PER_TURN);
     let batch = sim.path_batch.as_ref().unwrap();
     assert_eq!(batch.files.len(), ids.len());
     let far: Vec<_> = ids
@@ -668,7 +691,7 @@ fn the_outer_row_sees_the_far_gap_and_a_closure_releases_only_the_affected_files
     for y in [8, 9] {
         spawn(&mut sim, &rules, "HUT", (16, y));
     }
-    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    sim.answer_searches_within(&rules, ROUTES_PER_TURN);
     let survivors: Vec<_> = sim
         .path_batch
         .as_ref()
@@ -714,7 +737,7 @@ fn two_file_order_survives_a_save_and_expires_when_the_gap_closes() {
     }
     batch_path_searches(&mut sim.path_batch);
     register_as(&mut sim, &ids, WaitingRequest::NoQueue);
-    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    sim.answer_searches_within(&rules, ROUTES_PER_TURN);
     let check = |sim: &Simulation| {
         let batch = sim.path_batch.as_ref().unwrap();
         assert_eq!(batch.files.len(), ids.len());
@@ -752,7 +775,7 @@ fn two_file_order_survives_a_save_and_expires_when_the_gap_closes() {
         .sim;
     check(&restored);
     spawn(&mut sim, &rules, "HUT", (16, 12));
-    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    sim.answer_searches_within(&rules, ROUTES_PER_TURN);
     assert!(sim.path_batch.as_ref().unwrap().files.is_empty());
 }
 
@@ -784,7 +807,7 @@ fn an_idle_vehicle_can_use_the_first_search_pass_after_a_move() {
             sim.substrate.entities.mission(id).unwrap().queued(),
             no_queue_destination(actor)
         );
-        sim.answer_searches_within(&rules, RepathBounds::PASS);
+        sim.answer_searches_within(&rules, ROUTES_PER_TURN);
         if corridor {
             assert!(has_answer(&sim, id));
         }
@@ -1150,7 +1173,7 @@ fn outer_files_do_not_all_start_on_the_same_tick() {
     }
     batch_path_searches(&mut sim.path_batch);
     register_as(&mut sim, &ids, WaitingRequest::NoQueue);
-    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    sim.answer_searches_within(&rules, ROUTES_PER_TURN);
     let batch = sim.path_batch.as_ref().unwrap();
     let release = |i: usize| {
         let actor = sim.substrate.entities.get(ids[i]).unwrap();
@@ -1197,7 +1220,7 @@ fn corridor_refines_one_queue_unless_the_last_direction_is_needed() {
         }
         batch_path_searches(&mut sim.path_batch);
         register_as(&mut sim, &[tank], WaitingRequest::NoQueue);
-        sim.answer_searches_within(rules, RepathBounds::PASS);
+        sim.answer_searches_within(rules, ROUTES_PER_TURN);
         sim.path_batch.as_ref().unwrap().ready[&tank]
             .answer
             .as_ref()
@@ -1218,13 +1241,6 @@ fn corridor_refines_one_queue_unless_the_last_direction_is_needed() {
     let previous = enabled.simulation_config_hash();
     assert_ne!(previous, hash);
     assert_eq!(answer_length(&enabled, false), 64);
-
-    let current = rules();
-    let ini = IniFile::empty();
-    assert!(current.matches_previous_pathfinder_save(&ini, previous));
-    assert!(!current.matches_previous_pathfinder_save(&ini, previous ^ 1));
-    let explicit = IniFile::from_str("[General]\nAStarCorridor=yes\n");
-    assert!(!current.matches_previous_pathfinder_save(&explicit, previous));
 }
 
 /// A saved game keeps the batching and the Foots waiting for the next
@@ -1234,19 +1250,19 @@ fn registrations_survive_a_save_and_answers_do_not() {
     let rules = rules();
     let (mut sim, [tank, infantry]) = jam(&rules);
     batch_path_searches(&mut sim.path_batch);
-    assert!(crate::sim::world::Simulation::defer_path_search(
+    assert!(defer_path_search_in(
         &mut sim.path_batch,
-        &sim.map.resolved_terrain,
-        &sim.map.overlay_grid,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.substrate.entities,
         tank,
         CODE2
     ));
     sim.answer_batched_work(&rules, None);
-    assert!(crate::sim::world::Simulation::defer_path_search(
+    assert!(defer_path_search_in(
         &mut sim.path_batch,
-        &sim.map.resolved_terrain,
-        &sim.map.overlay_grid,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.substrate.entities,
         infantry,
         WaitingRequest::NoQueue
@@ -1256,7 +1272,10 @@ fn registrations_survive_a_save_and_answers_do_not() {
         .expect("the save loads")
         .sim;
     let batch = restored.path_batch.as_ref().expect("still batching");
-    assert_eq!(batch.pending, [(infantry, WaitingRequest::NoQueue)]);
+    assert_eq!(
+        batch.pending().collect::<Vec<_>>(),
+        [(infantry, WaitingRequest::NoQueue)]
+    );
     assert!(batch.ready.is_empty());
     let serial = crate::sim::snapshot::GameSnapshot::save(&arena(&rules).0, 0, 0, "serial", 0);
     let serial = crate::sim::snapshot::GameSnapshot::load(&serial).expect("the save loads");
@@ -1266,28 +1285,25 @@ fn registrations_survive_a_save_and_answers_do_not() {
     );
 }
 
-/// A movement worker's deferral answer ([`deferred_path_request`]) is the
-/// request the serial registration pushes, left-outs included, so a pure
-/// commit pushes it as it is; asked again with an answer that is no
-/// recursion, it answers the same, as a code-2 re-path's commit asks. A
-/// refused step's recursion waits in neither: it searches in its own call.
+/// A worker and the ordered visit must agree about the request to
+/// enqueue, including after claiming a route in the same visit.
 #[test]
 fn a_deferral_answer_is_the_request_the_registration_pushes() {
     let rules = rules();
     let (mut sim, [tank, infantry]) = jam(&rules);
     batch_path_searches(&mut sim.path_batch);
     let batch = sim.path_batch.as_mut().unwrap();
-    batch.dispatch.take(
-        &mut vec![(tank, URGENT)],
-        &mut [0; 2],
-        &mut 0,
-        &mut BTreeMap::new(),
-        0,
-    );
-    batch.left_out_recursions.insert(
+    batch.register(None, tank, URGENT);
+    batch.register(
+        None,
         infantry,
         WaitingRequest::StraightReentry { allow_retry: true },
     );
+    batch.align(
+        sim.substrate.entities.slot_layout_version(),
+        sim.substrate.entities.slot_ids(),
+    );
+    batch.take([0; LANES], |_| {});
     batch.ready.insert(
         infantry,
         ReadySlot {
@@ -1302,31 +1318,44 @@ fn a_deferral_answer_is_the_request_the_registration_pushes() {
             sim.map.resolved_terrain.as_ref(),
             sim.map.overlay_grid.as_ref(),
             sim.substrate.entities.get(id).unwrap(),
-            id,
+            None,
             request,
+            false,
         )
     };
     let register = |sim: &mut Simulation, id: u64, request| {
-        crate::sim::world::Simulation::defer_path_search(
+        defer_path_search_in(
             &mut sim.path_batch,
-            &sim.map.resolved_terrain,
-            &sim.map.overlay_grid,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.substrate.entities,
             id,
             request,
         )
     };
-    // An unclaimed answer is taken, not waited for.
+    // A worker can install a ready route and encounter a new blockage
+    // on its very first step. It cannot consume that same route twice.
+    let next = deferred_path_request(
+        sim.path_batch.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        sim.substrate.entities.get(infantry).unwrap(),
+        sim.substrate.entities.slot_of(infantry),
+        CODE2,
+        true,
+    );
+    assert_eq!(next, Some(CODE2));
     assert_eq!(answer(&sim, infantry, CODE2), None);
     assert!(!register(&mut sim, infantry, CODE2));
+    assert_eq!(answer(&sim, infantry, CODE2), next);
     for request in [
         WaitingRequest::RetryRecursion,
         WaitingRequest::StraightReentry { allow_retry: true },
     ] {
         assert_eq!(answer(&sim, tank, request), Some(request), "{request:?}");
         assert!(register(&mut sim, tank, request), "{request:?}");
-        let pending = &sim.path_batch.as_ref().unwrap().pending;
-        assert_eq!(pending.last(), Some(&(tank, request)));
+        let pending = sim.path_batch.as_ref().unwrap().pending();
+        assert_eq!(pending.last(), Some((tank, request)));
     }
     for (id, request, registered) in [
         (tank, CODE2, URGENT),
@@ -1342,8 +1371,8 @@ fn a_deferral_answer_is_the_request_the_registration_pushes() {
         assert_eq!(answer(&sim, id, request), Some(registered), "{request:?}");
         assert_eq!(answer(&sim, id, registered), Some(registered), "again");
         assert!(register(&mut sim, id, request));
-        let pending = &sim.path_batch.as_ref().unwrap().pending;
-        assert_eq!(pending.last(), Some(&(id, registered)));
+        let pending = sim.path_batch.as_ref().unwrap().pending();
+        assert_eq!(pending.last(), Some((id, registered)));
     }
 }
 
@@ -1406,10 +1435,14 @@ fn answered_first_route(
     rolling(sim, tank, EAST);
     batch_path_searches(&mut sim.path_batch);
     process_drive(sim, rules, tank);
-    let pending = &mut sim.path_batch.as_mut().unwrap().pending;
-    assert_eq!(*pending, [(tank, WaitingRequest::NoQueue)]);
+    let batch = sim.path_batch.as_mut().unwrap();
+    assert_eq!(
+        batch.pending().collect::<Vec<_>>(),
+        [(tank, WaitingRequest::NoQueue)]
+    );
     if let Some(request) = saved {
-        pending[0].1 = request;
+        // The last registration for an actor determines its next search.
+        batch.register(sim.substrate.entities.slot_of(tank), tank, request);
     }
     sim.answer_batched_work(rules, None);
 }
@@ -1454,7 +1487,7 @@ fn a_drive_retry_recursion_batches_and_routes_next_frame() {
 
     let batch = sim.path_batch.as_ref().unwrap();
     assert_eq!(
-        batch.pending,
+        batch.pending().collect::<Vec<_>>(),
         [(tank, WaitingRequest::RetryRecursion)],
         "the recursion waits in the batch"
     );
@@ -1480,7 +1513,10 @@ fn a_drive_retry_recursion_batches_and_routes_next_frame() {
         "the new route goes round the enemy: {route:?}"
     );
     assert_eq!(
-        sim.substrate.entities.body_facing_current(tank, frame).unwrap(),
+        sim.substrate
+            .entities
+            .body_facing_current(tank, frame)
+            .unwrap(),
         u16::from(route[0]) << 13,
         "the tank turns toward the new route's first step"
     );
@@ -1504,7 +1540,7 @@ fn a_drive_reentry_batches_and_runs_straight_next_frame() {
 
     let batch = sim.path_batch.as_ref().unwrap();
     assert_eq!(
-        batch.pending,
+        batch.pending().collect::<Vec<_>>(),
         [(tank, WaitingRequest::StraightReentry { allow_retry: true })],
         "the re-entry waits in the batch"
     );
@@ -1540,7 +1576,11 @@ fn a_walk_retry_recursion_batches_and_routes_next_frame() {
     batch_path_searches(&mut sim.path_batch);
     process_walk(&mut sim, &rules, infantry);
     assert_eq!(
-        sim.path_batch.as_ref().unwrap().pending,
+        sim.path_batch
+            .as_ref()
+            .unwrap()
+            .pending()
+            .collect::<Vec<_>>(),
         [(infantry, WaitingRequest::NoQueue)]
     );
     sim.answer_batched_work(&rules, None);
@@ -1551,7 +1591,7 @@ fn a_walk_retry_recursion_batches_and_routes_next_frame() {
 
     let batch = sim.path_batch.as_ref().unwrap();
     assert_eq!(
-        batch.pending,
+        batch.pending().collect::<Vec<_>>(),
         [(infantry, WaitingRequest::RetryRecursion)],
         "the recursion waits in the batch"
     );
@@ -1628,19 +1668,30 @@ fn a_saved_reentry_runs_the_new_route_straight() {
 }
 
 #[test]
-fn interleaved_searches_keep_each_request_once_in_its_own_queue_order() {
-    for urgent in [0, 1, 13, SEARCHES_PER_PASS] {
-        for normal in [0, 1, 17, SEARCHES_PER_PASS] {
-            for fresh in [0, 1, 23, SEARCHES_PER_PASS] {
-                let total = urgent + normal + fresh;
-                let schedule = search_order(total, [urgent, normal]);
-                assert_eq!(schedule.len(), total);
-                for queue in [0..urgent, urgent..urgent + normal, urgent + normal..total] {
-                    let actual = schedule.iter().copied().filter(|i| queue.contains(i));
-                    assert!(actual.eq(queue.clone()));
-                }
-            }
+fn each_queue_keeps_its_own_turn_when_the_others_are_overloaded() {
+    let mut queue = PathBatch::default();
+    let ids = (1..=15).collect::<Vec<_>>();
+    for step in 0..5 {
+        for &id in &ids {
+            queue.register(
+                None,
+                id,
+                [URGENT, CODE2, WaitingRequest::NoQueue][((id - 1) / 5) as usize],
+            );
         }
+        queue.align(1, &ids);
+        let turn = queue.take([1, 2, 3], |_| {});
+        assert_eq!(turn.waiting, 15);
+        assert_eq!(turn.repaths, [1, 2]);
+        let expected = [(1, 1), (6, 2), (11, 3)]
+            .into_iter()
+            .flat_map(|(first, n)| (0..n).map(move |offset| first + (step * n + offset) % 5));
+        assert!(turn.requests.iter().map(|r| r.order().0).eq(expected));
+        for entry in turn.requests {
+            assert_eq!(ids[entry.slot() as usize], entry.order().0);
+            queue.resolve(entry);
+        }
+        assert_eq!(queue.detours(), 7);
     }
 }
 
@@ -1666,8 +1717,9 @@ fn take_turn<'a>(
     remaining
 }
 
-/// Compare independent bucket selection to the former sorted queue,
-/// including replacement, wrap inside a page and arbitrarily sparse IDs.
+/// Compare selection over ids no store holds, which merge in by id, to the
+/// former sorted queue, including replacement, wrap between close ids and
+/// arbitrarily sparse IDs.
 #[test]
 fn dispatch_matches_sorted_turns_carry_and_retries() {
     let mut dispatch = path_schedule::Dispatch::default();
@@ -1722,16 +1774,26 @@ fn dispatch_matches_sorted_turns_carry_and_retries() {
         }
         let [a, b, mut ordinary] = cursors;
         let mut repath = [a, b];
+        let mut pending = pending
+            .into_iter()
+            .map(path_schedule::Entry::from)
+            .collect();
         let actual = dispatch.take(
             &mut pending,
             &mut repath,
             &mut ordinary,
             &mut retries,
-            limit,
+            [limit; LANES],
         );
         assert!(pending.is_empty());
         assert_eq!(actual.waiting, sorted.len());
-        assert_eq!(actual.requests, turn);
+        assert!(
+            actual
+                .requests
+                .iter()
+                .map(path_schedule::Entry::order)
+                .eq(turn.iter().copied())
+        );
         assert_eq!(actual.repaths, [counts[0], counts[1]]);
         assert_eq!([repath[0], repath[1], ordinary], next);
         cursors = next;
@@ -1741,14 +1803,14 @@ fn dispatch_matches_sorted_turns_carry_and_retries() {
                 if index % 4 == 2 {
                     held.extend(code2_urgency(&(id, r)));
                 } else {
-                    dispatch.release(id, lane);
+                    dispatch.release(actual.requests[index].slot(), id, lane);
                 }
             }
         }
         assert_eq!(dispatch.len(), held.len());
         assert!(dispatch.iter().eq(held.iter().map(|(&id, &u)| (id, u))));
         for id in sorted.keys() {
-            assert_eq!(dispatch.urgency(*id), held.get(id).copied());
+            assert_eq!(dispatch.urgency(None, *id), held.get(id).copied());
         }
     }
 }
@@ -1805,31 +1867,144 @@ fn eight_ladders(rules: &RuleSet) -> (Simulation, Vec<u64>) {
 }
 
 #[test]
-fn traffic_wait_rechecks_the_current_path_offer_and_keeps_its_urgency() {
+fn the_picture_leaves_turns_routes_and_scans_with_the_live_world() {
     let rules = rules();
     let (mut sim, ids) = eight_ladders(&rules);
+    sim.batch_target_scans();
     register_as(&mut sim, &ids, CODE2);
-    let work = sim.prepare_path_turn(&rules).unwrap();
+    let order = sim.logic_order().to_vec();
+    assert!(!order.is_empty());
+    let mut previous = None;
+    for _ in 0..2 {
+        let copy = sim.presentation_copy(None, previous.take());
+        assert!(copy.logic_order().is_empty());
+        assert!(copy.path_batch.is_none());
+        assert!(copy.scan_batch.is_none());
+        assert_eq!(sim.logic_order(), order);
+        assert!(sim.pending_path_search_actor_ids().eq(ids.iter().copied()));
+        assert!(sim.scan_batch.is_some());
+        previous = Some(copy);
+    }
+}
+
+#[test]
+fn waiting_with_a_pass_set_matches_the_direct_map_lookup() {
+    let rules = rules();
+    let (mut sim, ids) = eight_ladders(&rules);
+    let mut batch = sim.path_batch.take().unwrap();
+    for &id in &ids {
+        batch.register(sim.substrate.entities.slot_of(id), id, CODE2);
+    }
+    batch.align(
+        sim.substrate.entities.slot_layout_version(),
+        sim.substrate.entities.slot_ids(),
+    );
+    batch.take([1; LANES], |_| {});
+    batch.congested = true;
+    let waiters = [ids[6], ids[7]];
+    let mut bits = vec![0u64; sim.substrate.entities.slot_count().div_ceil(64)];
+    for &id in &waiters[1..] {
+        let index = sim.substrate.entities.slot_of(id).unwrap().index();
+        bits[index >> 6] |= 1u64 << (index & 63);
+    }
+    let coordinated = CoordinatedSlots { bits };
+    let direct = batch.coordinated_slots(&sim.substrate.entities);
+    for &id in &waiters {
+        let slot = sim.substrate.entities.slot_of(id).unwrap();
+        for frame in 0..48 {
+            let expected = batch.waiting(slot, id, frame);
+            assert_eq!(batch.waiting_with(slot, id, frame, &direct), expected);
+            if id == waiters[1] {
+                assert_eq!(batch.waiting_with(slot, id, frame, &coordinated), None);
+            } else {
+                assert_eq!(batch.waiting_with(slot, id, frame, &coordinated), expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn coordinated_slots_map_each_file_member_to_its_current_slot() {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let (mut sim, _) = arena(&rules);
+    for y in 0..32 {
+        if !matches!(y, 8 | 9 | 18..=20) {
+            spawn(&mut sim, &rules, "HUT", (16, y));
+        }
+    }
+    let mut ids = Vec::new();
+    for x in 5..=6 {
+        for y in 5..=10 {
+            let id = spawn(&mut sim, &rules, "TANK", (x, y));
+            send(&mut sim, &rules, id, (x + 20, y));
+            sim.substrate
+                .entities
+                .mission_mut_for_test(id)
+                .unwrap()
+                .assign_transition(MissionId::from_known(MissionType::Move), 0);
+            ids.push(id);
+        }
+    }
+    batch_path_searches(&mut sim.path_batch);
+    register_as(&mut sim, &ids, WaitingRequest::NoQueue);
+    sim.answer_searches_within(&rules, ROUTES_PER_TURN);
     let batch = sim.path_batch.as_ref().unwrap();
-    assert_eq!(batch.held_request(ids[0]), Some(CODE2));
-    assert_eq!(batch.held_request(u64::MAX), None);
-    let (answers, _) = sim.run_path_turn(&work, &rules, within(1), (0, |_| None::<()>));
-    sim.commit_path_turn(&rules, work, answers);
-    let batch = sim.path_batch.as_ref().unwrap();
-    assert_eq!(batch.held_request(ids[0]), None);
-    assert_eq!(batch.held_request(ids[7]), Some(CODE2));
-    let after_reload: PathBatch =
-        serde_json::from_slice(&serde_json::to_vec(batch).unwrap()).unwrap();
-    assert_eq!(after_reload.held_request(ids[7]), Some(CODE2));
+    assert!(!batch.files.is_empty());
+    let coordinated = batch.coordinated_slots(&sim.substrate.entities);
+    for &id in batch.files.keys() {
+        let slot = sim.substrate.entities.slot_of(id).unwrap();
+        assert!(coordinated.contains(slot));
+    }
+    let outsider = spawn(&mut sim, &rules, "TANK", (2, 2));
+    assert!(!coordinated.contains(sim.substrate.entities.slot_of(outsider).unwrap()));
+}
+
+#[test]
+fn waiting_orders_poll_the_road_and_a_reload_rebuilds_the_schedule() {
+    let rules = rules();
+    let (mut sim, ids) = eight_ladders(&rules);
+    let id = ids[7];
+    let slot = sim.substrate.entities.slot_of(id).unwrap();
+    let mut batch = sim.path_batch.take().unwrap();
+    for &id in &ids {
+        batch.register(sim.substrate.entities.slot_of(id), id, CODE2);
+    }
+    let bytes = crate::util::save_codec::serialize(&batch).unwrap();
+    let mut loaded: PathBatch = crate::util::save_codec::deserialize(&bytes).unwrap();
+    for paths in [&mut batch, &mut loaded] {
+        paths.align(
+            sim.substrate.entities.slot_layout_version(),
+            sim.substrate.entities.slot_ids(),
+        );
+        paths.take([1; LANES], |_| {});
+        assert_eq!(paths.waiting(slot, id, 0), None);
+        paths.congested = true;
+        let first = sim.substrate.entities.slot_of(ids[0]).unwrap();
+        for frame in 0..48 {
+            assert_eq!(paths.waiting(first, ids[0], frame), None);
+            assert_eq!(
+                paths.waiting(slot, id, frame),
+                ((frame + id as u32) % 24 != 0).then_some(CODE2)
+            );
+        }
+        assert_eq!(
+            search_limit(FRESH, true, paths.congested),
+            LEADER_SEARCH_STEPS
+        );
+    }
+    assert_eq!(
+        crate::util::save_codec::serialize(&batch).unwrap(),
+        crate::util::save_codec::serialize(&loaded).unwrap()
+    );
 }
 
 /// Registers `request` for each of `ids`.
 fn register_as(sim: &mut Simulation, ids: &[u64], request: WaitingRequest) {
     for &id in ids {
-        assert!(crate::sim::world::Simulation::defer_path_search(
+        assert!(defer_path_search_in(
             &mut sim.path_batch,
-            &sim.map.resolved_terrain,
-            &sim.map.overlay_grid,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.substrate.entities,
             id,
             request
@@ -1837,31 +2012,35 @@ fn register_as(sim: &mut Simulation, ids: &[u64], request: WaitingRequest) {
     }
 }
 
-/// Re-path turns of `budget` expansions each, with no limit for one re-path.
-fn within(budget: u64) -> RepathBounds {
-    RepathBounds {
-        limit: u64::MAX,
-        limit_from: 1,
-        pass: [budget; 2],
-    }
-}
-
-/// A pass answers its code-2 re-paths at each urgency in their turn's order
-/// while the ones before stay under the turn's budget of expansions; the
-/// rest register again at their urgency, and the next pass starts the turn
-/// at the first of them. Which ones it answers does not depend on the
-/// threads (one worker takes the re-paths past the budget only after it is
-/// spent, and skips them).
 #[test]
-fn a_pass_answers_each_urgencys_repaths_within_its_budget() {
-    for (repath, other) in [(URGENT, CODE2), (CODE2, URGENT)] {
-        answers_repaths_within_the_budget(repath, other);
+fn every_pass_limits_each_search_by_its_lane() {
+    for lane in 0..LANES {
+        let normal = search_limit(lane, false, false);
+        assert_eq!(normal, [2_048, 4_096, 8_192][lane]);
+        let busy = search_limit(lane, false, true);
+        assert!(busy < normal && busy.is_multiple_of(128));
+        if lane == FRESH {
+            assert_eq!(search_limit(lane, true, false), 16_384);
+            assert_eq!(search_limit(lane, true, true), 16_384);
+        } else {
+            assert_eq!(search_limit(lane, true, false), normal);
+            assert_eq!(search_limit(lane, true, true), busy);
+        }
     }
 }
 
-/// [`a_pass_answers_each_urgencys_repaths_within_its_budget`] for code-2
+/// A denied request keeps its urgency and its place on the next pass,
+/// independent of worker count.
+#[test]
+fn each_urgency_has_its_own_turn() {
+    for (repath, other) in [(URGENT, CODE2), (CODE2, URGENT)] {
+        check_repath_turn(repath, other);
+    }
+}
+
+/// [`each_urgency_has_its_own_turn`] for code-2
 /// re-paths `repath`, whose Foots ask `other` when they register again.
-fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingRequest) {
+fn check_repath_turn(repath: WaitingRequest, other: WaitingRequest) {
     let WaitingRequest::Code2Ladder { urgency } = repath else {
         unreachable!("a code-2 re-path");
     };
@@ -1873,10 +2052,9 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
             .expect("a worker pool");
         pool.install(|| {
             let (mut sim, ladders) = eight_ladders(&rules);
-            // Without a budget every re-path is answered; alone, each makes
-            // the expansions it makes in the batch.
+            // The whole set fits in one turn.
             register_as(&mut sim, &ladders, repath);
-            sim.answer_searches_within(&rules, within(u64::MAX));
+            sim.answer_searches_within(&rules, ROUTES_PER_TURN);
             assert_eq!(sim.path_batch.as_ref().unwrap().answered, ladders);
             let dummy = sim
                 .map
@@ -1895,7 +2073,6 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
                             repath,
                             GroupRoute::default(),
                             None,
-                            &mut None,
                         )
                     });
                     (answer, search_steps() - before)
@@ -1908,11 +2085,10 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
                 "every re-path searches"
             );
 
-            // The first two stay under the budget and the third reaches it.
+            // Only the first three can start. Compare each to an isolated search.
             finish_batched_path_searches(&mut sim.path_batch);
             register_as(&mut sim, &ladders, repath);
-            let budget = alone[0].1 + alone[1].1 + 1;
-            sim.answer_searches_within(&rules, within(budget));
+            sim.answer_searches_within(&rules, [3, 3, 0]);
             let batch = sim.path_batch.as_ref().unwrap();
             assert_eq!(batch.answered, ladders[..3]);
             for (id, (answer, _)) in ladders.iter().zip(&alone).take(3) {
@@ -1920,29 +2096,28 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
             }
             for &id in &ladders[3..] {
                 assert!(
-                    crate::sim::world::Simulation::defer_path_search(
+                    defer_path_search_in(
                         &mut sim.path_batch,
-                        &sim.map.resolved_terrain,
-                        &sim.map.overlay_grid,
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.overlay_grid.as_ref(),
                         &sim.substrate.entities,
                         id,
                         other
                     ),
                     "{id} registers again"
                 );
-                let pending = &sim.path_batch.as_ref().unwrap().pending;
-                assert_eq!(pending.last(), Some(&(id, repath)), "{id} keeps {urgency}");
+                let pending = sim.path_batch.as_ref().unwrap().pending();
+                assert_eq!(pending.last(), Some((id, repath)), "{id} keeps {urgency}");
             }
 
             // The next pass starts the turn at the first one left out, ahead
-            // of a lower id that registers anew, and answers it whatever its
-            // budget.
+            // of a lower id that registers anew.
             finish_batched_path_searches(&mut sim.path_batch);
             register_as(&mut sim, &ladders[..1], repath);
-            sim.answer_searches_within(&rules, within(1));
+            sim.answer_searches_within(&rules, [1, 1, 0]);
             let batch = sim.path_batch.as_ref().unwrap();
             assert_eq!(batch.answered, [ladders[3]]);
-            let waiting: Vec<_> = batch.dispatch.iter().collect();
+            let waiting: Vec<_> = batch.held().iter().collect();
             let mut expected: Vec<_> = ladders[4..].iter().map(|&id| (id, urgency)).collect();
             expected.insert(0, (ladders[0], urgency));
             assert_eq!(waiting, expected);
@@ -1956,6 +2131,137 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
         })
     };
     assert_eq!(run(1), run(4), "urgency {urgency}");
+}
+
+/// Eight tanks with routes across the arena, each answered alone.
+fn eight_tanks(rules: &RuleSet) -> (Simulation, Vec<u64>) {
+    let (mut sim, _) = arena(rules);
+    let tanks = (0..8u16)
+        .map(|i| {
+            let tank = spawn(&mut sim, rules, "TANK", (1, 3 + 3 * i));
+            send(&mut sim, rules, tank, (30, 24 - 3 * i));
+            tank
+        })
+        .collect();
+    batch_path_searches(&mut sim.path_batch);
+    (sim, tanks)
+}
+
+/// Fresh requests start at the first missed turn. An interrupted
+/// step keeps its exact retry state while queued.
+#[test]
+fn the_next_fresh_turn_resumes_an_interrupted_step_before_new_low_ids() {
+    let rules = rules();
+    let run = |threads: usize| {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .expect("a worker pool");
+        pool.install(|| {
+            let (mut sim, tanks) = eight_tanks(&rules);
+            register_as(&mut sim, &tanks[..2], WaitingRequest::NoQueue);
+            register_as(&mut sim, &tanks[2..3], WaitingRequest::RetryRecursion);
+            register_as(&mut sim, &tanks[3..], WaitingRequest::NoQueue);
+            // Only the two fresh requests fit before the recursion.
+            sim.answer_searches_within(&rules, [0, 0, 2]);
+            let batch = sim.path_batch.as_ref().unwrap();
+            assert_eq!(batch.answered, tanks[..2]);
+            assert!(
+                tanks[..2].iter().all(|&tank| has_answer(&sim, tank)),
+                "the selected requests search"
+            );
+            assert_eq!(batch.stats.stats().left_out, 6);
+            assert_eq!(batch.cursor(), tanks[2], "the first one left out");
+            assert_eq!(
+                batch.continuation(None, tanks[2], WaitingRequest::NoQueue),
+                WaitingRequest::RetryRecursion,
+                "a recursion left out stays one"
+            );
+            let first = batch.answered.clone();
+
+            finish_batched_path_searches(&mut sim.path_batch);
+            register_as(&mut sim, &tanks, WaitingRequest::NoQueue);
+            sim.answer_searches_within(&rules, [0, 0, 1]);
+            let batch = sim.path_batch.as_ref().unwrap();
+            assert_eq!(batch.answered, [tanks[2]]);
+            assert_eq!(
+                batch.ready[&tanks[2]].request,
+                WaitingRequest::RetryRecursion,
+                "the answer resumes the recursion"
+            );
+            assert_eq!(batch.cursor(), tanks[3]);
+            (first, batch.answered.clone())
+        })
+    };
+    assert_eq!(run(1), run(4));
+}
+
+/// A search stopped at its limit answers with the route it returns. One
+/// stopped with none ends a re-path with no answer, and only an urgency-2
+/// re-path's Foot starts its blockage timer again; a fresh request gets an
+/// empty answer, which leaves it to its Foot's own search.
+#[test]
+fn a_search_stopped_at_its_limit_answers_with_what_it_found() {
+    let rules = rules();
+    let (mut sim, tanks) = eight_tanks(&rules);
+    register_as(&mut sim, &tanks[..1], WaitingRequest::NoQueue);
+    sim.answer_searches_within(&rules, ROUTES_PER_TURN);
+    let route = sim.path_batch.as_ref().unwrap().ready[&tanks[0]]
+        .answer
+        .clone()
+        .expect("a route to answer with");
+    let turn: [(u64, WaitingRequest); 6] = [
+        (1, URGENT),
+        (2, URGENT),
+        (3, CODE2),
+        (4, CODE2),
+        (5, WaitingRequest::NoQueue),
+        (6, WaitingRequest::NoQueue),
+    ];
+    // Every search stops at its first ask; the even ones found a route.
+    let turn = turn.map(path_schedule::Entry::from);
+    let answers = execute_searches_in_place(
+        &turn,
+        |_, _| 1,
+        |id, _, keep_searching| {
+            let keep_searching = keep_searching.expect("a search with a limit");
+            assert!(!keep_searching(1024), "{id} stops at its first ask");
+            (id % 2 == 0).then(|| route.clone())
+        },
+        &mut [],
+        |_: &mut ()| {},
+    );
+    let ends: Vec<&str> = answers
+        .turns
+        .iter()
+        .map(|turn| match turn {
+            Turn::Searched(Some(_)) => "route",
+            Turn::Searched(None) => "own search",
+            Turn::Capped { restart: true } => "restart",
+            Turn::Capped { restart: false } => "wait",
+        })
+        .collect();
+    assert_eq!(
+        ends,
+        ["restart", "route", "wait", "route", "own search", "route"]
+    );
+    assert_eq!(
+        answers.limits,
+        LimitCounts {
+            capped: 0,
+            partial: 3,
+            handed_back: 1,
+        }
+    );
+    let work = PathTurn {
+        started: Instant::now(),
+        selection: path_schedule::Turn {
+            requests: turn.to_vec(),
+            repaths: [2, 2],
+            waiting: turn.len(),
+        },
+    };
+    assert!(answers.restarting(&work).eq([1]));
 }
 
 /// However the registrations change between passes, a Foot registered at
@@ -2032,7 +2338,7 @@ fn answered_as_store(
     set(&mut sim.substrate.entities, foot, huts);
     batch_path_searches(&mut sim.path_batch);
     register_as(&mut sim, &[foot], request);
-    sim.answer_searches_within(rules, RepathBounds::PASS);
+    sim.answer_searches_within(rules, ROUTES_PER_TURN);
     assert!(
         sim.path_batch.as_ref().unwrap().ready[&foot]
             .answer
@@ -2101,19 +2407,19 @@ fn a_new_queued_mission_refuses_the_answer() {
             MissionId::from_known(mission),
         );
     };
-    let (mut sim, infantry, _) = answered_as_store(
-        &rules,
-        "E1",
-        WaitingRequest::NoQueue,
-        |entities, id, _| {
+    let (mut sim, infantry, _) =
+        answered_as_store(&rules, "E1", WaitingRequest::NoQueue, |entities, id, _| {
             entities
                 .mission_mut_for_test(id)
                 .unwrap()
                 .set_current_for_test(MissionId::NONE, 0);
             queue(entities, id, MissionType::Guard);
-        },
+        });
+    queue(
+        &mut sim.substrate.entities,
+        infantry,
+        MissionType::AreaGuard,
     );
-    queue(&mut sim.substrate.entities, infantry, MissionType::AreaGuard);
     assert!(!takes_answer(&mut sim, &rules, infantry, |_| {}));
     queue(&mut sim.substrate.entities, infantry, MissionType::Guard);
     assert!(takes_answer(&mut sim, &rules, infantry, |_| {}));
@@ -2192,12 +2498,10 @@ fn only_a_new_direction_refuses_a_units_answer() {
     assert!(!takes_answer(&mut sim, &rules, tank, |_| {}));
     set_facing(&mut sim.substrate.entities, tank, EAST - 0x0800);
     assert!(takes_answer(&mut sim, &rules, tank, |_| {}));
-    let (mut sim, infantry, _) = answered_as_store(
-        &rules,
-        "E1",
-        WaitingRequest::NoQueue,
-        |entities, id, _| set_facing(entities, id, EAST),
-    );
+    let (mut sim, infantry, _) =
+        answered_as_store(&rules, "E1", WaitingRequest::NoQueue, |entities, id, _| {
+            set_facing(entities, id, EAST)
+        });
     set_facing(&mut sim.substrate.entities, infantry, WEST);
     assert!(takes_answer(&mut sim, &rules, infantry, |_| {}));
 }
@@ -2355,8 +2659,10 @@ fn a_new_master_refuses_only_an_infantrymans_answer() {
     for (type_name, infantry) in [("E1", true), ("TANK", false)] {
         let serve = |hut| {
             move |foot: &mut GameEntity| {
-                *foot.seldom.slave =
-                    crate::sim::slave_manager::SlaveLink::for_test(Some(hut), Vec::new());
+                foot.set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(
+                    Some(hut),
+                    Vec::new(),
+                ));
             }
         };
         let (mut sim, foot, huts) = answered(&rules, type_name, |foot, huts| serve(huts[0])(foot));
@@ -2592,5 +2898,556 @@ fn move_together_keeps_equal_speeds_free_and_drops_a_stalled_pacesetter() {
         let capped = group_pace::limit(Some(batch), a, 100) < 100;
         assert_eq!(capped, frame == 4);
         assert_eq!(group_pace::limit(Some(batch), c, 100), 100);
+    }
+}
+
+/// The next number of a fixed xorshift sequence.
+fn xorshift(seed: &mut u64) -> u64 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    *seed
+}
+
+/// Any registration's request.
+fn any_request(seed: &mut u64) -> WaitingRequest {
+    match xorshift(seed) % 5 {
+        0 => WaitingRequest::NoQueue,
+        1 => CODE2,
+        2 => URGENT,
+        3 => WaitingRequest::RetryRecursion,
+        _ => WaitingRequest::StraightReentry {
+            allow_retry: xorshift(seed) & 1 == 0,
+        },
+    }
+}
+
+/// What one pass makes of its registrations: its turn, each re-path turn's
+/// length, how many Foots waited, the recursions it left out and the urgency
+/// of each re-path it holds.
+#[derive(Debug, PartialEq)]
+struct PassOutcome {
+    turn: Vec<(u64, WaitingRequest)>,
+    repaths: [usize; 2],
+    waiting: usize,
+    retries: BTreeMap<u64, WaitingRequest>,
+    held: BTreeMap<u64, u8>,
+}
+
+/// The pass of the former queues, sorted by id, over `pending`: the last
+/// registration of each Foot, each lane from its cursor on.
+fn sorted_pass(
+    pending: &[(u64, WaitingRequest)],
+    cursors: &mut [u64; 3],
+    limits: [usize; LANES],
+) -> PassOutcome {
+    let sorted: BTreeMap<_, _> = pending.iter().copied().collect();
+    let mut turn = Vec::new();
+    let mut retries = BTreeMap::new();
+    let mut counts = [0; 3];
+    for (lane, &limit) in limits.iter().enumerate() {
+        let queue: Vec<_> = sorted
+            .iter()
+            .filter(|&(_, r)| r.repath_turn().unwrap_or(2) == lane)
+            .map(|(&id, &r)| (id, r))
+            .collect();
+        counts[lane] = queue.len().min(limit);
+        retries.extend(
+            take_turn(&queue, &mut cursors[lane], limit, &mut turn)
+                .filter(|(_, r)| r.is_recursion()),
+        );
+    }
+    PassOutcome {
+        turn,
+        repaths: [counts[0], counts[1]],
+        waiting: sorted.len(),
+        retries,
+        held: sorted
+            .iter()
+            .filter_map(|(&id, &r)| code2_urgency(&(id, r)))
+            .collect(),
+    }
+}
+
+fn dispatch_pass(
+    dispatch: &mut path_schedule::Dispatch,
+    mut pending: Vec<path_schedule::Entry>,
+    cursors: &mut [u64; 3],
+    limits: [usize; LANES],
+) -> PassOutcome {
+    let mut retries = BTreeMap::new();
+    let [urgent, normal, mut fresh] = *cursors;
+    let mut repaths = [urgent, normal];
+    let turn = dispatch.take(&mut pending, &mut repaths, &mut fresh, &mut retries, limits);
+    assert!(pending.is_empty());
+    *cursors = [repaths[0], repaths[1], fresh];
+    let held: BTreeMap<_, _> = dispatch.iter().collect();
+    assert_eq!(dispatch.len(), held.len());
+    PassOutcome {
+        turn: turn
+            .requests
+            .iter()
+            .map(path_schedule::Entry::order)
+            .collect(),
+        repaths: turn.repaths,
+        waiting: turn.waiting,
+        retries,
+        held,
+    }
+}
+
+/// A unit of `store`'s under `id`.
+fn store_unit(store: &mut EntityStore, id: u64) {
+    store.insert(GameEntity::test_default(id, "MTNK", "Americans", 1, 1));
+}
+
+/// Sorting a pass by slot takes the turns sorting it by id takes: with
+/// slots that are right, moved by the store since, wrong or missing; with
+/// ids the store has removed, dropped or never held; over sparse and dense
+/// ids, with cursors anywhere among them.
+#[test]
+fn slot_order_takes_the_turns_of_id_order() {
+    let mut seed = 0x2f6b_93a1_d7c5_u64;
+    let mut store = EntityStore::new();
+    store.set_defer_compaction(true);
+    let mut newest = 0;
+    let mut slotted = path_schedule::Dispatch::default();
+    let mut unslotted = path_schedule::Dispatch::default();
+    let mut cursors = [[65, 4095, u64::MAX]; 3];
+    for pass in 0..48 {
+        // Units take sparse ids, as other objects take the ones between,
+        // and every third pass a dense run.
+        for _ in 0..40 {
+            newest += 1 + if pass % 3 == 0 {
+                0
+            } else {
+                xorshift(&mut seed) % 90
+            };
+            store_unit(&mut store, newest);
+        }
+        let before = store.slot_ids().to_vec();
+        let pick = |seed: &mut u64| before[(xorshift(seed) % before.len() as u64) as usize];
+        let mut pending = Vec::new();
+        let mut entries = Vec::new();
+        let mut hints = Vec::new();
+        for _ in 0..pass * 23 {
+            let id = match xorshift(&mut seed) % 8 {
+                0 => u64::MAX - xorshift(&mut seed) % 50,
+                1 => xorshift(&mut seed),
+                _ => pick(&mut seed),
+            };
+            let hint = store.slot_of(id);
+            let slot = match xorshift(&mut seed) % 6 {
+                0 => path_schedule::NO_SLOT,
+                1 => (xorshift(&mut seed) % (before.len() as u64 + 8)) as u32,
+                _ => hint.map_or(path_schedule::NO_SLOT, path_schedule::slot_number),
+            };
+            hints.push(hint);
+            let request = any_request(&mut seed);
+            entries.push(path_schedule::Entry::at(id, request, slot));
+            pending.push((id, request));
+        }
+        // The store moves under the registrations: it removes objects,
+        // stores one below the newest id and now and then compacts.
+        for _ in 0..12 {
+            store.remove(pick(&mut seed));
+        }
+        let below = pick(&mut seed) + 1;
+        if store.slot_ids().binary_search(&below).is_err() {
+            store_unit(&mut store, below);
+        }
+        if pass % 7 == 6 {
+            for &id in before.iter().step_by(3) {
+                store.remove(id);
+            }
+            store.compact_if_needed();
+        }
+        path_schedule::locate(&mut entries, store.slot_ids());
+        let ids = store.slot_ids();
+        for entry in &entries {
+            let id = entry.order().0;
+            let slot = entry.slot();
+            match ids.get(slot as usize) {
+                Some(&stored) => assert_eq!(stored, id, "{id} located at slot {slot}"),
+                None => assert!(
+                    slot == path_schedule::NO_SLOT && ids.binary_search(&id).is_err(),
+                    "{id} is stored but not located"
+                ),
+            }
+        }
+        let limit = [0, 1, 3, 17, 256][pass % 5];
+        let limits = [limit; LANES];
+        let expected = sorted_pass(&pending, &mut cursors[0], limits);
+        let by_slot = dispatch_pass(&mut slotted, entries, &mut cursors[1], limits);
+        let by_id = dispatch_pass(
+            &mut unslotted,
+            pending
+                .iter()
+                .copied()
+                .map(path_schedule::Entry::from)
+                .collect(),
+            &mut cursors[2],
+            limits,
+        );
+        assert_eq!(by_slot, expected, "pass {pass} sorted by slot");
+        assert_eq!(by_id, expected, "pass {pass} sorted by id");
+        assert_eq!(cursors[1], cursors[0], "pass {pass}'s cursors by slot");
+        assert_eq!(cursors[2], cursors[0], "pass {pass}'s cursors by id");
+        // The commit releases the re-paths the pass answered.
+        let mut held = expected.held;
+        for (index, &(id, request)) in expected.turn.iter().enumerate() {
+            if let Some(lane) = request.repath_turn()
+                && index % 3 != 1
+            {
+                let hint = store
+                    .slot_of(id)
+                    .map_or(path_schedule::NO_SLOT, path_schedule::slot_number);
+                slotted.release(hint, id, lane);
+                unslotted.release(path_schedule::NO_SLOT, id, lane);
+                held.remove(&id);
+            }
+        }
+        let still_held = || held.iter().map(|(&id, &urgency)| (id, urgency));
+        assert!(slotted.iter().eq(still_held()), "pass {pass} by slot");
+        assert!(unslotted.iter().eq(still_held()), "pass {pass} by id");
+        for (&(id, _), hint) in pending.iter().zip(hints) {
+            let urgency = held.get(&id).copied();
+            assert_eq!(slotted.urgency(hint, id), urgency, "{id} by its old slot");
+            assert_eq!(
+                slotted.urgency(store.slot_of(id), id),
+                urgency,
+                "{id} by slot"
+            );
+            assert_eq!(slotted.urgency(None, id), urgency, "{id} by id");
+            assert_eq!(unslotted.urgency(None, id), urgency, "{id} merged by id");
+        }
+        for absent in [0, newest + 1, u64::MAX] {
+            assert_eq!(slotted.urgency(None, absent), held.get(&absent).copied());
+        }
+    }
+}
+
+/// A held re-path's slot finds the urgency its id finds: after the pass
+/// releases some, after the store compacts or moves its slots, from a slot
+/// that holds another id, and in a clone or a restored save.
+#[test]
+fn a_held_repath_answers_alike_by_slot_and_by_id() {
+    let mut seed = 0x5107_7e57_u64;
+    let mut store = EntityStore::new();
+    store.set_defer_compaction(true);
+    let ids: Vec<u64> = (0..600).map(|k| 3 + 7 * k + k % 5).collect();
+    for &id in &ids {
+        store_unit(&mut store, id);
+    }
+    // A re-path for each unit, and one for an id the store never held.
+    let pending: Vec<_> = ids
+        .iter()
+        .map(|&id| {
+            let urgent = xorshift(&mut seed) % 3 == 0;
+            (id, if urgent { URGENT } else { CODE2 })
+        })
+        .chain([(u64::MAX - 3, CODE2)])
+        .collect();
+    let mut held: BTreeMap<_, _> = pending.iter().filter_map(code2_urgency).collect();
+    let mut pending: Vec<_> = pending
+        .into_iter()
+        .map(path_schedule::Entry::from)
+        .collect();
+    path_schedule::locate(&mut pending, store.slot_ids());
+    let mut dispatch = path_schedule::Dispatch::default();
+    let turn = dispatch.take(
+        &mut pending,
+        &mut [0; 2],
+        &mut 0,
+        &mut BTreeMap::new(),
+        [64; LANES],
+    );
+    for (index, entry) in turn.requests.iter().enumerate() {
+        let (id, request) = entry.order();
+        if index % 3 != 0 {
+            dispatch.release(entry.slot(), id, request.repath_turn().unwrap());
+            held.remove(&id);
+        }
+    }
+    assert!(held.len() > 400, "most re-paths stay held");
+    let probes: Vec<u64> = ids
+        .iter()
+        .copied()
+        .chain([0, 4, u64::MAX - 3, u64::MAX])
+        .collect();
+    let agree = |dispatch: &path_schedule::Dispatch, store: &EntityStore, when: &str| {
+        let still_held = held.iter().map(|(&id, &urgency)| (id, urgency));
+        assert!(dispatch.iter().eq(still_held), "{when}");
+        for (&id, &other) in probes.iter().zip(probes.iter().rev()) {
+            let urgency = held.get(&id).copied();
+            assert_eq!(dispatch.urgency(None, id), urgency, "{id} by id {when}");
+            let slot = store.slot_of(id);
+            assert_eq!(dispatch.urgency(slot, id), urgency, "{id} by slot {when}");
+            let slot = store.slot_of(other);
+            assert_eq!(
+                dispatch.urgency(slot, id),
+                urgency,
+                "{id} by {other}'s {when}"
+            );
+        }
+    };
+    agree(&dispatch, &store, "after the pass");
+    let layout = store.slot_layout_version();
+    for &id in ids.iter().step_by(3) {
+        store.remove(id);
+    }
+    store.compact_if_needed();
+    assert_ne!(store.slot_layout_version(), layout, "the store compacts");
+    agree(&dispatch, &store, "after a compaction");
+    store_unit(&mut store, ids[1] + 1);
+    agree(&dispatch, &store, "after a store below the newest id");
+    agree(&dispatch.clone(), &store, "in a clone");
+    let restored: path_schedule::Dispatch =
+        serde_json::from_slice(&serde_json::to_vec(&dispatch).unwrap()).unwrap();
+    agree(&restored, &store, "after a restore");
+}
+
+/// Through the batch: a waiting Foot's slot finds the re-path the pass
+/// holds for it, as its id does, after the pass and its commit, in a clone
+/// and after a restore.
+#[test]
+fn a_waiting_foot_finds_its_held_repath_by_slot() {
+    let rules = rules();
+    let (mut sim, ids) = eight_ladders(&rules);
+    register_as(&mut sim, &ids, CODE2);
+    let agree = |sim: &Simulation, batch: &PathBatch| {
+        for &id in &ids {
+            let slot = sim.substrate.entities.slot_of(id);
+            assert!(slot.is_some());
+            assert_eq!(
+                batch.held().urgency(slot, id),
+                batch.held().urgency(None, id),
+                "{id}"
+            );
+        }
+    };
+    let work = sim.prepare_path_turn(&rules, [1; LANES]).unwrap();
+    let batch = sim.path_batch.as_ref().unwrap();
+    assert!(
+        ids.iter()
+            .all(|&id| batch.held().urgency(None, id) == Some(1))
+    );
+    agree(&sim, batch);
+    let answers = sim.search_only(&work, &rules);
+    sim.commit_path_turn(&rules, work, answers);
+    let batch = sim.path_batch.as_ref().unwrap();
+    assert_eq!(batch.held().urgency(None, ids[0]), None);
+    assert_eq!(batch.held().urgency(None, ids[7]), Some(1));
+    agree(&sim, batch);
+    agree(&sim, &batch.clone());
+    let restored: PathBatch = serde_json::from_slice(&serde_json::to_vec(batch).unwrap()).unwrap();
+    agree(&sim, &restored);
+}
+
+/// A pass's answers keep apart ids that share their low bits, and none
+/// outlives the pass.
+#[test]
+fn ready_answers_keep_apart_ids_that_share_low_bits() {
+    let mut ready = ReadyAnswers::default();
+    assert!(ready.get(&7).is_none());
+    let unclaimed = |request| ReadySlot {
+        claimed: false,
+        request,
+        answer: None,
+    };
+    let twin = 7 + (1 << READY_FILTER_BITS);
+    ready.insert(7, unclaimed(CODE2));
+    assert_eq!(ready[&7].request, CODE2);
+    assert!(ready.get(&twin).is_none());
+    ready.insert(twin, unclaimed(URGENT));
+    assert_eq!(ready[&twin].request, URGENT);
+    assert_eq!(ready.len(), 2);
+    ready.clear();
+    assert!(ready.is_empty());
+    assert!(ready.get(&7).is_none() && ready.get(&twin).is_none());
+    assert!(ready.filter.iter().all(|&bits| bits == 0));
+}
+
+/// Reuse one dispatch across pool sizes, uneven slot ranges and a serial
+/// pass with a missing hint. The cursor wraps across the whole lane.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn parallel_slot_enlist_matches_sorted_turns() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut entries = Vec::new();
+    for index in (0..5000u32).rev() {
+        let id = 10_000 + u64::from(index) * 3;
+        let slot = index * 2 + 5;
+        let request = if id == 17_500 {
+            CODE2
+        } else {
+            any_request(&mut seed)
+        };
+        entries.push(path_schedule::Entry::at(id, request, slot));
+    }
+    // A later order wins even when it changes the lane.
+    entries.push(path_schedule::Entry::at(17_500, URGENT, 5_005));
+
+    let mut dispatch = path_schedule::Dispatch::default();
+    for threads in [1, 2, 3, 4] {
+        let pool = crate::sim::parallel::worker_pool()
+            .num_threads(threads)
+            .build()
+            .expect("a worker pool");
+        for (limits, stray) in [
+            ([0, 1, 0], false),
+            (ROUTES_PER_TURN, false),
+            (ROUTES_PER_TURN, true),
+            ([usize::MAX; LANES], false),
+        ] {
+            let mut input = entries.clone();
+            if stray {
+                input.push(path_schedule::Entry::from((
+                    17_500,
+                    WaitingRequest::RetryRecursion,
+                )));
+            }
+            let pending: Vec<_> = input.iter().map(path_schedule::Entry::order).collect();
+            let mut cursors = [24_980, 17_500, 24_900];
+            let mut expected_cursors = cursors;
+            let expected = sorted_pass(&pending, &mut expected_cursors, limits);
+            let actual = pool.install(|| dispatch_pass(&mut dispatch, input, &mut cursors, limits));
+            assert_eq!(
+                actual, expected,
+                "{threads} workers, {limits:?}, stray={stray}"
+            );
+            assert_eq!(cursors, expected_cursors);
+            assert!(dispatch.iter().eq(expected.held));
+            assert_eq!(dispatch.urgency(None, 17_500), (!stray).then_some(2));
+        }
+    }
+}
+
+/// Compare dispatch to a sorted ID map across random slotted,
+/// stray, duplicate, wrap-around, recursion, release, and serialization passes.
+#[test]
+fn dispatch_matches_sorted_map_across_random_passes() {
+    let mut store = EntityStore::default();
+    store.set_defer_compaction(true);
+    let mut next_id = 1u64;
+    let mut live_ids = Vec::new();
+    for _ in 0..160 {
+        let entity =
+            crate::sim::game_entity::GameEntity::test_default(next_id, "MTNK", "Allied", 0, 0);
+        store.insert(entity);
+        live_ids.push(next_id);
+        next_id += 3;
+    }
+
+    let mut dispatch = path_schedule::Dispatch::default();
+    let mut retries = BTreeMap::new();
+    let mut repath = [0; 2];
+    let mut fresh = 0;
+    let mut cursors = [0; 3];
+
+    let mut seed = 0x517C_C1B7_2722_0A95_u64;
+    let mut draw = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+
+    for pass in 0..80 {
+        let limit = [0, 1, 2, 7, 32, 256][pass % 6];
+        // Periodically tombstone and compact the store to exercise slot shifts.
+        if pass % 11 == 5 && live_ids.len() > 60 {
+            for _ in 0..20 {
+                let idx = (draw() as usize) % live_ids.len();
+                let dead = live_ids.swap_remove(idx);
+                store.remove(dead);
+            }
+            store.compact_if_needed();
+        }
+        let mut pending = Vec::new();
+        let mut entries = Vec::new();
+        let count = 1 + (draw() as usize % 220);
+        for _ in 0..count {
+            let (id, slot) = match draw() % 5 {
+                0 => (900_000 + (draw() % 97), path_schedule::NO_SLOT),
+                1 => {
+                    let id = live_ids[(draw() as usize) % live_ids.len()];
+                    (id, path_schedule::NO_SLOT)
+                }
+                _ => {
+                    let id = live_ids[(draw() as usize) % live_ids.len()];
+                    let slot = store
+                        .slot_of(id)
+                        .map_or(path_schedule::NO_SLOT, path_schedule::slot_number);
+                    (id, slot)
+                }
+            };
+            let request = match draw() % 6 {
+                0 => WaitingRequest::NoQueue,
+                1 => CODE2,
+                2 => URGENT,
+                3 => WaitingRequest::RetryRecursion,
+                4 => WaitingRequest::StraightReentry { allow_retry: false },
+                _ => WaitingRequest::StraightReentry { allow_retry: true },
+            };
+            pending.push((id, request));
+            entries.push(path_schedule::Entry::at(id, request, slot));
+        }
+        if pass % 3 != 0 {
+            path_schedule::locate(&mut entries, store.slot_ids());
+        }
+
+        let mut expected = sorted_pass(&pending, &mut cursors, [limit; LANES]);
+        let selected = dispatch.take(
+            &mut entries,
+            &mut repath,
+            &mut fresh,
+            &mut retries,
+            [limit; LANES],
+        );
+        assert_eq!(
+            selected
+                .requests
+                .iter()
+                .map(path_schedule::Entry::order)
+                .collect::<Vec<_>>(),
+            expected.turn,
+            "pass {pass}"
+        );
+        assert_eq!(selected.repaths, expected.repaths, "pass {pass}");
+        assert_eq!(selected.waiting, expected.waiting, "pass {pass}");
+        assert_eq!([repath[0], repath[1], fresh], cursors, "pass {pass}");
+        assert_eq!(retries, expected.retries, "pass {pass}");
+        assert_eq!(dispatch.len(), expected.held.len());
+        assert!(
+            dispatch
+                .iter()
+                .eq(expected.held.iter().map(|(&id, &u)| (id, u)))
+        );
+
+        for (idx, entry) in selected.requests.iter().enumerate() {
+            let (id, req) = entry.order();
+            if let Some(lane) = req.repath_turn()
+                && idx % 2 == 0
+            {
+                dispatch.release(entry.slot(), id, lane);
+                expected.held.remove(&id);
+            }
+        }
+        for &id in &live_ids {
+            let urgency = expected.held.get(&id).copied();
+            assert_eq!(dispatch.urgency(store.slot_of(id), id), urgency);
+            assert_eq!(dispatch.urgency(None, id), urgency);
+        }
+        assert_eq!(dispatch.len(), expected.held.len());
+        assert_eq!(dispatch.iter().collect::<BTreeMap<_, _>>(), expected.held);
+        let saved = serde_json::to_vec(&dispatch).unwrap();
+        assert_eq!(
+            saved,
+            serde_json::to_vec(&expected.held).unwrap(),
+            "pass {pass}"
+        );
+        let restored: path_schedule::Dispatch = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(restored.iter().collect::<BTreeMap<_, _>>(), expected.held);
     }
 }

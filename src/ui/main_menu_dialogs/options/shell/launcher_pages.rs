@@ -3,14 +3,68 @@ use crate::ui::main_menu_dialogs::options::{
     HAS_AUDIO_OUTPUT, HAS_GRAPHICS_API, HAS_HD_MAP_PREVIEWS, HAS_VSYNC,
 };
 use crate::ui::shell::geom::{SDBTNANM_CELL_H, SDBTNANM_CELL_W_NARROW};
+use crate::util::play_profiles::{MenuPlan, OptionsControlKey, SystemElement};
 use LauncherCheckboxId as Check;
 use LauncherComboId as Combo;
 use LauncherTrackbarId as Slider;
+
+fn general_setting_visible(setting: Setting, plan: MenuPlan) -> bool {
+    match setting {
+        Setting::List(Combo::Language) => true,
+        Setting::List(Combo::Font) => plan.shows_option(OptionsControlKey::Font),
+        Setting::List(Combo::HdLook) => plan.shows_option(OptionsControlKey::HdLook),
+        Setting::Checkbox(Check::YrOriginalStyle) => {
+            plan.shows_option(OptionsControlKey::YrOriginalStyle)
+        }
+        Setting::Checkbox(Check::RenderInterpolation) => {
+            plan.shows_option(OptionsControlKey::RenderInterpolation)
+        }
+        Setting::Checkbox(Check::SmoothOnlineMenus) => {
+            plan.shows_option(OptionsControlKey::SmoothOnlineMenus)
+        }
+        Setting::Checkbox(Check::HdMapPreviews) => {
+            plan.shows_option(OptionsControlKey::HdMapPreviews)
+        }
+        Setting::Checkbox(Check::VeraIcon) => plan.shows_option(OptionsControlKey::VeraIcon),
+        Setting::Checkbox(Check::SkipIntro) => plan.shows_option(OptionsControlKey::SkipIntro),
+        Setting::Checkbox(Check::ShowStringKeys) => {
+            plan.shows_option(OptionsControlKey::ShowStringKeys)
+        }
+        _ => true,
+    }
+}
+
+/// Only show a Game Options section when this profile exposes a queue control.
+fn queue_controls(plan: MenuPlan) -> impl Iterator<Item = Check> {
+    [
+        preference_visible(plan, Check::ShiftQueue).then_some(Check::ShiftQueue),
+        plan.shows_option(OptionsControlKey::BuildingProductionQueue)
+            .then_some(Check::BuildingProductionQueue),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// A custom Basic profile can pin individual mouse controls without having
+/// to expose all of Enhancements. Show them in only one place on the launcher.
+fn pinned_mouse_controls(plan: MenuPlan) -> impl Iterator<Item = Check> {
+    [
+        Check::RightClickOrders,
+        Check::MouseWheelZoom,
+        Check::ScrollWheelQueue,
+    ]
+    .into_iter()
+    .filter(move |&id| {
+        !plan.shows_option(OptionsControlKey::EnhancementsPage) && preference_visible(plan, id)
+    })
+}
 
 pub(super) fn controls(
     category: Category,
     panel: &menu_page::MenuPageLayout,
     wide: Option<&WideColumns>,
+    plan: MenuPlan,
+    has_mods: bool,
     px: impl Fn(RectPx) -> RectPx,
 ) -> Option<Vec<(Control, RectPx)>> {
     use LauncherButton::{Category as Link, Exit};
@@ -28,12 +82,25 @@ pub(super) fn controls(
     match category {
         Category::LauncherMain => {
             column(KEYBOARD_BUTTON, Exit(Keyboard));
-            column(CATEGORY_BUTTONS[0], Link(Category::Enhancements));
-            column(CATEGORY_BUTTONS[1], Link(Category::Experimental));
-            column(CATEGORY_BUTTONS[2], Link(Category::Extensions));
-            column(CATEGORY_BUTTONS[3], Link(Category::General));
-            column(CATEGORY_BUTTONS[4], Exit(Profiles));
-            if HAS_MODS {
+            let mut slot = 0usize;
+            let mut next_slot = |button| {
+                column(CATEGORY_BUTTONS[slot], button);
+                slot += 1;
+            };
+            next_slot(Exit(Profiles));
+            if plan.shows_option(OptionsControlKey::EnhancementsPage) {
+                next_slot(Link(Category::Enhancements));
+            }
+            if plan.shows_option(OptionsControlKey::ExperimentalPage) {
+                next_slot(Link(Category::Experimental));
+            }
+            if plan.shows_option(OptionsControlKey::ExtensionsPage) {
+                next_slot(Link(Category::Extensions));
+            }
+            if plan.shows_general_page() {
+                next_slot(Link(Category::General));
+            }
+            if show_mods_button(plan, has_mods) {
                 let rail = panel.right_panel;
                 let rect =
                     rail.row_cell(rail.tile_count - 2, SDBTNANM_CELL_W_NARROW, SDBTNANM_CELL_H);
@@ -50,53 +117,110 @@ pub(super) fn controls(
         _ => return None,
     }
     if category == Category::General {
-        let end = page_rows(&mut controls, &category.settings(), FIRST_ROW, &px);
-        controls.extend(page_button(category, end, px));
+        let settings: Vec<Setting> = page_settings(category, plan)
+            .into_iter()
+            .filter(|setting| general_setting_visible(*setting, plan))
+            .collect();
+        let end = page_rows(&mut controls, &settings, FIRST_ROW, &px);
+        if plan.shows_system(SystemElement::CheckForUpdates) {
+            controls.extend(page_button(category, end, px));
+        }
         return Some(controls);
     }
     let mut row = |control, rect| controls.push((control, px(rect)));
     if let (Category::LauncherMain, Some(columns)) = (category, wide) {
-        columns.main(&mut row);
+        columns.main(plan, &mut row);
         return Some(controls);
     }
     match category {
         Category::LauncherMain => {
             let x = 137;
             let right = 352;
-            section(&mut row, Category::Display, 46);
-            slider(&mut row, Slider::Detail, x, 67, 181);
-            combo(&mut row, Combo::Zoom, right, 67);
-            check(&mut row, Check::FullScreen, x, 128);
-            if HAS_VSYNC {
-                combo(&mut row, Combo::Display, right, 125);
-                check(&mut row, Check::VSync, x, 152);
+            profile_selector(&mut row, 36, 600);
+            // Give the short Display section some of the room normally taken
+            // by the hardware controls. The full page keeps its original rows.
+            let plain_display = !plan.shows_system(SystemElement::VSync)
+                && !plan.shows_system(SystemElement::LockCursor)
+                && !plan.shows_system(SystemElement::GraphicsApi)
+                && !plan.shows_option(OptionsControlKey::OriginalShape)
+                && !plan.shows_option(OptionsControlKey::RenderInterpolation);
+            let inset = if plain_display { 24 } else { 0 };
+            section(&mut row, Category::Display, 46 + inset);
+            slider(&mut row, Slider::Detail, x, 67 + inset, 181);
+            combo(&mut row, Combo::Zoom, right, 67 + inset);
+            check(&mut row, Check::FullScreen, x, 128 + inset);
+            let show_language_here = plan.shows_main_page_language();
+            let show_display_device =
+                HAS_VSYNC && plan.shows_system(SystemElement::DisplayDevice);
+            let show_graphics_api =
+                HAS_GRAPHICS_API && plan.shows_system(SystemElement::GraphicsApi);
+            if show_language_here {
+                combo(&mut row, Combo::Language, right, 125 + inset);
+            } else if show_display_device {
+                combo(&mut row, Combo::Display, right, 125 + inset);
             }
-            if HAS_GRAPHICS_API {
+            if show_graphics_api {
                 combo(&mut row, Combo::GraphicsApi, right, 180);
             }
-            check(&mut row, Check::LockCursor, x, 176);
-            check(&mut row, Check::OriginalShape, x, 200);
-            check_with_width(&mut row, Check::RenderInterpolation, x, 222, 390);
+            let mut left_y = 152;
+            if HAS_VSYNC && plan.shows_system(SystemElement::VSync) {
+                check(&mut row, Check::VSync, x, left_y);
+                left_y += 24;
+            }
+            if plan.shows_system(SystemElement::LockCursor) {
+                check(&mut row, Check::LockCursor, x, left_y);
+                left_y += 24;
+            }
+            if plan.shows_option(OptionsControlKey::OriginalShape) {
+                check(&mut row, Check::OriginalShape, x, left_y);
+                left_y += 22;
+            }
+            if plan.shows_option(OptionsControlKey::RenderInterpolation) {
+                // RenderInterpolation spans both columns (width 390); keep it
+                // clear of GraphicsApi (y=180..225) and Language/Display (y=125..176).
+                let right_clear_y = if show_graphics_api {
+                    225
+                } else if show_language_here || show_display_device {
+                    176
+                } else {
+                    152
+                };
+                let interp_y = left_y.max(right_clear_y);
+                check_with_width(&mut row, Check::RenderInterpolation, x, interp_y, 390);
+            }
 
-            section(&mut row, Category::Gameplay, 243);
-            check(&mut row, Check::ShiftQueue, x, 271);
-            check(&mut row, Check::BuildingProductionQueue, x, 298);
-            slider(&mut row, Slider::Difficulty, right, 266, 181);
-
-            section(&mut row, Category::Interface, 324);
-            check(&mut row, Check::Tooltips, x, 356);
-            check(&mut row, Check::TargetLines, x, 380);
-            check(&mut row, Check::ShowHidden, x, 404);
-            slider(&mut row, Slider::Scroll, right, 357, 181);
-
-            section(&mut row, Category::Audio, 440);
-            // VERA's Output Device list stands above the volumes, which move
-            // down from retail's 473/495 to make room for it.
-            let volumes_y = if HAS_AUDIO_OUTPUT {
-                combo(&mut row, Combo::AudioOutput, x, 458);
-                510
+            let mut queues = queue_controls(plan).peekable();
+            let mut pinned = pinned_mouse_controls(plan).peekable();
+            let show_output = HAS_AUDIO_OUTPUT && plan.shows_system(SystemElement::AudioOutput);
+            let (ui_y, audio_y) = if queues.peek().is_some() {
+                section(&mut row, Category::Gameplay, 252);
+                for (id, column) in queues.zip([x, right]) {
+                    check(&mut row, id, column, 279);
+                }
+                (if pinned.peek().is_some() { 308 } else { 316 }, 440)
             } else {
-                473
+                // Balance the three remaining sections and keep the volume
+                // sliders clear of the footer when Output Device is available.
+                (
+                    if plain_display { 260 } else { 274 },
+                    if show_output { 415 } else { 423 },
+                )
+            };
+            section(&mut row, Category::Interface, ui_y);
+            check(&mut row, Check::Tooltips, x, ui_y + 32);
+            check(&mut row, Check::TargetLines, x, ui_y + 56);
+            check(&mut row, Check::ShowHidden, x, ui_y + 80);
+            slider(&mut row, Slider::Scroll, right, ui_y + 33, 181);
+            for (id, (column, offset)) in pinned.zip([(right, 80), (x, 104), (right, 104)]) {
+                check(&mut row, id, column, ui_y + offset);
+            }
+
+            section(&mut row, Category::Audio, audio_y);
+            let volumes_y = if show_output {
+                combo(&mut row, Combo::AudioOutput, x, audio_y + 18);
+                audio_y + 70
+            } else {
+                audio_y + 33
             };
             for (index, id) in [Slider::Score, Slider::Sound, Slider::Voice]
                 .into_iter()
@@ -127,23 +251,39 @@ pub(super) fn controls(
             let width = 181;
             slider(&mut row, Slider::SidebarColumns, right, 129, width);
             slider(&mut row, Slider::HouseColorStrength, right, 186, width);
-            for (i, (left, right_id)) in [
-                (Check::AutoRepair, Check::RightClickOrders),
-                (Check::HdRadar, Check::MinimapBeacons),
-                (Check::CompactSuperTimers, Check::MouseWheelZoom),
-                (Check::DetailedEvaText, Check::YrOriginalStyle),
-                (Check::GroupedSuperTimers, Check::ConvenienceHelp),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let y = 252 + i as i32 * 24;
-                check(&mut row, left, x, y);
-                check(&mut row, right_id, right, y);
+            let mut bottom = 252;
+            for (column, boxes) in [
+                (
+                    x,
+                    [
+                        Check::AutoRepair,
+                        Check::HdRadar,
+                        Check::CompactSuperTimers,
+                        Check::DetailedEvaText,
+                        Check::GroupedSuperTimers,
+                        Check::ScrollWheelQueue,
+                    ],
+                ),
+                (
+                    right,
+                    [
+                        Check::RightClickOrders,
+                        Check::MinimapBeacons,
+                        Check::MouseWheelZoom,
+                        Check::YrOriginalStyle,
+                        Check::ConvenienceHelp,
+                        Check::AllowCheats,
+                    ],
+                ),
+            ] {
+                let mut y = 252;
+                for id in boxes.into_iter().filter(|&id| preference_visible(plan, id)) {
+                    check(&mut row, id, column, y);
+                    y += 24;
+                }
+                bottom = bottom.max(y);
             }
-            check(&mut row, Check::ScrollWheelQueue, x, 252 + 5 * 24);
-            check(&mut row, Check::AllowCheats, right, 252 + 5 * 24);
-            check_with_width(&mut row, Check::MixEditionPlaylists, x, 252 + 6 * 24, 420);
+            check_with_width(&mut row, Check::MixEditionPlaylists, x, bottom, 420);
         }
         Category::Experimental => {
             // Enhancements' heading place, with its rows 28 pixels under it.
@@ -159,6 +299,7 @@ pub(super) fn controls(
                 Check::WideMainMenu,
             ]
             .into_iter()
+            .filter(|&id| preference_visible(plan, id))
             .enumerate()
             {
                 check(&mut row, id, x, top + i as i32 * 24);
@@ -280,7 +421,7 @@ pub(super) fn controls(
 }
 
 /// The x of the wide main page's three columns, in the shell's 800x600
-/// pixels: Display, then Game over UI, then Audio.
+/// pixels. The middle column holds UI and any enabled queue controls.
 pub(super) struct WideColumns([i32; 3]);
 
 /// A column holds a box's caption; its sliders and lists keep their authored
@@ -316,14 +457,18 @@ impl WideColumns {
     }
 
     /// The main page's controls, each once, as the 4:3 page has them.
-    fn main(&self, row: &mut impl FnMut(Control, RectPx)) {
-        let [display, game, audio] = self.0;
+    fn main(&self, plan: MenuPlan, row: &mut impl FnMut(Control, RectPx)) {
+        let [display, middle, audio] = self.0;
+        profile_selector(row, display, audio + WIDE_COLUMN_W);
         let y = wide_heading(row, Category::Display, display, WIDE_TOP);
         slider(row, Slider::Detail, display, y, 181);
         let lists = [
             Some(Combo::Zoom),
-            HAS_VSYNC.then_some(Combo::Display),
-            HAS_GRAPHICS_API.then_some(Combo::GraphicsApi),
+            plan.shows_main_page_language().then_some(Combo::Language),
+            (HAS_VSYNC && plan.shows_system(SystemElement::DisplayDevice))
+                .then_some(Combo::Display),
+            (HAS_GRAPHICS_API && plan.shows_system(SystemElement::GraphicsApi))
+                .then_some(Combo::GraphicsApi),
         ];
         let mut y = y + WIDE_ROW_H;
         for id in lists.into_iter().flatten() {
@@ -332,24 +477,33 @@ impl WideColumns {
         }
         let boxes = [
             Some(Check::FullScreen),
-            HAS_VSYNC.then_some(Check::VSync),
-            Some(Check::LockCursor),
-            Some(Check::OriginalShape),
-            Some(Check::RenderInterpolation),
+            (HAS_VSYNC && plan.shows_system(SystemElement::VSync)).then_some(Check::VSync),
+            plan.shows_system(SystemElement::LockCursor)
+                .then_some(Check::LockCursor),
+            plan.shows_option(OptionsControlKey::OriginalShape)
+                .then_some(Check::OriginalShape),
+            plan.shows_option(OptionsControlKey::RenderInterpolation)
+                .then_some(Check::RenderInterpolation),
         ];
         wide_boxes(row, boxes.into_iter().flatten(), display, y);
 
-        let y = wide_heading(row, Category::Gameplay, game, WIDE_TOP);
-        slider(row, Slider::Difficulty, game, y, 181);
-        let boxes = [Check::ShiftQueue, Check::BuildingProductionQueue];
-        let y = wide_boxes(row, boxes, game, y + WIDE_ROW_H) + WIDE_SECTION_GAP;
-        let y = wide_heading(row, Category::Interface, game, y);
-        slider(row, Slider::Scroll, game, y, 181);
+        let y = wide_heading(row, Category::Interface, middle, WIDE_TOP);
+        slider(row, Slider::Scroll, middle, y, 181);
         let boxes = [Check::Tooltips, Check::TargetLines, Check::ShowHidden];
-        wide_boxes(row, boxes, game, y + WIDE_ROW_H);
+        let end = wide_boxes(
+            row,
+            boxes.into_iter().chain(pinned_mouse_controls(plan)),
+            middle,
+            y + WIDE_ROW_H,
+        );
+        let mut queues = queue_controls(plan).peekable();
+        if queues.peek().is_some() {
+            let y = wide_heading(row, Category::Gameplay, middle, end + WIDE_SECTION_GAP);
+            wide_boxes(row, queues, middle, y);
+        }
 
         let mut y = wide_heading(row, Category::Audio, audio, WIDE_TOP);
-        if HAS_AUDIO_OUTPUT {
+        if HAS_AUDIO_OUTPUT && plan.shows_system(SystemElement::AudioOutput) {
             combo(row, Combo::AudioOutput, audio, y);
             y += WIDE_ROW_H;
         }
@@ -409,6 +563,20 @@ fn check_with_width(row: &mut impl FnMut(Control, RectPx), id: Check, x: i32, y:
     row(
         Control::Setting(Setting::Checkbox(id)),
         RectPx::new(x + 7, y, width, 17),
+    );
+}
+
+/// The active profile governs the whole page. Keep it above every section.
+fn profile_selector(row: &mut impl FnMut(Control, RectPx), x: i32, right: i32) {
+    const WIDTH: i32 = 207;
+    let description = x + WIDTH + 14;
+    row(
+        Control::Setting(Setting::List(Combo::Profile)),
+        RectPx::new(x, 13, WIDTH, COMBO_FACE_H),
+    );
+    row(
+        Control::Label(PageLabel::ProfileDescription),
+        RectPx::new(description, 13, right - description, COMBO_FACE_H),
     );
 }
 

@@ -82,7 +82,7 @@ Ares=yes
 
 挂载顺序与回退规则不变。扩展仍按数字降序挂载；原生语言、主控、缓存、本地、音频、conquer 与建造图标槽位保留各自名称。Ares 保留自己的归档顺序规则。编号地图与影片媒体保留其基础 `mapsNN.mix`、`moviesNN.mix` 回退，VERA 仍在所选扩展主题归档之后补上 `theme.mix`。不新增全目录的归档扫描。
 
-`[Extensions] Ares=yes` 在启动读取任何游戏 INI 之前声明一项要求。玩家的 Ares 设置为“自动”时，本次启动按 Ares 方式读取。设为“关”会拒绝该 mod，并说明如何启用。已保存的玩家设置不变。见 [Ares](ares.md#the-ares-setting)。声明不会加载 DLL，也不会补上缺失文件。Ares 是目前受支持的声明；其他标记为必需的扩展会被拒绝，而不是悄悄忽略。
+`[Extensions]` 在启动读取任何游戏 INI 之前声明扩展需求（`Ares=yes`、`Kratos=yes` 或 `Phobos=yes`）。玩家对该扩展的设置为“自动”时，本次启动会启用该扩展。设为“关”会拒绝该 mod，并说明如何启用。已保存的玩家设置不变。见 [Ares](ares.md#the-ares-setting)、[Kratos](kratos.md) 与 [Phobos](phobos.md#the-phobos-switch)。声明不会加载 DLL，也不会补上缺失文件。其他标记为必需的扩展会被拒绝，而不是悄悄忽略。
 
 进程资产所有者会冻结所选文件与归档名。恢复时沿用同一份选择，不会重读已改动的清单，也不会根据新出现的文件去猜。改动 mod 定义后请重启。
 

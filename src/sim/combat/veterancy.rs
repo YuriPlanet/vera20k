@@ -15,6 +15,7 @@
 //! hashing, snapshots and replay stay integer-exact.
 
 use crate::rules::object_type::{Ability, ObjectType};
+use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::GameEntity;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF32Bits;
@@ -29,54 +30,23 @@ pub use vera20k_sim_world::sim::combat::veterancy_state::{
     raw_is_veteran, self_heal_interval_frames, veterancy_level, veteran_sight_cells,
 };
 
-impl crate::sim::world::Simulation {
-    /// A Wasm module's `AddExperience`: `VeterancyClass::Add` (`0x0074FF50`)
-    /// as a kill worth `points` would add it to object `id`, at the object's
-    /// own Cost. `false` when there is no such object or its type is not
-    /// Trainable.
-    pub fn award_experience(
-        &mut self,
-        id: u64,
-        points: i32,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> bool {
-        let object = self.substrate.entities.get(id).and_then(|entity| {
-            crate::sim::world::entity_object_type(&self.interner, entity, rules)
-        });
-        let Some(object) = object.filter(|object| object.trainable) else {
-            return false;
-        };
-        let cost = rules.cost_of(object, None);
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.veterancy.award_kill(
-                cost,
-                points,
-                true,
-                rules.general.veteran_ratio,
-                rules.general.veteran_cap,
-            );
-        }
-        true
-    }
-
-    /// Sets object `id`'s rank outright, as VeterancyStruct's SetRookie,
-    /// SetVeteran and SetElite do; the next AI_Update sample announces a
-    /// promotion as it does for a crate's. `false` when there is no such
-    /// object.
-    pub fn set_rank(&mut self, id: u64, rank: VeterancyRank) -> bool {
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return false;
-        };
-        match rank {
-            VeterancyRank::Rookie => entity.veterancy.set_rookie(),
-            VeterancyRank::Veteran => entity.veterancy.set_veteran(),
-            VeterancyRank::Elite => entity.veterancy.set_elite(),
-        }
-        true
-    }
+/// A Wasm module's `AddExperience`: `VeterancyClass::Add` (`0x0074FF50`) as a
+/// kill worth `points` would add it to an `object`, at the object's own Cost.
+/// Only a trainable type's object gains any.
+pub fn award_experience(
+    veterancy: &mut Veterancy,
+    object: &ObjectType,
+    points: i32,
+    rules: &RuleSet,
+) {
+    veterancy.award_kill(
+        rules.cost_of(object, None),
+        points,
+        object.trainable,
+        rules.general.veteran_ratio,
+        rules.general.veteran_cap,
+    );
 }
-
-
 
 /// [`mover_speed_leptons_per_second`] with the rank and locomotor read off the
 /// entity — the shape nearly every production speed resolver wants.
@@ -85,7 +55,7 @@ pub fn entity_mover_speed_leptons_per_second(
     object: Option<&ObjectType>,
     raw_type_speed: i32,
     veteran_speed: f64,
-    house_bonus: crate::util::native_x87::NativeF32Bits,
+    house_bonus: NativeF32Bits,
 ) -> SimFixed {
     mover_speed_leptons_per_second(
         raw_type_speed,
@@ -106,7 +76,7 @@ pub fn entity_mover_speed_leptons_per_second_from_type_leptons(
     object: Option<&ObjectType>,
     type_speed_leptons: i32,
     veteran_speed: f64,
-    house_bonus: crate::util::native_x87::NativeF32Bits,
+    house_bonus: NativeF32Bits,
 ) -> SimFixed {
     mover_speed_leptons_per_second_from_type_leptons(
         type_speed_leptons,
@@ -149,14 +119,21 @@ pub fn self_heal_eligible(
     frame: u32,
     interval_frames: i32,
 ) -> bool {
-    if !holds_self_heal(entity, object) {
-        return false;
-    }
-    if (frame as i32).checked_rem(interval_frames) != Some(0) {
-        return false;
-    }
-    let health = health.current();
-    health != object.strength && health != 0
+    self_heal_frame(frame, interval_frames) && needs_self_heal(entity, health, object)
+}
+
+/// All ordinary self-repair shares one signed global clock.
+pub(crate) fn self_heal_frame(frame: u32, interval_frames: i32) -> bool {
+    (frame as i32).checked_rem(interval_frames) == Some(0)
+}
+
+pub(crate) fn needs_self_heal(
+    entity: &GameEntity,
+    health: super::Health,
+    object: &ObjectType,
+) -> bool {
+    let hp = health.current();
+    hp != object.strength && hp != 0 && holds_self_heal(entity, object)
 }
 
 /// Ares 3.0 `TechnoExt::ExtData::GetSelfHealAmount` (Ares.dll 10044E80):

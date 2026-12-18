@@ -93,10 +93,7 @@ impl Map {
             Some(MovementZone::Normal),
             Some(&self.terrain),
             None,
-            Some(&BlockerNeighborCounts::new(
-                self.grid.width(),
-                self.grid.height(),
-            )),
+            Some(BlockerNeighborCounts::new(self.grid.width(), self.grid.height()).view(None)),
             MoverSearchFacts {
                 urgency: 0,
                 foot_entry: foot,
@@ -108,11 +105,13 @@ impl Map {
 }
 
 /// A Foot that refuses (code 7) rock and the `refused` cells, which the zones
-/// still cross, and sees no threat.
+/// still cross, and sees no threat. A `bounded` Foot searches as the path
+/// batch does.
 struct Foot<'a> {
     grid: &'a PathGrid,
     refused: &'a [(u16, u16)],
     adaptive: bool,
+    bounded: bool,
 }
 
 impl<'a> Foot<'a> {
@@ -121,6 +120,7 @@ impl<'a> Foot<'a> {
             grid,
             refused,
             adaptive: false,
+            bounded: false,
         }
     }
 }
@@ -128,6 +128,10 @@ impl<'a> Foot<'a> {
 impl SearchFootEntry for Foot<'_> {
     fn corridor_window(&self) -> Option<u16> {
         self.adaptive.then_some(24)
+    }
+
+    fn bounded_search(&self) -> bool {
+        self.bounded
     }
 
     fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
@@ -180,10 +184,11 @@ fn the_retry_excludes_the_edges_the_flood_could_not_cross() {
     let counts = BlockerNeighborCounts::new(16, 12);
     let hierarchy = map.hierarchy();
     let precheck = CorridorPrecheck {
+        route_level: 0,
         zone_grid: &map.zones,
         hierarchy,
-        level0_zones: hierarchy.level(0).expect("level 0"),
-        blocker_neighbor_counts: &counts,
+        route_zones: hierarchy.level(0).expect("level 0"),
+        blocker_neighbor_counts: counts.view(None),
         start_zone: map.zone(0, (1, 1)),
         goal_zone: map.zone(0, (14, 1)),
         movement_zone: MovementZone::Normal,
@@ -251,10 +256,11 @@ fn a_split_zone_on_a_one_zone_route_runs_the_plain_search() {
     let counts = BlockerNeighborCounts::new(8, 8);
     let hierarchy = map.hierarchy();
     let precheck = CorridorPrecheck {
+        route_level: 0,
         zone_grid: &map.zones,
         hierarchy,
-        level0_zones: hierarchy.level(0).expect("level 0"),
-        blocker_neighbor_counts: &counts,
+        route_zones: hierarchy.level(0).expect("level 0"),
+        blocker_neighbor_counts: counts.view(None),
         start_zone: map.zone(0, (1, 1)),
         goal_zone: map.zone(0, (6, 1)),
         movement_zone: MovementZone::Normal,
@@ -403,6 +409,34 @@ fn one_path_search_runs_five_corridor_searches() {
         },
     );
     assert!(plain.is_ok());
+}
+
+#[test]
+fn a_bounded_path_search_runs_two_corridor_searches() {
+    // With the first pass refused the second try takes the next band's pass.
+    let map = banded_passes(6);
+    let first = pass_middles(0..1);
+    let both = pass_middles(0..2);
+    let mut foot = Foot::new(&map.grid, &first);
+    foot.bounded = true;
+    let route = map
+        .search_with((1, 1), (14, 1), &foot)
+        .expect("the second try routes");
+    assert!(
+        route
+            .iter()
+            .any(|step| (2..14).contains(&step.rx) && step.ry / 8 == 1)
+    );
+
+    // With two passes refused it gives up where the Foot's own search takes
+    // the third.
+    foot.refused = &both;
+    assert_eq!(
+        map.search_with((1, 1), (14, 1), &foot),
+        Err(PathSearchFailure::CellSearchExhausted)
+    );
+    foot.bounded = false;
+    assert!(map.search_with((1, 1), (14, 1), &foot).is_ok());
 }
 
 #[test]

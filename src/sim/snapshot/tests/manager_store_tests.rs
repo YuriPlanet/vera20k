@@ -1,10 +1,20 @@
 //! The six manager tables in the current snapshot layout.
+//!
+//! Each test restores a whole world, so it runs on the stack the game
+//! restores saves with (`on_game_stack`); two restored worlds at once do not
+//! fit the smaller stack a test thread starts with.
 
 use super::super::{GameSnapshot, adopt_manager_caches_for_test};
 use super::manager_state_fixture;
 
 #[test]
 fn a_split_load_keeps_every_bale_through_both_installs_and_resaving() {
+    crate::test_fixture::on_game_stack(
+        a_split_load_keeps_every_bale_through_both_installs_and_resaving_body,
+    );
+}
+
+fn a_split_load_keeps_every_bale_through_both_installs_and_resaving_body() {
     use crate::rules::tiberium_type::TiberiumTypeId;
     use crate::sim::miner::{CargoBale, ResourceType};
     use crate::sim::slave_manager::SlaveLink;
@@ -22,7 +32,9 @@ fn a_split_load_keeps_every_bale_through_both_installs_and_resaving() {
     };
     sim.update_miner_for_test(id, |miner| miner.set_cargo_for_test(vec![first]))
         .unwrap();
-    *sim.entity_mut_for_test(id).unwrap().seldom.slave = SlaveLink::for_test(None, vec![later; 3]);
+    sim.entity_mut_for_test(id)
+        .unwrap()
+        .set_slave_for_test(SlaveLink::for_test(None, vec![later; 3]));
     let check = |sim: &crate::sim::world::Simulation| {
         let entity = sim.entities().get(id).unwrap();
         assert!(entity.seldom.slave.cargo().is_empty());
@@ -42,6 +54,12 @@ fn a_split_load_keeps_every_bale_through_both_installs_and_resaving() {
 
 #[test]
 fn current_layout_roundtrips_every_manager_store_and_its_entity_cache() {
+    crate::test_fixture::on_game_stack(
+        current_layout_roundtrips_every_manager_store_and_its_entity_cache_body,
+    );
+}
+
+fn current_layout_roundtrips_every_manager_store_and_its_entity_cache_body() {
     let (mut sim, id) = manager_state_fixture();
     // The fixture's direct installs and the owner's stores must hold the same
     // records before the save is meaningful.
@@ -54,7 +72,10 @@ fn current_layout_roundtrips_every_manager_store_and_its_entity_cache() {
     let source_stores = sim.manager_stores_for_test();
     let restored_stores = restored.manager_stores_for_test();
 
-    assert_eq!(restored_stores.miners().get(&id), source_stores.miners().get(&id));
+    assert_eq!(
+        restored_stores.miners().get(&id),
+        source_stores.miners().get(&id)
+    );
     assert_eq!(
         restored_stores.capture_managers().get(&id),
         source_stores.capture_managers().get(&id)
@@ -67,17 +88,28 @@ fn current_layout_roundtrips_every_manager_store_and_its_entity_cache() {
         restored_stores.slave_managers().get(&id),
         source_stores.slave_managers().get(&id)
     );
-    assert_eq!(restored_stores.cloaks().get(&id), source_stores.cloaks().get(&id));
-    assert_eq!(restored_stores.bombs().get(&id), source_stores.bombs().get(&id));
+    assert_eq!(
+        restored_stores.cloaks().get(&id),
+        source_stores.cloaks().get(&id)
+    );
+    assert_eq!(
+        restored_stores.bombs().get(&id),
+        source_stores.bombs().get(&id)
+    );
 
     assert_eq!(restored.miner_of(target), sim.miner_of(source));
     assert_eq!(target.capture_manager(), source.capture_manager());
-    assert_eq!(target.spawn_manager(), source.spawn_manager());
     assert_eq!(target.cloak(), source.cloak());
 }
 
 #[test]
 fn a_previous_layout_moves_every_cache_into_the_store_block() {
+    crate::test_fixture::on_game_stack(
+        a_previous_layout_moves_every_cache_into_the_store_block_body,
+    );
+}
+
+fn a_previous_layout_moves_every_cache_into_the_store_block_body() {
     use crate::sim::snapshot::migration::{self, previous_layout};
     use crate::util::save_codec;
 
@@ -94,14 +126,21 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
     let id = crate::sim::snapshot_restore::seed_legacy_manager_entity_for_test(&mut snapshot.sim);
     // The converter keeps the original entity bytes. Adopting this
     // cargo into the outgoing table too would pay it twice on load.
-    let split = crate::sim::snapshot_restore::seed_legacy_manager_entity_for_test(&mut snapshot.sim);
+    let split =
+        crate::sim::snapshot_restore::seed_legacy_manager_entity_for_test(&mut snapshot.sim);
     let ore = crate::sim::miner::CargoBale {
         tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
         resource_type: crate::sim::miner::ResourceType::Ore,
         value: 25,
     };
-    *snapshot.sim.entity_mut_for_test(split).unwrap().seldom.slave =
-        crate::sim::slave_manager::SlaveLink::for_test(None, vec![ore]);
+    snapshot
+        .sim
+        .entity_mut_for_test(split)
+        .unwrap()
+        .set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(
+            None,
+            vec![ore],
+        ));
     snapshot.layout = OLD_LAYOUT;
 
     let mut old = save_codec::serialize_previous(&snapshot, &previous).expect("old layout");
@@ -144,7 +183,7 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
     );
     assert_eq!(
         restored_stores.spawn_managers().get(&id),
-        source.spawn_manager()
+        source_stores.spawn_managers().get(&id)
     );
     assert_eq!(
         restored_stores.slave_managers().get(&id),
@@ -157,12 +196,17 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
     );
     assert_eq!(restored.miner_of(target), snapshot.sim.miner_of(source));
     assert_eq!(target.capture_manager(), source.capture_manager());
-    assert_eq!(target.spawn_manager(), source.spawn_manager());
     assert_eq!(target.cloak(), source.cloak());
 }
 
 #[test]
 fn a_manager_store_id_past_the_saved_interner_refuses_the_load() {
+    crate::test_fixture::on_game_stack(
+        a_manager_store_id_past_the_saved_interner_refuses_the_load_body,
+    );
+}
+
+fn a_manager_store_id_past_the_saved_interner_refuses_the_load_body() {
     use crate::sim::intern::InternedId;
     use crate::sim::snapshot::SnapshotError;
     use crate::sim::snapshot::SnapshotRestoreError;
@@ -177,9 +221,9 @@ fn a_manager_store_id_past_the_saved_interner_refuses_the_load() {
         let entity = sim.entity_mut_for_test(id).unwrap();
         entity.set_type_ref_for_test(type_ref);
         entity.set_owner_for_test(owner);
-        *entity.spawn_manager_mut_for_test().unwrap() =
-            SpawnManagerState::for_test(InternedId::from_index(9_999), Vec::new());
     }
+    *sim.spawn_manager_mut_for_test(id).unwrap() =
+        SpawnManagerState::for_test(InternedId::from_index(9_999), Vec::new());
     adopt_manager_caches_for_test(&mut sim);
     sim.session_mut_for_test()
         .set_map_name_for_test("unknown manager id".to_owned());
@@ -218,6 +262,12 @@ fn a_manager_store_id_past_the_saved_interner_refuses_the_load() {
 
 #[test]
 fn a_failed_conversion_does_not_leak_decoded_bombs_into_the_next_one() {
+    crate::test_fixture::on_game_stack(
+        a_failed_conversion_does_not_leak_decoded_bombs_into_the_next_one_body,
+    );
+}
+
+fn a_failed_conversion_does_not_leak_decoded_bombs_into_the_next_one_body() {
     use crate::sim::snapshot::migration::{self, previous_layout};
     use crate::util::save_codec;
 
@@ -255,7 +305,11 @@ fn a_failed_conversion_does_not_leak_decoded_bombs_into_the_next_one() {
         .expect("converted snapshot")
         .sim;
     assert!(
-        restored.manager_stores_for_test().bombs().get(&id).is_none(),
+        restored
+            .manager_stores_for_test()
+            .bombs()
+            .get(&id)
+            .is_none(),
         "a bomb from the failed conversion leaked into the next save"
     );
 }

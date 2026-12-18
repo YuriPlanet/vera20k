@@ -108,7 +108,7 @@ pub enum LanTarget {
     NoMap,
     TransferEligible,
     /// The guest's map is still missing at GO: map preparation fails and the
-    /// CE notice shows (`fail_go_handoff`).
+    /// CE notice shows (`fail_go`).
     GoMapFailure,
     /// The same notice's OK back to BB.
     GoMapFailureReturn,

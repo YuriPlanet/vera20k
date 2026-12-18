@@ -180,10 +180,13 @@ impl WasmPolicy {
     }
 
     /// The render-frame budget of the `ui.wasm` from `source`.
+    /// Player co-pilots always use the standard client frame budget,
+    /// independent of mod/map `[VeraWasm]` overrides.
     pub const fn ui_budget_of(&self, source: Source) -> u64 {
         match source {
             Source::Mod => self.ui_budget,
             Source::Map => self.map_ui_budget,
+            Source::Player => CLIENT_FRAME_BUDGET,
         }
     }
 }

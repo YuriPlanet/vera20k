@@ -39,9 +39,8 @@ pub const MAX_USEFUL_TEXTURE_DIM: u32 = 16_384;
 /// it removes the device: an Intel HD 620 lost its DirectX 12 device seconds
 /// into a match whose sprite atlas was one 11721x11968 page, 134 MiB of
 /// palette indices. At 8192 a page is 64 MiB at most and the atlases pack into
-/// more pages. The cost: on a screen wider than 2048 px the zoom-out stops
-/// where the view no longer fits one page (`camera::constrain_zoom_to_texture`), at
-/// 0.42 on a 3440 px screen instead of 0.25. Apple's unified memory is the
+/// more pages. Shroud switches to screen-sized sampling when its world
+/// extent exceeds the requested limit. Apple's unified memory is the
 /// GPU's own, so Metal keeps [`MAX_USEFUL_TEXTURE_DIM`].
 pub const SHARED_MEMORY_TEXTURE_DIM: u32 = 8_192;
 

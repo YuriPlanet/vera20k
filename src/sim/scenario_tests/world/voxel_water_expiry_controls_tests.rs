@@ -8,7 +8,6 @@
 use crate::sim::bounce::BounceState;
 use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::runtime::SimRuntime;
-use crate::sim::world::sim_object_admission::emit_debris_voxel;
 use crate::util::native_x87::NativeF32Bits;
 
 fn loaded() -> Option<crate::headless_scenario::HeadlessScenario> {
@@ -20,18 +19,7 @@ fn piece_with_prior(runtime: &mut SimRuntime, z: i32, duration: i32) -> u64 {
     let (sim, resources) = (&mut runtime.simulation, &runtime.resources);
     let rules = &resources.rules;
     let kind = rules.voxel_anim_type_id_by_name("TIRE").unwrap();
-    { let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); emit_debris_voxel(
-        __tp.substrate,
-        &*__tp.interner,
-        __tp.terrain_objects,
-        __tp.scenario_rng,
-        __tp.native_unique_ids,
-        __tp.lifecycle_test_events,
-        __tp.projectiles,
-        __tp.waves,
-        &*__tp_map.resolved_terrain,
-        __tp_map.smudge_grid.as_ref(),
-        __tp.alpha_shapes,
+    sim.emit_debris_voxel(
         kind,
         rules.voxel_anim_type(kind),
         None,
@@ -39,7 +27,7 @@ fn piece_with_prior(runtime: &mut SimRuntime, z: i32, duration: i32) -> u64 {
         true,
         &mut Vec::new(),
         rules,
-    ) }
+    )
     .unwrap();
     let ids = sim.voxel_anims().ids();
     assert_eq!(ids.len(), 1);

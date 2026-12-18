@@ -91,9 +91,6 @@ pub(crate) struct MatchState {
     /// Floating offline Cheat Panel UI state (`app::cheat_panel`). Never
     /// serialized or admitted in online play.
     pub(crate) cheat_panel: crate::app::cheat_panel::CheatPanelState,
-    /// The observer's statistics panel while this game watches its match
-    /// or plays a replay (`app::observer_stats`).
-    pub(crate) observer_stats: crate::app::observer_stats::ObserverStats,
 }
 
 /// Closed owner for the active map's `[Basic]` and `[Ranking]` sections, source,
@@ -207,6 +204,7 @@ impl MatchControlState {
         self.debug_pause = paused;
     }
 
+    #[cfg(feature = "dev-overlays")]
     pub(crate) fn debug_pause_mut(&mut self) -> &mut bool {
         &mut self.debug_pause
     }
@@ -228,6 +226,7 @@ impl MatchControlState {
         self.spectate_pause
     }
 
+    #[cfg(feature = "telemetry-dashboard")]
     pub(crate) fn set_spectate_pause(&mut self, paused: bool) {
         self.spectate_pause = paused;
     }
@@ -939,6 +938,9 @@ impl MatchState {
         owner: &str,
         payload: crate::sim::command::Command,
     ) -> Option<u64> {
+        if self.is_watching() {
+            return None;
+        }
         crate::app::input::commands::try_schedule_command(
             &mut self.sim_runtime,
             &self.match_diagnostics,
@@ -1108,19 +1110,6 @@ impl MatchState {
             shell_rules,
             settings,
         );
-    }
-
-    /// Snapshot presentation-side cursor hit-test facts for `Layer::Input`.
-    pub(crate) fn cursor_presentation_facts<'a>(
-        &'a self,
-        platform: &crate::app::PlatformState,
-        renderer: &crate::app::renderer_state::RendererState,
-        frontend: &crate::app::frontend::state::FrontendState,
-        rules: Option<&crate::rules::ruleset::RuleSet>,
-        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
-    ) -> crate::app::input::cursor::CursorPresentationFacts<'a> {
-        self.presentation_view_for_cursor(renderer, frontend.chrome.screen())
-            .cursor_presentation_facts(platform, renderer, frontend.chrome.screen(), rules, settings)
     }
 
     /// Read or reuse the kept cursor selection and hover targets (`sim_host::home_answer`).
@@ -1330,38 +1319,6 @@ impl MatchState {
         )
     }
 
-    /// One-frame tactical pick at the cursor for the local player, using the
-    /// home frame's pre-filtered screen spans when the world is home.
-    pub(crate) fn cursor_hover_object(
-        &self,
-        config: &crate::app::config::Config,
-        rules: Option<&crate::rules::ruleset::RuleSet>,
-    ) -> Option<crate::app::input::entity_pick::HoverObject> {
-        let host = &self.sim_runtime;
-        let sim = &host.runtime()?.simulation;
-        let frame = (!host.is_lent())
-            .then(|| self.match_presentation.frame(host))
-            .flatten();
-        let spans = frame
-            .as_deref()
-            .map(|frame| frame.display_members(sim).pick_spans());
-        let owner = self.local_player_owner()?;
-        let (world_x, world_y) = crate::app::input::camera::screen_point_to_world(
-            &self.input,
-            self.input.cursor_x(),
-            self.input.cursor_y(),
-        );
-        crate::app::input::entity_pick::tactical_hover_object_at_point(
-            self.presented_world(config, rules, sim),
-            spans,
-            world_x,
-            world_y,
-            owner,
-            self.control.sandbox_full_visibility(),
-            self.sim_runtime.campaign_input_locked(self.session_mode()),
-        )
-    }
-
     /// Narrow borrowed message-posting context (`Layer::Messages`) built from
     /// disjoint fields of this match state and its shell inputs.
     pub(crate) fn message_ctx<'a>(
@@ -1443,16 +1400,6 @@ impl MatchState {
         self.sim_runtime.runtime()?.simulation.resolved_terrain()
     }
 
-    /// The immutable base resolved-terrain template for the active match
-    /// (static rendering + restore); never the live sim grid.
-    pub(crate) fn terrain_template(
-        &self,
-    ) -> Option<&crate::map::resolved_terrain::ResolvedTerrainGrid> {
-        self.sim_runtime
-            .runtime()
-            .and_then(|rt| rt.resources.terrain_template.as_ref())
-    }
-
     /// Bring VERA's colour override up to date with the world, as the local
     /// house sees it: the relation bands (Alt+A) or the team bands (Alt+T),
     /// whichever toggle is on.
@@ -1472,7 +1419,7 @@ impl MatchState {
             return;
         };
         let sim = &runtime.simulation;
-        let local = if sim.session().replay_observer() {
+        let local = if sim.session().is_observer_view() {
             None
         } else {
             scenario_local_owner(sim)
@@ -1540,6 +1487,12 @@ mod tests {
         assert!(!multiplayer_pause_reached(pause, 43, true));
         assert!(multiplayer_pause_reached(pause, 43, false));
         pause.pending = true;
+        assert!(multiplayer_pause_reached(pause, 43, false));
+        // Live watchers cannot request pause/resume (`available == false`),
+        // but must still honor the authenticated stream pause barrier.
+        pause.available = false;
+        pause.pending = false;
+        assert!(!multiplayer_pause_reached(pause, 42, false));
         assert!(multiplayer_pause_reached(pause, 43, false));
         pause.paused = false;
         assert!(!multiplayer_pause_reached(pause, 43, false));

@@ -72,14 +72,27 @@ impl Simulation {
 /// Drive `vera20k-sim-production`'s deterministic frame sweep against `Houses`,
 /// keeping credit balances owned by `Houses` while production owns stepping,
 /// charge calculation, stalling, and completion transitions.
-pub(super) fn step_factories_with_houses(
+pub(super) fn step_available_factories(
     production: &mut ProductionState,
     houses: &mut Houses,
     frame: u32,
     instant_requests: &[InstantBuildRequest],
+    producers: Option<&EntityStore>,
 ) -> ProductionSweepSummary {
     let mut sweep = production.begin_frame_sweep(frame, instant_requests);
     while let Some(due) = sweep.next_due_step() {
+        // House queues can switch producers. Individual queues stay tied to
+        // their building. Suspending an AI order would make it abandon the job.
+        use super::FactoryHolder::{Building, PlayerBuilding};
+        if let Some(entities) = producers
+            && let Building(id) | PlayerBuilding(id, _) = due.holder
+            && entities
+                .get(id)
+                .is_some_and(|entity| entity.temporal().is_warped())
+        {
+            sweep.resolve_step(StepPayment::FrozenProducer);
+            continue;
+        }
         let payment = match houses.get_mut(&due.owner) {
             None => StepPayment::MissingHouse,
             Some(house) if house.economy().available_money() >= due.charge => {
@@ -91,6 +104,16 @@ pub(super) fn step_factories_with_houses(
         sweep.resolve_step(payment);
     }
     sweep.finish()
+}
+
+#[cfg(test)]
+pub(super) fn step_factories_with_houses(
+    production: &mut ProductionState,
+    houses: &mut Houses,
+    frame: u32,
+    instant_requests: &[InstantBuildRequest],
+) -> ProductionSweepSummary {
+    step_available_factories(production, houses, frame, instant_requests, None)
 }
 
 /// Resolve build-time inputs for `owner` building `obj` from live rules,
@@ -111,9 +134,9 @@ pub(super) fn time_to_build_inputs(
         .get(&owner)
         .map_or((0, 0), |power| power.effective_totals());
     let slot = FactorySlot::of(FactoryType::for_category(obj.category), obj.naval);
-    let factory_count = houses
-        .get(&owner)
-        .map_or(0, |house| house.tracking().factory_count(slot));
+    let factory_count = houses.get(&owner).map_or(0, |house| {
+        house.tracking().factory_count_for_multiple_factory(slot)
+    });
     TimeToBuildInputs {
         cost: obj.cost,
         build_speed: live.build_speed(rules),
@@ -327,7 +350,7 @@ mod tests {
             );
             *producer.tracking_facts_mut_for_test() = crate::sim::house_tracking::TrackingFacts::of(
                 EntityCategory::Structure,
-                rules.object("PRODUCER"),
+                rules.object("PRODUCER").unwrap(),
                 &rules,
             );
             sim.substrate.entities.insert_pair((producer, producer_hot));

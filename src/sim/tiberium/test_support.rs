@@ -185,7 +185,7 @@ pub(crate) fn bales_at(sim: &Simulation, rx: u16, ry: u16) -> u8 {
     }
 }
 
-fn is_tiberium(overlay_id: u8) -> bool {
+fn is_tiberium(overlay_id: crate::rules::overlay_types::OverlayId) -> bool {
     overlay_registry()
         .flags(overlay_id)
         .is_some_and(|flags| flags.tiberium)

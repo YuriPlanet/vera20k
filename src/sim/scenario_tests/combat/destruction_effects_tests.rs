@@ -234,33 +234,8 @@ fn a_dying_aircraft_plays_one_explosion_and_no_destroy_anim() {
     let jet = spawn(&mut sim, &rules, "JET", 12, 12);
     let mut replay = sim.test_parts().scenario_rng.clone();
     let mut recorded = Vec::new();
-    { let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth(); let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); aircraft_death_explosion(
-        __h_0_object_placement_scope_depth,
-        __tp.substrate,
-        __tp.interner,
-        __tp.terrain_objects,
-        &*__tp.ore_growth_config,
-        __tp.ore_growth_state,
-        &*__tp.session,
-        __tp.scenario_rng,
-        __tp.native_unique_ids,
-        __tp.lifecycle_test_events,
-        &*__tp.receiver_fixture,
-        __tp.sound_events,
-        __tp.projectiles,
-        __tp.waves,
-        __tp.houses,
-        &*__tp.effect_anims,
-        __tp_map.resolved_terrain,
-        &*__tp_map.shared_cell_dummy,
-        __tp_map.overlay_grid,
-        __tp_map.smudge_grid,
-        __tp.dirty_cells,
-        __tp.alpha_shapes,
-        &rules,
-        jet,
-        &mut recorded,
-    ) };
+    sim.death_animations(&rules)
+        .aircraft_death_explosion(jet, &mut recorded);
     let explosion = pick(&mut replay, &["EXPA", "EXPB"]);
     let played: Vec<_> = anims(&sim).into_iter().map(|anim| anim.0).collect();
     assert_eq!(played, vec![explosion]);
@@ -454,7 +429,7 @@ fn low_dropped_bombs_use_class_water_splashes_without_debris() {
         } else if kind == "SHIP" {
             assert!(played.is_empty(), "ship sinking precedes water splash");
             let (ship, ship_hot) = sim.test_parts().substrate.entities.get_with_hot(id).unwrap();
-            assert!(ship.sinking.is_active());
+            assert!(ship.sinking().is_active());
             assert_eq!(ship_hot.health().current(), 1);
         } else {
             assert!(
@@ -676,7 +651,7 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
             );
             assert!(retained_status.is_object_alive());
             assert!(!retained_status.in_limbo());
-            assert!(retained.seldom.in_logic_vector.is_member());
+            assert!(sim.in_logic_vector(ship));
             assert!(!sim.test_parts().substrate.pending_delete.contains_object(&ship));
             assert!(
                 !retained_status.cell_marked(),
@@ -717,7 +692,7 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
                 input["initial_health"]
             );
             assert_eq!(
-                u64::from(retained.sinking.is_active()),
+                u64::from(retained.sinking().is_active()),
                 input["initial_sinking"]
             );
             assert!(input["attacker"].is_null());
@@ -751,13 +726,13 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
                 u64::from(retained_status.is_object_alive()),
                 repeat["alive"]
             );
-            assert_eq!(u64::from(retained.sinking.is_active()), repeat["sinking"]);
+            assert_eq!(u64::from(retained.sinking().is_active()), repeat["sinking"]);
             assert_eq!(
                 u64::from(sim.test_parts().houses[&owner].stats().units_lost()),
                 repeat["losses"]
             );
             assert!(!retained_status.cell_marked());
-            assert!(retained.seldom.in_logic_vector.is_member());
+            assert!(sim.in_logic_vector(ship));
             for (stream, rng) in [
                 ("main", sim.test_parts().main_rng.native_state_hex()),
                 ("scenario", sim.test_parts().scenario_rng.native_state_hex()),
@@ -780,16 +755,13 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
                 &mut crate::sim::world::FrameEffects::default()
             ));
             assert_eq!(sim.test_parts().houses[&owner].stats().units_lost(), 3);
-            assert!(sim.test_parts().substrate.pending_delete.contains_object(&ship));
             assert!(
-                !sim.test_parts().substrate
-                    .entities
-                    .get(ship)
-                    .unwrap()
-                    .seldom
-                    .in_logic_vector
-                    .is_member()
+                sim.test_parts()
+                    .substrate
+                    .pending_delete
+                    .contains_object(&ship)
             );
+            assert!(sim.entities().contains(ship) && !sim.in_logic_vector(ship));
         } else {
             assert_eq!(
                 played,
@@ -1850,7 +1822,7 @@ fn phobos_sinkable_overrides_the_stock_type_gate() {
             .entities
             .get(plain)
             .unwrap()
-            .sinking
+            .sinking()
             .is_active()
     );
 
@@ -1867,7 +1839,7 @@ fn phobos_sinkable_overrides_the_stock_type_gate() {
             .entities
             .get(ship)
             .unwrap()
-            .sinking
+            .sinking()
             .is_active()
     );
 }
@@ -1893,7 +1865,7 @@ fn phobos_sinkable_default_uses_the_phobos_strict_weight_gate() {
             .entities
             .get(stock_ship)
             .unwrap()
-            .sinking
+            .sinking()
             .is_active(),
         "the stock `>=` gate sinks a hull at the exact threshold"
     );
@@ -1908,7 +1880,7 @@ fn phobos_sinkable_default_uses_the_phobos_strict_weight_gate() {
             .entities
             .get(phobos_ship)
             .unwrap()
-            .sinking
+            .sinking()
             .is_active(),
         "Phobos's strict `Weight >` default explodes a hull at the exact threshold"
     );

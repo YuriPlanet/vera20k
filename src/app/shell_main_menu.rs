@@ -684,13 +684,16 @@ pub fn enter_native_skirmish_from_single_player(
         skirmish_shell,
         options_profile,
     );
+    super::shell_skirmish::refresh_skirmish_copilots(config, skirmish_shell, options_profile);
     chrome.set_first_paint_slide(None);
 }
 
 /// Construct a fresh launcher Options dialog from current profile, window,
 /// string table, and audio availability.
+#[allow(clippy::too_many_arguments)]
 pub fn open_launcher_options_dialog(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
     chrome: &mut ShellChromeOwner,
@@ -713,6 +716,10 @@ pub fn open_launcher_options_dialog(
         platform.window.request_redraw();
         return;
     }
+    let copilots_dirs = config
+        .game_config()
+        .map(|cfg| cfg.paths.copilots_dirs())
+        .unwrap_or_default();
     let mut dialog = launcher_options_from_state(
         platform,
         &renderer.performance_overlay,
@@ -720,13 +727,83 @@ pub fn open_launcher_options_dialog(
         strings,
         audio.launcher_audio_available(),
         options_profile,
+        &copilots_dirs,
     );
+    let plan = crate::app::persistence::play_profiles::menu_plan(
+        config.game_config().map(|cfg| cfg.paths.settings_dir()),
+        config.active_mod_profile(),
+        options_profile,
+    );
+    let has_mods = crate::ui::main_menu_dialogs::options::HAS_MODS
+        && (config.active_mod_profile().is_some()
+            || config
+                .game_config()
+                .is_some_and(|cfg| !crate::app::mods::installed(&cfg.paths).is_empty()));
+    dialog.set_menu_plan(plan);
+    dialog.set_profile_choices(crate::app::persistence::play_profiles::profile_choices(
+        config.game_config().map(|cfg| cfg.paths.settings_dir()),
+        config.active_mod_profile(),
+        options_profile,
+    ));
+    dialog.set_has_installed_mods(has_mods);
     dialog.select_category(
         main_menu
             .take_options_reopen_at()
+            .filter(|category| {
+                crate::ui::main_menu_dialogs::options::shell::launcher_category_visible(
+                    *category,
+                    plan,
+                )
+            })
             .unwrap_or(crate::ui::main_menu_dialogs::options::Category::LauncherMain),
     );
     main_menu.set_options_dialog(Some(dialog));
+}
+
+/// Options slides back in on `category`'s column.
+pub fn select_options_category(
+    chrome: &mut ShellChromeOwner,
+    main_menu: &mut MainMenuOwner,
+    dialogs: &mut DialogController,
+    category: crate::ui::main_menu_dialogs::options::Category,
+) {
+    if let Some(dialog) = main_menu.options_dialog_mut() {
+        dialog.select_category(category);
+        crate::app::frontend::shell_chrome::invalidate_main_menu_dialog_instance(chrome, dialogs);
+    }
+}
+
+/// Android Back on an Options category: Options slides back in on its main
+/// column with no row hovered.
+#[cfg(target_os = "android")]
+#[allow(clippy::too_many_arguments)]
+pub fn return_to_launcher_main(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    chrome: &mut ShellChromeOwner,
+    main_menu: &mut MainMenuOwner,
+    dialogs: &mut DialogController,
+    options_profile: &RetailOptionsProfile,
+    plan: crate::util::play_profiles::MenuPlan,
+    has_mods: bool,
+) {
+    use crate::ui::main_menu_dialogs::options::Category;
+    let layout = shell_layout::launcher_options_layout(
+        platform,
+        renderer,
+        chrome.screen(),
+        options_profile,
+        Category::LauncherMain,
+        plan,
+        has_mods,
+    );
+    let Some(dialog) = main_menu.options_dialog_mut() else {
+        return;
+    };
+    dialog.select_category(Category::LauncherMain);
+    dialog.shell_mouse_move(-1, -1, &layout);
+    crate::app::frontend::shell_chrome::invalidate_main_menu_dialog_instance(chrome, dialogs);
+    chrome.status_line_mut().reset();
 }
 
 /// Build Options dialog state from current values.
@@ -737,6 +814,7 @@ pub fn launcher_options_from_state(
     strings: &Strings,
     launcher_audio_available: bool,
     options_profile: &RetailOptionsProfile,
+    copilots_dirs: &[std::path::PathBuf],
 ) -> crate::ui::main_menu_dialogs::OptionsDialogState {
     crate::app::persistence::options::launcher::launcher_options_from_state(
         platform,
@@ -745,6 +823,7 @@ pub fn launcher_options_from_state(
         strings,
         launcher_audio_available,
         options_profile,
+        copilots_dirs,
     )
 }
 

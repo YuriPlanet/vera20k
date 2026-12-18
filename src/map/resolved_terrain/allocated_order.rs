@@ -177,6 +177,7 @@ impl AllocatedCellOrder {
 #[derive(Debug)]
 pub struct InteriorCells {
     width: u16,
+    height: u16,
     bits: Vec<u64>,
     /// Per-row `[x_lo, x_hi)` contiguous allocated span (`x_lo < x_hi` implies
     /// every `x in x_lo..x_hi` at row `y` is allocated with index `y * width + x`).
@@ -184,6 +185,10 @@ pub struct InteriorCells {
     /// Per-column `[y_lo, y_hi)` contiguous allocated span (`y_lo < y_hi` implies
     /// every `y in y_lo..y_hi` at column `x` is allocated with index `y * width + x`).
     col_allocated_range: Vec<(u16, u16)>,
+    /// When the allocated set is an exact isometric diamond in `(x+y, x-y)`
+    /// coordinates inside `0..width x 0..height`, stores `(s_min, s_max, d_min, d_max)`
+    /// so bounding-rectangle allocation tests complete in O(1).
+    diamond_bounds: Option<(i32, i32, i32, i32)>,
 }
 
 impl InteriorCells {
@@ -226,12 +231,70 @@ impl InteriorCells {
                 *span = (lo as u16, hi as u16);
             }
         }
+        let mut s_min = i32::MAX;
+        let mut s_max = i32::MIN;
+        let mut d_min = i32::MAX;
+        let mut d_max = i32::MIN;
+        let mut any_allocated = false;
+        for y in 0..height {
+            for x in 0..width {
+                if allocated(x, y) {
+                    let s = x as i32 + y as i32;
+                    let d = x as i32 - y as i32;
+                    s_min = s_min.min(s);
+                    s_max = s_max.max(s);
+                    d_min = d_min.min(d);
+                    d_max = d_max.max(d);
+                    any_allocated = true;
+                }
+            }
+        }
+        let diamond_bounds = if any_allocated {
+            let mut exact = true;
+            'verify: for y in 0..height {
+                for x in 0..width {
+                    let s = x as i32 + y as i32;
+                    let d = x as i32 - y as i32;
+                    if s >= s_min && s <= s_max && d >= d_min && d <= d_max && !allocated(x, y) {
+                        exact = false;
+                        break 'verify;
+                    }
+                }
+            }
+            exact.then_some((s_min, s_max, d_min, d_max))
+        } else {
+            None
+        };
         Some(Self {
             width: terrain.width,
+            height: terrain.height,
             bits,
             row_allocated_range,
             col_allocated_range,
+            diamond_bounds,
         })
+    }
+
+    /// Whether every cell `(x, y)` in `[x_min..=x_max] x [y_min..=y_max]` is
+    /// allocated (guaranteeing real regular cells with zero fallback stamps).
+    #[inline]
+    pub fn rect_all_allocated(&self, x_min: u16, y_min: u16, x_max: u16, y_max: u16) -> bool {
+        if x_min > x_max || y_min > y_max || x_max >= self.width || y_max >= self.height {
+            return false;
+        }
+        if let Some((s_min, s_max, d_min, d_max)) = self.diamond_bounds {
+            let (x0, y0, x1, y1) = (
+                i32::from(x_min),
+                i32::from(y_min),
+                i32::from(x_max),
+                i32::from(y_max),
+            );
+            return x0 + y0 >= s_min
+                && x1 + y1 <= s_max
+                && x0 - y1 >= d_min
+                && x1 - y0 <= d_max;
+        }
+        (y_min..=y_max).all(|y| self.row_all_allocated(y, x_min, x_max))
     }
 
     /// Whether every cell `(x, y)` for `x in x0..=x1` on row `y` is allocated

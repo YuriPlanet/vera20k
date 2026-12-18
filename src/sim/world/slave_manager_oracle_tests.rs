@@ -45,6 +45,7 @@ use super::refinery_dock_oracle_tests::{Scene, cell};
 use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::miner::{CargoBale, ResourceType};
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
@@ -414,7 +415,7 @@ fn place_slave(
             });
         }
     }
-    *entity.seldom.slave = SlaveLink::for_test(Some(master), cargo);
+    entity.set_slave_for_test(SlaveLink::for_test(Some(master), cargo));
     sim.substrate
         .entities
         .estimated_health_mut_for_test(id)
@@ -788,10 +789,8 @@ fn deposit(s: &mut SlaveScene, slave: u64) {
         &mut s.scene.sim.native_unique_ids,
         &mut s.scene.sim.lifecycle_test_events,
         &mut s.scene.sim.projectiles,
-        &mut s.scene.sim.waves,
         &mut s.scene.sim.houses,
         s.scene.sim.map.resolved_terrain.as_ref(),
-        s.scene.sim.map.smudge_grid.as_ref(),
         &mut s.scene.sim.alpha_shapes,
         slave,
         s.master,

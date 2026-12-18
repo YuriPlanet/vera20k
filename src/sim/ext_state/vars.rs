@@ -96,6 +96,13 @@ impl VarStore {
     /// `lookup(Variable, name)` for a module of origin `own`: the `mod.` and
     /// `map.` prefixes address that origin's variables.
     pub fn lookup(&self, own: ModuleSource, name: &str) -> Option<i32> {
+        self.lookup_opt(Some(own), name)
+    }
+
+    /// `lookup(Variable, name)` for a reader with optional module origin `own`:
+    /// `mod.` and `map.` prefixes address that origin's variables; an
+    /// unqualified name resolves only when `own` is `Some`.
+    pub fn lookup_opt(&self, own: Option<ModuleSource>, name: &str) -> Option<i32> {
         let prefixed = |prefix: &str| {
             name.get(..prefix.len())
                 .filter(|p| p.eq_ignore_ascii_case(prefix))
@@ -104,7 +111,7 @@ impl VarStore {
         let (origin, name) = match (prefixed("mod."), prefixed("map.")) {
             (Some(rest), _) => (ModuleSource::Mod, rest),
             (_, Some(rest)) => (ModuleSource::Map, rest),
-            _ => (own, name),
+            _ => (own?, name),
         };
         let index = self
             .decls
@@ -199,6 +206,13 @@ impl VarStore {
     /// origin's).
     pub fn find(&self, own: ModuleSource, name: &str) -> Option<i32> {
         self.lookup(own, name)
+    }
+
+    /// `lookup` for the client side when the reader may have no paired
+    /// simulation module (`Source::Player`): only `mod.` and `map.` qualified
+    /// names resolve when `own` is `None`.
+    pub fn find_opt(&self, own: Option<ModuleSource>, name: &str) -> Option<i32> {
+        self.lookup_opt(own, name)
     }
 
     /// A declared variable's scope, visibility and default.

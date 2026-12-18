@@ -61,11 +61,18 @@ RadHasInvoker=false                ; 布尔
 
 启用 Phobos 开关时，建筑通过 `BuildingClass_AI_Radiation @ 0x0043FB23` 承受辐射，该分支紧随 `0x0043FB20` 处的运行状态边缘采样。它每帧对每座存活建筑、在其地基单元格上运行：把每个单元格的辐射区按绑定类型分组，将各类型的等级合计钳制到其 `RadLevelMax`，再通过该类型自己的弹头把 `RadLevelFactor` 施加到建筑。共享门槛是 `RadApplicationDelay.Building`；默认值 `0` 表示“跳过”，所以原版规则下建筑即使开关开启也免疫，mod 需设置延迟才会启用。免疫建筑、超时空移出与时间状态会跳过该分支，类型的弹头 Verses 仍决定伤害。Phobos 的钩子会检查每个辐射区的 `RadBuildingDamageMaxCount` 计数器，却从不递增它，因此该键在那边没有可观察效果，在这里也没有。
 
-`RadSiteWarhead.Detonate` 把辐射区的 Foot 伤害改为在目标处引爆弹头，而不是直接调用 `ReceiveDamage`，于是弹头自身的 `CellSpread`、Verses 与效果会作用于受害者周围。`RadSiteWarhead.Detonate.Full` 选择 `WarheadTypeExt::DetonateAt` 形式，后者会播放普通的爆炸动画与闪光；不设它时，辐射区执行 `DamageAreaWithTarget` 所用的裸区域调用。未列名的 `RadSiteWarhead` 解析为构造默认弹头，而不是真正的 `[Radiation]` 弹头。
+`RadSiteWarhead.Detonate` 把辐射区的 Foot 伤害改为在目标处引爆弹头，而不是直接调用 `ReceiveDamage`，于是弹头自身的 `CellSpread`、Verses 与效果会作用于受害者周围。`RadSiteWarhead.Detonate.Full` 选择 `WarheadTypeExt::DetonateAt` 形式，会走到
+`BulletExt::Detonate`，执行普通的爆炸动画与闪光；其动画与一枚非 `Inviso` 的已发射
+Bullet 一样，走相同的 Phobos `AnimList`/`SplashList` 选择、`Conventional.IgnoreUnits`
+门槛、`CreateAll`、`Scatter*`、`CreationInterval`、`PlayAnimAboveSurface`/
+`PlayAnimUnderground` 与 `AnimZAdjust` 尾部，爆点取受害者坐标，调用方 House 取
+施放方 House。不设它时，辐射区执行 `DamageAreaWithTarget` 所用的裸区域调用。未列名
+的 `RadSiteWarhead` 解析为构造默认弹头，而不是真正的 `[Radiation]` 弹头。
 
 ## 残留
 
-`RadSiteWarhead.Detonate.Full` 目前只执行原版的单动画起爆尾部。Phobos 额外的 `AnimList`/`SplashList` 选择、`Conventional.IgnoreUnits` 门槛与 `phobos_anim` 配置不在本链范围内。`RadBuildingDamageMaxCount` 钩子检查的计数器在 Phobos 中从不递增，因此该键在开关开启或关闭时都没有可观察效果。畸形类型可能让辐射区寿命或等级步数变成零；此时 VERA 返回黑色光照或零衰减，而不是原生的除零错误，因为外部数据不应让游戏停止。
+`RadBuildingDamageMaxCount` 钩子检查的计数器在 Phobos 中从不递增，因此该键在开关
+开启或关闭时都没有可观察效果。畸形类型可能让辐射区寿命或等级步数变成零；此时 VERA 返回黑色光照或零衰减，而不是原生的除零错误，因为外部数据不应让游戏停止。
 
 `RadSiteWarhead.Detonate=yes` 且 `.Full=no`、而 `RadSiteWarhead` 的 `CellSpread=0` 时，预定目标仍会保留：裸区域调用不一定能收集到恰好位于爆点的对象，因此普通扫描漏掉它时，VERA 会把该目标作为直接受击者补入。Phobos 逐目标 `DetonateOnOneUnit` 的附加效果（暴击与 AttachEffect）仍不在本路径内；辐射区伤害本身会生效。
 

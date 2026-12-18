@@ -181,6 +181,31 @@ impl PathsConfig {
         self.settings_dir.join("Bots")
     }
 
+    /// Player-installed co-pilot client modules (`ui.wasm`, RFC 0001 6i / 10).
+    pub fn copilots_dir(&self) -> PathBuf {
+        if cfg!(all(
+            feature = "wasm",
+            target_arch = "wasm32",
+            target_os = "unknown"
+        )) {
+            return PathBuf::from(WEB_COPILOTS_DIR);
+        }
+        self.settings_dir.join("Copilots")
+    }
+
+    /// Co-pilot module search folders in priority order: the player's writable
+    /// [`Self::copilots_dir`] first, then any read-only bundled `Copilots/`
+    /// resource folder shipped beside the packaged application.
+    pub fn copilots_dirs(&self) -> Vec<PathBuf> {
+        let user = self.copilots_dir();
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        let bundled = bundled_copilots_dir()
+            .filter(|dir| resolved_directory(dir) != resolved_directory(&user));
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let bundled: Option<PathBuf> = None;
+        std::iter::once(user).chain(bundled).collect()
+    }
+
     /// VERA's own pictures of maps for the setup screens' previews, by each
     /// map's SHA-256 (`app::map_picture`).
     pub fn map_pictures_dir(&self) -> PathBuf {
@@ -219,6 +244,16 @@ pub const WEB_MODS_DIR: &str = "/mods";
 
 /// The browser build's Bots folder (`PathsConfig::bots_dir`).
 pub const WEB_BOTS_DIR: &str = "/bots";
+
+/// The browser build's Copilots folder (`PathsConfig::copilots_dir`).
+pub const WEB_COPILOTS_DIR: &str = "/copilots";
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn bundled_copilots_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let program = exe.parent()?;
+    crate::util::platform_dir::packaged_resource_dir(program, "Copilots")
+}
 
 /// Shared by packaged and direct launches. No writable setting defaults to
 /// the retail installation, even when VERA's executable is installed there.

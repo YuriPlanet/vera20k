@@ -14,6 +14,55 @@ fn one_defense(cell: (u16, u16), reach: i32) -> Dangers {
     Dangers::cover(vec![threat], &[reach], (80, 80))
 }
 
+#[test]
+fn each_tile_gets_the_same_threats_as_its_cells_in_encounter_order() {
+    let mut grid = Dangers::default();
+    let mut interner = crate::sim::intern::StringInterner::new();
+    let type_id = interner.intern("GAPILL");
+    for cells in [(21, 14), (3, 1), (0, 0), (12, 16)] {
+        grid.reset(cells);
+        let mut circles = Vec::new();
+        for cell in [(0, 0), (3, 4), (12, 9), (20, 13), (23, 15), (u16::MAX, 0)] {
+            for reach in [0, 1, 3, 4, 5, 8, 66, 100000] {
+                grid.add(
+                    Threat {
+                        cell,
+                        type_id,
+                        hp: 100,
+                        defense: true,
+                        repulse: false,
+                        cargo: Vec::new(),
+                    },
+                    reach,
+                );
+                circles.push((cell, reach));
+            }
+        }
+        grid.finish();
+        for ty in 0..grid.height {
+            for tx in 0..grid.width {
+                let expected: Vec<_> = circles
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, &((x, y), r))| {
+                        (0..TILE)
+                            .any(|dy| {
+                                (0..TILE).any(|dx| {
+                                    let a = i64::from(tx * TILE + dx) - i64::from(x);
+                                    let b = i64::from(ty * TILE + dy) - i64::from(y);
+                                    a * a + b * b <= i64::from(r).pow(2)
+                                })
+                            })
+                            .then_some(i as u16)
+                    })
+                    .collect();
+                assert_eq!(grid.covering((ty * grid.width + tx) as usize), expected);
+            }
+        }
+        assert_eq!(grid.start.last().copied(), Some(grid.list.len() as u32));
+    }
+}
+
 fn distance_sq(a: (u16, u16), b: (u16, u16)) -> i32 {
     super::super::model::distance_sq(a, b)
 }

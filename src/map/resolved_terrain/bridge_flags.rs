@@ -429,7 +429,12 @@ impl ResolvedTerrainGrid {
     /// Project a runtime bridge-overlay identity write into the bridge layer
     /// and deck that pathing and bridge damage read. OverlayGrid owns the
     /// identity itself; a non-bridge identity changes nothing here.
-    pub fn set_runtime_overlay_bridge_identity(&mut self, rx: u16, ry: u16, overlay_id: u8) {
+    pub fn set_runtime_overlay_bridge_identity(
+        &mut self,
+        rx: u16,
+        ry: u16,
+        overlay_id: crate::rules::overlay_types::OverlayId,
+    ) {
         if !crate::rules::overlay_types::is_bridge_overlay_index(overlay_id) {
             return;
         }

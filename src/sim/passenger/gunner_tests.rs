@@ -125,9 +125,9 @@ fn assert_boarded(sim: &Simulation, ifv: u64, passenger: u64) {
         .passenger_role()
         .cargo()
         .expect("IFV cargo");
-    assert_eq!(cargo.passengers, [passenger]);
-    assert_eq!(cargo.passenger_sizes, [1.0]);
-    assert_eq!(cargo.total_size, 1);
+    assert_eq!(cargo.passengers(), [passenger]);
+    assert_eq!(cargo.passenger_sizes(), [1.0]);
+    assert_eq!(cargo.total_size(), 1);
     let pax = entity(sim, passenger);
     assert_eq!(pax.passenger_role().inside_transport(), Some((ifv, false)));
     assert!(sim.substrate.entities.in_limbo(passenger));
@@ -171,8 +171,8 @@ fn unload_at_clear_exit(sim: &mut Simulation, rules: &RuleSet, ifv: u64, passeng
     assert_current_weapon(sim, rules, ifv, "HoverMissile");
     let cargo = entity(sim, ifv).passenger_role().cargo().unwrap();
     assert!(cargo.is_empty());
-    assert!(cargo.passenger_sizes.is_empty());
-    assert_eq!(cargo.total_size, 0);
+    assert!(cargo.passenger_sizes().is_empty());
+    assert_eq!(cargo.total_size(), 0);
     let pax = entity(sim, passenger);
     assert!(pax.passenger_role().is_none());
     assert!(!sim.substrate.entities.in_limbo(passenger));
@@ -275,8 +275,8 @@ fn retail_loaded_ifv_survives_transport_snapshot_unload_and_reentry() {
     assert_boarded(&sim, ifv, engineer);
     assert_selection(&sim, ifv, (1, 2));
     let outer_cargo = entity(&sim, boat).passenger_role().cargo().unwrap();
-    assert_eq!(outer_cargo.passengers, [ifv]);
-    assert_eq!(outer_cargo.total_size, 3);
+    assert_eq!(outer_cargo.passengers(), [ifv]);
+    assert_eq!(outer_cargo.total_size(), 3);
 
     let terrain_template = sim.map.resolved_terrain.as_ref().unwrap().clone();
     let bytes = GameSnapshot::save(&sim, 0, 0, "nested repair IFV", 0);
@@ -631,8 +631,8 @@ fn temporal_attack_arena(rules: &RuleSet) -> (Simulation, PathGrid, u64, u64, u6
     let (mut sim, grid) = arena(rules);
     let (ifv, passenger) = spawn_and_board(&mut sim, rules, "CLEG");
     assert_selection(&sim, ifv, (10, 3));
-    assert!(entity(&sim, ifv).temporal.has_link());
-    assert!(!entity(&sim, passenger).temporal.has_link());
+    assert!(entity(&sim, ifv).temporal().has_link());
+    assert!(!entity(&sim, passenger).temporal().has_link());
     let target = sim
         .spawn_object("HTNK", "Russians", 20, 16, 192, rules)
         .expect("retail Temporal target");
@@ -649,7 +649,7 @@ fn temporal_attack_arena(rules: &RuleSet) -> (Simulation, PathGrid, u64, u64, u6
         sim.fire_events.clear_for_test();
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
         fired |= sim.fire_events.iter().any(|event| event.attacker_id == ifv);
-        if fired && entity(&sim, target).temporal.is_warped() {
+        if fired && entity(&sim, target).temporal().is_warped() {
             break;
         }
     }
@@ -659,7 +659,7 @@ fn temporal_attack_arena(rules: &RuleSet) -> (Simulation, PathGrid, u64, u64, u6
     );
     let frame = sim.session.binary_frame() as i32;
     assert!(sim.substrate.entities.rearm_timer(ifv).unwrap().remaining(frame) > 0);
-    assert!(entity(&sim, target).temporal.is_warped());
+    assert!(entity(&sim, target).temporal().is_warped());
     (sim, grid, ifv, passenger, target)
 }
 

@@ -90,7 +90,7 @@ impl MinimapPlayfieldProjection {
         grid: &TerrainGrid,
         resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
         overlay_data: &[MinimapOverlayDatum],
-        overlay_radar_colors: &HashMap<(u8, u8), [u8; 3]>,
+        overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
         theater_name: &str,
         bounds: Option<PlayfieldBounds>,
         current_cell_authority: Option<CurrentRadarCellAuthority<'_>>,
@@ -169,10 +169,14 @@ impl MinimapPlayfieldProjection {
             let resolved = resolved_terrain.and_then(|terrain| terrain.cell(cell.rx, cell.ry));
             let terrain_object = terrain_object_cells.contains(&(cell.rx, cell.ry))
                 || resolved.is_some_and(|cell| cell.terrain_object_occupation.is_some());
+            let terrain_object_color = resolved
+                .and_then(|cell| cell.terrain_object_minimap_color)
+                .unwrap_or([200, 200, 160]);
             let structural_bridge =
                 resolved.is_some_and(|cell| cell.bridge_facts.has_structural_bridge());
             super::helpers::current_cell_radar_source(
                 terrain_object,
+                terrain_object_color,
                 structural_bridge,
                 overlays_by_cell.get(&(cell.rx, cell.ry)).copied(),
                 structural_color,

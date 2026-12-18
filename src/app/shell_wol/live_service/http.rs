@@ -117,8 +117,8 @@ pub enum Request {
         /// A returning player's match and the end of its event history; the
         /// `timing_confirmed` before it belongs to the process that left.
         resume: Option<(String, u64)>,
-        /// A watcher's bearer (docs/en/spawn.md "Watching"): it polls only on
-        /// `Request::PollEvents` and sends no command.
+        /// A watcher's bearer (docs/en/spawn.md "Watching"): it polls for
+        /// renewals/removals/chat and sends only `watch_chat`.
         watch: bool,
     },
     /// One `/v1/events` poll under a watcher's adopted bearer, which the
@@ -371,6 +371,8 @@ pub enum Response {
         official_rulesets: bool,
         /// The lobby offers `auto_ready_option`.
         auto_ready_option: bool,
+        /// The lobby offers `start_prompt`.
+        start_prompt: bool,
     },
     LoginFailed {
         attempt: u64,
@@ -467,17 +469,20 @@ const LOBBY_LOST_POLLS: u8 = 6;
 /// too, since a browser cannot set the User-Agent released games name it in.
 /// The browser's gateway forwards only the headers it lists
 /// (tools/wasm/gateway/server.mjs).
-fn sign_in_headers(build_version: &str, changes: &str) -> [(&'static str, String); 8] {
+fn sign_in_headers(build_version: &str, changes: &str) -> [(&'static str, String); 10] {
     [
         (
             "Vera-Version",
             crate::app::lobby_http::CLIENT_VERSION.to_owned(),
         ),
         ("Vera-Build", build_version.to_owned()),
+        // Both transports carry the signed roster in every relay CONFIRM.
+        ("Vera-Relay-Federation", "1".to_owned()),
         ("Vera-Quick-Match", "1".to_owned()),
         ("Vera-Host-Handover", "1".to_owned()),
         ("Vera-Watch-AI", "1".to_owned()),
         ("Vera-All-Games", "1".to_owned()),
+        ("Vera-Password-Watch", "1".to_owned()),
         ("Vera-Language", crate::i18n::selected_language()),
         ("Vera-Changes", changes.to_owned()),
     ]
@@ -1035,10 +1040,8 @@ impl Client {
         let response = if let Some(body) = body {
             let mut request = self.agent.post(&url).header("User-Agent", USER_AGENT);
             if path == "/v1/sessions" {
-                // Its relay CONFIRM carries a federation roster. A browser
-                // game does not say so, and its gateway would not forward it
-                // (FORWARDED_HEADERS), so its matches stay on one relay.
-                request = request.header("Vera-Relay-Federation", "1");
+                // The gateway already identifies browser sessions to the lobby.
+                request = request.header("Vera-Platform", std::env::consts::OS);
                 for (name, value) in sign_in_headers(&self.build_version, &self.changes) {
                     request = request.header(name, value);
                 }
@@ -1449,6 +1452,7 @@ macro_rules! serial_driver {
                                 lobby_visits: session.features.iter().any(|feature| feature == "visit_lobby"),
                                 official_rulesets: session.features.iter().any(|feature| feature == "official_rulesets"),
                                 auto_ready_option: session.features.iter().any(|feature| feature == "auto_ready_option"),
+                                start_prompt: session.features.iter().any(|feature| feature == "start_prompt"),
                                 campaign_rooms: session.features.iter().any(|feature| feature == "campaign_rooms"),
                                 sign_in_token: session
                                     .sign_in_token
@@ -1536,9 +1540,9 @@ macro_rules! serial_driver {
                 operation,
                 payload,
             }) => {
-                if client.watching {
+                if client.watching && operation != "watch_chat" {
                     // A watcher's bearer acts as no player (docs/en/spawn.md
-                    // "Watching"): the live service sends it no command.
+                    // "Watching"): the live service sends it no player command.
                     let _ = output.send(Response::CommandCompleted { id, operation });
                     continue;
                 }
@@ -1584,7 +1588,9 @@ macro_rules! serial_driver {
                         let _ = output.send(Response::CommandCompleted { id, operation });
                     }
                     Err(error)
-                        if !platform_await!(client.session_failed(error.clone(), &output)) && operation != "renew_relay" =>
+                        if !(client.watching && operation == "watch_chat")
+                            && !platform_await!(client.session_failed(error.clone(), &output))
+                            && operation != "renew_relay" =>
                     {
                         let _ = output.send(if operation == "start" {
                             Response::StartRejected {
@@ -1779,6 +1785,10 @@ mod tests {
             wrong_key.command_failure("join"),
             CommandFailure::Rejected(0x8004_0071)
         );
+        assert_eq!(
+            wrong_key.command_failure("watch"),
+            CommandFailure::Rejected(0x8004_0071)
+        );
         let kept_out = RequestFailure::response(403, br#"{"error":{"code":"room_kept_out"}}"#);
         assert_eq!(
             kept_out.command_failure("join"),
@@ -1848,12 +1858,23 @@ mod tests {
             watch_banned.command_failure("watch"),
             CommandFailure::Rejected(crate::app::services_protocol::WATCH_BANNED)
         );
-        // Sign-in headers advertise Vera-All-Games so every room and match is listed.
-        assert!(
-            sign_in_headers("0.5.0:test", "en")
-                .iter()
-                .any(|(name, value)| *name == "Vera-All-Games" && *value == "1")
-        );
+    }
+
+    #[test]
+    fn sign_in_headers_advertise_federation_and_watch_support_on_both_transports() {
+        let headers = sign_in_headers("0.5.0:test", "en");
+        for capability in [
+            "Vera-Relay-Federation",
+            "Vera-All-Games",
+            "Vera-Password-Watch",
+        ] {
+            assert!(
+                headers
+                    .iter()
+                    .any(|(name, value)| *name == capability && value == "1"),
+                "missing {capability}"
+            );
+        }
     }
 
     type LobbyRequests = Vec<(String, Value)>;
@@ -2004,6 +2025,14 @@ mod tests {
         drop(requests);
         worker.join().unwrap();
         let seen = close_lobby(address, lobby);
+        let os = format!("vera-platform: {}", std::env::consts::OS);
+        for (head, _) in &seen {
+            assert_eq!(
+                head.lines().any(|line| line.eq_ignore_ascii_case(&os)),
+                request_path(head) == "/v1/sessions",
+                "only sign-in advertises the platform"
+            );
+        }
         let held: Vec<_> = seen
             .iter()
             .filter_map(|(_, body)| body["request_id"].as_str().zip(Some(&body["payload"])))

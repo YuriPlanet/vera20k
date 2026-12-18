@@ -57,7 +57,8 @@ no such page can still be open.
 `VERA_LOBBY_URL` defaults to `https://lobby.vera20k.org`. It must be an HTTPS
 origin. `/v1/*` forwards the existing method, path, Authorization, the headers a
 game signs in with (`Vera-Version`, `Vera-Build`, `Vera-Quick-Match`,
-`Vera-Host-Handover`, `Vera-Watch-AI`, `Vera-Language` and `Vera-Changes`) and body without JSON
+`Vera-Host-Handover`, `Vera-Watch-AI`, `Vera-All-Games`, `Vera-Password-Watch`,
+`Vera-Relay-Federation`, `Vera-Language` and `Vera-Changes`) and body without JSON
 conversion, following redirects or replaying requests. It preserves the upstream
 status and body. `VERA_WEB_ORIGIN` is required: the origin of every site that serves
 the game, comma-separated (`https://game.example.com,https://www.example.org`), each
@@ -66,6 +67,11 @@ origins, each answered under its own name, GET/POST and those headers with
 Content-Type. Ambient cookies are not forwarded. Deploy a gateway at least as new as
 the browser package it serves: an older one refuses a newer package's sign-in headers
 at its CORS check, and that sign-in fails.
+
+The gateway forwards `Vera-Relay-Federation: 1` only when the game sends it.
+An updated browser game can share a match with players on other relays. Its
+WebSocket still connects to its own relay. Older browser packages keep their
+matches on a single relay until the site updates the game and players reload.
 
 The lobby keys its per-network limits on the requesting address, which for
 proxied requests is the gateway's. To give each browser player its own limits,
@@ -160,3 +166,13 @@ Run `npm test` for real HTTP and WS/UDP integration tests. They cover byte and
 packet preservation, separate stable source ports and release, proxy limits and
 admission failures. They do not establish authenticated gameplay, browser/native
 simulation convergence or the 30-player / 20,000-unit performance target.
+
+### Admin relay checks
+
+The lobby can check a registered relay through its normal primary game route.
+For this server-to-server WebSocket only, an upgrade without an Origin needs
+a fresh, path-specific HMAC in the Vera-Relay-Probe header under the shared
+gateway key. The gateway checks the timestamp within 30 seconds. The usual
+relay allowlist and traffic limits apply. Browser origins are unchanged.
+The lobby sends a short-lived game probe and checks the signed reply. It
+creates no match and contributes no player network to the go-live decision.

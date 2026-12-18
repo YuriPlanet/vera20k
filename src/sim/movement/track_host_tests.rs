@@ -324,11 +324,7 @@ fn apply_one_marks_handoff_and_full_head_without_foot_enable() {
             },
             position_world_coord(&sim.substrate.entities.get(1).unwrap().position),
             Some(head(sim.substrate.entities.get(1).unwrap(), family)),
-            super::super::at_coord::AtCoordTrack {
-                turn_index: 1,
-                cursor: 0,
-                reversed: false,
-            },
+            crate::sim::components::TrackProgress::for_test(1, 0, false, 0),
         )
         .unwrap();
         let handoff = query.cells().0.unwrap();
@@ -1171,7 +1167,7 @@ fn drive_crush_fixture_with(
     let mut rocking = crate::sim::rocking::RockingState::default();
     rocking.set_angles_native_for_test([0.0, f32::from_bits(0x3e99_999a)]);
     rocking.set_vel_forwards_native(NativeF32Bits::from_bits(0x3d23_d70a));
-    actor.rocking = Some(Box::new(rocking));
+    actor.set_rocking(Some(rocking));
     let loco = actor.locomotor.as_mut().unwrap();
     loco.store_drive_straight(input["straight"].as_bool().unwrap());
     loco.store_track_target_fraction(TrackFamily::Drive, SIM_ONE);
@@ -1191,7 +1187,7 @@ fn assert_crush_history_state(actor: &GameEntity, expected: &serde_json::Value) 
         expected["crush_flag"] == 1
     );
     assert_eq!(
-        actor.rocking.as_deref().unwrap().native_bits(),
+        actor.rocking().unwrap().native_bits(),
         [
             word(&expected["rocking_bits"][0]),
             word(&expected["rocking_bits"][1]),
@@ -1507,7 +1503,7 @@ fn phobos_overlay_key_false_suppresses_the_whole_wall_tilt() {
     assert_eq!(moved, 1);
     let actor = sim.substrate.entities.get(1).unwrap();
     assert_eq!(
-        actor.rocking.as_deref().unwrap().native_bits()[3],
+        actor.rocking().unwrap().native_bits()[3],
         0x3d23_d70a,
         "the overlay key false keeps the pre-crush rate"
     );
@@ -1545,7 +1541,7 @@ fn phobos_vehicle_key_false_suppresses_the_unit_crush_tilt() {
     assert_eq!(moved, 1);
     let actor = sim.substrate.entities.get(1).unwrap();
     assert_eq!(
-        actor.rocking.as_deref().unwrap().native_bits()[3],
+        actor.rocking().unwrap().native_bits()[3],
         0x3d23_d70a,
         "the vehicle key false keeps the pre-crush rate"
     );

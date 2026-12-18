@@ -96,6 +96,11 @@ fn traced_on_a_game_stack() -> u32 {
 pub fn traced_snapshot_layout() -> u32 {
     let description = save_codec::layout::describe::<GameSnapshot>()
         .unwrap_or_else(|error| panic!("cannot describe the snapshot layout: {error}"));
+    layout_id(&description)
+}
+
+/// The id of the layout that `description` describes.
+fn layout_id(description: &str) -> u32 {
     let digest = crate::util::sha256::sha256_bytes(description.as_bytes());
     u32::from_le_bytes([digest[0], digest[1], digest[2], digest[3]]) | 0x8000_0000
 }
@@ -732,6 +737,7 @@ impl GameSnapshot {
         crate::sim::game_entity::clear_legacy_bomb_decode();
         crate::sim::game_entity::clear_legacy_miner_decode();
         crate::sim::game_entity::clear_legacy_slave_manager_decode();
+        crate::sim::game_entity::clear_legacy_spawn_manager_decode();
         let mut snapshot = Self::decode_world(bytes)?;
         snapshot.install_manager_stores();
         Ok(snapshot)
@@ -877,6 +883,7 @@ impl GameSnapshot {
         crate::sim::game_entity::clear_legacy_bomb_decode();
         crate::sim::game_entity::clear_legacy_miner_decode();
         crate::sim::game_entity::clear_legacy_slave_manager_decode();
+        crate::sim::game_entity::clear_legacy_spawn_manager_decode();
         let mut snapshot = Self::decode_world(bytes)?;
         Self::validate_admitted(&mut snapshot)?;
         snapshot.install_manager_stores();
@@ -1016,6 +1023,9 @@ impl GameSnapshotHeader {
 
 #[cfg(all(test, tests_sim_snapshot))]
 mod tests;
+
+#[cfg(test)] // shared by test groups
+mod frozen_saves;
 
 // These files were written by the stock desktop release configurations.
 #[cfg(all(test, tests_release_save_tests, not(feature = "phobos")))]

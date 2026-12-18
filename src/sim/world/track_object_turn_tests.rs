@@ -55,9 +55,13 @@ fn fixture() -> (Simulation, RuleSet) {
         .set_blocked_timer_for_test(crate::sim::timer::CdTimer::started(10, 9));
     sim.substrate.entities.insert(entity);
     let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
-    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-    status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
     sim.substrate
         .entities
         .mover_facts_mut_for_test(1)

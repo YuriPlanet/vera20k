@@ -229,11 +229,7 @@ impl Fixture {
         sim.power_states.map_mut_for_test().clear();
         sim.session.set_binary_frame_for_test(FRAME as u32);
         for &id in &spawned {
-            let (entity, mut hot) = sim
-                .substrate
-                .entities
-                .hot_slot_mut_for_test(id)
-                .unwrap();
+            let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
             assert!(
                 entity.building_art.anim_slots().iter().all(Option::is_none),
                 "the oracle's anim slots start empty"
@@ -708,8 +704,8 @@ fn prism_cadence_matches_the_original() {
                     .collect();
                 assert!(armed.len() <= 1, "{at}: one arm per handler");
                 let recruit = armed.iter().find_map(|&(other, fire)| {
-                    let beam = fire.remaining_ticks == DELAY
-                        && matches!(fire.fire, DelayedFire::SupportBeam { .. });
+                    let beam = fire.remaining_ticks() == DELAY
+                        && matches!(fire.fire(), DelayedFire::SupportBeam { .. });
                     (other != id && beam).then(|| fixture.name(other).to_string())
                 });
                 assert_eq!(
@@ -1080,7 +1076,6 @@ fn fix_original_bugs_a_tower_in_its_construction_body_supplies_no_support_beam()
 /// keyless mode and map layers neither compound it by another 100 nor chop
 /// it (130% is not a multiple of 25, which the Ares round trip would lose 1
 /// from per pass) — and a ruleset never naming it keeps the constructor value.
-#[cfg(not(feature = "ares"))]
 #[test]
 fn npatch_prism_modifier_stays_stable_across_keyless_general_passes() {
     let rules_layer = || {

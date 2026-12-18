@@ -67,7 +67,7 @@ fn prepare_map(session: &mut LoadingSession) {
     );
     let stage = std::mem::replace(
         &mut session.stage,
-        LoadingStage::Selected(LoadingRequest::generic_map_load("unused")),
+        LoadingStage::Selected(Box::new(LoadingRequest::generic_map_load("unused"))),
     );
     let LoadingStage::Selected(request) = stage else {
         panic!("selected");

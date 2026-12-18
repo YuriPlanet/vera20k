@@ -17,6 +17,24 @@ use super::{BuildCategory, DOCK_CONTACT_LIMIT, FactoryType, HouseMasks, Infantry
 use super::{InfantryInfiltration, InfantryPips, ObjectCategory, ObjectType, PipScale};
 
 impl ObjectType {
+    /// Phobos per-type targeting cadence for `kind` and the owner's side, or
+    /// `None` when the type leaves the key unset and inherits `[General]`.
+    #[inline]
+    pub fn targeting_delay(
+        &self,
+        kind: crate::rules::targeting_delay::TargetingDelayKind,
+        human: bool,
+    ) -> Option<i32> {
+        self.targeting_delays.delays.delay(kind, human)
+    }
+
+    /// Phobos `TechnoTypeExt::DistributeTargetingFrame`; `None` inherits
+    /// `[General] DistributeTargetingFrame=`.
+    #[inline]
+    pub fn distribute_targeting_frame(&self) -> Option<bool> {
+        self.targeting_delays.distribute_targeting_frame
+    }
+
     /// Phobos `TechnoTypeExt::SelfHealGainType`, resolved to the stock arm it
     /// replaces. An absent key keeps the original class default: Infantry and
     /// organic Units use the infantry arm; other Units use the unit arm;
@@ -1180,6 +1198,27 @@ impl ObjectType {
         self.health_bar_hide
     }
 
+    /// Resolved Kratos `HealthText.*` settings for this type.
+    pub fn kratos_health_text(&self) -> &crate::rules::kratos_health_text::HealthTextData {
+        &self.kratos_health_text
+    }
+
+    /// Kratos `BuildingRange.*` for this type (buildings only; other
+    /// categories hold the defaults).
+    pub fn kratos_building_range(
+        &self,
+    ) -> &crate::rules::kratos_building_range::KratosBuildingRangeData {
+        &self.kratos_building_range
+    }
+
+    /// Kratos `AircraftAttitude.*` for this type (aircraft only; other
+    /// categories hold the defaults).
+    pub fn kratos_aircraft_attitude(
+        &self,
+    ) -> &crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeData {
+        &self.kratos_aircraft_attitude
+    }
+
     /// Phobos `HealthBar.HidePips=`.
     pub fn health_bar_hide_pips(&self) -> bool {
         self.health_bar_hide_pips
@@ -1553,6 +1592,27 @@ impl ObjectType {
     /// loss; 1.0 is the stock curve.
     pub const fn power_plant_damage_factor(&self) -> f64 {
         self.power_plant_damage_factor
+    }
+
+    /// Phobos `ExcludeFromMultipleFactoryBonus=`.
+    pub const fn exclude_from_multiple_factory_bonus(&self) -> bool {
+        self.exclude_from_multiple_factory_bonus
+    }
+
+    /// Phobos `FactoryPlant.AllowTypes=`, in authored order.
+    pub fn factory_plant_allow_types(&self) -> &[String] {
+        &self.factory_plant_allow_types
+    }
+
+    /// Phobos `FactoryPlant.DisallowTypes=`, in authored order.
+    pub fn factory_plant_disallow_types(&self) -> &[String] {
+        &self.factory_plant_disallow_types
+    }
+
+    /// Phobos `FactoryPlant.MaxCount=`; a negative value means no per-type
+    /// limit.
+    pub const fn factory_plant_max_count(&self) -> i32 {
+        self.factory_plant_max_count
     }
 
     /// Building GetSensorRange4566B0. The caller supplies retained+268 and
@@ -2638,5 +2698,19 @@ impl ObjectType {
     /// `10041560`): a `CloningFacility=` building answers true.
     fn ares_cloning_facility(&self) -> bool {
         self.production.cloning_facility()
+    }
+
+    /// Phobos `DroppodTypeClass` values this type authored.
+    pub fn phobos_drop_pod(&self) -> &crate::rules::object_type::PhobosDropPod {
+        &self.phobos_drop_pod
+    }
+
+    /// Replace this type's `DroppodTypeClass` values with those a reached
+    /// Rules pass read.
+    pub(crate) fn project_phobos_drop_pod(
+        &mut self,
+        drop_pod: crate::rules::object_type::PhobosDropPod,
+    ) {
+        self.phobos_drop_pod = drop_pod;
     }
 }

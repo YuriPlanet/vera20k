@@ -57,7 +57,7 @@ fn build_sim() -> (Simulation, RuleSet) {
 }
 
 fn build_ordinary_c4_sim(
-    overlay: u8,
+    overlay: crate::rules::overlay_types::OverlayId,
 ) -> (
     Simulation,
     RuleSet,
@@ -218,7 +218,7 @@ fn seed_terminal_overlay_with_fallback_trap(sim: &mut Simulation, overlay_byte: 
         10,
         10,
     )
-    .overlay_id = Some(overlay_byte);
+    .overlay_id = Some(crate::rules::overlay_types::OverlayId::from(overlay_byte));
 }
 
 fn seed_hut_fallback_without_starter(sim: &mut Simulation) {
@@ -464,13 +464,13 @@ fn c4_on_cabhut_collapses_concrete_and_wooden_strips_even_when_invulnerable() {
                 .entities
                 .get_mut(cabhut)
                 .unwrap()
-                .invulnerability = Some(InvulnerabilityState::new(
-                crate::sim::timer::CdTimer::started(
-                    sim.session.tick() as i32,
-                    rules.c4_delay_frames() + 20,
-                ),
-                InvulnKind::IronCurtain,
-            ));
+                .set_invulnerability(Some(InvulnerabilityState::new(
+                    crate::sim::timer::CdTimer::started(
+                        sim.session.tick() as i32,
+                        rules.c4_delay_frames() + 20,
+                    ),
+                    InvulnKind::IronCurtain,
+                )));
         }
 
         let mut changed = false;
@@ -596,7 +596,11 @@ fn live_repair_fixture() -> (
     (sim, rules, registry, engineer)
 }
 
-fn assert_live_repair_strip(sim: &Simulation, engineer: u64, expected_overlay: u8) {
+fn assert_live_repair_strip(
+    sim: &Simulation,
+    engineer: u64,
+    expected_overlay: crate::rules::overlay_types::OverlayId,
+) {
     let owner = sim.substrate.entities.get(engineer).unwrap().owner();
     for (index, &(x, y)) in LIVE_REPAIR_STRIP.iter().enumerate() {
         let overlay = sim.map.overlay_grid.as_ref().unwrap().cell(x, y);
@@ -669,7 +673,7 @@ fn generated_map_bridge_repair_continues_post_rmg_mapgen_stream() {
     assert_eq!(sim.scenario_rng.logical_state(), scenario_before);
     assert_eq!(sim.main_rng.logical_state(), main_before);
     assert_eq!(sim.mapgen_rng.logical_state(), expected.logical_state());
-    assert_live_repair_strip(&sim, engineer, 0xCD + expected_variant);
+    assert_live_repair_strip(&sim, engineer, 0xCD + u16::from(expected_variant));
 }
 
 #[test]

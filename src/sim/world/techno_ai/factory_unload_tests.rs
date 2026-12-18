@@ -309,10 +309,6 @@ fn actor_input(entities: &mut crate::sim::entity_store::EntityStore, id: u64, na
         status.set_in_playfield_for_test(native["in_playfield"] == 1);
         status.set_on_bridge_for_test(native["on_bridge"] == 1);
     }
-    actor
-        .seldom
-        .in_logic_vector
-        .set_for_test(native["logic_registered"] == 1);
     hot.health_mut().set_for_test(int(&native["health"]));
     if let Some(barrel) = actor.barrel_facing.as_mut() {
         barrel.snap(
@@ -334,13 +330,10 @@ fn actor_input(entities: &mut crate::sim::entity_store::EntityStore, id: u64, na
             int(&native["dispatch"][1]),
         ),
     });
-    entities
-        .body_facing_mut_for_test(id)
-        .unwrap()
-        .snap(
-            native["primary_facing"][0].as_u64().unwrap() as u16,
-            int(&native["frame"]) as u32,
-        );
+    entities.body_facing_mut_for_test(id).unwrap().snap(
+        native["primary_facing"][0].as_u64().unwrap() as u16,
+        int(&native["frame"]) as u32,
+    );
     entities
         .attack_target_mut_for_test(id)
         .unwrap()
@@ -366,8 +359,17 @@ fn fixture_input(fixture: &mut Fixture, rules: &RuleSet, native: &Value) {
     } = fixture;
     sim.session
         .set_binary_frame_for_test(native["product"]["frame"].as_u64().unwrap() as u32);
-    actor_input(&mut sim.substrate.entities, *product, &native["product"]);
-    actor_input(&mut sim.substrate.entities, *producer, &native["producer"]);
+    for (id, actor) in [
+        (*product, &native["product"]),
+        (*producer, &native["producer"]),
+    ] {
+        actor_input(&mut sim.substrate.entities, id, actor);
+        if actor["logic_registered"] == 1 {
+            assert!(sim.register_live_object(id));
+        } else {
+            sim.substrate.logic.remove_first(id);
+        }
+    }
     let drive = &native["drive"];
     let runtime = DriveLocomotionRuntime::default()
         .with_destination_for_test(
@@ -458,6 +460,7 @@ fn fixture_input(fixture: &mut Fixture, rules: &RuleSet, native: &Value) {
 }
 
 fn assert_actor(
+    sim: &Simulation,
     actor: &GameEntity,
     hot: crate::sim::entity_store::HotRow,
     native: &Value,
@@ -475,7 +478,7 @@ fn assert_actor(
         ("alive", status.is_object_alive()),
         ("limbo", status.in_limbo()),
         ("marked", status.cell_marked()),
-        ("logic_registered", actor.seldom.in_logic_vector.is_member()),
+        ("logic_registered", sim.in_logic_vector(actor.stable_id())),
         ("in_playfield", status.in_playfield()),
         ("on_bridge", status.on_bridge()),
     ] {
@@ -530,8 +533,8 @@ fn assert_snapshot(fixture: &Fixture, native: &Value, name: &str) {
         .entities
         .get_with_hot(fixture.producer)
         .unwrap();
-    assert_actor(product, product_hot, &native["product"], name);
-    assert_actor(producer, producer_hot, &native["producer"], name);
+    assert_actor(sim, product, product_hot, &native["product"], name);
+    assert_actor(sim, producer, producer_hot, &native["producer"], name);
     assert_door(
         producer.door_phase(),
         producer.door_timer_fields(),
@@ -874,6 +877,9 @@ fn stock_naval_unload_leaves_match_original_mission_door_slots_and_rng() {
             )
             .unwrap();
         for (id, actor) in [(yard, &before["producer"]), (product, &before["product"])] {
+            if actor["logic"] == 1 {
+                assert!(sim.register_live_object(id));
+            }
             let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
             entity.position.put_location(coord(&actor["location"]));
             hot.health_mut().set_for_test(int(&actor["health"]));
@@ -890,10 +896,6 @@ fn stock_naval_unload_leaves_match_original_mission_door_slots_and_rng() {
                     .set_cell_marked_for_test(actor["marked"] == 1);
                 status.set_in_playfield_for_test(actor["in_playfield"] == 1);
             }
-            entity
-                .seldom
-                .in_logic_vector
-                .set_for_test(actor["logic"] == 1);
             assert_eq!(actor["contacts"], json!([0]));
             assert!(entity.seldom.radio_contacts.is_empty());
             assert_eq!(
@@ -1135,16 +1137,8 @@ fn original_unit_move_deployment_guards_match_mission_dispatch() {
         let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
         let mission = hot.mission();
         let expected = &after["actor"];
-        assert_eq!(
-            mission.current().raw(),
-            int(&expected["mission"]),
-            "{name}"
-        );
-        assert_eq!(
-            mission.queued().raw(),
-            int(&expected["queued"]),
-            "{name}"
-        );
+        assert_eq!(mission.current().raw(), int(&expected["mission"]), "{name}");
+        assert_eq!(mission.queued().raw(), int(&expected["queued"]), "{name}");
         assert_eq!(
             mission.handler_state(),
             int(&expected["status"]) as u32,
@@ -1279,7 +1273,11 @@ fn a_guarding_war_factory_draws_its_rate_after_clearing_its_bib() {
         .spawn_object("GAWEAP", "Russians", 12, 12, 0, &rules)
         .unwrap();
     let now = sim.session.binary_frame();
-    let (entity, mission) = sim.substrate.entities.get_mut_with_mission(factory).unwrap();
+    let (entity, mission) = sim
+        .substrate
+        .entities
+        .get_mut_with_mission(factory)
+        .unwrap();
     mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(MissionType::Guard),
         suspended: MissionId::NONE,

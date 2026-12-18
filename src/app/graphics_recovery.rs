@@ -270,12 +270,16 @@ impl App {
                 assets,
             )
         });
-        state.renderer = crate::app::renderer_state::RendererState::assemble(
+        let mut renderer = crate::app::renderer_state::RendererState::assemble(
             gpu,
             parts,
             bit_font,
             outcome_banner_art,
         );
+        renderer
+            .unit_frame
+            .recover_images(&mut state.renderer.unit_frame);
+        state.renderer = renderer;
         Self::sync_present_mode(&state.platform, &mut state.renderer.gpu, &state.settings);
         Self::sync_zoom_pass(&state.platform, &mut state.renderer, &state.settings);
 
@@ -341,7 +345,6 @@ impl App {
         frontend.scores.set_score_art(None);
         frontend.scores.set_campaign_score_art(None);
         state.match_state.match_presentation.drop_device_art();
-        state.match_state.observer_stats.drop_device_art();
         if let Some(modules) = state.match_state.ui_modules.as_mut() {
             modules.forget_art();
         }
@@ -497,6 +500,7 @@ impl App {
             theater.extension,
             &theater_name,
             rules,
+            presentation.house_color_map(),
             Some(&theater.iso_palette),
             Some(&theater.unit_palette),
             Some(&theater.tiberium_palette),

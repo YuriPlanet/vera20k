@@ -67,7 +67,7 @@ use crate::sim::dirty_cells::RadarVisibilityMarks;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MinimapCellRadarSource {
     Overlay {
-        overlay_id: u8,
+        overlay_id: crate::rules::overlay_types::OverlayId,
         frame: u8,
         is_tiberium: bool,
         has_cell_anim: bool,
@@ -110,14 +110,13 @@ impl Clone for RadarProjectionScratch<'_> {
     }
 }
 
-/// Each Logic object's radar update (`TechnoClass+0x4A0`), in `logic_order`;
+/// Each object's radar update, in the picture's turn order, with
 /// `None` for an object `frame` does not hold. The pool builds the updates
 /// that cannot reach the Dummy cell; the rest are built here, in order,
 /// through `cells`, the pass's isolated query. The pass may read the live
 /// world (`SimHost::presentation`), so no update stamps its Dummy.
 pub fn logic_order_updates<'a>(
     frame: &impl crate::render::snapshot::SnapshotObjects,
-    logic_order: &[u64],
     local_owner: Option<InternedId>,
     fog: &FogState,
     alliances: &crate::sim::house_diplomacy::HouseAlliances,
@@ -131,6 +130,7 @@ pub fn logic_order_updates<'a>(
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
     conceal_unseen: bool,
 ) -> Vec<Option<RadarObjectUpdate>> {
+    let logic_order = frame.radar_order();
     let prepared = crate::sim::parallel::map_with(
         logic_order,
         RadarProjectionScratch::default(),
@@ -323,7 +323,7 @@ impl MinimapRenderer {
         grid: &TerrainGrid,
         runtime: Option<&crate::sim::runtime::SimRuntime>,
         overlay_data: &[MinimapOverlayDatum],
-        overlay_radar_colors: &HashMap<(u8, u8), [u8; 3]>,
+        overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
         theater_name: &str,
         playfield_bounds: Option<PlayfieldBounds>,
         playfield_revision: u64,
@@ -442,7 +442,7 @@ impl MinimapRenderer {
         grid: &TerrainGrid,
         runtime: Option<&crate::sim::runtime::SimRuntime>,
         overlay_data: &[MinimapOverlayDatum],
-        overlay_radar_colors: &HashMap<(u8, u8), [u8; 3]>,
+        overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
         theater_name: &str,
         playfield_bounds: Option<PlayfieldBounds>,
         playfield_revision: u64,
@@ -583,7 +583,6 @@ impl MinimapRenderer {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         frame: &impl crate::render::snapshot::SnapshotObjects,
-        logic_order: &[u64],
         houses: &crate::sim::houses::Houses,
         house_colors: &HouseColorMap,
         sim_tick: u64,
@@ -596,7 +595,7 @@ impl MinimapRenderer {
         rules: Option<&RuleSet>,
         interner: Option<&crate::sim::intern::StringInterner>,
         overlay_grid: Option<&crate::sim::overlay_grid::OverlayGrid>,
-        overlay_radar_colors: &HashMap<(u8, u8), [u8; 3]>,
+        overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
         resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
         beacons: Option<(
             &crate::render::beacon_art::BeaconArt,
@@ -705,7 +704,6 @@ impl MinimapRenderer {
         }
         let updates = logic_order_updates(
             frame,
-            logic_order,
             local_owner,
             fog,
             alliances,
@@ -785,13 +783,16 @@ impl MinimapRenderer {
                     // Radar655F48 asks the disguise's house, and with it
                     // whether the owner allies the observer, only of a
                     // disguised object.
+                    // In an observer view (full visibility with no player
+                    // owner), show disguised units in their real owner's color.
                     let owner_allied_with_observer = disguised
-                        && local_owner.is_some_and(|observer| {
-                            entity.owner() == observer
-                                || interner.is_some_and(|interner| {
-                                    alliances.is_allied(interner, entity.owner(), observer)
-                                })
-                        });
+                        && ((full_visibility && local_owner.is_none())
+                            || local_owner.is_some_and(|observer| {
+                                entity.owner() == observer
+                                    || interner.is_some_and(|interner| {
+                                        alliances.is_allied(interner, entity.owner(), observer)
+                                    })
+                            }));
                     let color = radar_entity_owner_color(
                         entity,
                         interner,

@@ -18,7 +18,6 @@ use crate::sim::ext_modules::module_target_before;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
-use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::infantry_action::infantry_target_change_action;
 use crate::sim::movement::infantry_destination_inputs_available;
 use crate::sim::movement::infantry_setter_receiver;
@@ -400,6 +399,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             building_admits_target(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
+                &sim.substrate.spawn_managers,
                 &sim.bombs,
                 &sim.substrate.voxel_anims,
                 &sim.interner,
@@ -417,17 +417,15 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                 self.rules,
             )
         });
-        let changes = sim
-            .substrate
-            .entities
-            .attack_target_of(prepared.receiver)
-            != requested;
+        let changes = sim.substrate.entities.attack_target_of(prepared.receiver) != requested;
         // Infantry51B20E..51B24F clears its firing latch and requests an
         // unforced idle action BEFORE Techno6FCDB0 reads/writes TarCom. The
         // current Doing must survive until Do_Action tests interruptibility.
         // What a Do_Action it ran left is applied when it returns, with
         // effects of its own as before; a receiver it refuses leaves the
-        // queue to the caller's own drain.
+        // queue to the caller's own drain. The Phobos FireOnce hook inside
+        // that path is reached only after Infantry51B1FB sees a changed
+        // target, so an unchanged null target leaves its flag untouched.
         if changes
             && infantry_target_change_action(
                 sim.playfield_bounds(),
@@ -450,6 +448,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                 &sim.trigger_runtime,
                 prepared.receiver,
                 self.rules,
+                requested.is_none(),
             )
         {
             sim.apply_call_follow_ups(self.rules, &mut crate::sim::world::FrameEffects::default());
@@ -646,33 +645,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             return true;
         }
         if requested.is_none() {
-            assign_null_destination(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                sim.object_placement_scope_depth(),
-                &mut sim.substrate,
-                &mut sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.debug_tools,
-                &mut sim.scenario_rng,
-                &sim.fog,
-                &sim.house_alliances,
-                &mut sim.lifecycle_test_events,
-                &mut sim.sound_events,
-                &*sim.team_script_vm,
-                &sim.houses,
-                sim.map.zone_grid.as_ref(),
-                &sim.map.path_grid,
-                &sim.map.resolved_terrain,
-                &sim.map.shared_cell_dummy,
-                sim.map.overlay_grid.as_ref(),
-                &sim.ares_firestorm,
-                &sim.ares_tunnels,
-                &sim.trigger_runtime,
-                prepared.receiver,
-                self.rules,
-            );
+            sim.assign_null_destination(prepared.receiver, self.rules);
             sim.apply_call_follow_ups(self.rules, &mut self.frame_effects);
             return true;
         }
@@ -842,7 +815,7 @@ pub fn assign_target_commits(
             if let Some((target, core)) = entities.get_with_core(id) {
                 core.status().is_object_alive()
                     && core.health().current() != 0
-                    && !target.sinking.is_active()
+                    && !target.sinking().is_active()
                     && !(target.category() == crate::map::entities::EntityCategory::Infantry
                         && target.mission_leaf.as_infantry().is_some_and(|leaf| {
                             crate::sim::movement::infantry_action::in_death_sequence(leaf.doing())
@@ -887,7 +860,7 @@ pub(crate) fn assign_target_stored(
         && object.category() != crate::map::entities::EntityCategory::Structure
         && let Some(bunker) = object.bunker.link().installed_in()
         && let Some(actor) = entities.get(receiver)
-        && (actor.temporal.has_link()
+        && (actor.temporal().has_link()
             || types.is_some_and(|(rules, interner)| {
                 interner
                     .object_type_in_category(actor.type_ref(), actor.category().into(), rules)
@@ -1192,10 +1165,7 @@ impl ConcreteMissionEffects for RecordingConcreteMissionEffects {
             } => destination == requested,
             ConcreteSetterRequest::Target { .. } => false,
         });
-        let installed_target = sim
-            .substrate
-            .entities
-            .attack_target_of(prepared.receiver);
+        let installed_target = sim.substrate.entities.attack_target_of(prepared.receiver);
         let (entity, mission) = sim
             .substrate
             .entities

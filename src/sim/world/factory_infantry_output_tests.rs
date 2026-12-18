@@ -36,7 +36,7 @@ use crate::sim::world::command_schedule::issue_local_command;
 use crate::sim::world::command_schedule::pending_command_snapshot;
 use crate::sim::world::command_schedule::take_due_commands;
 use crate::sim::world::move_cell_input::cell_click_destination;
-use crate::sim::world::object_entry::foot_can_enter;
+
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
@@ -436,7 +436,9 @@ fn ground_command_fixture(
             .set_cell_entry_blocked_for_test(state["entry_blocked"] != 0);
     }
     if let Some(context) = context {
-        actor.berserk.set_active_for_test(context["berserk"] != 0);
+        actor
+            .berserk_mut()
+            .set_active_for_test(context["berserk"] != 0);
     }
     *actor_hot.stage_mut() = StageClass::from_native_fixture(
         state["stage_words"][0].as_i64().unwrap() as i32,
@@ -583,7 +585,7 @@ fn ground_command_fixture(
         assert_eq!(target_status.cell_marked(), ambient["marked"] != 0);
         assert_eq!(target_status.on_bridge(), ambient["on_bridge"] != 0);
         assert_eq!(
-            target_actor.seldom.in_logic_vector.is_member(),
+            sim.in_logic_vector(target_actor.stable_id()),
             ambient["logic_registered"] != 0
         );
         assert_eq!(
@@ -1256,7 +1258,9 @@ fn initialized_gi_move_clears_original_archive_before_destination() {
         sim.object_placement_scope_depth(),
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities, &sim.substrate.slave_managers,
+        &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
+        &sim.substrate.slave_managers,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
@@ -1329,29 +1333,10 @@ fn initialized_gi_findpath_redirects_match_original_class_returns() {
             .as_ref()
             .unwrap()
             .native_cell_identity((xy.0.try_into().unwrap(), xy.1.try_into().unwrap()));
-        let answer = foot_can_enter(
-            sim.playfield_bounds(),
-            sim.object_placement_scope_depth(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities, &sim.substrate.slave_managers,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.fog,
-            &sim.house_alliances,
-            &*sim.team_script_vm,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.ares_firestorm,
-            id,
-            cell,
-            InfantryEntryArgs::REPAIR,
-            &rules,
-        )
-        .unwrap();
+        let answer = sim
+            .entry_reads(&rules)
+            .foot_can_enter(id, cell, InfantryEntryArgs::REPAIR)
+            .unwrap();
         let native_entry = calls
             .iter()
             .find(|call| call["kind"] == "GI_CanEnter")
@@ -1407,7 +1392,9 @@ fn initialized_gi_non_deployer_input_reaches_original_class_refusal() {
         sim.object_placement_scope_depth(),
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities, &sim.substrate.slave_managers,
+        &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
+        &sim.substrate.slave_managers,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
@@ -1936,7 +1923,7 @@ fn joined_two_paid_gi(route: OutputRoute) {
             if view.complete_object().is_some() && progress.completed_frame.is_none() {
                 progress.completed_frame = Some(frame);
                 let (entity, status) = sim.substrate.entities.get_with_status(held).unwrap();
-                assert!(status.in_limbo() && !entity.seldom.in_logic_vector.is_member());
+                assert!(status.in_limbo() && !sim.in_logic_vector(entity.stable_id()));
                 assert!(
                     !pending_command_snapshot(&sim.substrate.entities, &sim.session, &sim.houses, &sim.pending_commands, &sim.local_commands).iter().any(|command| {
                         matches!(&command.payload, Command::SynchronizedRecord { record } if crate::sim::command::PlaceRecord::decode(record).is_some())
@@ -1949,13 +1936,13 @@ fn joined_two_paid_gi(route: OutputRoute) {
             let (entity, entity_hot) = sim.substrate.entities.get_with_hot(progress.id).unwrap();
             let status = entity_hot.status();
             if status.in_limbo() {
-                assert!(!entity.seldom.in_logic_vector.is_member() && !status.cell_marked());
+                assert!(!sim.in_logic_vector(entity.stable_id()) && !status.cell_marked());
                 continue;
             }
             let golden = &native_products[index];
             let state = local_state(&sim, progress.id);
             let context = format!("{route:?} GI[{index}]={} frame={frame}", progress.id);
-            assert!(status.cell_marked() && entity.seldom.in_logic_vector.is_member());
+            assert!(status.cell_marked() && sim.in_logic_vector(entity.stable_id()));
             assert!(sim.substrate.occupancy.contains_entity(
                 entity.position.rx(),
                 entity.position.ry(),

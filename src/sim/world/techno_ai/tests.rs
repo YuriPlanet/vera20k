@@ -27,9 +27,6 @@ use crate::sim::world::sim_construction::resolve_rule_animation_lists;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_frame_upkeep::prepare_unit_voice_visits;
 use crate::sim::world::sim_frame_upkeep::record_unit_voice_visit;
-use crate::sim::world::sim_navigation_rebuild::rebuild_logic_membership;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 
 /// Build a test entity of a specific category (`test_default` makes a Unit).
 fn entity_of(id: u64, category: EntityCategory) -> GameEntity {
@@ -149,7 +146,11 @@ fn rocking_tipover_uses_real_c4_receiver_before_the_alive_guard() {
         "vel_forwards": word("forward_velocity_bits"),
     }))
     .unwrap();
-    sim.substrate.entities.get_mut(victim).unwrap().rocking = Some(Box::new(prior));
+    sim.substrate
+        .entities
+        .get_mut(victim)
+        .unwrap()
+        .set_rocking(Some(prior));
     sim.object_ai_visit_one(victim, Some(&rules), &mut ObjectAiCtx::default());
     assert!(
         sim.substrate
@@ -188,8 +189,7 @@ fn rocking_crash_birth_respects_the_victims_live_logic_slot() {
                     .entities
                     .get(victim)
                     .unwrap()
-                    .rocking
-                    .as_deref()
+                    .rocking()
                     .unwrap();
                 rates = Some((rocking.vel_sideways(), rocking.vel_forwards()));
             }
@@ -202,8 +202,7 @@ fn rocking_crash_birth_respects_the_victims_live_logic_slot() {
             .entities
             .get(victim)
             .unwrap()
-            .rocking
-            .as_deref()
+            .rocking()
             .unwrap();
         let expected = if earlier {
             rates
@@ -223,8 +222,7 @@ fn rocking_crash_birth_respects_the_victims_live_logic_slot() {
             .entities
             .get(victim)
             .unwrap()
-            .rocking
-            .as_deref()
+            .rocking()
             .unwrap();
         assert_eq!(
             (rocking.angle_sideways(), rocking.angle_forwards()),
@@ -242,7 +240,11 @@ fn rocking_skips_unloaded_temporal_tube_and_limbo_entries() {
         let (mut sim, mut rules, _, victim) = rocking_phase_fixture();
         let mut rocking = RockingState::default();
         rocking.set_angle_sideways(SimFixed::lit("0.1"));
-        sim.substrate.entities.get_mut(victim).unwrap().rocking = Some(Box::new(rocking));
+        sim.substrate
+            .entities
+            .get_mut(victim)
+            .unwrap()
+            .set_rocking(Some(rocking));
         match gate {
             "unloaded" => {
                 // Replacing ART invalidates the previously supplied model.
@@ -270,15 +272,15 @@ fn rocking_skips_unloaded_temporal_tube_and_limbo_entries() {
                     .entities
                     .get_mut(victim)
                     .unwrap()
-                    .low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
-                    TubeId(0),
-                    0,
-                    DriveCoord {
-                        x: 9 * 256 + 128,
-                        y: 5 * 256 + 128,
-                        z: 0,
-                    },
-                )));
+                    .set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
+                        TubeId(0),
+                        0,
+                        DriveCoord {
+                            x: 9 * 256 + 128,
+                            y: 5 * 256 + 128,
+                            z: 0,
+                        },
+                    )));
             }
             "limbo" => {
                 sim.techno_limbo_with_context(victim, super::super::UninitContext::new(&rules));
@@ -301,8 +303,7 @@ fn rocking_skips_unloaded_temporal_tube_and_limbo_entries() {
                 .entities
                 .get(victim)
                 .unwrap()
-                .rocking
-                .as_ref()
+                .rocking()
                 .unwrap()
                 .angle_sideways(),
             SimFixed::lit("0.1"),
@@ -597,8 +598,8 @@ fn a_berserk_object_calms_down_when_its_time_runs_out() {
         hot.mission_mut().apply_test_fixture(fixture);
         hot.attack_target_mut()
             .set_for_test(Some(TargetKind::Entity(2)));
-        actor.berserk.set_active_for_test(true);
-        actor.berserk.set_timer_for_test(2);
+        actor.berserk_mut().set_active_for_test(true);
+        actor.berserk_mut().set_timer_for_test(2);
         let step = |sim: &mut Simulation| {
             berserk_step(
                 &mut sim.substrate.entities,
@@ -618,8 +619,8 @@ fn a_berserk_object_calms_down_when_its_time_runs_out() {
             sim.apply_call_follow_ups_for_test(&rules);
             let (actor, actor_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
             (
-                actor.berserk.is_active(),
-                actor.berserk.timer(),
+                actor.berserk().is_active(),
+                actor.berserk().timer(),
                 actor_hot.attack_target().target().is_some(),
                 actor_hot.mission().queued().known(),
             )
@@ -673,8 +674,8 @@ fn a_module_driven_berserk_object_calms_down_into_guard() {
         let (actor, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
         let fixture = fixture_with_current(&hot.mission(), MissionType::Move);
         hot.mission_mut().apply_test_fixture(fixture);
-        actor.berserk.set_active_for_test(true);
-        actor.berserk.set_timer_for_test(1);
+        actor.berserk_mut().set_active_for_test(true);
+        actor.berserk_mut().set_timer_for_test(1);
         berserk_step(
             &mut sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
@@ -692,7 +693,7 @@ fn a_module_driven_berserk_object_calms_down_into_guard() {
         );
         sim.apply_call_follow_ups_for_test(&rules);
         let (actor, actor_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
-        assert!(!actor.berserk.is_active(), "claim {claim:#b}");
+        assert!(!actor.berserk().is_active(), "claim {claim:#b}");
         assert_eq!(
             actor_hot.mission().queued().known(),
             Some(calm),
@@ -842,7 +843,11 @@ fn move_arrival_drops_the_vehicle_target_and_queues_guard() {
 
     sim.object_ai_visit_one(1, Some(&rules), &mut ObjectAiCtx::default());
 
-    let (entity, hot) = sim.substrate.entities.get_with_hot(1).expect("fixture entity");
+    let (entity, hot) = sim
+        .substrate
+        .entities
+        .get_with_hot(1)
+        .expect("fixture entity");
     assert_eq!(
         hot.mission().queued(),
         MissionId::from_known(MissionType::Guard)
@@ -957,22 +962,14 @@ fn insert_interned_walker(
     );
     e.mission_leaf = crate::sim::mission::leaf::MissionLeafState::infantry_raw_for_test(0, -1);
     entities.insert_with_hot_for_test(e, e_hot);
-    register_in_logic(logic, entities, id);
+    logic
+        .try_push_for_test(id, ObjectKind::Entity)
+        .expect("logic slot");
 }
 
 /// The post-movement checkpoint walks the logic scheduler, not the entity
 /// store, so a fixture entity has to be a scheduler member or the walk skips
 /// it and every assertion passes vacuously.
-fn register_in_logic(logic: &mut LogicVector, entities: &mut EntityStore, id: u64) {
-    logic.try_push(id, ObjectKind::Entity).expect("logic slot");
-    entities
-        .get_mut(id)
-        .expect("fixture entity")
-        .seldom
-        .in_logic_vector
-        .set_for_test(true);
-}
-
 #[test]
 fn host_promotes_before_the_shared_native_mission_counter() {
     // Original Unit736473 Commence -> Foot/Techno ->6FA64E increments C4.
@@ -1125,14 +1122,7 @@ fn save_load_round_trip_trusts_serialized_mission() {
             fixture.ai_counter = 9;
         },
     );
-    set_logic_order_for_test(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        vec![1],
-    );
+    sim.set_logic_order_for_test(vec![1]);
     // Native in-scenario load resets Scenario RNG; isolate MissionCom
     // persistence by comparing against that same post-load baseline.
     sim.scenario_rng = crate::sim::rng::SimRng::new(0);
@@ -1140,13 +1130,7 @@ fn save_load_round_trip_trusts_serialized_mission() {
 
     let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
     let mut restored = GameSnapshot::load(&bytes).expect("load").sim;
-    rebuild_logic_membership(
-        &mut restored.substrate,
-        &mut restored.terrain_objects,
-        &mut restored.projectiles,
-        &mut restored.waves,
-        restored.map.smudge_grid.as_ref(),
-    ); // the real post-deserialize step
+    restored.bind_turn_kinds(); // the real post-deserialize step
     assert_eq!(
         restored.state_hash(),
         hash_before,

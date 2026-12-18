@@ -9,7 +9,6 @@
 //! Every item here is re-exported at its original `crate::sim::...` path so
 //! higher simulation modules keep their existing module boundaries.
 
-use std::collections::VecDeque;
 
 use crate::map::bridge_facts::MODELED_CELLCLASS_BRIDGE_FLAG_MASK;
 use crate::map::cell_index::{CellGrid, NativeCellIdentity, packed_cell_coord};
@@ -173,14 +172,14 @@ fn any_wall_overlay(
     npatch: Option<&GeneralBuildingTypes>,
 ) -> bool {
     if let Some(npatch) = npatch
-        && u8::try_from(stored)
+        && crate::rules::overlay_types::OverlayId::try_from(stored)
             .ok()
             .is_some_and(|id| npatch.is_wall_overlay(id))
     {
         return true;
     }
     if ares && let Some(overlays) = overlays {
-        return u8::try_from(stored)
+        return crate::rules::overlay_types::OverlayId::try_from(stored)
             .ok()
             .and_then(|id| overlays.flags(id))
             .is_some_and(|flags| flags.wall);
@@ -284,9 +283,7 @@ impl CellRef<'_> {
     #[inline]
     pub fn bridge_flags_0x1180(&self) -> u32 {
         match self {
-            CellRef::Real(cell) => {
-                cell.bridge_facts.raw_flags & MODELED_CELLCLASS_BRIDGE_FLAG_MASK
-            }
+            CellRef::Real(cell) => cell.bridge_facts.raw_flags & MODELED_CELLCLASS_BRIDGE_FLAG_MASK,
             CellRef::Dummy { cell } => cell.bridge_flags_0x1180(),
         }
     }
@@ -374,10 +371,7 @@ pub fn get_cellclass_fallback<'a>(
 
 /// The view of one identity a Map lookup returned through `query`.
 #[inline]
-pub fn native_cell_ref<'a>(
-    query: &NativeCellQuery<'a>,
-    cell: NativeCellIdentity,
-) -> CellRef<'a> {
+pub fn native_cell_ref<'a>(query: &NativeCellQuery<'a>, cell: NativeCellIdentity) -> CellRef<'a> {
     match cell {
         NativeCellIdentity::Real(index) => CellRef::Real(&query.terrain().cells()[index]),
         NativeCellIdentity::Dummy => CellRef::Dummy {
@@ -545,6 +539,22 @@ pub fn clamp_cell_to_playfield<'a>(
     }
 }
 
+/// Forced-mode-one signed-lepton wrapper for the playfield check, through an
+/// optional caller-supplied cell query (`None` uses the canonical world query).
+#[inline]
+pub fn cell_is_in_playfield_leptons_in_query(
+    coord: (i32, i32, i32),
+    bounds: Option<PlayfieldBounds>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    query: Option<&NativeCellQuery<'_>>,
+) -> bool {
+    let cell = (
+        lepton_to_packed_cell_component(coord.0),
+        lepton_to_packed_cell_component(coord.1),
+    );
+    cell_is_in_playfield_height_aware_in_query(cell, bounds, terrain, query)
+}
+
 /// Forced-mode-one signed-lepton wrapper from `MapClass::IsCoordInPlayfield @ 0x005785F0`.
 #[inline]
 pub fn cell_is_in_playfield_leptons(
@@ -552,11 +562,7 @@ pub fn cell_is_in_playfield_leptons(
     bounds: Option<PlayfieldBounds>,
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> bool {
-    let cell = (
-        lepton_to_packed_cell_component(coord.0),
-        lepton_to_packed_cell_component(coord.1),
-    );
-    cell_is_in_playfield_height_aware(cell, bounds, terrain)
+    cell_is_in_playfield_leptons_in_query(coord, bounds, terrain, None)
 }
 
 /// Retained live high-bridge Z for a caller that already resolved its Cell.
@@ -763,55 +769,6 @@ impl NativeStartBounds {
             rx.clamp(i32::from(self.min_rx), i32::from(self.max_rx())) as u16,
             ry.clamp(i32::from(self.min_ry), i32::from(self.max_ry())) as u16,
         )
-    }
-}
-
-/// Derived bounded journal for movement's cached neighbor-count sum.
-/// Readers that fall behind rebuild from the retained plane; no simulation
-/// decision reads this journal.
-#[derive(Debug, Default, Clone)]
-pub struct NeighborCountChanges {
-    revision: u64,
-    entries: VecDeque<(usize, u8)>,
-}
-
-impl NeighborCountChanges {
-    #[inline]
-    pub fn revision(&self) -> u64 {
-        self.revision
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_revision_for_test(&mut self, revision: u64) {
-        self.revision = revision;
-    }
-
-    /// Returns false on revision rollover so the owner can invalidate cache keys.
-    #[inline]
-    pub fn record(&mut self, index: usize, add: bool) -> bool {
-        let continued = self.revision != u64::MAX;
-        if !continued {
-            self.revision = 0;
-            self.entries.clear();
-        }
-        self.revision += 1;
-        if self.entries.len() == 4096 {
-            self.entries.pop_front();
-        }
-        self.entries
-            .push_back((index, if add { 1 } else { u8::MAX }));
-        continued
-    }
-
-    #[inline]
-    pub fn since(&self, revision: u64) -> Option<impl Iterator<Item = (usize, u8)> + '_> {
-        let count = usize::try_from(self.revision.checked_sub(revision)?).ok()?;
-        (count <= self.entries.len()).then(|| {
-            self.entries
-                .iter()
-                .skip(self.entries.len() - count)
-                .copied()
-        })
     }
 }
 

@@ -176,7 +176,7 @@ fn native_jumpjet_unit_shadow_low_flight_mask_offsets() {
         let mut sprite = render(&vxl, Some(&hva), &unit_shadow_params(caller), 0, true).unwrap();
         if caller["body_mask_present"].as_bool().unwrap() {
             let fractional_center =
-                center(&vxl, Some(&hva), &unit_shadow_params(caller), 0, true).unwrap();
+                center(&vxl, Some(&hva), &unit_shadow_params(caller), 0, 0.5).unwrap();
             let sample_offset = body_sample_offset(
                 fractional_center,
                 std::array::from_fn(|i| {
@@ -288,7 +288,7 @@ fn tumbling_piece_shadow_matches_original_execution() {
             .collect();
         let matrix =
             super::super::hva_to_mat4(&std::array::from_fn(|i| f32::from_bits(bits[i])), 1.0);
-        let sprite = render_matrix(&vxl, matrix, 0, false).unwrap();
+        let sprite = render_matrix(&vxl, matrix, 0, 1.0).unwrap();
         check(
             &sprite,
             shadow,
@@ -367,4 +367,218 @@ fn stock_shadow_geometry_and_native_composed_body_masks() {
     }
     assert_eq!(compared, 80);
     eprintln!("native stock shadow stencil/crop: 64 unmasked + 16 actual native body masks passed");
+}
+
+fn plain_sprite(offset: [f32; 2], width: u32, height: u32, marked: &[(u32, u32)]) -> VxlSprite {
+    let mut palette_indices = vec![0u8; (width * height) as usize];
+    for (x, y) in marked {
+        palette_indices[(y * width + x) as usize] = 1;
+    }
+    VxlSprite {
+        palette_indices,
+        depth: Vec::new(),
+        width,
+        height,
+        offset_x: offset[0],
+        offset_y: offset[1],
+        hd: None,
+    }
+}
+
+/// Phobos `ShadowIndices=` composes every listed section's stencil into one
+/// sprite over the union of their crops.
+#[test]
+fn shadow_sections_compose_the_union_of_their_crops() {
+    let left = plain_sprite([10.0, 20.0], 3, 2, &[(0, 0), (2, 1)]);
+    let right = plain_sprite([12.0, 18.0], 2, 4, &[(1, 0), (0, 3)]);
+    let composed = compose(left, right);
+    assert_eq!(
+        [
+            composed.offset_x as i32,
+            composed.offset_y as i32,
+            composed.width as i32,
+            composed.height as i32
+        ],
+        [10, 18, 4, 4]
+    );
+    let mark = |x: i32, y: i32| {
+        composed.palette_indices
+            [((y - 18) as usize) * (composed.width as usize) + (x - 10) as usize]
+    };
+    // The left sprite's marks, shifted into the union's origin.
+    assert_eq!(mark(10, 20), 1);
+    assert_eq!(mark(12, 21), 1);
+    // The right sprite's marks.
+    assert_eq!(mark(13, 18), 1);
+    // Untouched pixels stay transparent.
+    assert_eq!(mark(11, 18), 0);
+    assert!(composed.depth.is_empty(), "stencils carry no depth buffer");
+}
+
+#[test]
+fn distant_shadow_sections_cannot_exceed_the_stencil_buffer() {
+    let point = |x, y| plain_sprite([x, y], 1, 1, &[(0, 0)]);
+    let full = compose(point(0.0, 0.0), point(255.0, 255.0));
+    assert_eq!((full.width, full.height), (256, 256));
+    for (x, y) in [(256.0, 0.0), (0.0, -256.0), (i32::MAX as f32, 0.0)] {
+        let kept = compose(point(0.0, 0.0), point(x, y));
+        assert_eq!((kept.width, kept.height), (1, 1));
+        assert_eq!((kept.offset_x, kept.offset_y), (0.0, 0.0));
+        assert_eq!(kept.palette_indices, [1]);
+    }
+}
+
+#[test]
+fn one_section_renders_exactly_the_stock_shadow() {
+    let fixture: Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/voxel_oracle/shadow_fixtures.json",
+    ))
+    .unwrap();
+    let vxl = VxlFile::from_bytes(&bytes(fixture["vxl"].as_str().unwrap())).unwrap();
+    let hva = HvaFile::from_bytes(&bytes(fixture["hva"].as_str().unwrap())).unwrap();
+    let params = VxlRenderParams {
+        facing: 64,
+        ..Default::default()
+    };
+    let stock = render(&vxl, Some(&hva), &params, 0, false).unwrap();
+    let sections =
+        render_sections(&vxl, Some(&hva), &params, &[ShadowSection::single(0)], 1.0).unwrap();
+    assert_eq!(stock.palette_indices, sections.palette_indices);
+    assert_eq!(
+        [
+            stock.offset_x,
+            stock.offset_y,
+            stock.width as f32,
+            stock.height as f32
+        ],
+        [
+            sections.offset_x,
+            sections.offset_y,
+            sections.width as f32,
+            sections.height as f32
+        ]
+    );
+    // `AirShadowBaseScale=` submits its own viewer scale; the stock halving
+    // is the same multiplication with 0.5.
+    let halved = render(&vxl, Some(&hva), &params, 0, true).unwrap();
+    let scaled =
+        render_sections(&vxl, Some(&hva), &params, &[ShadowSection::single(0)], 0.5).unwrap();
+    assert_eq!(halved.palette_indices, scaled.palette_indices);
+    assert!(halved.width < stock.width, "the half viewer crops smaller");
+}
+
+/// `ShadowIndices.Frame=` reaches the HVA lookup: a frame the HVA does not
+/// hold draws nothing, while the body's own frame does.
+#[test]
+fn a_section_frame_selects_the_hva_transform() {
+    let fixture: Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/voxel_oracle/shadow_fixtures.json",
+    ))
+    .unwrap();
+    let vxl = VxlFile::from_bytes(&bytes(fixture["vxl"].as_str().unwrap())).unwrap();
+    let hva = HvaFile::from_bytes(&bytes(fixture["hva"].as_str().unwrap())).unwrap();
+    assert_eq!(hva.frame_count, 1);
+    let params = VxlRenderParams::default();
+    assert!(
+        render_sections(
+            &vxl,
+            Some(&hva),
+            &params,
+            &[ShadowSection {
+                index: 0,
+                frame: Some(0),
+            }],
+            1.0,
+        )
+        .is_some()
+    );
+    assert!(
+        render_sections(
+            &vxl,
+            Some(&hva),
+            &params,
+            &[ShadowSection {
+                index: 0,
+                frame: Some(1),
+            }],
+            1.0,
+        )
+        .is_none()
+    );
+    // `ShadowIndices.Frame=-1` is `None`: it samples the frame the shadow is
+    // drawn for, so the params' frame reaches the HVA lookup too.
+    let body_frame = VxlRenderParams { frame: 1, ..params };
+    assert!(
+        render_sections(
+            &vxl,
+            Some(&hva),
+            &body_frame,
+            &[ShadowSection {
+                index: 0,
+                frame: None,
+            }],
+            1.0,
+        )
+        .is_none(),
+        "a -1 frame follows the drawn frame into the HVA"
+    );
+    assert!(
+        render_sections(
+            &vxl,
+            Some(&hva),
+            &params,
+            &[ShadowSection {
+                index: 0,
+                frame: None,
+            }],
+            1.0,
+        )
+        .is_some(),
+        "frame zero exists, so the default resolves"
+    );
+}
+
+/// A mod's `ShadowIndices=` can name a section the VXL does not have; that
+/// entry draws nothing without erasing the shadows the other entries give.
+#[test]
+fn a_missing_section_does_not_erase_the_others() {
+    let fixture: Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/voxel_oracle/shadow_fixtures.json",
+    ))
+    .unwrap();
+    let vxl = VxlFile::from_bytes(&bytes(fixture["vxl"].as_str().unwrap())).unwrap();
+    let hva = HvaFile::from_bytes(&bytes(fixture["hva"].as_str().unwrap())).unwrap();
+    let params = VxlRenderParams {
+        facing: 64,
+        ..Default::default()
+    };
+    let only =
+        render_sections(&vxl, Some(&hva), &params, &[ShadowSection::single(0)], 1.0).unwrap();
+    let with_missing = render_sections(
+        &vxl,
+        Some(&hva),
+        &params,
+        &[ShadowSection::single(0), ShadowSection::single(9)],
+        1.0,
+    )
+    .unwrap();
+    assert_eq!(only.palette_indices, with_missing.palette_indices);
+    assert_eq!(
+        [
+            only.offset_x,
+            only.offset_y,
+            only.width as f32,
+            only.height as f32
+        ],
+        [
+            with_missing.offset_x,
+            with_missing.offset_y,
+            with_missing.width as f32,
+            with_missing.height as f32
+        ]
+    );
+    assert!(
+        render_sections(&vxl, Some(&hva), &params, &[ShadowSection::single(9)], 1.0,).is_none(),
+        "a list of nothing but missing sections has no shadow"
+    );
 }

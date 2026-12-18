@@ -157,8 +157,7 @@ impl PreparedSavedLocalView {
         // The foundation latch (+0x1174/+0x1181) is in the same Display body.
         input.foundation_latch = FoundationLatch::from_saved(modes.foundation);
         let (order, pending, follow) = self.saved.into_local_input();
-        input.selection_order = order;
-        input.selection_order_pending = pending;
+        input.replace_selection_order(order, pending);
         input.follow_target = follow;
         // ClearScene685640 and PostLoad6851D2 call734210, which resets the
         // last team slot to -1 and rewinds both click clocks. None has the
@@ -173,57 +172,17 @@ impl PreparedSavedLocalView {
     }
 }
 
-/// Closed client owner for the battlefield band-box drag state, keeping
-/// `crate::sim::selection::SelectionState` behind private fields on
-/// `MatchInputState`.
-#[derive(Debug, Default)]
-pub struct BandBoxState {
-    inner: crate::sim::selection::SelectionState,
-}
+#[path = "band_box.rs"]
+mod band_box;
+pub use band_box::{BandBoxState, SelectAction};
 
-impl BandBoxState {
-    pub fn new() -> Self {
-        Self {
-            inner: crate::sim::selection::SelectionState::new(),
-        }
-    }
-
-    pub fn begin_drag(&mut self, x: f32, y: f32) {
-        self.inner.begin_drag(x, y);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn update_drag(&mut self, x: f32, y: f32) {
-        self.inner.update_drag(x, y);
-    }
-
-    pub fn update_drag_clamped(&mut self, live_x: f32, live_y: f32, clamped: (f32, f32)) {
-        self.inner.update_drag(live_x, live_y);
-        if self.inner.is_band_box_active() {
-            self.inner.drag_current = Some(clamped);
-        }
-    }
-
-    pub fn end_drag(&mut self, x: f32, y: f32) -> crate::sim::selection::SelectAction {
-        self.inner.end_drag(x, y)
-    }
-
-    pub fn cancel_drag(&mut self) {
-        self.inner.cancel_drag();
-    }
-
-    pub fn is_band_box_active(&self) -> bool {
-        self.inner.is_band_box_active()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn is_dragging(&self) -> bool {
-        self.inner.is_dragging()
-    }
-
-    pub fn drag_rect(&self) -> Option<(f32, f32, f32, f32)> {
-        self.inner.drag_rect()
-    }
+/// Only a reconciliation can certify an order for a specific world.
+/// A pending click takes priority over membership from the last tick.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SelectionStatus {
+    Unchecked,
+    Pending,
+    Current { revision: u64, rules: Option<u64> },
 }
 
 pub struct MatchInputState {
@@ -249,14 +208,9 @@ pub struct MatchInputState {
     camera_y: f32,
     /// Camera-owned requests awaiting Tactical__AI's next single commit.
     pending_camera_scroll: crate::app::input::camera::PendingCameraScroll,
-    /// Current zoom level for the game viewport. 1.0 = native pixel scale,
-    /// above 1.0 = zoomed in (world appears larger), below 1.0 = zoomed out
-    /// (see more map). Animated each frame toward `zoom_target`.
-    zoom_level: f32,
-    /// Target zoom level — mouse wheel sets this; `zoom_level` eases toward it.
-    zoom_target: f32,
-    /// Lower zoom floor for a whole-map video. Only `--features video` sets
-    /// it; the game's wheel range keeps its native 0.5 floor.
+    /// Local camera only. A saved view restores its distance at rest.
+    zoom: crate::app::input::camera::ZoomMotion,
+    /// Lower zoom floor for a whole-map video.
     #[cfg(feature = "video")]
     zoom_floor_override: Option<f32>,
     /// World-space anchor point for zoom animation. The camera adjusts each frame
@@ -340,11 +294,7 @@ pub struct MatchInputState {
     /// Player-side `g_CurrentObjects` order. Selection commands update this
     /// immediately; the post-sim reconciliation removes lifecycle departures.
     selection_order: Vec<u64>,
-    /// A queued selection command has not yet reached the simulation tick.
-    selection_order_pending: bool,
-    /// The ledger as the last frame's reconciliation committed it; the
-    /// per-draw read trusts it while it holds.
-    selection_committed: Option<crate::app::input::dispatch::CommittedSelection>,
+    selection_status: SelectionStatus,
     /// Existing selection paths speak by default; held TypeSelect batches
     /// temporarily suppress and restore this latch.
     selection_voice_enabled: bool,
@@ -658,18 +608,6 @@ impl MatchInputState {
         (&mut self.planning, &mut self.selection_state)
     }
 
-    pub fn selection_committed(
-        &self,
-    ) -> Option<&crate::app::input::dispatch::CommittedSelection> {
-        self.selection_committed.as_ref()
-    }
-
-    pub fn selection_committed_slot_mut(
-        &mut self,
-    ) -> &mut Option<crate::app::input::dispatch::CommittedSelection> {
-        &mut self.selection_committed
-    }
-
     pub fn build_repeat(&self) -> &crate::app::input::build_repeat::BuildRepeat {
         &self.build_repeat
     }
@@ -844,6 +782,11 @@ impl MatchInputState {
     /// window's elsewhere.
     pub fn cursor_position(&self) -> (f32, f32) {
         (self.cursor_x, self.cursor_y)
+    }
+
+    /// Composition pixels per source pixel in the cursor's current frame.
+    pub(super) fn cursor_frame_scale(&self) -> f32 {
+        self.cursor_zoom.map_or(1.0, ZoomGeometry::scale)
     }
 
     /// The pointer in window pixels, where the status cards paint even over
@@ -1221,24 +1164,27 @@ impl MatchInputState {
     }
 
     pub fn zoom_level(&self) -> f32 {
-        self.zoom_level
+        self.zoom.level()
     }
 
     pub fn zoom_target(&self) -> f32 {
-        self.zoom_target
+        self.zoom.target()
+    }
+
+    pub(super) fn zoom_mut(&mut self) -> &mut crate::app::input::camera::ZoomMotion {
+        &mut self.zoom
     }
 
     pub fn set_zoom_level(&mut self, level: f32) {
-        self.zoom_level = level;
+        self.zoom.set_level(level);
     }
 
     pub fn set_zoom_target(&mut self, target: f32) {
-        self.zoom_target = target;
+        self.zoom.set_target(target);
     }
 
     pub fn set_zoom_immediate(&mut self, level: f32) {
-        self.zoom_level = level;
-        self.zoom_target = level;
+        self.zoom = crate::app::input::camera::ZoomMotion::new(level);
     }
 
     pub fn zoom_anchor_world(&self) -> [f32; 2] {
@@ -1339,21 +1285,40 @@ impl MatchInputState {
     }
 
     pub fn selection_order_pending(&self) -> bool {
-        self.selection_order_pending
+        self.selection_status == SelectionStatus::Pending
+    }
+
+    pub(super) fn selection_order_is_current(&self, revision: u64, rules: Option<u64>) -> bool {
+        self.selection_status == SelectionStatus::Current { revision, rules }
+    }
+
+    pub(super) fn commit_selection_order(
+        &mut self,
+        order: Vec<u64>,
+        revision: u64,
+        rules: Option<u64>,
+    ) {
+        self.selection_order = order;
+        self.selection_status = SelectionStatus::Current { revision, rules };
     }
 
     pub fn replace_selection_order(&mut self, order: Vec<u64>, pending: bool) {
         self.selection_order = order;
-        self.selection_order_pending = pending;
+        self.selection_status = if pending {
+            SelectionStatus::Pending
+        } else {
+            SelectionStatus::Unchecked
+        };
     }
 
     pub fn clear_selection_order(&mut self) {
         self.selection_order.clear();
-        self.selection_order_pending = false;
+        self.selection_status = SelectionStatus::Unchecked;
     }
 
     #[cfg(test)]
     pub fn take_selection_order_for_test(&mut self) -> Vec<u64> {
+        self.selection_status = SelectionStatus::Unchecked;
         std::mem::take(&mut self.selection_order)
     }
 
@@ -1373,8 +1338,7 @@ impl MatchInputState {
             cursor_from_touch: false,
             selection_state: BandBoxState::new(),
             selection_order: Vec::new(),
-            selection_order_pending: false,
-            selection_committed: None,
+            selection_status: SelectionStatus::Unchecked,
             selection_voice_enabled: true,
             queued_order_mode: crate::app::types::OrderMode::Move,
             last_control_group_press: None,
@@ -1391,8 +1355,7 @@ impl MatchInputState {
             camera_x: 0.0,
             camera_y: 0.0,
             pending_camera_scroll: Default::default(),
-            zoom_level: 1.0,
-            zoom_target: 1.0,
+            zoom: crate::app::input::camera::ZoomMotion::new(1.0),
             #[cfg(feature = "video")]
             zoom_floor_override: None,
             zoom_anchor_world: [0.0, 0.0],
@@ -1858,7 +1821,7 @@ impl MatchInputState {
             simulation,
             Some(rules),
             &self.selection_order,
-            self.selection_order_pending,
+            self.selection_order_pending(),
             &[],
         );
         let alive = |id: &u64| simulation.entities().get(*id).is_some();

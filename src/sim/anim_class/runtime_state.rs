@@ -60,3 +60,8 @@ pub enum AnimRemap {
         palette: InternedId,
     },
 }
+
+/// The draw flags of a damage fire and other trailer animations.
+pub const TRAILER_DRAW_FLAGS: u32 = 0x600;
+/// The damage fire slots a Techno carries.
+pub const DAMAGE_FIRE_SLOT_COUNT: usize = 8;

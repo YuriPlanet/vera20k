@@ -228,14 +228,11 @@ pub fn render_game<S>(
     );
     state.renderer.ensure_depth_target((sw as u32, sh as u32));
     // What this picture draws of the world (`presentation::frame`).
-    state.match_state.match_presentation.capture_build_area(
+    state.match_state.match_presentation.request_frame_data(
         state.match_state.sim_runtime,
         state.match_state.input,
         state.settings,
-    );
-    state.match_state.match_presentation.capture_planning(
-        state.match_state.sim_runtime,
-        state.match_state.input.planning().active(),
+        state.match_state.match_diagnostics.traced_actor(),
     );
     state
         .match_state
@@ -364,23 +361,23 @@ pub fn render_game<S>(
         .match_presentation
         .frame(state.match_state.sim_runtime)
         .is_some_and(|frame| {
-        let selected_structure = |entity: &crate::app::presentation::frame::ObjectRecord| {
-            entity.category() == crate::map::entities::EntityCategory::Structure
-                && entity.selection.is_selected()
-        };
-        let found = cursor_targets
-            .selected
-            .iter()
-            .any(|&id| frame.object(id).is_some_and(selected_structure));
-        // A pending selection lists input's order before the frame has
-        // selected it, so only a committed one must agree with the records.
-        debug_assert!(
-            state.match_state.input.selection_order_pending()
-                || found == frame.objects().any(selected_structure),
-            "a selected building is missing from the selection"
-        );
-        found
-    });
+            let selected_structure = |entity: &crate::app::presentation::frame::ObjectRecord| {
+                entity.category() == crate::map::entities::EntityCategory::Structure
+                    && entity.selected
+            };
+            let found = cursor_targets
+                .selected
+                .iter()
+                .any(|&id| frame.object(id).is_some_and(selected_structure));
+            // A pending selection lists input's order before the frame has
+            // selected it, so only a committed one must agree with the records.
+            debug_assert!(
+                state.match_state.input.selection_order_pending()
+                    || found == frame.objects().any(selected_structure),
+                "a selected building is missing from the selection"
+            );
+            found
+        });
     // FileSystem52BE61..52BFCE's PALETTE.PAL plain N53 Convert is shared
     // by Bolt, action lines, and the selected Building's 15/12 bracket colors.
     state
@@ -485,9 +482,9 @@ pub fn render_game<S>(
     // The skip table the bodies just built name, before any of this picture's
     // command buffers (`PassSubmission` submits inside the draw passes).
     state
-        .match_state
-        .match_presentation
-        .zshape_skips_mut()
+        .renderer
+        .unit_frame
+        .zshape_skips()
         .upload(&state.renderer.batch_renderer, state.renderer.gpu.queue());
     for layer in &mut world.object_layers {
         object_extras::defer_health_to_frame(layer, world_camera.camera_pos, z);
@@ -506,11 +503,16 @@ pub fn render_game<S>(
     );
     let after_debug = render_started.map(|_| Instant::now());
 
+    // A map picture can deliberately show scenery outside the playfield.
+    // In a match the border and the shroud use the same world rectangle.
+    let map_area = if state.platform.capture.map_picture() {
+        None
+    } else {
+        crate::app::input::camera::tactical_view_area(state.match_state.sim_runtime)
+    };
     // Phase 3: Recompose the shroud ABuffer on the GPU, recorded into this
     // frame's encoder ahead of every reader: world blitters, surface lines
     // and A-gated surface stores all sample the same plane.
-    let rw = state.renderer.render_width(state.frontend.screen);
-    let rh = state.renderer.render_height(state.frontend.screen);
     // F10 cone: the render feed reads through SimView getters. This site
     // holds `&mut state.shroud_buffer`, so it keeps the field chain and views
     // the runtime directly for split borrows.
@@ -546,6 +548,7 @@ pub fn render_game<S>(
                 .and_then(|house| view.houses().get(&house))
                 .is_some_and(|house| house.is_defeated()),
         };
+        shroud_buf.set_world_clip(map_area.map(|(x, y, w, h)| [x, y, w, h].map(|v| v as i32)));
         shroud_buf.set_alpha_shapes(
             shroud_frame
                 .as_deref()
@@ -560,9 +563,9 @@ pub fn render_game<S>(
             owner_id,
             state.match_state.input.camera_x(),
             state.match_state.input.camera_y(),
-            rw,
-            rh,
-            state.match_state.input.zoom_level(),
+            target_width,
+            target_height,
+            state.renderer.batch_renderer.camera_uniform().zoom,
             cells.as_ref(),
             fog_options,
         );
@@ -624,6 +627,32 @@ pub fn render_game<S>(
             credits.step();
         }
     }
+    // Kratos `PrintRollingText` runs in `GScreenClass_Render_Late` (`0x4F4583`)
+    // on every rendered frame, independent of the tactical composite skipped
+    // by the chrono screen's `0x4F4480` interception. Lifetime still follows
+    // the native frame clock; rolling and visibility checks run once per draw.
+    if let Some(rt) = state.match_state.sim_runtime.runtime() {
+        let damage_frame =
+            crate::app::presentation::kratos_damage_text::last_completed_native_frame(
+                rt.simulation.session().binary_frame(),
+            );
+        let sim = rt.simulation.client_world();
+        let camera = [
+            state.match_state.input.camera_x(),
+            state.match_state.input.camera_y(),
+        ];
+        let zoom = state.match_state.input.zoom_level();
+        let (target_width, target_height) =
+            state.renderer.composition_size(state.frontend.screen);
+        let bound = crate::app::presentation::kratos_damage_text::damage_text_bound(
+            target_width,
+            target_height,
+            state.renderer.frame_scale(state.frontend.screen),
+        );
+        state.match_state.match_presentation.damage_text_mut().step(
+            sim, damage_frame, camera, zoom, bound,
+        );
+    }
 
     // Phase 4: Prepare the minimap and build UI instances (selection, health, placement).
     build_instances::prepare_minimap(
@@ -681,7 +710,7 @@ pub fn render_game<S>(
     let after_sidebar = render_started.map(|_| Instant::now());
 
     // Phase 6: Upload all instances to GPU buffer pool.
-    let rendered_verdict = upload_to_gpu(state, encoder, &world, &debug, &ui, &sidebar);
+    let rendered_verdict = upload_to_gpu(state, encoder, &world, &debug, &ui, &sidebar, map_area);
     let after_upload = render_started.map(|_| Instant::now());
     state
         .match_state
@@ -778,14 +807,21 @@ pub fn render_game<S>(
         .input
         .armed_building_type()
         .map(str::to_owned);
-    let cursor_cell = (armed_super_weapon.is_some() || armed_building.is_some()).then(|| {
-        crate::app::input::camera::screen_point_to_world_cell(
+    let cursor_cell = if (armed_super_weapon.is_some() || armed_building.is_some())
+        && !crate::app::input::camera::cursor_outside_map(
+            state.match_state.input,
+            state.match_state.sim_runtime,
+        )
+    {
+        Some(crate::app::input::camera::screen_point_to_world_cell(
             state.match_state.input,
             state.match_state.sim_runtime,
             state.match_state.input.cursor_x(),
             state.match_state.input.cursor_y(),
-        )
-    });
+        ))
+    } else {
+        None
+    };
     let sim_runtime = state.match_state.sim_runtime.presentation();
     let simulation = sim_runtime.map(|runtime| &runtime.simulation);
     let rules = sim_runtime
@@ -1062,6 +1098,7 @@ pub fn render_game<S>(
             object_layers: &world.object_layers,
             fogged_objects: &world.fogged_objects,
             building_status_text: &world.building_status_text,
+            building_range_shape: ui.building_range_shape.as_deref(),
             surface_effects,
             tactical_lines,
             persistent_lights,
@@ -1257,6 +1294,77 @@ pub(crate) fn surface_line_camera(camera: [f32; 2], tactical: [u32; 4], zoom: f3
     .map(|v| v.floor() as i32)
 }
 
+/// Cover the space outside the playable rectangle even for observers and
+/// fully revealed maps. These four bands use the terrain's world projection,
+/// so they meet its edges at fractional wheel and UI scales too.
+fn map_border(
+    view: crate::app::presentation::target_lines::TacticalViewport,
+    (x, y, w, h): (f32, f32, f32, f32),
+) -> Vec<crate::render::batch::SpriteInstance> {
+    let [left, top] = view.camera.map(|v| v as f32);
+    let right = left + view.clip[2] as f32;
+    let bottom = top + view.clip[3] as f32;
+    let x0 = x.clamp(left, right);
+    let y0 = y.clamp(top, bottom);
+    let x1 = (x + w).clamp(x0, right);
+    let y1 = (y + h).clamp(y0, bottom);
+    let mut bands = Vec::new();
+    for [l, t, r, b] in [
+        [left, top, right, y0],
+        [left, y1, right, bottom],
+        [left, y0, x0, y1],
+        [x1, y0, right, y1],
+    ] {
+        if l < r && t < b {
+            bands.push(crate::render::batch::SpriteInstance {
+                position: [l, t],
+                size: [r - l, b - t],
+                uv_size: [1.0; 2],
+                tint: [0.0; 3],
+                alpha: 1.0,
+                ..Default::default()
+            });
+        }
+    }
+    bands
+}
+
+#[cfg(all(test, tests_app_presentation_render))]
+#[test]
+fn map_border_covers_only_the_space_outside_the_playfield() {
+    let view = tactical_world_viewport([-125., -60.], [25, 10, 300, 180]);
+    for (x, y, w, h) in [
+        (-100., -50., 300., 180.),
+        (-150., -100., 500., 380.),
+        (-90., -40., 260., 130.),
+        (-120., 0., 200., 300.),
+        (250., 0., 100., 100.),
+    ] {
+        let bands = map_border(view, (x, y, w, h));
+        assert!(bands.len() <= 4);
+        for band in &bands {
+            assert_eq!(band.tint, [0.0; 3]);
+            assert_eq!(band.alpha, 1.);
+        }
+        for row in -50..130 {
+            for col in -100..200 {
+                let (px, py) = (col as f32, row as f32);
+                let covered = bands
+                    .iter()
+                    .filter(|band| {
+                        let [l, t] = band.position;
+                        px >= l && px < l + band.size[0] && py >= t && py < t + band.size[1]
+                    })
+                    .count();
+                assert_eq!(
+                    covered,
+                    usize::from(px < x || px >= x + w || py < y || py >= y + h)
+                );
+            }
+        }
+    }
+}
+
 /// Upload all per-frame instance vectors to the GPU buffer pool.
 ///
 /// The pool reuses GPU buffers across frames to avoid per-frame allocation.
@@ -1268,6 +1376,7 @@ fn upload_to_gpu(
     debug: &DebugInstances,
     ui: &UiInstances,
     sidebar: &SidebarInstances,
+    map_area: Option<(f32, f32, f32, f32)>,
 ) -> Option<crate::sim::house_state::HouseOutcomeKind> {
     // A zoomed match draws the battlefield's screen-fixed text below, with
     // the boxes and frames behind it, at the window's pixels
@@ -1565,12 +1674,10 @@ fn upload_to_gpu(
     let no_left_sw_bar = crate::app::presentation::left_sw_bar::LeftSwBarInstances::default();
     let no_per_factory_bar =
         crate::app::presentation::per_factory_bar::PerFactoryBarInstances::default();
-    let no_watcher_offer =
-        crate::app::presentation::watcher_offer::WatcherOfferInstances::default();
-    let (left_sw_bar, per_factory_bar, watcher_offer) = if map_picture {
-        (&no_left_sw_bar, &no_per_factory_bar, &no_watcher_offer)
+    let (left_sw_bar, per_factory_bar) = if map_picture {
+        (&no_left_sw_bar, &no_per_factory_bar)
     } else {
-        (&sidebar.left_sw_bar, &sidebar.per_factory, &sidebar.watcher_offer)
+        (&sidebar.left_sw_bar, &sidebar.per_factory)
     };
     // The client modules' panels and the map's overlay (`ui.wasm`, map
     // `[VeraUI]`): laid out and painted at the frame's pixels, as the
@@ -1689,6 +1796,47 @@ fn upload_to_gpu(
         ui_camera
     };
 
+    let kratos_damage_text = if map_picture
+        || !crate::app::shell_rules::active_rules(
+            rules_source,
+            state.shell_rules,
+            state.match_state.sim_runtime.rules(),
+        )
+        .is_some_and(|rules| rules.kratos())
+    {
+        crate::app::presentation::kratos_damage_text::DamageTextInstances::default()
+    } else {
+        let (target_width, target_height) = state.renderer.composition_size(state.frontend.screen);
+        let bound = crate::app::presentation::kratos_damage_text::damage_text_bound(
+            target_width,
+            target_height,
+            state.renderer.frame_scale(state.frontend.screen),
+        );
+        let presentation = &*state.match_state.match_presentation;
+        presentation.damage_text().build_instances(
+            &state.renderer.bit_font,
+            presentation.atlases().selection_overlay(),
+            [
+                state.match_state.input.camera_x(),
+                state.match_state.input.camera_y(),
+            ],
+            state.match_state.input.zoom_level(),
+            bound,
+            ui_camera,
+        )
+    };
+
+    let border = map_area.map_or_else(Vec::new, |area| {
+        let view = tactical_world_view(
+            state.platform,
+            state.renderer,
+            state.frontend.screen,
+            state.match_state.as_view(),
+            state.settings,
+        );
+        map_border(view, area)
+    });
+
     // Recorded ahead of every pass that draws them (`InstanceBufferPool::
     // record_uploads`).
     let renderer = &mut state.renderer;
@@ -1724,6 +1872,7 @@ fn upload_to_gpu(
 
     // Residual effects keep their existing uploads and pass ownership.
     pool.upload("cell_sparkles", &world.cell_sparkles);
+    pool.upload("map_border", &border);
     pool.upload("module_field_fill", &world.module_field.fills);
     pool.upload("module_field_art", &world.module_field.pictures);
     pool.upload("module_field_sheets", &world.module_field.sheet_pictures);
@@ -1744,6 +1893,10 @@ fn upload_to_gpu(
     if ares {
         pool.upload("bounty_text", &bounty_text);
     }
+    pool.upload("damage_text", &kratos_damage_text.text);
+    for (name, instances) in &kratos_damage_text.shapes {
+        pool.upload_named(name, instances);
+    }
 
     // UI overlays
     for (house, beacons) in ui.beacons.iter().enumerate() {
@@ -1752,11 +1905,13 @@ fn upload_to_gpu(
     pool.upload("beacon_label_fill", &beacon_label_fill);
     pool.upload("beacon_label_outline", &beacon_label_outline);
     pool.upload("beacon_label_text", &beacon_label_text);
-    pool.upload("drag", &ui.drag);
+    pool.upload("drag", ui.drag.as_slice().as_flattened());
     pool.upload("ground_marks", &ui.ground_marks);
     pool.upload_strokes("ground_strokes", &ui.ground_strokes);
     pool.upload("software_cursor", &software_cursor);
     pool.upload("placement", &ui.placement);
+    pool.upload_strokes("building_range_lines", &ui.building_range_lines);
+    pool.upload("building_range_shapes", &ui.building_range_shapes);
     pool.upload("placement_ghost", &ui.placement_ghost);
     pool.upload_strokes("factory_rally_first", &ui.factory_rally_first);
     pool.upload_strokes("target_lines", &ui.target_line);
@@ -1792,8 +1947,6 @@ fn upload_to_gpu(
     pool.upload_following("left_sw_text", &left_sw_bar.text, ui_camera);
     pool.upload_following("left_sw_badge_fill", &left_sw_bar.badge_fill, ui_camera);
     pool.upload_following("left_sw_badge_text", &left_sw_bar.badge_text, ui_camera);
-    pool.upload_following("watcher_offer_fill", &watcher_offer.fill, ui_camera);
-    pool.upload_following("watcher_offer_text", &watcher_offer.text, ui_camera);
     // Phobos SuperWeaponSidebar: screen-fixed, its positions carry the camera.
     // A whole-map picture carries no screen-anchored UI (`map_picture`).
     for (key, lane) in [

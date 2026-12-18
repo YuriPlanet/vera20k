@@ -269,6 +269,7 @@ impl WolCapture {
                                     campaign_rooms: false,
                                     official_rulesets: false,
                                     auto_ready_option: false,
+                                    start_prompt: false,
                                 })),
                             );
                             self.event(frame, "controlled login accepted");
@@ -559,6 +560,7 @@ impl WolCapture {
                             campaign_rooms: false,
                             official_rulesets: false,
                             auto_ready_option: false,
+                            start_prompt: false,
                         })),
                     );
                     self.event(frame, "controlled login accepted");
@@ -1345,12 +1347,12 @@ impl WolCapture {
                                 == Some(lobby_ui::CREATE_DIALOG),
                             "Create did not open 0xC3"
                         );
-                        // VERA's Create Game offers its room's limits, from 30
-                        // people with spectators.
+                        // VERA's Create Game offers its Max players limit,
+                        // defaulting to 30 people.
                         ensure!(
                             Self::lobby(owners.frontend.wol)?.ui.room_limits()
                                 == Some(crate::ui::room_limits::RoomLimits::default()),
-                            "the modern 0xC3 has no Max players or Allow spectators"
+                            "the modern 0xC3 has no Max players"
                         );
                         crate::app::shell_wol::lobby::create_layout(
                             owners.frontend.wol,

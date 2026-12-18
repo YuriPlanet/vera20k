@@ -113,6 +113,12 @@ pub struct ParticleType {
     pub deacc: NativeF32Bits,
     /// Interaction radius (cells).
     pub radius: i32,
+    /// Phobos `Gas.MaxDriftSpeed=` (default `2`; Tiberian Sun used `5`).
+    /// `ParticleClass::Gas_AI @ 0x0062BD50` clamps a Gas particle's horizontal
+    /// drift to `-max..=max` after each successful drift roll
+    /// (`0x0062BE30`). The hook reads it from the *particle* type the system's
+    /// `HoldsWhat=` names, not from the ParticleSystemType.
+    pub gas_max_drift_speed: i32,
     /// Delete the particle when its animation state hits the limit.
     pub delete_on_state_limit: bool,
     /// Final animation state — particle is marked for deletion at this state.
@@ -244,6 +250,9 @@ impl ParticleType {
             velocity: section.read_double_to_float("Velocity", NativeF32Bits::POSITIVE_ZERO),
             deacc: section.read_double_to_float("Deacc", NativeF32Bits::POSITIVE_ZERO),
             radius: section.read_int("Radius", 0),
+            gas_max_drift_speed: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_int("Gas.MaxDriftSpeed", 2)
+            }),
             delete_on_state_limit: section.read_bool("DeleteOnStateLimit", false),
             end_state_ai: read.end_state_ai,
             start_state_ai: section.read_int("StartStateAI", 0) as u8,
@@ -416,6 +425,7 @@ mod tests {
         assert_eq!(pt.max_ec, 1);
         assert_eq!(pt.start_frame, 0);
         assert_eq!(pt.num_loop_frames, 1);
+        assert_eq!(pt.gas_max_drift_speed, 2);
         assert_eq!(pt.color_speed, NativeF64Bits::POSITIVE_ZERO);
     }
 

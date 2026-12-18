@@ -24,7 +24,7 @@
 //! - Then, for a house whose Production latch is set (`+0x1EE`) and a
 //!   building neither building up nor selling (`Get_Mission` 0x12/0x13; a
 //!   yard whose build-up ends this frame already reads Guard, as the repair
-//!   step does, `GameEntity::constructing_or_selling`): a
+//!   step does, `MissionCom::is_constructing_or_selling`): a
 //!   factory whose wait is over with no rate or stopped is abandoned; with
 //!   no factory, a house holding more than 10 credits makes one for its
 //!   choice (`Suggest_New_Object @ 0x004FBD80`) and starts it
@@ -61,7 +61,6 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::ai_base_building::{self, BuildingExit};
 use crate::sim::ai_unit_choice::UnitChoiceKind;
 use crate::sim::intern::InternedId;
-use crate::sim::timer::CdTimer;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
@@ -456,13 +455,7 @@ fn start_factory(
             object,
         );
         if producer.is_none() {
-            clear_rejected_choice(
-                &mut sim.houses,
-                owner,
-                object,
-                rules.npatch(),
-                rules.general.building_production_queue,
-            );
+            clear_rejected_choice(&mut sim.houses, owner, object, rules.npatch());
         } else if producer == Some(building)
             && let Some(selection) = ProductionSelection::for_type(rules, object)
         {
@@ -491,6 +484,7 @@ fn start_factory(
             } else {
                 let node = ai_base_building::find_node(
                     &sim.substrate,
+                    &sim.interner,
                     &sim.session,
                     &mut sim.houses,
                     sim.map.overlay_grid.as_ref(),
@@ -500,10 +494,7 @@ fn start_factory(
                     Some(rules.overlay_registry()),
                 );
                 if let Some(house) = sim.houses.get_mut(&owner) {
-                    house.prune_ai_building_queue();
-                    house
-                        .ai_production_mut()
-                        .advance_building_choice(rules.general.building_production_queue);
+                    house.ai_production_mut().clear_building_choice();
                     if let Some(index) = node {
                         house.base_plan_mut().move_to_end(index);
                     }
@@ -522,13 +513,7 @@ fn start_factory(
     )
         || npatch_ai_limit_reached(&sim.interner, &sim.houses, rules, owner, object)
     {
-        clear_rejected_choice(
-            &mut sim.houses,
-            owner,
-            object,
-            rules.npatch(),
-            rules.general.building_production_queue,
-        );
+        clear_rejected_choice(&mut sim.houses, owner, object, rules.npatch());
         return;
     }
     // NPSE 2.0 Factory_AI C2F07C..C2F11F reserves the fetched type's
@@ -751,31 +736,17 @@ fn clear_rejected_choice(
     owner: InternedId,
     object: &ObjectType,
     npatch: bool,
-    building_queue: bool,
 ) {
     let Some(house) = houses.get_mut(&owner) else {
         return;
     };
     match UnitChoiceKind::of(object.category, object.naval, npatch) {
         Some(kind) => house.ai_unit_choices_mut().clear(kind),
-        // A refused building start consumes the head. With the structure
-        // queue on, keep the planner moving through the tail instead of
-        // discarding every queued type at once.
-        None => {
-            house.prune_ai_building_queue();
-            house
-                .ai_production_mut()
-                .advance_building_choice(building_queue);
-        }
+        // A refused building start clears the choice and tail so
+        // `choose_building` re-evaluates plan order, prerequisites, and power.
+        None => house.ai_production_mut().clear_building_choice(),
     }
 }
-
-/// `BuildingClass+0x550..+0x558`, the wait before the building's computer
-/// factory tries its finished object again. The constructor starts it with no
-/// duration (`0x0043B7A7`, `0x0043B7AD`); a placement that must wait restarts
-/// it for `[General] PlacementDelay=` (`0x004501CB..0x004501F7`). Only this
-/// module writes or reads it.
-pub(crate) use vera20k_sim_world::sim::production::AiPlacementTimer;
 
 /// `BuildingClass::Detach_All(1) @ 0x0044EBF0`'s factory arm
 /// (`0x0044EC01..0x0044EC21`) and `BuildingClass::ChangeOwner`'s

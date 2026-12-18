@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// `EntityStore`'s dense SoA storage (`HotComponents`). Each has one
 /// authoritative owner; none may reappear on `GameEntity`.
 const EXTRACTED_HOT_COLUMNS: &[&str] = &[
+    "animation",
     "body_frame_counter",
     "unit_firing_counter",
     "unit_death_counter",
@@ -52,10 +53,23 @@ const HOT_PARALLEL_ECS_MODULES: &[&str] = &[
     "sim/anim_class/parallel_anim.rs",
     "sim/combat/parallel_bullets.rs",
     "sim/combat/parallel_fire.rs",
+    "sim/entity_store/classes.rs",
     "sim/entity_store/components.rs",
     "sim/entity_store/hot_status.rs",
+    "sim/entity_store/hot_status_state.rs",
+    "sim/entity_store/indexes.rs",
+    "sim/entity_store/layout.rs",
+    "sim/storage/slots.rs",
+    "sim/storage/dense_id_map.rs",
+    "sim/storage/paged_index.rs",
+    "sim/storage/touch_log.rs",
+    "sim/tracks/geometry.rs",
+    "sim/tracks/progress.rs",
     "sim/entity_store/mut_views.rs",
+    "sim/entity_store/rest.rs",
+    "sim/entity_store/turn.rs",
     "sim/entity_store/views.rs",
+    "sim/entity_store/walks.rs",
     "sim/movement/parallel_pass.rs",
     "sim/team_script_vm/parallel_team.rs",
     "sim/world/parallel_ai.rs",
@@ -102,22 +116,46 @@ fn ecs_hot_component_columns_have_closed_ownership() {
     let files = source_files(&src_root);
 
     for (rel, struct_name) in [
+        ("sim/animation_state.rs", "Animation"),
         ("sim/entity_store/components.rs", "HotCore"),
         ("sim/entity_store/components.rs", "HotAux"),
+        ("sim/entity_store/components.rs", "EventState"),
         ("sim/entity_store/components.rs", "HotComponents"),
         ("sim/entity_store/components.rs", "HotRow"),
-        ("sim/entity_store/hot_status.rs", "HotStatus"),
-        ("sim/entity_store/mut_views.rs", "HotMut"),
-        ("sim/entity_store/mut_views.rs", "MovementHotMut"),
+        ("sim/entity_store/hot_status_state.rs", "HotStatus"),
+        ("sim/entity_store/components.rs", "HotMut"),
+        ("sim/entity_store/components.rs", "MovementHotMut"),
         ("sim/entity_store/views.rs", "ChecksumColumns"),
-        ("sim/entity_store/views.rs", "CombatColumns"),
-        ("sim/entity_store/views.rs", "MovementColumns"),
-        ("sim/entity_store/views.rs", "AiColumns"),
-        ("sim/entity_store/views.rs", "PresentationHot"),
-        ("sim/entity_store/views.rs", "PresentationColumns"),
+        ("sim/entity_store/walks.rs", "EntryMut"),
+        ("sim/entity_store/walks.rs", "LiveSlot"),
+        ("sim/entity_store/walks.rs", "DescendingIds"),
+        ("sim/entity_store/rest.rs", "SleepCell"),
+        ("sim/entity_store/rest.rs", "Rest"),
         ("sim/entity_store.rs", "Columns"),
+        ("sim/entity_store/indexes.rs", "Indexes"),
+        ("sim/entity_store/classes.rs", "Classes"),
+        ("sim/storage/slots.rs", "Slots"),
+        ("sim/tracks/progress.rs", "TrackProgress"),
+        ("sim/storage/slots.rs", "EntitySlot"),
+        ("sim/storage/dense_id_map.rs", "Placement"),
+        ("sim/storage/dense_id_map.rs", "DenseIdMap"),
+        ("sim/storage/paged_index.rs", "PagedIndex"),
+        ("sim/storage/touch_log.rs", "TouchLog"),
+        ("sim/movement/path_schedule.rs", "Entry"),
+        ("sim/movement/path_schedule.rs", "Lane"),
+        ("sim/movement/path_schedule.rs", "Dispatch"),
+        ("sim/movement/path_batch.rs", "PathBatch"),
+        ("sim/world/techno_ai/scan_batch.rs", "ScanBatch"),
+        ("sim/combat/parallel_fire.rs", "FireAnswers"),
+        ("sim/vera_commander/mod.rs", "ProfilesCache"),
+        ("sim/vera_commander/view.rs", "FrameWorldIndex"),
+        ("sim/order/deferred_delete.rs", "DeferredDeleteQueue"),
+        ("sim/order/logic_vector.rs", "LogicVector"),
+        ("sim/order/display_layers.rs", "Registration"),
+        ("sim/order/display_layers.rs", "Members"),
+        ("sim/order/display_layers.rs", "DisplayLayers"),
         ("sim/projectile.rs", "ProjectileStore"),
-        ("sim/tesla_charging.rs", "BuildingCharge"),
+        ("sim/tesla_charging_state.rs", "BuildingCharge"),
     ] {
         let file = files
             .iter()
@@ -140,14 +178,14 @@ fn ecs_hot_component_columns_have_closed_ownership() {
 
     let game_entity_file = files
         .iter()
-        .find(|file| file.rel == "sim/game_entity.rs")
-        .expect("sim/game_entity.rs exists");
+        .find(|file| file.rel == "sim/game_entity_state.rs")
+        .expect("sim/game_entity_state.rs exists");
     let defs = struct_definitions(&game_entity_file.blanked);
     for struct_name in ["GameEntity", "Seldom"] {
         let (_, fields) = defs
             .iter()
             .find(|(name, _)| name == struct_name)
-            .unwrap_or_else(|| panic!("struct {struct_name} in sim/game_entity.rs"));
+            .unwrap_or_else(|| panic!("struct {struct_name} in sim/game_entity_state.rs"));
         let mirrors: Vec<&str> = fields
             .iter()
             .map(|field| field.name.as_str())
@@ -194,7 +232,7 @@ fn ecs_entity_subrecords_have_closed_owner_slots() {
         (
             "BuildingPart",
             "tesla_charge",
-            "basename collides with superweapon::BuildingCharge DTO; sim/tesla_charging.rs::\
+            "basename collides with superweapon::BuildingCharge DTO; sim/tesla_charging_state.rs::\
              BuildingCharge itself is verified closed in ecs_hot_component_columns_have_closed_ownership",
         ),
         (
@@ -214,8 +252,8 @@ fn ecs_entity_subrecords_have_closed_owner_slots() {
     }
     let game_entity_file = files
         .iter()
-        .find(|file| file.rel == "sim/game_entity.rs")
-        .expect("sim/game_entity.rs exists");
+        .find(|file| file.rel == "sim/game_entity_state.rs")
+        .expect("sim/game_entity_state.rs exists");
     let defs = struct_definitions(&game_entity_file.blanked);
     let mut violations = Vec::new();
     let mut pins_used = BTreeSet::new();
@@ -223,7 +261,7 @@ fn ecs_entity_subrecords_have_closed_owner_slots() {
         let (_, fields) = defs
             .iter()
             .find(|(name, _)| name == record)
-            .unwrap_or_else(|| panic!("struct {record} in sim/game_entity.rs"));
+            .unwrap_or_else(|| panic!("struct {record} in sim/game_entity_state.rs"));
         for field in fields.iter().filter(|field| field.non_private) {
             if PINNED
                 .iter()

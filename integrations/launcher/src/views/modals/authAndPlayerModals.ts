@@ -58,7 +58,7 @@ export interface AuthAndPlayerModalsDeps {
   performSignOut: () => Promise<void>;
   toggleChatDrawer: (force?: boolean) => void;
   triggerRealSkirmishLaunch: () => Promise<void>;
-  triggerRealWatchMatch: (matchId: string) => Promise<void>;
+  triggerRealWatchMatch: (matchId: string, password?: string) => Promise<void>;
 }
 
 export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
@@ -161,35 +161,43 @@ export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
       getDisplayLobbies().find((x) => x.id === id) ||
       getDisplayLobbies().find((x) => x.status === 'watch') ||
       state.rooms.find((x) => x.status === 'watch')!;
+    const needsPassword = Boolean(w.locked);
     const root = openModal(`
       <div class="glass-modal rounded-[4px] w-full max-w-md overflow-hidden">
         <div class="px-5 py-3.5 border-b border-[#52a0f2]/30 bg-[#08162c]/85 flex items-center justify-between">
           <h2 class="font-bold text-sm uppercase tracking-wider text-white">${esc(L('Watch Relay Stream', '连接中继观战流', 'Relay-Stream ansehen', 'เชื่อมต่อสตรีมชมสด', 'Xem luồng Relay trực tiếp'))}</h2>
           <button id="wm-close" class="text-[#82a8d4] hover:text-white cursor-pointer">✕</button>
         </div>
-        <div class="p-5 space-y-3 text-xs">
+        <form id="wm-form" class="p-5 space-y-3 text-xs">
           <div class="recessed-panel rounded-[2px] p-3 space-y-1.5">
             <div class="font-bold text-white text-sm">${esc(localizeRoomTitle(w.name, w.nameZh, w.nameDe))}</div>
             ${w.rawMapName ? `<div class="flex justify-between text-[#96bce6]"><span>${esc(L('Map', '地图', 'Karte', 'แผนที่', 'Bản đồ'))}</span><span class="font-mono text-white">${esc(w.rawMapName)}</span></div>` : ''}
             <div class="flex justify-between text-[#96bce6]"><span>${esc(L('Relay Ticket', '中继票据', 'Relay-Ticket', 'ตั๋วรีเลย์', 'Vé Relay'))}</span><span class="font-mono text-white">${esc(L('Protocol v4 WatchGrant', '协议 v4 WatchGrant', 'Protokoll v4 WatchGrant', 'โปรโตคอล v4 WatchGrant', 'Giao thức v4 WatchGrant'))}</span></div>
             <div class="flex justify-between text-[#96bce6]"><span>${esc(L('Delay', '延迟', 'Verzögerung', 'ดีเลย์', 'Độ trễ'))}</span><span class="font-mono text-white">${(w.delaySeconds ?? 0) === 0 ? '0s' : `${w.delaySeconds}s`}</span></div>
           </div>
+          ${
+            needsPassword
+              ? `<input id="wm-pass" type="password" required placeholder="${esc(L('Enter room password', '输入房间密码', 'Raumpasswort eingeben', 'กรอกรหัสผ่านห้อง', 'Nhập mật khẩu phòng'))}" class="sc-input w-full h-9 px-3 rounded-[2px] text-xs" />`
+              : ''
+          }
           <div class="flex items-center justify-end gap-2">
-            <button id="wm-close-btn" class="btn-steel h-8 px-4 rounded-[2px] uppercase cursor-pointer">${esc(tr().modals.close)}</button>
+            <button type="button" id="wm-close-btn" class="btn-steel h-8 px-4 rounded-[2px] uppercase cursor-pointer">${esc(tr().modals.close)}</button>
             ${
               isTauriRuntime()
-                ? `<button id="wm-launch-btn" class="btn-amber h-8 px-5 rounded-[2px] font-bold uppercase cursor-pointer">${esc(tr().watch.watchBtn)}</button>`
+                ? `<button type="submit" id="wm-launch-btn" class="btn-amber h-8 px-5 rounded-[2px] font-bold uppercase cursor-pointer">${esc(tr().watch.watchBtn)}</button>`
                 : ''
             }
           </div>
-        </div>
+        </form>
       </div>
     `);
     root.querySelector('#wm-close')?.addEventListener('click', closeModal);
     root.querySelector('#wm-close-btn')?.addEventListener('click', closeModal);
-    root.querySelector('#wm-launch-btn')?.addEventListener('click', () => {
+    root.querySelector('#wm-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const key = (root.querySelector('#wm-pass') as HTMLInputElement | null)?.value;
       closeModal();
-      void triggerRealWatchMatch(w.id);
+      void triggerRealWatchMatch(w.id, key);
     });
   }
 

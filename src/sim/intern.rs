@@ -156,6 +156,19 @@ impl StringInterner {
         self.types.projectile(self, id, rules)
     }
 
+    /// Country armor multiplier for `country_id` and `object`, resolved via
+    /// the bound type table without string allocation or hashing.
+    #[inline]
+    pub fn country_armor_mult_for_type(
+        &self,
+        country_id: InternedId,
+        object: &ObjectType,
+        rules: &RuleSet,
+    ) -> f32 {
+        self.types
+            .country_armor_mult_for_type(self, country_id, object, rules)
+    }
+
     /// The warhead `id` names in `rules`, as
     /// `rules.warhead(self.resolve(id))` answers, through the bound handles
     /// where they apply.

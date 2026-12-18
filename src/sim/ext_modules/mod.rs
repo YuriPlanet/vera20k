@@ -125,7 +125,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::{CountryIdx, RuleSet};
 use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::entity_store::{EntityStore, HotStatus};
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -431,8 +431,8 @@ pub static DRIVER: ExtDriverVTable = ExtDriverVTable {
         sim.apply_module_offer_impl(rules, effects, handle, holder, offer);
     },
     take_due_orders: orders::take_due_orders,
-    raise_command_outcome: |sim, rules, effects, command, outcome| {
-        sim.raise_module_command_outcome_impl(rules, effects, command, outcome);
+    raise_command_outcome: |sim, rules, effects, sender, command, outcome| {
+        sim.raise_module_command_outcome_impl(rules, effects, sender, command, outcome);
     },
     receive_message: messages::receive_module_message,
     restore: restore_ext_modules,
@@ -676,6 +676,7 @@ impl Host<'_, '_> {
             occupancy: self.sim.occupancy(),
             raw_occupation: self.sim.raw_cell_occupation(),
             entities: self.sim.entities(),
+            spawn_managers: self.sim.spawn_managers(),
             miners: self.sim.miners(),
             bombs: self.sim.bombs(),
             voxel_anims: self.sim.voxel_anims(),
@@ -718,6 +719,7 @@ pub struct Reader<'a> {
     pub(crate) occupancy: &'a OccupancyGrid,
     pub(crate) raw_occupation: &'a RawCellOccupationGrid,
     pub(crate) entities: &'a EntityStore,
+    pub(crate) spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
     pub(crate) miners: &'a crate::sim::miner::MinerStore,
     pub(crate) bombs: &'a crate::sim::bomb::BombList,
     pub(crate) voxel_anims: &'a VoxelAnimStore,
@@ -1099,7 +1101,9 @@ impl SimHost for Host<'_, '_> {
             && self.sim.entities().get(id).is_none()
             && self.sim.projectiles().get(id).is_some()
         {
-            return Ok(self.write_projectile_property(id, name, value));
+            let now = self.sim.session().binary_frame();
+            let modules = self.sim.ext_modules_mut();
+            return Ok(projectiles::write_property(modules, id, now, name, value));
         }
         if let Some(Ref::Object(id)) = decode_ref(reference)?
             && self.sim.entities().get(id).is_some()
@@ -1250,9 +1254,19 @@ impl SimHost for Host<'_, '_> {
         params: &ActionParams,
         text: &str,
     ) -> Result<(i64, Status), Invalid> {
-        // A bot runs one action: `AddMoney` on its own house (RFC 0001 6j).
-        if self.source.is_bot() && (kind != ACTION_ADD_MONEY || !self.is_seat_house(target)) {
-            return Ok((0, Status::Refused));
+        // A bot runs `AddMoney` on its own house and `AttachRoutine` /
+        // `DetachRoutine` on its own units (RFC 0001 6j; seat ownership is
+        // checked inside `attach_routine` / `detach_routine` after parameter
+        // validation so bots and non-bots share identical error semantics).
+        if self.source.is_bot() {
+            let allowed = match kind {
+                ACTION_ADD_MONEY => self.is_seat_house(target),
+                actions::ATTACH_ROUTINE | actions::DETACH_ROUTINE => true,
+                _ => false,
+            };
+            if !allowed {
+                return Ok((0, Status::Refused));
+            }
         }
         let context = ActionContext {
             rules: self.rules,
@@ -2053,11 +2067,11 @@ impl Host<'_, '_> {
             _ if self.sim.entities().get(id).is_none() => return Ok(Status::Gone),
             _ => return Err(Invalid(format!("rank {value} is not a Rank"))),
         };
-        Ok(if self.sim.set_rank(id, rank) {
-            Status::Ok
-        } else {
-            Status::Gone
-        })
+        let Some(veterancy) = self.sim.veterancy_mut(id) else {
+            return Ok(Status::Gone);
+        };
+        veterancy.set_rank(rank);
+        Ok(Status::Ok)
     }
 }
 
@@ -2371,6 +2385,7 @@ impl SimExtRuntime for Simulation {
         self.decide_production_allowed(rules);
         self.revert_ext_module_conversions(rules, frame_effects);
         self.maintain_ext_module_anims(rules);
+        self.step_ext_module_routines(rules, overlay_registry, frame_effects);
         self.fire_deferred_module_triggers(rules, frame_effects);
         self.poll_module_events(rules, frame_effects);
         self.raise_module_timers(rules, frame_effects);

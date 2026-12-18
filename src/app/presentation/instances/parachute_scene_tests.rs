@@ -434,12 +434,9 @@ impl RetailParachuteScene {
     }
 }
 
-// Read the retained fall words through serialization only at lifecycle
-// boundaries. This observes core-private state without exposing or setting it.
+// Read the retained fall state only at lifecycle boundaries, without setting it.
 fn falling_observation(entity: &crate::sim::game_entity::GameEntity) -> bool {
-    serde_json::to_value(entity).expect("serialize retained entity")["fall"]["falling"]
-        .as_bool()
-        .expect("retained Object fall state")
+    entity.is_falling_down()
 }
 
 fn clear_ground_rect(sim: &Simulation, rect: CellRect) -> bool {

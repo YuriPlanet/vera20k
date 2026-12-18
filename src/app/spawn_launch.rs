@@ -416,12 +416,14 @@ impl SpawnSlowPc {
 }
 
 /// Without a room, each network player supplies the same subset of their own
-/// rules to the probe and the launch. The building queue needs a room host.
+/// rules to the probe and the launch. The building queue and automation need
+/// a room host.
 pub(super) fn unhosted_network_rules(
     own: &crate::rules::personal_rules::PersonalRules,
 ) -> crate::skirmish_launch::HostRules {
     let mut rules = crate::skirmish_launch::HostRules::from_own(own);
     rules.building_production_queue = false;
+    rules.automation_allowed = false;
     rules
 }
 
@@ -1064,10 +1066,10 @@ impl App {
                         &state.frontend.chrome,
                         &state.frontend.scores,
                     ) {
-                        Self::leave_shell_dialog(
+                        Self::leave_shell_dialog_then(
                             state,
                             crate::app::frontend::shell_transition::ShellSlideKind::Score,
-                            App::leave_mission_result_screen,
+                            crate::app::shell_driver::ShellExitThen::LeaveMissionResult,
                         );
                     } else {
                         Self::leave_mission_result_screen(state);

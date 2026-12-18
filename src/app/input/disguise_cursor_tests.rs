@@ -5,6 +5,7 @@ use crate::app::types::{CursorId, HoverTargetKind};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::game_entity::GameEntityRuntime;
 use crate::sim::world::{FrameEffects, Simulation};
 
 fn scene(patch: &str) -> Option<(RuleSet, OverlayTypeRegistry, Simulation, u64, u64)> {
@@ -28,9 +29,7 @@ fn scene(patch: &str) -> Option<(RuleSet, OverlayTypeRegistry, Simulation, u64, 
         sim.entities()
             .get(mirage)
             .unwrap()
-            .seldom
-            .disguise
-            .as_ref()
+            .disguise_state()
             .unwrap()
             .is_disguised()
     );
@@ -41,11 +40,8 @@ fn scene(patch: &str) -> Option<(RuleSet, OverlayTypeRegistry, Simulation, u64, 
         let owner = sim.interner().get(name).unwrap();
         sim.fog_mut_for_test().reveal_all_for_owner(owner);
     }
-    sim.entity_mut_for_test(actor)
-        .unwrap()
-        .seldom
-        .selection
-        .set_selected_for_test(true);
+    sim.entities_mut_for_test()
+        .set_selected_for_test(actor, true);
     Some((rules, overlays, sim, actor, mirage))
 }
 
@@ -159,9 +155,7 @@ fn attack_cursor_disguise_rule_and_firing_blink_reach_click_admission() {
         .entities()
         .get(mirage)
         .unwrap()
-        .seldom
-        .disguise
-        .as_ref()
+        .disguise_state()
         .unwrap()
         .blink_timer();
     assert!(
@@ -208,10 +202,7 @@ fn attack_cursor_disguise_keeps_permanent_and_terrain_weapon_exceptions() {
     let frame = sim.session().binary_frame();
     sim.entity_mut_for_test(mirage)
         .unwrap()
-        .seldom
-        .disguise
-        .as_mut()
-        .unwrap()
+        .existing_disguise_for_test()
         .acquire(frame, Some(kind), Some(house));
     assert!(disguised_to_actor(&sim, actor, mirage));
     assert_eq!(

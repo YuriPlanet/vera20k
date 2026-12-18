@@ -20,15 +20,7 @@ use crate::sim::world::ares_hunter_seeker_resume;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::map_coordinates_legal;
 
-/// A Super as Ares TechnoExt::SuperWeapon (+0xA0) holds it: assigned
-/// before Put by SW_HunterSeeker::Activate's callback (installed Ares
-/// 0x10072190), and by SW_EMPulse::Activate (10071200) on each cannon it
-/// fires. House supers retain their identity for the scenario's lifetime.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AttachedSuper {
-    pub owner: InternedId,
-    pub sw_type: InternedId,
-}
+pub(crate) use vera20k_sim_world::sim::hunter_seeker_state::AttachedSuper;
 
 /// Fly Acquire_Hunter_Seeker_Target (Ares 0x1004D770), delegated to
 /// TechnoExt::AcquireHunterSeekerTarget 0x10042E40..0x10043171. Installed
@@ -114,7 +106,7 @@ pub(crate) fn acquire_hunter_seeker_target(
             || !status.in_playfield()
             || status.is_warped_out() // Ares 3.0 10043030..1004303A, vt+1D4
             || crate::sim::superweapon::invulnerability::is_invulnerable(
-                candidate.invulnerability.as_ref(),
+                candidate.invulnerability(),
                 session.binary_frame(),
             )
         {
@@ -260,7 +252,7 @@ impl crate::sim::world::Simulation {
             .is_some_and(|(target, status)| {
                 !status.in_playfield()
                     || crate::sim::superweapon::invulnerability::is_invulnerable(
-                        target.invulnerability.as_ref(),
+                        target.invulnerability(),
                         frame,
                     )
                     || status.is_warped_out()

@@ -67,7 +67,7 @@ HasOccured 对事件值的查找（钩子 `0x71ED01`、`0x71ED33`、`0x71F06C`�
 ## VERA20K 中的归属
 
 - `sim/trigger_runtime_ares.rs`：HasOccured、TechTypeExists、Ares 的抬起入口与动作；`sim/trigger_runtime.rs` 先调用它们，并拥有 GetFlags 与阵营参数查找。
-- 抬起位置：`sim/combat/object_health.rs`、`sim/combat/record_kill.rs`、`sim/world/spotlight.rs`、`sim/abduction.rs`、`sim/reverse_engineering.rs`、`sim/superweapon/fire.rs` 与 `sim/superweapon/mod.rs`。
+- 抬起位置：`sim/combat/receiver_health.rs`、`sim/combat/record_kill.rs`、`sim/world/spotlight.rs`、`sim/abduction.rs`、`sim/reverse_engineering.rs`、`sim/superweapon/fire.rs` 与 `sim/superweapon/mod.rs`。
 - `sim/house_tracking.rs`（KeepAlive 建筑）、`sim/power_system.rs`（AuxPower）、`sim/vehicle_theft/driver_kill.rs`（KillDriver）、`sim/world/object_sound.rs`（动作 98）、`audio/vox.rs`（语音）。
 
 ## 未包含

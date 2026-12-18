@@ -1,0 +1,466 @@
+//! Airfield strikes that weigh what they win against what they lose, and fly
+//! around the anti-aircraft fire the commander knows of, out and home
+//! (`AirRoutes=`, docs/en/vera-ai.md).
+//!
+//! A Harrier or Black Eagle sent to attack flies straight at its target and,
+//! once it has fired, straight home: over every anti-aircraft gun on the
+//! way. A player picks the target its bombs pay for and sets waypoints
+//! around the guns, out and back. The commander does the same with what it
+//! has seen: [`plan`] weighs each target's expected gain (what the strike
+//! that gets there breaks of it) against the expected loss (the aircraft the
+//! anti-aircraft fire on the way there, over it and back is counted to
+//! take), and [`fly`] sends each aircraft in the air on to the next turn of
+//! the cheapest way through that fire ([`route::find_paced`]), out to the
+//! target and, once it has fired, home to its airfield, by plain move
+//! orders as a player gives.
+//!
+//! It keeps no record of a flight. Where an aircraft in the air is going
+//! follows from what the save already holds: the strike's target
+//! ([`ArmyState::strike_target`]), the aircraft's ammunition, mission and
+//! last order, and its airfield. Each think finds the way again from where
+//! the aircraft is, so a loaded game flies on as the saved one would.
+
+use super::*;
+
+/// Cells from a turn at which an aircraft counts it reached: a little more
+/// than the about 7 cells a jet flies between two thinks (4.5 frames a
+/// cell, 30 frames a think).
+const TURN_NEAR: i32 = 8;
+/// Cells from its target at which an aircraft on its way out is sent at it.
+const STRIKE_NEAR: i32 = 10;
+/// The frames an airfield aircraft is counted to take to cross a tile of
+/// the danger grid (4 cells at the 4.5 frames a cell Harriers and Black
+/// Eagles were measured to fly home at), and to stay over its target.
+const JET_TILE_FRAMES: i64 = 18;
+const DWELL_FRAMES: i64 = 90;
+/// The most targets one plan finds ways to, the best by their gain alone.
+const PLAN_TARGETS: usize = 10;
+
+/// A strike [`plan`] chose: its target and the way out.
+pub(super) struct StrikePlan<'a> {
+    pub target: &'a Seen,
+    pub way: Way,
+    pub gain: i64,
+    pub loss: i64,
+}
+
+/// The target of the strike `ready` makes from where they stand that pays
+/// best: what it breaks, counting only the aircraft that live to fire, less
+/// the worth of the aircraft the anti-aircraft fire it knows of takes on the
+/// way there, over the target and home. None when nothing pays.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+pub(super) fn plan<'a>(
+    sim: &Simulation,
+    _rules: &RuleSet,
+    view: &'a View,
+    memory: &Memory,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    state: &ArmyState,
+    dangers: &Dangers,
+    ready: &[&Own],
+    intruders: &[&Seen],
+    marks: &[(u16, u16)],
+) -> Option<StrikePlan<'a>> {
+    let lead = profiles.get(ready.first()?.type_id)?;
+    let air = force_of(ready, profiles);
+    let from = centroid(ready)?;
+    let fire = dangers.fire_at(profiles, lead);
+    let air_hp = air.hp.max(1);
+    // How near its own buildings its strikes' splash may fall (`AirLessons=`).
+    let splash = ready
+        .iter()
+        .filter_map(|unit| profiles.get(unit.type_id))
+        .map(|profile| profile.splash)
+        .max()
+        .unwrap_or(0)
+        + strikes::SPLASH_MARGIN;
+    // Every target, by what a strike that gets there whole would win.
+    let mut options: Vec<(i64, &Seen, i64, i64)> = Vec::new();
+    for object in &view.seen {
+        let Some(profile) = profiles.get(object.type_id) else {
+            continue;
+        };
+        if matches!(profile.kind, Kind::Other) || object.invulnerable {
+            continue;
+        }
+        if tuning.air_lessons && strikes::strike_spared(view, object.cell, splash, marks) {
+            continue;
+        }
+        let sortie: i64 = ready
+            .iter()
+            .filter_map(|unit| Some(profiles.get(unit.type_id)?.sortie_vs(profile)))
+            .sum();
+        if sortie <= 0 {
+            continue;
+        }
+        let raider = intruders.iter().any(|enemy| enemy.id == object.id);
+        let mut worth = match profile.kind {
+            Kind::Harvester => i64::from(profile.cost) * 3,
+            Kind::Defense | Kind::Building => building_worth(profiles, object.type_id) / 2,
+            _ => i64::from(profile.cost),
+        } * if raider { 4 } else { 1 };
+        if tuning.multi_tactics
+            && state.mode == Mode::Advance
+            && (profile.kind == Kind::Defense || profile.power > 0)
+            && distance_sq(object.cell, state.target_cell) <= 16 * 16
+        {
+            worth = worth * 3 / 2;
+        }
+        let hp = i64::from(object.hp.max(1));
+        let whole = broken(worth, sortie, hp);
+        let distance = i64::from(isqrt(distance_sq(object.cell, from)));
+        options.push((whole * 100 / (60 + distance), object, worth, sortie));
+    }
+    options.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
+    // Pre-collect remembered anti-aircraft objects once instead of scanning
+    // all enemy memory per candidate target.
+    let anti_air: Vec<((u16, u16), InternedId, &Profile, i32)> = memory
+        .objects
+        .values()
+        .filter_map(|other| {
+            let profile = profiles.get(other.type_id)?;
+            profile
+                .hits_air()
+                .then_some((other.cell, other.type_id, profile, other.hp))
+        })
+        .collect();
+    let mut best: Option<(i64, StrikePlan<'a>)> = None;
+    for &(_, object, worth, sortie) in options.iter().take(PLAN_TARGETS) {
+        // A unit moves: the strike is sent at it straight, as the engine
+        // follows it. A building is flown to by the way around the fire.
+        let way = if object.kind.building() {
+            route::find_paced(
+                sim,
+                dangers,
+                &fire,
+                air_hp,
+                None,
+                JET_TILE_FRAMES,
+                from,
+                object.cell,
+                &[],
+            )
+        } else {
+            dangers
+                .lost_along(&fire, air_hp, JET_TILE_FRAMES, from, object.cell)
+                .map(|lost| Way {
+                    turns: vec![object.cell],
+                    lost,
+                    ..Way::default()
+                })
+        };
+        let Some(way) = way else {
+            continue;
+        };
+        let over = over_target(
+            &anti_air,
+            profiles,
+            &air,
+            air_hp,
+            object.cell,
+            tuning.air_lessons,
+        );
+        let (gain, loss) = weigh(worth, sortie, i64::from(object.hp), air.value, way.lost, over);
+        let required = loss.saturating_mul(1 + marks.len() as i64);
+        if gain <= required {
+            continue;
+        }
+        let distance = i64::from(isqrt(distance_sq(object.cell, from)));
+        let net = (gain - loss) * 100 / (60 + distance);
+        if best
+            .as_ref()
+            .is_none_or(|(top, plan)| net > *top || net == *top && object.id < plan.target.id)
+        {
+            best = Some((
+                net,
+                StrikePlan {
+                    target: object,
+                    way,
+                    gain,
+                    loss,
+                },
+            ));
+        }
+    }
+    best.map(|(_, plan)| plan)
+}
+
+/// A strike's gain and loss: `there`, the per mille of its health the fire
+/// on the way out takes, and `over`, what the fire over the target takes;
+/// the way home is counted as the way out. The gain counts only the share
+/// of the strike that gets there; the loss is the aircraft's `value` lost.
+fn weigh(worth: i64, sortie: i64, hp: i64, value: i64, there: i64, over: i64) -> (i64, i64) {
+    let lost = (there * 2 + over).min(1000);
+    let arrive = 1000 - there.min(1000);
+    let gain = broken(worth, sortie * arrive / 1000, hp.max(1));
+    let loss = value * lost / 1000;
+    (gain, loss)
+}
+
+/// What a strike that deals `sortie` breaks of a target worth `worth` with
+/// `hp` health: the share of its health, all of its worth and half again
+/// when it destroys it.
+fn broken(worth: i64, sortie: i64, hp: i64) -> i64 {
+    let taken = worth * (sortie * 100 / hp.max(1)).min(100) / 100;
+    if sortie >= hp { taken * 3 / 2 } else { taken }
+}
+
+/// The per mille of the health `air_hp` of the strike `air` that every
+/// anti-aircraft gun it remembers in reach of `to` takes while the strike
+/// stays over it.
+fn over_target(
+    anti_air: &[((u16, u16), InternedId, &Profile, i32)],
+    profiles: &Profiles,
+    air: &Force,
+    air_hp: i64,
+    to: (u16, u16),
+    air_lessons: bool,
+) -> i64 {
+    const COVER_RADIUS_MAX: i32 = 512;
+    let mut cover = Force::default();
+    for &(cell, type_id, profile, hp) in anti_air {
+        let range = if air_lessons {
+            profile.air_range
+        } else {
+            profile.range
+        };
+        let reach = range.clamp(0, COVER_RADIUS_MAX) + 1;
+        if distance_sq(cell, to) <= reach * reach {
+            cover.add(type_id, profile, hp);
+        }
+    }
+    cover.anti_air_vs(air, profiles) * DWELL_FRAMES / air_hp.max(1)
+}
+
+/// Sends `ready` on the strike `plan` chose: at the target when the way
+/// runs straight there, else to the way's first turn.
+pub(super) fn launch(
+    tuning: &BrainTuning,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    ready: &[&Own],
+    plan: &StrikePlan<'_>,
+) {
+    state.strike_target = Some(plan.target.id);
+    match plan.way.turns.first().copied() {
+        Some(turn) if turn != plan.target.cell => {
+            if tuning.air_lessons {
+                orders.strike_move(state, ready, turn);
+            } else {
+                orders.move_to(state, ready, turn);
+            }
+        }
+        _ if tuning.air_lessons => orders.strike(state, ready, plan.target),
+        _ => orders.attack(state, ready, plan.target),
+    }
+}
+
+/// What an airfield aircraft in the air does next, from what the save
+/// holds ([`fly`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FlightLeg {
+    /// The engine leads it: on its attack run.
+    Attacking,
+    /// On its way to the strike's target.
+    Out,
+    /// On its way home: it has fired, or there is no strike to fly.
+    Home,
+    /// The strike is called off (its target is lost, or it was sent at it
+    /// and is no longer attacking with its ammunition whole): home, and no
+    /// one else flies it on.
+    CalledOff,
+}
+
+/// The leg of `unit`, in the air, given the strike's `target` and whether
+/// it is known where that is.
+pub(super) fn leg(state: &ArmyState, unit: &Own, target: Option<u64>, known: bool) -> FlightLeg {
+    if unit.mission == Some(MissionType::Attack) {
+        return FlightLeg::Attacking;
+    }
+    if !unit.ammo_full {
+        return FlightLeg::Home;
+    }
+    let Some(target) = target else {
+        return FlightLeg::Home;
+    };
+    let sent_at = state
+        .orders
+        .get(&unit.id)
+        .is_some_and(|last| matches!(last.kind, ATTACK | STRIKE_ATTACK) && last.target == target);
+    if !known || sent_at {
+        return FlightLeg::CalledOff;
+    }
+    FlightLeg::Out
+}
+
+/// Leads the airfield aircraft in the air: out by the turns of the way to
+/// the strike's target until near it, at it, and once they have fired home
+/// to their airfield by the cheapest way through the fire it knows of. At
+/// the last turn before home it lets the aircraft be: the engine lands it.
+/// A target no longer known, or one a jet near it may not attack (a unit
+/// out of sight: a player cannot click it), calls the strike off.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+pub(super) fn fly(
+    sim: &Simulation,
+    dangers: &Dangers,
+    profiles: &Profiles,
+    view: &View,
+    memory: &Memory,
+    tuning: &BrainTuning,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    strike: &[&Own],
+) {
+    // Clear stale `STRIKE_MOVE` once a jet has returned to the ground so a
+    // later airfield death is not counted as an in-flight strike loss.
+    for &unit in strike.iter().filter(|unit| !unit.airborne) {
+        if state.orders.get(&unit.id).is_some_and(|last| {
+            last.kind == STRIKE_MOVE && view.frame.saturating_sub(last.frame) >= 60
+        }) {
+            state.orders.remove(&unit.id);
+        }
+    }
+    let mut ways = Ways::default();
+    for &unit in strike.iter().filter(|unit| unit.airborne) {
+        // Where the target is now: in sight, else where it was last seen
+        // while it is not known to have moved off. It is attacked only in
+        // sight or, a building, where it stands.
+        let target = state.strike_target;
+        let seen = target.and_then(|id| view.contact(id)).map(|enemy| enemy.cell);
+        let remembered = target
+            .and_then(|id| memory.objects.get(&id))
+            .filter(|object| object.building || !object.lost);
+        let cell = seen.or_else(|| remembered.map(|object| object.cell));
+        let strikable = seen.is_some() || remembered.is_some_and(|object| object.building);
+        let mut now = leg(state, unit, target, cell.is_some());
+        if now == FlightLeg::Out
+            && let (Some(target), Some(cell)) = (target, cell)
+        {
+            let building = remembered.is_some_and(|object| object.building)
+                || view
+                    .contact(target)
+                    .is_some_and(|enemy| enemy.kind.building());
+            let turn = if !building || distance_sq(unit.cell, cell) <= STRIKE_NEAR * STRIKE_NEAR {
+                cell
+            } else {
+                ways.next(sim, dangers, profiles, unit, cell)
+            };
+            if turn != cell {
+                send_on(state, orders, unit, turn, tuning.air_lessons);
+                continue;
+            }
+            if strikable {
+                if tuning.air_lessons {
+                    orders.issue_strike(state, &[unit], target);
+                } else {
+                    orders.issue_attack(state, &[unit], target);
+                }
+                continue;
+            }
+            now = FlightLeg::CalledOff;
+        }
+        match now {
+            FlightLeg::Attacking | FlightLeg::Out => {}
+            FlightLeg::Home | FlightLeg::CalledOff => {
+                if now == FlightLeg::CalledOff {
+                    state.strike_target = None;
+                }
+                let home = airfield(sim, view, unit);
+                let turn = ways.next(sim, dangers, profiles, unit, home);
+                // The last turn is home: from there the engine lands it.
+                if turn != home {
+                    let strike_move = tuning.air_lessons && state.strike_target.is_some();
+                    send_on(state, orders, unit, turn, strike_move);
+                }
+            }
+        }
+    }
+}
+
+/// Sends `unit` to `turn`. A jet whose move ended between two thinks
+/// heads for its airfield: the same move is sent again, not taken for one
+/// under way.
+fn send_on(
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    unit: &Own,
+    turn: (u16, u16),
+    strike_move: bool,
+) {
+    if unit.mission != Some(MissionType::Move) {
+        state.orders.remove(&unit.id);
+    }
+    if strike_move {
+        orders.strike_move(state, &[unit], turn);
+    } else {
+        orders.move_to(state, &[unit], turn);
+    }
+}
+
+/// Where `unit` lands: its airfield, else the middle of the base.
+fn airfield(sim: &Simulation, view: &View, unit: &Own) -> (u16, u16) {
+    sim.entities()
+        .get(unit.id)
+        .and_then(|entity| entity.ammo()?.dock())
+        .and_then(|dock| view.unit(dock))
+        .map_or(view.base_center, |dock| dock.cell)
+}
+
+/// The ways found this think, by the aircraft type, the tile it starts
+/// from and where it goes: the jets of one strike fly the same way.
+#[derive(Default)]
+struct Ways {
+    found: BTreeMap<WayKey, Option<Way>>,
+}
+
+/// An aircraft type, the tile its way starts from, and where it ends.
+type WayKey = (InternedId, (u16, u16), (u16, u16));
+
+impl Ways {
+    /// The turn `unit` goes to next on the cheapest way to `to` through
+    /// the fire it knows of, counted at its type's full health: `to` itself
+    /// when it finds no way or the way runs straight there.
+    fn next(
+        &mut self,
+        sim: &Simulation,
+        dangers: &Dangers,
+        profiles: &Profiles,
+        unit: &Own,
+        to: (u16, u16),
+    ) -> (u16, u16) {
+        let tile = (
+            unit.cell.0 / route::TILE as u16,
+            unit.cell.1 / route::TILE as u16,
+        );
+        self.found
+            .entry((unit.type_id, tile, to))
+            .or_insert_with(|| {
+                let own = profiles.get(unit.type_id)?;
+                route::find_paced(
+                    sim,
+                    dangers,
+                    &dangers.fire_at(profiles, own),
+                    i64::from(own.hp.max(1)),
+                    None,
+                    JET_TILE_FRAMES,
+                    unit.cell,
+                    to,
+                    &[],
+                )
+            })
+            .as_ref()
+            .and_then(|way| way.next_from(unit.cell, TURN_NEAR))
+            .unwrap_or(to)
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "sorties_tests.rs"]
+mod tests;

@@ -15,7 +15,6 @@ use crate::map::resolved_terrain::TerrainTileAnimation;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::scalar_delete_load_terrain_anims;
-use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::anim_class::{AnimDrawRuntime, AnimWorldCoord};
 use crate::sim::campaign_carry_over::restore_stage_carry_over;
 use crate::sim::components::AnimClassSpawnDescriptor;
@@ -175,11 +174,6 @@ impl<'a> SimView<'a> {
         self.simulation.map.overlay_grid.as_ref()
     }
 
-    /// Logic scheduling order, consumed separately by the radar pipeline.
-    pub fn logic_order(&self) -> &'a [u64] {
-        self.simulation.logic_order()
-    }
-
     pub fn display_layers(&self) -> &'a super::world::display_layers::DisplayLayers {
         self.simulation.display_layers()
     }
@@ -245,6 +239,15 @@ impl SimRuntime {
         })
     }
 
+    fn attach_canonical_for_frame(&self) -> crate::map::resolved_terrain::CanonicalAttachRun {
+        let dummy = self.simulation.effective_shared_cell_dummy();
+        debug_assert!(
+            !dummy.detached_on_this_thread(),
+            "a simulation frame ran inside a detached run of its Dummy"
+        );
+        dummy.attach_canonical()
+    }
+
     /// The production frame transaction: advance one lane-tagged frame using
     /// the bound immutable resources. Callers cannot substitute rules, maps,
     /// registries, definitions, or navigation (the simulation pins its own
@@ -256,6 +259,7 @@ impl SimRuntime {
         lane: crate::sim::world::TickLane,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
+        let _canonical = self.attach_canonical_for_frame();
         self.simulation
             .advance_app_frame(commands, &self.resources.rules, tick_ms, lane, effects)
     }
@@ -263,6 +267,7 @@ impl SimRuntime {
         &mut self,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
+        let _canonical = self.attach_canonical_for_frame();
         self.simulation
             .resume_outcome_wait(&self.resources.rules, effects)
     }
@@ -271,6 +276,7 @@ impl SimRuntime {
         &mut self,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
+        let _canonical = self.attach_canonical_for_frame();
         self.simulation
             .resume_after_trigger_movie(&self.resources.rules, effects)
     }
@@ -292,6 +298,7 @@ impl SimRuntime {
         &mut self,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
+        let _canonical = self.attach_canonical_for_frame();
         self.simulation
             .resume_after_network_failure(&self.resources.rules, effects)
     }
@@ -300,6 +307,7 @@ impl SimRuntime {
         &mut self,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
+        let _canonical = self.attach_canonical_for_frame();
         self.simulation
             .resume_network_wait(&self.resources.rules, effects)
     }
@@ -308,6 +316,7 @@ impl SimRuntime {
         &mut self,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
+        let _canonical = self.attach_canonical_for_frame();
         self.simulation
             .leave_network_wait(&self.resources.rules, effects)
     }
@@ -917,30 +926,7 @@ pub fn spawn_terrain_tile_animations(
         // path); the refused launch removes the anim. The map plays on
         // without a notice: only that tile's decoration is missing, and the
         // log names the anim and cell for the modder.
-        let id = match spawn_anim_at_world(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.map.resolved_terrain,
-            &sim.map.shared_cell_dummy,
-            &mut sim.map.overlay_grid,
-            &mut sim.map.smudge_grid,
-            &mut sim.dirty_cells,
-            &mut sim.alpha_shapes,
-            rules,
-            descriptor,
-            world,
-        ) {
+        let id = match sim.spawn_anim_at_world(rules, descriptor, world) {
             Ok(id) => id,
             Err(error) => {
                 log::warn!(
@@ -1333,7 +1319,7 @@ pub fn finalize_and_populate_staged_authored_scenario<F>(
     assets: &crate::assets::asset_manager::AssetManager,
     rules: &mut RuleSet,
     rules_owner: &mut crate::rules::process_owner::NativeRulesProcessOwner,
-    overlay_shp_ids: &std::collections::BTreeSet<u8>,
+    overlay_shp_ids: &std::collections::BTreeSet<crate::rules::overlay_types::OverlayId>,
     signed_new_ini_format: i32,
     lat_enabled: bool,
     cliff_back_impassability: u8,
@@ -1450,9 +1436,7 @@ where
         &mut sim.fog,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.expiry_listeners,
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
     );
     if removed > 0 {

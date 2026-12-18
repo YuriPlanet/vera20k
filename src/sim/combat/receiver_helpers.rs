@@ -27,7 +27,7 @@ pub(super) fn start_uncloaking_for_damage(
     let cloaking_stages = object.map_or(rules.general.cloaking_stages, |object| {
         object.cloaking_stages(rules.general.cloaking_stages)
     });
-    let surfaced = substrate.update_cloak(target_id, |cloak| {
+    let surfaced = substrate.entities.update_cloak(target_id, |cloak| {
         cloak.start_uncloaking(now, cloaking_speed, cloaking_stages, false)
     });
     if surfaced.is_some_and(|result| result.play_sound) && sound_enabled {
@@ -35,25 +35,68 @@ pub(super) fn start_uncloaking_for_damage(
     }
 }
 
-/// Resolve the firing house for a detonation, falling back to the projectile's
-/// retained firer house under Phobos when the firing unit has already expired.
+/// Kratos `SetAnimOwner(pAnim, pBullet)` / `SetAnimCreater(pAnim, pBullet)`
+/// (`Ext/Helper/Status.cpp`): a bullet-created warhead animation takes the
+/// bullet's retained source house (`pSourceHouse`, initialised from
+/// `Owner->Owner` and overridden by `SetSourceHouse`) and the living firing
+/// Techno as creator.
+pub(in crate::sim::combat) fn kratos_bullet_anim_identity(
+    entities: &EntityStore,
+    projectiles: &ProjectileStore,
+    detonation: &ProjectileDetonation,
+) -> (Option<InternedId>, Option<u64>) {
+    let owner_house = if detonation.payload.kratos_source_house_explicit() {
+        // `SetSourceHouse(pBullet, pAnim->Owner)` overwrote the bullet
+        // status's source house, preserving an explicit null.
+        detonation.payload.source_house()
+    } else {
+        projectiles
+            .get(detonation.projectile_id)
+            .filter(|projectile| projectile.source_id() == detonation.source_id)
+            .and_then(|projectile| projectile.phobos_firer_house())
+            .or_else(|| detonation.payload.source_house())
+            .or_else(|| {
+                entities
+                    .get(detonation.source_id)
+                    .map(|source| source.owner())
+            })
+    };
+    let creator = (!crate::sim::anim_class::kratos_damage::kratos_techno_dead(
+        entities,
+        detonation.source_id,
+    ))
+    .then_some(detonation.source_id);
+    (owner_house, creator)
+}
+
+/// Resolve the firing house for a detonation. Phobos `BulletClass_Detonate`
+/// (`Hooks.cpp:8-21`) reads the live bullet owner's current house first and
+/// only uses `BulletExt::FirerHouse` when the owner is absent or dead. Kratos'
+/// `0x469A75` hook likewise keeps the live owner house and falls back to the
+/// saved source house only when it is null, preserving an explicit null.
 pub(super) fn detonation_source_house(
     entities: &EntityStore,
     projectiles: &ProjectileStore,
     detonation: &ProjectileDetonation,
-    phobos: bool,
+    rules: &RuleSet,
 ) -> Option<InternedId> {
-    entities
-        .get(detonation.source_id)
-        .map(|source| source.owner())
-        .or_else(|| {
-            phobos.then(|| {
-                detonation.payload.source_house().or_else(|| {
-                    projectiles
-                        .get(detonation.projectile_id)
-                        .filter(|projectile| projectile.source_id() == detonation.source_id)
-                        .and_then(|projectile| projectile.phobos_firer_house())
-                })
-            })?
-        })
+    let live_house = entities
+        .get_with_status(detonation.source_id)
+        .filter(|(_, status)| status.is_object_alive() && !status.in_limbo())
+        .map(|(source, _)| source.owner());
+    if live_house.is_some() {
+        return live_house;
+    }
+    if rules.kratos() && detonation.payload.kratos_source_house_explicit() {
+        return detonation.payload.source_house();
+    }
+    if rules.phobos() || rules.kratos() {
+        return detonation.payload.source_house().or_else(|| {
+            projectiles
+                .get(detonation.projectile_id)
+                .filter(|projectile| projectile.source_id() == detonation.source_id)
+                .and_then(|projectile| projectile.phobos_firer_house())
+        });
+    }
+    None
 }

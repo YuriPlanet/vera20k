@@ -67,6 +67,9 @@ pub(super) struct DrawPassData<'a> {
     pub fogged_objects: &'a super::draw_plan_lowering::ObjectLayerPass,
     pub building_status_text:
         &'a crate::app::presentation::ui_overlays::BuildingStatusTextInstances,
+    /// Kratos `BuildingRange.Mode=SHP` atlas file name for the frame's
+    /// `building_range_shapes` stream, when that mode drew.
+    pub building_range_shape: Option<&'a str>,
     pub surface_effects: crate::render::terrain_draw::SurfaceLineBatch,
     pub tactical_lines: crate::render::terrain_draw::SurfaceLineBatch,
     pub persistent_lights: std::ops::Range<usize>,
@@ -440,7 +443,7 @@ pub(super) fn dispatch_draw_passes<S>(
         data,
     );
     let pool: &InstanceBufferPool = &renderer.instance_pool;
-    let pose_cache = renderer.unit_frame.poses().borrow();
+    let pose_cache = renderer.unit_frame.poses();
     let world_depth = renderer.depth_target.view().clone();
 
     // Everything from here to the screen-fixed chrome block is battlefield: it
@@ -580,7 +583,7 @@ pub(super) fn dispatch_draw_passes<S>(
                 data.fogged_objects,
                 match_state.match_presentation.atlases().overlay_atlas(),
                 match_state.match_presentation.atlases().unit_atlas(),
-                Some(&pose_cache),
+                Some(pose_cache),
                 match_state.match_presentation.atlases().sprite_atlas(),
                 match_state.match_presentation.atlases().palette_set(),
                 match_state
@@ -726,7 +729,7 @@ pub(super) fn dispatch_draw_passes<S>(
             &data.object_layers[2],
             match_state.match_presentation.atlases().overlay_atlas(),
             match_state.match_presentation.atlases().unit_atlas(),
-            Some(&pose_cache),
+            Some(pose_cache),
             match_state.match_presentation.atlases().sprite_atlas(),
             match_state.match_presentation.atlases().palette_set(),
             match_state
@@ -793,7 +796,7 @@ pub(super) fn dispatch_draw_passes<S>(
             &data.object_layers[layer],
             match_state.match_presentation.atlases().overlay_atlas(),
             match_state.match_presentation.atlases().unit_atlas(),
-            Some(&pose_cache),
+            Some(pose_cache),
             match_state.match_presentation.atlases().sprite_atlas(),
             match_state.match_presentation.atlases().palette_set(),
             match_state
@@ -860,7 +863,7 @@ pub(super) fn dispatch_draw_passes<S>(
         &data.object_layers[layer],
         match_state.match_presentation.atlases().overlay_atlas(),
         match_state.match_presentation.atlases().unit_atlas(),
-        Some(&pose_cache),
+        Some(pose_cache),
         match_state.match_presentation.atlases().sprite_atlas(),
         match_state.match_presentation.atlases().palette_set(),
         match_state
@@ -1098,6 +1101,30 @@ pub(super) fn dispatch_draw_passes<S>(
             count,
         );
     }
+    // Kratos `BuildingRange` (`TacticalClass_Draw_Placement_Recheck 0x6D5116`)
+    // runs after stock PLACE cells and before the Phobos ghost (`0x6D528A`).
+    draw_pooled_surface_strokes(
+        &mut pass,
+        &renderer.batch_renderer,
+        pool,
+        "building_range_lines",
+    );
+    if let Some(name) = data.building_range_shape
+        && let Some((buffer, count)) = pool.get("building_range_shapes")
+        && count > 0
+        && let Some(shape) = match_state
+            .match_presentation
+            .atlases()
+            .selection_overlay()
+            .and_then(|overlay| overlay.building_range_shape(name))
+    {
+        renderer.batch_renderer.draw_with_buffer_passthrough(
+            &mut pass,
+            shape.texture(),
+            buffer,
+            count,
+        );
+    }
     // Phobos placement preview artwork (`0x6D528A`), after the PLACE cells.
     // The texture lives behind the cache's RefCell borrow, so end this pass
     // before releasing the guard and recreate it for the following stages.
@@ -1192,6 +1219,19 @@ pub(super) fn dispatch_draw_passes<S>(
                 [&cameras[0], &cameras[1]],
             );
         }
+    }
+    // Mask off-map scenery and effects after every world layer, including
+    // health strips. Timers, controls and other screen UI remain visible.
+    if let (Some(overlay), Some((buffer, count))) = (
+        match_state.match_presentation.atlases().selection_overlay(),
+        pool.get("map_border"),
+    ) {
+        renderer.batch_renderer.draw_with_buffer_passthrough(
+            &mut pass,
+            overlay.white_texture(),
+            buffer,
+            count,
+        );
     }
     // A zoomed match draws the battlefield's screen-fixed text, with its
     // boxes, at the window's pixels after the zoom (`window_ui`); their
@@ -1341,7 +1381,6 @@ pub(super) fn dispatch_draw_passes<S>(
     if replay_hide_ui {
         return;
     }
-    drop(pose_cache);
     let surrender_overlay = prepare_surrender(renderer, match_state.as_view());
     let frame_depth = renderer.depth_target.view();
     let pool: &InstanceBufferPool = &renderer.instance_pool;
@@ -1595,20 +1634,6 @@ pub(super) fn dispatch_draw_passes<S>(
             Some(renderer.bit_font.atlas()),
             "left_sw_chrome_text",
         );
-        draw_pooled_ui_passthrough(
-            &mut pass,
-            &renderer.batch_renderer,
-            pool,
-            panel_solid,
-            "watcher_offer_fill",
-        );
-        draw_pooled_ui_passthrough(
-            &mut pass,
-            &renderer.batch_renderer,
-            pool,
-            Some(renderer.bit_font.atlas()),
-            "watcher_offer_text",
-        );
     }
     // VERA `PerFactoryQueues=yes`: the bottom production bar over the
     // command bar, in painter's order: fills, the plate's tab art, cameos,
@@ -1759,7 +1784,45 @@ pub(super) fn dispatch_draw_passes<S>(
     }
     // Tournament surrender confirmation over the live battlefield.
     draw_surrender(&surrender_overlay, &mut pass, renderer, shell_art, screen);
-    pass.set_scissor_rect(0, 0, target_width, target_height);
+    let kratos = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    )
+    .is_some_and(|rules| rules.kratos());
+    let clip_height = if kratos {
+        crate::app::presentation::kratos_damage_text::damage_text_scissor_height(
+            target_height,
+            renderer.frame_scale(screen),
+        )
+    } else {
+        target_height
+    };
+    if kratos && clip_height > 0 {
+        pass.set_scissor_rect(0, 0, target_width, clip_height);
+        let overlay = match_state.match_presentation.atlases().selection_overlay();
+        if let Some(overlay) = overlay {
+            for (name, buffer, count) in pool.named_buffers() {
+                if let Some(shape) = overlay.damage_text_shape(name) {
+                    renderer.batch_renderer.draw_with_buffer_ui_passthrough(
+                        &mut pass,
+                        shape.texture(),
+                        buffer,
+                        count,
+                    );
+                }
+            }
+        }
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            Some(renderer.bit_font.atlas()),
+            "damage_text",
+        );
+    } else {
+        pass.set_scissor_rect(0, 0, target_width, target_height);
+    }
 
     // Active YR ScreenCaptureCommandClass::Execute (0x00537BC0) hides
     // WWMouse while copying the already-presented client. This frame keeps
@@ -1829,12 +1892,12 @@ fn fogged_sources(
         .map_or(batch.default_zshape_bind_group(), |z| &z.bind_group);
     let pages = runs.iter().filter_map(|run| match run.target {
         ObjectTexture::ShpPage(page) | ObjectTexture::SpriteAtlasEdit(page, _) => {
-            presentation.atlases().sprite_atlas()?.page(page)
+            presentation.atlases().sprite_atlas()?.pages().get(page)
         }
         _ => None,
     });
     std::iter::once(zshape)
-        .chain(pages.map(|page| &page.texture.bind_group))
+        .chain(pages.map(|page| &page.bind_group))
         .cloned()
         .collect()
 }
@@ -2214,6 +2277,8 @@ mod tests {
         let status = source_offset("super::object_extras::draw_object_extras(");
         let placement = source_offset("pool.get(\"placement\")");
         let sparkle = source_offset("pool.get(\"cell_sparkles\")");
+        let health = source_offset("super::object_extras::draw_frame_health(");
+        let border = source_offset("pool.get(\"map_border\")");
         let timer_fill = source_offset("\"super_timer_fill\"");
         let timer_text = source_offset("\"super_timer_text\"");
         let outcome_start = source_offset("// TacticalDraw6D4B25->6D4E20");
@@ -2248,7 +2313,8 @@ mod tests {
         assert!(placement < sparkle);
         // 6D492B, then timer lines6D4941..6D4B25 and tactical text6D4E20.
         // The result owner supplies either GRFXTXT or its CSF fallback.
-        assert!(sparkle < timer_fill);
+        assert!(sparkle < health && health < border);
+        assert!(border < timer_fill);
         assert!(timer_fill < timer_text);
         assert!(timer_text < outcome_start);
         assert!(outcome_start < outcome_shape);
@@ -2267,8 +2333,8 @@ mod tests {
         let timer_tail = &PRODUCTION[sparkle..outcome_start];
         assert_eq!(
             timer_tail.matches(".draw").count() + timer_tail.matches("draw_pooled").count(),
-            5,
-            "PixelFX, the two timer submissions and VERA's module battlefield layer \
+            6,
+            "PixelFX, the map border, the two timer submissions and VERA's module battlefield layer \
              (its fills and named pictures, then its text after its picture files) \
              precede the native result draw"
         );

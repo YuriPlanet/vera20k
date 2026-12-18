@@ -99,7 +99,7 @@ use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
 use crate::sim::world::cell_objects;
 use crate::sim::world::entity_object_type;
-use crate::sim::world::foot_can_enter;
+
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::direction::DIRECTION_DELTAS;
@@ -185,7 +185,7 @@ fn teleporter_unit(interner: &StringInterner, entity: &GameEntity, rules: &RuleS
 /// (`+0x6E0`) unless a Magnetron holds it (`+0x2B0`, `0x00741AC3`).
 fn deployment_refuses_destination(actor: &GameEntity) -> bool {
     match actor.mission_leaf.as_unit() {
-        Some(leaf) if leaf.deployed() != 0 => actor.lift.source().is_none(),
+        Some(leaf) if leaf.deployed() != 0 => actor.lift().source().is_none(),
         _ => actor.is_deployed(),
     }
 }
@@ -221,8 +221,6 @@ pub(super) fn clear_track_head(entity: &mut GameEntity) {
 fn facing_octant(body_facing: super::FacingClass, frame: u32) -> u8 {
     crate::util::direction_tables::dir_from_facing16(body_facing.current(frame))
 }
-
-pub use vera20k_sim_world::sim::movement::state::SetterForceReassign;
 
 /// The destination the Unit setter's Dock arm leaves
 /// ([`Simulation::unit_dock_arm`]).
@@ -351,33 +349,7 @@ impl Simulation {
             probe,
             rules,
         )? {
-            assign_null_destination(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
-                id,
-                rules,
-            );
+            self.assign_null_destination(id, rules);
             self.apply_call_follow_ups(rules, frame_effects);
             return Ok(FootPathOutcome::Returned);
         }
@@ -716,24 +688,7 @@ impl Simulation {
         let cells = NativeCellQuery::canonical(terrain);
         let height = ground_pose::query_object_cell_height(&cells, location, status.on_bridge());
         let native_cell = terrain.native_cell_identity((cell.0 as i16, cell.1 as i16));
-        let code = foot_can_enter(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.substrate.slave_managers,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.fog,
-            &self.house_alliances,
-            &*self.team_script_vm,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
+        let code = self.entry_reads(rules).foot_can_enter(
             id,
             native_cell,
             InfantryEntryArgs {
@@ -741,7 +696,6 @@ impl Simulation {
                 height,
                 previous_cell: None,
             },
-            rules,
         )?;
         match code {
             3 => {
@@ -877,33 +831,7 @@ impl Simulation {
         };
         clear_track_head(actor);
         if actor.navigation.nav_queue().is_empty() {
-            assign_null_destination(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
-                id,
-                rules,
-            );
+            self.assign_null_destination(id, rules);
             self.apply_call_follow_ups(rules, frame_effects);
             return false;
         }
@@ -1483,10 +1411,8 @@ impl Simulation {
             &mut self.fog,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.expiry_listeners,
             self.map.resolved_terrain.as_ref(),
-            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             rules,
             id,
@@ -2532,8 +2458,8 @@ pub(crate) fn unit_teleporter_arm(
     };
     if !teleporter_unit(&*interner, actor, rules)
         || actor.chrono_warp_latch()
-        || actor.lift.source().is_some()
-        || actor.lift.swap_active()
+        || actor.lift().source().is_some()
+        || actor.lift().swap_active()
     {
         return false;
     }
@@ -2929,7 +2855,7 @@ fn unit_factory_exit_arm(
         return FactoryExitArm::Passes;
     }
     // game.exe's arm (`0x00706601..0x007066E4`) has no Magnetron test.
-    if !rules.ra2() && actor.lift.source().is_some() {
+    if !rules.ra2() && actor.lift().source().is_some() {
         crate::sim::radio::transmit_object_message_to_contact(
             &mut *substrate,
             interner,

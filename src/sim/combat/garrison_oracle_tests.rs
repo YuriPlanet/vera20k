@@ -91,6 +91,7 @@ fn a_shot_before_an_unarmed_occupant_rearms_without_an_rng_draw() {
         )
         .expect("the armed occupant's gun");
         let shot = super::world_fire::AdmittedFire {
+            prepared: None,
             snap: super::build_attacker_snapshot(
                 building,
                 world.substrate.entities.body_facing(1).unwrap(),

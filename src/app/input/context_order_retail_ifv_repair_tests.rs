@@ -205,7 +205,7 @@ fn retail_berserk_engineer_ifv_keeps_cursor_but_refuses_click() {
         let already_sent = repair_click(&sim, rules, ifv, tank);
         sim.entity_mut_for_test(ifv)
             .unwrap()
-            .berserk
+            .berserk_mut()
             .set_active_for_test(true);
         let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/spatial_oracle/bunker_attack_action.json",
@@ -335,7 +335,7 @@ pub fn ordinary_welding_children(rules: &RuleSet) -> OrdinaryWeldingScene {
         system.target_ref(),
         Some(crate::sim::combat::TargetKind::Entity(tank))
     );
-    assert!(system.in_logic_vector());
+    assert!(sim.in_logic_vector(system.stable_id()));
     assert!(
         sim.display_layers()
             .ordered_ids()

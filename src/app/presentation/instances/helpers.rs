@@ -10,10 +10,11 @@ use crate::app::PlatformState;
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::app::match_runtime::tactical_queries::tactical_entity_encounter_order;
 #[cfg(test)]
-use crate::app::match_runtime::tactical_queries::translucent_fog_conceals;
+use crate::app::match_runtime::tactical_queries::{
+    object_shown_to_local_owner, translucent_fog_conceals,
+};
 pub(crate) use crate::app::match_runtime::tactical_queries::{
-    CellVisibilityState, cell_revealed, cell_visibility_for_local_owner,
-    object_shown_to_local_owner, translucent_fog_conceals_cell,
+    cell_revealed, translucent_fog_conceals_cell,
 };
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::frame::ObjectRecord;
@@ -39,130 +40,142 @@ pub(crate) enum TacticalEntityPurpose {
     ScreenSelection,
 }
 
-/// Phobos `IsControlledByCurrentPlayer_Wrapper` (`Ext/Techno/Hooks.cpp:626`):
-/// in campaign, a human or player-controlled owner answers from the
-/// `DisguiseBlinkingVisibility` flags; every other viewer uses
-/// `CanTargetHouse` against the current player (observers answer true, which
-/// VERA approximates with the absence of a local House). Without the
-/// capability the original House50B6F0 flag stands.
-fn disguise_owner_visible(
-    sim: crate::sim::world::ClientWorld<'_>,
-    entity: &crate::sim::game_entity::GameEntity,
-    local_owner_id: Option<InternedId>,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    owner_is_allied: bool,
-) -> bool {
-    #[cfg(feature = "phobos")]
-    if let Some(rules) = rules {
-        use crate::rules::phobos_shields::AffectedHouse;
-        let flags = rules.phobos_draw_globals().disguise_blinking_visibility;
-        let campaign = !sim.session().game_mode_nonzero();
-        let player_controlled = campaign
-            && sim
-                .houses()
-                .get(&entity.owner())
-                .is_some_and(|house| house.is_human() || house.player_control());
-        return if player_controlled {
-            (flags.contains(AffectedHouse::ALLIES) && owner_is_allied)
-                || flags.contains(AffectedHouse::OWNER)
-        } else {
-            local_owner_id.is_none_or(|observer| {
-                crate::sim::combat::can_target_house(
-                    flags,
-                    observer,
-                    entity.owner(),
-                    sim.houses(),
-                    sim.house_alliances(),
-                    sim.interner(),
-                )
-            })
-        };
-    }
-    let _ = (sim, entity, local_owner_id, rules, owner_is_allied);
-    sim.house_is_human_player(entity.owner())
+/// The viewer's relationship with one owner is the same for every object
+/// in this picture. Detection still depends on the individual object.
+#[derive(Clone, Copy)]
+pub(crate) struct ObserverHouse {
+    observer_view: bool,
+    viewer: Option<InternedId>,
+    allied: bool,
+    mutual: bool,
+    player: bool,
+    shows_disguise: bool,
 }
 
-/// Gather facts for the simulation-owned visual-character query without
-/// retaining a second ownership, alliance, sensor or Rules state in rendering.
-/// Captured into each object's record for the local player
-/// (`presentation::frame`), which drawing reads.
+impl ObserverHouse {
+    pub(crate) fn read(
+        sim: crate::sim::world::ClientWorld<'_>,
+        viewer: Option<InternedId>,
+        owner: InternedId,
+        _rules: &crate::rules::ruleset::RuleSet,
+    ) -> Self {
+        let observer_view = sim.session().is_observer_view()
+            || viewer.is_some_and(|id| sim.session().is_observer_house(id));
+        let viewer = viewer.filter(|_| !observer_view);
+        let alliances = sim.house_alliances();
+        let allied = viewer.is_some_and(|id| alliances.is_allied(sim.interner(), id, owner));
+        let player = !observer_view && sim.house_is_human_player(owner);
+        #[cfg(not(feature = "phobos"))]
+        let shows_disguise = player;
+        #[cfg(feature = "phobos")]
+        let shows_disguise = {
+            use crate::rules::phobos_shields::AffectedHouse;
+            let flags = _rules.phobos_draw_globals().disguise_blinking_visibility;
+            // Campaign player control uses the owner and ally bits directly.
+            let controlled = !sim.session().game_mode_nonzero()
+                && sim
+                    .houses()
+                    .get(&owner)
+                    .is_some_and(|house| house.is_human() || house.player_control());
+            if controlled {
+                flags.contains(AffectedHouse::OWNER)
+                    || (allied && flags.contains(AffectedHouse::ALLIES))
+            } else {
+                viewer.is_none_or(|id| {
+                    crate::sim::combat::can_target_house(
+                        flags,
+                        id,
+                        owner,
+                        sim.houses(),
+                        alliances,
+                        sim.interner(),
+                    )
+                })
+            }
+        };
+        Self {
+            observer_view,
+            viewer,
+            allied,
+            mutual: allied
+                && viewer.is_some_and(|id| alliances.is_allied(sim.interner(), owner, id)),
+            player,
+            shows_disguise: observer_view || shows_disguise,
+        }
+    }
+
+    pub(crate) fn observe(
+        self,
+        sim: crate::sim::world::ClientWorld<'_>,
+        entity: &crate::sim::game_entity::GameEntity,
+        rules: &crate::rules::ruleset::RuleSet,
+        object: Option<&crate::rules::object_type::ObjectType>,
+    ) -> crate::render::draw_state::ObserverDrawContext {
+        let local_owner_id = self.viewer;
+        let disguise_cell = entity
+            .active_disguise()
+            .and(sim.resolved_terrain())
+            .map(|terrain| {
+                // Presentation queries isolate Dummy and never change lockstep state.
+                let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
+                let cell = crate::sim::movement::ground_pose::query_object_cell(
+                    &cells,
+                    crate::sim::movement::ground_pose::position_world_coord(&entity.position),
+                );
+                cells.coord(cell)
+            });
+        crate::render::draw_state::ObserverDrawContext {
+            owner_is_allied: self.allied,
+            owner_is_mutually_allied: self.mutual,
+            observer_present: local_owner_id.is_some(),
+            detects_cloak: self.observer_view
+                || local_owner_id
+                    .is_some_and(|observer| sim.fog().senses_object_for_house(observer, entity)),
+            cloaking_stages: object.map_or(rules.general.cloaking_stages, |obj| {
+                obj.cloaking_stages(rules.general.cloaking_stages)
+            }),
+            invisible: object.is_some_and(|obj| {
+                obj.invisible
+                    || (entity.category() == EntityCategory::Structure && obj.invisible_in_game)
+            }),
+            is_campaign: !sim.session().game_mode_nonzero(),
+            owner_is_current_player: self.player,
+            disguise_owner_visible: self.shows_disguise,
+            disguise_cell_present: disguise_cell.is_some(),
+            detects_disguise: (self.observer_view && disguise_cell.is_some())
+                || local_owner_id
+                    .zip(disguise_cell)
+                    .is_some_and(|(observer, cell)| {
+                        sim.fog()
+                            .detects_disguise_for_house(observer, cell.0 as u16, cell.1 as u16)
+                    }),
+            drawn_voxel: None,
+            double_thick_building: entity.category() == EntityCategory::Structure
+                && object.is_some_and(|obj| {
+                    rules
+                        .art()
+                        .resolve_metadata_entry(
+                            sim.interner().resolve(entity.type_ref()),
+                            &obj.image,
+                        )
+                        .is_some_and(|art| art.building_double_thick)
+                }),
+        }
+    }
+}
+
 pub(crate) fn observer_draw_context(
     sim: crate::sim::world::ClientWorld<'_>,
     entity: &crate::sim::game_entity::GameEntity,
-    local_owner: Option<&str>,
-    local_owner_id: Option<InternedId>,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
+    viewer: Option<InternedId>,
+    rules: &crate::rules::ruleset::RuleSet,
 ) -> crate::render::draw_state::ObserverDrawContext {
-    // `HouseAlliances::is_allied` answers by the interned ally matrix as the
-    // names would. An observer without an id is asked about by name.
-    let alliances = sim.house_alliances();
-    let owner = entity.owner();
-    let owner_name = sim.interner().resolve(owner);
-    let observer = local_owner.map(|name| (local_owner_id, name));
-    let allied = observer.is_some_and(|observer| match observer {
-        (Some(id), _) => alliances.is_allied(sim.interner(), id, owner),
-        (None, name) => crate::map::houses::is_allied_with(alliances.as_map(), name, owner_name),
-    });
-    let object = rules.and_then(|r| sim.interner().object_type(entity.type_ref(), r));
-    let disguise_cell = entity
-        .seldom
-        .disguise
-        .as_ref()
-        .filter(|disguise| disguise.is_disguised())
-        .and(sim.resolved_terrain())
-        .map(|terrain| {
-            // Presentation queries isolate Dummy and never change lockstep state.
-            let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
-            let cell = crate::sim::movement::ground_pose::query_object_cell(
-                &cells,
-                crate::sim::movement::ground_pose::position_world_coord(&entity.position),
-            );
-            cells.coord(cell)
-        });
-    let disguise_owner_visible = disguise_owner_visible(sim, entity, local_owner_id, rules, allied);
-    crate::render::draw_state::ObserverDrawContext {
-        owner_is_allied: allied,
-        owner_is_mutually_allied: allied
-            && observer.is_some_and(|observer| match observer {
-                (Some(id), _) => alliances.is_allied(sim.interner(), owner, id),
-                (None, name) => {
-                    crate::map::houses::is_allied_with(alliances.as_map(), owner_name, name)
-                }
-            }),
-        observer_present: local_owner_id.is_some(),
-        detects_cloak: local_owner_id
-            .is_some_and(|observer| sim.fog().senses_object_for_house(observer, entity)),
-        cloaking_stages: rules.map_or_else(
-            || crate::rules::ruleset::GeneralRules::default().cloaking_stages,
-            |r| {
-                object.map_or(r.general.cloaking_stages, |object| {
-                    object.cloaking_stages(r.general.cloaking_stages)
-                })
-            },
-        ),
-        invisible: object.is_some_and(|obj| {
-            obj.invisible
-                || (entity.category() == EntityCategory::Structure && obj.invisible_in_game)
-        }),
-        is_campaign: !sim.session().game_mode_nonzero(),
-        owner_is_current_player: sim.house_is_human_player(entity.owner()),
-        disguise_owner_visible,
-        disguise_cell_present: disguise_cell.is_some(),
-        detects_disguise: local_owner_id
-            .zip(disguise_cell)
-            .is_some_and(|(observer, cell)| {
-                sim.fog()
-                    .detects_disguise_for_house(observer, cell.0 as u16, cell.1 as u16)
-            }),
-        drawn_voxel: None,
-        double_thick_building: entity.category() == EntityCategory::Structure
-            && object.zip(rules).is_some_and(|(obj, rules)| {
-                rules
-                    .art()
-                    .resolve_metadata_entry(sim.interner().resolve(entity.type_ref()), &obj.image)
-                    .is_some_and(|art| art.building_double_thick)
-            }),
-    }
+    ObserverHouse::read(sim, viewer, entity.owner(), rules).observe(
+        sim,
+        entity,
+        rules,
+        sim.interner().object_type(entity.type_ref(), rules),
+    )
 }
 
 /// The actual UnitType during UnitClass::DrawIt (73CEC0).73D29C saves
@@ -180,7 +193,7 @@ pub(super) fn unit_draw_type_ref(
         && interner
             .object_type(original, rules)
             .is_some_and(|object| object.harvester)
-        && let Some(unloading) = entity.display_type_override.image()
+        && let Some(unloading) = entity.details().display_type_override
         && interner.object_type(unloading, rules).is_some()
     {
         unloading
@@ -247,7 +260,7 @@ pub(crate) fn tactical_entity_admission(
         // BuildingClass::DrawIt (gamemd 0x0043D308..0x0043D316, RA2 game.exe
         // 0x0043A658..0x0043A666) skips the body even for the lamp's owner.
         || (purpose == TacticalEntityPurpose::Drawing
-            && entity.place.structure.is_some_and(|art| art.invisible_in_game))
+            && entity.structure_art().is_some_and(|art| art.invisible_in_game))
         // Unit DrawIt 73D30E skips both voxel and SHP bodies in a tube;
         // Infantry DrawIt 5190DE branches to AddSelectable at 519609.
         || (purpose == TacticalEntityPurpose::Drawing && entity.in_tube)
@@ -255,7 +268,7 @@ pub(crate) fn tactical_entity_admission(
         // body on this screen; it is still listed and selected.
         || (purpose == TacticalEntityPurpose::Drawing && entity.local_look().hidden)
         || entity.lifecycle.in_limbo()
-        || entity.passenger_role.is_inside_transport()
+        || entity.inside_transport
         // UnitClass::DrawIt returns before AddSelectable while the unit
         // deploys or undeploys (+0x6E1 / +0x6E2, 0x0073CF46..0x0073CF5C); its
         // Extras still draw (0x006D9789), so only the list leaves it out.
@@ -384,30 +397,22 @@ fn compose_tactical_screen_entity_encounter_order(
     // (0x006D9EF0) refuses entries past 500, so with more objects in view the
     // band box and the T key's screen pass reach only the first 500 drawn.
     // VERA registers all.
-    let mut candidates: Vec<u64> = frame
+    let displayed = frame
         .display_order()
         .ordered()
-        .iter()
-        .map(|&(_, id)| id)
-        .filter(|&id| frame.contains(id))
-        .collect();
-    // Band-box preflight has a separate native bulk Building registration
-    // path. Ordinary picking/rendering never scans the unregistered store.
-    if bulk_register_live_buildings {
-        candidates.extend(frame.structures().filter_map(|entity| {
-            sim.display_layers()
-                .layer_of(entity.stable_id())
-                .is_none()
-                .then_some(entity.stable_id())
-        }));
-    }
-    candidates
+        .filter_map(|(_, id)| frame.object(id));
+    // The band box also admits live buildings without a Display slot.
+    let unregistered = bulk_register_live_buildings
+        .then(|| frame.structures())
         .into_iter()
-        .filter(|id| {
-            frame.object(*id).is_some_and(|entity| {
-                let admitted = if bulk_register_live_buildings
-                    && entity.category() == EntityCategory::Structure
-                {
+        .flatten()
+        .filter(|entity| sim.display_layers().layer_of(entity.stable_id()).is_none());
+    let visible = ignore_visibility || sim.viewer_is_defeated(local_owner_id);
+    displayed
+        .chain(unregistered)
+        .filter(|entity| {
+            let admitted =
+                if bulk_register_live_buildings && entity.category() == EntityCategory::Structure {
                     entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo()
                 } else {
                     tactical_entity_admission(
@@ -415,24 +420,26 @@ fn compose_tactical_screen_entity_encounter_order(
                         entity,
                         local_owner_id,
                         sim.fog(),
-                        ignore_visibility || sim.viewer_is_defeated(local_owner_id),
+                        visible,
                         sim.session().binary_frame(),
                         0,
                         entity.seen.observer,
                     )
                     .is_some()
                 };
-                if !admitted {
-                    return false;
-                }
-                // `entity_pick::PresentedWorld::screen_position`.
-                let [x, y] = unit_motion.painted_anchor(*id).unwrap_or_else(|| {
+            if !admitted {
+                return false;
+            }
+            // `entity_pick::PresentedWorld::screen_position`.
+            let [x, y] = unit_motion
+                .painted_anchor(entity.stable_id())
+                .unwrap_or_else(|| {
                     let [x, y] = entity.pose.screen;
                     [x, y - entity.pose.visual_lift]
                 });
-                x >= min_x && x <= max_x && y >= min_y && y <= max_y
-            })
+            x >= min_x && x <= max_x && y >= min_y && y <= max_y
         })
+        .map(|entity| entity.stable_id())
         .collect()
 }
 
@@ -473,8 +480,7 @@ pub(crate) fn drawn_display_entities(
     frame
         .display_order()
         .ordered()
-        .iter()
-        .filter_map(|&(layer, id)| Some((frame.object(id)?, layer_draw_band(layer)?)))
+        .filter_map(|(layer, id)| Some((frame.object(id)?, layer_draw_band(layer)?)))
 }
 
 /// Convert the screen row an entity is *drawn* at into the row it *sorts* at.
@@ -679,70 +685,24 @@ pub(crate) fn is_superweapon_effect_anim(
             .any(|anim| name.eq_ignore_ascii_case(anim))
 }
 
-/// The battlefield every Display member is admitted in, in world pixels: its
-/// corner, Tactical's ViewOrigin (+0xB0/+0xB4), and its size, the tactical
-/// rect 0xB0CE28's width and height. Set_View_Dimensions4A89B8 /
-/// Scenario687620 copy that rect through6D5F60; the sidebar and bottom strip
-/// are outside it, so a layout that sets the battlefield in from the frame's
-/// corner moves this corner in from the camera.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct TacticalAdmission {
-    pub(crate) corner: [f32; 2],
-    pub(crate) size: [f32; 2],
-}
+pub(crate) use crate::util::rect::LocalTacticalView;
 
-impl TacticalAdmission {
-    /// The battlefield `origin` in from the corner of a frame whose corner is
-    /// the world point `camera`, and `size` across, all in world pixels.
-    pub(crate) fn at(camera: [f32; 2], origin: [f32; 2], size: [f32; 2]) -> Self {
-        Self {
-            corner: [camera[0] + origin[0], camera[1] + origin[1]],
-            size,
-        }
-    }
-
-    /// The battlefield at `tactical` (`[x, y, width, height]` in frame
-    /// pixels) of a frame whose corner is the world point `camera`, at `zoom`
-    /// (`camera::tactical_origin_world`).
-    pub(crate) fn of(camera: [f32; 2], tactical: [u32; 4], zoom: f32) -> Self {
-        let [x, y, width, height] = tactical.map(|v| v as f32 / zoom);
-        Self::at(camera, [x, y], [width, height])
-    }
-
-    /// This draw's battlefield (`camera::tactical_viewport_px`).
-    pub(crate) fn of_state(
-        platform: &PlatformState,
-        renderer: &RendererState,
-        screen: &GameScreen,
-        match_state: PresentationMatch<'_>,
-        settings: &RetailOptionsProfile,
-    ) -> Self {
-        let input = &match_state.input;
-        let (x, y, width, height) = crate::app::input::camera::tactical_viewport_px(
-            platform,
-            renderer,
-            screen,
-            match_state.match_presentation.sidebar_layout_spec(),
-            settings,
-        );
-        Self::of(
-            [input.camera_x(), input.camera_y()],
-            [x, y, width, height],
-            input.zoom_level(),
-        )
-    }
-}
-
-/// Object5F4B10 -> CoordsToClient2 6D2140 admits this inclusive padding before
-/// invoking a body draw: `point`, in world pixels, measured from `view`'s
-/// corner. Native Unit boundaries and retained sinking history:
-/// naval_sinking_clip.py.
-pub(in crate::app::presentation) fn projection_admitted(
-    point: [f32; 2],
-    view: TacticalAdmission,
-) -> bool {
-    let [x, y] = [point[0] - view.corner[0], point[1] - view.corner[1]];
-    x >= -360.0 && x <= view.size[0] + 360.0 && y >= -180.0 && y <= view.size[1] + 180.0
+/// Use the same inset and padding for object draws and local combat effects.
+pub(crate) fn tactical_admission(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    match_state: PresentationMatch<'_>,
+    settings: &RetailOptionsProfile,
+) -> LocalTacticalView {
+    crate::app::input::camera::local_tactical_view(
+        platform,
+        renderer,
+        screen,
+        match_state.input,
+        match_state.match_presentation.sidebar_layout_spec(),
+        settings,
+    )
 }
 
 /// Viewport frustum cull check: is the entity's bounding box visible on screen?
@@ -764,7 +724,7 @@ pub(crate) fn in_view(
 /// the record to the unit and SHP visitors: every view they admit from (the
 /// battlefield the unit visitor takes, which the centring size from the
 /// camera covers; the render size; the building clip), widened by the widest
-/// margin either uses ([`projection_admitted`]'s 360 px) and by
+/// margin either uses (the tactical view's 360 px) and by
 /// [`super::shp::BUILDING_SLOT_WINDOW_SLACK`] for building art and aircraft
 /// shadows. A record outside it plans nothing in either.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -850,15 +810,16 @@ impl PassByWindow {
         )
     }
 
+    pub(crate) fn reaches_band(&self, top: f32, bottom: f32) -> bool {
+        bottom >= self.top && top <= self.bottom
+    }
+
     /// Whether `span` reaches the window.
     pub(crate) fn reaches(
         &self,
         span: crate::app::presentation::display_members::ScreenSpan,
     ) -> bool {
-        span.x >= self.left
-            && span.x <= self.right
-            && span.bottom >= self.top
-            && span.top <= self.bottom
+        span.x >= self.left && span.x <= self.right && self.reaches_band(span.top, span.bottom)
     }
 }
 
@@ -1676,6 +1637,29 @@ mod tests {
             (&sim).object_fog_active(viewer),
         ));
     }
+}
+
+/// The pod SHP an Infantry's DropPod flight draws. `None` inside the outer
+/// option means the type cleared `DropPod.AirImage=`; the outer `None` means
+/// the entity is not in a pod and keeps its normal body draw.
+pub(crate) fn drop_pod_air_image<'a>(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    rules: Option<&'a crate::rules::ruleset::RuleSet>,
+    interner: &crate::sim::intern::StringInterner,
+) -> Option<Option<&'a str>> {
+    if entity.category() != crate::map::entities::EntityCategory::Infantry
+        || !entity.place.on_drop_pod
+        || entity.place.flight_height <= 0
+    {
+        return None;
+    }
+    if let Some(rules) = rules
+        && rules.phobos()
+        && let Some(object) = rules.object(interner.resolve(entity.type_ref()))
+    {
+        return Some(object.phobos_drop_pod().air_image());
+    }
+    Some(Some("POD"))
 }
 
 #[cfg(all(test, tests_app_presentation_instances))]

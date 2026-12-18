@@ -77,8 +77,11 @@ pub const MAX_DESCRIPTION_CHARS: usize = 240;
 /// Maximum profile author length in Unicode scalar values.
 pub const MAX_AUTHOR_CHARS: usize = 48;
 
-/// Built-in writable default profile identifier.
+/// Basic retains the original Default ID and any saved customizations.
 pub const DEFAULT_PROFILE_ID: &str = "default";
+
+/// Outside the custom slug alphabet so an existing "advanced" file stays accessible.
+pub const ADVANCED_PROFILE_ID: &str = "@advanced";
 
 /// Built-in read-only Classic YR preset identifier.
 pub const CLASSIC_YR_PROFILE_ID: &str = "classic-yr";
@@ -155,12 +158,16 @@ pub enum SettingScope {
     Skirmish,
 }
 
+/// Maximum number of entries accepted in any one `visible` JSON array.
+pub const MAX_VISIBLE_ENTRIES: usize = 128;
+
 /// Controls that can be pinned/shown inside the Skirmish Game Options popup.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SkirmishControlKey {
     SuperweaponLimit,
     TechLevel,
     UpgradeCrateLimit,
+    ProductionQueueLimit,
     Bases,
     FogOfWar,
     MultiEngineer,
@@ -170,6 +177,7 @@ pub enum SkirmishControlKey {
     SkirmishCheats,
     ExtraUpgradeCrates,
     FixOriginalBugs,
+    UnitRebalance,
     Pathfinding,
     OriginalAi,
     BuildingProductionQueue,
@@ -178,10 +186,11 @@ pub enum SkirmishControlKey {
 
 impl SkirmishControlKey {
     /// Every control Skirmish Game Options knows how to display, in canonical order.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::SuperweaponLimit,
         Self::TechLevel,
         Self::UpgradeCrateLimit,
+        Self::ProductionQueueLimit,
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
@@ -192,30 +201,22 @@ impl SkirmishControlKey {
         Self::ExtraUpgradeCrates,
         Self::FixOriginalBugs,
         Self::Pathfinding,
+        Self::UnitRebalance,
         Self::OriginalAi,
         Self::BuildingProductionQueue,
         Self::AutoRepair,
     ];
 
-    /// Controls shown by default in Skirmish Game Options (keeps everyday
-    /// Skirmish setup simple; `TechLevel`, `SuperweaponLimit`, and the
-    /// per-superweapon page live in `Skirmish Sandbox` or can be enabled in
-    /// Profiles → Customize → Skirmish Menu).
-    pub const DEFAULT_VISIBLE: [Self; 11] = [
-        Self::UpgradeCrateLimit,
+    /// Baseline four everyday Skirmish checkboxes used by standalone
+    /// `GameOptionsDialogState::new` when no explicit `MenuPlan` is passed.
+    pub const DEFAULT_VISIBLE: [Self; 4] = [
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
         Self::HarvesterTruce,
-        Self::NoHarvesterAutoAttack,
-        Self::TerrainDeformation,
-        Self::SkirmishCheats,
-        Self::ExtraUpgradeCrates,
-        Self::FixOriginalBugs,
-        Self::Pathfinding,
     ];
 
-    /// Compact retail-only Skirmish controls for the Classic YR starter preset.
+    /// Compact five-control Skirmish subset used in unit tests.
     pub const CLASSIC_VISIBLE: [Self; 5] = [
         Self::Bases,
         Self::FogOfWar,
@@ -229,6 +230,7 @@ impl SkirmishControlKey {
             Self::SuperweaponLimit => "SuperweaponLimit",
             Self::TechLevel => "TechLevel",
             Self::UpgradeCrateLimit => "UpgradeCrateLimit",
+            Self::ProductionQueueLimit => "ProductionQueueLimit",
             Self::Bases => "Bases",
             Self::FogOfWar => "FogOfWar",
             Self::MultiEngineer => "MultiEngineer",
@@ -238,6 +240,7 @@ impl SkirmishControlKey {
             Self::SkirmishCheats => "SkirmishCheats",
             Self::ExtraUpgradeCrates => "ExtraUpgradeCrates",
             Self::FixOriginalBugs => "FixOriginalBugs",
+            Self::UnitRebalance => "UnitRebalance",
             Self::Pathfinding => "Pathfinding",
             Self::OriginalAi => "OriginalAI",
             Self::BuildingProductionQueue => "BuildingProductionQueue",
@@ -255,8 +258,853 @@ impl SkirmishControlKey {
     pub const fn is_slider(self) -> bool {
         matches!(
             self,
-            Self::SuperweaponLimit | Self::TechLevel | Self::UpgradeCrateLimit
+            Self::SuperweaponLimit
+                | Self::TechLevel
+                | Self::UpgradeCrateLimit
+                | Self::ProductionQueueLimit
         )
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::SuperweaponLimit => "VERA:SuperweaponLimit",
+            Self::TechLevel => "VERA:TechLevel",
+            Self::UpgradeCrateLimit => "VERA:UpgradeCrateLimit",
+            Self::ProductionQueueLimit => "VERA:ProductionQueueLimit",
+            Self::Bases => "VERA:Bases",
+            Self::FogOfWar => "VERA:FogOfWar",
+            Self::MultiEngineer => "VERA:MultiEngineer",
+            Self::HarvesterTruce => "VERA:HarvesterTruce",
+            Self::NoHarvesterAutoAttack => "VERA:NoHarvesterAutoAttack",
+            Self::TerrainDeformation => "VERA:TerrainDeformation",
+            Self::SkirmishCheats => "VERA:SkirmishCheats",
+            Self::ExtraUpgradeCrates => "VERA:ExtraUpgradeCrates",
+            Self::FixOriginalBugs => "VERA:FixOriginalBugs",
+            Self::UnitRebalance => "VERA:UnitRebalance",
+            Self::Pathfinding => "VERA:Pathfinding",
+            Self::OriginalAi => "VERA:OriginalAI",
+            Self::BuildingProductionQueue => "VERA:BuildingProductionQueue",
+            Self::AutoRepair => "VERA:AutoRepair",
+        }
+    }
+
+    pub const fn help_key(self) -> &'static str {
+        match self {
+            Self::SuperweaponLimit => "VERA:SuperweaponLimitHelp",
+            Self::TechLevel => "VERA:TechLevelHelp",
+            Self::UpgradeCrateLimit => "VERA:UpgradeCrateLimitHelp",
+            Self::ProductionQueueLimit => "VERA:ProductionQueueLimitHelp",
+            Self::Bases => "VERA:BasesHelp",
+            Self::FogOfWar => "VERA:FogOfWarHelp",
+            Self::MultiEngineer => "VERA:MultiEngineerHelp",
+            Self::HarvesterTruce => "VERA:HarvesterTruceHelp",
+            Self::NoHarvesterAutoAttack => "VERA:NoHarvesterAutoAttackHelp",
+            Self::TerrainDeformation => "VERA:TerrainDeformationHelp",
+            Self::SkirmishCheats => "VERA:SkirmishCheatsHelp",
+            Self::ExtraUpgradeCrates => "VERA:ExtraUpgradeCratesHelp",
+            Self::FixOriginalBugs => "VERA:FixOriginalBugsHelp",
+            Self::UnitRebalance => "VERA:UnitRebalanceHelp",
+            Self::Pathfinding => "VERA:PathfindingHelp",
+            Self::OriginalAi => "VERA:OriginalAIHelp",
+            Self::BuildingProductionQueue => "VERA:BuildingProductionQueueHelp",
+            Self::AutoRepair => "VERA:AutoRepairHelp",
+        }
+    }
+}
+
+/// Optional Main Menu → Options pages and controls toggled through [`MenuPlan`].
+///
+/// Core display, audio and gameplay controls, Profile, Keyboard, Profiles and
+/// Main Menu are always available. Language is on Main or General.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum OptionsControlKey {
+    /// Optional right-rail `Enhancements` page.
+    EnhancementsPage,
+    /// Optional right-rail `Experimental` page.
+    ExperimentalPage,
+    /// Optional right-rail `Extensions` page.
+    ExtensionsPage,
+    /// `Original 4:3 Shape` checkbox on the main Options screen.
+    OriginalShape,
+    /// `Smooth unit movement` checkbox on the main Options & General screens.
+    RenderInterpolation,
+    /// `Shift-Click Batch Queue` checkbox on the main Options screen.
+    ShiftQueue,
+    /// `Building Production Queue` checkbox on the main Options screen.
+    BuildingProductionQueue,
+    /// `Font` selector on the `General` page.
+    Font,
+    /// `HD Art` selector on the `General` page.
+    HdLook,
+    /// `Original YR Style` checkbox on the `General` page.
+    YrOriginalStyle,
+    /// `Widescreen Menus` checkbox on the `General` page.
+    WideMainMenu,
+    /// `Smooth Online Menus` checkbox on the `General` page.
+    SmoothOnlineMenus,
+    /// `HD Map Previews` checkbox on the `General` page.
+    HdMapPreviews,
+    /// `VERA Icon` checkbox on the `General` page.
+    VeraIcon,
+    /// `Skip Intro` checkbox on the `General` page.
+    SkipIntro,
+    /// `Show String Keys` checkbox on the `General` page.
+    ShowStringKeys,
+    RightClickOrders,
+    MouseWheelZoom,
+    ScrollWheelQueue,
+}
+
+impl OptionsControlKey {
+    /// Canonical list of all optional Main Menu → Options pages and controls.
+    pub const ALL: [Self; 19] = [
+        Self::EnhancementsPage,
+        Self::ExperimentalPage,
+        Self::ExtensionsPage,
+        Self::OriginalShape,
+        Self::RenderInterpolation,
+        Self::ShiftQueue,
+        Self::BuildingProductionQueue,
+        Self::Font,
+        Self::HdLook,
+        Self::YrOriginalStyle,
+        Self::WideMainMenu,
+        Self::SmoothOnlineMenus,
+        Self::HdMapPreviews,
+        Self::VeraIcon,
+        Self::SkipIntro,
+        Self::ShowStringKeys,
+        Self::RightClickOrders,
+        Self::MouseWheelZoom,
+        Self::ScrollWheelQueue,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::EnhancementsPage => "EnhancementsPage",
+            Self::ExperimentalPage => "ExperimentalPage",
+            Self::ExtensionsPage => "ExtensionsPage",
+            Self::OriginalShape => "OriginalShape",
+            Self::RenderInterpolation => "RenderInterpolation",
+            Self::ShiftQueue => "ShiftQueue",
+            Self::BuildingProductionQueue => "BuildingProductionQueue",
+            Self::Font => "Font",
+            Self::HdLook => "HdLook",
+            Self::YrOriginalStyle => "YrOriginalStyle",
+            Self::WideMainMenu => "WideMainMenu",
+            Self::SmoothOnlineMenus => "SmoothOnlineMenus",
+            Self::HdMapPreviews => "HdMapPreviews",
+            Self::VeraIcon => "VeraIcon",
+            Self::SkipIntro => "SkipIntro",
+            Self::ShowStringKeys => "ShowStringKeys",
+            Self::RightClickOrders => "RightClickOrders",
+            Self::MouseWheelZoom => "MouseWheelZoom",
+            Self::ScrollWheelQueue => "ScrollWheelQueue",
+        }
+    }
+
+    pub fn parse(token: &str) -> Option<Self> {
+        let trimmed = token.trim();
+        Self::ALL
+            .into_iter()
+            .find(|key| key.as_str().eq_ignore_ascii_case(trimmed))
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::EnhancementsPage => "VERA:Enhancements",
+            Self::ExperimentalPage => "VERA:Experimental",
+            Self::ExtensionsPage => "VERA:ExtensionsOptions",
+            Self::OriginalShape => "VERA:OriginalShape",
+            Self::RenderInterpolation => "VERA:RenderInterpolation",
+            Self::ShiftQueue => "VERA:ShiftQueue",
+            Self::BuildingProductionQueue => "VERA:BuildingProductionQueue",
+            Self::Font => "VERA:Font",
+            Self::HdLook => "VERA:HdLook",
+            Self::YrOriginalStyle => "VERA:YrOriginalStyle",
+            Self::WideMainMenu => "VERA:WideMainMenu",
+            Self::SmoothOnlineMenus => "VERA:SmoothOnlineMenus",
+            Self::HdMapPreviews => "VERA:HdMapPreviews",
+            Self::VeraIcon => "VERA:VeraIcon",
+            Self::SkipIntro => "VERA:SkipIntro",
+            Self::ShowStringKeys => "VERA:ShowStringKeys",
+            Self::RightClickOrders => "VERA:RightClickOrders",
+            Self::MouseWheelZoom => "VERA:MouseWheelZoom",
+            Self::ScrollWheelQueue => "VERA:ScrollWheelQueue",
+        }
+    }
+
+    pub const fn help_key(self) -> &'static str {
+        match self {
+            Self::EnhancementsPage => "VERA:EnhancementsHelp",
+            Self::ExperimentalPage => "VERA:ExperimentalHelp",
+            Self::ExtensionsPage => "VERA:ExtensionsOptionsHelp",
+            Self::OriginalShape => "VERA:OriginalShapeHelp",
+            Self::RenderInterpolation => "VERA:RenderInterpolationHelp",
+            Self::ShiftQueue => "VERA:ShiftQueueHelp",
+            Self::BuildingProductionQueue => "VERA:BuildingProductionQueueHelp",
+            Self::Font => "VERA:FontHelp",
+            Self::HdLook => "VERA:HdLookHelp",
+            Self::YrOriginalStyle => "VERA:YrOriginalStyleHelp",
+            Self::WideMainMenu => "VERA:WideMainMenuHelp",
+            Self::SmoothOnlineMenus => "VERA:SmoothOnlineMenusHelp",
+            Self::HdMapPreviews => "VERA:HdMapPreviewsHelp",
+            Self::VeraIcon => "VERA:VeraIconHelp",
+            Self::SkipIntro => "VERA:SkipIntroHelp",
+            Self::ShowStringKeys => "VERA:ShowStringKeysHelp",
+            Self::RightClickOrders => "VERA:RightClickOrdersHelp",
+            Self::MouseWheelZoom => "VERA:MouseWheelZoomHelp",
+            Self::ScrollWheelQueue => "VERA:ScrollWheelQueueHelp",
+        }
+    }
+}
+
+/// Optional Skirmish Setup screen helper controls outside the retail layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LobbyElement {
+    /// Quick Team Setup dropdown.
+    TeamMenu,
+    /// Bulk Seat Actions dropdown.
+    SeatMenu,
+    /// Saved Skirmish Setups button.
+    Setups,
+    /// Wide Skirmish Switch Layout button.
+    LayoutSwitch,
+}
+
+impl LobbyElement {
+    pub const ALL: [Self; 4] = [
+        Self::TeamMenu,
+        Self::SeatMenu,
+        Self::Setups,
+        Self::LayoutSwitch,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::TeamMenu => "TeamMenu",
+            Self::SeatMenu => "SeatMenu",
+            Self::Setups => "Setups",
+            Self::LayoutSwitch => "LayoutSwitch",
+        }
+    }
+
+    pub fn parse(token: &str) -> Option<Self> {
+        let trimmed = token.trim();
+        Self::ALL
+            .into_iter()
+            .find(|key| key.as_str().eq_ignore_ascii_case(trimmed))
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::TeamMenu => "VERA:QuickTeamSetup",
+            Self::SeatMenu => "VERA:BulkSeatActions",
+            Self::Setups => "VERA:Setups",
+            Self::LayoutSwitch => "VERA:SwitchLayout",
+        }
+    }
+
+    pub const fn help_key(self) -> &'static str {
+        match self {
+            Self::TeamMenu => "VERA:QuickTeamSetupHelp",
+            Self::SeatMenu => "VERA:BulkSeatActionsHelp",
+            Self::Setups => "VERA:SetupsHelp",
+            Self::LayoutSwitch => "VERA:SwitchLayoutHelp",
+        }
+    }
+}
+
+/// Optional hardware, window, and updater controls on Main Menu Options and the Esc menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SystemElement {
+    DisplayDevice,
+    VSync,
+    GraphicsApi,
+    LockCursor,
+    AudioOutput,
+    CheckForUpdates,
+    PerformanceStats,
+    SetWindowSize,
+}
+
+impl SystemElement {
+    pub const ALL: [Self; 8] = [
+        Self::DisplayDevice,
+        Self::VSync,
+        Self::GraphicsApi,
+        Self::LockCursor,
+        Self::AudioOutput,
+        Self::CheckForUpdates,
+        Self::PerformanceStats,
+        Self::SetWindowSize,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::DisplayDevice => "DisplayDevice",
+            Self::VSync => "VSync",
+            Self::GraphicsApi => "GraphicsApi",
+            Self::LockCursor => "LockCursor",
+            Self::AudioOutput => "AudioOutput",
+            Self::CheckForUpdates => "CheckForUpdates",
+            Self::PerformanceStats => "PerformanceStats",
+            Self::SetWindowSize => "SetWindowSize",
+        }
+    }
+
+    pub fn parse(token: &str) -> Option<Self> {
+        let trimmed = token.trim();
+        Self::ALL
+            .into_iter()
+            .find(|key| key.as_str().eq_ignore_ascii_case(trimmed))
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::DisplayDevice => "VERA:Display",
+            Self::VSync => "VERA:VSync",
+            Self::GraphicsApi => "VERA:GraphicsApi",
+            Self::LockCursor => "VERA:LockCursor",
+            Self::AudioOutput => "VERA:AudioOutput",
+            Self::CheckForUpdates => "VERA:CheckForUpdates",
+            Self::PerformanceStats => "VERA:PerformanceStats",
+            Self::SetWindowSize => "VERA:SetWindowSize",
+        }
+    }
+
+    pub const fn help_key(self) -> &'static str {
+        match self {
+            Self::DisplayDevice => "VERA:DisplayHelp",
+            Self::VSync => "VERA:VSyncHelp",
+            Self::GraphicsApi => "VERA:GraphicsApiHelp",
+            Self::LockCursor => "VERA:LockCursorHelp",
+            Self::AudioOutput => "VERA:AudioOutputHelp",
+            Self::CheckForUpdates => "VERA:CheckForUpdatesHelp",
+            Self::PerformanceStats => "VERA:PerformanceStatsHelp",
+            Self::SetWindowSize => "VERA:SetWindowSizeHelp",
+        }
+    }
+}
+
+/// Optional extra controls inside the in-game pause menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BattleElement {
+    /// VERA20k's extra in-game settings tabs (Display, Gameplay, General, Interface, Mouse).
+    SettingsTabs,
+    /// In-game Edit Layout button.
+    EditLayout,
+    /// In-game Experimental shortcut button.
+    ExperimentalLink,
+}
+
+impl BattleElement {
+    pub const ALL: [Self; 3] = [
+        Self::SettingsTabs,
+        Self::EditLayout,
+        Self::ExperimentalLink,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::SettingsTabs => "SettingsTabs",
+            Self::EditLayout => "EditLayout",
+            Self::ExperimentalLink => "ExperimentalLink",
+        }
+    }
+
+    pub fn parse(token: &str) -> Option<Self> {
+        let trimmed = token.trim();
+        Self::ALL
+            .into_iter()
+            .find(|key| key.as_str().eq_ignore_ascii_case(trimmed))
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::SettingsTabs => "VERA:BattleSettingsTabs",
+            Self::EditLayout => "VERA:LayoutEdit",
+            Self::ExperimentalLink => "VERA:Experimental",
+        }
+    }
+
+    pub const fn help_key(self) -> &'static str {
+        match self {
+            Self::SettingsTabs => "VERA:BattleSettingsTabsHelp",
+            Self::EditLayout => "VERA:EditLayoutHelp",
+            Self::ExperimentalLink => "VERA:ExperimentalHelp",
+        }
+    }
+}
+
+/// One optional UI page or control governed by [`MenuPlan`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum UiElement {
+    Rule(SkirmishControlKey),
+    Options(OptionsControlKey),
+    Lobby(LobbyElement),
+    System(SystemElement),
+    Battle(BattleElement),
+}
+
+impl UiElement {
+    const RULE_SHIFT: u32 = 0;
+    const OPTIONS_SHIFT: u32 = SkirmishControlKey::ALL.len() as u32;
+    const LOBBY_SHIFT: u32 = Self::OPTIONS_SHIFT + OptionsControlKey::ALL.len() as u32;
+    const SYSTEM_SHIFT: u32 = Self::LOBBY_SHIFT + LobbyElement::ALL.len() as u32;
+    const BATTLE_SHIFT: u32 = Self::SYSTEM_SHIFT + SystemElement::ALL.len() as u32;
+    pub const TOTAL_COUNT: usize = SkirmishControlKey::ALL.len()
+        + OptionsControlKey::ALL.len()
+        + LobbyElement::ALL.len()
+        + SystemElement::ALL.len()
+        + BattleElement::ALL.len();
+
+    /// Canonical list of all optional UI elements across every governed menu.
+    pub const ALL: [Self; Self::TOTAL_COUNT] = [
+        Self::Rule(SkirmishControlKey::SuperweaponLimit),
+        Self::Rule(SkirmishControlKey::TechLevel),
+        Self::Rule(SkirmishControlKey::UpgradeCrateLimit),
+        Self::Rule(SkirmishControlKey::ProductionQueueLimit),
+        Self::Rule(SkirmishControlKey::Bases),
+        Self::Rule(SkirmishControlKey::FogOfWar),
+        Self::Rule(SkirmishControlKey::MultiEngineer),
+        Self::Rule(SkirmishControlKey::HarvesterTruce),
+        Self::Rule(SkirmishControlKey::NoHarvesterAutoAttack),
+        Self::Rule(SkirmishControlKey::TerrainDeformation),
+        Self::Rule(SkirmishControlKey::SkirmishCheats),
+        Self::Rule(SkirmishControlKey::ExtraUpgradeCrates),
+        Self::Rule(SkirmishControlKey::FixOriginalBugs),
+        Self::Rule(SkirmishControlKey::Pathfinding),
+        Self::Rule(SkirmishControlKey::UnitRebalance),
+        Self::Rule(SkirmishControlKey::OriginalAi),
+        Self::Rule(SkirmishControlKey::BuildingProductionQueue),
+        Self::Rule(SkirmishControlKey::AutoRepair),
+        Self::Options(OptionsControlKey::EnhancementsPage),
+        Self::Options(OptionsControlKey::ExperimentalPage),
+        Self::Options(OptionsControlKey::ExtensionsPage),
+        Self::Options(OptionsControlKey::OriginalShape),
+        Self::Options(OptionsControlKey::RenderInterpolation),
+        Self::Options(OptionsControlKey::ShiftQueue),
+        Self::Options(OptionsControlKey::BuildingProductionQueue),
+        Self::Options(OptionsControlKey::Font),
+        Self::Options(OptionsControlKey::HdLook),
+        Self::Options(OptionsControlKey::YrOriginalStyle),
+        Self::Options(OptionsControlKey::WideMainMenu),
+        Self::Options(OptionsControlKey::SmoothOnlineMenus),
+        Self::Options(OptionsControlKey::HdMapPreviews),
+        Self::Options(OptionsControlKey::VeraIcon),
+        Self::Options(OptionsControlKey::SkipIntro),
+        Self::Options(OptionsControlKey::ShowStringKeys),
+        Self::Options(OptionsControlKey::RightClickOrders),
+        Self::Options(OptionsControlKey::MouseWheelZoom),
+        Self::Options(OptionsControlKey::ScrollWheelQueue),
+        Self::Lobby(LobbyElement::TeamMenu),
+        Self::Lobby(LobbyElement::SeatMenu),
+        Self::Lobby(LobbyElement::Setups),
+        Self::Lobby(LobbyElement::LayoutSwitch),
+        Self::System(SystemElement::DisplayDevice),
+        Self::System(SystemElement::VSync),
+        Self::System(SystemElement::GraphicsApi),
+        Self::System(SystemElement::LockCursor),
+        Self::System(SystemElement::AudioOutput),
+        Self::System(SystemElement::CheckForUpdates),
+        Self::System(SystemElement::PerformanceStats),
+        Self::System(SystemElement::SetWindowSize),
+        Self::Battle(BattleElement::SettingsTabs),
+        Self::Battle(BattleElement::EditLayout),
+        Self::Battle(BattleElement::ExperimentalLink),
+    ];
+
+    pub const fn bit(self) -> u64 {
+        match self {
+            Self::Rule(key) => 1u64 << (Self::RULE_SHIFT + key as u32),
+            Self::Options(key) => 1u64 << (Self::OPTIONS_SHIFT + key as u32),
+            Self::Lobby(key) => 1u64 << (Self::LOBBY_SHIFT + key as u32),
+            Self::System(key) => 1u64 << (Self::SYSTEM_SHIFT + key as u32),
+            Self::Battle(key) => 1u64 << (Self::BATTLE_SHIFT + key as u32),
+        }
+    }
+
+    /// Namespaced wire token for JSON (`"skirmish:FogOfWar"`, `"options:ShiftQueue"`, ...).
+    pub fn to_token(self) -> String {
+        match self {
+            Self::Rule(key) => format!("skirmish:{}", key.as_str()),
+            Self::Options(key) => format!("options:{}", key.as_str()),
+            Self::Lobby(key) => format!("lobby:{}", key.as_str()),
+            Self::System(key) => format!("system:{}", key.as_str()),
+            Self::Battle(key) => format!("battle:{}", key.as_str()),
+        }
+    }
+
+    pub fn parse_token(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        let (ns, name) = trimmed.split_once(':')?;
+        let ns = ns.trim();
+        let name = name.trim();
+        if ns.eq_ignore_ascii_case("skirmish") {
+            SkirmishControlKey::parse(name).map(Self::Rule)
+        } else if ns.eq_ignore_ascii_case("options") {
+            OptionsControlKey::parse(name).map(Self::Options)
+        } else if ns.eq_ignore_ascii_case("lobby") {
+            LobbyElement::parse(name).map(Self::Lobby)
+        } else if ns.eq_ignore_ascii_case("system") {
+            SystemElement::parse(name).map(Self::System)
+        } else if ns.eq_ignore_ascii_case("battle") {
+            BattleElement::parse(name).map(Self::Battle)
+        } else {
+            None
+        }
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::Rule(key) => key.label_key(),
+            Self::Options(key) => key.label_key(),
+            Self::Lobby(key) => key.label_key(),
+            Self::System(key) => key.label_key(),
+            Self::Battle(key) => key.label_key(),
+        }
+    }
+
+    pub const fn help_key(self) -> &'static str {
+        match self {
+            Self::Rule(key) => key.help_key(),
+            Self::Options(key) => key.help_key(),
+            Self::Lobby(key) => key.help_key(),
+            Self::System(key) => key.help_key(),
+            Self::Battle(key) => key.help_key(),
+        }
+    }
+}
+
+/// Coarse player-facing feature groups that expand into [`UiElement`] bitsets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FeatureGroup {
+    MatchOptions,
+    VeraRules,
+    LobbyTools,
+    BattleMenu,
+    System,
+    General,
+    Enhancements,
+    Experimental,
+    Extensions,
+}
+
+const MATCH_OPTIONS_ELEMENTS: &[UiElement] = &[
+    UiElement::Rule(SkirmishControlKey::TechLevel),
+    UiElement::Rule(SkirmishControlKey::Bases),
+    UiElement::Rule(SkirmishControlKey::FogOfWar),
+    UiElement::Rule(SkirmishControlKey::MultiEngineer),
+    UiElement::Rule(SkirmishControlKey::HarvesterTruce),
+    UiElement::Rule(SkirmishControlKey::NoHarvesterAutoAttack),
+];
+
+const VERA_RULES_ELEMENTS: &[UiElement] = &[
+    UiElement::Rule(SkirmishControlKey::SuperweaponLimit),
+    UiElement::Rule(SkirmishControlKey::UpgradeCrateLimit),
+    UiElement::Rule(SkirmishControlKey::ProductionQueueLimit),
+    UiElement::Rule(SkirmishControlKey::ExtraUpgradeCrates),
+    UiElement::Rule(SkirmishControlKey::TerrainDeformation),
+    UiElement::Rule(SkirmishControlKey::FixOriginalBugs),
+    UiElement::Rule(SkirmishControlKey::UnitRebalance),
+    UiElement::Rule(SkirmishControlKey::Pathfinding),
+    UiElement::Rule(SkirmishControlKey::OriginalAi),
+    UiElement::Rule(SkirmishControlKey::BuildingProductionQueue),
+    UiElement::Rule(SkirmishControlKey::AutoRepair),
+    UiElement::Rule(SkirmishControlKey::SkirmishCheats),
+];
+
+const LOBBY_TOOLS_ELEMENTS: &[UiElement] = &[
+    UiElement::Lobby(LobbyElement::TeamMenu),
+    UiElement::Lobby(LobbyElement::SeatMenu),
+    UiElement::Lobby(LobbyElement::Setups),
+    UiElement::Lobby(LobbyElement::LayoutSwitch),
+];
+
+const BATTLE_MENU_ELEMENTS: &[UiElement] = &[
+    UiElement::Battle(BattleElement::SettingsTabs),
+    UiElement::Battle(BattleElement::EditLayout),
+    UiElement::Battle(BattleElement::ExperimentalLink),
+];
+
+const SYSTEM_ELEMENTS: &[UiElement] = &[
+    UiElement::System(SystemElement::DisplayDevice),
+    UiElement::System(SystemElement::VSync),
+    UiElement::System(SystemElement::GraphicsApi),
+    UiElement::System(SystemElement::LockCursor),
+    UiElement::System(SystemElement::AudioOutput),
+    UiElement::System(SystemElement::CheckForUpdates),
+    UiElement::System(SystemElement::PerformanceStats),
+    UiElement::System(SystemElement::SetWindowSize),
+];
+
+const GENERAL_ELEMENTS: &[UiElement] = &[
+    UiElement::Options(OptionsControlKey::Font),
+    UiElement::Options(OptionsControlKey::HdLook),
+    UiElement::Options(OptionsControlKey::YrOriginalStyle),
+    UiElement::Options(OptionsControlKey::WideMainMenu),
+    UiElement::Options(OptionsControlKey::SmoothOnlineMenus),
+    UiElement::Options(OptionsControlKey::HdMapPreviews),
+    UiElement::Options(OptionsControlKey::VeraIcon),
+    UiElement::Options(OptionsControlKey::SkipIntro),
+    UiElement::Options(OptionsControlKey::ShowStringKeys),
+];
+
+const ENHANCEMENTS_ELEMENTS: &[UiElement] = &[
+    UiElement::Options(OptionsControlKey::EnhancementsPage),
+    UiElement::Options(OptionsControlKey::OriginalShape),
+    UiElement::Options(OptionsControlKey::RenderInterpolation),
+    UiElement::Options(OptionsControlKey::ShiftQueue),
+    UiElement::Options(OptionsControlKey::RightClickOrders),
+    UiElement::Options(OptionsControlKey::MouseWheelZoom),
+    UiElement::Options(OptionsControlKey::ScrollWheelQueue),
+    UiElement::Options(OptionsControlKey::BuildingProductionQueue),
+];
+
+const EXPERIMENTAL_ELEMENTS: &[UiElement] =
+    &[UiElement::Options(OptionsControlKey::ExperimentalPage)];
+
+const EXTENSIONS_ELEMENTS: &[UiElement] =
+    &[UiElement::Options(OptionsControlKey::ExtensionsPage)];
+
+const fn elements_bits(mut elements: &[UiElement]) -> u64 {
+    let mut bits = 0u64;
+    while let [first, rest @ ..] = elements {
+        bits |= first.bit();
+        elements = rest;
+    }
+    bits
+}
+
+impl FeatureGroup {
+    pub const ALL: [Self; 9] = [
+        Self::MatchOptions,
+        Self::VeraRules,
+        Self::LobbyTools,
+        Self::BattleMenu,
+        Self::System,
+        Self::General,
+        Self::Enhancements,
+        Self::Experimental,
+        Self::Extensions,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::MatchOptions => "match-options",
+            Self::VeraRules => "vera-rules",
+            Self::LobbyTools => "lobby-tools",
+            Self::BattleMenu => "battle-menu",
+            Self::System => "system",
+            Self::General => "general",
+            Self::Enhancements => "enhancements",
+            Self::Experimental => "experimental",
+            Self::Extensions => "extensions",
+        }
+    }
+
+    pub fn parse(token: &str) -> Option<Self> {
+        let trimmed = token.trim();
+        Self::ALL
+            .into_iter()
+            .find(|group| group.as_str().eq_ignore_ascii_case(trimmed))
+    }
+
+    pub const fn elements(self) -> &'static [UiElement] {
+        match self {
+            Self::MatchOptions => MATCH_OPTIONS_ELEMENTS,
+            Self::VeraRules => VERA_RULES_ELEMENTS,
+            Self::LobbyTools => LOBBY_TOOLS_ELEMENTS,
+            Self::BattleMenu => BATTLE_MENU_ELEMENTS,
+            Self::System => SYSTEM_ELEMENTS,
+            Self::General => GENERAL_ELEMENTS,
+            Self::Enhancements => ENHANCEMENTS_ELEMENTS,
+            Self::Experimental => EXPERIMENTAL_ELEMENTS,
+            Self::Extensions => EXTENSIONS_ELEMENTS,
+        }
+    }
+
+    pub const fn bits(self) -> u64 {
+        elements_bits(self.elements())
+    }
+
+    pub const fn contains(self, element: UiElement) -> bool {
+        (self.bits() & element.bit()) != 0
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::MatchOptions => "VERA:MenuGroupMatchOptions",
+            Self::VeraRules => "VERA:MenuGroupVeraRules",
+            Self::LobbyTools => "VERA:MenuGroupLobbyTools",
+            Self::BattleMenu => "VERA:MenuGroupBattleMenu",
+            Self::System => "VERA:MenuGroupSystem",
+            Self::General => "VERA:General",
+            Self::Enhancements => "VERA:Enhancements",
+            Self::Experimental => "VERA:Experimental",
+            Self::Extensions => "VERA:ExtensionsOptions",
+        }
+    }
+
+    pub const fn help_key(self) -> &'static str {
+        match self {
+            Self::MatchOptions => "VERA:MenuGroupMatchOptionsHelp",
+            Self::VeraRules => "VERA:MenuGroupVeraRulesHelp",
+            Self::LobbyTools => "VERA:MenuGroupLobbyToolsHelp",
+            Self::BattleMenu => "VERA:MenuGroupBattleMenuHelp",
+            Self::System => "VERA:MenuGroupSystemHelp",
+            Self::General => "VERA:GeneralPageHelp",
+            Self::Enhancements => "VERA:EnhancementsHelp",
+            Self::Experimental => "VERA:ExperimentalHelp",
+            Self::Extensions => "VERA:ExtensionsOptionsHelp",
+        }
+    }
+}
+
+/// Resolved menu visibility across Main Menu Options, Skirmish Setup,
+/// Skirmish Game Options, In-Game Pause Menu, and Front-End Esc Menu.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct MenuPlan {
+    shown: u64,
+}
+
+impl MenuPlan {
+    pub const ALL_BITS: u64 = (1u64 << UiElement::TOTAL_COUNT) - 1;
+    const RULE_BITS: u64 = (1u64 << SkirmishControlKey::ALL.len()) - 1;
+
+    pub const fn simple() -> Self {
+        Self { shown: 0 }
+    }
+
+    pub const fn full() -> Self {
+        Self {
+            shown: Self::ALL_BITS,
+        }
+    }
+
+    pub const fn is_full(self) -> bool {
+        self.shown == Self::ALL_BITS
+    }
+
+    /// The active profile owns the whole menu. Individual exclusions win over groups.
+    pub fn resolve(visible: &VisibleControls) -> Self {
+        let mut plan = Self::simple();
+        for &group in &visible.groups {
+            plan = plan.with_group(group);
+        }
+        for &element in &visible.show {
+            plan.surface_element(element);
+        }
+        for &element in &visible.hide {
+            plan = plan.without_element(element);
+        }
+        plan
+    }
+
+    pub const fn shows(self, element: UiElement) -> bool {
+        (self.shown & element.bit()) != 0
+    }
+
+    pub const fn shows_option(self, key: OptionsControlKey) -> bool {
+        self.shows(UiElement::Options(key))
+    }
+
+    pub const fn shows_lobby(self, key: LobbyElement) -> bool {
+        self.shows(UiElement::Lobby(key))
+    }
+
+    pub const fn shows_system(self, key: SystemElement) -> bool {
+        self.shows(UiElement::System(key))
+    }
+
+    pub const fn shows_battle(self, key: BattleElement) -> bool {
+        self.shows(UiElement::Battle(key))
+    }
+
+    /// True when every element in `group` is currently shown.
+    pub const fn shows_group(self, group: FeatureGroup) -> bool {
+        let mask = group.bits();
+        (self.shown & mask) == mask
+    }
+
+    /// True when at least one Skirmish Game Options control is visible.
+    pub const fn shows_any_skirmish_rule(self) -> bool {
+        (self.shown & Self::RULE_BITS) != 0
+    }
+
+    /// True when `Language` sits directly on Main Menu → Options (`LauncherMain`)
+    /// in the slot otherwise occupied by the `Display` monitor selector.
+    pub const fn shows_main_page_language(self) -> bool {
+        !self.shows_system(SystemElement::DisplayDevice)
+    }
+
+    /// True when the `General` button appears on Main Menu → Options' right rail.
+    ///
+    /// Invariant: `shows_main_page_language() || shows_general_page()` is always
+    /// true so `Language` can never become unreachable.
+    pub const fn shows_general_page(self) -> bool {
+        self.shows_system(SystemElement::DisplayDevice)
+            || self.shows_system(SystemElement::CheckForUpdates)
+            || (self.shown & FeatureGroup::General.bits()) != 0
+    }
+
+    /// Number of optional right-rail subpage buttons (`Enhancements`,
+    /// `Experimental`, `Extensions`, `General`) shown on `LauncherMain`.
+    pub const fn optional_options_subpage_count(self) -> u32 {
+        self.shows_option(OptionsControlKey::EnhancementsPage) as u32
+            + self.shows_option(OptionsControlKey::ExperimentalPage) as u32
+            + self.shows_option(OptionsControlKey::ExtensionsPage) as u32
+            + self.shows_general_page() as u32
+    }
+
+    /// Force-surface one [`UiElement`] after overlay resolution (e.g. a
+    /// non-standard match rule or Android's touch controls page).
+    pub fn surface_element(&mut self, element: UiElement) {
+        self.shown |= element.bit();
+    }
+
+    /// Force-surface one Skirmish match rule so modified rules are never hidden.
+    pub fn surface_rule(&mut self, key: SkirmishControlKey) {
+        self.surface_element(UiElement::Rule(key));
+    }
+
+    pub const fn with_element(self, element: UiElement) -> Self {
+        Self {
+            shown: (self.shown | element.bit()) & Self::ALL_BITS,
+        }
+    }
+
+    pub const fn without_element(self, element: UiElement) -> Self {
+        Self {
+            shown: self.shown & !element.bit(),
+        }
+    }
+
+    pub const fn with_group(self, group: FeatureGroup) -> Self {
+        Self {
+            shown: (self.shown | group.bits()) & Self::ALL_BITS,
+        }
+    }
+
+    /// Canonical ordered list of visible Skirmish Game Options controls.
+    pub fn skirmish_rules(self) -> Vec<SkirmishControlKey> {
+        SkirmishControlKey::ALL
+            .into_iter()
+            .filter(|&key| self.shows(UiElement::Rule(key)))
+            .collect()
+    }
+}
+
+/// Skirmish queue sizes include the active build. Zero preserves the game rules.
+/// Profiles, the slider and the rules layer all use the same steps.
+pub const PRODUCTION_QUEUE_LIMITS: [i32; 6] = [0, 50, 100, 250, 500, 1000];
+
+pub fn admitted_production_queue_limit(total: i32) -> i32 {
+    if PRODUCTION_QUEUE_LIMITS.contains(&total) {
+        total
+    } else {
+        0
     }
 }
 
@@ -270,6 +1118,8 @@ pub enum SettingKind {
     OffOrRange { min: i32, max: i32 },
     /// `0` (Off) or `2..=(1 << max_exp)` (displayed as powers of two on sliders).
     Pow2OrOff { max_exp: u8 },
+    /// Ordered numeric choices. Save the number rather than the slider position.
+    Steps(&'static [i32]),
     /// Fixed set of canonical choice tokens.
     Choice { options: &'static [&'static str] },
 }
@@ -351,9 +1201,9 @@ const LEFT_SW_SCALE_OPTIONS: &[&str] = &["75", "100"];
 
 /// Canonical allowlist of every portable setting a Play Profile may store.
 ///
-/// Machine-local paths, online credentials, display/audio hardware picks,
-/// interface language, mod selection, and keyboard bindings are intentionally
-/// omitted so shared profiles are always safe to import.
+/// A profile may show or hide a control without storing its value. Mouse
+/// controls, Shift-click batching, widescreen menus and zoom stay in VERA.INI
+/// alongside device choices, language and key bindings.
 pub const SETTING_SPECS: &[SettingSpec] = &[
     // --- Skirmish / Gameplay rules ---
     SettingSpec {
@@ -387,6 +1237,16 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         skirmish_control: Some(SkirmishControlKey::UpgradeCrateLimit),
     },
     SettingSpec {
+        key: "ProductionQueueLimit",
+        label_key: "VERA:ProductionQueueLimit",
+        help_key: "VERA:ProductionQueueLimitHelp",
+        category: SettingCategory::SkirmishRules,
+        scope: SettingScope::Skirmish,
+        kind: SettingKind::Steps(&PRODUCTION_QUEUE_LIMITS),
+        default: SettingDefault::Int(0),
+        skirmish_control: Some(SkirmishControlKey::ProductionQueueLimit),
+    },
+    SettingSpec {
         key: "ExtraUpgradeCrates",
         label_key: "VERA:ExtraUpgradeCrates",
         help_key: "VERA:ExtraUpgradeCratesHelp",
@@ -415,6 +1275,16 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         kind: SettingKind::Bool,
         default: SettingDefault::Bool(false),
         skirmish_control: Some(SkirmishControlKey::FixOriginalBugs),
+    },
+    SettingSpec {
+        key: "UnitRebalance",
+        label_key: "VERA:UnitRebalance",
+        help_key: "VERA:UnitRebalanceHelp",
+        category: SettingCategory::SkirmishRules,
+        scope: SettingScope::Skirmish,
+        kind: SettingKind::Bool,
+        default: SettingDefault::Bool(false),
+        skirmish_control: Some(SkirmishControlKey::UnitRebalance),
     },
     SettingSpec {
         key: "VeraPathfinding",
@@ -779,16 +1649,6 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         skirmish_control: None,
     },
     SettingSpec {
-        key: "WideMainMenu",
-        label_key: "VERA:WideMainMenu",
-        help_key: "VERA:WideMainMenuHelp",
-        category: SettingCategory::Visuals,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
         key: "OriginalShape",
         label_key: "VERA:OriginalShape",
         help_key: "VERA:OriginalShapeHelp",
@@ -870,49 +1730,9 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
     },
     // --- Controls ---
     SettingSpec {
-        key: "ShiftQueue",
-        label_key: "VERA:ShiftQueue",
-        help_key: "VERA:ShiftQueueHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
-        key: "RightClickOrders",
-        label_key: "VERA:RightClickOrders",
-        help_key: "VERA:RightClickOrdersHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
         key: "MinimapBeacons",
         label_key: "VERA:MinimapBeacons",
         help_key: "VERA:MinimapBeaconsHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
-        key: "MouseWheelZoom",
-        label_key: "VERA:MouseWheelZoom",
-        help_key: "VERA:MouseWheelZoomHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
-        key: "ScrollWheelQueue",
-        label_key: "VERA:ScrollWheelQueue",
-        help_key: "VERA:ScrollWheelQueueHelp",
         category: SettingCategory::Controls,
         scope: SettingScope::Local,
         kind: SettingKind::Bool,
@@ -928,43 +1748,45 @@ pub fn setting_spec(key: &str) -> Option<&'static SettingSpec> {
         .find(|spec| spec.key.eq_ignore_ascii_case(key))
 }
 
-/// Which controls are visible/pinned in menus under this profile.
+/// Menu groups and individual controls for one profile.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct VisibleControls {
-    /// Ordered Skirmish Game Options controls shown in the popup.
-    /// `None` uses [`SkirmishControlKey::DEFAULT_VISIBLE`].
-    pub skirmish_game_options: Option<Vec<SkirmishControlKey>>,
+    /// Coarse feature groups shown by this profile.
+    pub groups: BTreeSet<FeatureGroup>,
+    /// Individual UI elements pinned visible by this profile.
+    pub show: BTreeSet<UiElement>,
+    /// Individual UI elements hidden by this profile.
+    pub hide: BTreeSet<UiElement>,
 }
 
 impl VisibleControls {
-    /// Effective ordered list of Skirmish Game Options controls.
-    pub fn effective_skirmish_game_options(&self) -> Vec<SkirmishControlKey> {
-        match &self.skirmish_game_options {
-            Some(list) => list.clone(),
-            None => SkirmishControlKey::DEFAULT_VISIBLE.to_vec(),
-        }
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty() && self.show.is_empty() && self.hide.is_empty()
     }
 
-    /// Whether `control` is currently pinned/visible in Skirmish Game Options.
-    pub fn shows_skirmish_control(&self, control: SkirmishControlKey) -> bool {
-        match &self.skirmish_game_options {
-            Some(list) => list.contains(&control),
-            None => SkirmishControlKey::DEFAULT_VISIBLE.contains(&control),
+    /// A group choice replaces any individual exceptions in that group.
+    pub fn set_group_visible(&mut self, group: FeatureGroup, visible: bool) {
+        for element in group.elements() {
+            self.hide.remove(element);
+            self.show.remove(element);
         }
-    }
-
-    /// Toggle whether `control` is shown in Skirmish Game Options, preserving
-    /// any custom ordering already stored on this profile.
-    pub fn set_skirmish_control_visible(&mut self, control: SkirmishControlKey, visible: bool) {
-        let list = self
-            .skirmish_game_options
-            .get_or_insert_with(|| SkirmishControlKey::DEFAULT_VISIBLE.to_vec());
         if visible {
-            if !list.contains(&control) {
-                list.push(control);
-            }
+            self.groups.insert(group);
         } else {
-            list.retain(|each| *each != control);
+            self.groups.remove(&group);
+        }
+    }
+
+    /// Store only exceptions to the profile's own groups.
+    pub fn set_element_visible(&mut self, element: UiElement, visible: bool) {
+        self.show.remove(&element);
+        self.hide.remove(&element);
+        if self.groups.iter().any(|group| group.contains(element)) {
+            if !visible {
+                self.hide.insert(element);
+            }
+        } else if visible {
+            self.show.insert(element);
         }
     }
 }
@@ -972,7 +1794,7 @@ impl VisibleControls {
 /// One VERA20k Play Profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayProfile {
-    /// Stable filename-safe identifier (`"default"`, `"classic-yr"`, or a custom slug).
+    /// Stable built-in identifier or custom filename slug.
     pub id: String,
     /// Human-readable profile name.
     pub name: String,
@@ -980,8 +1802,7 @@ pub struct PlayProfile {
     pub description: String,
     /// Optional creator label for shared profiles.
     pub author: String,
-    /// True for read-only built-in starter presets (`classic-yr`, `skirmish-sandbox`).
-    /// `default` is built-in in discovery but writable like VS Code's Default profile.
+    /// Editing a read-only preset creates a custom copy.
     pub built_in_preset: bool,
     /// Sparse allowlisted portable settings explicitly configured by this profile.
     /// Omitted keys are left untouched when activating this profile.
@@ -994,6 +1815,9 @@ pub struct PlayProfile {
     /// Preserved on JSON round-trip for forward compatibility; v1 does not
     /// silently overwrite `<settings_dir>/veraui.ini`.
     pub hud_layout: Option<String>,
+    /// For recognizing an unchanged mod on upgrade. Never serialized or copied
+    /// into a personal profile.
+    pub legacy_mod_fingerprint: Option<String>,
 }
 
 /// Errors produced when decoding or encoding external profile files or share codes.
@@ -1040,19 +1864,30 @@ struct WireProfile {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct WireVisible {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    groups: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    show: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    hide: Vec<String>,
+    /// Legacy v1 field: read into `show` (`skirmish:<Key>`), no longer emitted.
+    #[serde(default, skip_serializing)]
     skirmish_game_options: Option<Vec<String>>,
+    /// Legacy v1 field: read into `show` (`options:<Key>`), no longer emitted.
+    #[serde(default, skip_serializing)]
+    options_menu: Option<Vec<String>>,
 }
 
 impl WireVisible {
     fn is_empty(&self) -> bool {
-        self.skirmish_game_options.is_none()
+        self.groups.is_empty() && self.show.is_empty() && self.hide.is_empty()
     }
 }
 
 /// Whether `id` is one of the read-only built-in or mod-shipped presets.
 pub fn is_built_in_preset_id(id: &str) -> bool {
-    id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID)
+    id.eq_ignore_ascii_case(ADVANCED_PROFILE_ID)
+        || id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID)
         || id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID)
         || id.eq_ignore_ascii_case(MOD_PROFILE_ID)
 }
@@ -1195,21 +2030,25 @@ fn is_windows_reserved_stem(stem: &str) -> bool {
     )
 }
 
+fn normalize_bool(raw: &serde_json::Value) -> Option<SettingValue> {
+    match raw {
+        serde_json::Value::Bool(v) => Some(SettingValue::Bool(*v)),
+        serde_json::Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "yes" | "true" | "1" | "on" => Some(SettingValue::Bool(true)),
+            "no" | "false" | "0" | "off" => Some(SettingValue::Bool(false)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Normalize one candidate JSON value against its allowlisted [`SettingSpec`].
 pub fn normalize_setting_value(
     spec: &SettingSpec,
     raw: &serde_json::Value,
 ) -> Option<SettingValue> {
     match spec.kind {
-        SettingKind::Bool => match raw {
-            serde_json::Value::Bool(v) => Some(SettingValue::Bool(*v)),
-            serde_json::Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
-                "yes" | "true" | "1" | "on" => Some(SettingValue::Bool(true)),
-                "no" | "false" | "0" | "off" => Some(SettingValue::Bool(false)),
-                _ => None,
-            },
-            _ => None,
-        },
+        SettingKind::Bool => normalize_bool(raw),
         SettingKind::Int { min, max } => {
             let n = json_to_i64(raw)?;
             let clamped = n.clamp(i64::from(min), i64::from(max)) as i32;
@@ -1233,6 +2072,10 @@ pub fn normalize_setting_value(
                 n.min(ceiling) as i32
             };
             Some(SettingValue::Int(value))
+        }
+        SettingKind::Steps(steps) => {
+            let value = i32::try_from(json_to_i64(raw)?).ok()?;
+            steps.contains(&value).then_some(SettingValue::Int(value))
         }
         SettingKind::Choice { options } => {
             let token = match raw {
@@ -1315,6 +2158,11 @@ pub fn cycle_setting_value(spec: &SettingSpec, current: &SettingValue) -> Settin
             };
             SettingValue::Int(next)
         }
+        SettingKind::Steps(steps) => {
+            let now = current.as_int().unwrap_or(0);
+            let next = steps.iter().find(|&&n| n > now).or_else(|| steps.first());
+            SettingValue::Int(next.copied().unwrap_or(now))
+        }
         SettingKind::Choice { options } => {
             let now = current.as_choice().unwrap_or("");
             let index = options
@@ -1362,6 +2210,15 @@ pub fn cycle_setting_value_backward(spec: &SettingSpec, current: &SettingValue) 
             };
             SettingValue::Int(prev)
         }
+        SettingKind::Steps(steps) => {
+            let now = current.as_int().unwrap_or(0);
+            let next = steps
+                .iter()
+                .rev()
+                .find(|&&n| n < now)
+                .or_else(|| steps.last());
+            SettingValue::Int(next.copied().unwrap_or(now))
+        }
         SettingKind::Choice { options } => {
             let now = current.as_choice().unwrap_or("");
             let len = options.len().max(1);
@@ -1380,19 +2237,46 @@ pub fn is_modified_from_default(spec: &SettingSpec, value: &SettingValue) -> boo
 }
 
 impl PlayProfile {
-    /// Built-in writable Default profile: empty override map (keeps standard defaults
-    /// and standard Skirmish Game Options visibility).
+    /// Basic and Advanced are always reusable. Explicit customization makes
+    /// a personal copy, while ordinary Options edits stay in VERA.INI.
     pub fn default_profile() -> Self {
         Self {
             id: DEFAULT_PROFILE_ID.to_owned(),
-            name: String::from("Default"),
-            description: String::from("Standard VERA20k settings and Skirmish menu."),
+            name: String::from("Basic"),
+            description: String::from("Everyday settings and a simpler Skirmish menu."),
             author: String::from("VERA20k"),
-            built_in_preset: false,
+            built_in_preset: true,
             settings: BTreeMap::new(),
             superweapon_limits: None,
             visible: VisibleControls::default(),
             hud_layout: None,
+            legacy_mod_fingerprint: None,
+        }
+    }
+
+    /// Advanced is a menu preset, with no gameplay or personal overrides.
+    /// Keeping the groups in the profile also preserves them on copy and share.
+    pub fn advanced_profile() -> Self {
+        Self {
+            id: ADVANCED_PROFILE_ID.to_owned(),
+            name: String::from("Advanced"),
+            description: String::from("All settings, Skirmish tools and in-game controls."),
+            visible: VisibleControls {
+                groups: FeatureGroup::ALL.into_iter().collect(),
+                ..Default::default()
+            },
+            ..Self::default_profile()
+        }
+    }
+
+    /// Legacy presets remain loadable for saved selections and per-mod memory.
+    pub fn legacy_preset(id: &str) -> Option<Self> {
+        if id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
+            Some(Self::classic_yr_preset())
+        } else if id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
+            Some(Self::skirmish_sandbox_preset())
+        } else {
+            None
         }
     }
 
@@ -1408,9 +2292,11 @@ impl PlayProfile {
         settings.insert("UpgradeSymbols".to_owned(), SettingValue::Bool(false));
         settings.insert("ExtraUpgradeCrates".to_owned(), SettingValue::Bool(false));
         settings.insert("UpgradeCrateLimit".to_owned(), SettingValue::Int(0));
+        settings.insert("ProductionQueueLimit".to_owned(), SettingValue::Int(0));
         settings.insert("SuperweaponLimit".to_owned(), SettingValue::Int(0));
         settings.insert("TerrainDeformation".to_owned(), SettingValue::Bool(false));
         settings.insert("FixOriginalBugs".to_owned(), SettingValue::Bool(false));
+        settings.insert("UnitRebalance".to_owned(), SettingValue::Bool(false));
         settings.insert("SkirmishCheats".to_owned(), SettingValue::Bool(false));
         settings.insert("AutoRepair".to_owned(), SettingValue::Bool(false));
         settings.insert(
@@ -1428,14 +2314,14 @@ impl PlayProfile {
             built_in_preset: true,
             settings,
             superweapon_limits: Some(BTreeMap::new()),
-            visible: VisibleControls {
-                skirmish_game_options: Some(SkirmishControlKey::CLASSIC_VISIBLE.to_vec()),
-            },
+            visible: VisibleControls::default(),
             hud_layout: None,
+            legacy_mod_fingerprint: None,
         }
     }
 
-    /// Built-in Skirmish Sandbox starter preset: arcade Skirmish features enabled and pinned.
+    /// Built-in Skirmish Sandbox starter preset: arcade Skirmish features enabled
+    /// with full Skirmish Game Options shown (leaving Main Menu Options clean).
     pub fn skirmish_sandbox_preset() -> Self {
         let mut settings = BTreeMap::new();
         settings.insert("ExtraUpgradeCrates".to_owned(), SettingValue::Bool(true));
@@ -1466,9 +2352,14 @@ impl PlayProfile {
             settings,
             superweapon_limits: Some(BTreeMap::new()),
             visible: VisibleControls {
-                skirmish_game_options: Some(SkirmishControlKey::ALL.to_vec()),
+                groups: [FeatureGroup::MatchOptions, FeatureGroup::VeraRules]
+                    .into_iter()
+                    .collect(),
+                show: BTreeSet::new(),
+                hide: BTreeSet::new(),
             },
             hud_layout: None,
+            legacy_mod_fingerprint: None,
         }
     }
 
@@ -1505,6 +2396,7 @@ impl PlayProfile {
             copy.author.clear();
         }
         copy.built_in_preset = false;
+        copy.legacy_mod_fingerprint = None;
         copy
     }
 
@@ -1524,13 +2416,13 @@ impl PlayProfile {
     /// Unknown or machine-local setting keys are dropped; valid keys are clamped
     /// to their allowlisted domain.
     pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, ProfileError> {
-        Self::parse_json_bytes(bytes, false, "Imported Profile")
+        Self::parse_json_bytes(bytes, false, None)
     }
 
     /// Strict parser for clipboard JSON imports: refuses bare `{"version":1}`
     /// objects that carry neither a profile name nor any recognized settings.
     pub fn from_clipboard_json_bytes(bytes: &[u8]) -> Result<Self, ProfileError> {
-        Self::parse_json_bytes(bytes, true, "Imported Profile")
+        Self::parse_json_bytes(bytes, true, None)
     }
 
     /// Parse and validate a mod-shipped `veraprofile.json` as a read-only preset.
@@ -1545,7 +2437,7 @@ impl PlayProfile {
         } else {
             fallback.as_str()
         };
-        let mut profile = Self::parse_json_bytes(bytes, false, fallback_name)?;
+        let mut profile = Self::parse_json_bytes(bytes, false, Some(fallback_name))?;
         profile.id = MOD_PROFILE_ID.to_owned();
         profile.built_in_preset = true;
         Ok(profile)
@@ -1554,7 +2446,7 @@ impl PlayProfile {
     fn parse_json_bytes(
         bytes: &[u8],
         require_payload: bool,
-        fallback_name: &str,
+        mod_fallback: Option<&str>,
     ) -> Result<Self, ProfileError> {
         if bytes.len() > MAX_PROFILE_BYTES {
             return Err(ProfileError::TooLarge);
@@ -1592,17 +2484,45 @@ impl PlayProfile {
             out
         });
 
-        let skirmish_game_options = wire.visible.skirmish_game_options.map(|tokens| {
-            let mut out = Vec::new();
-            for token in tokens {
-                if let Some(key) = SkirmishControlKey::parse(&token)
-                    && !out.contains(&key)
-                {
-                    out.push(key);
+        let mut groups = BTreeSet::new();
+        for token in wire.visible.groups.into_iter().take(MAX_VISIBLE_ENTRIES) {
+            if let Some(group) = FeatureGroup::parse(&token) {
+                groups.insert(group);
+            }
+        }
+        let mut show = BTreeSet::new();
+        for token in wire.visible.show.into_iter().take(MAX_VISIBLE_ENTRIES) {
+            if let Some(element) = UiElement::parse_token(&token) {
+                show.insert(element);
+            }
+        }
+        let mut hide = BTreeSet::new();
+        for token in wire.visible.hide.into_iter().take(MAX_VISIBLE_ENTRIES) {
+            if let Some(element) = UiElement::parse_token(&token) {
+                hide.insert(element);
+            }
+        }
+        if let Some(legacy_skirmish) = wire.visible.skirmish_game_options {
+            for token in legacy_skirmish.into_iter().take(MAX_VISIBLE_ENTRIES) {
+                if let Some(key) = SkirmishControlKey::parse(&token) {
+                    let element = UiElement::Rule(key);
+                    if !hide.contains(&element) {
+                        show.insert(element);
+                    }
                 }
             }
-            out
-        });
+        }
+        if let Some(legacy_options) = wire.visible.options_menu {
+            for token in legacy_options.into_iter().take(MAX_VISIBLE_ENTRIES) {
+                if let Some(key) = OptionsControlKey::parse(&token) {
+                    let element = UiElement::Options(key);
+                    if !hide.contains(&element) {
+                        show.insert(element);
+                    }
+                }
+            }
+        }
+        let visible = VisibleControls { groups, show, hide };
 
         let hud_layout = match wire.hud_layout {
             Some(text) => {
@@ -1619,19 +2539,19 @@ impl PlayProfile {
             && raw_name.is_empty()
             && settings.is_empty()
             && superweapon_limits.is_none()
-            && skirmish_game_options.is_none()
+            && visible.is_empty()
         {
             return Err(ProfileError::EmptyProfile);
         }
 
         let name = if raw_name.is_empty() {
-            fallback_name.to_owned()
+            mod_fallback.unwrap_or("Imported Profile").to_owned()
         } else {
             raw_name
         };
 
         let id = slugify_id(&name);
-        Ok(Self {
+        let mut profile = Self {
             id,
             name,
             description,
@@ -1639,11 +2559,39 @@ impl PlayProfile {
             built_in_preset: false,
             settings,
             superweapon_limits,
-            visible: VisibleControls {
-                skirmish_game_options,
-            },
+            visible,
             hud_layout,
-        })
+            legacy_mod_fingerprint: None,
+        };
+        if mod_fallback.is_some() {
+            profile.legacy_mod_fingerprint = profile.previous_mod_fingerprint(&wire.settings);
+        }
+        Ok(profile)
+    }
+
+    /// Older versions counted these five booleans in a mod's fingerprint.
+    /// Reconstruct only that fingerprint, without admitting the values to the
+    /// active settings, the editor, or share codes.
+    fn previous_mod_fingerprint(
+        &self,
+        raw: &BTreeMap<String, serde_json::Value>,
+    ) -> Option<String> {
+        use OptionsControlKey::*;
+        let mut previous = None;
+        for (key, value) in raw {
+            if let Some(
+                key @ (RightClickOrders | MouseWheelZoom | ScrollWheelQueue | ShiftQueue
+                | WideMainMenu),
+            ) = OptionsControlKey::parse(key)
+                && let Some(value) = normalize_bool(value)
+            {
+                previous
+                    .get_or_insert_with(|| self.clone())
+                    .settings
+                    .insert(key.as_str().to_owned(), value);
+            }
+        }
+        previous.map(|profile| profile.overlay_fingerprint())
     }
 
     /// Encode this profile as a compact `VP1-…` share code for clipboard exchange.
@@ -1798,11 +2746,27 @@ impl PlayProfile {
                 .take(MAX_SUPERWEAPON_LIMIT_ENTRIES)
                 .collect()
         });
-        let skirmish_game_options = self
+        let groups: Vec<String> = self
             .visible
-            .skirmish_game_options
-            .as_ref()
-            .map(|keys| keys.iter().map(|k| k.as_str().to_owned()).collect());
+            .groups
+            .iter()
+            .take(MAX_VISIBLE_ENTRIES)
+            .map(|group| group.as_str().to_owned())
+            .collect();
+        let show: Vec<String> = self
+            .visible
+            .show
+            .iter()
+            .take(MAX_VISIBLE_ENTRIES)
+            .map(|element| element.to_token())
+            .collect();
+        let hide: Vec<String> = self
+            .visible
+            .hide
+            .iter()
+            .take(MAX_VISIBLE_ENTRIES)
+            .map(|element| element.to_token())
+            .collect();
         Ok(WireProfile {
             version: FORMAT_VERSION,
             name: sanitize_line(&self.name, MAX_NAME_CHARS),
@@ -1811,7 +2775,11 @@ impl PlayProfile {
             settings,
             superweapon_limits,
             visible: WireVisible {
-                skirmish_game_options,
+                groups,
+                show,
+                hide,
+                skirmish_game_options: None,
+                options_menu: None,
             },
             hud_layout: self.hud_layout.clone(),
         })
@@ -1840,6 +2808,7 @@ pub fn read_bounded_bytes(path: &Path, limit: usize) -> io::Result<Option<Vec<u8
         let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0).min(limit));
         file.take((limit as u64).saturating_add(1))
             .read_to_end(&mut bytes)?;
+        let bytes = crate::util::content_crypt::decode(bytes, Some(limit as u64))?;
         if bytes.len() > limit {
             return Ok(None);
         }
@@ -1848,6 +2817,7 @@ pub fn read_bounded_bytes(path: &Path, limit: usize) -> io::Result<Option<Vec<u8
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     {
         let bytes = crate::util::file_system::read(path)?;
+        let bytes = crate::util::content_crypt::decode(bytes, Some(limit as u64))?;
         if bytes.len() > limit {
             return Ok(None);
         }
@@ -1862,17 +2832,14 @@ pub fn profiles_dir(settings_dir: &Path) -> PathBuf {
 
 /// Canonical path for profile `id` inside `settings_dir/PlayProfiles/`.
 pub fn profile_file_path(settings_dir: &Path, id: &str) -> PathBuf {
-    let safe_id = if id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
-        DEFAULT_PROFILE_ID.to_owned()
-    } else {
-        slugify_id(id)
-    };
+    let safe_id = canonical_profile_id(id);
     profiles_dir(settings_dir).join(format!("{safe_id}{FILE_EXTENSION}"))
 }
 
-fn canonical_profile_id(id: &str) -> String {
-    if id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
-        DEFAULT_PROFILE_ID.to_owned()
+/// Keep the built-in ID distinct from a custom profile named Advanced.
+pub fn canonical_profile_id(id: &str) -> String {
+    if id.trim().eq_ignore_ascii_case(ADVANCED_PROFILE_ID) {
+        ADVANCED_PROFILE_ID.to_owned()
     } else {
         slugify_id(id)
     }
@@ -1960,8 +2927,7 @@ pub fn load_mod_profile(mod_dir: &Path, mod_title: &str) -> Option<PlayProfile> 
     }
 }
 
-/// List all available Play Profiles: Default, built-in starter presets, then
-/// custom saved `.veraprofile.json` files sorted by display name.
+/// List the two menu profiles and saved profiles sorted by display name.
 pub fn list_profiles(settings_dir: &Path) -> Vec<PlayProfile> {
     list_profiles_with_mod(settings_dir, None)
 }
@@ -1972,32 +2938,12 @@ pub fn list_profiles_with_mod(
     settings_dir: &Path,
     mod_profile: Option<&PlayProfile>,
 ) -> Vec<PlayProfile> {
-    let mut default = PlayProfile::default_profile();
-    let default_path = profile_file_path(settings_dir, DEFAULT_PROFILE_ID);
-    if let Ok(Some(bytes)) = read_bounded_bytes(&default_path, MAX_PROFILE_BYTES) {
-        match PlayProfile::from_json_bytes(&bytes) {
-            Ok(mut loaded) => {
-                loaded.id = DEFAULT_PROFILE_ID.to_owned();
-                loaded.name = String::from("Default");
-                loaded.built_in_preset = false;
-                default = loaded;
-            }
-            Err(error) => {
-                log::warn!(
-                    "Ignoring unreadable Default play profile {}: {error}",
-                    default_path.display()
-                );
-            }
-        }
-    }
-
-    let mut out = Vec::with_capacity(4);
+    let mut out = Vec::with_capacity(3);
     if let Some(shipped) = mod_profile {
         out.push(shipped.clone());
     }
-    out.push(default);
-    out.push(PlayProfile::classic_yr_preset());
-    out.push(PlayProfile::skirmish_sandbox_preset());
+    out.push(load_profile(settings_dir, DEFAULT_PROFILE_ID));
+    out.push(PlayProfile::advanced_profile());
 
     let dir = profiles_dir(settings_dir);
     let mut by_id: BTreeMap<String, (bool, PlayProfile)> = BTreeMap::new();
@@ -2077,21 +3023,28 @@ pub fn load_exact_profile_with_mod(
         if let Ok(Some(bytes)) = read_bounded_bytes(&default_path, MAX_PROFILE_BYTES)
             && let Ok(mut loaded) = PlayProfile::from_json_bytes(&bytes)
         {
-            loaded.id = DEFAULT_PROFILE_ID.to_owned();
-            loaded.name = String::from("Default");
-            loaded.built_in_preset = false;
-            return Some(loaded);
+            // Preserve explicit overrides from an older writable Default.
+            // A reset or empty file is the same as a fresh Basic profile.
+            if !loaded.visible.is_empty()
+                || !loaded.settings.is_empty()
+                || loaded.superweapon_limits.is_some()
+                || loaded.hud_layout.is_some()
+            {
+                loaded.id = DEFAULT_PROFILE_ID.to_owned();
+                loaded.name = String::from("Basic");
+                return Some(loaded);
+            }
         }
         return Some(PlayProfile::default_profile());
     }
     if wanted.eq_ignore_ascii_case(MOD_PROFILE_ID) {
         return mod_profile.cloned();
     }
-    if wanted.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
-        return Some(PlayProfile::classic_yr_preset());
+    if wanted.eq_ignore_ascii_case(ADVANCED_PROFILE_ID) {
+        return Some(PlayProfile::advanced_profile());
     }
-    if wanted.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
-        return Some(PlayProfile::skirmish_sandbox_preset());
+    if let Some(legacy) = PlayProfile::legacy_preset(wanted) {
+        return Some(legacy);
     }
 
     let canonical = slugify_id(wanted);
@@ -2190,19 +3143,34 @@ pub fn save_profile(settings_dir: &Path, profile: &PlayProfile) -> io::Result<Pa
             if slugify_id(stem) != canonical {
                 continue;
             }
-            // On case-insensitive filesystems (macOS/Windows), filenames differing
-            // only in ASCII case refer to the canonical file we just wrote.
-            let same_file = if cfg!(any(target_os = "macos", target_os = "windows")) {
-                file_name.eq_ignore_ascii_case(&canonical_name)
-            } else {
-                file_name == canonical_name
-            };
+            // On case-insensitive filesystems (macOS/Windows/Horizon), filenames
+            // differing only in ASCII case refer to the canonical file we just wrote.
+            let same_file = is_same_profile_file_name(
+                file_name,
+                &canonical_name,
+                cfg!(any(
+                    target_os = "macos",
+                    target_os = "windows",
+                    target_os = "horizon"
+                )),
+            );
             if !same_file {
                 let _ = crate::util::file_system::remove_file(&entry_path);
             }
         }
     }
     Ok(path)
+}
+
+/// Whether `file_name` refers to `canonical_name` on the active filesystem.
+/// On case-insensitive volumes (macOS, Windows, Horizon FAT32/exFAT `sdmc:/`),
+/// names differing only in ASCII case alias the canonical file we just wrote.
+fn is_same_profile_file_name(file_name: &str, canonical_name: &str, case_insensitive: bool) -> bool {
+    if case_insensitive {
+        file_name.eq_ignore_ascii_case(canonical_name)
+    } else {
+        file_name == canonical_name
+    }
 }
 
 /// Delete a saved custom profile file (including any non-canonical filename
@@ -2324,7 +3292,7 @@ fn sanitize_remembered_profile_id(raw: &str, allow_mod_id: bool) -> Option<Strin
     if trimmed.eq_ignore_ascii_case(MOD_PROFILE_ID) {
         return allow_mod_id.then(|| MOD_PROFILE_ID.to_owned());
     }
-    Some(slugify_id(trimmed))
+    Some(canonical_profile_id(trimmed))
 }
 
 /// Path to the local pre-override baseline store under `settings_dir/PlayProfiles/`.
@@ -2481,6 +3449,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn production_queue_limit_cycles_over_exact_totals_and_round_trips() {
+        let spec = setting_spec("ProductionQueueLimit").unwrap();
+        let mut current = spec.default.to_value();
+        assert_eq!(current, SettingValue::Int(0));
+        for total in [50, 100, 250, 500, 1000, 0] {
+            let next = cycle_setting_value(spec, &current);
+            assert_eq!(next, SettingValue::Int(total));
+            assert_eq!(cycle_setting_value_backward(spec, &next), current);
+            assert_eq!(
+                normalize_setting_value(spec, &serde_json::json!(total)),
+                Some(next.clone())
+            );
+            current = next;
+        }
+        for invalid in [-1, 1, 29, 30, 75, 1001, i32::MAX] {
+            assert_eq!(
+                normalize_setting_value(spec, &serde_json::json!(invalid)),
+                None
+            );
+        }
+        let mut profile = PlayProfile::skirmish_sandbox_preset()
+            .duplicate_as("Long queues", "queue-test".to_owned());
+        profile
+            .settings
+            .insert(spec.key.into(), SettingValue::Int(250));
+        let copy =
+            PlayProfile::from_json_bytes(profile.to_json_pretty().unwrap().as_bytes()).unwrap();
+        assert_eq!(copy.settings.get(spec.key), Some(&SettingValue::Int(250)));
+    }
+
+    #[test]
     fn json_and_share_code_round_trip_preserve_settings_visibility_and_layout() {
         let mut profile = PlayProfile::skirmish_sandbox_preset().duplicate_as(
             "Map Snipers",
@@ -2531,22 +3530,208 @@ mod tests {
             unique_copy_name(["Classic YR (Custom)", "Classic YR (Custom 2)"], "Classic YR", "Custom"),
             "Classic YR (Custom 3)"
         );
-        // Preserving imported control order when adding another control.
-        let mut vis = VisibleControls {
-            skirmish_game_options: Some(vec![
-                SkirmishControlKey::Pathfinding,
-                SkirmishControlKey::Bases,
-            ]),
-        };
-        vis.set_skirmish_control_visible(SkirmishControlKey::FogOfWar, true);
-        assert_eq!(
-            vis.skirmish_game_options,
-            Some(vec![
-                SkirmishControlKey::Pathfinding,
-                SkirmishControlKey::Bases,
-                SkirmishControlKey::FogOfWar,
-            ])
+        // Visibility toggles stay minimal against the profile's own groups.
+        let mut vis = VisibleControls::default();
+        vis.set_group_visible(FeatureGroup::MatchOptions, true);
+        assert!(vis.groups.contains(&FeatureGroup::MatchOptions));
+        assert!(vis.show.is_empty() && vis.hide.is_empty());
+        // Turning off one member of an enabled group records only a hide pin.
+        vis.set_element_visible(
+            UiElement::Rule(SkirmishControlKey::TechLevel),
+            false,
         );
+        let plan = MenuPlan::resolve(&vis);
+        assert!(plan.shows(UiElement::Rule(SkirmishControlKey::Bases)));
+        assert!(!plan.shows(UiElement::Rule(SkirmishControlKey::TechLevel)));
+        // Turning the whole group off returns to a clean empty overlay.
+        vis.set_group_visible(FeatureGroup::MatchOptions, false);
+        assert!(vis.is_empty());
+
+        let advanced = PlayProfile::advanced_profile();
+        let mut vis = advanced.visible.clone();
+        vis.set_group_visible(FeatureGroup::LobbyTools, false);
+        assert!(vis.show.is_empty() && vis.hide.is_empty());
+        let hidden_plan = MenuPlan::resolve(&vis);
+        assert!(!hidden_plan.shows_group(FeatureGroup::LobbyTools));
+        assert!(hidden_plan.shows_group(FeatureGroup::MatchOptions));
+        vis.set_group_visible(FeatureGroup::LobbyTools, true);
+        assert_eq!(vis, advanced.visible);
+    }
+
+    #[test]
+    fn menu_plan_partition_language_invariant_and_legacy_v1_import() {
+        // Every UiElement has a unique bit < TOTAL_COUNT and round-trips its token.
+        let mut seen_bits = 0u64;
+        for element in UiElement::ALL {
+            let bit = element.bit();
+            assert_eq!(bit.count_ones(), 1);
+            assert_eq!(seen_bits & bit, 0, "duplicate bit for {element:?}");
+            seen_bits |= bit;
+            assert_eq!(UiElement::parse_token(&element.to_token()), Some(element));
+            assert!(!element.label_key().is_empty());
+            assert!(!element.help_key().is_empty());
+        }
+        assert_eq!(seen_bits, MenuPlan::ALL_BITS);
+
+        // The 9 FeatureGroups form an exact disjoint partition of all UiElement::TOTAL_COUNT elements.
+        let mut group_union = 0u64;
+        for group in FeatureGroup::ALL {
+            assert_eq!(FeatureGroup::parse(group.as_str()), Some(group));
+            assert!(!group.label_key().is_empty());
+            assert!(!group.help_key().is_empty());
+            assert_eq!(group_union & group.bits(), 0, "overlap in {group:?}");
+            group_union |= group.bits();
+        }
+        assert_eq!(group_union, MenuPlan::ALL_BITS);
+
+        // Basic keeps Language on the main page. Advanced exposes every optional control.
+        let simple = MenuPlan::simple();
+        assert!(!simple.shows_any_skirmish_rule());
+        assert!(simple.shows_main_page_language());
+        assert!(!simple.shows_general_page());
+        let full = MenuPlan::full();
+        for element in UiElement::ALL {
+            assert!(full.shows(element));
+        }
+        assert!(!full.shows_main_page_language());
+        assert!(full.shows_general_page());
+
+        // Language reachability invariant holds even when pinning only DisplayDevice on Basic.
+        let only_display = MenuPlan::simple().with_element(UiElement::System(SystemElement::DisplayDevice));
+        assert!(!only_display.shows_main_page_language());
+        assert!(only_display.shows_general_page());
+
+        // Basic and the legacy Classic YR preset have no extra controls.
+        // Skirmish Sandbox only adds the two groups of match rules.
+        assert!(PlayProfile::default_profile().visible.is_empty());
+        assert!(PlayProfile::classic_yr_preset().visible.is_empty());
+        let sandbox_plan = MenuPlan::resolve(&PlayProfile::skirmish_sandbox_preset().visible);
+        assert_eq!(sandbox_plan.skirmish_rules(), SkirmishControlKey::ALL.to_vec());
+        assert!(!sandbox_plan.shows_option(OptionsControlKey::EnhancementsPage));
+        assert!(!sandbox_plan.shows_general_page());
+
+        // Both profiles are safe to activate without changing any match or player setting.
+        let advanced = PlayProfile::advanced_profile();
+        for profile in [PlayProfile::default_profile(), advanced.clone()] {
+            assert!(profile.settings.is_empty());
+            assert!(profile.superweapon_limits.is_none());
+        }
+        assert_eq!(MenuPlan::resolve(&advanced.visible), full);
+        let shared = PlayProfile::from_share_code(&advanced.to_share_code().unwrap()).unwrap();
+        assert_eq!(MenuPlan::resolve(&shared.visible), full);
+
+        // A hide pin takes priority over a group or show pin. A changed rule can still surface.
+        let mut visible = advanced.visible;
+        let tech = UiElement::Rule(SkirmishControlKey::TechLevel);
+        visible.show.insert(tech);
+        visible.hide.insert(tech);
+        let mut plan = MenuPlan::resolve(&visible);
+        assert!(!plan.shows(tech));
+        assert!(plan.shows(UiElement::Rule(SkirmishControlKey::FogOfWar)));
+        plan.surface_rule(SkirmishControlKey::TechLevel);
+        assert_eq!(plan, full);
+
+        // Legacy v1 `skirmish_game_options` and `options_menu` read cleanly into `show`
+        // and round-trip as `groups`/`show`/`hide` without emitting legacy fields.
+        let raw = br#"{
+            "version": 1,
+            "name": "Options Custom",
+            "visible": {
+                "groups": ["lobby-tools", "future-group"],
+                "show": ["battle:EditLayout", "future:Widget"],
+                "hide": ["lobby:ProfileMenu"],
+                "skirmish_game_options": ["TechLevel", "NotReal"],
+                "options_menu": ["EnhancementsPage", "NotReal", "enhancementspage", "WideMainMenu"]
+            }
+        }"#;
+        let parsed = PlayProfile::from_json_bytes(raw).unwrap();
+        assert!(parsed.visible.groups.contains(&FeatureGroup::LobbyTools));
+        assert!(
+            parsed.visible.hide.is_empty(),
+            "old pins cannot hide the profile selector"
+        );
+        assert!(
+            parsed
+                .visible
+                .show
+                .contains(&UiElement::Battle(BattleElement::EditLayout))
+        );
+        assert!(
+            parsed
+                .visible
+                .show
+                .contains(&UiElement::Rule(SkirmishControlKey::TechLevel))
+        );
+        assert!(
+            parsed
+                .visible
+                .show
+                .contains(&UiElement::Options(OptionsControlKey::EnhancementsPage))
+        );
+        assert!(
+            parsed
+                .visible
+                .show
+                .contains(&UiElement::Options(OptionsControlKey::WideMainMenu))
+        );
+
+        let exported = parsed.to_json_pretty().unwrap();
+        assert!(!exported.contains("skirmish_game_options"));
+        assert!(!exported.contains("options_menu"));
+
+        let code = parsed.to_share_code().unwrap();
+        let decoded = PlayProfile::from_share_code(&code).unwrap();
+        assert_eq!(decoded.visible, parsed.visible);
+    }
+
+    #[test]
+    fn old_profiles_discard_global_values_but_round_trip_their_visibility() {
+        let old = br#"{
+            "version":1,"name":"Custom",
+            "settings":{"RightClickOrders":true,"MouseWheelZoom":false,"ScrollWheelQueue":true,
+                "ShiftQueue":true,"WideMainMenu":true,"Zoom":150,"MinimapBeacons":true},
+            "visible":{"groups":["enhancements","general"],
+                "hide":["options:RightClickOrders","options:MouseWheelZoom","options:ScrollWheelQueue",
+                    "options:ShiftQueue","options:WideMainMenu"]}
+        }"#;
+        let mut profile = PlayProfile::from_json_bytes(old).unwrap();
+        assert_eq!(profile.settings.len(), 1);
+        assert_eq!(profile.settings["MinimapBeacons"], SettingValue::Bool(true));
+        assert_eq!(
+            PlayProfile::from_mod_json_bytes(old, "Mod")
+                .unwrap()
+                .settings,
+            profile.settings
+        );
+        for key in [
+            "RightClickOrders",
+            "MouseWheelZoom",
+            "ScrollWheelQueue",
+            "ShiftQueue",
+            "WideMainMenu",
+        ] {
+            assert!(setting_spec(key).is_none());
+            assert!(!profile.set_setting(key, SettingValue::Bool(true)));
+            let element = UiElement::Options(OptionsControlKey::parse(key).unwrap());
+            assert!(profile.visible.hide.contains(&element));
+            // Even a manually constructed profile cannot export these values.
+            profile
+                .settings
+                .insert(key.into(), SettingValue::Bool(true));
+        }
+        assert!(setting_spec("Zoom").is_none());
+        for key in [
+            "ColorVisionMode",
+            "HouseColorStrength",
+            "OriginalShape",
+            "SmoothOnlineMenus",
+        ] {
+            assert!(setting_spec(key).is_some(), "{key}");
+        }
+        let shared = PlayProfile::from_share_code(&profile.to_share_code().unwrap()).unwrap();
+        assert_eq!(shared.visible, profile.visible);
+        assert_eq!(shared.settings.len(), 1);
+        assert_eq!(shared.settings["MinimapBeacons"], SettingValue::Bool(true));
     }
 
     #[test]
@@ -2600,11 +3785,13 @@ mod tests {
             Some(&SettingValue::Choice("AllUnitsNotFull".to_owned()))
         );
         assert_eq!(
-            parsed.visible.skirmish_game_options,
-            Some(vec![
-                SkirmishControlKey::ExtraUpgradeCrates,
-                SkirmishControlKey::TechLevel,
-            ])
+            parsed.visible.show,
+            [
+                UiElement::Rule(SkirmishControlKey::ExtraUpgradeCrates),
+                UiElement::Rule(SkirmishControlKey::TechLevel),
+            ]
+            .into_iter()
+            .collect()
         );
     }
 
@@ -2659,10 +3846,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let initial = list_profiles(&dir);
-        assert_eq!(initial.len(), 3);
+        assert_eq!(initial.len(), 2);
         assert_eq!(initial[0].id, DEFAULT_PROFILE_ID);
-        assert_eq!(initial[1].id, CLASSIC_YR_PROFILE_ID);
-        assert_eq!(initial[2].id, SKIRMISH_SANDBOX_PROFILE_ID);
+        assert_eq!(initial[1].id, ADVANCED_PROFILE_ID);
+        assert!(initial.iter().all(|profile| profile.built_in_preset));
+        assert!(save_profile(&dir, &initial[0]).is_err());
+        assert!(save_profile(&dir, &initial[1]).is_err());
+        assert!(!delete_profile(&dir, ADVANCED_PROFILE_ID).unwrap());
+        assert_eq!(load_profile(&dir, ADVANCED_PROFILE_ID), initial[1]);
 
         assert!(save_profile(&dir, &PlayProfile::classic_yr_preset()).is_err());
         assert!(!delete_profile(&dir, CLASSIC_YR_PROFILE_ID).unwrap());
@@ -2677,12 +3868,12 @@ mod tests {
         std::fs::write(profiles_dir(&dir).join("broken.veraprofile.json"), b"{bad").unwrap();
 
         let listed = list_profiles(&dir);
-        assert_eq!(listed.len(), 4);
-        assert_eq!(listed[3].id, "my-chaos-setup");
+        assert_eq!(listed.len(), 3);
+        assert_eq!(listed[2].id, "my-chaos-setup");
         assert_eq!(load_profile(&dir, "my-chaos-setup").name, "My Chaos Setup!");
 
         assert!(delete_profile(&dir, "my-chaos-setup").unwrap());
-        assert_eq!(list_profiles(&dir).len(), 3);
+        assert_eq!(list_profiles(&dir).len(), 2);
 
         // Local baseline round-trips cleanly, is invisible to list_profiles, and cleans up when empty.
         let mut baseline = ProfileBaseline::default();
@@ -2693,7 +3884,7 @@ mod tests {
         baseline.superweapon_limits = Some(BTreeMap::from([("NukeSpecial".to_owned(), 4)]));
         save_baseline(&dir, &baseline).unwrap();
         assert!(baseline_file_path(&dir).exists());
-        assert_eq!(list_profiles(&dir).len(), 3);
+        assert_eq!(list_profiles(&dir).len(), 2);
         assert_eq!(load_baseline(&dir), baseline);
         save_baseline(&dir, &ProfileBaseline::default()).unwrap();
         assert!(!baseline_file_path(&dir).exists());
@@ -2727,7 +3918,7 @@ mod tests {
         );
         let second = first.duplicate_as(long_name, second_id.clone());
         save_profile(&dir, &second).unwrap();
-        assert_eq!(list_profiles(&dir).len(), 5);
+        assert_eq!(list_profiles(&dir).len(), 4);
 
         // Non-canonical dropped file (`My Profile.veraprofile.json`) lists cleanly,
         // canonicalizes on save without leaving a duplicate, and deletes cleanly.
@@ -2753,8 +3944,17 @@ mod tests {
 
         let listed = list_profiles(&dir);
         assert_eq!(listed.iter().filter(|p| p.id == "my-profile").count(), 1);
-        assert_eq!(listed.iter().filter(|p| p.id == DEFAULT_PROFILE_ID).count(), 1);
-        assert_eq!(listed.iter().filter(|p| p.id == CLASSIC_YR_PROFILE_ID).count(), 1);
+        assert_eq!(
+            listed.iter().filter(|p| p.id == DEFAULT_PROFILE_ID).count(),
+            1
+        );
+        assert_eq!(
+            listed
+                .iter()
+                .filter(|p| p.id == CLASSIC_YR_PROFILE_ID)
+                .count(),
+            0
+        );
 
         let mut loaded = load_profile(&dir, "my-profile");
         loaded.name = "My Profile Edited".to_owned();
@@ -2822,8 +4022,13 @@ mod tests {
             Some(&SettingValue::Bool(true))
         );
         assert_eq!(
-            shipped.visible.skirmish_game_options,
-            Some(vec![SkirmishControlKey::Bases, SkirmishControlKey::FogOfWar])
+            shipped.visible.show,
+            [
+                UiElement::Rule(SkirmishControlKey::Bases),
+                UiElement::Rule(SkirmishControlKey::FogOfWar),
+            ]
+            .into_iter()
+            .collect()
         );
 
         // Read-only preset cannot be saved over or deleted, and custom ids never collide.
@@ -2926,5 +4131,21 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&settings_dir);
         let _ = std::fs::remove_dir_all(&mod_dir);
+    }
+
+    #[test]
+    fn case_insensitive_profile_cleanup_preserves_ascii_case_aliases() {
+        let canonical = format!("myprofile{FILE_EXTENSION}");
+        let mixed_case = format!("MyProfile{FILE_EXTENSION}");
+        let spaced = format!("My Profile{FILE_EXTENSION}");
+
+        // On case-insensitive volumes (macOS, Windows, Horizon SD storage), an
+        // ASCII case alias points to the file we just wrote and must not be deleted.
+        assert!(is_same_profile_file_name(&mixed_case, &canonical, true));
+        assert!(!is_same_profile_file_name(&spaced, &canonical, true));
+
+        // On case-sensitive volumes (Linux), mixed-case duplicates are distinct files.
+        assert!(!is_same_profile_file_name(&mixed_case, &canonical, false));
+        assert!(is_same_profile_file_name(&canonical, &canonical, false));
     }
 }

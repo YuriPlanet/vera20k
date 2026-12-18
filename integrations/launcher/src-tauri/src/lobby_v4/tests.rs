@@ -589,10 +589,12 @@ fn encodes_vera_changes_header_strictly_and_normalizes_signin_version_headers() 
         vera_changes: Some("{}".to_string()),
     });
     assert_eq!(hdrs.get("vera-version").unwrap(), "0.4.6");
+    assert_eq!(hdrs.get("vera-platform").unwrap(), std::env::consts::OS);
     assert_eq!(hdrs.get(USER_AGENT).unwrap(), "VERA20k/0.4.6 multiplayer-client");
     assert_eq!(hdrs.get("vera-build").unwrap(), "0.4.6:deadbeef1234");
     assert_eq!(hdrs.get("vera-changes").unwrap(), "%7B%7D");
     assert_eq!(hdrs.get("vera-all-games").unwrap(), "1");
+    assert_eq!(hdrs.get("vera-password-watch").unwrap(), "1");
 }
 
 #[test]
@@ -611,6 +613,7 @@ fn signin_names_no_game_version_it_does_not_know() {
     assert!(hdrs.get("vera-version").is_none());
     assert_eq!(hdrs.get(USER_AGENT).unwrap(), "VERA20k-desktop-launcher");
     assert_eq!(hdrs.get("vera-all-games").unwrap(), "1");
+    assert_eq!(hdrs.get("vera-password-watch").unwrap(), "1");
 }
 
 #[test]

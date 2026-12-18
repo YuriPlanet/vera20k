@@ -404,19 +404,18 @@ fn original_reconstruction_retains_each_parent_descriptor_height() {
             let y = node["cell"][1].as_u64().unwrap() as usize;
             let index = y * width + x;
             assert_eq!(
-                ground[index].parent,
+                ground[index].parent_encoded(),
                 u32::MAX,
                 "supplied chain repeats a cell"
             );
-            ground[index] = PathDescriptor {
-                parent: if previous == usize::MAX {
+            ground[index] = PathDescriptor::new(
+                if previous == usize::MAX {
                     u32::MAX
                 } else {
                     encode_from(previous, false)
                 },
-                height: node["height"].as_i64().unwrap() as i16,
-                ..PathDescriptor::UNVISITED
-            };
+                node["height"].as_i64().unwrap() as i16,
+            );
             previous = index;
         }
         let first = &supplied[0];
@@ -496,16 +495,8 @@ fn accepted_descriptor_height_survives_selected_list_transition() {
         let next_bridge = is_at_bridge_level(previous_height, &candidate);
         let mut ground = vec![PathDescriptor::UNVISITED; 2];
         let mut bridge = vec![PathDescriptor::UNVISITED; 2];
-        ground[0] = PathDescriptor {
-            parent: u32::MAX,
-            height: previous_height,
-            ..PathDescriptor::UNVISITED
-        };
-        let next = PathDescriptor {
-            parent: encode_from(0, false),
-            height: next_height,
-            ..PathDescriptor::UNVISITED
-        };
+        ground[0] = PathDescriptor::new(u32::MAX, previous_height);
+        let next = PathDescriptor::new(encode_from(0, false), next_height);
         if next_bridge {
             bridge[1] = next;
         } else {
