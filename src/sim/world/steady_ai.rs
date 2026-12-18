@@ -638,8 +638,13 @@ impl Resting<'_> {
             || self.slave_managers.get(id).is_some()
             || entity.capture_manager().is_some()
             || self.spawn_managers.get(id).is_some()
-            || entity.cloak().is_some()
-            || super::techno_ai_cloak::cloak_producer_ticks(entity, object, self.rules.ares())
+            || entities.cloak(id).is_some()
+            || super::techno_ai_cloak::cloak_producer_ticks(
+                entity,
+                entities.cloak(id),
+                object,
+                self.rules.ares(),
+            )
             || crate::sim::particles::spawn::damage_sparks_admit(hp, object, self.rules)
         {
             return Rest::Blocked;

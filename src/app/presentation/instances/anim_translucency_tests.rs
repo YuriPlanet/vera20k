@@ -831,9 +831,7 @@ fn free_anim_cloaked_translucency_uses_techno_cloak_state_1_2_only() {
         let mut cloak = CloakRuntime::new(0);
         cloak.set_state_for_test(state);
         sim.entities_mut_for_test()
-            .get_mut_for_test(9001)
-            .unwrap()
-            .set_cloak_for_test(Some(Box::new(cloak)));
+            .set_cloak_for_test(9001, Some(cloak));
         let out = emit(&sim, &rules, id, &atlas);
         assert_eq!(out.len(), 1, "cloak state {state}");
         assert_eq!(
@@ -848,9 +846,7 @@ fn free_anim_cloaked_translucency_uses_techno_cloak_state_1_2_only() {
     let mut cloak = CloakRuntime::new(0);
     cloak.set_state_for_test(2);
     sim.entities_mut_for_test()
-        .get_mut_for_test(9001)
-        .unwrap()
-        .set_cloak_for_test(Some(Box::new(cloak)));
+        .set_cloak_for_test(9001, Some(cloak));
     sim.anims_mut_for_test()
         .set_owner_entity_for_test(id, Some(777_777));
     let non_techno = emit(&sim, &rules, id, &atlas);

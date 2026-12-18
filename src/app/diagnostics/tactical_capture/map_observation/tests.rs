@@ -253,20 +253,19 @@ fn cloak_runtime_snapshot_reads_timers_and_membership_without_advancing_state() 
     // Exercise a running owner timer without modelling the world admission
     // predicate here. World gameplay tests cover that independent input.
     let mut rng = sim.scenario_rng_mut_for_test().clone();
-    let cloak = sim
-        .entity_mut_for_test(sub)
-        .unwrap()
-        .cloak_mut_for_test()
+    sim.entities_mut_for_test()
+        .update_cloak(sub, |cloak| {
+            cloak.tick(
+                CloakTickFacts::new(17, true, true, false, true, 5, 18, 9, false, true, false),
+                &mut rng,
+            );
+        })
         .unwrap();
-    cloak.tick(
-        CloakTickFacts::new(17, true, true, false, true, 5, 18, 9, false, true, false),
-        &mut rng,
-    );
     *sim.scenario_rng_mut_for_test() = rng;
     let hash = sim.state_hash();
     let rng = sim.rng_state();
-    let (actor, actor_status) = sim.entities().get_with_status(sub).unwrap();
-    let cloak = actor.cloak().unwrap();
+    let (_, actor_status) = sim.entities().get_with_status(sub).unwrap();
+    let cloak = sim.entities().cloak(sub).unwrap();
     let retained = *cloak;
     assert!(actor_status.in_playfield());
     assert_eq!(

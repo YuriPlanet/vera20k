@@ -172,10 +172,7 @@ fn attach_anim_holds_for_its_frames_or_until_detached() {
     assert_eq!(owned(sim), held - 1, "destroyed when its time is up");
     let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
     cloak.establish_unlimbo_fully_cloaked();
-    sim.entities_mut_for_test()
-        .get_mut(gi)
-        .expect("GI")
-        .install_cloak(Some(Box::new(cloak)));
+    sim.entities_mut_for_test().install_cloak_record(gi, cloak);
     assert_eq!(
         act(sim, ATTACH_ANIM, anim, -1).1,
         vera20k_wasm_ext::Status::Ok
@@ -185,10 +182,7 @@ fn attach_anim_holds_for_its_frames_or_until_detached() {
         held - 1,
         "attaching to a cloaked object must not reveal it"
     );
-    sim.entities_mut_for_test()
-        .get_mut(gi)
-        .expect("GI")
-        .set_cloak_for_test(None);
+    sim.entities_mut_for_test().remove_cloak(gi);
     sim.session_mut_for_test()
         .set_binary_frame_for_test(frame + 10_000);
     sim.maintain_ext_module_anims(rules);
@@ -279,4 +273,3 @@ fn image_override_takes_a_type_of_the_objects_category() {
     assert_eq!(host.set(gi as i64, prop, 0), Ok(Status::Ok));
     assert_eq!(host.get(gi as i64, prop), Ok((0, Status::Ok)));
 }
-

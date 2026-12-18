@@ -797,9 +797,7 @@ fn building_slot_cloaked_translucency_uses_building_cloak_state_1_2_not_3() {
         let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
         cloak.set_state_for_test(state);
         sim.entities_mut_for_test()
-            .get_mut_for_test(building)
-            .unwrap()
-            .set_cloak_for_test(Some(Box::new(cloak)));
+            .set_cloak_for_test(building, Some(cloak));
         sim.anims_mut_for_test()
             .get_mut(anim)
             .unwrap()

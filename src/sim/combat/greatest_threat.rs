@@ -371,6 +371,7 @@ pub(crate) fn calculate_threat_score(
     // A: the scorer's selected weapon against the candidate.
     let candidate_as_target = techno_target_facts(
         candidate,
+        entities.cloak(candidate.stable_id()),
         candidate_status,
         pair.candidate_type,
         terrain,
@@ -466,6 +467,7 @@ fn threat_score(
             Some(base) => base.with_ally(candidate_allies_scorer),
             None => techno_target_facts(
                 scorer,
+                entities.cloak(scorer.stable_id()),
                 scorer_status,
                 scorer_type,
                 terrain,
@@ -2029,6 +2031,7 @@ pub(crate) fn greatest_threat(
     let frame = threat_gate.map_or(0, |gate| gate.frame);
     let scanner_as_target_base = techno_target_facts(
         scanner,
+        entities.cloak(scanner.stable_id()),
         scanner_status,
         attacker_obj,
         terrain,
@@ -2493,6 +2496,7 @@ fn phobos_greatest_threat(
         let target_kind = Some(super::TargetKind::Entity(candidate.stable_id()));
         let candidate_facts = techno_target_facts(
             candidate,
+            ctx.entities.cloak(candidate.stable_id()),
             candidate_status,
             candidate_obj,
             ctx.terrain,
@@ -2582,8 +2586,9 @@ fn phobos_greatest_threat(
         }
         // `CloakState == Cloaked` unless the scanner's house has a sensor on
         // the candidate cell.
-        if candidate
-            .cloak()
+        if ctx
+            .entities
+            .cloak(candidate.stable_id())
             .is_some_and(|cloak| cloak.is_fully_cloaked())
         {
             let coords = object_get_coords(candidate, candidate_status.on_bridge(), ctx.terrain);
@@ -2603,8 +2608,9 @@ fn phobos_greatest_threat(
             // `Mission_Attack.cpp` 569–583: a cloaked submarine is skipped by
             // `Underwater_Never` (0) and `Naval_None` (6) scanners.
             if candidate_obj.underwater
-                && candidate
-                    .cloak()
+                && ctx
+                    .entities
+                    .cloak(candidate.stable_id())
                     .is_some_and(|cloak| cloak.is_fully_cloaked())
                 && matches!(ctx.attacker_obj.naval_targeting, 0 | 6)
             {
@@ -2747,8 +2753,9 @@ fn phobos_move_greatest_threat(ctx: &ScanContext<'_>, state: &mut ScanState) -> 
         }
         // `CloakState == Cloaked` unless the scanning house has a sensor on
         // the candidate cell.
-        if candidate
-            .cloak()
+        if ctx
+            .entities
+            .cloak(candidate.stable_id())
             .is_some_and(|cloak| cloak.is_fully_cloaked())
         {
             let coords = object_get_coords(candidate, candidate_status.on_bridge(), ctx.terrain);
@@ -2767,8 +2774,9 @@ fn phobos_move_greatest_threat(ctx: &ScanContext<'_>, state: &mut ScanState) -> 
         // pre-mask checks.
         if candidate_obj.naval {
             if candidate_obj.underwater
-                && candidate
-                    .cloak()
+                && ctx
+                    .entities
+                    .cloak(candidate.stable_id())
                     .is_some_and(|cloak| cloak.is_fully_cloaked())
                 && matches!(ctx.attacker_obj.naval_targeting, 0 | 6)
             {
@@ -3998,6 +4006,7 @@ fn evaluate_candidate(
         {
             let check_facts = techno_target_facts(
                 candidate,
+                ctx.entities.cloak(candidate.stable_id()),
                 candidate_status,
                 candidate_obj,
                 ctx.terrain,
@@ -4034,6 +4043,7 @@ fn evaluate_candidate(
         let scanner_facts = &ctx.scanner_facts;
         let candidate_facts = techno_target_facts(
             candidate,
+            ctx.entities.cloak(candidate.stable_id()),
             candidate_status,
             candidate_obj,
             ctx.terrain,
@@ -4231,23 +4241,20 @@ fn evaluate_candidate(
 
     // G7 — cloak gate: a fully cloaked candidate is illegal unless the
     // attacker's house holds a sensor on the candidate's center cell or owns it.
-    if candidate.has_attachments()
-        && crate::sim::cloak_disguise::cloak_rejects_candidate(
-            candidate
-                .cloak()
-                .is_some_and(|cloak| cloak.is_fully_cloaked()),
-            ctx.fog.is_some_and(|fog_state| {
-                let coords =
-                    object_get_coords(candidate, candidate_status.on_bridge(), ctx.terrain);
-                fog_state.has_sensor_for_house(
-                    ctx.attacker.owner,
-                    lepton_to_cell(coords.x) as u16,
-                    lepton_to_cell(coords.y) as u16,
-                )
-            }),
-            candidate.owner() == ctx.attacker.owner,
-        )
-    {
+    if crate::sim::cloak_disguise::cloak_rejects_candidate(
+        ctx.entities
+            .cloak(candidate.stable_id())
+            .is_some_and(|cloak| cloak.is_fully_cloaked()),
+        ctx.fog.is_some_and(|fog_state| {
+            let coords = object_get_coords(candidate, candidate_status.on_bridge(), ctx.terrain);
+            fog_state.has_sensor_for_house(
+                ctx.attacker.owner,
+                lepton_to_cell(coords.x) as u16,
+                lepton_to_cell(coords.y) as u16,
+            )
+        }),
+        candidate.owner() == ctx.attacker.owner,
+    ) {
         return None;
     }
 

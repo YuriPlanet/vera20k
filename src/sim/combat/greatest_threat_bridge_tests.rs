@@ -336,6 +336,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         .is_some();
     let scanner_as_target_base = techno_target_facts(
         firer,
+        world.substrate.entities.cloak(firer.stable_id()),
         scanner_status,
         obj,
         Some(terrain),

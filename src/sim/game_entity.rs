@@ -7,7 +7,9 @@
 use crate::map::entities::EntityCategory;
 use crate::sim::ammo::TechnoAmmo;
 use crate::sim::anim_class::DamageFires;
-use crate::sim::cloak_disguise::{CloakRuntime, DisguiseRuntime, StealthAbility};
+use crate::sim::cloak_disguise::{
+    CloakRuntime, DisguiseRuntime, StealthAbility, building_cloak_stage,
+};
 use crate::sim::combat::base_defense_response::BaseDefenseResponseState;
 use crate::sim::combat::gattling::GattlingState;
 use crate::sim::combat::{BerserkState, Health};
@@ -386,9 +388,6 @@ struct Attachments {
     ///
     /// [`PendingEntry`]: crate::sim::docking::building_dock::PendingEntry
     pending_entry: crate::sim::docking::building_dock::PendingEntry,
-    /// Per-entity cloak, serialized in the snapshot manager block.
-    #[serde(skip)]
-    cloak: Option<Box<CloakRuntime>>,
     /// Per-controller mind control, serialized in the same block.
     #[serde(skip)]
     capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
@@ -1687,6 +1686,7 @@ impl GameEntity {
     /// own override (`BuildingClass::GetVisualState @ 0x004544A0`).
     pub fn visual_character(
         &self,
+        cloak: Option<&CloakRuntime>,
         cloaking_stages: i32,
         invisible: bool,
         owned_by_current_house: bool,
@@ -1703,7 +1703,7 @@ impl GameEntity {
         {
             return 4 + u8::from(query.forced());
         }
-        let stage = self.building_cloak_stage();
+        let stage = building_cloak_stage(cloak);
         if stage != 0 {
             return crate::sim::cloak_disguise::building_stage_visual_character(
                 stage,
@@ -1712,9 +1712,7 @@ impl GameEntity {
                 query,
             );
         }
-        let (state, progress) = self
-            .cloak()
-            .map_or((0, 0), |c| (c.state(), c.depth() as i32));
+        let (state, progress) = cloak.map_or((0, 0), |c| (c.state(), c.depth() as i32));
         crate::sim::cloak_disguise::visual_character(
             state,
             progress,
@@ -1729,9 +1727,8 @@ impl GameEntity {
 
     /// A Building's fade stage, `BuildingClass+0x6ED` (0 opaque, 15 faded
     /// out); 0 for every other object.
-    pub fn building_cloak_stage(&self) -> u8 {
-        self.cloak()
-            .map_or(0, crate::sim::cloak_disguise::CloakRuntime::building_stage)
+    pub fn building_cloak_stage(&self, cloak: Option<&CloakRuntime>) -> u8 {
+        building_cloak_stage(cloak)
     }
 
     /// The building door's phase.
@@ -2116,23 +2113,6 @@ impl GameEntity {
         let _ = self.note_names();
         if let Some(fields) = self.attachments.as_mut() {
             fields.capture_manager = None;
-        }
-    }
-
-    /// The cloak runtime owned by this entity, if any.
-    pub fn cloak(&self) -> Option<&CloakRuntime> {
-        self.attachments.as_ref()?.cloak.as_deref()
-    }
-
-    /// Cloak state contains no object references.
-    pub(crate) fn cloak_mut(&mut self) -> Option<&mut CloakRuntime> {
-        self.attachments.as_mut()?.cloak.as_deref_mut()
-    }
-
-    pub fn install_cloak(&mut self, cloak: Option<Box<CloakRuntime>>) {
-        let _ = self.note_names();
-        if cloak.is_some() || self.attachments.is_some() {
-            self.attachments_mut().cloak = cloak;
         }
     }
 
@@ -2896,12 +2876,11 @@ mod tests {
         let native = native_cloak_fixture();
         let rows = native["cloak_transition"].as_array().unwrap();
         assert_eq!(rows.len(), 256);
-        let mut entity = GameEntity::test_default(1, "MTNK", "Americans", 10, 20);
+        let entity = GameEntity::test_default(1, "MTNK", "Americans", 10, 20);
         for row in rows {
             let mut cloak = CloakRuntime::new(0);
             cloak.set_state_for_test(row["state"].as_i64().unwrap() as i32);
             cloak.set_depth_for_test(row["depth"].as_i64().unwrap() as u32);
-            entity.install_cloak(Some(Box::new(cloak)));
             let owned = row["owned"].as_bool().unwrap();
             let query = if row["force"].as_bool().unwrap() {
                 crate::sim::cloak_disguise::VisualCharacterQuery::sensor(false, false, false)
@@ -2911,7 +2890,13 @@ mod tests {
                 )
             };
             assert_eq!(
-                entity.visual_character(row["stage"].as_i64().unwrap() as i32, false, owned, query),
+                entity.visual_character(
+                    Some(&cloak),
+                    row["stage"].as_i64().unwrap() as i32,
+                    false,
+                    owned,
+                    query,
+                ),
                 row["character"].as_u64().unwrap() as u8,
                 "native control {row}"
             );
@@ -3008,14 +2993,14 @@ mod mission_shadow_tests {
                 ai_counter: 99,
                 dispatch_timer: MissionDispatchTimer::at_frame(0),
             });
-        let wire = GameEntityWireRef::from_parts(&e, hot);
+        let wire = GameEntityWireRef::from_parts(&e, hot, None);
         let json = serde_json::to_string(&wire).expect("serialize entity");
         assert!(
             json.contains("mission"),
             "mission must round-trip — present in serialized form"
         );
         let restored: GameEntityWire = serde_json::from_str(&json).expect("deserialize entity");
-        let (_, restored_hot) = restored.into_parts();
+        let (_, restored_hot, _) = restored.into_parts();
         assert_eq!(
             restored_hot.mission().current(),
             MissionId::from_known(MissionType::Attack)

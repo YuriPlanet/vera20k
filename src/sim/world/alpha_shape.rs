@@ -669,7 +669,9 @@ fn alpha_shape_withheld(
     }
     if status.in_limbo()
         || status.is_offline()
-        || entity.cloak().is_some_and(|cloak| cloak.state() == 2)
+        || entities
+            .cloak(object)
+            .is_some_and(|cloak| cloak.state() == 2)
         || crate::sim::movement::air_movement::current_fly_height(
             entity,
             status.on_bridge(),
@@ -799,6 +801,7 @@ pub fn alpha_shape_draws<'a>(
             // A forced query's zero answer reads neither of the sensor
             // inputs.
             let character = techno.visual_character(
+                entities.cloak(shape.object),
                 cloaking_stages,
                 invisible,
                 techno.seldom.discovery.owned_by_current_house(),

@@ -265,6 +265,7 @@ impl<'a> EntryReadContext<'a> {
         let core = self.entities.core_at(slot);
         Some(BlockerFacts::of(
             entity,
+            self.entities.cloak(entity.stable_id()),
             core.mover_facts(),
             core.body_facing(),
             core.status(),
@@ -1326,7 +1327,14 @@ fn classify_foot_entry_step<'a>(
             && live
                 .facts
                 .is_some_and(|facts| live.plain_cell(facts, step.source, mover.has_tubes).flat());
-        return full_foot_entry_inner(live, mover, cell, args, backstep_verified, known_flat_ground);
+        return full_foot_entry_inner(
+            live,
+            mover,
+            cell,
+            args,
+            backstep_verified,
+            known_flat_ground,
+        );
     }
     full_foot_entry_inner(live, mover, cell, args, backstep_verified, false)
 }
@@ -1790,7 +1798,8 @@ fn full_foot_entry_inner<'a>(
             }
             if has_tubes {
                 let tube = terrain.tube_for_native_cell(cell);
-                let cross_tube = |tube: Option<&crate::map::tube_facts::TubeFact>, direction: i32| {
+                let cross_tube = |tube: Option<&crate::map::tube_facts::TubeFact>,
+                                  direction: i32| {
                     tube.is_some_and(|tube| {
                         let distance = direction.wrapping_sub(tube.direction).wrapping_abs();
                         distance > 2 && distance < 6 && args.direction != -1

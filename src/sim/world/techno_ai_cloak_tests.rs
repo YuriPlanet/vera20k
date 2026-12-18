@@ -52,16 +52,7 @@ fn stock_cloak_producer_healthy_trace_uses_type_speed_and_no_rng() {
         None,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .cloak()
-            .unwrap()
-            .state(),
-        1
-    );
+    assert_eq!(sim.substrate.entities.cloak(id).unwrap().state(), 1);
     assert_eq!(sim.scenario_rng.logical_state(), before);
     let entity = sim.substrate.entities.get(id).unwrap();
     assert!(matches!(
@@ -94,16 +85,7 @@ fn stock_cloak_producer_healthy_trace_uses_type_speed_and_no_rng() {
             &mut crate::sim::world::FrameEffects::default(),
         );
     }
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .cloak()
-            .unwrap()
-            .state(),
-        2
-    );
+    assert_eq!(sim.substrate.entities.cloak(id).unwrap().state(), 2);
     assert_eq!(
         sim.sound_events.len(),
         1,
@@ -131,16 +113,7 @@ fn stock_cloak_producer_weapons_factory_contact_blocks_entry() {
         None,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .cloak()
-            .unwrap()
-            .state(),
-        0
-    );
+    assert_eq!(sim.substrate.entities.cloak(id).unwrap().state(), 0);
 
     sim.substrate
         .entities
@@ -156,16 +129,7 @@ fn stock_cloak_producer_weapons_factory_contact_blocks_entry() {
         None,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .cloak()
-            .unwrap()
-            .state(),
-        1
-    );
+    assert_eq!(sim.substrate.entities.cloak(id).unwrap().state(), 1);
 }
 
 #[test]
@@ -192,16 +156,7 @@ fn chrono_warp_surfaces_a_fully_cloaked_sub() {
         None,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .cloak()
-            .unwrap()
-            .state(),
-        3
-    );
+    assert_eq!(sim.substrate.entities.cloak(id).unwrap().state(), 3);
     assert!(matches!(
         sim.sound_events.as_slice(),
         [crate::sim::world::SimSoundEvent::CloakSound { sound_id, .. }]
@@ -240,13 +195,7 @@ fn sensor_deposit_alone_never_force_cloaks_an_eligible_unit() {
     sim.apply_call_follow_ups_for_test(&rules);
 
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(cloaker)
-            .unwrap()
-            .cloak()
-            .unwrap()
-            .state(),
+        sim.substrate.entities.cloak(cloaker).unwrap().state(),
         0,
         "no cloak generator field means the vt+0x420 cloak arm never runs"
     );
@@ -276,13 +225,7 @@ fn the_weapon_rearm_countdown_blocks_the_next_auto_cloak() {
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .cloak()
-                .unwrap()
-                .state(),
+            sim.substrate.entities.cloak(id).unwrap().state(),
             0,
             "frame {frame} is still inside the ROF window"
         );
@@ -296,13 +239,7 @@ fn the_weapon_rearm_countdown_blocks_the_next_auto_cloak() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .cloak()
-            .unwrap()
-            .state(),
+        sim.substrate.entities.cloak(id).unwrap().state(),
         1,
         "the rearm countdown has expired, so the auto-cloak may begin"
     );
@@ -496,7 +433,7 @@ fn attach_effect_cloakable_and_force_decloak_move_the_gates() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert!(
-        sim.substrate.entities.get(tank).unwrap().cloak().is_some(),
+        sim.substrate.entities.cloak(tank).is_some(),
         "AE Cloakable installs the runtime for a non-Cloakable type"
     );
     let facts = stock_cloak_tick_facts(

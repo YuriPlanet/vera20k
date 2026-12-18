@@ -14,8 +14,8 @@ mod object_references;
 pub mod simulation_restore;
 
 pub use self::manager_stores::{ManagerStores, ManagerStoresRef};
-pub use self::simulation_restore::{retains_snapshot_continuation, validate_ares_state_for_load};
 use self::simulation_restore::restore_object_timers_after_player_load;
+pub use self::simulation_restore::{retains_snapshot_continuation, validate_ares_state_for_load};
 
 use crate::map::resolved_terrain::SavedSharedCellDummy;
 use crate::sim::anim_class::refresh_animated_tiberium_after_load;
@@ -416,7 +416,9 @@ impl Simulation {
             .substrate
             .entities
             .iter_sorted()
-            .find(|(_, entity)| entity.category() == crate::map::entities::EntityCategory::Structure)
+            .find(|(_, entity)| {
+                entity.category() == crate::map::entities::EntityCategory::Structure
+            })
             .map(|(id, _)| id)
             .expect("simulation has a structure");
         let factory = self.substrate.entities.get_mut_for_test(id).unwrap();
@@ -679,8 +681,10 @@ pub fn manager_state_fixture_for_test() -> (Simulation, u64) {
         false,
         &[],
     )));
-    entity.install_cloak(Some(Box::new(CloakRuntime::new(0))));
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .install_cloak_record(id, CloakRuntime::new(0));
     sim.substrate.install_miner_record(id, miner);
     sim.substrate
         .spawn_managers
@@ -725,8 +729,10 @@ pub fn seed_legacy_manager_entity_for_test(sim: &mut Simulation) -> u64 {
     entity.seed_legacy_spawn_for_test(spawn.clone());
     let manager = SlaveManager::new(slave_type, [None, None], 500, 25, 7);
     entity.seed_legacy_slave_for_test(manager.clone());
-    entity.install_cloak(Some(Box::new(CloakRuntime::new(0))));
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .install_cloak_record(id, CloakRuntime::new(0));
     sim.substrate.install_miner_record(id, miner);
     sim.substrate.spawn_managers.install(id, spawn);
     sim.substrate.install_slave_manager_record(id, manager);
@@ -780,8 +786,8 @@ mod tests {
             for id in [400, 7, 90] {
                 let mut actor = GameEntity::test_default(id, "MTNK", "Americans", 5, 6);
                 actor.install_capture_manager(Box::new(source.clone()));
-                actor.install_cloak(Some(Box::new(CloakRuntime::new(id as i32))));
                 actors.insert(actor);
+                actors.install_cloak_record(id, CloakRuntime::new(id as i32));
             }
             actors.remove(7).unwrap();
             let stored = actors.get(90).unwrap().capture_manager().unwrap();

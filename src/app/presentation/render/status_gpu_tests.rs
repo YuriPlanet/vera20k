@@ -1081,6 +1081,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                 entity.seldom.discovery.set_owned_by_current_house_for_test(
                     actor["owned_by_current_house"].as_bool().unwrap_or(true),
                 );
+                let mut status_cloak = None;
                 if let Some(state) = actor["cloak_state"].as_i64() {
                     assert_eq!(
                         actor["cloak_progress"].as_i64().unwrap_or(0),
@@ -1089,7 +1090,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     );
                     let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
                     cloak.set_state_for_test(state as i32);
-                    entity.set_cloak_for_test(Some(Box::new(cloak)));
+                    status_cloak = Some(cloak);
                 }
                 if actor["disguised"].as_bool().unwrap_or(false) {
                     let mut disguise = crate::sim::cloak_disguise::DisguiseRuntime::new(0);
@@ -1337,6 +1338,10 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     .lifecycle_mut_for_test()
                     .set_in_limbo_for_test(false);
                 sim.entities_mut_for_test().insert_pair((entity, hot));
+                if let Some(cloak) = status_cloak {
+                    sim.entities_mut_for_test()
+                        .set_cloak_for_test(id, Some(cloak));
+                }
                 if let Some(miner) = status_miner {
                     sim.install_miner_record_for_test(id, miner);
                 }
@@ -1367,7 +1372,8 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                         .status_mut_for_test()
                         .lifecycle_mut_for_test()
                         .set_in_limbo_for_test(false);
-                    sim.entities_mut_for_test().insert_pair((entity, planter_hot));
+                    sim.entities_mut_for_test()
+                        .insert_pair((entity, planter_hot));
                     if !sim.houses().contains_key(&owner) {
                         sim.houses_mut_for_test().register(
                             crate::sim::house_state::HouseState::new(owner, 0, None, false, 0, 10),

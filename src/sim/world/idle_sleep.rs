@@ -130,6 +130,8 @@ pub(super) struct SleepCheck {
     expected: GameEntity,
     /// The object's hot SoA components the turn must leave.
     expected_hot: crate::sim::entity_store::HotRow,
+    /// The object's cloak column state the turn must leave.
+    expected_cloak: Option<crate::sim::cloak_disguise::CloakRuntime>,
     /// The state hash's parts with the visit counted, if asked.
     hash: Option<super::world_hash::StateHashOwners>,
     scenario_rng: u64,
@@ -439,10 +441,12 @@ impl Simulation {
             self.substrate.entities.undo_probe_visit(id);
             hash
         });
+        let expected_cloak = self.substrate.entities.cloak(id).copied();
         SleepCheck {
             what,
             expected,
             expected_hot,
+            expected_cloak,
             hash,
             scenario_rng: self.scenario_rng.state(),
             main_rng: self.main_rng.state(),
@@ -491,28 +495,49 @@ pub(super) fn finish_sleep_check(
         (check.logic_len, check.entities),
         "{what}: {name:?} {id} changed the object lists on frame {frame}"
     );
-    let saved = |entity: &GameEntity, hot: crate::sim::entity_store::HotRow| {
+    let saved = |entity: &GameEntity,
+                 hot: crate::sim::entity_store::HotRow,
+                 cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>| {
         serde_json::to_vec(&crate::sim::game_entity::GameEntityWireRef::from_parts(
-            entity, hot,
+            entity, hot, cloak,
         ))
         .expect("an entity serializes")
     };
     // The bytes answer most checks; a map in the record may serialize in
     // another order, so a difference is settled by value.
-    let value = |entity: &GameEntity, hot: crate::sim::entity_store::HotRow| {
+    let value = |entity: &GameEntity,
+                 hot: crate::sim::entity_store::HotRow,
+                 cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>| {
         serde_json::to_value(crate::sim::game_entity::GameEntityWireRef::from_parts(
-            entity, hot,
+            entity, hot, cloak,
         ))
         .expect("an entity serializes")
     };
+    let after_cloak = substrate.entities.cloak(id);
     let same = after.as_ref().is_some_and(|(after, hot)| {
-        saved(after, *hot) == saved(&check.expected, check.expected_hot)
-            || value(after, *hot) == value(&check.expected, check.expected_hot)
+        saved(after, *hot, after_cloak)
+            == saved(
+                &check.expected,
+                check.expected_hot,
+                check.expected_cloak.as_ref(),
+            )
+            || value(after, *hot, after_cloak)
+                == value(
+                    &check.expected,
+                    check.expected_hot,
+                    check.expected_cloak.as_ref(),
+                )
     });
     if !same {
         let differing: Vec<String> = match (
-            after.as_ref().map(|(after, hot)| value(after, *hot)),
-            value(&check.expected, check.expected_hot),
+            after
+                .as_ref()
+                .map(|(after, hot)| value(after, *hot, after_cloak)),
+            value(
+                &check.expected,
+                check.expected_hot,
+                check.expected_cloak.as_ref(),
+            ),
         ) {
             (Some(serde_json::Value::Object(after)), serde_json::Value::Object(before)) => before
                 .iter()
@@ -724,7 +749,7 @@ fn building_sleep(
         && entity.capture_manager().is_none()
         && world.spawn_managers.get(id).is_none()
         && view.slave_managers.get(id).is_none()
-        && entity.cloak().is_none()
+        && entities.cloak(id).is_none()
         && entity.rocking().is_none()
         && entity.passenger_role().occupants().is_empty()
         && entity.passenger_role().passenger_count() == 0
@@ -929,8 +954,7 @@ pub(crate) fn infantry_sleep_at_slot(
     // `MissionClass::AI @ 0x005B3060`'s dispatch timer: the Guard and
     // Area Guard handlers run when it is out, the idle fidget
     // (`InfantryClass::UpdateIdleAction @ 0x0051CDB0`) inside them.
-    let mut frames =
-        u32::try_from(mission.dispatch_timer().remaining_if_pending(now)?).ok()?;
+    let mut frames = u32::try_from(mission.dispatch_timer().remaining_if_pending(now)?).ok()?;
     // The passive block of `TechnoClass::AI_Update` (`0x006FA65A`) scans
     // when its targeting timer runs out, if it would act at all.
     if super::techno_ai::passive_block_acts(view, slot, entity) {
@@ -985,7 +1009,7 @@ fn infantry_rests(
         && slave_managers.get(entity.stable_id()).is_none()
         && entity.capture_manager().is_none()
         && spawn_managers.get(entity.stable_id()).is_none()
-        && entity.cloak().is_none()
+        && entities.cloak(entity.stable_id()).is_none()
         && entities.stage_at(slot).rests()
         && entity.mission_leaf.foot_idle_entry_latch() == 0
         && entity.pending_entry().is_none()

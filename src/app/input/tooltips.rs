@@ -226,7 +226,10 @@ pub fn update(
             TextDemand::Pass(now),
         );
     } else {
-        match_state.match_presentation.tooltips_mut().sync_regions(&[]);
+        match_state
+            .match_presentation
+            .tooltips_mut()
+            .sync_regions(&[]);
     }
     match_state.match_presentation.tooltips_mut().poll(now);
     now
@@ -312,17 +315,11 @@ fn tactical_world_tip_text_for_viewer(
         return format!("({},{})", point.x / 256, point.y / 256);
     }
     if let Some(viewer) = viewer
-        && let Some(text) = tactical_cell_tip_text(
-            view.fog(),
-            terrain,
-            viewer,
-            world,
-            false,
-            |key| {
+        && let Some(text) =
+            tactical_cell_tip_text(view.fog(), terrain, viewer, world, false, |key| {
                 csf.map(|csf| csf.text(key).into_owned())
                     .unwrap_or_default()
-            },
-        )
+            })
     {
         return text;
     }
@@ -805,7 +802,11 @@ fn sync_in_game_regions(
         renderer,
         frontend,
         match_state.as_view(),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
         strings,
         settings,
         demand,
@@ -1046,7 +1047,13 @@ fn in_game_regions(
     {
         let presentation = &match_state.match_presentation;
         let sw = presentation.sidebar().sw_sidebar();
-        if sw.ui.enabled && presentation.sidebar().projection().model.sw_sidebar_expanded() {
+        if sw.ui.enabled
+            && presentation
+                .sidebar()
+                .projection()
+                .model
+                .sw_sidebar_expanded()
+        {
             for (index, entry) in sw.entries.iter().enumerate() {
                 let text = dynamic_tip_text(cursor, || {
                     let amount = rules
@@ -1110,7 +1117,10 @@ pub(crate) fn build_tooltip_instances(
         .map(|rgb| rgb.map(|channel| f32::from(channel) / 255.0))
         .unwrap_or_else(|| {
             crate::render::sidebar_text::side_text_tint(
-                match_state.match_presentation.sidebar_layout_spec().side_text,
+                match_state
+                    .match_presentation
+                    .sidebar_layout_spec()
+                    .side_text,
             )
         });
     draw_tooltip(
@@ -1544,11 +1554,11 @@ mod tests {
             None => crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP"),
         }?;
         let (_, assets) = crate::rules::retail_ini_fixture::retail_assets()?;
-        let (mut csf, _) = crate::assets::csf_file::CsfFile::load_active(
-            assets.ships_ares(),
-            |name| assets.get_ref(name),
-        )
-        .expect("physical retail CSF");
+        let (mut csf, _) =
+            crate::assets::csf_file::CsfFile::load_active(assets.ships_ares(), |name| {
+                assets.get_ref(name)
+            })
+            .expect("physical retail CSF");
         crate::i18n::load_mod_strings(|name| assets.get(name));
         crate::i18n::apply(&mut csf);
         Some(mapped_tip_fixture_with_rules(
@@ -1601,7 +1611,11 @@ mod tests {
             entity.seldom.discovery.owned_by_current_house(),
             owner == viewer
         );
-        assert!(!entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked()));
+        assert!(
+            !sim.entities()
+                .cloak(entity_id)
+                .is_some_and(|cloak| cloak.is_fully_cloaked())
+        );
         let world = crate::render::locomotor_visual::screen_position(
             sim.entities().get(entity_id).unwrap(),
             crate::render::locomotor_visual::HighTerrainLift::Native,

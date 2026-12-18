@@ -506,6 +506,7 @@ impl Simulation {
             }
             Some(entity_digest(
                 entity,
+                entities.cloak(entity.stable_id()),
                 slot,
                 &self.substrate.slave_managers,
                 &self.substrate.spawn_managers,
@@ -1543,6 +1544,7 @@ fn hash_super_weapons(
 /// these in stable ID order; a hole in the store contributes none.
 fn entity_digest(
     entity: &GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     slot: LiveSlot<'_>,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
@@ -1555,6 +1557,7 @@ fn entity_digest(
     hash_entity(
         entity,
         slot.hot(),
+        cloak,
         slave_managers,
         spawn_managers,
         miners,

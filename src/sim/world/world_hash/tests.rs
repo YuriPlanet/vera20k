@@ -25,6 +25,7 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
             hash_entity(
                 entity,
                 store.hot_of(id).unwrap(),
+                store.cloak(id),
                 &sim.substrate.slave_managers,
                 &sim.substrate.spawn_managers,
                 &sim.substrate.miners,
@@ -2192,9 +2193,10 @@ mod building_anim_slot_hash_tests {
         };
         let mut sim_one = Simulation::new();
         let wh_one = sim_one.interner.intern("AP");
-        let _ = sim_one
-            .projectiles
-            .spawn(1, make_spawn(ProjectilePayload::new(50, wh_one, None, false)));
+        let _ = sim_one.projectiles.spawn(
+            1,
+            make_spawn(ProjectilePayload::new(50, wh_one, None, false)),
+        );
         let mut sim_boosted = Simulation::new();
         let wh_boosted = sim_boosted.interner.intern("AP");
         let _ = sim_boosted.projectiles.spawn(

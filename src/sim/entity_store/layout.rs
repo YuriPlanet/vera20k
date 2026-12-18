@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use super::{Columns, EntityStore, GameEntity, HotRow};
+use crate::sim::cloak_disguise::CloakRuntime;
 use crate::sim::game_entity::{GameEntityWire, GameEntityWireRef};
 
 impl Columns {
@@ -18,11 +19,18 @@ impl Columns {
         self.classes.reserve(additional);
         self.rest.reserve(additional);
         self.hot.reserve(additional);
+        self.cloaks.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
     /// that has yet to pass identity validation.
-    fn put(&mut self, id: u64, entity: GameEntity, hot: HotRow) -> (usize, bool) {
+    fn put(
+        &mut self,
+        id: u64,
+        entity: GameEntity,
+        hot: HotRow,
+        cloak: Option<CloakRuntime>,
+    ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
         let mut changed_owner = false;
@@ -37,6 +45,7 @@ impl Columns {
         self.classes.write(edit, entity.category());
         self.rest.write(edit);
         self.hot.write(edit, hot);
+        self.cloaks.write(edit, cloak);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -51,7 +60,7 @@ impl EntityStore {
         let stored = self.len();
         self.touched.note(id, stored);
         self.looks.note(id, stored);
-        let (index, changed_owner) = self.cols.put(id, entity, hot);
+        let (index, changed_owner) = self.cols.put(id, entity, hot, None);
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
         }
@@ -69,6 +78,7 @@ impl EntityStore {
         let removed = cols.entities[slot]
             .take()
             .expect("a live slot has an entity");
+        cols.cloaks.clear(slot);
         cols.indexes.remove(stable_id, &removed);
         cols.classes.remove(slot);
         cols.hot.clear_selection(slot);
@@ -95,6 +105,7 @@ impl EntityStore {
             cols.owners[dest] = cols.owners[src];
             cols.rest.move_row(src, dest);
             cols.hot.move_row(src, dest);
+            cols.cloaks.move_row(src, dest);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -103,6 +114,7 @@ impl EntityStore {
         cols.classes.compact();
         cols.rest.truncate(kept);
         cols.hot.truncate(kept);
+        cols.cloaks.truncate(kept);
     }
 }
 
@@ -111,7 +123,10 @@ impl serde::Serialize for EntityStore {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(Some(self.len()))?;
         for (id, entity, row) in self.iter_with_hot() {
-            map.serialize_entry(&id, &GameEntityWireRef::from_parts(entity, row))?;
+            map.serialize_entry(
+                &id,
+                &GameEntityWireRef::from_parts(entity, row, self.cloak(id)),
+            )?;
         }
         map.end()
     }
@@ -123,8 +138,8 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
         let mut store = Self::new();
         store.cols.reserve(entities.len());
         for (id, wire) in entities {
-            let (entity, hot) = wire.into_parts();
-            store.cols.put(id, entity, hot);
+            let (entity, hot, cloak) = wire.into_parts();
+            store.cols.put(id, entity, hot, cloak.map(|cloak| *cloak));
         }
         Ok(store)
     }

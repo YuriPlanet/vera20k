@@ -81,7 +81,7 @@ pub(super) fn uncloak_cell_contacts(
                 .entities
                 .get(id)
                 .ok_or("cell contact has retired receiver")?;
-            if actor.cloak().is_some() {
+            if substrate.entities.cloak(id).is_some() {
                 let object = interner
                     .object_type(actor.type_ref(), rules)
                     .ok_or("cell contact lacks TechnoType")?;

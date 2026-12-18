@@ -185,7 +185,9 @@ pub(super) fn freeze_building_in_fog(
         level: i32::from(cells.ground_fields(origin).0 as i8),
         // FogCell486B5A calls virtual80 (Is1x1WithUndeploy), then
         // 486B68 hides a building faded out (+6ED == 15).
-        visible: visible && !object.is_1x1_with_undeploy() && entity.building_cloak_stage() != 15,
+        visible: visible
+            && !object.is_1x1_with_undeploy()
+            && entity.building_cloak_stage(entities.cloak(id)) != 15,
         records,
     };
     deselect_fogged_object(entities, session, lifecycle_outputs, viewer, id);
@@ -630,6 +632,7 @@ mod tests {
                     sim.resolved_terrain(),
                     &rules,
                     sim.entities().get(id).unwrap(),
+                    sim.entities().cloak(id),
                     sim.entities().status(id).unwrap(),
                     viewer,
                 )

@@ -1,6 +1,6 @@
-//! The save envelope always carries the same six ordered tables. Cloak
-//! and mind-control records belong to individual entities during play.
-//! Gather borrowed rows only at the save boundary.
+//! The save envelope always carries the same six ordered tables. Cloak lives
+//! in its `EntityStore` column; mind-control records belong to individual
+//! entities during play. Gather borrowed rows only at the save boundary.
 
 use std::collections::BTreeMap;
 
@@ -43,7 +43,7 @@ impl<'a> ManagerStoresRef<'a> {
             if let Some(manager) = actor.capture_manager() {
                 capture_managers.push((id, manager));
             }
-            if let Some(cloak) = actor.cloak() {
+            if let Some(cloak) = sim.substrate.entities.cloak(id) {
                 cloaks.push((id, cloak));
             }
         }
@@ -131,8 +131,9 @@ impl ManagerStores {
         sim.substrate.debug_assert_spawn_managers();
     }
 
-    /// Restore only admitted owners. Installing a second time must also
-    /// clear any stale attachments absent from the incoming tables.
+    /// Restore only admitted owners. Installing a second time must also clear
+    /// any stale managers or cloak column entries absent from the incoming
+    /// tables.
     pub fn install(&self, sim: &mut Simulation) {
         let world = &mut sim.substrate;
         world.restore_miners(only_entities(&self.miners, &world.entities));
@@ -144,26 +145,30 @@ impl ManagerStores {
             .replace_records(only_entities(&self.slave_managers, &world.entities));
         sim.bombs
             .replace_records(only_entities(&self.bombs, &world.entities));
+        let ids = world.entities.keys_sorted();
+        for id in ids {
+            let cloak = self.cloaks.get(&id);
+            if world.entities.cloak(id) != cloak {
+                match cloak {
+                    Some(&cloak) => world.entities.install_cloak_record(id, cloak),
+                    None => {
+                        let _ = world.entities.remove_cloak(id);
+                    }
+                }
+            }
+        }
         world.entities.for_each_entry_mut(
             |_| true,
             |entry| {
                 let id = entry.id();
                 let manager = self.capture_managers.get(&id);
-                let cloak = self.cloaks.get(&id);
-                let manager_changed = entry.get().capture_manager() != manager;
-                let cloak_changed = entry.get().cloak() != cloak;
-                if !manager_changed && !cloak_changed {
+                if entry.get().capture_manager() == manager {
                     return;
                 }
                 let actor = entry.into_mut();
-                if manager_changed {
-                    match manager {
-                        Some(manager) => actor.install_capture_manager(Box::new(manager.clone())),
-                        None => actor.clear_capture_manager(),
-                    }
-                }
-                if cloak_changed {
-                    actor.install_cloak(cloak.copied().map(Box::new));
+                match manager {
+                    Some(manager) => actor.install_capture_manager(Box::new(manager.clone())),
+                    None => actor.clear_capture_manager(),
                 }
             },
         );

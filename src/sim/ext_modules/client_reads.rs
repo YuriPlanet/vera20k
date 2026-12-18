@@ -538,6 +538,7 @@ fn sight(view: &ClientView<'_>, entity: &GameEntity, status: HotStatus) -> Sight
         sim.resolved_terrain(),
         rules,
         entity,
+        sim.entities().cloak(entity.stable_id()),
         status,
         viewer,
     ) {
@@ -730,14 +731,13 @@ fn object_read(
     }
     let reader = view.reader();
     if name == "NearbyEnemyCount" {
-        let count =
-            reader.nearby_enemy_count(entity, |other, other_status| {
-                match sight(view, other, other_status) {
-                    Sight::Unseen => None,
-                    Sight::AsItself => Some(other.owner()),
-                    Sight::Disguised { house, .. } => view.sim().houses().order().get(house).copied(),
-                }
-            });
+        let count = reader.nearby_enemy_count(entity, |other, other_status| {
+            match sight(view, other, other_status) {
+                Sight::Unseen => None,
+                Sight::AsItself => Some(other.owner()),
+                Sight::Disguised { house, .. } => view.sim().houses().order().get(house).copied(),
+            }
+        });
         return Ok((count, Status::Ok));
     }
     let Sight::Disguised { worn, house } = seen else {

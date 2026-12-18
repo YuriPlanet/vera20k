@@ -284,7 +284,7 @@ impl ObjectDetails {
         if tether != TetherDraw::default() {
             details.tether_draw = tether;
         }
-        if let Some(cloak) = entity.cloak() {
+        if let Some(cloak) = at.sim.entities().cloak(entity.stable_id()) {
             details.cloak = Some(Cloak {
                 state: cloak.state(),
                 depth: cloak.depth(),
@@ -437,6 +437,7 @@ struct Answers {
 impl Answers {
     fn of(
         entity: &GameEntity,
+        cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
         status: crate::sim::entity_store::HotStatus,
         health: crate::sim::combat::Health,
         mission: crate::sim::mission::MissionCom,
@@ -456,7 +457,7 @@ impl Answers {
             in_construction_bstate: entity.in_construction_bstate(),
             infantry_doing: entity.infantry_sprite_pose(stage).map(|(doing, _)| doing),
             building_online: entity.building_online(),
-            building_cloak_stage: entity.building_cloak_stage(),
+            building_cloak_stage: entity.building_cloak_stage(cloak),
             driver_killed: entity.driver_killed(),
             is_power_plant_enhancer_active: entity.is_power_plant_enhancer_active(status, health),
             emp_remaining: entity.emp_remaining(),
@@ -780,6 +781,7 @@ impl Seen {
             })
             .observe(sim.client_world(), entity, rules, object);
         let visual_character = entity.visual_character(
+            sim.entities().cloak(entity.stable_id()),
             observer.cloaking_stages,
             observer.invisible,
             !at.observer_view && entity.seldom.discovery.owned_by_current_house(),
@@ -838,11 +840,12 @@ impl ObjectRecord {
             status.on_bridge(),
             hot.ion_blast_lift_pixels(),
             at.binary_frame,
-at.options.high_terrain_lift,
+            at.options.high_terrain_lift,
             at.rules.kratos(),
         );
         let answers = Answers::of(
             entity,
+            at.sim.entities().cloak(entity.stable_id()),
             status,
             hot.health(),
             hot.mission(),
@@ -1613,6 +1616,20 @@ impl ObjectRecord {
         )
     }
 
+    pub(crate) fn of_test_with_cloak(
+        entity: &GameEntity,
+        cloak: Option<crate::sim::cloak_disguise::CloakRuntime>,
+    ) -> Self {
+        Self::of_test_in_with_hot_and_cloak(
+            entity,
+            crate::sim::movement::FacingClass::default(),
+            crate::sim::entity_store::HotStatus::default(),
+            None,
+            &crate::rules::ruleset::RuleSet::empty_for_test(),
+            cloak,
+        )
+    }
+
     /// The record of a test-built `entity` alone in an empty world under
     /// empty rules, with `stage_value` and `body_facing` installed in the
     /// dense SoA columns before presentation capture.
@@ -1709,6 +1726,17 @@ impl ObjectRecord {
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
         rules: &crate::rules::ruleset::RuleSet,
     ) -> Self {
+        Self::of_test_in_with_hot_and_cloak(entity, body_facing, status, terrain, rules, None)
+    }
+
+    fn of_test_in_with_hot_and_cloak(
+        entity: &GameEntity,
+        body_facing: crate::sim::movement::FacingClass,
+        status: crate::sim::entity_store::HotStatus,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        rules: &crate::rules::ruleset::RuleSet,
+        cloak: Option<crate::sim::cloak_disguise::CloakRuntime>,
+    ) -> Self {
         let mut sim = Simulation::new();
         *sim.interner_mut_for_test() = crate::sim::intern::test_interner();
         // A fixture may have interned the entity's names elsewhere: give the
@@ -1721,6 +1749,10 @@ impl ObjectRecord {
         }
         *sim.resolved_terrain_mut_for_test() = terrain.cloned();
         sim.entities_mut_for_test().insert(entity.clone());
+        if let Some(cloak) = cloak {
+            sim.entities_mut_for_test()
+                .set_cloak_for_test(entity.stable_id(), Some(cloak));
+        }
         *sim.entities_mut_for_test()
             .body_facing_mut_for_test(entity.stable_id())
             .unwrap() = body_facing;

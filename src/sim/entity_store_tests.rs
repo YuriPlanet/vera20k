@@ -375,7 +375,10 @@ fn live_slots_track_owner_changes_and_removals() {
         }
     }
     store.remove(14);
-    let ids = store.live_slots().filter(|row| row.owner() == russians).map(|row| row.id());
+    let ids = store
+        .live_slots()
+        .filter(|row| row.owner() == russians)
+        .map(|row| row.id());
     assert!(ids.eq((7..=4_200).step_by(7).filter(|&id| id != 14)));
 }
 
@@ -399,7 +402,11 @@ fn saved_form_is_the_ordered_map_form() {
         .map(|id| {
             (
                 id,
-                GameEntityWireRef::from_parts(store.get(id).unwrap(), store.hot_of(id).unwrap()),
+                GameEntityWireRef::from_parts(
+                    store.get(id).unwrap(),
+                    store.hot_of(id).unwrap(),
+                    store.cloak(id),
+                ),
             )
         })
         .collect();
@@ -434,6 +441,36 @@ fn saved_form_is_the_ordered_map_form() {
         crate::util::save_codec::serialize(&restored).unwrap(),
         saved
     );
+}
+
+#[test]
+fn cloak_column_follows_rows_across_removal_compaction_and_replacement() {
+    use crate::sim::cloak_disguise::CloakRuntime;
+
+    let mut store = EntityStore::new();
+    for id in [4, 9, 2, 7] {
+        store.insert(make_entity(id));
+    }
+    for (id, depth) in [(4, 40), (2, 20), (7, 70)] {
+        let mut cloak = CloakRuntime::new(id as i32);
+        cloak.set_state_for_test(2);
+        cloak.set_depth_for_test(depth);
+        store.install_cloak_record(id, cloak);
+    }
+    store.remove(9);
+    store.remove(4);
+    store.compact();
+
+    assert!(store.cloak(4).is_none());
+    assert!(store.cloak(9).is_none());
+    assert_eq!(store.cloak(2).unwrap().depth(), 20);
+    assert_eq!(store.cloak(7).unwrap().depth(), 70);
+    let copy = store.clone();
+    assert_eq!(copy.cloak(2).unwrap().depth(), 20);
+    assert_eq!(copy.cloak(7).unwrap().depth(), 70);
+
+    store.insert(make_entity(2));
+    assert!(store.cloak(2).is_none());
 }
 
 fn registry_ids(store: &EntityStore, at: fn(&EntityStore, usize) -> Option<u64>) -> Vec<u64> {
@@ -678,10 +715,7 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     store.lift_by_ion_blast(3, -6);
     store.flashing_mut(3).unwrap().start(11);
     assert!(store.sleeps_until(3).is_none());
-    assert_eq!(
-        store.mission(3).unwrap().ai_counter(),
-        visits_before + 2
-    );
+    assert_eq!(store.mission(3).unwrap().ai_counter(), visits_before + 2);
     store.focus(1);
     {
         let (entity, cash) = store.get_mut_with_produce_cash(1).unwrap();
@@ -1337,11 +1371,8 @@ fn movement_keeps_resting_marks_and_reads_the_current_pose() {
 
 #[test]
 fn checking_extreme_coordinates_leaves_the_shared_cell_untouched() {
-    let terrain = crate::map::resolved_terrain::test_grid(
-        8,
-        8,
-        crate::map::resolved_terrain::test_flat_cell,
-    );
+    let terrain =
+        crate::map::resolved_terrain::test_grid(8, 8, crate::map::resolved_terrain::test_flat_cell);
     terrain.stamp_dummy_cell_requested_coord(-9, -9);
     let mut offmap = GameEntity::test_default(20, "MTNK", "Americans", 0, 0);
     let mut offmap_hot = crate::sim::entity_store::HotRow::default();
@@ -1377,7 +1408,9 @@ fn entity_store_round_trips_seldom_door_and_boxed_rocking_and_low_bridge_tube() 
     let mut store = EntityStore::new();
     let mut entity = GameEntity::test_default(42, "MTNK", "Americans", 3, 4);
     entity.open_door(10, 50);
-    entity.rocking_mut().set_angles_native_for_test([0.25, -0.5]);
+    entity
+        .rocking_mut()
+        .set_angles_native_for_test([0.25, -0.5]);
     entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
         TubeId(2),
         3,

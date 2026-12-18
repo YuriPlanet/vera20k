@@ -39,13 +39,13 @@ fn placed_sub_with_attack(
     // Supplied session knowledge, as on an unveiled map, before issuing the
     // command. No combat target, cloak, health or timer is assigned by hand.
     sim.fog.mark_visible_for_owner(owner, target_rx, 24);
-    let (actor, hot) = sim.substrate.entities.get_with_hot(sub).unwrap();
+    let (_, hot) = sim.substrate.entities.get_with_hot(sub).unwrap();
     let status = hot.status();
     assert!(status.in_playfield());
     assert!(status.cell_marked());
     assert!(!status.in_limbo());
     assert_eq!(hot.health().current(), sub_type.strength);
-    assert_eq!(actor.cloak().unwrap().state(), 0);
+    assert_eq!(sim.substrate.entities.cloak(sub).unwrap().state(), 0);
     let frame = sim.session.binary_frame() as i32;
     assert!(
         sim.substrate
@@ -55,7 +55,14 @@ fn placed_sub_with_attack(
             .timer()
             .expired(frame)
     );
-    assert!(actor.cloak().unwrap().recloak_delay().expired(frame));
+    assert!(
+        sim.substrate
+            .entities
+            .cloak(sub)
+            .unwrap()
+            .recloak_delay()
+            .expired(frame)
+    );
     assert!(sim.houses[&owner].is_human());
     assert!(sim.apply_command(
         "Americans",
@@ -118,16 +125,7 @@ fn retail_sub_in_range_attack_blocks_cloak_before_weapon_rearm() {
     );
     let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(sub)
-            .unwrap()
-            .cloak()
-            .unwrap()
-            .state(),
-        0
-    );
+    assert_eq!(sim.substrate.entities.cloak(sub).unwrap().state(), 0);
 }
 
 #[test]
@@ -143,8 +141,7 @@ fn retail_sub_finishes_cloak_with_distant_attack_retained() {
     for _ in 0..30 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
     }
-    let actor = sim.substrate.entities.get(sub).unwrap();
-    assert_eq!(actor.cloak().unwrap().state(), 2);
+    assert_eq!(sim.substrate.entities.cloak(sub).unwrap().state(), 2);
     assert_eq!(
         sim.substrate.entities.attack_target_of(sub),
         Some(TargetKind::Entity(target))

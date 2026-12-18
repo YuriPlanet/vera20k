@@ -323,7 +323,7 @@ fn cell_fog_sensor_and_cloak_state_roundtrips_with_hash() {
             .draw_objects_cloaked(Some(source_owner), source_owner, 7, 3, 3)
     );
     let entity_id = sim.substrate.allocate_stable_id();
-    let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
+    let (entity, hot) = GameEntity::new_at_frame_zero_for_test(
         entity_id,
         3,
         3,
@@ -339,8 +339,10 @@ fn cell_fog_sensor_and_cloak_state_roundtrips_with_hash() {
     );
     let mut cloak = CloakRuntime::new(0);
     cloak.establish_unlimbo_fully_cloaked();
-    entity.install_cloak(Some(Box::new(cloak)));
     sim.substrate.entities.insert_pair((entity, hot));
+    sim.substrate
+        .entities
+        .install_cloak_record(entity_id, cloak);
     super::super::adopt_manager_caches_for_test(&mut sim);
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate
     // fog/sensor/cloak persistence on that same post-load cursor.
@@ -354,10 +356,9 @@ fn cell_fog_sensor_and_cloak_state_roundtrips_with_hash() {
     assert_eq!(restored.fog.fogged_objects().len(), 1);
     assert!(restored.fog.has_sensor_for_house(viewer, 3, 3));
     assert!(restored.fog.is_cloaked_by_house(7, 3, 3));
-    let restored_entity = restored.substrate.entities.get(entity_id).unwrap();
     assert_eq!(
-        restored_entity.cloak(),
-        sim.substrate.entities.get(entity_id).unwrap().cloak()
+        restored.substrate.entities.cloak(entity_id),
+        sim.substrate.entities.cloak(entity_id)
     );
 }
 
@@ -400,9 +401,13 @@ fn lifecycle_authority_pending_boundary_roundtrips_queue_and_state() {
         .set_destruction_recorded_for_test(true);
     sim.substrate.entities.insert(entity);
     let status = sim.substrate.entities.status_mut_for_test(7).unwrap();
-    status.lifecycle_mut_for_test().set_object_alive_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(false);
     status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
-    status.lifecycle_mut_for_test().set_cell_marked_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(false);
     status.death_mut_for_test().set_dying_for_test(true);
     for id in [7, 3, 7] {
         sim.substrate.pending_delete.queue_object(id);
