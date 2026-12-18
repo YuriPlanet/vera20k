@@ -88,6 +88,318 @@ impl MovieReturn {
     }
 }
 
+/// A step of the fullscreen movie ([`App::fullscreen_movie`]).
+pub(crate) enum MovieStep<'a> {
+    /// Play the named movie, then return where it says.
+    Start(&'a str, MovieReturn),
+    /// End the movie now.
+    Finish,
+    /// Run the movie's frame.
+    Advance,
+}
+
+/// A step of the credits roll ([`App::credits_roll`]).
+pub(crate) enum CreditsStep {
+    Start(CreditsReturn),
+    Advance,
+}
+
+/// Plays movie `stem` over the shell. What it returns to at once: the
+/// caller's return when the movie is not installed or cannot be read, and
+/// nothing once it plays or when a running scenario has no screen for it.
+fn play_movie(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    chrome: &mut crate::app::frontend::shell_chrome::ShellChromeOwner,
+    match_state: &MatchState,
+    process_assets: &ProcessAssets,
+    audio: &mut AppAudioRuntime,
+    settings: &RetailOptionsProfile,
+    movie_player: &mut MoviePlayer<MovieReturn>,
+    stem: &str,
+    return_to: MovieReturn,
+) -> Option<MovieReturn> {
+    let running_scenario = matches!(&return_to, MovieReturn::RunningScenario);
+    if running_scenario && renderer.gpu.device_lost().is_some() {
+        return None;
+    }
+    if running_scenario
+        && match_state
+            .sim_runtime
+            .runtime()
+            .is_some_and(|runtime| !runtime.simulation.session().uses_campaign_world())
+    {
+        return None;
+    }
+    let file_name = format!("{stem}.BIK");
+    let resolved = process_assets
+        .manager()
+        .and_then(|assets| crate::assets::movie_media::open_movie(assets, &file_name));
+    let Some(media) = resolved else {
+        log::info!(
+            target: "vera20k::app::shell_movies_credits",
+            "Play_Movie: {file_name} is not installed"
+        );
+        return Some(return_to);
+    };
+    let surface = match media.and_then(|(media, source)| {
+        crate::render::bink_movie::BinkMovieSurface::from_media(
+            &renderer.gpu,
+            &renderer.batch_renderer,
+            media,
+            source,
+            false,
+            wgpu::FilterMode::Linear,
+        )
+    }) {
+        Ok(surface) => surface,
+        Err(err) => {
+            log::warn!(
+                target: "vera20k::app::shell_movies_credits",
+                "Bink Error: {file_name}: {err:#}"
+            );
+            return Some(return_to);
+        }
+    };
+    let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+    audio.set_movie_audio_held(true, wall_ms);
+    audio.set_movie_sounds_suspended(true, wall_ms);
+    let voice_volume = (settings.voice_volume()).clamp(0.0, 1.0);
+    let subtitles = crate::app::movie_subtitles::cues_for_movie(process_assets.manager(), stem)
+        .and_then(|cues| {
+            crate::app::movie_subtitles::SubtitleTrack::new(
+                cues,
+                surface.fps_num(),
+                surface.fps_den(),
+            )
+        });
+    let activity = return_to.activity(platform, match_state.session_mode());
+    let movie = FullscreenMovie::new(
+        surface,
+        audio.movie_mixer(),
+        voice_volume,
+        subtitles,
+        return_to,
+        activity,
+        settings.movie_subtitle_outline(),
+    );
+    movie_player.play(movie);
+    if running_scenario {
+        chrome.set_screen(GameScreen::MainMenu);
+    }
+    None
+}
+
+/// A step of the Random Map page ([`App::random_map`]).
+pub(crate) enum RandomMapStep {
+    Leave(RandomMapLeave),
+    /// The map generation runs.
+    Poll,
+    /// The page slid out with its map accepted.
+    Accept,
+}
+
+/// Input on the Choose Map page ([`App::choose_map`]).
+pub(crate) enum ChooseMapInput {
+    /// A pointer message on its prompt (`None` moves).
+    Pointer(Option<bool>),
+    /// A key on its prompt: Enter or Escape.
+    Key {
+        enter: bool,
+    },
+    /// Backspace in its search, from the input method.
+    #[cfg(any(target_os = "android", target_os = "horizon"))]
+    Backspace,
+    Leave(ChooseMapLeave),
+    /// The page slid out with this map in use.
+    Use(crate::ui::skirmish_shell::ChooseMapSelection),
+}
+
+/// Puts the chosen map to use: the network room's map, or the skirmish's.
+/// The page closes once it is used, and shows again when it is not.
+fn use_chosen_map(
+    game_config: Option<&crate::util::config::GameConfig>,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
+    match_state: &mut MatchState,
+    process_assets: &ProcessAssets,
+    selection: crate::ui::skirmish_shell::ChooseMapSelection,
+) {
+    let committed = if frontend.chrome.shell_route() == ShellRoute::NetworkSetup {
+        super::shell_skirmish::resolve_choose_map_record(maps, selection).is_some_and(
+            |(map_idx, _)| {
+                let row = frontend
+                    .skirmish_shell_state
+                    .choose_map_modal()
+                    .and_then(|modal| modal.highlighted_filtered_index);
+                let session_mode = match_state.session_mode();
+                crate::app::shell_network_setup::commit_map_selection(
+                    game_config,
+                    shell_art,
+                    frontend.wol.as_ref(),
+                    &frontend.skirmish_shell_state,
+                    &mut frontend.skirmish_aux,
+                    &mut frontend.multiplayer_shell_runtime,
+                    &mut frontend.network_setup_protocol,
+                    shell_layout,
+                    maps,
+                    &mut match_state.session,
+                    session_mode,
+                    process_assets,
+                    selection.mode.id,
+                    map_idx,
+                    row,
+                )
+                .inspect_err(|error| {
+                    log::warn!(
+                        target: "vera20k::app::shell_skirmish",
+                        "Could not accept LAN map selection: {error:#}"
+                    )
+                })
+                .is_ok()
+            },
+        )
+    } else {
+        super::shell_skirmish::commit_choose_map_skirmish_selection(
+            shell_art,
+            &mut frontend.skirmish_shell_state,
+            &mut frontend.skirmish_aux,
+            maps,
+            selection,
+        )
+    };
+    if committed {
+        super::shell_skirmish::close_choose_map_modal(&mut frontend.skirmish_shell_state, dialogs);
+    } else if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() {
+        modal.show();
+    }
+}
+
+/// A step of the replay list ([`App::replays`]).
+pub(crate) enum ReplaysStep {
+    /// A pointer message on the list (`None` moves).
+    Pointer(Option<bool>),
+    /// The list slides out.
+    Close,
+    /// Watch the replay chosen on this page, once it has slid out.
+    Watch(ShellSlideKind),
+    /// The chosen replay loads: its page has slid out.
+    Load(crate::app::loading::pump::ReplayLaunch),
+    /// A watched replay ended: the list comes back.
+    Return,
+}
+
+/// The replay chosen on the replay list or a result page, ready to load; a
+/// replay that cannot be read says so in a box instead.
+fn replay_to_watch(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    from: ShellSlideKind,
+) -> Option<crate::app::loading::pump::ReplayLaunch> {
+    let path = match from {
+        ShellSlideKind::Replays => crate::ui::movies_credits_shell::family_list_selected(
+            dialogs,
+            crate::ui::replays_shell::DIALOG,
+        )
+        .and_then(|row| frontend.replays.entries().get(row))
+        .map(|entry| entry.path.as_path()),
+        ShellSlideKind::Score => frontend.replays.result(),
+        _ => None,
+    }?;
+    match crate::app::loading::pump::ReplayLaunch::load(path, from) {
+        Ok(launch) => Some(launch),
+        Err(error) => {
+            super::shell_movies_credits::replay_error(
+                platform,
+                renderer,
+                shell_art,
+                &mut frontend.main_menu,
+                dialogs,
+                process_assets,
+                strings,
+                settings,
+                &error,
+            );
+            None
+        }
+    }
+}
+
+/// A result page's replay leaves the match's network room first; answers
+/// whether that also ends the online visit.
+fn left_match_for_replay(
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
+    match_state: &mut MatchState,
+    external_launch: &crate::app::external_launch::ExternalLaunch,
+) -> bool {
+    let session_mode = match_state.session_mode();
+    if !super::shell_network_setup::leave_match_for_replay(
+        shell_art,
+        frontend.wol.as_ref(),
+        &mut frontend.multiplayer_shell_runtime,
+        &mut frontend.multiplayer_setup,
+        &mut frontend.network_setup_protocol,
+        &mut frontend.skirmish_shell_state,
+        shell_layout,
+        maps,
+        &mut match_state.lan_service,
+        match_state.live_network.as_mut(),
+        &mut match_state.session,
+        session_mode,
+    ) {
+        return false;
+    }
+    match_state.session.take_network_room_return();
+    super::shell_wol::match_returned(frontend.wol.as_mut(), external_launch, &match_state.session);
+    true
+}
+
+/// After a watched replay the world forgets it and the replay list opens
+/// over the main menu.
+fn reopen_replays(
+    renderer: &RendererState,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    match_state: &mut MatchState,
+    process_assets: &mut ProcessAssets,
+) {
+    match_state.match_diagnostics.end_playback();
+    if let Some(runtime) = match_state
+        .sim_runtime
+        .write_sim(super::match_runtime::sim_host::SimWrite::Presentation)
+    {
+        runtime.simulation.set_replay_observer(false);
+    }
+    match_state.control.set_sandbox_full_visibility(false);
+    match_state
+        .session
+        .begin_offline(SessionMode::Campaign, None);
+    process_assets.use_own_personal_rules();
+    shell_art.release_in_game_pictures();
+    super::shell_movies_credits::open_replays(
+        renderer,
+        shell_layout,
+        &mut frontend.chrome,
+        &mut frontend.main_menu,
+        &mut frontend.replays,
+        dialogs,
+    );
+}
+
 /// Switch interface language and refresh all live labels across shell, match,
 /// loading, and online screens.
 pub(crate) fn use_language(
@@ -300,7 +612,7 @@ impl App {
             down,
         ) {
             Some(ScoreShellAction::WatchReplay) => {
-                Self::watch_replay(state, ShellSlideKind::Score)
+                Self::replays(state, ReplaysStep::Watch(ShellSlideKind::Score))
             }
             Some(ScoreShellAction::Continue) => Self::leave_shell_dialog_then(
                 state,
@@ -582,7 +894,7 @@ impl App {
         match action {
             Action::Quit => event_loop.exit(),
             Action::BackToMenu => Self::leave_mission_result_screen(state),
-            Action::WatchReplay => Self::watch_replay(state, ShellSlideKind::Score),
+            Action::WatchReplay => Self::replays(state, ReplaysStep::Watch(ShellSlideKind::Score)),
             Action::Resume => ShellExitThen::InGameMenu(InGameMenuState::Closed).run(state),
             Action::Abort => ShellExitThen::InGameMenu(InGameMenuState::AbortConfirm).run(state),
             Action::Leave => {
@@ -1528,127 +1840,109 @@ impl App {
         state.platform.window.request_redraw();
     }
 
-    pub(crate) fn return_to_replays(state: &mut AppState) {
-        state.frontend.replays.end_watch();
-        super::loading::pump::clear_loading_state(
-            &mut state.renderer,
-            &mut state.loading,
-            &mut state.process_assets,
-        );
-        Self::return_to_main_menu(state);
-        state.match_state.match_diagnostics.end_playback();
-        if let Some(runtime) = state
-            .match_state
-            .sim_runtime
-            .write_sim(super::match_runtime::sim_host::SimWrite::Presentation)
-        {
-            runtime.simulation.set_replay_observer(false);
-        }
-        state.match_state.control.set_sandbox_full_visibility(false);
-        state
-            .match_state
-            .session
-            .begin_offline(SessionMode::Campaign, None);
-        state.process_assets.use_own_personal_rules();
-        state.shell_art.release_in_game_pictures();
-        super::shell_movies_credits::open_replays(
-            &state.renderer,
-            &state.shell_layout,
-            &mut state.frontend.chrome,
-            &mut state.frontend.main_menu,
-            &mut state.frontend.replays,
-            &mut state.dialogs,
-        );
-    }
-
-    pub(crate) fn close_replays(state: &mut AppState) {
-        Self::leave_shell_dialog_then(state, ShellSlideKind::Replays, ShellExitThen::CloseReplays);
-    }
-
-    pub(crate) fn watch_replay(state: &mut AppState, from: ShellSlideKind) {
-        let path = match from {
-            ShellSlideKind::Replays => crate::ui::movies_credits_shell::family_list_selected(
-                &state.dialogs,
-                crate::ui::replays_shell::DIALOG,
-            )
-            .and_then(|row| state.frontend.replays.entries().get(row))
-            .map(|entry| entry.path.as_path()),
-            ShellSlideKind::Score => state.frontend.replays.result(),
-            _ => None,
-        };
-        let Some(path) = path else {
-            return;
-        };
-
-        let launch = match crate::app::loading::pump::ReplayLaunch::load(path, from) {
-            Ok(launch) => launch,
-            Err(error) => {
-                return super::shell_movies_credits::replay_error(
+    /// The replay list and the replays it plays: a pointer message on the
+    /// list, the list sliding out, a replay chosen there or on a result page,
+    /// its loading once that page slid out, and the list again after it.
+    pub(crate) fn replays(state: &mut AppState, step: ReplaysStep) {
+        match step {
+            ReplaysStep::Pointer(down) => {
+                match super::shell_movies_credits::handle_replays_mouse(
+                    &state.renderer,
+                    &state.shell_layout,
+                    &mut state.frontend.chrome,
+                    &state.frontend.replays,
+                    &mut state.dialogs,
+                    &state.match_state.input,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &mut state.audio,
+                    down,
+                ) {
+                    Some(ReplaysAction::WatchReplay) => {
+                        Self::replays(state, ReplaysStep::Watch(ShellSlideKind::Replays))
+                    }
+                    Some(ReplaysAction::CloseReplays) => Self::replays(state, ReplaysStep::Close),
+                    None => {}
+                }
+            }
+            ReplaysStep::Close => {
+                Self::leave_shell_dialog_then(
+                    state,
+                    ShellSlideKind::Replays,
+                    ShellExitThen::CloseReplays,
+                );
+            }
+            ReplaysStep::Watch(from) => {
+                if let Some(launch) = replay_to_watch(
                     &state.platform,
                     &state.renderer,
                     &mut state.shell_art,
-                    &mut state.frontend.main_menu,
+                    &mut state.frontend,
                     &mut state.dialogs,
                     &state.process_assets,
                     &state.strings,
                     &state.settings,
-                    &error,
-                );
+                    from,
+                ) {
+                    Self::leave_shell_dialog_then(
+                        state,
+                        from,
+                        ShellExitThen::WatchReplay(Box::new(launch)),
+                    );
+                }
             }
-        };
-        Self::leave_shell_dialog_then(state, from, ShellExitThen::WatchReplay(Box::new(launch)));
-    }
-
-    /// A replay chosen on the replay list or a result page starts loading once
-    /// that page has slid out.
-    pub(super) fn commit_watch_replay(
-        state: &mut AppState,
-        launch: crate::app::loading::pump::ReplayLaunch,
-    ) {
-        let crate::app::loading::pump::ReplayLaunch {
-            from,
-            replay,
-            sha256,
-            loading,
-        } = launch;
-        if from == ShellSlideKind::Score {
-            Self::close_finished_scenario(state);
-            let session_mode = state.match_state.session_mode();
-            if super::shell_network_setup::leave_match_for_replay(
-                &mut state.shell_art,
-                state.frontend.wol.as_ref(),
-                &mut state.frontend.multiplayer_shell_runtime,
-                &mut state.frontend.multiplayer_setup,
-                &mut state.frontend.network_setup_protocol,
-                &mut state.frontend.skirmish_shell_state,
-                &state.shell_layout,
-                &state.maps,
-                &mut state.match_state.lan_service,
-                state.match_state.live_network.as_mut(),
-                &mut state.match_state.session,
-                session_mode,
-            ) {
-                state.match_state.session.take_network_room_return();
-                super::shell_wol::match_returned(
-                    state.frontend.wol.as_mut(),
-                    &state.external_launch,
-                    &state.match_state.session,
+            ReplaysStep::Load(launch) => {
+                let crate::app::loading::pump::ReplayLaunch {
+                    from,
+                    replay,
+                    sha256,
+                    loading,
+                } = launch;
+                if from == ShellSlideKind::Score {
+                    Self::close_finished_scenario(state);
+                    if left_match_for_replay(
+                        &mut state.shell_art,
+                        &mut state.frontend,
+                        &state.shell_layout,
+                        &state.maps,
+                        &mut state.match_state,
+                        &state.external_launch,
+                    ) {
+                        App::return_from_wol(state);
+                    }
+                }
+                super::shell_movies_credits::destroy_current_shell_dialog(
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.dialogs,
                 );
-                App::return_from_wol(state);
+                state.frontend.chrome.set_shell_route(ShellRoute::Replays);
+                state.frontend.replays.begin_watch();
+                state
+                    .match_state
+                    .match_diagnostics
+                    .begin_playback(replay, None, sha256);
+                super::loading::pump::begin_loading(state, loading);
+            }
+            ReplaysStep::Return => {
+                state.frontend.replays.end_watch();
+                super::loading::pump::clear_loading_state(
+                    &mut state.renderer,
+                    &mut state.loading,
+                    &mut state.process_assets,
+                );
+                Self::return_to_main_menu(state);
+                reopen_replays(
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.match_state,
+                    &mut state.process_assets,
+                );
             }
         }
-        super::shell_movies_credits::destroy_current_shell_dialog(
-            &mut state.frontend.chrome,
-            &mut state.frontend.main_menu,
-            &mut state.dialogs,
-        );
-        state.frontend.chrome.set_shell_route(ShellRoute::Replays);
-        state.frontend.replays.begin_watch();
-        state
-            .match_state
-            .match_diagnostics
-            .begin_playback(replay, None, sha256);
-        super::loading::pump::begin_loading(state, loading);
     }
 
     pub(super) fn handle_single_player_shell_action(
@@ -2059,7 +2353,10 @@ impl App {
         state.match_state.input.set_zoom_immediate(1.0);
         if let Some(movie) = movie {
             state.audio.stop_theme();
-            Self::start_fullscreen_movie(state, &movie, MovieReturn::CampaignStart(Box::new(request)));
+            Self::fullscreen_movie(
+                state,
+                MovieStep::Start(&movie, MovieReturn::CampaignStart(Box::new(request))),
+            );
         } else {
             crate::app::loading::pump::begin_loading(state, request);
         }
@@ -2106,118 +2403,49 @@ impl App {
         }
     }
 
-    pub(super) fn start_fullscreen_movie(state: &mut AppState, name: &str, return_to: MovieReturn) {
-        let running_scenario = matches!(&return_to, MovieReturn::RunningScenario);
-        super::shell_movies_credits::destroy_current_shell_dialog(
-            &mut state.frontend.chrome,
-            &mut state.frontend.main_menu,
-            &mut state.dialogs,
-        );
-        state.movies.close_list();
-        let stem = movie_stem(name);
-        state
-            .settings
-            .note_movie_played(MovieCatalog::for_launch(), stem);
-        if running_scenario && state.renderer.gpu.device_lost().is_some() {
-            return;
-        }
-        if running_scenario
-            && state
-                .match_state
-                .sim_runtime
-                .runtime()
-                .is_some_and(|runtime| !runtime.simulation.session().uses_campaign_world())
-        {
-            return;
-        }
-        let file_name = format!("{stem}.BIK");
-        let resolved = state
-            .process_assets
-            .manager()
-            .and_then(|assets| crate::assets::movie_media::open_movie(assets, &file_name));
-        let Some(media) = resolved else {
-            log::info!(
-                target: "vera20k::app::shell_movies_credits",
-                "Play_Movie: {file_name} is not installed"
-            );
-            Self::return_from_fullscreen_movie(state, return_to);
-            return;
-        };
-        let surface = match media.and_then(|(media, source)| {
-            crate::render::bink_movie::BinkMovieSurface::from_media(
-                &state.renderer.gpu,
-                &state.renderer.batch_renderer,
-                media,
-                source,
-                false,
-                wgpu::FilterMode::Linear,
-            )
-        }) {
-            Ok(surface) => surface,
-            Err(err) => {
-                log::warn!(
-                    target: "vera20k::app::shell_movies_credits",
-                    "Bink Error: {file_name}: {err:#}"
+    /// The fullscreen movie: start one, end it early, or run its frame. A
+    /// movie that ends, or one that cannot play, returns where its
+    /// [`MovieReturn`] says; answers whether it did.
+    pub(super) fn fullscreen_movie(state: &mut AppState, step: MovieStep<'_>) -> bool {
+        let return_to = match step {
+            MovieStep::Start(name, return_to) => {
+                super::shell_movies_credits::destroy_current_shell_dialog(
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.dialogs,
                 );
-                Self::return_from_fullscreen_movie(state, return_to);
-                return;
+                state.movies.close_list();
+                let stem = movie_stem(name);
+                state
+                    .settings
+                    .note_movie_played(MovieCatalog::for_launch(), stem);
+                play_movie(
+                    &state.platform,
+                    &state.renderer,
+                    &mut state.frontend.chrome,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio,
+                    &state.settings,
+                    &mut state.movie_player,
+                    stem,
+                    return_to,
+                )
             }
+            MovieStep::Finish => super::shell_movies_credits::finish_fullscreen_movie(
+                &mut state.movie_player,
+                &mut state.audio,
+            ),
+            MovieStep::Advance => super::shell_movies_credits::advance_fullscreen_movie(
+                &state.renderer.gpu,
+                &mut state.movie_player,
+                &mut state.audio,
+                &state.settings,
+            ),
         };
-        let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-        state.audio.set_movie_audio_held(true, wall_ms);
-        state.audio.set_movie_sounds_suspended(true, wall_ms);
-        let voice_volume = (state.settings.voice_volume()).clamp(0.0, 1.0);
-        let subtitles =
-            crate::app::movie_subtitles::cues_for_movie(state.process_assets.manager(), stem)
-                .and_then(|cues| {
-                    crate::app::movie_subtitles::SubtitleTrack::new(
-                        cues,
-                        surface.fps_num(),
-                        surface.fps_den(),
-                    )
-                });
-        let activity = return_to.activity(&state.platform, state.match_state.session_mode());
-        let movie = FullscreenMovie::new(
-            surface,
-            state.audio.movie_mixer(),
-            voice_volume,
-            subtitles,
-            return_to,
-            activity,
-            state.settings.movie_subtitle_outline(),
-        );
-        state.movie_player.play(movie);
-        if running_scenario {
-            state
-                .frontend
-                .chrome
-                .set_screen(GameScreen::MainMenu);
-        }
-    }
-
-    pub(super) fn finish_fullscreen_movie(state: &mut AppState) {
-        if let Some(return_to) = super::shell_movies_credits::finish_fullscreen_movie(
-            &mut state.movie_player,
-            &mut state.audio,
-        ) {
-            Self::return_from_fullscreen_movie(state, return_to);
-        }
-    }
-
-    pub(super) fn advance_fullscreen_movie(state: &mut AppState) -> bool {
-        if let Some(return_to) = super::shell_movies_credits::advance_fullscreen_movie(
-            &state.renderer.gpu,
-            &mut state.movie_player,
-            &mut state.audio,
-            &state.settings,
-        ) {
-            Self::return_from_fullscreen_movie(state, return_to);
-            return true;
-        }
-        false
-    }
-
-    fn return_from_fullscreen_movie(state: &mut AppState, return_to: MovieReturn) {
+        let Some(return_to) = return_to else {
+            return false;
+        };
         match return_to {
             MovieReturn::StartupLogo | MovieReturn::StartupIntro => {
                 state.platform.window.request_redraw();
@@ -2266,11 +2494,14 @@ impl App {
                 *defeat,
             ),
         }
+        true
     }
 
-    pub(super) fn start_credits_roll(state: &mut AppState, return_to: CreditsReturn) {
-        if let Some(CreditsReturnAction::ResumeShellAfterMatch) =
-            super::shell_movies_credits::start_credits_roll(
+    /// The credits roll: start it, or run its frame. A roll that ends after
+    /// a match resumes the shell.
+    pub(super) fn credits_roll(state: &mut AppState, step: CreditsStep) {
+        let action = match step {
+            CreditsStep::Start(return_to) => super::shell_movies_credits::start_credits_roll(
                 &state.renderer,
                 &mut state.frontend.chrome,
                 &mut state.frontend.main_menu,
@@ -2281,45 +2512,18 @@ impl App {
                 &mut state.audio,
                 &mut state.settings,
                 return_to,
-            )
-        {
-            Self::resume_shell_after_match(state);
-        }
-    }
-
-    pub(super) fn advance_credits_roll(state: &mut AppState) {
-        if let Some(CreditsReturnAction::ResumeShellAfterMatch) =
-            super::shell_movies_credits::advance_credits_roll(
+            ),
+            CreditsStep::Advance => super::shell_movies_credits::advance_credits_roll(
                 &mut state.frontend.chrome,
                 &mut state.frontend.main_menu,
                 &mut state.movies,
                 &mut state.dialogs,
                 &mut state.audio,
                 &mut state.settings,
-            )
-        {
+            ),
+        };
+        if let Some(CreditsReturnAction::ResumeShellAfterMatch) = action {
             Self::resume_shell_after_match(state);
-        }
-    }
-
-    pub(super) fn handle_replays_mouse(state: &mut AppState, down: Option<bool>) {
-        match super::shell_movies_credits::handle_replays_mouse(
-            &state.renderer,
-            &state.shell_layout,
-            &mut state.frontend.chrome,
-            &state.frontend.replays,
-            &mut state.dialogs,
-            &state.match_state.input,
-            &state.shell_rules,
-            &state.process_assets,
-            &mut state.audio,
-            down,
-        ) {
-            Some(ReplaysAction::WatchReplay) => {
-                Self::watch_replay(state, ShellSlideKind::Replays)
-            }
-            Some(ReplaysAction::CloseReplays) => Self::close_replays(state),
-            None => {}
         }
     }
 
@@ -2743,123 +2947,192 @@ impl App {
 
     // --- Skirmish, Choose Map, and Random Map Entry drivers ---
 
-    pub(super) fn apply_random_map_leave(state: &mut AppState, leave: RandomMapLeave) {
-        match leave {
-            RandomMapLeave::Accept => Self::leave_shell_dialog_then(
-                state,
-                ShellSlideKind::RandomMap,
-                ShellExitThen::AcceptRandomMap,
-            ),
-            RandomMapLeave::Cancel => Self::leave_shell_dialog_then(
-                state,
-                ShellSlideKind::RandomMap,
-                ShellExitThen::CancelRandomMap,
-            ),
-        }
-    }
-
-    pub(super) fn poll_random_map_generation(state: &mut AppState) -> bool {
-        let (changed, accept_ready) = super::shell_random_map::poll_random_map_generation(
-            &mut state.frontend.skirmish_shell_state,
-            &mut state.frontend.skirmish_aux,
-            &mut state.frontend.multiplayer_shell_runtime,
-            &mut state.match_state.sim_runtime,
-            &mut state.process_assets,
-            &state.random,
-        );
-        if accept_ready {
-            Self::apply_random_map_leave(state, RandomMapLeave::Accept);
-        }
+    /// The Random Map page: it slides out to accept or cancel, its map
+    /// generation runs, or its accepted map is put to use. Answers, for the
+    /// generation, whether the page changed.
+    pub(super) fn random_map(state: &mut AppState, step: RandomMapStep) -> bool {
+        let (leave, changed) = match step {
+            RandomMapStep::Leave(leave) => (leave, false),
+            RandomMapStep::Poll => {
+                let (changed, accept_ready) = super::shell_random_map::poll_random_map_generation(
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.skirmish_aux,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    &mut state.match_state.sim_runtime,
+                    &mut state.process_assets,
+                    &state.random,
+                );
+                if !accept_ready {
+                    return changed;
+                }
+                (RandomMapLeave::Accept, changed)
+            }
+            RandomMapStep::Accept => {
+                let selection = super::shell_random_map::accept_random_map_setup(
+                    &state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &state.frontend.chrome,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.skirmish_aux,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    &mut state.maps,
+                    &state.match_state.session,
+                    &state.process_assets,
+                );
+                if let Some(selection) = selection {
+                    Self::choose_map(state, ChooseMapInput::Use(selection));
+                }
+                super::shell_random_map::show_choose_map_after_random_map(
+                    &mut state.frontend.skirmish_shell_state,
+                );
+                return false;
+            }
+        };
+        let then = match leave {
+            RandomMapLeave::Accept => ShellExitThen::AcceptRandomMap,
+            RandomMapLeave::Cancel => ShellExitThen::CancelRandomMap,
+        };
+        Self::leave_shell_dialog_then(state, ShellSlideKind::RandomMap, then);
         changed
     }
 
-    pub(super) fn accept_random_map_setup(state: &mut AppState) {
-        let selection = super::shell_random_map::accept_random_map_setup(
-            &state.platform,
-            &state.config,
-            &state.renderer,
-            &state.frontend.chrome,
-            &mut state.frontend.skirmish_shell_state,
-            &mut state.frontend.skirmish_aux,
-            &mut state.frontend.multiplayer_shell_runtime,
-            &mut state.maps,
-            &state.match_state.session,
-            &state.process_assets,
-        );
-        if let Some(selection) = selection {
-            Self::commit_choose_map_use(state, selection);
-        }
-        super::shell_random_map::show_choose_map_after_random_map(
-            &mut state.frontend.skirmish_shell_state,
-        );
-    }
-
-    pub(super) fn commit_choose_map_use(
-        state: &mut AppState,
-        selection: crate::ui::skirmish_shell::ChooseMapSelection,
-    ) {
-        let committed = if state.frontend.chrome.shell_route() == ShellRoute::NetworkSetup {
-            super::shell_skirmish::resolve_choose_map_record(&state.maps, selection).is_some_and(
-                |(map_idx, _)| {
-                    let row = state
-                        .frontend
-                        .skirmish_shell_state
-                        .choose_map_modal()
-                        .and_then(|modal| modal.highlighted_filtered_index);
-                    let session_mode = state.match_state.session_mode();
-                    crate::app::shell_network_setup::commit_map_selection(
-                        state.config.game_config(),
-                        &mut state.shell_art,
-                        state.frontend.wol.as_ref(),
-                        &state.frontend.skirmish_shell_state,
-                        &mut state.frontend.skirmish_aux,
-                        &mut state.frontend.multiplayer_shell_runtime,
-                        &mut state.frontend.network_setup_protocol,
-                        &state.shell_layout,
-                        &state.maps,
-                        &mut state.match_state.session,
-                        session_mode,
-                        &state.process_assets,
-                        selection.mode.id,
-                        map_idx,
-                        row,
+    /// The Choose Map page: a pointer message (`down`: `None` moves) or key
+    /// on its prompt, its search's Backspace, the page sliding out, or its
+    /// map put to use. Answers whether the prompt or the search took the
+    /// input.
+    pub(super) fn choose_map(state: &mut AppState, input: ChooseMapInput) -> bool {
+        use crate::ui::shell::modal::control::OK;
+        // The prompt's hit, and for a pointer message its `down`.
+        let (prompt, dialog, answer, pointer) = match input {
+            ChooseMapInput::Leave(leave) => {
+                let then = match leave {
+                    ChooseMapLeave::UseSavedSeed(file) => ShellExitThen::ChooseMapSavedSeed(file),
+                    ChooseMapLeave::UseSelection => ShellExitThen::ChooseMapSelection,
+                    ChooseMapLeave::Cancel => ShellExitThen::CloseChooseMap,
+                    ChooseMapLeave::CreateRandomMap => ShellExitThen::ChooseMapRandomMap,
+                };
+                Self::leave_shell_dialog_then(state, ShellSlideKind::ChooseMap, then);
+                return true;
+            }
+            ChooseMapInput::Use(selection) => {
+                use_chosen_map(
+                    state.config.game_config(),
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
+                    &mut state.match_state,
+                    &state.process_assets,
+                    selection,
+                );
+                return true;
+            }
+            #[cfg(any(target_os = "android", target_os = "horizon"))]
+            ChooseMapInput::Backspace => {
+                let rules = crate::app::shell_rules::active_rules(
+                    state.frontend.chrome.rules_source(),
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                let on_choose_map_screen = matches!(
+                    crate::app::input::precedence::input_layer(
+                        &state.platform,
+                        &state.renderer,
+                        &state.shell_art,
+                        &state.frontend,
+                        &state.movie_player,
+                        &state.movies,
+                        &state.match_state,
+                        rules,
+                        &state.settings,
+                        &state.saved_games,
+                        &state.exit,
+                    ),
+                    crate::app::input::precedence::InputLayer::Screen(
+                        ScreenPage::NetworkSetup | ScreenPage::Skirmish
                     )
-                    .inspect_err(|error| {
-                        log::warn!(
-                            target: "vera20k::app::shell_skirmish",
-                            "Could not accept LAN map selection: {error:#}"
-                        )
-                    })
-                    .is_ok()
-                },
-            )
-        } else {
-            super::shell_skirmish::commit_choose_map_skirmish_selection(
-                &mut state.shell_art,
-                &mut state.frontend.skirmish_shell_state,
-                &mut state.frontend.skirmish_aux,
-                &state.maps,
-                selection,
-            )
+                );
+                return super::shell_skirmish::choose_map_search_input(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend.chrome,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.dialogs,
+                    &state.maps,
+                    on_choose_map_screen,
+                    vera20k_gui::InputEvent::Key(vera20k_gui::Key::Backspace),
+                );
+            }
+            ChooseMapInput::Pointer(down) => {
+                let mut sounds = UiSounds::default();
+                let Some((prompt, dialog, pressed)) =
+                    super::shell_skirmish::choose_map_prompt_pointer_hit(
+                        &state.renderer,
+                        &state.frontend.chrome,
+                        &state.frontend.main_menu,
+                        &mut state.frontend.skirmish_shell_state,
+                        &mut state.dialogs,
+                        &state.match_state.input,
+                        &mut sounds,
+                        down,
+                    )
+                else {
+                    return false;
+                };
+                play_shell_sounds(
+                    &state.frontend.chrome,
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+                (prompt, dialog, pressed, Some(down))
+            }
+            ChooseMapInput::Key { enter } => {
+                let Some((prompt, dialog, answer)) =
+                    super::shell_skirmish::choose_map_prompt_key_hit(
+                        &state.renderer,
+                        &state.frontend.chrome,
+                        &mut state.frontend.skirmish_shell_state,
+                        &mut state.dialogs,
+                        enter,
+                    )
+                else {
+                    return false;
+                };
+                (prompt, dialog, answer, None)
+            }
         };
-        if committed {
-            super::shell_skirmish::close_choose_map_modal(
+        if let Some(id) = answer {
+            let leave = super::shell_skirmish::answer_choose_map_prompt(
+                &state.platform,
+                &state.frontend.chrome,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.maps,
+                &state.match_state.session,
+                prompt,
+                id == OK,
+            );
+            if let Some(leave) = leave {
+                Self::choose_map(state, ChooseMapInput::Leave(leave));
+            }
+            super::shell_skirmish::drop_choose_map_prompt(
                 &mut state.frontend.skirmish_shell_state,
                 &mut state.dialogs,
+                dialog,
             );
-        } else if let Some(modal) = state.frontend.skirmish_shell_state.choose_map_modal_mut() {
-            modal.show();
+            if pointer.is_some() {
+                Self::skirmish_pointer(state, None);
+            }
         }
-    }
-
-    pub(super) fn apply_choose_map_leave(state: &mut AppState, leave: ChooseMapLeave) {
-        let then = match leave {
-            ChooseMapLeave::UseSavedSeed(file) => ShellExitThen::ChooseMapSavedSeed(file),
-            ChooseMapLeave::UseSelection => ShellExitThen::ChooseMapSelection,
-            ChooseMapLeave::Cancel => ShellExitThen::CloseChooseMap,
-            ChooseMapLeave::CreateRandomMap => ShellExitThen::ChooseMapRandomMap,
-        };
-        Self::leave_shell_dialog_then(state, ShellSlideKind::ChooseMap, then);
+        // A key, a press or a release redraws; a move does not.
+        if pointer != Some(None) {
+            state.platform.window.request_redraw();
+        }
+        true
     }
 
     pub(super) fn apply_skirmish_leave(state: &mut AppState, leave: SkirmishLeave) {
@@ -3025,126 +3298,6 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn choose_map_prompt_pointer(state: &mut AppState, down: Option<bool>) -> bool {
-        use crate::ui::shell::modal::control::OK;
-        let mut sounds = UiSounds::default();
-        let Some((prompt, dialog, pressed)) = super::shell_skirmish::choose_map_prompt_pointer_hit(
-            &state.renderer,
-            &state.frontend.chrome,
-            &state.frontend.main_menu,
-            &mut state.frontend.skirmish_shell_state,
-            &mut state.dialogs,
-            &state.match_state.input,
-            &mut sounds,
-            down,
-        ) else {
-            return false;
-        };
-        play_shell_sounds(
-            &state.frontend.chrome,
-            &state.shell_rules,
-            &state.match_state.sim_runtime,
-            &state.process_assets,
-            &mut state.audio.sfx_player,
-            sounds,
-        );
-        if let Some(id) = pressed {
-            let leave = super::shell_skirmish::answer_choose_map_prompt(
-                &state.platform,
-                &state.frontend.chrome,
-                &mut state.frontend.skirmish_shell_state,
-                &mut state.maps,
-                &state.match_state.session,
-                prompt,
-                id == OK,
-            );
-            if let Some(leave) = leave {
-                Self::apply_choose_map_leave(state, leave);
-            }
-            super::shell_skirmish::drop_choose_map_prompt(
-                &mut state.frontend.skirmish_shell_state,
-                &mut state.dialogs,
-                dialog,
-            );
-            Self::skirmish_pointer(state, None);
-        }
-        if down.is_some() {
-            state.platform.window.request_redraw();
-        }
-        true
-    }
-
-    pub(super) fn answer_choose_map_prompt_key(state: &mut AppState, enter: bool) -> bool {
-        use crate::ui::shell::modal::control::OK;
-        let Some((prompt, dialog, answer)) = super::shell_skirmish::choose_map_prompt_key_hit(
-            &state.renderer,
-            &state.frontend.chrome,
-            &mut state.frontend.skirmish_shell_state,
-            &mut state.dialogs,
-            enter,
-        ) else {
-            return false;
-        };
-        if let Some(id) = answer {
-            let leave = super::shell_skirmish::answer_choose_map_prompt(
-                &state.platform,
-                &state.frontend.chrome,
-                &mut state.frontend.skirmish_shell_state,
-                &mut state.maps,
-                &state.match_state.session,
-                prompt,
-                id == OK,
-            );
-            if let Some(leave) = leave {
-                Self::apply_choose_map_leave(state, leave);
-            }
-            super::shell_skirmish::drop_choose_map_prompt(
-                &mut state.frontend.skirmish_shell_state,
-                &mut state.dialogs,
-                dialog,
-            );
-        }
-        state.platform.window.request_redraw();
-        true
-    }
-
-    #[cfg(any(target_os = "android", target_os = "horizon"))]
-    pub(crate) fn choose_map_search_backspace(state: &mut AppState) -> bool {
-        let rules = crate::app::shell_rules::active_rules(
-            state.frontend.chrome.rules_source(),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
-        let on_choose_map_screen = matches!(
-            crate::app::input::precedence::input_layer(
-                &state.platform,
-                &state.renderer,
-                &state.shell_art,
-                &state.frontend,
-                &state.movie_player,
-                &state.movies,
-                &state.match_state,
-                rules,
-                &state.settings,
-                &state.saved_games,
-                &state.exit,
-            ),
-            crate::app::input::precedence::InputLayer::Screen(
-                ScreenPage::NetworkSetup | ScreenPage::Skirmish
-            )
-        );
-        super::shell_skirmish::choose_map_search_input(
-            &state.platform,
-            &state.renderer,
-            &state.frontend.chrome,
-            &mut state.frontend.skirmish_shell_state,
-            &mut state.dialogs,
-            &state.maps,
-            on_choose_map_screen,
-            vera20k_gui::InputEvent::Key(vera20k_gui::Key::Backspace),
-        )
-    }
-
     /// One pointer message on the Skirmish page (`down`: `None` moves). The
     /// validation box, the Choose Map prompt and a dialog over the page each
     /// take it before the page does.
@@ -3181,7 +3334,7 @@ impl App {
                 return;
             }
         }
-        if Self::choose_map_prompt_pointer(state, down) {
+        if Self::choose_map(state, ChooseMapInput::Pointer(down)) {
             return;
         }
         let setup_open = crate::app::shell_network_setup::setup_dialog_open(
@@ -3412,10 +3565,10 @@ impl App {
             sounds,
         );
         if let Some(leave) = random_map_leave {
-            Self::apply_random_map_leave(state, leave);
+            Self::random_map(state, RandomMapStep::Leave(leave));
         }
         if let Some(leave) = choose_map_leave {
-            Self::apply_choose_map_leave(state, leave);
+            Self::choose_map(state, ChooseMapInput::Leave(leave));
         }
         if down.is_none() && matches!(top, Some(SkirmishShellDialog::ChooseMap)) {
             super::shell_skirmish::update_choose_map_modal_status_help(

@@ -4336,10 +4336,12 @@ pub(crate) fn apply_trigger_effects(
                     .and_then(|rules| rules.movies().name(*index))
                     .map(str::to_owned);
                 if let Some(name) = name {
-                    crate::app::App::start_fullscreen_movie(
+                    crate::app::App::fullscreen_movie(
                         state,
-                        &name,
-                        crate::app::shell_driver::MovieReturn::RunningScenario,
+                        crate::app::shell_driver::MovieStep::Start(
+                            &name,
+                            crate::app::shell_driver::MovieReturn::RunningScenario,
+                        ),
                     );
                 }
             }

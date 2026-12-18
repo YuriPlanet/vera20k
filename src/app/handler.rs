@@ -573,7 +573,9 @@ impl App {
                     &mut state.settings,
                 );
             }
-            ScreenPage::Replays if left => Self::handle_replays_mouse(state, down),
+            ScreenPage::Replays if left => {
+                Self::replays(state, crate::app::shell_driver::ReplaysStep::Pointer(down))
+            }
             ScreenPage::Campaign if left => {
                 Self::campaign_page(state, CampaignPageInput::Pointer(down))
             }
@@ -1238,7 +1240,12 @@ impl App {
             .choose_map_modal()
             .is_some()
         {
-            Self::apply_choose_map_leave(state, super::shell_skirmish::ChooseMapLeave::Cancel);
+            Self::choose_map(
+                state,
+                crate::app::shell_driver::ChooseMapInput::Leave(
+                    super::shell_skirmish::ChooseMapLeave::Cancel,
+                ),
+            );
             return true;
         }
         if state.frontend.main_menu.keyboard_dialog().is_some() {
@@ -1359,7 +1366,7 @@ impl App {
             return;
         }
         if state.frontend.replays.playing() {
-            Self::return_to_replays(state);
+            Self::replays(state, crate::app::shell_driver::ReplaysStep::Return);
             return;
         }
         if *state.frontend.chrome.screen() == GameScreen::InGame {
@@ -1432,7 +1439,9 @@ impl App {
                     ShellExitThen::OpenMoviesCredits,
                 )
             }
-            ScreenPage::Replays => Self::close_replays(state),
+            ScreenPage::Replays => {
+                Self::replays(state, crate::app::shell_driver::ReplaysStep::Close)
+            }
             ScreenPage::Mods => Self::leave_shell_dialog_then(
                 state,
                 ShellSlideKind::Mods,
@@ -1580,7 +1589,7 @@ impl App {
     #[cfg(any(target_os = "android", target_os = "macos"))]
     fn escape_press_in_game(state: &mut AppState) {
         if state.frontend.replays.playing() {
-            Self::return_to_replays(state);
+            Self::replays(state, crate::app::shell_driver::ReplaysStep::Return);
             return;
         }
         if Self::in_game_menu_owns_escape(&state.match_state.menus) {
@@ -1821,7 +1830,12 @@ impl App {
                             KeyCode::Escape | KeyCode::Enter | KeyCode::NumpadEnter
                         )
                     {
-                        Self::answer_choose_map_prompt_key(state, code != KeyCode::Escape);
+                        Self::choose_map(
+                            state,
+                            crate::app::shell_driver::ChooseMapInput::Key {
+                                enter: code != KeyCode::Escape,
+                            },
+                        );
                     }
                 }
                 return;
@@ -2050,7 +2064,12 @@ impl App {
             );
             if taken
                 || (enter_or_escape
-                    && Self::answer_choose_map_prompt_key(state, code != KeyCode::Escape))
+                    && Self::choose_map(
+                        state,
+                        crate::app::shell_driver::ChooseMapInput::Key {
+                            enter: code != KeyCode::Escape,
+                        },
+                    ))
             {
                 return;
             }
@@ -2069,10 +2088,14 @@ impl App {
             ScreenPage::Replays => {
                 if fresh_press {
                     match code {
-                        KeyCode::Escape => Self::close_replays(state),
-                        KeyCode::Enter | KeyCode::NumpadEnter => Self::watch_replay(
+                        KeyCode::Escape => {
+                            Self::replays(state, crate::app::shell_driver::ReplaysStep::Close)
+                        }
+                        KeyCode::Enter | KeyCode::NumpadEnter => Self::replays(
                             state,
-                            crate::app::frontend::shell_transition::ShellSlideKind::Replays,
+                            crate::app::shell_driver::ReplaysStep::Watch(
+                                crate::app::frontend::shell_transition::ShellSlideKind::Replays,
+                            ),
                         ),
                         _ => {}
                     }
@@ -3624,7 +3647,7 @@ impl ApplicationHandler for App {
                             // the viewer's own Esc (RFC 0001 section 10).
                         } else if replay && code == KeyCode::Escape && plain_key {
                             if pressed && !event.repeat && state.frontend.replays.playing() {
-                                Self::return_to_replays(state);
+                                Self::replays(state, crate::app::shell_driver::ReplaysStep::Return);
                             } else if pressed && !state.frontend.replays.playing() {
                                 event_loop.exit();
                             }
