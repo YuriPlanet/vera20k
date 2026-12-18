@@ -484,10 +484,12 @@ pub(crate) fn should_retaliate(
     // target (the `+0x14` Object flag, `0x00708A73`) whose raw float10 threat
     // score is strictly greater; under
     // [`RuleSet::retaliation_keeps_equal_threat_target`], one as great too.
-    let victim_enemy = houses
-        .get(&victim.owner())
-        .and_then(|house| house.enemy_house());
-    if !human {
+    if !human
+        && let Some(TargetKind::Entity(current_id)) = victim_target
+    {
+        let victim_enemy = houses
+            .get(&victim.owner())
+            .and_then(|house| house.enemy_house());
         // Native ShouldRetaliate pushes `&NullCoord` (`0x00708A89`/`0x00708A9A`) and
         // uses the scorer house's coefficient set (`HOUSE_SELECTS_OWN_COEFFICIENTS`).
         // Both scores read the same victim and coefficients; resolve them once
@@ -520,17 +522,15 @@ pub(crate) fn should_retaliate(
                 frame,
             )
         };
-        let score_pair = match victim_target {
-            Some(TargetKind::Entity(current_id)) if current_id == source_id => {
-                // Both calls read the same (victim, candidate, frame) state
-                // and no write happens between them; compute once.
-                score(source_id).map(|score| (score, score))
-            }
-            Some(TargetKind::Entity(current_id)) => match (score(current_id), score(source_id)) {
+        let score_pair = if current_id == source_id {
+            // Both calls read the same (victim, candidate, frame) state
+            // and no write happens between them; compute once.
+            score(source_id).map(|score| (score, score))
+        } else {
+            match (score(current_id), score(source_id)) {
                 (Some(current_score), Some(source_score)) => Some((current_score, source_score)),
                 _ => None,
-            },
-            _ => None,
+            }
         };
         if let Some((current_score, source_score)) = score_pair
             && retaliation_score_refuses(

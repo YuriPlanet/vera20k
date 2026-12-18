@@ -468,6 +468,7 @@ impl Dispatch {
         turn.clear();
         std::mem::swap(turn, pending);
         let mut strays = BTreeMap::new();
+        let mut extent = 0usize;
         for (i, &Entry { id, slot, .. }) in turn.iter().enumerate() {
             if slot == NO_SLOT {
                 strays.insert(id, i);
@@ -478,15 +479,17 @@ impl Dispatch {
                     by_slot.resize(grown, 0);
                 }
                 by_slot[index] = (i + 1) as u32;
+                extent = extent.max(index + 1);
             }
         }
+        let active = &mut by_slot[..extent];
         let cursors = [next_repath[0], next_repath[1], *next_turn];
         let workers = if turn.len() >= PARALLEL_ENLIST_MIN && strays.is_empty() {
             crate::sim::parallel::pool_threads()
         } else {
             1
         };
-        let chunks = by_slot.chunks(by_slot.len().div_ceil(workers).max(1));
+        let chunks = active.chunks(active.len().div_ceil(workers).max(1));
         let count = chunks.len().max(1);
         if parts.len() < count {
             parts.resize_with(count, Enlistment::default);
@@ -506,7 +509,7 @@ impl Dispatch {
                 }
             };
             if count == 1 {
-                enlist_slots(by_slot, &mut parts[0]);
+                enlist_slots(active, &mut parts[0]);
             } else {
                 let mut jobs: smallvec::SmallVec<[_; 16]> = chunks.zip(parts.iter_mut()).collect();
                 crate::sim::parallel::for_each_mut(&mut jobs, |(slots, part)| {
@@ -514,7 +517,7 @@ impl Dispatch {
                 });
             }
         } else {
-            merge_strays(turn, by_slot, strays, |at, entry| {
+            merge_strays(turn, active, strays, |at, entry| {
                 parts[0].enlist(at, entry, &cursors, &limits);
             });
         }
@@ -768,6 +771,36 @@ mod tests {
         assert_eq!(batch.by_slot[1], 1);
         assert_eq!(batch.by_slot[2], 0);
         assert_eq!(batch.by_slot[9], 0);
+
+        // Growth past the initial 256-slot floor, stray override, and an empty
+        // turn all leave stale slots cleared without shrinking the buffer.
+        pending.push(Entry::at(4, WaitingRequest::NoQueue, 300));
+        pending.push(Entry::from((4, WaitingRequest::Code2Ladder { urgency: 2 })));
+        let turn = batch.take(
+            &mut pending,
+            &mut cursors,
+            &mut fresh,
+            &mut retries,
+            [1; LANES],
+        );
+        assert!(batch.by_slot.len() >= 301);
+        assert_eq!(batch.by_slot[1], 0);
+        assert_eq!(batch.by_slot[300], 2);
+        assert_eq!(
+            turn.requests[0].order(),
+            (4, WaitingRequest::Code2Ladder { urgency: 2 })
+        );
+
+        let empty = batch.take(
+            &mut pending,
+            &mut cursors,
+            &mut fresh,
+            &mut retries,
+            [1; LANES],
+        );
+        assert_eq!(empty.waiting, 0);
+        assert!(empty.requests.is_empty());
+        assert_eq!(batch.by_slot[300], 0);
     }
 
     #[test]
