@@ -64,13 +64,14 @@ pub enum ExtrasValue {
 
 /// Every entry, in view order: the tools and the variants on the first
 /// page, then the choices about the match, then the ones about the look.
-const ENTRIES: [ExtrasRow; 16] = [
+const ENTRIES: [ExtrasRow; 17] = [
     ExtrasRow::Action(ExtrasAction::CopyCode),
     ExtrasRow::Action(ExtrasAction::PasteCode),
     ExtrasRow::Action(ExtrasAction::PreviousMap),
     ExtrasRow::Action(ExtrasAction::SavePreset),
     ExtrasRow::Choice(Extra::OreVariant),
     ExtrasRow::Choice(Extra::TownVariant),
+    ExtrasRow::Choice(Extra::TownStyle),
     ExtrasRow::Choice(Extra::BaseRoom),
     ExtrasRow::Choice(Extra::SeaAccess),
     ExtrasRow::Choice(Extra::FairTech),
@@ -114,6 +115,7 @@ impl ExtrasRow {
             Self::Choice(Extra::Roads) => ("VERA:RandomMapExtraRoads", "Roads"),
             Self::Choice(Extra::BaseRoom) => ("VERA:RandomMapExtraRoom", "Base Room"),
             Self::Choice(Extra::SeaAccess) => ("VERA:RandomMapExtraSea", "Sea Access"),
+            Self::Choice(Extra::TownStyle) => ("VERA:RandomMapExtraTownStyle", "Town Style"),
             Self::Pager => ("VERA:RandomMapExtraPage", "More"),
         }
     }
@@ -137,6 +139,7 @@ impl ExtrasRow {
             Self::Choice(Extra::Roads) => "VERA:RandomMapExtraRoadsHelp",
             Self::Choice(Extra::BaseRoom) => "VERA:RandomMapExtraRoomHelp",
             Self::Choice(Extra::SeaAccess) => "VERA:RandomMapExtraSeaHelp",
+            Self::Choice(Extra::TownStyle) => "VERA:RandomMapExtraTownStyleHelp",
             Self::Pager => "VERA:RandomMapExtraPageHelp",
         }
     }
@@ -154,6 +157,8 @@ fn choice_value(extra: Extra, value: u8) -> ExtrasValue {
         (Extra::Mood, 3) => ExtrasValue::Label("VERA:RandomMapExtraMoodMoon", "Moonlight"),
         (Extra::Mood, 4) => ExtrasValue::Label("VERA:RandomMapExtraMoodOvercast", "Overcast"),
         (Extra::Mood, _) => ExtrasValue::Label("VERA:RandomMapExtraMoodToxic", "Toxic Haze"),
+        (Extra::TownStyle, 0) => ExtrasValue::Label("VERA:RandomMapExtraClassic", "Classic"),
+        (Extra::TownStyle, _) => ExtrasValue::Label("VERA:RandomMapExtraPlanned", "Planned"),
         (_, 0) => OFF,
         (Extra::Ruins, 1) | (Extra::Countryside, 1) => {
             ExtrasValue::Label("VERA:RandomMapExtraSome", "Some")

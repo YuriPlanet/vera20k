@@ -5,7 +5,7 @@ A VERA feature for Skirmish, LAN and online rooms; the original game has no such
 In the Generate Map dialog, the Advanced button steps from Basic to **Advanced**, then to
 **Extras**. The Advanced view shows seven sliders at a time; its own vertical scrollbar (arrows or
 drag) scrolls the remaining six into view. The Extras view has tools for sharing a map and choices
-that add to the map the generator makes. Every choice starts at Original or Off, and a map with all of them
+that add to the map the generator makes. Every choice starts at Original, Off or Classic, and a map with all of them
 there is the same map as before. In a room the host's Extras travel with the random map's options,
 and every player's game builds the same map from them.
 
@@ -77,6 +77,7 @@ and ride in the share code; a code from before they existed reads back with all 
 |---|---|---|
 | Ore Fields | Original, 1 to 9 | Draws other ore fields on the same land. |
 | Towns | Original, 1 to 9 | Draws other towns on the same land (with Buildings above 0). |
+| Town Style | Classic, Planned | Classic keeps the generator's districts. Planned lays each town out on a grid of streets: blocks of one size with a pavement ring, buildings along the block sides facing the streets (larger ones toward the middle of the town, smaller ones at its edge), lamps and street trees at even spacing, a park now and then, and a square with a monument in the middle block of a large town. The largest town stands nearest the middle of the map, the others keep away from the starts and from each other. With Buildings above 0. |
 | Base Room | Off, On | Clears the trees round every base, and prefers maps whose tightest base has more room. |
 | Sea Access | Off, On | Prefers maps where every base has about the same water nearby. |
 | Fair Derricks | Off, On | Gives every base one tech building at the same distance: an oil derrick unless `FairTech=` names another. |
