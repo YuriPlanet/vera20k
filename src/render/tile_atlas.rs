@@ -155,49 +155,56 @@ pub fn build_atlas(
     }
 
     let max_texture_dim: u32 = device.limits().max_texture_dimension_2d;
-    let built = build_atlas_cpu(tiles, max_texture_dim);
+    let preserve_hd_headroom = crate::render::hd_terrain::twin_available(device);
+    let BuiltAtlasCpu {
+        width,
+        height,
+        mip_levels,
+        base_rgba,
+        mip_chain_rgba,
+        depth_buf,
+        uv_map,
+        pictures,
+        left_out,
+    } = build_atlas_cpu_with_options(tiles, max_texture_dim, preserve_hd_headroom);
+    let total_gpu_bytes = base_rgba.len() + mip_chain_rgba.len();
 
     log::info!(
         "Tile atlas: {}x{} px ({:.1} MB, {} mip levels), {} tiles (shelf-packed)",
-        built.width,
-        built.height,
-        (built.total_gpu_bytes() as f64) / (1024.0 * 1024.0),
-        built.mip_levels,
-        built.uv_map.len()
+        width,
+        height,
+        (total_gpu_bytes as f64) / (1024.0 * 1024.0),
+        mip_levels,
+        uv_map.len()
     );
 
-    let (texture, srgb_mip_view) = if built.mip_levels > 1 {
+    let (texture, srgb_mip_view) = if mip_levels > 1 {
         let (tex, mip_view) = batch.create_encoded_mip_texture_on_device(
             device,
             queue,
-            &built.base_rgba,
-            &built.mip_chain_rgba,
-            [built.width, built.height],
-            built.mip_levels,
+            &base_rgba,
+            &mip_chain_rgba,
+            [width, height],
+            mip_levels,
         );
         (tex, Some(mip_view))
     } else {
-        let tex = batch.create_encoded_texture_on_device(
-            device,
-            queue,
-            &built.base_rgba,
-            built.width,
-            built.height,
-        );
+        let tex = batch.create_encoded_texture_on_device(device, queue, &base_rgba, width, height);
         (tex, None)
     };
+    drop(mip_chain_rgba);
 
-    if built.left_out > 0 {
+    if left_out > 0 {
         log::error!(
             "Tile atlas: {} tiles past the {}x{} px page this GPU allows are left out",
-            built.left_out,
-            built.width,
-            built.height
+            left_out,
+            width,
+            height
         );
     }
 
-    let depth_texture_view =
-        create_r8_texture(device, queue, &built.depth_buf, built.width, built.height);
+    let depth_texture_view = create_r8_texture(device, queue, &depth_buf, width, height);
+    drop(depth_buf);
     let zdepth_bind_group = match &srgb_mip_view {
         Some(mip_view) => batch.create_zdepth_mip_bind_group_on_device(
             device,
@@ -212,19 +219,19 @@ pub fn build_atlas(
 
     log::info!(
         "Tile depth atlas: {}x{} R8 ({:.1} KB)",
-        built.width,
-        built.height,
-        (built.width as u64 * built.height as u64) as f64 / 1024.0,
+        width,
+        height,
+        (width as u64 * height as u64) as f64 / 1024.0,
     );
 
     // The HD twin hashes unmodified 1x tile bytes (`hd_terrain::RgbaTwin`).
-    let hd = crate::render::hd_art::pack_available()
+    let hd = preserve_hd_headroom
         .then(|| {
             crate::render::hd_terrain::RgbaTwin::new(
                 "tile atlas",
-                built.base_rgba,
-                [built.width, built.height],
-                built.pictures,
+                base_rgba,
+                [width, height],
+                pictures,
                 [255, 0, 255],
             )
         })
@@ -234,8 +241,8 @@ pub fn build_atlas(
         texture,
         depth_texture_view,
         zdepth_bind_group,
-        mip_levels: built.mip_levels,
-        uv_map: built.uv_map,
+        mip_levels,
+        uv_map,
         hd,
     }
 }
@@ -257,31 +264,41 @@ struct BuiltAtlasCpu {
     left_out: usize,
 }
 
+#[cfg(all(test, tests_render_s_z))]
 impl BuiltAtlasCpu {
-    fn total_gpu_bytes(&self) -> usize {
-        self.base_rgba.len() + self.mip_chain_rgba.len()
-    }
-
-    #[cfg(all(test, tests_render_s_z))]
     fn mip_level(&self, level: u32) -> &[u8] {
         atlas_mips::mip_level_slice(&self.mip_chain_rgba, self.width, self.height, level)
     }
 }
 
+/// Build all CPU-side atlas buffers without HD-twin headroom constraints.
+#[cfg(all(test, tests_render_s_z))]
+fn build_atlas_cpu(tiles: &HashMap<TileKey, TileImage>, max_texture_dim: u32) -> BuiltAtlasCpu {
+    build_atlas_cpu_with_options(tiles, max_texture_dim, false)
+}
+
 /// Build all CPU-side atlas buffers: unmodified level-0 RGBA, multi-level
 /// dilated sRGB mip chain, depth plane, and UV map.
-fn build_atlas_cpu(tiles: &HashMap<TileKey, TileImage>, max_texture_dim: u32) -> BuiltAtlasCpu {
+fn build_atlas_cpu_with_options(
+    tiles: &HashMap<TileKey, TileImage>,
+    max_texture_dim: u32,
+    preserve_hd_headroom: bool,
+) -> BuiltAtlasCpu {
     let sorted_keys = packing_order(tiles.keys().copied());
     let sizes: Vec<[u32; 2]> = sorted_keys
         .iter()
         .map(|key| [tiles[key].width, tiles[key].height])
         .collect();
-    let layout = atlas_mips::plan_aligned_atlas_layout(
+    let layout = atlas_mips::plan_atlas_layout(
         &sizes,
-        TILE_PADDING,
-        MAX_MIP_LEVELS,
-        max_texture_dim,
-        "Tile atlas",
+        atlas_mips::AtlasLayoutOptions {
+            padding: TILE_PADDING,
+            max_mip_levels: MAX_MIP_LEVELS,
+            max_texture_dim,
+            preserve_hd_headroom,
+            needs_mips: None,
+            log_label: "Tile atlas",
+        },
     );
     let atlas_width = layout.width;
     let atlas_height = layout.height;
@@ -741,6 +758,14 @@ mod tests {
         let align = 1u32 << (built.mip_levels - 1);
         assert_eq!(built.width % align, 0);
         assert_eq!(built.height % align, 0);
+
+        // With preserve_hd_headroom=true at max_dim=512 (hd_limit=256), the
+        // same 36 tiles step down to 5 mip levels so the 2x HD twin stays <= 512.
+        let hd_built = build_atlas_cpu_with_options(&tiles, 512, true);
+        assert_eq!(hd_built.left_out, 0);
+        assert_eq!(hd_built.uv_map.len(), 36);
+        assert_eq!(hd_built.mip_levels, 5);
+        assert!(hd_built.width * 2 <= 512 && hd_built.height * 2 <= 512);
     }
 
     /// When even 2-level alignment cannot fit inside `max_texture_dim`, the

@@ -545,27 +545,38 @@ fn render_shadow_sprite(
 }
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-fn pack_bridge_sprites(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    batch: &BatchRenderer,
-    sprites: &[RenderedBridge],
-) -> BridgeAtlas {
-    let max_texture_dim: u32 = device.limits().max_texture_dimension_2d;
+struct PackedBridgeSprites {
+    rgba: Vec<u8>,
+    mip_chain_rgba: Vec<u8>,
+    source_indices: Vec<u8>,
+    entries: HashMap<String, HashMap<(BridgeFrameKind, u16), OverlaySpriteEntry>>,
+    width: u32,
+    height: u32,
+    mip_levels: u32,
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn pack_bridge_pixels(sprites: &[RenderedBridge], max_texture_dim: u32) -> PackedBridgeSprites {
     let sizes: Vec<[u32; 2]> = sprites
         .iter()
         .map(|sprite| [sprite.width, sprite.height])
         .collect();
-    let has_bodies = sprites
+    // Only high-bridge bodies sample mipmaps; shadow stencils read level-0
+    // `source_indices` only and pack tightly below the aligned body band.
+    let needs_mips: Vec<bool> = sprites
         .iter()
-        .any(|sprite| sprite.key.kind == BridgeFrameKind::Body);
-    let max_mip_levels = if has_bodies { MAX_MIP_LEVELS } else { 1 };
-    let layout = atlas_mips::plan_aligned_atlas_layout(
+        .map(|sprite| sprite.key.kind == BridgeFrameKind::Body && !sprite.rgba.is_empty())
+        .collect();
+    let layout = atlas_mips::plan_atlas_layout(
         &sizes,
-        atlas_growth::SPRITE_PADDING,
-        max_mip_levels,
-        max_texture_dim,
-        "Bridge atlas",
+        atlas_mips::AtlasLayoutOptions {
+            padding: atlas_growth::SPRITE_PADDING,
+            max_mip_levels: MAX_MIP_LEVELS,
+            max_texture_dim,
+            preserve_hd_headroom: false,
+            needs_mips: Some(&needs_mips),
+            log_label: "Bridge atlas",
+        },
     );
     let atlas_width = layout.width;
     let atlas_height = layout.height;
@@ -614,7 +625,7 @@ fn pack_bridge_sprites(
                     .copy_from_slice(&spr.source_indices[src_px..src_px + w_usize]);
             }
         }
-        if spr.key.kind == BridgeFrameKind::Body
+        if needs_mips[placed.index]
             && let Some(tables) = &srgb_tables
         {
             scratch.build_slot_mips(
@@ -650,6 +661,43 @@ fn pack_bridge_sprites(
         );
     }
 
+    PackedBridgeSprites {
+        rgba,
+        mip_chain_rgba,
+        source_indices,
+        entries,
+        width: atlas_width,
+        height: atlas_height,
+        mip_levels,
+    }
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn pack_bridge_sprites(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    batch: &BatchRenderer,
+    sprites: &[RenderedBridge],
+) -> BridgeAtlas {
+    let PackedBridgeSprites {
+        rgba,
+        mip_chain_rgba,
+        source_indices,
+        entries,
+        width: atlas_width,
+        height: atlas_height,
+        mip_levels,
+    } = pack_bridge_pixels(sprites, device.limits().max_texture_dimension_2d);
+    let total_bytes = rgba.len() + mip_chain_rgba.len() + source_indices.len();
+    log::info!(
+        "Bridge atlas: {}x{} px ({:.1} MB, {} mip levels), {} sprites",
+        atlas_width,
+        atlas_height,
+        total_bytes as f64 / (1024.0 * 1024.0),
+        mip_levels,
+        sprites.len(),
+    );
+
     let texture = if mip_levels > 1 {
         batch.create_mip_texture_on_device(
             device,
@@ -670,6 +718,7 @@ fn pack_bridge_sprites(
             Some(&source_indices),
         )
     };
+    drop((rgba, mip_chain_rgba, source_indices));
     let shadow_extent = ArtExtent::of(entries.values().flat_map(|frames| {
         frames
             .iter()
@@ -742,7 +791,7 @@ impl BridgeSprites {
         let hash = {
             use std::hash::{Hash, Hasher};
             let mut hasher = std::hash::DefaultHasher::new();
-            (sprite.width, sprite.height).hash(&mut hasher);
+            (sprite.key.kind, sprite.width, sprite.height).hash(&mut hasher);
             sprite.rgba.hash(&mut hasher);
             sprite.source_indices.hash(&mut hasher);
             hasher.finish()
@@ -751,7 +800,8 @@ impl BridgeSprites {
         let same = self.by_texels.get(&hash).and_then(|candidates| {
             candidates.iter().copied().find(|&index| {
                 let other = &packed[index];
-                (other.width, other.height) == (sprite.width, sprite.height)
+                other.key.kind == sprite.key.kind
+                    && (other.width, other.height) == (sprite.width, sprite.height)
                     && other.rgba == sprite.rgba
                     && other.source_indices == sprite.source_indices
             })
@@ -790,17 +840,23 @@ fn pack_bridge_sprites(
         .flatten()
         .map(|sprite| [sprite.width, sprite.height])
         .collect();
-    let has_bodies = packed
+    // Only high-bridge bodies sample mipmaps; shadow stencils read level-0
+    // `source_indices` only and pack tightly below the aligned body band.
+    let needs_mips: Vec<bool> = packed
         .iter()
         .flatten()
-        .any(|sprite| sprite.key.kind == BridgeFrameKind::Body && !sprite.rgba.is_empty());
-    let max_mip_levels = if has_bodies { MAX_MIP_LEVELS } else { 1 };
-    let layout = atlas_mips::plan_aligned_atlas_layout(
+        .map(|sprite| sprite.key.kind == BridgeFrameKind::Body && !sprite.rgba.is_empty())
+        .collect();
+    let layout = atlas_mips::plan_atlas_layout(
         &sizes,
-        atlas_growth::SPRITE_PADDING,
-        max_mip_levels,
-        max_texture_dim,
-        "Bridge atlas",
+        atlas_mips::AtlasLayoutOptions {
+            padding: atlas_growth::SPRITE_PADDING,
+            max_mip_levels: MAX_MIP_LEVELS,
+            max_texture_dim,
+            preserve_hd_headroom: false,
+            needs_mips: Some(&needs_mips),
+            log_label: "Bridge atlas",
+        },
     );
     let atlas_width = layout.width;
     let atlas_height = layout.height;
@@ -871,8 +927,7 @@ fn pack_bridge_sprites(
             }
             source_indices[dst_px..dst_px + w_usize].copy_from_slice(row);
         }
-        if spr.key.kind == BridgeFrameKind::Body
-            && !spr.rgba.is_empty()
+        if needs_mips[placed.index]
             && let Some(tables) = &srgb_tables
         {
             scratch.build_slot_mips(
@@ -1052,6 +1107,14 @@ mod tests {
         assert_eq!((key.name.as_str(), *index), ("BRIDGE2", 0));
         assert_eq!(*offsets, [0.0, -15.0]);
         assert_eq!((packed[0].offset_x, packed[0].offset_y), (0.0, 0.0));
+
+        // A Shadow and Body with identical bytes never alias one another across
+        // the mipped body band and plain-padded shadow band.
+        let mut shadow_same_bytes = body("BRIDGE1", &[0, 3, 0, 4], 2, [0.0, 0.0]);
+        shadow_same_bytes.key.kind = BridgeFrameKind::Shadow;
+        sprites.extend([shadow_same_bytes]);
+        assert_eq!(sprites.packed.len(), 3);
+        assert_eq!(sprites.shared.len(), 1);
     }
 
     #[cfg(feature = "wasm")]
@@ -1076,6 +1139,102 @@ mod tests {
             assert_eq!(body.source_indices, canvas);
         }
         assert_eq!(packed[2].rgba, [0, 0, 0, 0, 0, 0, 0, 255]);
+    }
+
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    #[test]
+    fn mixed_bridge_bodies_and_shadows_pack_compactly_with_isolated_body_mips() {
+        let body_rgb = [180u8, 130, 75];
+        let mut sprites = vec![
+            RenderedBridge {
+                key: BridgeAtlasKey {
+                    name: "BRIDGE1".into(),
+                    frame: 0,
+                    kind: BridgeFrameKind::Body,
+                },
+                rgba: [body_rgb[0], body_rgb[1], body_rgb[2], 255].repeat(60 * 30),
+                source_indices: vec![1; 60 * 30],
+                width: 60,
+                height: 30,
+                offset_x: -30.0,
+                offset_y: -15.0,
+            },
+            RenderedBridge {
+                key: BridgeAtlasKey {
+                    name: "BRIDGE2".into(),
+                    frame: 0,
+                    kind: BridgeFrameKind::Body,
+                },
+                rgba: [255, 0, 255, 255].repeat(60 * 30),
+                source_indices: vec![2; 60 * 30],
+                width: 60,
+                height: 30,
+                offset_x: -30.0,
+                offset_y: -15.0,
+            },
+        ];
+        for i in 0..100u16 {
+            sprites.push(RenderedBridge {
+                key: BridgeAtlasKey {
+                    name: format!("ROCK{i:03}"),
+                    frame: 0,
+                    kind: BridgeFrameKind::Shadow,
+                },
+                rgba: shadow_stencil_to_rgba(&[1; 16]),
+                source_indices: vec![1; 16],
+                width: 4,
+                height: 4,
+                offset_x: 0.0,
+                offset_y: 0.0,
+            });
+        }
+
+        let packed = pack_bridge_pixels(&sprites, 4096);
+        assert_eq!(packed.mip_levels, MAX_MIP_LEVELS);
+        let align = 1u32 << (packed.mip_levels - 1);
+        assert_eq!(packed.width % align, 0);
+        assert_eq!(packed.height % align, 0);
+
+        // Uniform 32x32 alignment for 100 shadows would cost > 100 * 1024 = 102_400 px^2.
+        let area = u64::from(packed.width) * u64::from(packed.height);
+        assert!(
+            area < 20_000,
+            "expected compact two-band bridge atlas, got {}x{} ({area})",
+            packed.width,
+            packed.height,
+        );
+
+        let body1 = &packed.entries["BRIDGE1"][&(BridgeFrameKind::Body, 0)];
+        let bx = (body1.uv_origin[0] * packed.width as f32).round() as u32;
+        let by = (body1.uv_origin[1] * packed.height as f32).round() as u32;
+        assert_eq!(bx % align, 0);
+        assert_eq!(by % align, 0);
+        // Every mip level in BRIDGE1's 64x32 slot stays pure body_rgb (no magenta or shadow bleed).
+        for level in 0..packed.mip_levels {
+            let aw = (packed.width >> level) as usize;
+            let ox = (bx >> level) as usize;
+            let oy = (by >> level) as usize;
+            let lw = (64 >> level) as usize;
+            let lh = (32 >> level) as usize;
+            let buf = atlas_mips::mip_level_slice(&packed.mip_chain_rgba, packed.width, packed.height, level);
+            for y in 0..lh {
+                for x in 0..lw {
+                    let dst = ((oy + y) * aw + (ox + x)) * 4;
+                    assert_eq!(
+                        &buf[dst..dst + 4],
+                        &[body_rgb[0], body_rgb[1], body_rgb[2], 255],
+                        "level={level} ({x},{y})"
+                    );
+                }
+            }
+        }
+        // Shadow entries keep their level-0 stencil indices intact.
+        for i in 0..100u16 {
+            let shadow = &packed.entries[&format!("ROCK{i:03}")][&(BridgeFrameKind::Shadow, 0)];
+            let sx = (shadow.uv_origin[0] * packed.width as f32).round() as usize;
+            let sy = (shadow.uv_origin[1] * packed.height as f32).round() as usize;
+            assert_eq!(packed.source_indices[sy * packed.width as usize + sx], 1);
+        }
     }
 
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
