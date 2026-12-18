@@ -44,8 +44,8 @@ Spelar du på en HarmonyOS-dator? Testa den inofficiella [HRA20K-porten](https:/
 
 - **Skirmish och multiplayer:** Skirmish offline (upp till 120 spelare), LAN- och onlinematcher (upp till 30 spelare), med snabbmatch, rankat spel, åskådarläge, repriser och delade arméer.
 - **Kampanjer:** Spelbara både solo och i co-op, även om enskilda uppdrag fortfarande behöver testas och fixas.
-- **Plattformar:** Windows, macOS, Linux och Android, plus en valfri skrivbordslauncher och en [webbläsarförhandsvisning](../en/wasm.md).
-- **Utöver originalet:** VERA AI, förbättrat vägval, formationsorder, [brytbara isflak](../en/ts-ice.md), utökade slumpkartor, ett experimentellt Red Alert 2-läge och [Wasm-moduler](../en/wasm-modules/guide.md).
+- **Plattformar:** Windows, macOS, Linux och Android, plus en valfri skrivbordslauncher och en [förhandsversion för webbläsaren](../en/wasm.md).
+- **Utöver originalet:** VERA AI, förbättrat vägval, formationsorder, [bräckliga istäcken](../en/ts-ice.md), utökade slumpkartor, ett experimentellt Red Alert 2-läge och [Wasm-moduler](../en/wasm-modules/guide.md).
 
 ## Bidra
 
