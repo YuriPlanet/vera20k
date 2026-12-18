@@ -3132,20 +3132,23 @@ pub fn load_exact_profile_with_mod(
 ) -> Option<PlayProfile> {
     let wanted = id.trim();
     if wanted.is_empty() || wanted.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
-        let default_path = profile_file_path(settings_dir, DEFAULT_PROFILE_ID);
-        if let Ok(Some(bytes)) = read_bounded_bytes(&default_path, MAX_PROFILE_BYTES)
-            && let Ok(mut loaded) = PlayProfile::from_json_bytes(&bytes)
-        {
-            // Preserve explicit overrides from an older writable Default.
-            // A reset or empty file is the same as a fresh Basic profile.
-            if !loaded.visible.is_empty()
-                || !loaded.settings.is_empty()
-                || loaded.superweapon_limits.is_some()
-                || loaded.hud_layout.is_some()
+        let dir = profiles_dir(settings_dir);
+        if !is_symlink_dir(&dir) {
+            let default_path = profile_file_path(settings_dir, DEFAULT_PROFILE_ID);
+            if let Ok(Some(bytes)) = read_bounded_bytes(&default_path, MAX_PROFILE_BYTES)
+                && let Ok(mut loaded) = PlayProfile::from_json_bytes(&bytes)
             {
-                loaded.id = DEFAULT_PROFILE_ID.to_owned();
-                loaded.name = String::from("Basic");
-                return Some(loaded);
+                // Preserve explicit overrides from an older writable Default.
+                // A reset or empty file is the same as a fresh Basic profile.
+                if !loaded.visible.is_empty()
+                    || !loaded.settings.is_empty()
+                    || loaded.superweapon_limits.is_some()
+                    || loaded.hud_layout.is_some()
+                {
+                    loaded.id = DEFAULT_PROFILE_ID.to_owned();
+                    loaded.name = String::from("Basic");
+                    return Some(loaded);
+                }
             }
         }
         return Some(PlayProfile::default_profile());
@@ -3305,14 +3308,17 @@ fn is_same_profile_file_name(file_name: &str, canonical_name: &str, case_insensi
     }
 }
 
-/// Delete a saved custom profile file (only removing the exact canonical file,
-/// or an unambiguous single valid non-canonical file when no canonical file
-/// exists). Refuses deleting `"default"`, built-in presets, symlinks, or
-/// unrelated colliding files.
-pub fn delete_profile(settings_dir: &Path, id: &str) -> io::Result<bool> {
+/// Resolve the single deletable regular file for custom profile `id` without
+/// modifying disk. Returns `Ok(None)` when `id` is reserved, missing, or only
+/// matched by ambiguous/corrupt non-canonical colliding files, and `Err` when
+/// `PlayProfiles/` or the canonical target is a symlink or non-regular entry.
+pub fn resolve_deletable_profile_path(
+    settings_dir: &Path,
+    id: &str,
+) -> io::Result<Option<PathBuf>> {
     let canonical = canonical_profile_id(id);
     if is_reserved_id(&canonical) {
-        return Ok(false);
+        return Ok(None);
     }
     let dir = profiles_dir(settings_dir);
     if is_symlink_dir(&dir) {
@@ -3322,13 +3328,34 @@ pub fn delete_profile(settings_dir: &Path, id: &str) -> io::Result<bool> {
         ));
     }
     let path = profile_file_path(settings_dir, &canonical);
-    if crate::util::file_system::remove_regular_file(&path)? {
-        return Ok(true);
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) if crate::util::file_system::is_link(&meta) || !meta.is_file() => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{} is not a regular file", path.display()),
+            ));
+        }
+        Ok(_) => return Ok(Some(path)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
     }
-    if let Some(only_path) = unique_valid_non_canonical_file(&dir, &canonical) {
-        return crate::util::file_system::remove_regular_file(&only_path);
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    if crate::util::file_system::is_file(&path) {
+        return Ok(Some(path));
     }
-    Ok(false)
+    Ok(unique_valid_non_canonical_file(&dir, &canonical))
+}
+
+/// Delete a saved custom profile file (only removing the exact canonical file,
+/// or an unambiguous single valid non-canonical file when no canonical file
+/// exists). Refuses deleting `"default"`, built-in presets, symlinks, or
+/// unrelated colliding files.
+pub fn delete_profile(settings_dir: &Path, id: &str) -> io::Result<bool> {
+    let Some(target) = resolve_deletable_profile_path(settings_dir, id)? else {
+        return Ok(false);
+    };
+    crate::util::file_system::remove_regular_file(&target)
 }
 
 const BASELINE_FILE_NAME: &str = "_baseline.json";
@@ -4554,12 +4581,34 @@ mod tests {
         );
         assert!(!missing_target.exists());
 
-        // Symlinked PlayProfiles/ directory itself.
+        // Symlinked PlayProfiles/ directory itself (including for `"default"` reads).
         let linked_root = dir.join("linked-root");
         let outside_dir = dir.join("outside-dir");
         std::fs::create_dir_all(&linked_root).unwrap();
         std::fs::create_dir_all(&outside_dir).unwrap();
+        let mut outside_default = PlayProfile {
+            built_in_preset: false,
+            ..PlayProfile::default_profile()
+        };
+        outside_default.set_setting("AutoRepair", SettingValue::Bool(true));
+        std::fs::write(
+            outside_dir.join(format!("{DEFAULT_PROFILE_ID}{FILE_EXTENSION}")),
+            outside_default.to_json_pretty().unwrap().as_bytes(),
+        )
+        .unwrap();
         symlink(&outside_dir, profiles_dir(&linked_root)).unwrap();
+        assert_eq!(
+            load_exact_profile(&linked_root, DEFAULT_PROFILE_ID),
+            Some(PlayProfile::default_profile())
+        );
+        assert_eq!(
+            load_profile(&linked_root, DEFAULT_PROFILE_ID),
+            PlayProfile::default_profile()
+        );
+        assert_eq!(
+            list_profiles(&linked_root),
+            vec![PlayProfile::default_profile(), PlayProfile::advanced_profile()]
+        );
         assert_eq!(
             save_profile(&linked_root, &prof).unwrap_err().kind(),
             io::ErrorKind::InvalidData
@@ -4572,7 +4621,17 @@ mod tests {
             try_load_baseline(&linked_root).unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
-        assert!(std::fs::read_dir(&outside_dir).unwrap().next().is_none());
+        let outside_entries: Vec<_> = std::fs::read_dir(&outside_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(
+            outside_entries,
+            vec![std::ffi::OsString::from(format!(
+                "{DEFAULT_PROFILE_ID}{FILE_EXTENSION}"
+            ))]
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

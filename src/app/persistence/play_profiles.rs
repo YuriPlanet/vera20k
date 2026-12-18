@@ -36,9 +36,9 @@ use crate::util::play_profiles::{
     ADVANCED_PROFILE_ID, ActiveModProfile, CLASSIC_YR_PROFILE_ID, DEFAULT_PROFILE_ID,
     MOD_PROFILE_ID, MenuPlan, OptionsControlKey, PlayProfile, ProfileBaseline, SETTING_SPECS,
     SKIRMISH_SANDBOX_PROFILE_ID, SettingSpec, SettingValue, SkirmishControlKey, UiElement,
-    delete_profile, is_built_in_preset_id, is_modified_from_default, list_profiles_with_mod,
-    load_exact_profile, load_exact_profile_with_mod, load_profile, load_profile_with_mod,
-    profile_exists_on_disk, save_baseline, save_profile, setting_spec, try_load_baseline,
+    is_built_in_preset_id, is_modified_from_default, list_profiles_with_mod, load_exact_profile,
+    load_exact_profile_with_mod, load_profile, load_profile_with_mod, profile_exists_on_disk,
+    resolve_deletable_profile_path, save_baseline, save_profile, setting_spec, try_load_baseline,
     unique_copy_name, unique_custom_id,
 };
 
@@ -537,10 +537,8 @@ fn reconcile_short_game_for_bases_transition(
 ) -> Option<bool> {
     match (prev_bases, next_bases) {
         (true, false) => {
-            if baseline.saved_short_game.is_none() {
-                let prior = read_saved_short_game(settings_dir).unwrap_or(true);
-                baseline.saved_short_game = Some(prior);
-            }
+            let prior = read_saved_short_game(settings_dir).unwrap_or(true);
+            baseline.saved_short_game = Some(prior);
             Some(false)
         }
         (false, false) => None,
@@ -1321,6 +1319,12 @@ pub fn delete_profile_and_switch_if_active(
     options: &mut RetailOptionsProfile,
     skirmish: &mut SessionOptions,
 ) -> io::Result<(bool, bool)> {
+    // Validate and resolve the single deletable regular file BEFORE mutating
+    // live state, `VERA.INI`, or `_baseline.json` so a symlink or ambiguous
+    // colliding target never switches the player away to `Default`.
+    let Some(target_path) = resolve_deletable_profile_path(settings_dir, &picked.id)? else {
+        return Ok((false, false));
+    };
     let was_active = resolved_active_profile_id(Some(settings_dir), mod_ctx, options)
         .eq_ignore_ascii_case(&picked.id);
     if was_active {
@@ -1328,7 +1332,7 @@ pub fn delete_profile_and_switch_if_active(
             .unwrap_or_else(PlayProfile::default_profile);
         switch_active_profile(settings_dir, mod_ctx, &fallback, options, skirmish)?;
     }
-    let deleted = delete_profile(settings_dir, &picked.id)?;
+    let deleted = crate::util::file_system::remove_regular_file(&target_path)?;
     if deleted && let Ok(mut baseline) = try_load_baseline(settings_dir) {
         let original_baseline = baseline.clone();
         if baseline
@@ -1367,6 +1371,26 @@ pub fn sync_skirmish_game_options_into_active_profile(
     before_skirmish: &SessionOptions,
     options: &mut RetailOptionsProfile,
     skirmish: &SessionOptions,
+) -> Option<String> {
+    sync_skirmish_game_options_into_active_profile_with(
+        settings_dir,
+        mod_ctx,
+        before_options,
+        before_skirmish,
+        options,
+        skirmish,
+        save_baseline,
+    )
+}
+
+fn sync_skirmish_game_options_into_active_profile_with(
+    settings_dir: &Path,
+    mod_ctx: Option<&ActiveModProfile>,
+    before_options: &RetailOptionsProfile,
+    before_skirmish: &SessionOptions,
+    options: &mut RetailOptionsProfile,
+    skirmish: &SessionOptions,
+    save_baseline_fn: impl Fn(&Path, &ProfileBaseline) -> io::Result<()>,
 ) -> Option<String> {
     let mut changed_keys = Vec::new();
     for spec in SETTING_SPECS {
@@ -1446,15 +1470,24 @@ pub fn sync_skirmish_game_options_into_active_profile(
             forked.superweapon_limits = Some(options.superweapon_limits().clone());
         }
         return match save_profile(settings_dir, &forked) {
-            Ok(_) => {
+            Ok(saved_path) => {
                 capture_vanilla_before_entering_mod(&mut baseline, mod_ctx, &id);
                 baseline.applied_keys = forked.settings.keys().cloned().collect();
                 baseline.applied_superweapon_limits = forked.superweapon_limits.is_some();
                 remember_context_profile(&mut baseline, mod_ctx, &forked.id, true);
                 if baseline != original_baseline
-                    && let Err(error) = save_baseline(settings_dir, &baseline)
+                    && let Err(error) = save_baseline_fn(settings_dir, &baseline)
                 {
                     log::warn!("Could not save Play Profile baseline: {error}");
+                    if let Err(rollback_error) =
+                        crate::util::file_system::remove_regular_file(&saved_path)
+                    {
+                        log::warn!(
+                            "Could not roll back forked Play Profile {} after baseline error: {rollback_error}",
+                            forked.id
+                        );
+                    }
+                    return None;
                 }
                 options.set_active_profile_id(&forked.id);
                 Some(forked.name)
@@ -1466,6 +1499,7 @@ pub fn sync_skirmish_game_options_into_active_profile(
         };
     }
 
+    let previous_profile = current.clone();
     // Writable custom profile: record only keys actually edited in this popup.
     for (key, before, after) in changed_keys {
         if !current.settings.contains_key(key)
@@ -1482,7 +1516,8 @@ pub fn sync_skirmish_game_options_into_active_profile(
         current.superweapon_limits = Some(options.superweapon_limits().clone());
     }
     // Persist the profile before updating `_baseline.json` so a failed save
-    // never records unpersisted `applied_keys`.
+    // never records unpersisted `applied_keys`. If saving `_baseline.json`
+    // subsequently fails, roll back the profile so disk stays consistent.
     if let Err(error) = save_profile(settings_dir, &current) {
         log::warn!("Could not sync Play Profile {}: {error}", current.id);
         return None;
@@ -1490,9 +1525,15 @@ pub fn sync_skirmish_game_options_into_active_profile(
     baseline.applied_keys = current.settings.keys().cloned().collect();
     baseline.applied_superweapon_limits = current.superweapon_limits.is_some();
     if baseline != original_baseline
-        && let Err(error) = save_baseline(settings_dir, &baseline)
+        && let Err(error) = save_baseline_fn(settings_dir, &baseline)
     {
         log::warn!("Could not save Play Profile baseline: {error}");
+        if let Err(rollback_error) = save_profile(settings_dir, &previous_profile) {
+            log::warn!(
+                "Could not roll back Play Profile {} after baseline error: {rollback_error}",
+                current.id
+            );
+        }
     }
     None
 }
@@ -1510,6 +1551,15 @@ pub fn sync_options_edits_into_active_profile_mut(
     settings_dir: &Path,
     mod_ctx: Option<&ActiveModProfile>,
     options: &mut RetailOptionsProfile,
+) -> bool {
+    sync_options_edits_into_active_profile_mut_with(settings_dir, mod_ctx, options, save_baseline)
+}
+
+fn sync_options_edits_into_active_profile_mut_with(
+    settings_dir: &Path,
+    mod_ctx: Option<&ActiveModProfile>,
+    options: &mut RetailOptionsProfile,
+    save_baseline_fn: impl Fn(&Path, &ProfileBaseline) -> io::Result<()>,
 ) -> bool {
     let id = options.active_profile_id().to_owned();
     let shipped = shipped_of(mod_ctx);
@@ -1536,6 +1586,7 @@ pub fn sync_options_edits_into_active_profile_mut(
         let Ok(mut baseline) = try_load_baseline(settings_dir) else {
             return false;
         };
+        let original_baseline = baseline.clone();
         let existing = list_profiles_with_mod(settings_dir, shipped);
         let desired_name = unique_copy_name(
             existing.iter().map(|p| p.name.as_str()),
@@ -1548,13 +1599,24 @@ pub fn sync_options_edits_into_active_profile_mut(
             forked.settings.insert(key.to_owned(), value);
         }
         match save_profile(settings_dir, &forked) {
-            Ok(_) => {
+            Ok(saved_path) => {
                 capture_vanilla_before_entering_mod(&mut baseline, mod_ctx, &id);
                 baseline.applied_keys = forked.settings.keys().cloned().collect();
                 baseline.applied_superweapon_limits = forked.superweapon_limits.is_some();
                 remember_context_profile(&mut baseline, mod_ctx, &forked.id, true);
-                if let Err(error) = save_baseline(settings_dir, &baseline) {
+                if baseline != original_baseline
+                    && let Err(error) = save_baseline_fn(settings_dir, &baseline)
+                {
                     log::warn!("Could not save Play Profile baseline: {error}");
+                    if let Err(rollback_error) =
+                        crate::util::file_system::remove_regular_file(&saved_path)
+                    {
+                        log::warn!(
+                            "Could not roll back forked Play Profile {} after baseline error: {rollback_error}",
+                            forked.id
+                        );
+                    }
+                    return false;
                 }
                 options.set_active_profile_id(&forked.id);
                 return true;
@@ -4074,6 +4136,207 @@ mod tests {
         assert_eq!(leave_patch.short_game_override(), Some(true));
         assert_eq!(read_ini_short_game(&dir), Some(true));
         assert_eq!(load_baseline(&dir).saved_short_game, None);
+
+        // Case 4: Stale `saved_short_game=Some(true)` left in `_baseline.json` must be
+        // replaced with the player's current disk value (`ShortGame=no`) on a fresh
+        // `Bases=true -> false` transition rather than reverting to the stale `true`.
+        std::fs::write(
+            profile_file::path(&dir),
+            b"[Skirmish]\nShortGame=no\nBases=yes\n",
+        )
+        .unwrap();
+        let stale_baseline = ProfileBaseline {
+            saved_short_game: Some(true),
+            ..Default::default()
+        };
+        save_baseline(&dir, &stale_baseline).unwrap();
+        skirmish.bases = true;
+        switch_active_profile(&dir, None, &no_bases_a, &mut options, &mut skirmish).unwrap();
+        assert!(!skirmish.bases);
+        assert_eq!(load_baseline(&dir).saved_short_game, Some(false));
+        switch_active_profile(&dir, None, &default, &mut options, &mut skirmish).unwrap();
+        assert!(skirmish.bases);
+        assert_eq!(read_ini_short_game(&dir), Some(false));
+        assert_eq!(load_baseline(&dir).saved_short_game, None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_active_profile_prevalidates_before_switching_to_default() {
+        use crate::util::play_profiles::{FILE_EXTENSION, profile_file_path, profiles_dir};
+
+        // Case 1: Ambiguous colliding non-canonical files (`foo bar` and `foo_bar`)
+        // with no canonical file must return Ok((false, false)) without switching
+        // live state, VERA.INI, or `_baseline.json` to Default.
+        let dir = temp_dir("delete-prevalidate-ambiguous");
+        std::fs::create_dir_all(profiles_dir(&dir)).unwrap();
+        let mut colliding =
+            PlayProfile::default_profile().duplicate_as("Foo Bar", "foo-bar".into());
+        colliding.set_setting("AutoRepair", SettingValue::Bool(true));
+        let json = colliding.to_json_pretty().unwrap();
+        let p_space = profiles_dir(&dir).join(format!("foo bar{FILE_EXTENSION}"));
+        let p_under = profiles_dir(&dir).join(format!("foo_bar{FILE_EXTENSION}"));
+        std::fs::write(&p_space, json.as_bytes()).unwrap();
+        std::fs::write(&p_under, json.as_bytes()).unwrap();
+
+        let mut options = RetailOptionsProfile::default();
+        let mut skirmish = SessionOptions::default();
+        switch_active_profile(&dir, None, &colliding, &mut options, &mut skirmish).unwrap();
+        assert_eq!(options.active_profile_id(), "foo-bar");
+        assert!(options.auto_repair());
+        let ini_before = std::fs::read(profile_file::path(&dir)).unwrap();
+        let baseline_before = load_baseline(&dir);
+        let options_before = options.clone();
+        let skirmish_before = skirmish;
+
+        assert_eq!(
+            delete_profile_and_switch_if_active(&dir, None, &colliding, &mut options, &mut skirmish)
+                .unwrap(),
+            (false, false)
+        );
+        assert_eq!(options, options_before);
+        assert_eq!(skirmish, skirmish_before);
+        assert_eq!(load_baseline(&dir), baseline_before);
+        assert_eq!(std::fs::read(profile_file::path(&dir)).unwrap(), ini_before);
+        assert!(p_space.exists() && p_under.exists());
+
+        // Case 2 (Unix): Symlinked active profile file returns Err(InvalidData)
+        // without switching to Default or modifying VERA.INI / _baseline.json.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let link_dir = temp_dir("delete-prevalidate-symlink");
+            std::fs::create_dir_all(profiles_dir(&link_dir)).unwrap();
+            let mut linked =
+                PlayProfile::default_profile().duplicate_as("Linked", "linked".into());
+            linked.set_setting("AutoRepair", SettingValue::Bool(true));
+            save_profile(&link_dir, &linked).unwrap();
+            let mut link_opts = RetailOptionsProfile::default();
+            let mut link_sk = SessionOptions::default();
+            switch_active_profile(&link_dir, None, &linked, &mut link_opts, &mut link_sk).unwrap();
+            let outside = link_dir.join("outside.json");
+            std::fs::write(&outside, linked.to_json_pretty().unwrap().as_bytes()).unwrap();
+            let canonical = profile_file_path(&link_dir, "linked");
+            std::fs::remove_file(&canonical).unwrap();
+            symlink(&outside, &canonical).unwrap();
+
+            let ini_before = std::fs::read(profile_file::path(&link_dir)).unwrap();
+            let baseline_before = load_baseline(&link_dir);
+            let opts_before = link_opts.clone();
+            let sk_before = link_sk;
+
+            assert_eq!(
+                delete_profile_and_switch_if_active(
+                    &link_dir,
+                    None,
+                    &linked,
+                    &mut link_opts,
+                    &mut link_sk,
+                )
+                .unwrap_err()
+                .kind(),
+                io::ErrorKind::InvalidData
+            );
+            assert_eq!(link_opts, opts_before);
+            assert_eq!(link_sk, sk_before);
+            assert_eq!(load_baseline(&link_dir), baseline_before);
+            assert_eq!(
+                std::fs::read(profile_file::path(&link_dir)).unwrap(),
+                ini_before
+            );
+            assert!(canonical.symlink_metadata().is_ok());
+            assert!(outside.exists());
+            let _ = std::fs::remove_dir_all(&link_dir);
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn background_sync_rolls_back_profile_when_save_baseline_fails() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = temp_dir("background-sync-baseline-rollback");
+        let baseline_calls = AtomicUsize::new(0);
+        let fail_baseline = |_: &Path, _: &ProfileBaseline| -> io::Result<()> {
+            baseline_calls.fetch_add(1, Ordering::SeqCst);
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "injected baseline error",
+            ))
+        };
+
+        // 1. Skirmish sync preset fork rolls back newly created file and keeps preset active.
+        let mut options = RetailOptionsProfile::default();
+        let mut skirmish = SessionOptions::default();
+        let classic = PlayProfile::classic_yr_preset();
+        switch_active_profile(&dir, None, &classic, &mut options, &mut skirmish).unwrap();
+        let before_opts = options.clone();
+        let before_sk = skirmish;
+        skirmish.fog_of_war = true;
+        assert_eq!(
+            sync_skirmish_game_options_into_active_profile_with(
+                &dir,
+                None,
+                &before_opts,
+                &before_sk,
+                &mut options,
+                &skirmish,
+                &fail_baseline,
+            ),
+            None
+        );
+        assert_eq!(baseline_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(options.active_profile_id(), CLASSIC_YR_PROFILE_ID);
+        assert_eq!(available_profiles(Some(&dir), None, &options).len(), 3);
+
+        // 2. Options sync preset fork rolls back newly created file and returns false
+        //    when updating `_baseline.json` (e.g. mod context / fingerprint) fails.
+        let shipped = PlayProfile::from_mod_json_bytes(
+            br#"{"version":1,"settings":{"HealthBars":"Original"}}"#,
+            "TestMod",
+        )
+        .unwrap();
+        let mod_ctx = ActiveModProfile::new("TestMod", Some(shipped.clone()));
+        switch_active_profile(&dir, Some(&mod_ctx), &shipped, &mut options, &mut skirmish)
+            .unwrap();
+        options.choose_health_bars(HealthBarMode::Always);
+        assert!(!sync_options_edits_into_active_profile_mut_with(
+            &dir,
+            Some(&mod_ctx),
+            &mut options,
+            &fail_baseline,
+        ));
+        assert_eq!(baseline_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(options.active_profile_id(), MOD_PROFILE_ID);
+        assert_eq!(available_profiles(Some(&dir), Some(&mod_ctx), &options).len(), 3);
+
+        // 3. Skirmish sync on writable custom profile rolls back profile edits on baseline error.
+        let mut custom = PlayProfile::default_profile().duplicate_as("Custom", "custom".into());
+        custom.set_setting("AutoRepair", SettingValue::Bool(true));
+        save_profile(&dir, &custom).unwrap();
+        switch_active_profile(&dir, None, &custom, &mut options, &mut skirmish).unwrap();
+        let before_custom_opts = options.clone();
+        let before_custom_sk = skirmish;
+        let mut edited_custom_sk = skirmish;
+        edited_custom_sk.fog_of_war = !skirmish.fog_of_war;
+        assert_eq!(
+            sync_skirmish_game_options_into_active_profile_with(
+                &dir,
+                None,
+                &before_custom_opts,
+                &before_custom_sk,
+                &mut options,
+                &edited_custom_sk,
+                &fail_baseline,
+            ),
+            None
+        );
+        assert_eq!(baseline_calls.load(Ordering::SeqCst), 3);
+        let reloaded = load_exact_profile(&dir, "custom").unwrap();
+        assert_eq!(reloaded.settings, custom.settings);
+        assert!(!reloaded.settings.contains_key("FogOfWar"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

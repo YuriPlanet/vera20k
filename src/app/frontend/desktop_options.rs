@@ -191,7 +191,6 @@ fn write_profile_with_sync(
     let publish = (|| -> Result<()> {
         ensure!(read_regular_profile(&path)? == original, "PROFILE_CHANGED");
         temp.persist(&path)?;
-        crate::util::file_system::commit_storage()?;
         Ok(())
     })();
     if let Err(error) = publish {
@@ -200,6 +199,7 @@ fn write_profile_with_sync(
         }
         return Err(error);
     }
+    crate::util::file_system::commit_storage()?;
     Ok(())
 }
 

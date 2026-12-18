@@ -219,6 +219,58 @@ fn reject_non_regular_target(path: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
+#[cfg(any(
+    target_os = "horizon",
+    all(
+        test,
+        tests_util,
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    )
+))]
+fn replace_regular_without_overwrite_rename(
+    stage: &std::path::Path,
+    path: &std::path::Path,
+) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_BACKUP: AtomicU64 = AtomicU64::new(0);
+
+    reject_non_regular_target(path)?;
+    let existed = match std::fs::symlink_metadata(path) {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error),
+    };
+    if !existed {
+        return std::fs::rename(stage, path);
+    }
+
+    let directory = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let backup = loop {
+        let id = NEXT_BACKUP.fetch_add(1, Ordering::Relaxed);
+        let candidate = directory.join(format!(".bak-{}-{id}.tmp", std::process::id()));
+        match std::fs::symlink_metadata(&candidate) {
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break candidate,
+            Err(error) => return Err(error),
+        }
+    };
+
+    std::fs::rename(path, &backup)?;
+    match std::fs::rename(stage, path) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&backup);
+            Ok(())
+        }
+        Err(error) => {
+            let _ = std::fs::rename(&backup, path);
+            Err(error)
+        }
+    }
+}
+
 /// Atomically replace (or create) a regular file via a synced temp file in the
 /// same directory, rejecting symlinks and committing Horizon SD storage.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -233,8 +285,15 @@ pub fn write_regular_atomic(
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::Path::new("."));
     write_staged(directory, bytes, |stage| {
-        reject_non_regular_target(path)?;
-        std::fs::rename(stage, path)
+        #[cfg(target_os = "horizon")]
+        {
+            replace_regular_without_overwrite_rename(stage, path)
+        }
+        #[cfg(not(target_os = "horizon"))]
+        {
+            reject_non_regular_target(path)?;
+            std::fs::rename(stage, path)
+        }
     })?;
     commit_storage()
 }
@@ -1018,7 +1077,73 @@ mod tests {
     not(all(target_arch = "wasm32", target_os = "unknown"))
 ))]
 mod horizon_noclobber_tests {
-    use super::{persist_noclobber_without_hard_link, write_new_without_hard_link};
+    use super::{
+        persist_noclobber_without_hard_link, replace_regular_without_overwrite_rename,
+        write_new_without_hard_link,
+    };
+
+    #[test]
+    fn non_overwrite_replace_creates_swaps_restores_and_rejects_non_regular() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("profile.json");
+
+        // Creating a fresh target moves stage into place.
+        let stage1 = dir.path().join("stage1.tmp");
+        std::fs::write(&stage1, b"first").unwrap();
+        replace_regular_without_overwrite_rename(&stage1, &target).expect("fresh replace");
+        assert_eq!(std::fs::read(&target).unwrap(), b"first");
+        assert!(!stage1.exists());
+
+        // Replacing an existing target swaps via backup and leaves no leftover backup files.
+        let stage2 = dir.path().join("stage2.tmp");
+        std::fs::write(&stage2, b"second").unwrap();
+        replace_regular_without_overwrite_rename(&stage2, &target).expect("overwrite replace");
+        assert_eq!(std::fs::read(&target).unwrap(), b"second");
+        assert!(!stage2.exists());
+        let leftover_bak: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(".bak-"))
+            .collect();
+        assert!(leftover_bak.is_empty());
+
+        // If moving the stage into place fails, the previous file is restored from backup.
+        let missing_stage = dir.path().join("missing-stage.tmp");
+        assert!(replace_regular_without_overwrite_rename(&missing_stage, &target).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"second");
+        let leftover_bak: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(".bak-"))
+            .collect();
+        assert!(leftover_bak.is_empty());
+
+        // Non-regular targets (directories and Unix symlinks) are rejected cleanly.
+        let subdir = dir.path().join("as-dir");
+        std::fs::create_dir(&subdir).unwrap();
+        let stage3 = dir.path().join("stage3.tmp");
+        std::fs::write(&stage3, b"third").unwrap();
+        assert_eq!(
+            replace_regular_without_overwrite_rename(&stage3, &subdir)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        #[cfg(unix)]
+        {
+            let outside = dir.path().join("outside.txt");
+            std::fs::write(&outside, b"KEEP").unwrap();
+            let link = dir.path().join("linked.json");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            assert_eq!(
+                replace_regular_without_overwrite_rename(&stage3, &link)
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::InvalidData
+            );
+            assert_eq!(std::fs::read(&outside).unwrap(), b"KEEP");
+        }
+    }
 
     #[test]
     fn non_hard_link_write_new_and_persist_noclobber_preserve_existing_files() {
