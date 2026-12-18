@@ -1467,7 +1467,7 @@ fn anim_at(
     }
 }
 
-/// The jolt of a bite that does not cull, `0x0062A173..0x0062A21C`.
+/// The jolt of a bite that does not cull.
 fn rock_bitten(
     entities: &mut EntityStore,
     interner: &StringInterner,

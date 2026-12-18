@@ -337,7 +337,7 @@ pub(super) fn end_owner_paralysis(entities: &mut EntityStore, owner: u64, frame:
     }
 }
 
-/// `0x00629D97`: attachment and remap only when the Anim changes owner.
+/// 629D97: attachment/remap only when the Anim changes owner.
 pub(super) fn attach_grapple_anim(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
