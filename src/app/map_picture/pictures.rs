@@ -49,8 +49,10 @@ pub struct MapPictures {
     /// The switch that gives a run this game's mod, or none
     /// (`Mods::child_args`), taken with `folder`.
     mod_args: Vec<std::ffi::OsString>,
-    /// Whether the active mod or any loaded archive uses encrypted content.
-    mod_encrypted: bool,
+    /// Whether the active mod or any loaded asset uses encrypted content;
+    /// latched only once `process_assets.manager()` is available.
+    #[cfg(not(target_os = "android"))]
+    mod_encrypted: Option<bool>,
 }
 
 struct Identity {
@@ -58,6 +60,7 @@ struct Identity {
     /// replaced; None for a map in the game's archives.
     file: Option<(PathBuf, u64, Option<SystemTime>)>,
     sha256: String,
+    #[cfg(not(target_os = "android"))]
     encrypted: bool,
 }
 
@@ -96,18 +99,24 @@ impl MapPictures {
                     mod_folder.as_deref(),
                 );
                 self.mod_args = mods.child_args();
-                self.mod_encrypted = mods
-                    .active()
-                    .is_some_and(|active| crate::app::mods::holds_encrypted_files(&active.dir))
-                    || process_assets
-                        .manager()
-                        .is_some_and(|assets| assets.has_encrypted_archives());
                 self.folder = Some(folder.clone());
                 folder
             }
         };
+        #[cfg(not(target_os = "android"))]
+        if self.mod_encrypted.is_none()
+            && let Some(assets) = process_assets.manager()
+        {
+            self.mod_encrypted = Some(
+                crate::util::content_crypt::installed()
+                    && (assets.has_encrypted_content()
+                        || mods.active().is_some_and(|active| {
+                            crate::app::mods::mod_has_encrypted_files(&active.dir)
+                        })),
+            );
+        }
         let record = catalog.records().get(map_index)?;
-        let (sha256, map, map_encrypted) = match &record.source {
+        let (sha256, map, _map_encrypted) = match &record.source {
             SkirmishScenarioSource::Online(sha256) => (sha256.clone(), None, false),
             // A seed draws a new map each time; it has no fixed picture.
             _ if crate::map::rmg::is_seed_selection(&record.file_name) => return None,
@@ -129,7 +138,10 @@ impl MapPictures {
                     .is_prepared()
                     .then(|| active.dir.path().to_path_buf())
             });
-            request.needs_decoder = map_encrypted || self.mod_encrypted;
+            #[cfg(not(target_os = "android"))]
+            {
+                request.needs_decoder = _map_encrypted || self.mod_encrypted.unwrap_or(false);
+            }
             want(self, request);
         }
         None
@@ -152,7 +164,11 @@ impl MapPictures {
                     file_stamp(path).is_some_and(|stamp| stamp == (*length, *modified))
                 })
         {
-            return Some((identity.sha256.clone(), identity.encrypted));
+            #[cfg(not(target_os = "android"))]
+            let encrypted = identity.encrypted;
+            #[cfg(target_os = "android")]
+            let encrypted = false;
+            return Some((identity.sha256.clone(), encrypted));
         }
         let ra2_dir = &config.game_config()?.paths.ra2_dir;
         let assets = process_assets.manager()?;
@@ -163,22 +179,31 @@ impl MapPictures {
         let (file, encrypted) = match &source {
             crate::map::source::LoadedMapSource::Loose { path, .. } => {
                 let (length, modified) = file_stamp(path)?;
-                (
-                    Some((path.clone(), length, modified)),
-                    crate::util::content_crypt::file_is_encrypted(path),
-                )
+                #[cfg(not(target_os = "android"))]
+                let encrypted = crate::util::content_crypt::file_is_encrypted(path);
+                #[cfg(target_os = "android")]
+                let encrypted = false;
+                (Some((path.clone(), length, modified)), encrypted)
             }
             crate::map::source::LoadedMapSource::Mix { logical_name, .. } => {
-                (None, assets.from_encrypted_file(logical_name))
+                #[cfg(not(target_os = "android"))]
+                let encrypted = assets.from_encrypted_file(logical_name);
+                #[cfg(target_os = "android")]
+                let encrypted = {
+                    let _ = logical_name;
+                    false
+                };
+                (None, encrypted)
             }
             _ => (None, false),
         };
         let identity = Identity {
             file,
             sha256: sha256.to_owned(),
+            #[cfg(not(target_os = "android"))]
             encrypted,
         };
-        let result = (identity.sha256.clone(), identity.encrypted);
+        let result = (identity.sha256.clone(), encrypted);
         self.identities.insert(key, identity);
         Some(result)
     }
@@ -549,6 +574,7 @@ mod tests {
             let identity = Identity {
                 file: None,
                 sha256: digest.repeat(64),
+                #[cfg(not(target_os = "android"))]
                 encrypted: false,
             };
             pictures.identities.insert(name.into(), identity);

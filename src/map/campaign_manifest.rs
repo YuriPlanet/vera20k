@@ -166,21 +166,27 @@ impl CampaignManifest {
         let path = path.as_ref();
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         {
-            let file = std::fs::File::open(path).map_err(|error| {
+            let mut file = std::fs::File::open(path).map_err(|error| {
                 file_error(path, 1, error.to_string(), "Locate the campaign.ini file")
             })?;
             #[cfg(all(any(unix, windows), not(target_os = "horizon")))]
-            if let Some(sealed) = crate::util::content_crypt::EncryptedFile::open_file(&file)
-                .map_err(|error| {
-                    file_error(
-                        path,
-                        1,
-                        error.to_string(),
-                        "Check campaign.ini and its launcher",
-                    )
-                })?
             {
-                return Self::read_encrypted(path, sealed);
+                if let Some(sealed) = crate::util::content_crypt::EncryptedFile::open_file(&file)
+                    .map_err(|error| {
+                        file_error(
+                            path,
+                            1,
+                            error.to_string(),
+                            "Check campaign.ini and its launcher",
+                        )
+                    })?
+                {
+                    return Self::read_encrypted(path, sealed);
+                }
+                use std::io::{Seek, SeekFrom};
+                file.seek(SeekFrom::Start(0)).map_err(|error| {
+                    file_error(path, 1, error.to_string(), "Check access to campaign.ini")
+                })?;
             }
             #[cfg(any(target_os = "wasi", target_os = "horizon"))]
             if let Some(sealed) = crate::util::content_crypt::EncryptedFile::open_path(path)
@@ -1148,6 +1154,27 @@ mod tests {
         assert_eq!(stage.title("en"), "Opening");
         assert!(stage.roles.is_empty() && stage.grants.is_empty() && stage.routes.is_empty());
         assert_eq!(stage.carry_over, StageCarrySettings::default());
+    }
+
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    #[test]
+    fn load_reads_unencrypted_and_encrypted_manifests_from_disk_intact() {
+        use crate::util::content_crypt::testing::{install_xor, seal};
+
+        install_xor();
+        let dir = tempfile::tempdir().unwrap();
+        let text = b"[Stage Opening]\nMap=maps/opening.map\n";
+
+        let plain_path = dir.path().join("campaign.ini");
+        std::fs::write(&plain_path, text).unwrap();
+        let plain = CampaignManifest::load(&plain_path).unwrap();
+        assert_eq!(plain.stage("opening").unwrap().map, "maps/opening.map");
+
+        let enc_path = dir.path().join("sealed.ini");
+        std::fs::write(&enc_path, seal(text, 64, 0x19)).unwrap();
+        let enc = CampaignManifest::load(&enc_path).unwrap();
+        assert_eq!(enc.stage("opening").unwrap().map, "maps/opening.map");
+        assert_eq!(enc.digest, plain.digest);
     }
 
     #[test]

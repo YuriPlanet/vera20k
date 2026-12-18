@@ -191,7 +191,9 @@ pub fn file_is_encrypted(path: &Path) -> bool {
 /// when unencrypted) to `limit` bytes without reopening the path.
 /// Returns [`io::ErrorKind::FileTooLarge`] when the plaintext exceeds `limit`.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-pub fn read_file_bounded(file: std::fs::File, limit: u64) -> io::Result<Vec<u8>> {
+pub fn read_file_bounded(mut file: std::fs::File, limit: u64) -> io::Result<Vec<u8>> {
+    use std::io::{Seek, SeekFrom};
+
     #[cfg(all(any(unix, windows), not(target_os = "horizon")))]
     {
         if let Some(sealed) = EncryptedFile::open_file(&file)? {
@@ -203,11 +205,12 @@ pub fn read_file_bounded(file: std::fs::File, limit: u64) -> io::Result<Vec<u8>>
             }
             return sealed.read_all();
         }
+        // Rewind explicitly before reading sequentially: on Windows, `try_clone()`
+        // shares the kernel file position and `seek_read` advances it past the magic.
+        file.seek(SeekFrom::Start(0))?;
     }
     #[cfg(any(target_os = "wasi", target_os = "horizon"))]
-    let file = {
-        use std::io::{Seek, SeekFrom};
-        let mut file = file;
+    {
         let mut prefix = [0u8; MAGIC.len()];
         let mut got = 0usize;
         while got < prefix.len() {
@@ -229,8 +232,7 @@ pub fn read_file_bounded(file: std::fs::File, limit: u64) -> io::Result<Vec<u8>>
             }
             return sealed.read_all();
         }
-        file
-    };
+    }
     let meta = file.metadata()?;
     if meta.is_file() && meta.len() > limit {
         return Err(io::Error::new(
@@ -549,10 +551,35 @@ impl EncryptedFile {
     }
 
     /// [`Self::open_path`] for a file a reader has open: its first bytes read
-    /// where they lie, the file itself left to the reader.
+    /// where they lie, the file itself left to the reader at its original cursor.
     #[cfg(all(any(unix, windows), not(target_os = "horizon")))]
     pub fn open_file(file: &std::fs::File) -> io::Result<Option<EncryptedFile>> {
-        Self::open_if_sealed(Sealed::File(file.try_clone()?))
+        let cloned = file.try_clone()?;
+        // On Windows, `try_clone()` duplicates a handle sharing the kernel file
+        // position and `FileExt::seek_read` advances it; save and restore it so
+        // callers reading an unencrypted file afterwards never lose the first bytes.
+        #[cfg(windows)]
+        let saved_pos = {
+            use std::io::Seek;
+            let mut cursor = file;
+            cursor.stream_position()?
+        };
+        let result = Self::open_if_sealed(Sealed::File(cloned));
+        #[cfg(windows)]
+        match &result {
+            Ok(None) => {
+                use std::io::{Seek, SeekFrom};
+                let mut cursor = file;
+                cursor.seek(SeekFrom::Start(saved_pos))?;
+            }
+            Err(_) => {
+                use std::io::{Seek, SeekFrom};
+                let mut cursor = file;
+                let _ = cursor.seek(SeekFrom::Start(saved_pos));
+            }
+            Ok(Some(_)) => {}
+        }
+        result
     }
 
     fn open_if_sealed(sealed: Sealed) -> io::Result<Option<EncryptedFile>> {
@@ -1052,5 +1079,31 @@ mod tests {
         assert_eq!(read_bounded(&plain_path, 256).unwrap(), plain);
         let err = read_bounded(&plain_path, 255).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::FileTooLarge);
+    }
+
+    #[cfg(all(any(unix, windows), not(target_os = "horizon")))]
+    #[test]
+    fn open_file_and_read_file_bounded_preserve_full_unencrypted_bytes_from_offset_zero() {
+        use std::io::{Seek, SeekFrom};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("unencrypted.txt");
+        let expected = b"0123456789abcdefghijklmnopqrstuvwxyz";
+        std::fs::write(&path, expected).unwrap();
+
+        // Probing an unencrypted file via `open_file` must leave its cursor intact.
+        let mut file = std::fs::File::open(&path).unwrap();
+        assert!(EncryptedFile::open_file(&file).unwrap().is_none());
+        let mut read_back = Vec::new();
+        file.read_to_end(&mut read_back).unwrap();
+        assert_eq!(read_back, expected);
+
+        // `read_file_bounded` must read from byte 0 even if the handle cursor was non-zero.
+        let mut shifted = std::fs::File::open(&path).unwrap();
+        shifted.seek(SeekFrom::Start(8)).unwrap();
+        assert_eq!(
+            read_file_bounded(shifted, expected.len() as u64).unwrap(),
+            expected
+        );
     }
 }

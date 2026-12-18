@@ -900,12 +900,27 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         }
     }
 
-    /// Whether any loaded archive in this manager was decrypted through the
-    /// content decoder (`content_crypt`).
-    pub fn has_encrypted_archives(&self) -> bool {
-        self.archives
+    /// Whether any loaded archive or loose asset in this manager is encrypted
+    /// (`content_crypt`). Checks mounted/nested archives and already-snapshotted
+    /// loose files in memory, plus unread loose files owned by the active mod.
+    pub fn has_encrypted_content(&self) -> bool {
+        if self
+            .archives
             .iter()
+            .chain(&self.archive_catalog)
             .any(|named| named.archive.is_decrypted())
+        {
+            return true;
+        }
+        let mod_root = self.mod_dir.as_deref();
+        self.loose_files.values().any(|asset| match asset.bytes.get() {
+            Some(Some(snapshot)) => snapshot.encrypted,
+            Some(None) => false,
+            None => {
+                mod_root.is_some_and(|root| asset.path.starts_with(root))
+                    && content_crypt::file_is_encrypted(&asset.path)
+            }
+        })
     }
 
     /// Whether `name` resolves to a file the game decrypted (an encrypted
@@ -3231,6 +3246,20 @@ mod tests {
         let cached = manager.local_ref_bounded("child.ini", 8).unwrap().unwrap();
         assert_eq!(cached.bytes, b"archived");
         assert!(manager.from_encrypted_file("child.ini"));
+        assert!(manager.has_encrypted_content());
+    }
+
+    #[test]
+    fn has_encrypted_content_detects_unread_encrypted_loose_mod_files() {
+        use crate::util::content_crypt::testing::{install_xor, seal};
+        install_xor();
+        let dir = TestDirectory::new("encrypted-loose-mod");
+        std::fs::write(dir.path().join("custom.shp"), seal(b"shpdata", 16, 0x12)).unwrap();
+        let mut manager = AssetManager::from_loose_root_for_test(dir.path());
+        manager.mod_dir = Some(crate::util::mod_package::ModFolder::loose(
+            dir.path().to_path_buf(),
+        ));
+        assert!(manager.has_encrypted_content());
     }
 
     #[test]

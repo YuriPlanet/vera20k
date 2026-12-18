@@ -77,6 +77,7 @@ pub struct MapPictureRequest {
     pub prepared_mod: Option<PathBuf>,
     /// Whether the target map or active mod is encrypted and needs the
     /// parent's content decoder handed over on stdin.
+    #[cfg(not(target_os = "android"))]
     pub(crate) needs_decoder: bool,
 }
 
@@ -103,6 +104,7 @@ impl MapPictureRequest {
             max_size: canvas::MAX_PICTURE,
             markers: None,
             prepared_mod: None,
+            #[cfg(not(target_os = "android"))]
             needs_decoder: false,
         }
     }
@@ -333,6 +335,7 @@ pub fn parse_args(args: Vec<OsString>) -> Result<MapPictureRequest> {
         max_size,
         markers: markers.map(PathBuf::from),
         prepared_mod: prepared_mod.map(PathBuf::from),
+        #[cfg(not(target_os = "android"))]
         needs_decoder: false,
     })
 }

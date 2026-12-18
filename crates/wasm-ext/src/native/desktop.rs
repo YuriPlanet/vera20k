@@ -92,8 +92,14 @@ pub(super) fn init_decoder_store(store: &mut Store<Ctx>) {
 }
 
 #[cfg(target_has_atomic = "64")]
+struct TickerState {
+    active: usize,
+    running: bool,
+}
+
+#[cfg(target_has_atomic = "64")]
 struct EpochTicker {
-    active: Mutex<usize>,
+    state: Mutex<TickerState>,
     wake: Condvar,
 }
 
@@ -101,15 +107,13 @@ struct EpochTicker {
 fn epoch_ticker() -> &'static Arc<EpochTicker> {
     static TICKER: OnceLock<Arc<EpochTicker>> = OnceLock::new();
     TICKER.get_or_init(|| {
-        let ticker = Arc::new(EpochTicker {
-            active: Mutex::new(0),
+        Arc::new(EpochTicker {
+            state: Mutex::new(TickerState {
+                active: 0,
+                running: false,
+            }),
             wake: Condvar::new(),
-        });
-        let worker = Arc::clone(&ticker);
-        let _ = std::thread::Builder::new()
-            .name("wasm-decoder-epoch".into())
-            .spawn(move || run_epoch_ticker(&worker));
-        ticker
+        })
     })
 }
 
@@ -125,11 +129,23 @@ fn increment_decoder_epochs() {
 }
 
 #[cfg(target_has_atomic = "64")]
+struct RunningReset<'a>(&'a EpochTicker);
+
+#[cfg(target_has_atomic = "64")]
+impl Drop for RunningReset<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.running = false;
+    }
+}
+
+#[cfg(target_has_atomic = "64")]
 fn run_epoch_ticker(ticker: &EpochTicker) {
+    let _reset = RunningReset(ticker);
     loop {
-        let mut active = ticker.active.lock().unwrap_or_else(|e| e.into_inner());
-        while *active == 0 {
-            active = ticker.wake.wait(active).unwrap_or_else(|e| e.into_inner());
+        let mut state = ticker.state.lock().unwrap_or_else(|e| e.into_inner());
+        while state.active == 0 {
+            state = ticker.wake.wait(state).unwrap_or_else(|e| e.into_inner());
         }
         let next_tick = Instant::now() + EPOCH_TICK;
         loop {
@@ -139,15 +155,15 @@ fn run_epoch_ticker(ticker: &EpochTicker) {
             }
             let (guard, timeout) = ticker
                 .wake
-                .wait_timeout(active, remaining)
+                .wait_timeout(state, remaining)
                 .unwrap_or_else(|e| e.into_inner());
-            active = guard;
-            if *active == 0 || timeout.timed_out() {
+            state = guard;
+            if state.active == 0 || timeout.timed_out() {
                 break;
             }
         }
-        if *active > 0 {
-            drop(active);
+        if state.active > 0 {
+            drop(state);
             increment_decoder_epochs();
         }
     }
@@ -162,24 +178,40 @@ pub(super) struct DeadlineGuard {
 #[cfg(target_has_atomic = "64")]
 impl Drop for DeadlineGuard {
     fn drop(&mut self) {
-        let mut active = self.ticker.active.lock().unwrap_or_else(|e| e.into_inner());
-        *active = active.saturating_sub(1);
+        let mut state = self.ticker.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.active = state.active.saturating_sub(1);
     }
 }
 
 /// Arms an epoch deadline for one decoder export call and wakes the ticker
-/// while the call is in flight (zero background wakeups when idle).
+/// while the call is in flight (zero background wakeups when idle). If spawning
+/// the ticker thread fails transiently, logs a warning and retries lazily on
+/// the next decoder call instead of permanently wedging.
 pub(super) fn arm_deadline(store: &mut Store<Ctx>, deadline: Duration) -> DeadlineGuard {
     #[cfg(target_has_atomic = "64")]
     {
         let ticker = epoch_ticker();
-        let was_idle = {
-            let mut active = ticker.active.lock().unwrap_or_else(|e| e.into_inner());
-            let idle = *active == 0;
-            *active = active.saturating_add(1);
-            idle
+        let (was_idle, need_spawn) = {
+            let mut state = ticker.state.lock().unwrap_or_else(|e| e.into_inner());
+            let idle = state.active == 0;
+            state.active = state.active.saturating_add(1);
+            let spawn = !state.running;
+            if spawn {
+                state.running = true;
+            }
+            (idle, spawn)
         };
-        if was_idle {
+        if need_spawn {
+            let worker = Arc::clone(ticker);
+            if let Err(error) = std::thread::Builder::new()
+                .name("wasm-decoder-epoch".into())
+                .spawn(move || run_epoch_ticker(&worker))
+            {
+                let mut state = ticker.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.running = false;
+                eprintln!("warning: cannot start wasm decoder epoch ticker thread: {error}");
+            }
+        } else if was_idle {
             ticker.wake.notify_one();
         }
         // Add one guard tick so a tick that fires right after `set_epoch_deadline`
