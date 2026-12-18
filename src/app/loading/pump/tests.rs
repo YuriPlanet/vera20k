@@ -1054,13 +1054,59 @@ fn network_loading_wait_resends_rearms_on_regression_and_expires_before_completi
     assert_eq!(unchanged.poll(3600, 0.5), NetworkLoadPoll::TimedOut);
 }
 
+#[inline(never)]
+fn boxed_fallback_map_load_result() -> Box<MapLoadResult> {
+    Box::new(super::super::transitions::fallback_map_load_result())
+}
+
+#[inline(never)]
+fn initialize_remote_peer_houses(
+    sim: &mut crate::sim::world::Simulation,
+    launch: &SkirmishLaunchSession,
+) {
+    let rules = crate::rules::ruleset::RuleSet::from_ini(
+        &crate::rules::ini_parser::IniFile::from_str("[Countries]\n0=Americans\n"),
+    )
+    .unwrap();
+    let descriptor =
+        crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(launch.clone())
+            .unwrap();
+    crate::sim::scenario_bootstrap::initialize_skirmish_launch_houses(
+        sim,
+        &Default::default(),
+        &rules,
+        &descriptor,
+    );
+}
+
+#[inline(never)]
+fn attach_remote_peer_simulation(
+    result: &mut MapLoadResult,
+    launch: &SkirmishLaunchSession,
+) -> (
+    crate::sim::intern::InternedId,
+    crate::sim::intern::InternedId,
+) {
+    // Keep `Simulation::new()` and `RuleSet::from_ini()` in separate frames
+    // from `fallback_map_load_result()` so debug test threads stay well below
+    // Linux's 2 MiB default stack limit.
+    let sim = result
+        .scenario
+        .simulation
+        .insert(crate::sim::world::Simulation::new());
+    initialize_remote_peer_houses(sim, launch);
+    let local = sim.interner().get("Player").unwrap();
+    let peer = sim.interner().get("Remote").unwrap();
+    (local, peer)
+}
+
 /// A two-human network start whose remote player is still loading; returns the
 /// local and remote House ids.
 fn network_load_with_remote_peer(
     context: crate::app::match_runtime::session::NetworkReturnContext,
 ) -> (
     crate::app::match_runtime::session::MatchSession,
-    MapLoadResult,
+    Box<MapLoadResult>,
     crate::sim::intern::InternedId,
     crate::sim::intern::InternedId,
 ) {
@@ -1073,31 +1119,15 @@ fn network_load_with_remote_peer(
     remote.slot.color_index = 1;
     remote.slot.start_position = LaunchStartPosition::Position(1);
     launch.humans.push(remote);
-    let rules = crate::rules::ruleset::RuleSet::from_ini(
-        &crate::rules::ini_parser::IniFile::from_str("[Countries]\n0=Americans\n"),
-    )
-    .unwrap();
-    let descriptor =
-        crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(launch.clone())
-            .unwrap();
-    let mut sim = crate::sim::world::Simulation::new();
-    crate::sim::scenario_bootstrap::initialize_skirmish_launch_houses(
-        &mut sim,
-        &Default::default(),
-        &rules,
-        &descriptor,
-    );
-    let local = sim.interner().get("Player").unwrap();
-    let peer = sim.interner().get("Remote").unwrap();
+    let mut result = boxed_fallback_map_load_result();
+    let (local, peer) = attach_remote_peer_simulation(&mut result, &launch);
     let mut session = crate::app::match_runtime::session::MatchSession::default();
     session.enter_network(context);
     session
         .accept_network_setup(launch, true, Some(7), false)
         .unwrap();
     session.prepare_network_timing(2, || 0).unwrap();
-    let mut result = super::super::transitions::fallback_map_load_result();
     result.scenario.startup = session.freeze_network_start(1, None).unwrap();
-    result.scenario.simulation = Some(sim);
     (session, result, local, peer)
 }
 
@@ -1231,10 +1261,7 @@ fn campaign_modernization_wait_holds_the_uninstalled_world() {
     let initial = snapshot(&result);
     let mut screen = LoadingScreen::default();
     let mut session = LoadingSession::from_request(LoadingRequest::campaign(prepared_campaign()));
-    session.stage = LoadingStage::AwaitingCampaignInput {
-        result: Box::new(result),
-        gate,
-    };
+    session.stage = LoadingStage::AwaitingCampaignInput { result, gate };
     screen.park(session);
     use winit::event::{DeviceId, Touch, TouchPhase};
     let contact = |id, phase| Touch {
