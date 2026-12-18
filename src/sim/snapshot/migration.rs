@@ -9,6 +9,8 @@ use crate::sim::snapshot_restore::ManagerStores;
 mod history;
 
 use history::NewValue;
+#[cfg(test)]
+pub(super) use history::layouts;
 pub(super) use history::{CURRENT, lacking};
 
 const MIGRATION_ENVELOPE_VERSION: u32 = 2;

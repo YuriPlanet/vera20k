@@ -116,6 +116,22 @@ and executes the saved command before it accepts the fixture.
 | `phobos-shield-transfer-state.sav` | `phobos-anim-weapon-attach-and-crater-detached` (converted) | `skirmish` |
 | `kratos-aircraft-pitch.sav` | `phobos-shield-transfer-state` (converted) | `skirmish` |
 
+A file named for a layout id, such as `9ABC1234.sav`, is the frozen save of
+that layout: the frozen save of the newest layout in the save history,
+converted through the migration of the build that writes the layout. Once a
+new layout's entry is at the end of `src/sim/snapshot/migration/history.rs`,
+one command from the checkout root writes it and appends its line to
+`SHA256SUMS`:
+
+```sh
+python -m tools.cargo_run -- test --locked -p vera20k-sim-snapshot --lib -- sim::snapshot::release_save_tests::freeze_the_current_layout --exact --ignored
+```
+
+It needs no game files, and it does nothing when a frozen save already holds
+the layout. Such a file has no row in this table or in the release tests: the
+tests find every frozen save by the layout its header names, and the history
+entry says what that layout adds. Commit the file with its checksum line.
+
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
 modules writers are in PR #5183: fetch `pull/5183/head` before checking out
@@ -494,7 +510,7 @@ converted through the Kratos aircraft-attitude writer's migration, layout
 `0xE752322A`. It adds the optional `GameEntity::kratos_aircraft_attitude`
 record storing a voxel Fly aircraft's pitch, target, location and type id.
 Every earlier world converts with the option absent; the record is also hashed
-into world state when active. It is the current writer's frozen player save.
+into world state when active. It was the last frozen save converted by hand.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

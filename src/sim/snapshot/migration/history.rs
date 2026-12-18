@@ -1,12 +1,13 @@
 //! The history of the saved layout: one entry per writer, oldest first.
 //!
 //! Adding a saved field takes its declaration and one entry at the end of
-//! [`HISTORY`]. The entry gives the new layout's id, the layout it follows (the
-//! last one without the field) and what an older save reads there instead. What
-//! each older save lacks, which saves convert and what they convert to all
-//! follow from the table. The test `the_history_ends_at_the_layout_this_build_writes`
-//! fails when the saved layout changes without an entry, and prints the one to
-//! add.
+//! [`HISTORY`]; one command then writes the new layout's frozen save
+//! (`tools/save_compatibility/fixtures/README.md`). The entry gives the new
+//! layout's id, the layout it follows (the last one without the field) and
+//! what an older save reads there instead. What each older save lacks, which
+//! saves convert and what they convert to all follow from the table. The test
+//! `the_history_ends_at_the_layout_this_build_writes` fails when the saved
+//! layout changes without an entry, and prints the one to add.
 //!
 //! The history is not a line. Two branches can each add a field to the same
 //! layout, so both entries follow that one, and the merge of the two is a
@@ -1231,8 +1232,8 @@ pub(in crate::sim::snapshot) fn lacking(source: u32) -> Option<PreviousLayout> {
 }
 
 /// Every layout in the history, oldest first.
-#[cfg(all(test, tests_sim_snapshot))]
-pub(super) fn layouts() -> impl Iterator<Item = u32> {
+#[cfg(test)]
+pub(in crate::sim::snapshot) fn layouts() -> impl Iterator<Item = u32> {
     HISTORY.iter().map(|writer| writer.layout)
 }
 
