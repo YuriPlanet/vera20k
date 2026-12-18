@@ -1721,3 +1721,46 @@ fn fullscreen_mission_movies_resume_superweapon_orders_and_pending_deletion() {
         1
     );
 }
+
+#[test]
+fn poll_skips_unexpired_timer_logic_tags_and_dispatches_expired_once() {
+    let (mut sim, rules, overlay, _) = event_ingress_fixture();
+    sim.session.set_binary_frame_for_test(0);
+    install_event_ingress_map(
+        &mut sim,
+        &rules,
+        "[Triggers]\nTIMER=Country0,<none>,Timer,0,1,1,1,0\n\
+         [Events]\nTIMER=1,13,0,8\n\
+         [Actions]\nTIMER=1,28,0,42,0,0,0,0,A\n\
+         [Tags]\nTIMER_TAG=0,Timer,TIMER\n",
+    );
+    assert_eq!(sim.trigger_runtime.logic_tags.len(), 1);
+    sim.trigger_runtime.clear_poll_dispatch_calls_for_test();
+    sim.advance_triggers(&rules, Some(&overlay), &mut FrameEffects::default());
+    assert_eq!(sim.trigger_runtime.poll_dispatch_calls_for_test(), 0);
+    assert!(!global_variables(&sim.trigger_runtime)[42]);
+
+    sim.session.set_binary_frame_for_test(8 * 30);
+    sim.trigger_runtime.clear_poll_dispatch_calls_for_test();
+    sim.advance_triggers(&rules, Some(&overlay), &mut FrameEffects::default());
+    assert_eq!(sim.trigger_runtime.poll_dispatch_calls_for_test(), 1);
+    assert!(global_variables(&sim.trigger_runtime)[42]);
+}
+
+#[test]
+fn poll_dispatches_a_non_timer_logic_tag_only_once() {
+    let (mut sim, rules, overlay, _) = event_ingress_fixture();
+    install_event_ingress_map(
+        &mut sim,
+        &rules,
+        "[Triggers]\nGATED=Country0,<none>,Gated,0,1,1,1,0\n\
+         [Events]\nGATED=1,23,0,0\n\
+         [Actions]\nGATED=1,28,0,41,0,0,0,0,A\n\
+         [Tags]\nGATED_TAG=0,Gated,GATED\n",
+    );
+    assert_eq!(sim.trigger_runtime.logic_tags.len(), 1);
+    sim.trigger_runtime.clear_poll_dispatch_calls_for_test();
+    sim.advance_triggers(&rules, Some(&overlay), &mut FrameEffects::default());
+    assert_eq!(sim.trigger_runtime.poll_dispatch_calls_for_test(), 1);
+    assert!(!global_variables(&sim.trigger_runtime)[41]);
+}

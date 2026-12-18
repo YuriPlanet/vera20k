@@ -1406,6 +1406,65 @@ impl Simulation {
         effects
     }
 
+    /// Whether a Logic Tag's poll could do anything beyond evaluate the same
+    /// stock predicates that are already false now. Non-Ares poll kinds are
+    /// independent of `input.kind` except event 50, which is polled first
+    /// whenever admitted. An enabled Trigger whose only uncompleted events are
+    /// unexpired 13/51 timers returns false without latching or forwarding a
+    /// House; disabled/pending Triggers return before any write.
+    fn poll_tag_needs_dispatch(&self, tag_index: usize) -> bool {
+        let Some(tag) = self.trigger_runtime.tag(tag_index) else {
+            return false;
+        };
+        if tag.pending || tag.dispatch_guard {
+            return false;
+        }
+        let frame = self.session.binary_frame() as i32;
+        let types = &self.trigger_runtime.tables().trigger_types;
+        for &live_index in &tag.triggers {
+            let Some(live) = self.trigger_runtime.trigger(live_index) else {
+                continue;
+            };
+            if !live.enabled || live.pending {
+                continue;
+            }
+            let Some(trigger_type) = types.get(live.type_index) else {
+                return true;
+            };
+            if trigger_type.events.is_empty() {
+                return true;
+            }
+            let mut all_completed = true;
+            for (ordinal, event) in trigger_type.events.iter().enumerate() {
+                // Register forwards Event+54 even for an already completed
+                // event, so keep dispatching when it can write the Trigger.
+                if event.retained_house.is_some() {
+                    return true;
+                }
+                if live.completed & 1u32.wrapping_shl(ordinal as u32) != 0 {
+                    continue;
+                }
+                all_completed = false;
+                if !matches!(event.condition.kind, 13 | 51) || live.timer.expired(frame) {
+                    return true;
+                }
+            }
+            if all_completed {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn record_skipped_poll_dispatch(&mut self, tag: usize, kind: i32) {
+        self.trigger_runtime.dispatch_trace.push((tag, kind));
+    }
+
+    #[cfg(not(any(test, feature = "test-support")))]
+    #[inline]
+    fn record_skipped_poll_dispatch(&mut self, _tag: usize, _kind: i32) {}
+
     fn run_trigger_poll(
         &mut self,
         effects: &mut Vec<TriggerEffect>,
@@ -1413,11 +1472,14 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
+        let ares = rules.ares_form();
         while let Some(&tag) = self
             .trigger_runtime
             .logic_tags
             .get(self.trigger_runtime.logic_cursor as usize)
         {
+            let skip_tag = !ares && !self.poll_tag_needs_dispatch(tag);
+            let mut called = false;
             for kind in [50, 27, 28, 36, 37, 45, 46, 13, 51, 14] {
                 let admit = match kind {
                     50 => self.trigger_runtime.dirty[3],
@@ -1427,21 +1489,36 @@ impl Simulation {
                     14 => self.session.scenario_timer_elapsed(),
                     _ => true,
                 };
-                if admit
-                    && self.dispatch_live_tag_event(
-                        tag,
-                        TagEventInput {
-                            kind,
-                            ..Default::default()
-                        },
-                        effects,
-                        rules,
-                        overlay_registry,
-                        frame_effects,
-                    )
+                if !admit {
+                    continue;
+                }
+                if !ares && (skip_tag || called) {
+                    // Keep the test trace identical to trying every admitted
+                    // kind; the skipped predicates cannot turn true or write.
+                    self.record_skipped_poll_dispatch(tag, kind);
+                    continue;
+                }
+                called = true;
+                #[cfg(any(test, feature = "test-support"))]
                 {
+                    self.trigger_runtime.poll_dispatch_calls += 1;
+                }
+                if self.dispatch_live_tag_event(
+                    tag,
+                    TagEventInput {
+                        kind,
+                        ..Default::default()
+                    },
+                    effects,
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                ) {
                     break;
                 }
+                // Non-Ares stock predicates are identical across the other
+                // admitted poll kinds once the first dispatch did not fire.
+                // Event 50 is polled before them whenever admitted.
             }
             if self.trigger_runtime.movie.waiting {
                 self.trigger_runtime
