@@ -265,3 +265,113 @@ fn armory_with_zero_ammo_refuses_trainees() {
         RadioResponse::Negatory
     );
 }
+
+#[test]
+fn armory_docking_radio_and_entry_cursor_enforce_elite_deployer_and_ctrl() {
+    let rules = RuleSet::from_ini(&arena_fixture::clear_ground_ini(
+        "[General]\nIRepairRate=0\nIRepairStep=1\n\
+         [InfantryTypes]\n0=E1\n\
+         [BuildingTypes]\n0=ARMR\n\
+         [E1]\nStrength=100\nSpeed=4\nDeployer=yes\n\
+         [ARMR]\nStrength=800\nArmory=yes\nAmmo=4\nPassengers=0\n",
+    ))
+    .unwrap();
+    let (mut sim, armory) = armory_arena(&rules);
+    let trainee = sim
+        .spawn_object("E1", "Americans", 12, 10, 0, &rules)
+        .unwrap();
+
+    // Non-elite infantry gets Enter on a Passengers=0 Armory for both Select and ForceFire.
+    assert_eq!(
+        sim.entry_click_action_with(
+            &sim.control_projection(),
+            trainee,
+            armory,
+            crate::sim::world::EntryBaseAction::Select,
+            &rules
+        ),
+        Some(crate::sim::world::EntryClickAction::Enter),
+        "non-elite infantry enters Passengers=0 Armory"
+    );
+    assert_eq!(
+        sim.entry_click_action_with(
+            &sim.control_projection(),
+            trainee,
+            armory,
+            crate::sim::world::EntryBaseAction::ForceFire,
+            &rules
+        ),
+        Some(crate::sim::world::EntryClickAction::Enter),
+        "Armory entry still applies under Ctrl force-fire"
+    );
+
+    // Deployed Deployer leaves base action intact while non-elite.
+    sim.substrate
+        .entities
+        .get_mut(trainee)
+        .unwrap()
+        .mission_leaf = crate::sim::mission::leaf::MissionLeafState::infantry_raw_for_test(0, 28);
+    assert_eq!(
+        sim.entry_click_action_with(
+            &sim.control_projection(),
+            trainee,
+            armory,
+            crate::sim::world::EntryBaseAction::Select,
+            &rules
+        ),
+        None,
+        "deployed Deployer infantry keeps base action over Armory"
+    );
+
+    // Already-elite infantry receives NoEnter even when holding Ctrl.
+    sim.substrate
+        .entities
+        .get_mut(trainee)
+        .unwrap()
+        .mission_leaf = crate::sim::mission::leaf::MissionLeafState::infantry_raw_for_test(0, 0);
+    sim.substrate
+        .entities
+        .get_mut(trainee)
+        .unwrap()
+        .veterancy
+        .set_rank_for_test(RANK_ELITE_U16);
+    assert_eq!(
+        sim.entry_click_action_with(
+            &sim.control_projection(),
+            trainee,
+            armory,
+            crate::sim::world::EntryBaseAction::Select,
+            &rules
+        ),
+        Some(crate::sim::world::EntryClickAction::NoEnter),
+        "elite infantry receives NoEnter over Armory"
+    );
+    assert_eq!(
+        sim.entry_click_action_with(
+            &sim.control_projection(),
+            trainee,
+            armory,
+            crate::sim::world::EntryBaseAction::ForceFire,
+            &rules
+        ),
+        Some(crate::sim::world::EntryClickAction::NoEnter),
+        "elite infantry receives NoEnter over Armory under ForceFire"
+    );
+
+    // Docking radio on an Armory routes through the Hospital/Armory dock arm
+    // (returns Roger and dispatches MoveToCell without requiring a refinery pad).
+    let dock_reply = radio::transmit(
+        &mut sim,
+        trainee,
+        armory,
+        RadioMessage::DockNow,
+        RadioPayload::default(),
+        &rules,
+        &mut FrameEffects::empty(),
+    );
+    assert_eq!(
+        dock_reply,
+        RadioResponse::Roger,
+        "Armory docking radio must use the Hospital/Armory dock arm"
+    );
+}

@@ -220,6 +220,7 @@ fn entry_action_with(
         modifier,
         force_move_key,
     );
+    let force_fire = modifier == OrderModifier::ForceFire;
     let (base, moves) = match key {
         Some(ObjectKeyAction::ToggleSelect | ObjectKeyAction::GuardArea) => return None,
         Some(ObjectKeyAction::Move) => (EntryBaseAction::Other, true),
@@ -230,12 +231,37 @@ fn entry_action_with(
             rules,
             actor_id,
             &TargetKind::Entity(target_id),
-            modifier == OrderModifier::ForceFire,
+            force_fire,
             overlay_registry,
         ) {
-            AttackAction::Select => (EntryBaseAction::Select, false),
-            AttackAction::Attack => return None,
-            action => (EntryBaseAction::Other, action == AttackAction::Move),
+            AttackAction::Select => (
+                if force_fire {
+                    EntryBaseAction::ForceFire
+                } else {
+                    EntryBaseAction::Select
+                },
+                false,
+            ),
+            AttackAction::Attack => {
+                if force_fire {
+                    return sim.entry_click_action_with(
+                        control,
+                        actor_id,
+                        target_id,
+                        EntryBaseAction::ForceFire,
+                        rules,
+                    );
+                }
+                return None;
+            }
+            action => (
+                if force_fire {
+                    EntryBaseAction::ForceFire
+                } else {
+                    EntryBaseAction::Other
+                },
+                action == AttackAction::Move,
+            ),
         },
     };
     if moves

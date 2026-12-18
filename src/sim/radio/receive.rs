@@ -1038,9 +1038,9 @@ fn building_docking(
     } else {
         DOCK_PAD_OFFSET
     };
-    // Building43C882/43CB0C..CBC0: Hospital bypasses the general dock's
-    // HELLO/NeedToMove arm. Full contacts may release a finished patient.
-    if object.hospital {
+    // Hospitals and Armories bypass the general dock HELLO/NeedToMove arm.
+    // Full contacts may release a finished patient or trainee.
+    if object.hospital || object.armory() {
         if !building.seldom.radio_contacts.has_free_or(from) {
             let capacity = building.seldom.radio_contacts.capacity();
             for slot in 0..capacity {
