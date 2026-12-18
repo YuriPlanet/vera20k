@@ -40,7 +40,7 @@ pub(super) const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/persistence/commands.rs", 3),
     ("app/shell_capture_driver.rs", 3),
     ("app/shell_driver.rs", 53),
-    ("app/shell_driver/exit.rs", 5),
+    ("app/shell_driver/exit.rs", 4),
     ("app/shell_wol_driver/live_service.rs", 3),
     ("app/shell_wol_driver/live_service/events.rs", 1),
     ("app/shell_wol_driver/live_service/match_start.rs", 7),
@@ -59,8 +59,4 @@ pub(super) const APP_STATE_TAKERS: &[(&str, usize)] = &[
 pub(super) const APP_STATE_CLOSURES: &[(&str, usize)] = &[
     ("app/handler.rs", 21),
     ("app/lan_service_driver/mod.rs", 1),
-    ("app/online_driver/lan.rs", 1),
-    ("app/online_driver/setup.rs", 1),
-    ("app/online_driver/wol.rs", 1),
-    ("app/shell_driver/exit.rs", 2),
 ];

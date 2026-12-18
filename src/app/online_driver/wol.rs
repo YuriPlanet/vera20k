@@ -7,6 +7,7 @@
 
 use crate::app::frontend::shell_transition::{self, ShellSlideKind};
 use crate::app::input::precedence::{self, ScreenPage};
+use crate::app::shell_driver::ShellExitThen;
 use crate::app::shell_route::ShellRoute;
 use crate::app::shell_wol::leaf::Pointer;
 use crate::app::shell_wol::{
@@ -213,9 +214,7 @@ pub(crate) fn route(state: &mut AppState, call: WolCall<'_>) -> WolReply {
         App::leave_network_setup_dialog(state, dialog);
     }
     if let Some(slide) = slide {
-        App::leave_shell_dialog(state, slide_kind(&slide), move |state| {
-            route(state, WolCall::Commit(slide));
-        });
+        App::leave_shell_dialog_then(state, slide_kind(&slide), ShellExitThen::Wol(slide));
     }
     reply
 }

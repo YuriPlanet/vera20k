@@ -10,6 +10,7 @@ use crate::app::frontend::shell_transition::{self, ShellSlideKind};
 use crate::app::input::multiplayer_setup::{
     self, Countdown, RoomEffect, RoomSurface, SetupInput, StartPress,
 };
+use crate::app::shell_driver::ShellExitThen;
 use crate::app::shell_network_setup::{
     self, NetworkSetupEvent, SetupActionOutcome, SetupServiceOutcome,
 };
@@ -269,7 +270,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
 }
 
 /// What follows the room's slide-out.
-enum SetupLeave {
+pub(crate) enum SetupLeave {
     /// Back to the service lobby the room came from.
     Back,
     /// The room's Choose Map.
@@ -281,12 +282,14 @@ enum SetupLeave {
 
 /// Slide the room out, then go where `then` says.
 fn leave(state: &mut AppState, dialog: SetupDialog, then: SetupLeave) {
-    App::leave_shell_dialog(state, ShellSlideKind::NetworkSetup(dialog), move |state| {
-        after_leave(state, then);
-    });
+    App::leave_shell_dialog_then(
+        state,
+        ShellSlideKind::NetworkSetup(dialog),
+        ShellExitThen::Setup(then),
+    );
 }
 
-fn after_leave(state: &mut AppState, then: SetupLeave) {
+pub(crate) fn after_leave(state: &mut AppState, then: SetupLeave) {
     match then {
         SetupLeave::Back | SetupLeave::HostLeft { notice: false } => commit_back(state),
         SetupLeave::ChooseMap => {

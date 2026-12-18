@@ -7,6 +7,7 @@
 
 use crate::app::frontend::shell_transition::{self, ShellSlideKind};
 use crate::app::match_runtime::session::NetworkRoomReturn;
+use crate::app::shell_driver::ShellExitThen;
 use crate::app::shell_lan::{self, ChatTargets, LanEffect, LanInput, LanLobbyStep, LanSurface};
 use crate::app::shell_rules::active_rules;
 use crate::app::ui_sound::play_ui_sounds;
@@ -92,13 +93,11 @@ pub(crate) fn reopen_lan_room(state: &mut AppState) {
 
 /// Slide BB out for `step`, then take it.
 pub(crate) fn apply_step(state: &mut AppState, step: LanLobbyStep) {
-    App::leave_shell_dialog(state, ShellSlideKind::LanLobby, move |state| {
-        leave(state, step);
-    });
+    App::leave_shell_dialog_then(state, ShellSlideKind::LanLobby, ShellExitThen::Lan(step));
 }
 
 /// BB has slid out for `step`: back to the main menu, or into a room.
-fn leave(state: &mut AppState, step: LanLobbyStep) {
+pub(crate) fn leave(state: &mut AppState, step: LanLobbyStep) {
     match step {
         LanLobbyStep::Back => shell_lan::commit_lan_back(
             &mut state.frontend.chrome,

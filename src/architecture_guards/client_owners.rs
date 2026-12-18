@@ -199,9 +199,9 @@ fn app_state_takers_are_pinned_per_file() {
 ///
 /// - each `Fn`, `FnMut`, `FnOnce` or `fn` pointer type whose own parameters
 ///   name it, wherever it is written: an alias (`type Later = Box<dyn
-///   FnOnce(&mut AppState)>`), a field (`ShellExitThen::Run`), a parameter
-///   (`then: impl FnOnce(&mut AppState)`), a binding or a closure's
-///   parameter;
+///   FnOnce(&mut AppState)>`), a field or variant holding one, a
+///   parameter (`then: impl FnOnce(&mut AppState)`), a binding or a
+///   closure's parameter;
 /// - each closure with a parameter typed so (`|state: &mut AppState| ..`);
 /// - each other closure written where such a callback is expected: as the
 ///   argument of a function, method, tuple struct or tuple variant whose
