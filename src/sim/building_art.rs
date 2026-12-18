@@ -546,6 +546,7 @@ impl Simulation {
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.building_art.mark_actually_placed();
         }
+        self.create_building_gap_on_grand_opening(id, rules);
         announce_super_weapon_building_complete(
             &self.substrate.entities,
             &mut self.interner,
@@ -630,9 +631,10 @@ impl Simulation {
             } else {
                 rules.pose_dir_production()
             };
-            if let Some(spawned) = self
-                .construct_object_limbo_at_height(type_id, owner, rx, ry, facing, z, rules, effects)
-                && self
+            self.with_object_placement_scope(|sim| {
+                if let Some(spawned) = sim.construct_object_limbo_at_height(
+                    type_id, owner, rx, ry, facing, z, rules, effects,
+                ) && sim
                     .reveal_constructed_object_at_coord_with_overlay_context(
                         spawned,
                         dock,
@@ -643,32 +645,37 @@ impl Simulation {
                         effects,
                     )
                     .is_some()
-            {
-                let frame = self.session.binary_frame();
-                let _ = self.mission_queue_exact(
-                    spawned,
-                    crate::sim::mission::MissionId::from_known(
-                        crate::sim::mission::MissionType::Guard,
-                    ),
-                    0,
-                    frame,
-                    &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-                );
-                for message in [
-                    crate::sim::radio::RadioMessage::Hello,
-                    crate::sim::radio::RadioMessage::Tether,
-                ] {
+                {
+                    let frame = sim.session.binary_frame();
+                    let _ = sim.mission_queue_exact(
+                        spawned,
+                        crate::sim::mission::MissionId::from_known(
+                            crate::sim::mission::MissionType::Guard,
+                        ),
+                        0,
+                        frame,
+                        &crate::sim::mission::authority::LiveReadyInputProvider { rules },
+                    );
                     crate::sim::radio::transmit(
-                        self,
+                        sim,
+                        spawned,
+                        id,
+                        crate::sim::radio::RadioMessage::Hello,
+                        crate::sim::radio::RadioPayload::default(),
+                        rules,
+                        effects,
+                    );
+                    crate::sim::radio::transmit(
+                        sim,
                         id,
                         spawned,
-                        message,
+                        crate::sim::radio::RadioMessage::Tether,
                         crate::sim::radio::RadioPayload::default(),
                         rules,
                         effects,
                     );
                 }
-            }
+            });
         }
     }
 }

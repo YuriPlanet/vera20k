@@ -620,17 +620,8 @@ impl Simulation {
                     continue;
                 }
                 if matches!(outcome, RevealOutcome::Revealed { .. }) {
-                    Self::initialize_cloak_after_unlimbo(
-                        &self.interner,
-                        &self.session,
-                        &mut self.substrate,
-                        stable_id,
-                        rules,
-                    );
-                    // ReadScenarioBuildings (0x0044F820) makes no sensor call:
-                    // a map building stamps only if the first opening its
-                    // Unlimbo already ran (0x00440D61 / 0x00440E76) passed
-                    // Is_Operational.
+                    // Map-placed buildings only stamp sensors if their opening
+                    // during reveal passed the operational check.
                 }
                 commit_map_placement_mission(
                     &mut self.substrate,
@@ -1389,13 +1380,6 @@ impl Simulation {
             self.discard_constructed_limbo(stable_id, rules, &mut FrameEffects::default());
             return None;
         }
-        Self::initialize_cloak_after_unlimbo(
-            &self.interner,
-            &self.session,
-            &mut self.substrate,
-            stable_id,
-            rules,
-        );
         self.substrate.ready_finished_spawn_adapter(stable_id);
         Some(stable_id)
     }
@@ -2966,7 +2950,7 @@ impl Simulation {
     /// Unit/Infantry constructor cloak ability plus UnitClass::Unlimbo's
     /// exceptional state-2 establishment. Active evidence: constructor copy at
     /// 0x007355B6/0x00517D88 and UnitClass::Unlimbo @ 0x00737BA0.
-    fn initialize_cloak_after_unlimbo(
+    pub(in crate::sim::world) fn initialize_cloak_after_unlimbo(
         interner: &StringInterner,
         session: &ScenarioSession,
         substrate: &mut ObjectSubstrate,
@@ -3016,10 +3000,7 @@ impl Simulation {
 /// type can stand at its origin turns to the type's `DeployFacing=` or,
 /// already facing it, becomes that building. False when it refuses.
 ///
-/// Not carried over to the building: the unit's AttachedTag
-/// (`+0x34`, `0x007399EE`), `DiscoveredBy(owner)` (vt+0x198,
-/// `0x00739848`) and the turret facing a `+0x16CA`/`+0x16C4` type starts
-/// at (`0x007397FB`).
+/// Not carried over to the building: the turret facing a type starts at.
 /// Phobos `TechnoExt::SyncInvulnerability` (`Techno/Body.cpp:156`): a
 /// deploy or undeploy conversion carries an active curtain to the new
 /// object when the source type's `KeptOnDeploy` (else its global) allows
@@ -3778,13 +3759,6 @@ impl Simulation {
         if let Some(building) = self.substrate.entities.get_mut(new_sid) {
             building.mission_leaf.set_building_ready_latch(1);
         }
-        Self::initialize_cloak_after_unlimbo(
-            &self.interner,
-            &self.session,
-            &mut self.substrate,
-            new_sid,
-            rules,
-        );
         self.mission_spawned_entities = true;
         // Phobos `AISetBaseCenter=no` skips `0x7398D9..0x73992B` once the
         // deploy leaves the owner with more than one Construction Yard:
@@ -3930,6 +3904,9 @@ impl Simulation {
             new_sid,
             rules,
         );
+        // Move any attached trigger tag onto the deployed building before the
+        // source vehicle is uninitialized.
+        self.trigger_runtime.move_object_tag(stable_id, new_sid);
         self.uninit_with_context(
             stable_id,
             super::UninitContext::new(rules).with_effects(frame_effects),
@@ -4240,13 +4217,6 @@ impl Simulation {
             }
             return;
         }
-        Self::initialize_cloak_after_unlimbo(
-            &self.interner,
-            &self.session,
-            &mut self.substrate,
-            new_sid,
-            rules,
-        );
         converted_health.apply_in_store(&mut self.substrate.entities, new_sid);
         // Undeploy carries the raw membership before the group and rank.
         // This does not run selection voice or discovery callbacks.
@@ -4354,6 +4324,9 @@ impl Simulation {
         self.raise_module_event(rules, frame_effects, deployed);
         let birth = ModuleEvent::birth(new_sid, Some(sid));
         self.raise_module_event(rules, frame_effects, birth);
+        // Move any attached trigger tag onto the repacked vehicle before the
+        // source building is uninitialized.
+        self.trigger_runtime.move_object_tag(sid, new_sid);
         self.uninit_with_context(
             sid,
             super::UninitContext::new(rules).with_effects(frame_effects),

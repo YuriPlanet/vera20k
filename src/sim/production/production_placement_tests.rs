@@ -1478,6 +1478,11 @@ fn a_hover_pad_grand_opening_spawns_its_pad_aircraft() {
         Some(plane.stable_id()),
         "HELLO links the aircraft to the pad"
     );
+    assert_eq!(
+        plane.seldom.radio_contacts.slot(0),
+        Some(pad),
+        "aircraft transmits HELLO to the pad so both sides hold the contact"
+    );
 }
 
 /// NPatch bug-fix item 49 (#2954): a manual PLACE from a war factory that is
