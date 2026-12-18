@@ -743,3 +743,182 @@ fn a_loaded_carryall_offers_unload() {
         })
     );
 }
+
+#[test]
+fn force_fire_preserves_unarmed_entry_and_tote_while_deployed_alt_preserves_service_no_enter() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::world::EntryClickAction;
+
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [InfantryTypes]\n0=GI\n1=ENGI\n\
+         [VehicleTypes]\n0=MCV\n1=FV\n\
+         [AircraftTypes]\n0=CARRY\n\
+         [BuildingTypes]\n0=DEPOT\n1=GRIND\n2=HOSP\n3=ARMR\n\
+         [Warheads]\n0=BulletWH\n\
+         [BulletWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Rifle]\nDamage=10\nROF=10\nRange=5\nWarhead=BulletWH\n\
+         [GI]\nStrength=100\nSpeed=4\nPrimary=Rifle\nDeployer=yes\nSize=1\n\
+         [ENGI]\nStrength=100\nSpeed=4\nSize=1\n\
+         [MCV]\nStrength=600\nSpeed=4\nSize=3\n\
+         [FV]\nStrength=200\nSpeed=8\nPassengers=5\nSizeLimit=5\n\
+         [CARRY]\nCarryall=yes\nLandable=yes\nStrength=75\n\
+         Locomotor={4A582746-9839-11d1-B709-00A024DDAFD1}\n\
+         [DEPOT]\nStrength=500\nUnitRepair=yes\nNumberOfDocks=1\n\
+         [GRIND]\nStrength=500\nGrinding=yes\n\
+         [HOSP]\nStrength=500\nHospital=yes\nAmmo=4\n\
+         [ARMR]\nStrength=500\nArmory=yes\nAmmo=4\n",
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &ini,
+        &IniFile::from_str(
+            "[DEPOT]\nFoundation=2x2\n[GRIND]\nFoundation=2x2\n\
+             [HOSP]\nFoundation=2x2\n[ARMR]\nFoundation=2x2\n",
+        ),
+    )
+    .unwrap();
+    let mut sim = arena(&rules);
+
+    let gi = sim.spawn_object("GI", "Americans", 10, 10, 0, &rules).unwrap();
+    let engi = sim.spawn_object("ENGI", "Americans", 10, 12, 0, &rules).unwrap();
+    let mcv = sim.spawn_object("MCV", "Americans", 10, 14, 0, &rules).unwrap();
+    let fv = sim.spawn_object("FV", "Americans", 12, 12, 0, &rules).unwrap();
+    let carry = sim.spawn_object("CARRY", "Americans", 10, 16, 0, &rules).unwrap();
+    let depot = sim.spawn_object("DEPOT", "Americans", 16, 10, 0, &rules).unwrap();
+    let grind = sim.spawn_object("GRIND", "Americans", 16, 14, 0, &rules).unwrap();
+    let hosp = sim.spawn_object("HOSP", "Americans", 20, 10, 0, &rules).unwrap();
+    let armr = sim.spawn_object("ARMR", "Americans", 20, 14, 0, &rules).unwrap();
+
+    // Unarmed unit + Ctrl still enters Service Depot, Grinder, and friendly Transport.
+    assert_eq!(
+        entry_action(&sim, &rules, mcv, depot, OrderModifier::ForceFire, false, None),
+        Some(EntryClickAction::Enter),
+        "unarmed unit under Ctrl must still enter friendly Service Depot"
+    );
+    assert_eq!(
+        entry_action(&sim, &rules, mcv, grind, OrderModifier::ForceFire, false, None),
+        Some(EntryClickAction::Grind),
+        "unarmed unit under Ctrl must still enter friendly Grinder"
+    );
+    assert_eq!(
+        entry_action(&sim, &rules, mcv, fv, OrderModifier::ForceFire, false, None),
+        Some(EntryClickAction::Enter),
+        "unarmed unit under Ctrl must still enter friendly Transport"
+    );
+
+    // Unarmed infantry + Ctrl still enters Transport and Grinder, skips Hospital, enters Armory.
+    assert_eq!(
+        entry_action(&sim, &rules, engi, fv, OrderModifier::ForceFire, false, None),
+        Some(EntryClickAction::Enter),
+        "unarmed infantry under Ctrl must still enter friendly Transport"
+    );
+    assert_eq!(
+        entry_action(&sim, &rules, engi, grind, OrderModifier::ForceFire, false, None),
+        Some(EntryClickAction::Grind),
+        "unarmed infantry under Ctrl must still enter friendly Grinder"
+    );
+    sim.entities_mut_for_test()
+        .health_mut_for_test(engi)
+        .unwrap()
+        .set_for_test(50);
+    assert_eq!(
+        entry_action(&sim, &rules, engi, hosp, OrderModifier::ForceFire, false, None),
+        None,
+        "Ctrl suppresses Hospital entry even for unarmed infantry"
+    );
+    assert_eq!(
+        entry_action(&sim, &rules, engi, armr, OrderModifier::ForceFire, false, None),
+        Some(EntryClickAction::Enter),
+        "unarmed infantry under Ctrl still enters Armory"
+    );
+
+    // Armed infantry + Ctrl suppresses Transport, Grinder, and Hospital, but still enters Armory.
+    sim.entities_mut_for_test()
+        .health_mut_for_test(gi)
+        .unwrap()
+        .set_for_test(50);
+    assert_eq!(
+        entry_action(&sim, &rules, gi, fv, OrderModifier::ForceFire, false, None),
+        None,
+        "armed infantry under Ctrl force-fires instead of entering Transport"
+    );
+    assert_eq!(
+        entry_action(&sim, &rules, gi, grind, OrderModifier::ForceFire, false, None),
+        None,
+        "armed infantry under Ctrl force-fires instead of entering Grinder"
+    );
+    assert_eq!(
+        entry_action(&sim, &rules, gi, hosp, OrderModifier::ForceFire, false, None),
+        None,
+        "armed infantry under Ctrl force-fires instead of entering Hospital"
+    );
+    assert_eq!(
+        entry_action(&sim, &rules, gi, armr, OrderModifier::ForceFire, false, None),
+        Some(EntryClickAction::Enter),
+        "armed non-elite infantry under Ctrl still enters Armory"
+    );
+    let mut selected = vec![gi];
+    let armr_hover = HoverTargetKindWithId {
+        stable_id: armr,
+        kind: HoverTargetKind::FriendlyStructure,
+    };
+    assert_eq!(
+        entry_orders(
+            &sim,
+            &rules,
+            &[gi],
+            &mut selected,
+            &armr_hover,
+            OrderModifier::ForceFire,
+            false,
+            None,
+        ),
+        Some(vec![enter(gi, armr)]),
+        "entry_orders must dispatch Enter for Armory even under Ctrl"
+    );
+
+    // Unarmed Carryall + Ctrl still gets Tote over a friendly vehicle.
+    assert_eq!(
+        entry_action(&sim, &rules, carry, mcv, OrderModifier::ForceFire, false, None),
+        Some(EntryClickAction::Tote),
+        "unarmed Carryall under Ctrl must still Tote friendly vehicle"
+    );
+
+    // Deployed Deployer infantry + Alt keeps NoEnter on full-HP Hospital and Elite Armory,
+    // while falling through to None (NoMove) on damaged Hospital, non-elite Armory, and Transport.
+    sim.entity_mut_for_test(gi).unwrap().mission_leaf =
+        crate::sim::mission::leaf::MissionLeafState::infantry_raw_for_test(0, 28);
+    assert_eq!(
+        entry_action(&sim, &rules, gi, fv, OrderModifier::ForceMove, true, None),
+        None,
+        "deployed Deployer + Alt over Transport must fall through to NoMove"
+    );
+    assert_eq!(
+        entry_action(&sim, &rules, gi, hosp, OrderModifier::ForceMove, true, None),
+        None,
+        "deployed damaged Deployer + Alt over Hospital must fall through to NoMove"
+    );
+    assert_eq!(
+        entry_action(&sim, &rules, gi, armr, OrderModifier::ForceMove, true, None),
+        None,
+        "deployed non-elite Deployer + Alt over Armory must fall through to NoMove"
+    );
+    sim.entities_mut_for_test()
+        .health_mut_for_test(gi)
+        .unwrap()
+        .set_for_test(100);
+    assert_eq!(
+        entry_action(&sim, &rules, gi, hosp, OrderModifier::ForceMove, true, None),
+        Some(EntryClickAction::NoEnter),
+        "deployed full-health Deployer + Alt over Hospital must still answer NoEnter"
+    );
+    sim.entity_mut_for_test(gi)
+        .unwrap()
+        .veterancy
+        .set_rank_for_test(crate::sim::combat::veterancy::RANK_ELITE_U16);
+    assert_eq!(
+        entry_action(&sim, &rules, gi, armr, OrderModifier::ForceMove, true, None),
+        Some(EntryClickAction::NoEnter),
+        "deployed elite Deployer + Alt over Armory must still answer NoEnter"
+    );
+}

@@ -702,11 +702,11 @@ fn a_dead_non_building_target_cancels_the_sortie() {
     );
     let house = f.sim.substrate.entities.get(f.boris).unwrap().owner();
     assert!(
-        f.sim.sound_events.iter().any(|event| matches!(event,
+        !f.sim.sound_events.iter().any(|event| matches!(event,
             SimSoundEvent::VocAt { sound_id, audible_to: Some(houses), .. }
                 if sound_id.name_in(&f.rules) == "MIGMissionAborted" && *houses == [house, house]
         )),
-        "a target death plays the abort voice"
+        "target death cancels the sortie silently without playing the abort voice"
     );
     for &plane in m.aircraft() {
         assert_eq!(f.sim.substrate.entities.attack_target_of(plane), None);

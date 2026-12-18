@@ -1574,6 +1574,21 @@ impl TriggerRuntime {
             self.replace_trigger_tag_attachment(TagAttachment::Object(target), tag);
         }
     }
+
+    /// Unconditionally moves an attached trigger tag from one object to
+    /// another (for example when a vehicle deploys into a building or a
+    /// building undeploys back into a vehicle). Attaches to `target` before
+    /// detaching `source` so the tag's live reference count never drops to
+    /// zero transiently.
+    pub(crate) fn move_object_tag(&mut self, source: u64, target: u64) {
+        if source == target {
+            return;
+        }
+        if let Some(tag) = self.object_tag(source) {
+            self.replace_trigger_tag_attachment(TagAttachment::Object(target), Some(tag));
+            self.replace_trigger_tag_attachment(TagAttachment::Object(source), None);
+        }
+    }
 }
 
 fn validate_live_registry<T>(

@@ -220,6 +220,7 @@ fn entry_action_with(
         modifier,
         force_move_key,
     );
+    let force_fire = modifier == OrderModifier::ForceFire;
     let (base, moves) = match key {
         Some(ObjectKeyAction::ToggleSelect | ObjectKeyAction::GuardArea) => return None,
         Some(ObjectKeyAction::Move) => (EntryBaseAction::Other, true),
@@ -230,15 +231,15 @@ fn entry_action_with(
             rules,
             actor_id,
             &TargetKind::Entity(target_id),
-            modifier == OrderModifier::ForceFire,
+            force_fire,
             overlay_registry,
         ) {
             AttackAction::Select => (EntryBaseAction::Select, false),
-            AttackAction::Attack => return None,
+            AttackAction::Attack => (EntryBaseAction::Attack, false),
             action => (EntryBaseAction::Other, action == AttackAction::Move),
         },
     };
-    if moves
+    let deployed_deployer_moves = moves
         && sim.entities().get(actor_id).is_some_and(|actor| {
             actor.category() == EntityCategory::Infantry
                 && control.can_order(actor.owner())
@@ -247,11 +248,16 @@ fn entry_action_with(
                     .interner()
                     .object_type(actor.type_ref(), rules)
                     .is_some_and(|object| object.deployer)
-        })
-    {
-        return None;
-    }
-    sim.entry_click_action_with(control, actor_id, target_id, base, rules)
+        });
+    sim.entry_click_action_with_modifiers(
+        control,
+        actor_id,
+        target_id,
+        base,
+        force_fire,
+        deployed_deployer_moves,
+        rules,
+    )
 }
 
 /// The selected objects whose action over a friendly object is Enter, Grind
@@ -363,8 +369,8 @@ pub(super) fn entry_orders(
     consumed.then_some(orders)
 }
 
-/// Ares 3.0 `10049690` (hook `0x51E7BF`): whether `actor` captures the
-/// vehicle `target`, for the cursor and the click alike, while Ares plays.
+/// Whether `actor` captures the vehicle `target` under either Ares vehicle
+/// capture rules or stock `VehicleThief=yes` rules, shared by cursor and click.
 pub(in crate::app::input) fn vehicle_capture_action(
     sim: &crate::sim::world::Simulation,
     control: &ControlProjection<'_>,
@@ -374,8 +380,41 @@ pub(in crate::app::input) fn vehicle_capture_action(
     modifier: OrderModifier,
     force_move_key: bool,
 ) -> bool {
-    // Shift and the admitted Ctrl+Alt GuardArea return before51E7A6.
-    rules.ares()
+    if matches!(
+        object_key_action_with(
+            sim,
+            control,
+            rules,
+            actor,
+            target,
+            Some(target),
+            modifier,
+            force_move_key
+        ),
+        Some(ObjectKeyAction::ToggleSelect | ObjectKeyAction::GuardArea)
+    ) {
+        return false;
+    }
+    if rules.ares() {
+        sim.ares_vehicle_capture_action(control, actor, target, rules)
+    } else {
+        sim.stock_vehicle_thief_action(control, actor, target, rules)
+            == Some(crate::sim::world::StockVehicleThiefAction::Capture)
+    }
+}
+
+/// Whether a stock `VehicleThief=yes` infantryman refuses capture with a plain
+/// select action over a train or truce-protected harvester.
+pub(in crate::app::input) fn stock_vehicle_thief_selects(
+    sim: &crate::sim::world::Simulation,
+    control: &ControlProjection<'_>,
+    rules: &crate::rules::ruleset::RuleSet,
+    actor: u64,
+    target: u64,
+    modifier: OrderModifier,
+    force_move_key: bool,
+) -> bool {
+    !rules.ares()
         && !matches!(
             object_key_action_with(
                 sim,
@@ -389,7 +428,8 @@ pub(in crate::app::input) fn vehicle_capture_action(
             ),
             Some(ObjectKeyAction::ToggleSelect | ObjectKeyAction::GuardArea)
         )
-        && sim.ares_vehicle_capture_action(control, actor, target, rules)
+        && sim.stock_vehicle_thief_action(control, actor, target, rules)
+            == Some(crate::sim::world::StockVehicleThiefAction::Select)
 }
 
 /// Engineer object actions before event enqueue. No duplicate geometry query.

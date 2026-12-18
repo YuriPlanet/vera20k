@@ -31,6 +31,7 @@ use crate::sim::world::ControlProjection;
 /// repair_rows; Unit738890 converts Repair29 to the ordinary Attack mission.
 /// The self gate and DetermineAction read `current_objects`, the whole
 /// selection; only `receivers` (`click_order_receivers`) get orders.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn unit_repair_branch_orders(
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
@@ -50,6 +51,31 @@ pub(super) fn unit_repair_branch_orders(
         select_fallback: false,
         selects: false,
     };
+    // A player-controlled healer vehicle clicking itself while carrying a
+    // detonable bomb answers Select instead of detonating.
+    if current_objects == [target.stable_id]
+        && sim
+            .entities()
+            .get(target.stable_id)
+            .is_some_and(|entity| entity.category() == EntityCategory::Unit)
+        && super::self_detonates(sim, rules, current_objects, target.stable_id)
+    {
+        let control = sim.control_projection();
+        if healer_object_action_with(
+            sim,
+            &control,
+            rules,
+            target.stable_id,
+            target.stable_id,
+            issuing_house,
+            OrderModifier::Normal,
+            force_move_key,
+        ) == Some(HealerAction::Unit(UnitRepairAction::Select))
+        {
+            output.selects = true;
+            return output;
+        }
+    }
     if modifier == OrderModifier::Shift
         || current_objects == [target.stable_id]
         || target.kind == HoverTargetKind::HiddenEnemy

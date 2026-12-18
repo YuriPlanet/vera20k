@@ -1184,8 +1184,12 @@ pub(super) fn capability_cursor_for_hover(
     {
         return CursorFeedbackKind::Enter;
     }
-    // Techno's key rungs ([`super::context_order::object_key_action`]):
-    // Shift answers ToggleSelect before every class row.
+    // Attached-bomb self-detonation precedes Shift toggle-select across all
+    // unit, infantry, aircraft, and structure categories; Engineer disarm,
+    // healer infantry self-guard, and healer vehicle self-select override it.
+    let detonates = rules.is_some_and(|rules| {
+        super::context_order::self_detonates(sim, rules, selected, hover.stable_id)
+    });
     let key_action = rules.and_then(|rules| {
         super::context_order::object_key_action(
             sim,
@@ -1197,7 +1201,7 @@ pub(super) fn capability_cursor_for_hover(
             force_move_key,
         )
     });
-    if key_action == Some(super::context_order::ObjectKeyAction::ToggleSelect) {
+    if key_action == Some(super::context_order::ObjectKeyAction::ToggleSelect) && !detonates {
         return CursorFeedbackKind::Select;
     }
 
@@ -1212,6 +1216,7 @@ pub(super) fn capability_cursor_for_hover(
         viewer,
         modifier,
         force_move_key,
+        detonates,
         overrides,
     ) {
         return kind;
@@ -1254,9 +1259,7 @@ pub(super) fn capability_cursor_for_hover(
         return CursorFeedbackKind::GuardArea;
     }
 
-    if let Some(rules) = rules
-        && super::context_order::self_detonates(sim, rules, selected, hover.stable_id)
-    {
+    if detonates {
         return CursorFeedbackKind::Detonate;
     }
 
@@ -1376,6 +1379,26 @@ pub(super) fn capability_cursor_for_hover(
             };
         }
 
+        let is_infantry = sel_entity.category() == EntityCategory::Infantry;
+
+        // 4b. Infantry garrison precedes vehicle theft, hospital, armory,
+        //     transport, and grinder entry actions.
+        if is_infantry
+            && rules.is_some_and(|rules| {
+                super::context_order::infantry_garrisons(
+                    sim,
+                    rules,
+                    best_id,
+                    hover.stable_id,
+                    modifier,
+                    force_move_key,
+                )
+            })
+        {
+            overrides.note_capture();
+            return CursorFeedbackKind::Enter;
+        }
+
         if rules.is_some_and(|rules| {
             super::context_order::vehicle_capture_action(
                 sim,
@@ -1387,14 +1410,28 @@ pub(super) fn capability_cursor_for_hover(
                 force_move_key,
             )
         }) {
-            // Ares 10049690 (hook 0x51E7BF): Capture with TakeVehicle
-            // (0x5C), whose default copies Enter's descriptor.
-            overrides.set_cursor(
-                crate::rules::ares_mouse_cursor::index::TAKE_VEHICLE,
-                super::ares_cursor::action::CAPTURE,
-            );
+            if rules.is_some_and(|rules| rules.ares()) {
+                overrides.set_cursor(
+                    crate::rules::ares_mouse_cursor::index::TAKE_VEHICLE,
+                    super::ares_cursor::action::CAPTURE,
+                );
+            }
             overrides.note_capture();
             return CursorFeedbackKind::Enter;
+        }
+
+        if rules.is_some_and(|rules| {
+            super::context_order::stock_vehicle_thief_selects(
+                sim,
+                &control,
+                rules,
+                best_id,
+                hover.stable_id,
+                modifier,
+                force_move_key,
+            )
+        }) {
+            return CursorFeedbackKind::Select;
         }
 
         // 5. Entry: a Unit's Select over a friendly building it may enter
@@ -1423,26 +1460,6 @@ pub(super) fn capability_cursor_for_hover(
                 crate::sim::world::EntryClickAction::Tote => CursorFeedbackKind::Tote,
                 crate::sim::world::EntryClickAction::Nothing => CursorFeedbackKind::Default,
             };
-        }
-
-        let is_infantry = sel_entity.category() == EntityCategory::Infantry;
-
-        // 6. Infantry's garrison arm, shared with the click.
-        if is_infantry
-            && rules.is_some_and(|rules| {
-                super::context_order::infantry_garrisons(
-                    sim,
-                    rules,
-                    best_id,
-                    hover.stable_id,
-                    modifier,
-                    force_move_key,
-                )
-            })
-        {
-            // Infantry51E3B0's occupy arm answers Capture (9).
-            overrides.note_capture();
-            return CursorFeedbackKind::Enter;
         }
 
         if key_action == Some(super::context_order::ObjectKeyAction::GuardArea) {
@@ -1793,16 +1810,31 @@ fn unit_repair_feedback(
     issuing_house: Option<crate::sim::intern::InternedId>,
     modifier: super::context_order::OrderModifier,
     force_move_key: bool,
+    detonates: bool,
     overrides: &mut super::ares_cursor::CursorOverrides,
 ) -> Option<CursorFeedbackKind> {
     use super::context_order::HealerAction;
     use crate::sim::world::{InfantryHealAction, UnitRepairAction};
-    if selected == [hover.stable_id] || hover.kind == HoverTargetKind::HiddenEnemy {
+    let self_unit_detonate = detonates
+        && selected == [hover.stable_id]
+        && best_id == Some(hover.stable_id)
+        && sim
+            .entities()
+            .get(hover.stable_id)
+            .is_some_and(|entity| entity.category() == crate::map::entities::EntityCategory::Unit);
+    if (selected == [hover.stable_id] && !self_unit_detonate)
+        || hover.kind == HoverTargetKind::HiddenEnemy
+    {
         return None;
     }
     let id = best_id?;
     let rules = rules?;
     let house = issuing_house?;
+    let effective_modifier = if self_unit_detonate {
+        super::context_order::OrderModifier::Normal
+    } else {
+        modifier
+    };
     let heal_cursor = |organic: bool| {
         if organic {
             crate::rules::ares_mouse_cursor::index::INFANTRY_HEAL
@@ -1817,7 +1849,7 @@ fn unit_repair_feedback(
             id,
             hover.stable_id,
             house,
-            modifier,
+            effective_modifier,
             force_move_key,
         )? {
             HealerAction::Unit(UnitRepairAction::Repair) => {

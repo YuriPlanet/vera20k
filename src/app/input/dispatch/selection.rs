@@ -345,6 +345,16 @@ pub fn apply_selection_mutation(
     mutation: SelectionMutation,
     voice_policy: SelectionVoicePolicy,
 ) -> bool {
+    apply_selection_mutation_with_beacon_policy(ctx, sounds, mutation, voice_policy, true)
+}
+
+fn apply_selection_mutation_with_beacon_policy(
+    ctx: &mut SelectionCtx<'_>,
+    sounds: &mut UiSounds,
+    mutation: SelectionMutation,
+    voice_policy: SelectionVoicePolicy,
+    clear_beacons: bool,
+) -> bool {
     if !mutation.clear && mutation.deselect.is_empty() && mutation.select.is_empty() {
         return false;
     }
@@ -393,8 +403,9 @@ pub fn apply_selection_mutation(
             .simulation
             .flash_selected_for_current_player(&successful_adds, &runtime.resources.rules);
     }
-    if unselected_all {
-        // Unselect_All's tail, BeaconManager ClearSelection (0x0048DCB8).
+    if unselected_all && clear_beacons {
+        // Ordinary unselect also clears beacon selection; planning-mode frame
+        // passes clear only unit selection and keep selected beacons intact.
         ctx.beacons.clear_selection();
     }
 
@@ -648,6 +659,20 @@ pub fn queue_selection_snapshot_command(
 
 pub fn unselect_all(ctx: &mut SelectionCtx<'_>, sounds: &mut UiSounds) {
     queue_selection_snapshot_command(ctx, sounds, Vec::new(), false);
+}
+
+/// Deselect all selected objects without clearing any selected tactical beacon.
+pub fn unselect_all_keeping_beacons(ctx: &mut SelectionCtx<'_>, sounds: &mut UiSounds) {
+    apply_selection_mutation_with_beacon_policy(
+        ctx,
+        sounds,
+        SelectionMutation {
+            clear: true,
+            ..Default::default()
+        },
+        ORDINARY_SELECTION_VOICE_POLICY,
+        false,
+    );
 }
 
 /// Apply the selection caller's action-line policy.

@@ -77,6 +77,7 @@ pub(crate) fn begin_drive_for_teleporter(entity: &mut GameEntity, binary_frame: 
 /// chain.
 pub(crate) fn piggyback_end_admitted(entity: &GameEntity) -> bool {
     drive_end_admitted(entity)
+        || ship_end_admitted(entity)
         || teleport_end_admitted(entity)
         || jumpjet_end_admitted(entity)
         || (!entity.lift().swap_active()
@@ -127,6 +128,15 @@ fn drive_end_admitted(entity: &GameEntity) -> bool {
         locomotor.active_kind() == LocomotorKind::Drive
             && locomotor.piggyback().is_some()
             && locomotor.drive_end_permitted()
+    }) && super::motion_query::is_moving(entity) != Some(true)
+        && !entity.lift().swap_active()
+}
+
+fn ship_end_admitted(entity: &GameEntity) -> bool {
+    entity.locomotor.as_ref().is_some_and(|locomotor| {
+        locomotor.active_kind() == LocomotorKind::Ship
+            && locomotor.piggyback().is_some()
+            && locomotor.ship_end_permitted()
     }) && super::motion_query::is_moving(entity) != Some(true)
         && !entity.lift().swap_active()
 }

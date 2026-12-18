@@ -1839,38 +1839,51 @@ fn mouse_scroll_step(
     let sw = renderer.render_width(screen) as f32;
     let sh = renderer.render_height(screen) as f32;
 
-    // RESIDUAL: UpdateMouseScrolling (0x00692F30) also returns at 0x00692F7F
-    // while PlanMgr's hover test 0x0063AB60 finds a planning node under the
-    // mouse, so a node in the one-pixel edge band holds the view; VERA scrolls.
-    // gamemd's edge scroll early-returns while any tactical mouse button holds
-    // the capture, so the map is frozen for the whole of a band-box or
-    // right-drag gesture. The minimap-drag inhibit is VERA-internal: gamemd's
-    // minimap re-centres only on press, while this flag owns the gesture here.
+    // Edge scrolling pauses while hovering a planning mode node, while any
+    // tactical mouse button holds capture (band-box or right-drag pan), while
+    // dragging the minimap or cheat panel, or while touch owns the pointer.
+    // When the OS pointer leaves the client window unconfined, feed a centered
+    // point so active edge scrolling stops and any existing coast decays cleanly.
     if !input.tactical_mouse().is_captured()
         && !input.minimap_press_active()
         && !touch_owns_pointer(input)
         && !world.cheat_panel_dragging
     {
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            world.sim_runtime.rules(),
+        );
+        if crate::app::input::planning_mode::hover_node(
+            platform,
+            renderer,
+            screen,
+            input,
+            world.sim_runtime,
+            world.sidebar_layout_spec,
+            rules,
+            settings,
+        )
+        .is_some()
+        {
+            return (0.0, 0.0);
+        }
+        let pointer_in_window = platform.pointer.in_client() || platform.pointer.held();
+        let effective_cursor =
+            effective_edge_scroll_cursor(pointer_in_window, input.cursor_position(), sw, sh);
         let scroll_rate = world.scroll_rate;
-        let active_direction = edge_scroll_intent((input.cursor_x(), input.cursor_y()), sw as i32, sh as i32);
+        let active_direction = edge_scroll_intent(effective_cursor, sw as i32, sh as i32);
         let requested_direction =
             active_direction.or_else(|| input.edge_scroll().coasting_direction());
         let movement_allowed = requested_direction.is_none_or(|direction| {
             camera_scroll_direction_allowed(platform, input, world, settings, direction, sw, sh)
         });
-        let scroll_multiplier = crate::app::shell_rules::active_rules(
-            rules_source,
-            shell_rules,
-            world.sim_runtime.rules(),
-        )
-        .map_or(DEFAULT_SCROLL_MULTIPLIER, |rules| {
-            rules.general.scroll_multiplier
-        });
-        let cursor = input.cursor_position();
+        let scroll_multiplier =
+            rules.map_or(DEFAULT_SCROLL_MULTIPLIER, |rules| rules.general.scroll_multiplier);
         let right_held = input.tactical_mouse().right_held();
         let (dx, dy) = edge_scroll_step_with_context(
             input.edge_scroll_mut(),
-            cursor,
+            effective_cursor,
             sw as i32,
             sh as i32,
             scroll_rate,
@@ -3491,11 +3504,46 @@ pub fn touch_owns_pointer(input: &crate::app::input::state::MatchInputState) -> 
     input.cursor_from_touch() || input.touch_mapper().pan_active()
 }
 
-/// Active edge intent plus whether the tactical clamp removes all requested
-/// components. Cursor feedback and motion both use this exact probe.
-/// RESIDUAL: native also shows the coast direction's arrow while the view
-/// coasts off the edge (0x00692D52 reaches the cursor calls at 0x00692DFF and
-/// 0x00692E0F); VERA shows it only at the edge, a fraction of a second less.
+/// Cursor coordinates fed to edge-scroll stepping: centered when an unconfined
+/// OS pointer has left the client window so active edge motion stops and any
+/// existing coast decays cleanly.
+fn effective_edge_scroll_cursor(
+    pointer_in_window: bool,
+    cursor: (f32, f32),
+    sw: f32,
+    sh: f32,
+) -> (f32, f32) {
+    if pointer_in_window {
+        cursor
+    } else {
+        (sw * 0.5, sh * 0.5)
+    }
+}
+
+/// Direction shown by the edge-scroll cursor arrow before tactical border
+/// clamping, including coast decay while inside the window and suppressing
+/// feedback when outside the window, under touch/drag, or over a planning node.
+#[allow(clippy::too_many_arguments)]
+fn edge_scroll_cursor_direction(
+    pointer_in_window: bool,
+    touch_owned: bool,
+    cheat_panel_dragging: bool,
+    planning_hovered: bool,
+    cursor: (f32, f32),
+    sw: i32,
+    sh: i32,
+    edge_scroll: &EdgeScrollState,
+) -> Option<ScrollDir> {
+    if !pointer_in_window || touch_owned || cheat_panel_dragging || planning_hovered {
+        return None;
+    }
+    edge_scroll_intent(cursor, sw, sh).or_else(|| edge_scroll.coasting_direction())
+}
+
+/// Active edge or coast-decay scroll intent plus whether the tactical clamp
+/// removes all requested components. Cursor feedback and motion share this
+/// probe, keeping the directional arrow visible while inertia coasts down and
+/// suppressing it when the pointer leaves the window or hovers a planning node.
 pub fn edge_scroll_cursor_state(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -3506,12 +3554,30 @@ pub fn edge_scroll_cursor_state(
 ) -> Option<(ScrollDir, bool)> {
     // The band is inhibited for motion (`poll_mouse_scroll`), so it must not
     // light its arrow either.
-    if touch_owns_pointer(input) || world.cheat_panel_dragging {
-        return None;
-    }
+    let pointer_in_window = platform.pointer.in_client() || platform.pointer.held();
+    let planning_hovered = crate::app::input::planning_mode::hover_node(
+        platform,
+        renderer,
+        screen,
+        input,
+        world.sim_runtime,
+        world.sidebar_layout_spec,
+        world.sim_runtime.rules(),
+        settings,
+    )
+    .is_some();
     let sw = renderer.render_width(screen) as f32;
     let sh = renderer.render_height(screen) as f32;
-    let direction = edge_scroll_intent((input.cursor_x(), input.cursor_y()), sw as i32, sh as i32)?;
+    let direction = edge_scroll_cursor_direction(
+        pointer_in_window,
+        touch_owns_pointer(input),
+        world.cheat_panel_dragging,
+        planning_hovered,
+        (input.cursor_x(), input.cursor_y()),
+        sw as i32,
+        sh as i32,
+        input.edge_scroll(),
+    )?;
     Some((
         direction,
         !camera_scroll_direction_allowed(platform, input, world, settings, direction, sw, sh),
@@ -4377,5 +4443,65 @@ fn watcher_catch_up_slice_preserves_arrow_scroll_and_wheel_zoom() {
         input.zoom_level() > initial_zoom + 0.1,
         "wheel zoom must advance promptly during catch-up slice (start={initial_zoom}, now={})",
         input.zoom_level()
+    );
+}
+
+#[cfg(all(test, tests_app_input_a_c))]
+#[test]
+fn windowed_edge_scroll_stops_outside_client_and_keeps_coast_arrow() {
+    let mut edge = EdgeScrollState::default();
+    let (sw, sh) = (800, 600);
+
+    // Unconfined pointer left the window while parked at x=0: centered feed
+    // yields zero motion and no directional arrow.
+    let outside_cursor = effective_edge_scroll_cursor(false, (0.0, 300.0), sw as f32, sh as f32);
+    assert_eq!(
+        edge_scroll_cursor_direction(false, false, false, false, (0.0, 300.0), sw, sh, &edge),
+        None
+    );
+    let delta = edge_scroll_step_with_context(
+        &mut edge,
+        outside_cursor,
+        sw,
+        sh,
+        3,
+        DEFAULT_SCROLL_MULTIPLIER,
+        false,
+        true,
+        0,
+    );
+    assert_eq!(delta, (0.0, 0.0));
+
+    // Re-enter at the left edge to build inertia, then move inward: directional
+    // arrow remains visible while inertia coasts down.
+    for step in 0..4u32 {
+        let cursor = effective_edge_scroll_cursor(true, (0.0, 300.0), sw as f32, sh as f32);
+        let _ = edge_scroll_step_with_context(
+            &mut edge,
+            cursor,
+            sw,
+            sh,
+            3,
+            DEFAULT_SCROLL_MULTIPLIER,
+            false,
+            true,
+            step * 80,
+        );
+    }
+    assert_eq!(edge.coasting_direction(), Some(ScrollDir::W));
+    assert_eq!(
+        edge_scroll_cursor_direction(true, false, false, false, (400.0, 300.0), sw, sh, &edge),
+        Some(ScrollDir::W),
+        "directional scroll arrow must remain visible during inertia coast decay"
+    );
+
+    // Hovering a planning node or leaving the client window suppresses the arrow.
+    assert_eq!(
+        edge_scroll_cursor_direction(true, false, false, true, (0.0, 300.0), sw, sh, &edge),
+        None
+    );
+    assert_eq!(
+        edge_scroll_cursor_direction(false, false, false, false, (400.0, 300.0), sw, sh, &edge),
+        None
     );
 }

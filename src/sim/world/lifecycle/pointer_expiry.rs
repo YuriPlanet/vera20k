@@ -1016,10 +1016,6 @@ impl Simulation {
         // Conceal's already-limbo return never reaches it.
         Self::remove_build_const_from_owner(&self.substrate, &mut self.houses, expired_id);
         Self::remove_house_base_membership(&self.substrate, &mut self.houses, expired_id);
-        // `TechnoClass::PointerExpired @ 0x0070785F..0x0070792A` (and the
-        // death arm of `ReceiveDamage @ 0x0070206A`): both halves of a drain
-        // link drop when either object expires.
-        self.clear_drain_links_on_expiry(expired_id, context.rules);
         self.broadcast_pointer_expired(expired_id, PointerExpiryControl::Uninit, context);
     }
 
@@ -1318,6 +1314,9 @@ impl Simulation {
         control: PointerExpiryControl,
         mut context: UninitContext<'_>,
     ) {
+        // Both halves of an active drain link drop whenever either side detaches
+        // (including cloaking/limbo) or expires permanently.
+        self.clear_drain_links_on_expiry(expired_id, context.rules);
         // VERA-only: a batched target scan holds its pick across the turns
         // before its scanner's as a TarCom does (`techno_ai::scan_batch`).
         release_batched_scan_pick(&mut self.scan_batch, expired_id);

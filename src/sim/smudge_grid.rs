@@ -175,6 +175,27 @@ impl SmudgeGrid {
         self.objects.iter().map(|(&id, object)| (id, object))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn insert_object_for_test(
+        &mut self,
+        stable_id: u64,
+        type_id: u16,
+        location: SimCoord,
+    ) -> u64 {
+        self.objects.insert(
+            stable_id,
+            SmudgeObject {
+                stable_id,
+                native_unique_id: 0,
+                type_id,
+                location,
+                object_alive: true,
+                in_limbo: false,
+            },
+        );
+        stable_id
+    }
+
     pub(crate) fn object(&self, id: u64) -> Option<&SmudgeObject> {
         self.objects.get(&id)
     }

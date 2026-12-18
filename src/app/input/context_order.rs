@@ -165,6 +165,7 @@ use entry::garrison_entry_orders;
 pub(super) use entry::hovered_entry_action;
 pub(super) use entry::infantry_garrisons;
 use entry::infantry_garrisons_with;
+pub(super) use entry::stock_vehicle_thief_selects;
 pub(super) use entry::vehicle_capture_action;
 pub use formation::formation_unit_count;
 use formation::locked_move_cells;
