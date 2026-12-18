@@ -112,6 +112,8 @@ fn production_scenario_mode_reads_stay_behind_admission() {
         "sim/combat/base_defense_response.rs",
         "sim/combat/greatest_threat.rs",
         "sim/combat/world_fire.rs",
+        "sim/combat/world_fire/admission_phases.rs",
+        "sim/combat/world_fire/shot_phases.rs",
         "sim/crates/pickup.rs",
         "sim/crates/runtime.rs",
         "sim/house_strategy.rs",
@@ -666,7 +668,7 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/cloak_disguise.rs", 2),
                 ("sim/combat/aircraft_release.rs", 1),
                 ("sim/combat/world_fire.rs", 1),
-                ("sim/combat/world_receiver.rs", 1),
+                ("sim/combat/world_receiver/entity_phases.rs", 1),
                 // Campaign Money crates pay PlayerPtr (0x004824B0): mode 0 only.
                 ("sim/crates/pickup.rs", 1),
                 ("sim/flashing.rs", 1),
@@ -798,7 +800,8 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/combat/parasite.rs", 3),
                 ("sim/combat/receiver_death.rs", 1),
                 ("sim/combat/techno_death.rs", 2),
-                ("sim/combat/world_receiver.rs", 2),
+                ("sim/combat/world_receiver.rs", 1),
+                ("sim/combat/world_receiver/entity_phases.rs", 1),
                 // Campaign Money crates (0x004824A7): mode 0 only, where it
                 // reads the House's own control flags.
                 ("sim/crates/pickup.rs", 2),
@@ -1783,9 +1786,9 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed reduces this count.
 /// Review growth separately from the per-function ownership checks.
-const KNOT_COUNT: usize = 470;
+const KNOT_COUNT: usize = 442;
 /// Reference count for the less frequent operations in COLD_WORLD_ORCHESTRATORS.
-const COLD_KNOT_COUNT: usize = 132;
+const COLD_KNOT_COUNT: usize = 131;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a

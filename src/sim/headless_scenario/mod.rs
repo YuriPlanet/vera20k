@@ -1809,7 +1809,7 @@ mod retail_construction_tests {
             [ordinary_id, alias_id]
         );
         let warhead_ref = loaded.intern("HE");
-        loaded.commit_direct_terrain_damage_receiver(
+        loaded.commit_direct_damage_receiver(
             rules,
             Some(rules.overlay_registry()),
             crate::sim::combat::TerrainDamageEvent {
@@ -1821,8 +1821,8 @@ mod retail_construction_tests {
                 distance_leptons: 0,
                 warhead_ref,
                 near_center_ic_isolation_eligible: false,
+                ignore_defenses: true,
             },
-            true,
             &mut Default::default(),
         );
         assert_eq!(

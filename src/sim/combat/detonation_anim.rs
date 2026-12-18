@@ -1257,7 +1257,7 @@ mod phobos_enhancement_tests {
         )
         .with_installed_weapon(Some(sim.interner.intern("Gun")))
         .with_source_house(sim.interner.get("Russians"));
-        sim.commit_logic_projectile_detonations(
+        sim.commit_projectile_detonations(
             rules,
             None,
             &[crate::sim::projectile::ProjectileDetonation {

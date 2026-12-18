@@ -996,6 +996,7 @@ impl Simulation {
                         distance_leptons: 0,
                         warhead_ref,
                         near_center_ic_isolation_eligible: false,
+                        ignore_defenses: false,
                     });
                     self.commit_noncombat_aoe_receivers(rules, registry, &[tree], effects);
                 }

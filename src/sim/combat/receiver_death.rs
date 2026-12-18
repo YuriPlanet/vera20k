@@ -7,6 +7,9 @@ use super::*;
 use crate::sim::ares_rubble::ares_destroy_into_rubble;
 use crate::sim::ares_tiberium::ares_spill_tiberium;
 use crate::sim::ares_tiberium::ares_tiberium_remains;
+use crate::sim::attach_effect::{
+    attach_effect_death_detonations, attach_effect_revenge_detonations,
+};
 use crate::sim::combat::unit_damage_response::drop_unit_cargo_crate;
 use crate::sim::world::begin_ship_sinking;
 
@@ -78,10 +81,17 @@ pub(crate) fn handle_death(
             // before the native death arm frees slaves and before the death
             // weapon.
             if callbacks_enabled(&world.receiver_fixture) {
-                world.apply_attach_effect_death_weapons(
+                let detonations = attach_effect_death_detonations(
+                    &world.substrate.entities,
+                    &mut world.interner,
+                    world.map.resolved_terrain.as_ref(),
                     dead_id,
                     rules,
+                );
+                world.commit_projectile_detonations(
+                    rules,
                     overlay_registry,
+                    &detonations,
                     run.effects(),
                 );
             }
@@ -340,11 +350,20 @@ pub(crate) fn handle_death(
                 && let Some(attacker_id) =
                     killing_attacker(&world.substrate.entities, damage_events, dead_id)
             {
-                world.apply_attach_effect_revenge_weapons(
+                let detonations = attach_effect_revenge_detonations(
+                    &world.substrate.entities,
+                    &mut world.interner,
+                    &world.houses,
+                    &world.house_alliances,
+                    world.map.resolved_terrain.as_ref(),
                     dead_id,
                     attacker_id,
                     rules,
+                );
+                world.commit_projectile_detonations(
+                    rules,
                     overlay_registry,
+                    &detonations,
                     run.effects(),
                 );
             }
@@ -672,7 +691,7 @@ fn finish_concrete_death(
 
     // InfantryClass::ReceiveDamage reads the killing call's InfDeath off its
     // warhead argument with no null test (`0x00518362..0x00518369`).
-    // commit_entities hands every production kill that call's record, whose
+    // commit_entity hands every production kill that call's record, whose
     // warhead its receiver resolved (a record it cannot resolve does no
     // damage). Only a receiver fixture without one falls back, to the
     // constructor's InfDeath.

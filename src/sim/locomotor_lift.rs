@@ -61,6 +61,7 @@ use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::combat_aoe::AreaDamageReceiver;
+use crate::sim::combat::parasite::ParasiteRelease;
 use crate::sim::combat::{
     EntityDamageEvent, KillCallback, KillSource, ReceiverCallFlags, TerrainDamageEvent,
 };
@@ -284,7 +285,7 @@ impl Simulation {
                 })
             });
         if let Some(eater) = naval_eater {
-            self.parasite_exit_unit(eater, rules, effects);
+            self.parasite_release(eater, ParasiteRelease::Exit, rules, effects);
         }
         let Some(entity) = self.substrate.entities.get(target) else {
             return;
@@ -996,6 +997,7 @@ fn dropped_crush_damage(
                 distance_leptons: 0,
                 warhead_ref: warhead,
                 near_center_ic_isolation_eligible: false,
+                ignore_defenses: false,
             })
         }
     };

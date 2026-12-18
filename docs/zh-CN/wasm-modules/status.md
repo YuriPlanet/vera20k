@@ -196,7 +196,7 @@ RFC 0001 第 6i 节的读取面（声明和命令是单独的工作）：
 
 - `on_decide` 中的结果区（`crates/wasm-ext/abi/src/decide.rs` 的 `ResultArea`、`ProjectileSpec`、`PathSpec`、`ProjectileStep`；SDK 视图 `FireDecision`、`LaunchDecision`、`ProjectileFrameDecision`）。
 - `Fire` 决策形式，射击计划：`src/sim/combat/fire_plan.rs`，在 `BulletClass::Fire`（`0x006FF014`）之前的 `world_fire::emit_admitted_fire` 中询问。
-- `Launch` 和 `ProjectileFrame`、抛射体引用和属性（7.4）、每个抛射体的模块数据和路径：`src/sim/ext_state/projectiles.rs`；`ProjectileStore::reaches_candidate_step`、`src/sim/projectile.rs` 中的 `ModuleMotion`；从 `combat::projectile_delivery::admit_bullet` 和 `Simulation::visit_logic_bullet` 询问。测试 `ext_modules_flight_tests.rs`。
+- `Launch` 和 `ProjectileFrame`、抛射体引用和属性（7.4）、每个抛射体的模块数据和路径：`src/sim/ext_state/projectiles.rs`；`ProjectileStore::reaches_candidate_step`、`src/sim/projectile.rs` 中的 `ModuleMotion`；从 `combat::projectile_delivery::admit_fired_bullet` 和 `Simulation::visit_logic_bullet` 询问。测试 `ext_modules_flight_tests.rs`。
 - `FatalDamage` 决策形式，死亡计划：`src/sim/combat/death_plan.rs`，在 `world_receiver::handle_death` 入口读取；测试 `ext_modules_death_tests.rs`。第 6 位是 Ares 的 TiberiumRemains（引擎没有残骸对象）：死亡分支只按计划放置残骸（`Simulation::ares_leaves_tiberium_remains` 是其原生值）；其往返在 `death_plan.rs` 中测试（测试台没有 Ares 场景）。
 - `IdleMission`：`src/sim/ext_state/unit_ai.rs`（`HarvestCell` 在 `control.rs`，其测试与 idle 一起）；6i 声明漏掉的电脑任务分支已门控（`claims.rs` 模块文档）；测试 `ext_modules_unit_ai_tests.rs`。
 - `MissionStep`（MIS-S3..S6，preview），步兵和载具的 Guard、Sticky、Area Guard、Hunt 和 Attack 主体的结果：结果区中的 `MissionStepResult`（目标、目的地、要排队的任务、延迟），在主体之后、`MissionClass::AI` 的队列和计时器写入（`0x005B3060`）之前，于 `mission_handlers::dispatch_foot_mission` 中询问，并通过类 setter 在 `src/sim/ext_state/unit_ai.rs` 中应用。主体先完整运行，因此其场景抽取不变（列表 4.4）；它做的其他事（射击、部署、空闲时排队的任务）保留。没有存档状态。SDK `MissionStepDecision`；测试 `ext_modules_unit_ai_tests.rs`。

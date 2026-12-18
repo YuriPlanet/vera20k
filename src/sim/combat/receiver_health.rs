@@ -23,7 +23,7 @@ pub(super) struct ReceiverHealthCommit {
     pub(super) fatal_category: EntityCategory,
     pub(super) positive_postlude: Option<(i32, bool, bool)>,
     pub(super) synchronous_retaliation: bool,
-    pub(super) smoke_maintenance: Option<(EntityCategory, damage::DamageState)>,
+    pub(super) smoke_maintenance: Option<damage::DamageState>,
     pub(super) healing_only: bool,
     pub(super) latch_hostile_hit: bool,
     pub(super) uncloak_after_damage: bool,
@@ -424,7 +424,7 @@ fn techno_tail(
         event.source_house.or(body.source_owner),
     );
     commit.latch_hostile_hit = survivor && hostile;
-    commit.smoke_maintenance = survivor.then_some((category, state));
+    commit.smoke_maintenance = survivor.then_some(state);
     commit.synchronous_retaliation = event.damage >= 0 && survivor;
     commit.healing_only = body.packet < 0 && !commit.entered_techno_death;
     if body.packet > 0 {
@@ -649,11 +649,10 @@ pub(super) fn commit_receiver_health(
                         let source = kill_source(&world.substrate.entities, event);
                         // The lethal warhead for a Wasm module `Killed` record.
                         let warhead = module_warhead(&world.interner, rules, event);
-                        world.record_the_kill_by_warhead(
+                        world.record_the_kill(
                             target_id,
                             source,
-                            super::KillCallback::Terminal,
-                            warhead,
+                            super::KillCallback::Settled { warhead },
                             context,
                         );
                     }
