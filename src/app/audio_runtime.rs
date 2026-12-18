@@ -31,11 +31,29 @@ impl ThemeMusicOutput for MusicPlayer {
     }
 }
 
-/// Whether the score should sound. It follows the speaker, and stops while a
-/// dashboard plays this mix: a broadcast keeps the match's effects and EVA, and
-/// retail's soundtrack is the one part a streamer cannot carry.
-fn score_output_active(speaker_audible: bool, browser_listening: bool) -> bool {
-    speaker_audible && !browser_listening
+/// Whether the score should sound. When the music player rides the shared
+/// tapped output, it follows the speaker gate and stops while a dashboard plays
+/// this mix so retail's soundtrack never rides the broadcast. An untapped
+/// fallback sink (or browser build) cannot feed the dashboard, so it follows
+/// window focus directly.
+fn score_output_active(
+    uses_tap: bool,
+    window_active: bool,
+    speaker_audible: bool,
+    browser_listening: bool,
+) -> bool {
+    if uses_tap {
+        speaker_audible && !browser_listening
+    } else {
+        window_active
+    }
+}
+
+/// Whether SFX and EVA players should keep mixing at full focus scale: active
+/// window, or the shared tapped output is live (in which case `speaker_gate`
+/// mutes the speakers while keeping the dashboard mix live).
+fn sfx_output_active(window_active: bool, tap_live: bool) -> bool {
+    window_active || tap_live
 }
 
 /// Native order: a completed fade's Stop, PlayFile, then the new fade's
@@ -458,20 +476,41 @@ impl AppAudioRuntime {
             sfx.set_paused(paused, wall_ms);
             sfx.service_device_outputs(wall_ms);
         }
+        // Re-sync after `service_device_outputs` so dynamic transitions
+        // between the tapped output and a fallback sink while unfocused
+        // immediately update the SFX focus gate too.
+        self.apply_sfx_output_gate();
     }
 
-    /// Apply the score's gate: the soundtrack follows the speaker, and stops
-    /// while a dashboard plays this mix. Retail's soundtrack is the one part of
-    /// the mix a broadcast cannot keep, so the stream carries the match's
-    /// effects and EVA alone. Called on the activation edge and every pass.
+    /// Apply the score's gate: when riding the shared tapped output, the
+    /// soundtrack follows the speaker and stops while a dashboard plays this
+    /// mix; on an untapped fallback sink or browser output it follows window
+    /// focus directly. Called on the activation edge and every pass.
     pub fn apply_score_output_gate(&mut self) {
+        let Some(music) = self.music_player.as_mut() else {
+            return;
+        };
         let audible = score_output_active(
+            music.uses_tapped_output(),
+            crate::audio::speaker_gate::window_active(),
             crate::audio::speaker_gate::speaker_audible(),
             crate::audio::speaker_gate::browser_listening(),
         );
-        if let Some(music) = self.music_player.as_mut() {
-            music.set_focus_output_active(audible);
-        }
+        music.set_focus_output_active(audible);
+    }
+
+    /// Apply the SFX/EVA focus gate: active when the window owns focus, or
+    /// while this player rides the shared tapped output (so the dashboard mix
+    /// keeps running while `speaker_gate` silences the local speaker).
+    pub fn apply_sfx_output_gate(&mut self) {
+        let Some(player) = self.sfx_player.as_mut() else {
+            return;
+        };
+        let audible = sfx_output_active(
+            crate::audio::speaker_gate::window_active(),
+            player.uses_tapped_output(),
+        );
+        player.set_focus_output_active(audible);
     }
 
     /// Theme AI is the last service in the shared AudioSystem pass. Callers
@@ -1228,15 +1267,34 @@ mod tests {
     }
 
     /// The dashboard's stream carries the match, never retail's soundtrack:
-    /// a local speaker keeps the score, a listening dashboard takes it away.
+    /// a tapped output follows the speaker and drops out while a dashboard
+    /// listens, whereas an untapped fallback sink follows window focus alone.
     #[test]
     fn the_score_follows_the_speaker_and_never_rides_a_dashboard_stream() {
-        assert!(score_output_active(true, false));
-        assert!(!score_output_active(true, true));
-        assert!(!score_output_active(false, true));
+        // Shared tapped output: follows speaker_audible && !browser_listening.
+        assert!(score_output_active(true, true, true, false));
+        assert!(!score_output_active(true, true, true, true));
+        assert!(!score_output_active(true, true, false, true));
         // A deactivated window with nothing streaming: retail's primary output
         // is gone, so the score is too.
-        assert!(!score_output_active(false, false));
+        assert!(!score_output_active(true, false, false, false));
+
+        // Untapped fallback output: cannot feed the dashboard, so a listening
+        // dashboard never mutes local music, while focus loss still mutes it.
+        assert!(score_output_active(false, true, false, true));
+        assert!(score_output_active(false, true, true, false));
+        assert!(!score_output_active(false, false, false, true));
+        assert!(!score_output_active(false, false, false, false));
+    }
+
+    /// SFX keeps mixing while the window is active or the tapped output is
+    /// live, and mutes when unfocused on a fallback sink or with no tap.
+    #[test]
+    fn sfx_focus_gate_tracks_window_activity_and_tap_liveness() {
+        assert!(sfx_output_active(true, true));
+        assert!(sfx_output_active(true, false));
+        assert!(sfx_output_active(false, true));
+        assert!(!sfx_output_active(false, false));
     }
 
     #[test]

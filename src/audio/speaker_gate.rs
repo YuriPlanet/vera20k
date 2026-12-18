@@ -48,6 +48,11 @@ pub fn set_local_audio_forced(forced: bool) {
     set_gate_bit(GATE_LOCAL_FORCED, forced);
 }
 
+/// Whether the game window currently owns the foreground.
+pub fn window_active() -> bool {
+    GATE.load(Ordering::Relaxed) & GATE_WINDOW_ACTIVE != 0
+}
+
 /// Whether a dashboard is playing this mix right now. The score stays off
 /// while it is: the stream carries the match, not retail's soundtrack.
 pub fn browser_listening() -> bool {
@@ -105,13 +110,16 @@ mod tests {
         // The gate is process-wide and other tests share it: put it back.
         let saved = GATE.load(Ordering::Relaxed);
         set_window_active(true);
+        assert!(window_active());
         set_browser_listening(false);
         set_local_audio_forced(false);
         assert_eq!(gate_gain(GATE.load(Ordering::Relaxed)), 1.0);
         set_browser_listening(true);
+        assert!(window_active());
         assert_eq!(gate_gain(GATE.load(Ordering::Relaxed)), 0.0);
         set_browser_listening(false);
         set_window_active(false);
+        assert!(!window_active());
         assert_eq!(gate_gain(GATE.load(Ordering::Relaxed)), 0.0);
         GATE.store(saved, Ordering::Relaxed);
     }
