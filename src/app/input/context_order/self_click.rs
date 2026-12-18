@@ -2,8 +2,8 @@
 //! actions and the self-click command a lone foot unit or building sends.
 
 use super::{
-    LeftRelease, ReleaseAction, context_actor_viewer, context_owns_actor, left_release,
-    move_click_command, object_guard_command,
+    LeftRelease, ReleaseAction, context_actor_viewer, left_release, move_click_command,
+    object_guard_command,
 };
 use crate::app::input::entity_pick::HoverTargetKindWithId;
 use crate::app::input::transport_orders;
@@ -298,7 +298,7 @@ pub(in crate::app::input) fn self_answers_no_deploy(
             planning,
         ) || (selected_ids == [target.stable_id]
             && sim.entities().get(target.stable_id).is_some_and(|entity| {
-                context_owns_actor(sim, entity, local_owner)
+                transport_orders::can_order_self(&sim.control_projection(), entity, local_owner)
                     && sim
                         .interner()
                         .object_type(entity.type_ref(), rules)
@@ -344,7 +344,7 @@ pub(super) fn lone_self_foot_release(
 ) -> Option<(LeftRelease, Option<Command>)> {
     let entity = sim.entities().get(target).filter(|entity| {
         selected_ids == [target]
-            && context_owns_actor(sim, entity, owner)
+            && transport_orders::can_order_self(&sim.control_projection(), entity, owner)
             && matches!(
                 entity.category(),
                 EntityCategory::Unit | EntityCategory::Infantry
@@ -366,7 +366,7 @@ pub(super) fn lone_self_foot_release(
         crate::app::input::commands::object_move_destination(
             sim,
             rules,
-            owner,
+            viewer,
             target,
             target,
             action,
@@ -423,7 +423,7 @@ fn planning_refuses_self(
     planning
         && selected_ids == [target.stable_id]
         && sim.entities().get(target.stable_id).is_some_and(|entity| {
-            context_owns_actor(sim, entity, local_owner)
+            transport_orders::can_order_self(&sim.control_projection(), entity, local_owner)
                 && matches!(
                     entity.category(),
                     EntityCategory::Unit | EntityCategory::Infantry
