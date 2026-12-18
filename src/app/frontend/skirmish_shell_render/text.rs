@@ -578,8 +578,8 @@ pub fn random_map_paint(
         )
     };
     // Surprise Me and Generate are owner-draw type 3 (MNBTTN), captions
-    // centred on the whole button; VERA's Extras
-    // rows are framed plates; Ares' Urban Areas button shows as its box.
+    // centred on the whole button; VERA's choice rows and tabs are framed
+    // plates; Ares' Urban Areas button shows as its box.
     let art_of = |id: i32| match id {
         0x621 | 0x620 => Some(ButtonArt::ModalCentred),
         5000 => Some(ButtonArt::CheckboxFace),
@@ -587,6 +587,8 @@ pub fn random_map_paint(
             Some(_) => ButtonArt::Plate,
             None => ButtonArt::Host,
         }),
+        // VERA's tab strip: framed plates like the choice rows.
+        0x7460..0x7466 => Some(ButtonArt::Plate),
         _ => None,
     };
     let frame_of = |id: i32| {

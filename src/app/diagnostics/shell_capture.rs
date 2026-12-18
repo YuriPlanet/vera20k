@@ -204,6 +204,9 @@ const CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER_RETURN: &str = "skirmish-0x105-seed
 /// Terrain Type's list open with the pointer below it on Map Size's face; the
 /// status line keeps Terrain Type's help (`ej-list-off.png`).
 const CHECKPOINT_SKIRMISH_0X105_LIST_OPEN: &str = "skirmish-0x105-list-open";
+/// `skirmish-0x105-tab-<n>`: VERA's tab `n` (from 0) pressed, `0x105`
+/// settled.
+const CHECKPOINT_SKIRMISH_0X105_TAB_PREFIX: &str = "skirmish-0x105-tab-";
 /// Use Map with an AI row the random map cannot hold, then the eject box's
 /// Cancel (`0x6B` settled again) or OK (`0x102` settled with the map).
 const CHECKPOINT_SKIRMISH_0X105_EJECT_CANCEL: &str = "skirmish-0x105-eject-cancel";
@@ -440,6 +443,8 @@ pub enum ShellCaptureCheckpoint {
     Skirmish0x105SeedBrowserBox,
     /// Terrain Type's list open on `0x105`, the pointer resting on a row.
     Skirmish0x105ListOpen,
+    /// VERA's tab (from 0) pressed, `0x105` settled.
+    Skirmish0x105Tab(usize),
     /// Use Map on `0x105` asks to eject AI players; the answer's dialog
     /// settles (`CHECKPOINT_SKIRMISH_0X105_EJECT_*`).
     Skirmish0x105Eject(crate::ui::skirmish_shell::ChooseMapPromptButton),
@@ -930,6 +935,15 @@ impl ShellCaptureCheckpoint {
                 {
                     return Ok(Self::Skirmish0x105Hover(index));
                 }
+                if let Some(tab) = value
+                    .strip_prefix(CHECKPOINT_SKIRMISH_0X105_TAB_PREFIX)
+                    .and_then(|tab| tab.parse::<usize>().ok())
+                    .filter(|tab| {
+                        *tab < crate::ui::skirmish_shell::RandomMapSetupLayout::TABS.len()
+                    })
+                {
+                    return Ok(Self::Skirmish0x105Tab(tab));
+                }
                 if let Some((_, target)) = SKIRMISH_IN_GAME_MENU_CHECKPOINTS
                     .iter()
                     .find(|(name, _)| *name == value)
@@ -1174,6 +1188,7 @@ impl ShellCaptureCheckpoint {
             Self::Skirmish0x105SeedBrowserBox => CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER_BOX,
             Self::Skirmish0x105SeedBrowserReturn => CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER_RETURN,
             Self::Skirmish0x105ListOpen => CHECKPOINT_SKIRMISH_0X105_LIST_OPEN,
+            Self::Skirmish0x105Tab(_) => "skirmish-0x105-tab",
             Self::Skirmish0x105EjectBox => CHECKPOINT_SKIRMISH_0X105_EJECT_BOX,
             Self::Skirmish0x105Eject(crate::ui::skirmish_shell::ChooseMapPromptButton::Cancel) => {
                 CHECKPOINT_SKIRMISH_0X105_EJECT_CANCEL
@@ -2719,6 +2734,9 @@ impl ShellCaptureSession {
             ),
             ShellCaptureCheckpoint::Skirmish0x105ListOpen => Some(
                 skirmish::SkirmishCapture::random_map(skirmish::RandomMapTarget::ListOpen),
+            ),
+            ShellCaptureCheckpoint::Skirmish0x105Tab(tab) => Some(
+                skirmish::SkirmishCapture::random_map(skirmish::RandomMapTarget::Tab(tab)),
             ),
             ShellCaptureCheckpoint::Skirmish0x105EjectBox => Some(
                 skirmish::SkirmishCapture::random_map(skirmish::RandomMapTarget::EjectBox),
