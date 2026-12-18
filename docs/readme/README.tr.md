@@ -228,7 +228,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 
 - [Belge Atlası](https://yuriplanet.github.io/vera20k/atlas/): tüm belgelere tarayıcıda oynanış, eklentiler, derleme, kurallar, arayüz ve çok oyunculu oyun gibi konulara göre göz atın.
 - [Depo İstatistikleri](https://yuriplanet.github.io/vera20k/stats/): 150 günlük Rust kod satırları, test sayısı, unsafe kullanımı ve alt sistemlere göre yeniden düzenleme hedefleri.
-- [WebAssembly önizlemesi](../en/wasm.md): tek oyunculu ve isteğe bağlı çevrimiçi oyun sunan tarayıcı derlemesi (aynı derlemedeki masaüstü odalarına katılabilir).
+- [WebAssembly önizlemesi](../en/wasm.md): tek oyunculu ve seçmeli çevrimiçi oyun sunan, isteğe bağlı bir tarayıcı derlemesi (aynı derlemedeki masaüstü odalarına katılabilir).
 - [Mod yapım kılavuzu](../en/modding.md): modların neleri yapıp neleri yapamayacağı ve VERA20K ile orijinal oyun arasındaki farklar.
 - [INI profilleri](../en/ini-roots.md): kural, grafik ve yapay zekâ dosyalarını seçme.
 - [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md) ve [NPatch](../en/npatch.md): eklenti desteği ve sınırlamaları.
