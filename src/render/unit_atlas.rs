@@ -197,6 +197,9 @@ pub struct UnitAtlasPageStatistics {
 /// per-frame to build unit SpriteInstances. Draws hold it shared, so the
 /// pictures they draw live behind a `RefCell` until [`Self::upload`].
 pub struct UnitAtlas {
+    /// Owned identity token for cross-frame shadow caches that key on immutable
+    /// atlas placements. Dropping this atlas drops the strong count immediately.
+    epoch: Arc<()>,
     /// Texture pages, created by [`Self::upload`] as first-use draws open them.
     pages: Vec<BatchTexture>,
     /// The pictures drawn so far, where they sit, and the keys still to draw.
@@ -647,6 +650,7 @@ impl UnitAtlas {
     /// pictures stay within the device's `max_texture_dim`.
     fn new(max_texture_dim: u32) -> Self {
         Self {
+            epoch: Arc::new(()),
             pages: Vec::new(),
             resident: RefCell::default(),
             covered: UnitAtlasDemand::default(),
@@ -655,6 +659,11 @@ impl UnitAtlas {
             hd_pages: Vec::new(),
             hd_voxels: false,
         }
+    }
+
+    /// Weak epoch token identifying this atlas's immutable placements.
+    pub fn epoch(&self) -> std::sync::Weak<()> {
+        Arc::downgrade(&self.epoch)
     }
 }
 

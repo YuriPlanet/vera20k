@@ -11,7 +11,7 @@ use crate::render::sprite_atlas::SpriteAtlas;
 use crate::render::terrain_draw::{
     DestinationEditCommand, IntervalDraw, PackedComposite, PackedCompositePiece, PackedSpriteKind,
     SurfaceLineBatch, TerrainBatchStats, TerrainDrawRenderer, TranslucentShpCommand,
-    packed_joins_waves, translucent_shp_eligible,
+    translucent_shp_eligible,
 };
 use crate::render::unit_atlas::UnitAtlas;
 use crate::render::unit_pose_cache::VxlPoseFrameCache;
@@ -32,12 +32,13 @@ pub(super) enum ObjectDrawPhase {
 
 /// One planned draw. An ordinary item is one instance of `runs[run]`;
 /// adjacent instances of one run re-coalesce into a single range at replay.
-enum StageItem<'a> {
+enum StageItem {
     Ordinary {
         run: usize,
         index: u32,
     },
-    Packed(PackedComposite<'a>),
+    /// Index into the frame-local `packed_composites` side vector.
+    Packed(usize),
     TranslucentShp(TranslucentShpCommand),
     Edit(DestinationEditCommand),
     /// A record of this frame's prepared combat-light renderer.
@@ -64,7 +65,7 @@ pub(super) fn draw_native_object_pass<'a>(
     tactical: [u32; 4],
     batch: &'a BatchRenderer,
     buffer: Option<(&'a wgpu::Buffer, u32)>,
-    ground: &ObjectLayerPass,
+    ground: &'a ObjectLayerPass,
     overlay_atlas: Option<&'a OverlayAtlas>,
     unit_atlas: Option<&'a UnitAtlas>,
     pose_cache: Option<&'a VxlPoseFrameCache>,
@@ -124,6 +125,9 @@ pub(super) fn draw_native_object_pass<'a>(
         ObjectDrawPhase::BuildingBase => &ground.building_base_runs,
         ObjectDrawPhase::Display => &ground.runs,
     };
+    if runs.is_empty() {
+        return stats;
+    }
     let camera = batch.camera_uniform();
     let replay = StageReplay {
         color,
@@ -141,8 +145,69 @@ pub(super) fn draw_native_object_pass<'a>(
         zshape,
         extras,
     };
-    let mut stages =
-        ObjectStages::new([camera.screen_size[0] as u32, camera.screen_size[1] as u32]);
+    #[cfg(test)]
+    let allow_ordinary_fast_path = !super::object_stages::SERIAL.get();
+    #[cfg(not(test))]
+    let allow_ordinary_fast_path = true;
+    if allow_ordinary_fast_path
+        && is_pure_ordinary_layer(
+            runs,
+            ground,
+            terrain,
+            tactical,
+            extras.is_some(),
+            lights.as_deref(),
+            camera,
+        )
+    {
+        if layer_has_visible_ordinary(runs, ground, terrain, tactical, extras.is_some()) {
+            let mut pass = crate::app::presentation::sidebar_render::begin_main_load_pass(
+                encoder, color, depth,
+            );
+            let [x, y, width, height] = tactical;
+            pass.set_scissor_rect(x, y, width, height);
+            for run in runs {
+                if run.packed_parent.is_some() {
+                    continue;
+                }
+                match run.target {
+                    ObjectTexture::SurfaceLines(_)
+                    | ObjectTexture::CombatLight(_)
+                    | ObjectTexture::TerrainShp(_)
+                    | ObjectTexture::SpriteAtlasEdit(_, _) => continue,
+                    ObjectTexture::Status(index) => {
+                        if let Some((overlay, extras_buffer, font)) = extras {
+                            super::object_extras::draw_status_run(
+                                &mut pass,
+                                batch,
+                                overlay,
+                                extras_buffer,
+                                font,
+                                &ground.extras_instances,
+                                &ground.extras_runs[index],
+                                1,
+                            );
+                        }
+                    }
+                    _ => {
+                        let buf = buffer
+                            .expect("a sprite run has an uploaded instance buffer")
+                            .0;
+                        replay.draw_ordinary(&mut pass, run, buf, run.start, run.count);
+                    }
+                }
+            }
+            drop(pass);
+            terrain.note_external_passes(encoder, 1);
+        }
+        return stats;
+    }
+    let mut stage_grid = std::mem::take(terrain.stage_tile_grid_mut());
+    let mut packed_composites: Vec<Option<PackedComposite<'a>>> = Vec::new();
+    let mut stages = ObjectStages::with_grid(
+        &mut stage_grid,
+        [camera.screen_size[0] as u32, camera.screen_size[1] as u32],
+    );
     // The strict-order test reference keeps every family apart.
     #[cfg(test)]
     let intervals = terrain.depth_tested_edits() && !super::object_stages::SERIAL.get();
@@ -181,6 +246,7 @@ pub(super) fn draw_native_object_pass<'a>(
                         terrain,
                         lights.as_deref_mut(),
                         stages.take(),
+                        &mut packed_composites,
                     ));
                     super::object_extras::draw_status_runs(
                         encoder,
@@ -234,6 +300,7 @@ pub(super) fn draw_native_object_pass<'a>(
                     .collect();
                 plan_packed(
                     &mut stages,
+                    &mut packed_composites,
                     terrain,
                     tactical,
                     PackedComposite {
@@ -282,6 +349,7 @@ pub(super) fn draw_native_object_pass<'a>(
                         };
                         plan_packed(
                             &mut stages,
+                            &mut packed_composites,
                             terrain,
                             tactical,
                             PackedComposite {
@@ -341,7 +409,13 @@ pub(super) fn draw_native_object_pass<'a>(
                         pieces: vec![piece],
                         render_z: run.render_z,
                     };
-                    plan_packed(&mut stages, terrain, tactical, composite);
+                    plan_packed(
+                        &mut stages,
+                        &mut packed_composites,
+                        terrain,
+                        tactical,
+                        composite,
+                    );
                 }
             } else if let Some(rect) = terrain.piece_footprint(instance, tactical) {
                 let kind = if intervals && restarts_shadow_count(run, instance) {
@@ -354,13 +428,153 @@ pub(super) fn draw_native_object_pass<'a>(
         }
         cursor += 1;
     }
-    stats.accumulate(replay.draw(encoder, terrain, lights, stages.take()));
+    let planned = stages.take();
+    drop(stages);
+    *terrain.stage_tile_grid_mut() = stage_grid;
+    stats.accumulate(replay.draw(encoder, terrain, lights, planned, &mut packed_composites));
     stats
+}
+
+/// Whether every visible run in `runs` is an ordinary sprite or non-pulse
+/// status draw requiring no manual depth replay, destination edit, light, line,
+/// or packed transaction. Offscreen non-ordinary runs contribute no pixels and
+/// do not prevent the single-pass fast path.
+fn is_pure_ordinary_layer(
+    runs: &[ObjectDrawRun],
+    ground: &ObjectLayerPass,
+    terrain: &TerrainDrawRenderer,
+    tactical: [u32; 4],
+    has_extras: bool,
+    lights: Option<&crate::render::combat_light::CombatLightRenderer>,
+    camera: crate::render::batch::CameraUniform,
+) -> bool {
+    for run in runs {
+        if run.packed_parent.is_some() {
+            for index in run.start..run.start + run.count {
+                if terrain
+                    .piece_footprint(&ground.instances[index as usize], tactical)
+                    .is_some()
+                {
+                    return false;
+                }
+            }
+            continue;
+        }
+        match run.target {
+            ObjectTexture::SurfaceLines(index) => {
+                if terrain
+                    .surface_line_footprint(ground.line_batches[index])
+                    .is_some()
+                {
+                    return false;
+                }
+            }
+            ObjectTexture::CombatLight(index) => {
+                let record = ground.light_record_base + index;
+                if lights.is_none_or(|l| l.footprint(record, tactical).is_some()) {
+                    return false;
+                }
+            }
+            ObjectTexture::TerrainShp(_) | ObjectTexture::SpriteAtlasEdit(_, _) => {
+                for index in run.start..run.start + run.count {
+                    if terrain
+                        .piece_footprint(&ground.instances[index as usize], tactical)
+                        .is_some()
+                    {
+                        return false;
+                    }
+                }
+            }
+            ObjectTexture::Status(index) => {
+                if has_extras
+                    && super::object_extras::has_pulse_marker(
+                        &ground.extras_runs[index],
+                        &ground.extras_instances,
+                    )
+                {
+                    return false;
+                }
+            }
+            ObjectTexture::UnitAtlasPage(_) | ObjectTexture::UnitPosePage(_) => {
+                if is_opaque_voxel_run(run) {
+                    for index in run.start..run.start + run.count {
+                        let instance = &ground.instances[index as usize];
+                        if voxel_needs_manual_depth(instance, camera)
+                            && terrain.piece_footprint(instance, tactical).is_some()
+                        {
+                            return false;
+                        }
+                    }
+                }
+            }
+            ObjectTexture::ShpPage(_) => {
+                if run.render_z == RenderZPolicy::ReadWrite {
+                    for index in run.start..run.start + run.count {
+                        let instance = &ground.instances[index as usize];
+                        if shp_needs_manual_depth(run, instance, camera)
+                            && terrain.piece_footprint(instance, tactical).is_some()
+                        {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+/// True as soon as any ordinary run in a pure-ordinary layer has at least one
+/// visible footprint inside `tactical` (matching `ObjectStages` skipping an
+/// empty pass).
+fn layer_has_visible_ordinary(
+    runs: &[ObjectDrawRun],
+    ground: &ObjectLayerPass,
+    terrain: &TerrainDrawRenderer,
+    tactical: [u32; 4],
+    has_extras: bool,
+) -> bool {
+    for run in runs {
+        if run.packed_parent.is_some() {
+            continue;
+        }
+        match run.target {
+            ObjectTexture::SurfaceLines(_)
+            | ObjectTexture::CombatLight(_)
+            | ObjectTexture::TerrainShp(_)
+            | ObjectTexture::SpriteAtlasEdit(_, _) => continue,
+            ObjectTexture::Status(index) => {
+                if has_extras
+                    && super::object_extras::status_footprint(
+                        terrain,
+                        tactical,
+                        &ground.extras_runs[index],
+                        &ground.extras_instances,
+                    )
+                    .is_some()
+                {
+                    return true;
+                }
+            }
+            _ => {
+                for index in run.start..run.start + run.count {
+                    if terrain
+                        .piece_footprint(&ground.instances[index as usize], tactical)
+                        .is_some()
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
 }
 
 /// A composite with no visible pixels draws nothing and is not planned.
 fn plan_packed<'a>(
-    stages: &mut ObjectStages<StageItem<'a>>,
+    stages: &mut ObjectStages<'_, StageItem>,
+    packed_composites: &mut Vec<Option<PackedComposite<'a>>>,
     terrain: &TerrainDrawRenderer,
     tactical: [u32; 4],
     composite: PackedComposite<'a>,
@@ -368,12 +582,9 @@ fn plan_packed<'a>(
     let Some(rect) = terrain.packed_footprint(&composite, tactical) else {
         return;
     };
-    let kind = if packed_joins_waves(&composite) {
-        StageKind::Packed
-    } else {
-        StageKind::PackedAlone
-    };
-    stages.push(kind, rect, StageItem::Packed(composite));
+    let slot = packed_composites.len();
+    packed_composites.push(Some(composite));
+    stages.push(StageKind::Packed, rect, StageItem::Packed(slot));
 }
 
 /// The frame state every stage replays against.
@@ -400,12 +611,13 @@ struct StageReplay<'a> {
 
 impl StageReplay<'_> {
     /// Replay `stages`; `lights` edits the light stages' records.
-    fn draw(
+    fn draw<'a>(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         terrain: &mut TerrainDrawRenderer,
         mut lights: Option<&mut crate::render::combat_light::CombatLightRenderer>,
-        stages: Vec<(StageKind, Vec<StageItem<'_>>)>,
+        stages: Vec<(StageKind, Vec<StageItem>)>,
+        packed_composites: &mut [Option<PackedComposite<'a>>],
     ) -> TerrainBatchStats {
         let mut stats = TerrainBatchStats::default();
         let buffer = || {
@@ -497,11 +709,13 @@ impl StageReplay<'_> {
                     drop(pass);
                     terrain.note_external_passes(encoder, 1);
                 }
-                StageKind::Packed | StageKind::PackedAlone => {
+                StageKind::Packed => {
                     let composites: Vec<_> = items
                         .into_iter()
                         .map(|item| match item {
-                            StageItem::Packed(composite) => composite,
+                            StageItem::Packed(slot) => packed_composites[slot]
+                                .take()
+                                .expect("each planned packed composite replays once"),
                             _ => unreachable!("a packed stage holds packed composites"),
                         })
                         .collect();
@@ -606,7 +820,7 @@ impl StageReplay<'_> {
         terrain: &mut TerrainDrawRenderer,
         atlas: &impl Fn(usize) -> Option<&'a crate::render::batch::BatchTexture>,
         buffer: &wgpu::Buffer,
-        items: Vec<StageItem<'_>>,
+        items: Vec<StageItem>,
     ) -> (
         TerrainBatchStats,
         Option<crate::render::terrain_draw::LiveTail>,
@@ -750,7 +964,7 @@ impl StageReplay<'_> {
 
 /// Whether a depth-tested stage is all edits of one Z policy, which
 /// [`TerrainDrawRenderer::draw_span_tail`] schedules by itself.
-fn one_edit_family(items: &[StageItem<'_>]) -> bool {
+fn one_edit_family(items: &[StageItem]) -> bool {
     let mut policy = None;
     items.iter().all(|item| match item {
         StageItem::Edit(command) => *policy.get_or_insert(command.render_z) == command.render_z,
