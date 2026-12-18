@@ -84,7 +84,7 @@ fn combat_functions_that_take_the_world_are_pinned_per_file() {
 const COMBAT_WORLD_TAKERS: &[(&str, usize)] = &[
     ("sim/anim_class/damage_fire.rs", 1),
     ("sim/anim_class/kratos_damage.rs", 2),
-    ("sim/attach_effect/combat.rs", 5),
+    ("sim/attach_effect/combat.rs", 2),
     ("sim/combat/aircraft_release.rs", 2),
     ("sim/combat/ares_warhead_effects.rs", 1),
     ("sim/combat/base_defense_response.rs", 1),
