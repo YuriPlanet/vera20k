@@ -40,6 +40,16 @@ fn receive<F: FnMut(&mut Health, &mut crate::sim::entity_store::HotStatus, Healt
         npatch_fixes: host.npatch,
         suppress_attacked_tags: false,
     };
+    for alive in [true, false] {
+        assert_an_unheard_hit_answers_as_its_calls_do(
+            *host.health,
+            *packet,
+            building_no_c4,
+            host.strength.get(),
+            alive,
+            &facts,
+        );
+    }
     let mut calls = commit(&mut hit, host.health, &facts);
     *packet = hit.packet();
     while let Some(call) = calls.next(LiveObject {
@@ -50,6 +60,42 @@ fn receive<F: FnMut(&mut Health, &mut crate::sim::entity_store::HotStatus, Healt
         (host.callback)(host.health, host.status, call);
     }
     calls.result()
+}
+
+/// The receiver asks for no calls when no Tag or module listens to a hit that
+/// leaves Health above 0. Its answer is then the one those calls would end
+/// with, had none of them changed anything.
+fn assert_an_unheard_hit_answers_as_its_calls_do(
+    health: Health,
+    packet: i32,
+    building_no_c4: bool,
+    strength: i32,
+    alive: bool,
+    facts: &HitFacts,
+) {
+    let commit_again = || {
+        let mut health = health;
+        let mut hit = ObjectHit::admit(Some(health), packet, true, building_no_c4)
+            .expect("the hit was admitted");
+        let calls = commit(&mut hit, &mut health, facts);
+        (calls, health.current())
+    };
+    let (quiet, _) = commit_again();
+    if !quiet.only_for_listeners() {
+        return;
+    }
+    let (mut heard, health) = commit_again();
+    while let Some(call) = heard.next(LiveObject {
+        health: Some(health),
+        alive,
+        strength: Some(strength),
+    }) {
+        assert!(
+            matches!(call, HealthCallback::Tag { .. }),
+            "only Tags hear of a hit that leaves {health} Health, got {call:?}"
+        );
+    }
+    assert_eq!(quiet.unheard(alive), heard.result());
 }
 
 fn observe_virtual(
