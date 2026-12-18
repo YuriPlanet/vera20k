@@ -1182,6 +1182,303 @@ fn indexed_shp_zoom_out_filters_in_linear_light_without_bleed() {
     }
 }
 
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn voxel_zoom_out_filters_in_linear_light_with_house_ramps_and_no_bleed() {
+    // Voxel units (`sprite_voxel_shader.wgsl`) must stay pixel-exact at >=100%
+    // zoom (and inside zoom slack), filter smoothly in linear light below 100%
+    // (50%, 25%, 12.5%) for both palette indices and house-color ramps without
+    // bleeding across 0-padding slot boundaries, and keep shadows and sinking
+    // waterline clips intact.
+    let gpu = Gpu::new();
+    const ATLAS_W: u32 = 64;
+    const ATLAS_H: u32 = 32;
+    const SLOT_X: u32 = 16;
+    const SLOT_W: u32 = 32;
+    const SLOT_H: u32 = 32;
+    const CUTOUT_ROWS: u32 = 4;
+    const BLACK_IDX: u8 = 33;
+    const WHITE_IDX: u8 = 34;
+    const MAGENTA_IDX: u8 = 35;
+    const HOUSE_IDX: u8 = 16;
+
+    let mut palette = vec![0u8; 256 * 4];
+    palette[usize::from(BLACK_IDX) * 4..usize::from(BLACK_IDX) * 4 + 4]
+        .copy_from_slice(&[0, 0, 0, 255]);
+    palette[usize::from(WHITE_IDX) * 4..usize::from(WHITE_IDX) * 4 + 4]
+        .copy_from_slice(&[255, 255, 255, 255]);
+    palette[usize::from(MAGENTA_IDX) * 4..usize::from(MAGENTA_IDX) * 4 + 4]
+        .copy_from_slice(&[255, 0, 255, 255]);
+
+    let mut backdrop = Layer::solid(Shader::Batch, BLUE, 0.0);
+    backdrop.instance.size = [SLOT_W as f32, SLOT_H as f32];
+
+    for (pattern_name, is_stripes) in [("checkerboard", false), ("vertical_stripes", true)] {
+        let mut indices = vec![0u8; (ATLAS_W * ATLAS_H) as usize];
+        for y in 0..ATLAS_H {
+            for x in 0..ATLAS_W {
+                let idx = (y * ATLAS_W + x) as usize;
+                if (SLOT_X..SLOT_X + SLOT_W).contains(&x) {
+                    let lx = x - SLOT_X;
+                    if y < CUTOUT_ROWS {
+                        indices[idx] = 0;
+                    } else if is_stripes {
+                        indices[idx] = if lx % 2 == 0 { BLACK_IDX } else { WHITE_IDX };
+                    } else {
+                        indices[idx] = if (lx + y) % 2 == 0 {
+                            BLACK_IDX
+                        } else {
+                            WHITE_IDX
+                        };
+                    }
+                } else {
+                    // Adjacent voxel poses packed with 0-pixel padding on BOTH sides: bright magenta.
+                    indices[idx] = MAGENTA_IDX;
+                }
+            }
+        }
+
+        let mut voxel = Layer::solid(Shader::Voxel, RED, 0.0);
+        voxel.indices = indices;
+        voxel.z_bytes = vec![0; (ATLAS_W * ATLAS_H) as usize];
+        voxel.source_size = [ATLAS_W, ATLAS_H];
+        voxel.palette_override = Some(palette.clone());
+        voxel.instance.uv_origin = [SLOT_X as f32 / ATLAS_W as f32, 0.0];
+        voxel.instance.uv_size = [SLOT_W as f32 / ATLAS_W as f32, 1.0];
+        voxel.instance.size = [SLOT_W as f32, SLOT_H as f32];
+
+        // 1. 100% zoom and slack stay pixel-exact with crisp cutout.
+        for zoom in [1.0_f32, 1.0 - 5e-5] {
+            let exact = gpu.render_sized_zoom(
+                &[backdrop.clone(), voxel.clone()],
+                [SLOT_W, SLOT_H],
+                zoom,
+            );
+            for y in 0..SLOT_H {
+                for x in 0..SLOT_W {
+                    let px = exact[(y * SLOT_W + x) as usize];
+                    if y < CUTOUT_ROWS {
+                        assert_eq!(px, BLUE, "{pattern_name} zoom {zoom} cutout ({x},{y})");
+                    } else {
+                        let expect = if is_stripes {
+                            if x % 2 == 0 { 0 } else { 255 }
+                        } else if (x + y) % 2 == 0 {
+                            0
+                        } else {
+                            255
+                        };
+                        assert_eq!(
+                            px,
+                            [expect, expect, expect, 255],
+                            "{pattern_name} zoom {zoom} pixel ({x},{y})"
+                        );
+                    }
+                }
+            }
+        }
+
+        // 2. 200% zoom stays pixel-exact 2x2 blocks.
+        let zoom2 = gpu.render_sized_zoom(
+            &[backdrop.clone(), voxel.clone()],
+            [SLOT_W * 2, SLOT_H * 2],
+            2.0,
+        );
+        let row = (CUTOUT_ROWS * 2) as usize;
+        let p0 = zoom2[row * (SLOT_W * 2) as usize];
+        let p1 = zoom2[row * (SLOT_W * 2) as usize + 1];
+        let p2 = zoom2[row * (SLOT_W * 2) as usize + 2];
+        assert_eq!(p0, [0, 0, 0, 255]);
+        assert_eq!(p1, [0, 0, 0, 255]);
+        assert_eq!(p2, [255, 255, 255, 255]);
+
+        // 3. 50%, 25%, and 12.5% zoom: smooth linear-light average (~188),
+        // crisp cutout, and zero magenta bleed across BOTH left and right slot
+        // boundaries (including a shifted quad whose right edge crosses SLOT_X + SLOT_W).
+        let mut shifted_voxel = voxel.clone();
+        shifted_voxel.instance.position = [1.0, 0.0];
+        for (zoom, out_size, check_cutout_y0) in [
+            (0.5_f32, [SLOT_W / 2, SLOT_H / 2], true),
+            (0.25_f32, [SLOT_W / 4, SLOT_H / 4], true),
+            (0.125_f32, [SLOT_W / 8, SLOT_H / 8], false),
+        ] {
+            let drawn =
+                gpu.render_sized_zoom(&[backdrop.clone(), voxel.clone()], out_size, zoom);
+            if check_cutout_y0 {
+                for x in 0..out_size[0] {
+                    assert_eq!(
+                        drawn[x as usize], BLUE,
+                        "{pattern_name} zoom {zoom} cutout ({x},0)"
+                    );
+                }
+            }
+            let start_y = ((CUTOUT_ROWS as f32 * zoom).ceil() as u32).max(1);
+            for y in start_y..out_size[1] {
+                for x in 0..out_size[0] {
+                    let px = drawn[(y * out_size[0] + x) as usize];
+                    assert!(
+                        (183..=193).contains(&px[0])
+                            && (183..=193).contains(&px[1])
+                            && (183..=193).contains(&px[2]),
+                        "{pattern_name} zoom {zoom} expected linear-light ~188 at ({x},{y}), got {px:?}"
+                    );
+                    assert!(
+                        px[0].abs_diff(px[1]) <= 1 && px[1].abs_diff(px[2]) <= 1,
+                        "{pattern_name} zoom {zoom} bleed at ({x},{y}): {px:?}"
+                    );
+                }
+            }
+
+            // Shifted right-boundary straddle check: every drawn pixel stays neutral.
+            let shifted_out =
+                gpu.render_sized_zoom(&[shifted_voxel.clone()], [out_size[0] + 1, out_size[1]], zoom);
+            for y in start_y..out_size[1] {
+                for x in 0..=out_size[0] {
+                    let px = shifted_out[(y * (out_size[0] + 1) + x) as usize];
+                    if px[0] != 0 || px[1] != 0 || px[2] != 0 {
+                        assert!(
+                            px[0].abs_diff(px[1]) <= 1 && px[1].abs_diff(px[2]) <= 1,
+                            "{pattern_name} shifted zoom {zoom} right-edge bleed at ({x},{y}): {px:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. House-color ramp mixing (index 16 on remap_row 1 = GREEN, decoy row 0 = RED)
+    // alternating with black hull (index 33): blends in linear light to [0, ~188, 0]
+    // across 3x3 (50%), 5x5 (25%), and 4x4 rotated grid (12.5%) branches.
+    let mut house_indices = vec![0u8; (SLOT_W * SLOT_H) as usize];
+    for y in 0..SLOT_H {
+        for x in 0..SLOT_W {
+            house_indices[(y * SLOT_W + x) as usize] =
+                if (x + y) % 2 == 0 { BLACK_IDX } else { HOUSE_IDX };
+        }
+    }
+    let mut house_voxel = Layer::solid(Shader::Voxel, [0, 0, 0, 255], 0.0);
+    house_voxel.indices = house_indices;
+    house_voxel.z_bytes = vec![0; (SLOT_W * SLOT_H) as usize];
+    house_voxel.source_size = [SLOT_W, SLOT_H];
+    house_voxel.instance.size = [SLOT_W as f32, SLOT_H as f32];
+    house_voxel.instance.draw_state.remap_row = 1;
+    house_voxel.instance.source_palette = 0;
+
+    for (zoom, out_size) in [
+        (0.5_f32, [SLOT_W / 2, SLOT_H / 2]),
+        (0.25_f32, [SLOT_W / 4, SLOT_H / 4]),
+        (0.125_f32, [SLOT_W / 8, SLOT_H / 8]),
+    ] {
+        let drawn = gpu.render_sized_zoom(&[house_voxel.clone()], out_size, zoom);
+        for y in 0..out_size[1] {
+            for x in 0..out_size[0] {
+                let px = drawn[(y * out_size[0] + x) as usize];
+                assert_eq!(px[0], 0, "house zoom {zoom} leaked decoy red row at ({x},{y}): {px:?}");
+                assert!(
+                    (183..=193).contains(&px[1]),
+                    "house zoom {zoom} expected green ~188 at ({x},{y}), got {px:?}"
+                );
+                assert_eq!(px[2], 0, "house zoom {zoom} blue channel at ({x},{y}): {px:?}");
+            }
+        }
+    }
+
+    // 5. Odd non-dyadic dimensions (37x29), horizontally flipped uv_size (< 0),
+    // and fractional zooms (0.75, 0.5, 1/2.3) stay smooth, neutral, and bleed-free
+    // across EVERY drawn pixel including x=0 and y=out_size[1]-1 (whose unclamped
+    // footprints cross the adjacent magenta border at x=37 and y=29).
+    const ODD_W: u32 = 37;
+    const ODD_H: u32 = 29;
+    let mut odd_indices = vec![MAGENTA_IDX; (ATLAS_W * ATLAS_H) as usize];
+    for y in 0..ODD_H {
+        for x in 0..ODD_W {
+            odd_indices[(y * ATLAS_W + x) as usize] =
+                if (x + y) % 2 == 0 { BLACK_IDX } else { WHITE_IDX };
+        }
+    }
+    let mut odd_voxel = Layer::solid(Shader::Voxel, RED, 0.0);
+    odd_voxel.indices = odd_indices;
+    odd_voxel.z_bytes = vec![0; (ATLAS_W * ATLAS_H) as usize];
+    odd_voxel.source_size = [ATLAS_W, ATLAS_H];
+    odd_voxel.palette_override = Some(palette.clone());
+    odd_voxel.instance.uv_origin = [ODD_W as f32 / ATLAS_W as f32, 0.0];
+    odd_voxel.instance.uv_size = [
+        -(ODD_W as f32) / ATLAS_W as f32,
+        ODD_H as f32 / ATLAS_H as f32,
+    ];
+    odd_voxel.instance.size = [ODD_W as f32, ODD_H as f32];
+
+    for (zoom, out_size) in [
+        (0.75_f32, [28u32, 22]),
+        (0.5_f32, [19u32, 15]),
+        (1.0_f32 / 2.3, [16u32, 13]),
+    ] {
+        let drawn = gpu.render_sized_zoom(&[odd_voxel.clone()], out_size, zoom);
+        for y in 0..out_size[1] {
+            for x in 0..out_size[0] {
+                let px = drawn[(y * out_size[0] + x) as usize];
+                assert!(
+                    px[0].abs_diff(px[1]) <= 1 && px[1].abs_diff(px[2]) <= 1,
+                    "odd flipped voxel zoom {zoom} bleed at ({x},{y}): {px:?}"
+                );
+                if (1..out_size[1] - 1).contains(&y) && (1..out_size[0] - 1).contains(&x) {
+                    assert!(
+                        (120..=230).contains(&px[0]),
+                        "odd flipped voxel zoom {zoom} expected filtered grey at ({x},{y}), got {px:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    // 6. Ground shadow stencil (fx_flags = 64) stays dark stencil over backdrop
+    // and sinking waterline clip (fx_flags = 128) cleanly clips below sinking_row.
+    let mut shadow_voxel = house_voxel.clone();
+    shadow_voxel.instance.draw_state.fx_flags = 64;
+    let shadow_out = gpu.render_sized_zoom(
+        &[backdrop.clone(), shadow_voxel],
+        [SLOT_W / 2, SLOT_H / 2],
+        0.5,
+    );
+    let mid = shadow_out[(8 * (SLOT_W / 2) + 8) as usize];
+    assert_eq!(mid[0], 0);
+    assert_eq!(mid[1], 0);
+    assert!(
+        (115..=140).contains(&mid[2]),
+        "expected shadow-halved blue backdrop (~128), got {mid:?}"
+    );
+
+    let mut sink_voxel = Layer::solid(Shader::Voxel, RED, 0.0);
+    sink_voxel.indices = (0..SLOT_W * SLOT_H)
+        .map(|i| {
+            let x = i % SLOT_W;
+            let y = i / SLOT_W;
+            if (x + y) % 2 == 0 {
+                BLACK_IDX
+            } else {
+                WHITE_IDX
+            }
+        })
+        .collect();
+    sink_voxel.source_size = [SLOT_W, SLOT_H];
+    sink_voxel.z_bytes = vec![0; (SLOT_W * SLOT_H) as usize];
+    sink_voxel.palette_override = Some(palette);
+    sink_voxel.instance.size = [SLOT_W as f32, SLOT_H as f32];
+    sink_voxel.instance.draw_state.fx_flags = 128;
+    sink_voxel.instance.draw_state.sinking_row = 16.0;
+    let sink_out = gpu.render_sized_zoom(
+        &[backdrop, sink_voxel],
+        [SLOT_W / 2, SLOT_H / 2],
+        0.5,
+    );
+    let above = sink_out[(4 * (SLOT_W / 2) + 8) as usize];
+    let below = sink_out[(12 * (SLOT_W / 2) + 8) as usize];
+    assert!(
+        (183..=193).contains(&above[0]) && above[0].abs_diff(above[2]) <= 1,
+        "above waterline expected filtered grey ~188, got {above:?}"
+    );
+    assert_eq!(below, BLUE, "below waterline must discard to backdrop");
+}
+
 /// Offscreen consumer seam for app-layer tests of production lighting inputs.
 /// Uses the ordinary terrain WGSL and real TMP pixels; no CPU color substitute.
 pub fn render_terrain_lighting_probe(

@@ -86,6 +86,9 @@ struct VertexOutput {
     @location(10) @interpolate(flat) z_gradient: u32,
     @location(11) @interpolate(flat) palette_light: vec4u,
     @location(12) @interpolate(flat) source_palette: u32,
+    // The voxel sprite's UV rectangle (uv_origin, uv_size) for per-slot
+    // zoom-out filtering clamping.
+    @location(13) @interpolate(flat) source_rect: vec4f,
 };
 
 @vertex
@@ -134,6 +137,7 @@ fn vs_main(
     out.z_gradient = instance.z_gradient;
     out.palette_light = instance.palette_light;
     out.source_palette = instance.source_palette;
+    out.source_rect = vec4f(instance.uv_origin, instance.uv_size);
     return out;
 }
 
@@ -196,6 +200,152 @@ fn voxel_byte_at(uv: vec2f) -> u32 {
     return select(byte, hd, hd != 0u);
 }
 
+// Slack below 100% zoom so wheel notches in and back out that land a rounding
+// error short of 1.0 stay on the pixel-exact path (matches sprite_source.wgsl).
+const VOXEL_ZOOM_EXACT_MIN: f32 = 1.0 - 1e-4;
+
+// Screen-space footprint in voxel atlas texels, computed in uniform control
+// flow before any fragment discards. Snaps 1:1 world quads back to
+// `1 / camera.zoom` when subpixel vertex snapping nudges non-dyadic
+// derivatives slightly past 2.0 or 4.0.
+fn voxel_uv_span(uv: vec2f) -> vec2f {
+    let uv_dx = dpdx(uv);
+    let uv_dy = dpdy(uv);
+    let dims = vec2f(textureDimensions(atlas));
+    let inv_zoom = 1.0 / max(camera.zoom, 1e-6);
+    let raw_span = vec2f(
+        length(vec2f(uv_dx.x, uv_dy.x)),
+        length(vec2f(uv_dx.y, uv_dy.y)),
+    ) * dims;
+    let tol = vec2f(max(0.05 * inv_zoom, 0.05));
+    return select(
+        raw_span,
+        vec2f(inv_zoom, inv_zoom),
+        abs(raw_span - vec2f(inv_zoom)) <= tol,
+    );
+}
+
+// Downsample a palette-indexed voxel unit pose across its pixel footprint
+// below 100% zoom, resolving each covered opaque index through `house_ramp` or
+// `palette` in linear light so tanks, harvesters, ships and aircraft filter
+// smoothly with zero extra VRAM or atlas bleed.
+//
+// - At >= 100% zoom (or footprints <= 1 texel), returns the single level-0
+//   `voxel_source_rgb` for bit-for-bit parity (and preserves >100% HD voxels).
+// - Level-0 `index` owns the crisp cutout and Z-depth silhouette at every zoom.
+// - Footprints covering up to 3x3 / 5x5 integer texels (down to 50% / 25% zoom)
+//   use exact 2D box-overlap weights; deeper zoom-outs use a 16-tap rotated
+//   orthogonal 4x4 grid to avoid axis and checkerboard parity aliasing.
+fn voxel_mip_rgb(
+    uv: vec2f,
+    source_rect: vec4f,
+    index: u32,
+    remap_row: u32,
+    source_palette: u32,
+    span_xy: vec2f,
+) -> vec3f {
+    if index == 0u
+        || camera.zoom >= VOXEL_ZOOM_EXACT_MIN
+        || (span_xy.x <= 1.0 + 1e-4 && span_xy.y <= 1.0 + 1e-4)
+    {
+        return voxel_source_rgb(index, remap_row, source_palette);
+    }
+
+    let dims = vec2f(textureDimensions(atlas));
+    let rect_min = min(source_rect.xy, source_rect.xy + source_rect.zw);
+    let rect_size = abs(source_rect.zw);
+    let min_px = clamp(round(rect_min * dims), vec2f(0.0), dims - vec2f(1.0));
+    let size_px = max(round(rect_size * dims), vec2f(1.0));
+    let max_px = clamp(min_px + size_px - vec2f(1.0), min_px, dims - vec2f(1.0));
+    let slot_max = max_px + vec2f(1.0);
+
+    let pos = clamp(uv * dims, min_px, slot_max);
+    let half_span = max(span_xy, vec2f(1.0)) * 0.5;
+    let box_min = clamp(pos - half_span, min_px, slot_max);
+    let box_max = clamp(pos + half_span, min_px, slot_max);
+    let box_size = box_max - box_min;
+    if box_size.x <= 1e-5 || box_size.y <= 1e-5 {
+        return voxel_source_rgb(index, remap_row, source_palette);
+    }
+
+    let min_px_i = vec2i(min_px);
+    let max_px_i = vec2i(max_px);
+    let base = vec2i(floor(box_min));
+    let last = min(vec2i(floor(max(box_max - vec2f(1e-4), box_min))), max_px_i);
+    let span_texels = last - base + vec2i(1);
+    var lin_sum = vec3f(0.0);
+    var weight_sum = 0.0;
+
+    if span_texels.x <= 3 && span_texels.y <= 3 {
+        for (var dy = 0; dy < 3; dy++) {
+            let py = base.y + dy;
+            let wy = min(box_max.y, f32(py + 1)) - max(box_min.y, f32(py));
+            if wy <= 0.0 || py > max_px_i.y {
+                continue;
+            }
+            for (var dx = 0; dx < 3; dx++) {
+                let px = base.x + dx;
+                let wx = min(box_max.x, f32(px + 1)) - max(box_min.x, f32(px));
+                if wx <= 0.0 || px > max_px_i.x {
+                    continue;
+                }
+                let s_idx = textureLoad(atlas, vec2i(px, py), 0).r;
+                if s_idx == 0u {
+                    continue;
+                }
+                let w = wx * wy;
+                lin_sum += srgb_decode_fast(voxel_source_rgb(s_idx, remap_row, source_palette)) * w;
+                weight_sum += w;
+            }
+        }
+    } else if span_texels.x <= 5 && span_texels.y <= 5 {
+        for (var dy = 0; dy < 5; dy++) {
+            let py = base.y + dy;
+            let wy = min(box_max.y, f32(py + 1)) - max(box_min.y, f32(py));
+            if wy <= 0.0 || py > max_px_i.y {
+                continue;
+            }
+            for (var dx = 0; dx < 5; dx++) {
+                let px = base.x + dx;
+                let wx = min(box_max.x, f32(px + 1)) - max(box_min.x, f32(px));
+                if wx <= 0.0 || px > max_px_i.x {
+                    continue;
+                }
+                let s_idx = textureLoad(atlas, vec2i(px, py), 0).r;
+                if s_idx == 0u {
+                    continue;
+                }
+                let w = wx * wy;
+                lin_sum += srgb_decode_fast(voxel_source_rgb(s_idx, remap_row, source_palette)) * w;
+                weight_sum += w;
+            }
+        }
+    } else {
+        for (var iy = 0; iy < 4; iy++) {
+            for (var ix = 0; ix < 4; ix++) {
+                let fx = (f32(ix) + (f32(iy) + 0.5) * 0.25) * 0.25;
+                let fy = (f32(iy) + (3.5 - f32(ix)) * 0.25) * 0.25;
+                let sample_px = clamp(
+                    vec2i(floor(box_min + vec2f(fx, fy) * box_size)),
+                    min_px_i,
+                    max_px_i,
+                );
+                let s_idx = textureLoad(atlas, sample_px, 0).r;
+                if s_idx == 0u {
+                    continue;
+                }
+                lin_sum += srgb_decode_fast(voxel_source_rgb(s_idx, remap_row, source_palette));
+                weight_sum += 1.0;
+            }
+        }
+    }
+
+    if weight_sum <= 0.0 {
+        return voxel_source_rgb(index, remap_row, source_palette);
+    }
+    return srgb_encode(lin_sum / weight_sum);
+}
+
 fn apply_fx(color: vec4f, _flags: u32, params: vec4f) -> vec4f {
     // Original location: `RA2-GAME.EXE-IDB` canon,
     // `rendering.drawStateEffects.ra2yr.json`; the same branch exists in the
@@ -237,6 +387,7 @@ fn voxel_byte(in: VertexOutput) -> u32 {
 // through the signed manual compare (`voxel_needs_manual_depth`).
 @fragment
 fn fs_main(in: VertexOutput) -> FragOutput {
+    let span_xy = voxel_uv_span(in.atlas_uv);
     // Sinking naval units intersect their clip rectangle with the retained
     // waterline before blitting. Discard pixels at or below the waterline here
     // and clamp the bottom clip row inside native_candidate so bottom-seeded
@@ -253,12 +404,13 @@ fn fs_main(in: VertexOutput) -> FragOutput {
     if (z > 65535) {
         discard;
     }
-    return voxel_pixel(in, byte, max(z, 0));
+    return voxel_pixel(in, byte, max(z, 0), span_xy);
 }
 
 // The colour/A-only pipeline (compare Always): no Z decision to make.
 @fragment
 fn fs_unread(in: VertexOutput) -> FragOutput {
+    let span_xy = voxel_uv_span(in.atlas_uv);
     if ((in.fx_flags & 128u) != 0u && in.world_pos.y >= in.sinking_row) {
         discard;
     }
@@ -266,10 +418,10 @@ fn fs_unread(in: VertexOutput) -> FragOutput {
     if (byte == 0u) {
         discard;
     }
-    return voxel_pixel(in, byte, native_candidate(in));
+    return voxel_pixel(in, byte, native_candidate(in), span_xy);
 }
 
-fn voxel_pixel(in: VertexOutput, byte: u32, z: i32) -> FragOutput {
+fn voxel_pixel(in: VertexOutput, byte: u32, z: i32, span_xy: vec2f) -> FragOutput {
     var out: FragOutput;
     out.depth = stored_native_depth(z);
 
@@ -284,7 +436,7 @@ fn voxel_pixel(in: VertexOutput, byte: u32, z: i32) -> FragOutput {
         return out;
     }
 
-    let rgb = voxel_source_rgb(byte, in.remap_row, in.source_palette);
+    let rgb = voxel_mip_rgb(in.atlas_uv, in.source_rect, byte, in.remap_row, in.source_palette, span_xy);
 
     // The waterline changes geometry admission only. It must not opt an
     // otherwise opaque body out of the native packed-palette conversion.

@@ -2573,6 +2573,22 @@ mod webgl_shader_tests {
                     "{name} {}: {slots} vertex inputs, WebGL2 links at most {limit}",
                     entry.name
                 );
+                if let Some(result) = &entry.function.result {
+                    let varyings = match &module.types[result.ty].inner {
+                        naga::TypeInner::Struct { members, .. } => members
+                            .iter()
+                            .filter(|member| matches!(member.binding, Some(naga::Binding::Location { .. })))
+                            .count(),
+                        _ => usize::from(matches!(result.binding, Some(naga::Binding::Location { .. }))),
+                    };
+                    let varying_limit = wgpu::Limits::downlevel_webgl2_defaults()
+                        .max_inter_stage_shader_variables as usize;
+                    assert!(
+                        varyings <= varying_limit,
+                        "{name} {}: {varyings} vertex outputs, WebGL2 links at most {varying_limit}",
+                        entry.name
+                    );
+                }
             }
         }
     }
