@@ -825,3 +825,6 @@ fn resume_player_file(
 
 #[path = "release_save_tests/early_columns_tests.rs"]
 mod early_columns_tests;
+
+#[path = "release_save_tests/rules_digest_tests.rs"]
+mod rules_digest_tests;
