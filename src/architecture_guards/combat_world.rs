@@ -98,7 +98,7 @@ const COMBAT_WORLD_TAKERS: &[(&str, usize)] = &[
     ("sim/combat/railgun.rs", 1),
     ("sim/combat/receiver_death.rs", 2),
     ("sim/combat/receiver_health.rs", 1),
-    ("sim/combat/receiver_radiation.rs", 3),
+    ("sim/combat/receiver_radiation.rs", 2),
     ("sim/combat/record_kill.rs", 3),
     ("sim/combat/shrapnel.rs", 1),
     ("sim/combat/veterancy.rs", 2),

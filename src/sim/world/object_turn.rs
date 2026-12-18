@@ -26,6 +26,7 @@ use crate::sim::ares_tiberium::ares_foot_tiberium_heal;
 use crate::sim::cloak_disguise::update_unit_disguise;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::parasite::ParasiteRelease;
+use crate::sim::combat::world_receiver::{apply_radiation, foot_radiation_dose};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_motion_active;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -2962,10 +2963,22 @@ impl Simulation {
                 // suffix. A field created by a later Logic slot cannot hit this Foot
                 // retroactively. Complete its receiver/lifecycle callbacks now.
                 if !tube_active_at_entry
-                    && let Some(receipt) = crate::sim::combat::world_receiver::apply_foot_radiation(
+                    && let Some(dose) = foot_radiation_dose(
+                        &sim.receiver_fixture,
+                        &sim.substrate,
+                        &mut sim.interner,
+                        &sim.terrain_objects,
+                        sim.map.resolved_terrain.as_ref(),
+                        &sim.radiation,
+                        sim.session.binary_frame(),
+                        rules,
+                        stable_id,
+                    )
+                    && let Some(receipt) = apply_radiation(
                         sim,
                         rules,
                         stable_id,
+                        dose,
                         overlay_registry,
                         &mut object_ctx.effects,
                     )
