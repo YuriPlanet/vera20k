@@ -83,10 +83,10 @@ Die Pfeile zeigen den Datenfluss:
 
 Dieses Repository ist die Engine. Für jede Plattform enthält es nur den Rust-Einstiegspunkt und die native Hälfte der Brücke zur Plattform, keine Plattform-App. Eine Plattform-Shell baut die App um die Engine herum: das Plattformprojekt, den Code in der Plattformsprache, den die Engine aufruft (Kotlin, Swift, ArkTS usw.), Symbole und andere App-Assets, Paketierung, Signatur und die Releases der App.
 
-- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) enthält die offiziellen Shells: derzeit Android; iOS, HarmonyOS, Nintendo Switch und Linux auf ARM sind geplant.
+- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) enthält die offiziellen Shells: derzeit Android; iOS, HarmonyOS und Nintendo Switch sind geplant.
 - Andere Apps, die die Engine einbetten, etwa die Android-App des VERA20K-Launchers, sind eigene Shells und bauen direkt gegen dieses Repository.
 
-Die Desktop-Installer für Windows, macOS und Linux werden weiterhin hier gebaut.
+Die Desktop-Installer für Windows, macOS und Linux (x64 und ARM64) werden weiterhin hier gebaut.
 
 ## Kompilieren und starten
 
@@ -228,7 +228,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 
 - [Dokumentations-Atlas](https://yuriplanet.github.io/vera20k/atlas/): die gesamte Dokumentation im Browser nach Thema durchsuchen — Gameplay, Erweiterungen, Build, Regeln, Oberfläche und Mehrspieler.
 - [Repository-Statistiken](https://yuriplanet.github.io/vera20k/stats/): Zeilen Rust-Code über 150 Tage, Testanzahl, unsafe-Anteil und Refactoring-Ziele nach Subsystem.
-- [WebAssembly-Vorschau](../en/wasm.md): ein optionaler Einzelspieler-Build, der im Browser läuft.
+- [WebAssembly-Vorschau](../en/wasm.md): ein optionaler Browser-Build mit Einzelspielermodus und optionalem Online-Spiel (kann Desktop-Räumen mit demselben Build beitreten).
 - [Modding-Anleitung](../en/modding.md): was Mods können und was nicht und worin sich VERA20K vom Originalspiel unterscheidet.
 - [INI-Profile](../en/ini-roots.md): Regel-, Grafik- und KI-Dateien auswählen.
 - [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md) und [NPatch](../en/npatch.md): Unterstützung der Erweiterungen und ihre Grenzen.

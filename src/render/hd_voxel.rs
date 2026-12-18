@@ -124,7 +124,11 @@ fn look(dir: &Path, parts: Parts, files: &[SharedBytes]) -> Looked {
 fn read(dir: &Path, name: &str) -> Result<Option<Found>, String> {
     let file = |stem: &str| -> Option<SharedBytes> {
         ["png", "webp"].iter().find_map(|extension| {
-            let bytes = crate::util::content_crypt::decode(std::fs::read(dir.join(format!("{stem}.{extension}"))).ok()?, None).ok()?;
+            let bytes = crate::util::content_crypt::decode(
+                std::fs::read(dir.join(format!("{stem}.{extension}"))).ok()?,
+                None,
+            )
+            .ok()?;
             Some(Arc::<[u8]>::from(bytes).into())
         })
     };
@@ -263,6 +267,7 @@ impl HdVoxels {
         let idx = (anim_frame as usize % anim_frames) * HEADINGS + frame_of_step(step);
         let key = keys.get(idx)?.as_ref()?;
         Some(ShpSpriteEntry {
+            custom_palette: false,
             source_palette: PICTURE_HOUSE | u32::from(house.0),
             ..*self.stream.entry(key)?
         })
@@ -371,6 +376,7 @@ impl HdVoxels {
                 house_color: HouseColorIndex(0),
             };
             let entry = ShpSpriteEntry {
+                custom_palette: false,
                 uv_origin: [0.0; 2],
                 uv_size: [0.0; 2],
                 pixel_size: size.map(|side| side as f32),

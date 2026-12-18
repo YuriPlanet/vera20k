@@ -36,6 +36,7 @@ fn fixture(keys: &str) -> (SpriteAtlas, ShpSpriteKey, AnimTypeRuntimeConfig) {
         house_color: HouseColorIndex(2),
     };
     let entry = |page, offset_x, offset_y| ShpSpriteEntry {
+        custom_palette: false,
         page,
         offset_x,
         offset_y,
@@ -76,6 +77,7 @@ fn input<'a>(
         legacy_policy: RenderZPolicy::ReadOnly,
         bounce_drop_px: None,
         extra_shadow: true,
+        phobos: false,
         body: SpriteInstance {
             position: [100.0 + entry.offset_x, 200.0 + entry.offset_y],
             size: entry.pixel_size,
@@ -129,11 +131,13 @@ fn flat_has_one_flat_body_with_its_separate_minus_three_term() {
 fn the_tiled_column_rises_by_frame_zero_through_anim_pal_until_a_row_leaves_the_view() {
     let (source, key, config) = fixture("Tiled=yes\nFlat=yes\n");
     let tile = ShpSpriteEntry {
+        custom_palette: false,
         page: 3,
         source_palette: 9,
         ..*source.get(&key).unwrap()
     };
     let frame_zero = ShpSpriteEntry {
+        custom_palette: false,
         pixel_size: [8.0, 10.0],
         ..tile
     };
@@ -200,6 +204,49 @@ fn the_tiled_column_rises_by_frame_zero_through_anim_pal_until_a_row_leaves_the_
     assert_eq!(pieces.len(), 1);
     assert_eq!(pieces[0].instance.position, [103.0, 211.0]);
     assert_eq!(pieces[0].instance.z_adjust, -35.0);
+}
+
+#[test]
+fn tiled_custom_palette_frame_still_uses_a_53_row_temperate_light() {
+    // Phobos AnimTypeExt constructs CustomPalette in PaletteMode::Temperate
+    // (Ext/AnimType/Body.h:88), whose CreateConvert makes a 53-row Convert
+    // (Utilities/Constructs.cpp:104-108), the same row count as stock
+    // ANIM.PAL. The atlas entry's custom-palette marker must not shrink it.
+    let (source, key, config) = fixture("Tiled=yes\nFlat=yes\n");
+    let base = *source.get(&key).unwrap();
+    let custom = ShpSpriteEntry {
+        custom_palette: true,
+        page: 3,
+        ..base
+    };
+    let frame_zero = ShpSpriteEntry {
+        pixel_size: [8.0, 10.0],
+        ..custom
+    };
+    let atlas = SpriteAtlas::from_test_entries(HashMap::from([
+        (key.clone(), base),
+        (
+            crate::render::sprite_atlas::tiled_anim_key("ANIM", 1),
+            custom,
+        ),
+        (
+            crate::render::sprite_atlas::tiled_anim_key("ANIM", 0),
+            frame_zero,
+        ),
+    ]));
+    let pieces = drawn_pieces(&atlas, input(&atlas, &key, &config));
+    let tiles: Vec<_> = pieces
+        .iter()
+        .filter(|piece| piece.target == ObjectTexture::ShpPage(3))
+        .collect();
+    assert!(!tiles.is_empty());
+    for tile in tiles {
+        assert_eq!(
+            tile.instance.palette_light,
+            PaletteLight::plain(53, 600).with_colour_word(0x1234),
+            "Phobos Tiled CustomPalette uses a 53-row Temperate light"
+        );
+    }
 }
 
 #[test]
@@ -331,4 +378,95 @@ fn empty_body_bounds_still_draw_the_companion_shadow_at_the_resolved_point() {
     );
     assert_eq!(pieces[0].instance.position, [95.0, 212.0]);
     assert_eq!(pieces[0].instance.z_adjust, -11.0);
+}
+
+fn tiled_fixture(keys: &str) -> (SpriteAtlas, ShpSpriteKey, AnimTypeRuntimeConfig) {
+    let (source, key, config) = fixture(&format!("Tiled=yes\n{keys}"));
+    let tile = ShpSpriteEntry {
+        custom_palette: false,
+        page: 3,
+        source_palette: 9,
+        ..*source.get(&key).unwrap()
+    };
+    let frame_zero = ShpSpriteEntry {
+        custom_palette: false,
+        pixel_size: [8.0, 10.0],
+        ..tile
+    };
+    let atlas = SpriteAtlas::from_test_entries(HashMap::from([
+        (key.clone(), *source.get(&key).unwrap()),
+        (
+            crate::render::sprite_atlas::tiled_anim_key("ANIM", 0),
+            frame_zero,
+        ),
+        (crate::render::sprite_atlas::tiled_anim_key("ANIM", 1), tile),
+    ]));
+    (atlas, key, config)
+}
+
+#[test]
+fn phobos_tiled_interval_and_align_to_center_change_the_column_geometry() {
+    let (atlas, key, config) = tiled_fixture("Tiled.Interval=30\nTiled.AlignToCenter=yes\n");
+    let mut draw = input(&atlas, &key, &config);
+    draw.phobos = true;
+    draw.viewport[1] = 170.0;
+    let pieces = drawn_pieces(&atlas, draw);
+    let tiles = &pieces[..];
+    assert_eq!(
+        tiles
+            .iter()
+            .map(|tile| (tile.instance.position, tile.instance.z_adjust))
+            .collect::<Vec<_>>(),
+        [
+            ([103.0, 211.0], -35.0),
+            ([103.0, 181.0], -65.0),
+            ([103.0, 151.0], -95.0),
+        ],
+        "AlignToCenter removes the first-row half-height and Z step becomes the interval"
+    );
+
+    // Zero and negative intervals keep frame 0's stored height; Phobos off
+    // ignores both keys even when the ART type declares them.
+    for (interval, phobos, align) in [
+        (0, true, true),
+        (-30, true, true),
+        (30, false, true),
+        (30, true, false),
+    ] {
+        let keys = format!(
+            "Tiled.Interval={interval}\nTiled.AlignToCenter={}\n",
+            if align { "yes" } else { "no" }
+        );
+        let (atlas, key, config) = tiled_fixture(&keys);
+        let mut draw = input(&atlas, &key, &config);
+        draw.phobos = phobos;
+        draw.viewport[1] = 170.0;
+        let pieces = drawn_pieces(&atlas, draw);
+        let tiles = &pieces[..];
+        let expected: &[(f32, f32)] = match (phobos, interval > 0, align) {
+            (true, true, false) => &[(196.0, -35.0), (166.0, -80.0)],
+            (true, true, true) => &[(211.0, -35.0), (181.0, -65.0), (151.0, -95.0)],
+            (true, false, true) => &[
+                (211.0, -35.0),
+                (201.0, -45.0),
+                (191.0, -55.0),
+                (181.0, -65.0),
+                (171.0, -75.0),
+            ],
+            _ => &[
+                (206.0, -35.0),
+                (196.0, -50.0),
+                (186.0, -65.0),
+                (176.0, -80.0),
+            ],
+        };
+        assert_eq!(
+            tiles
+                .iter()
+                .map(|tile| (tile.instance.position[1], tile.instance.z_adjust))
+                .collect::<Vec<_>>(),
+            expected,
+            "interval={interval}, phobos={phobos}, align={align}"
+        );
+    }
 }

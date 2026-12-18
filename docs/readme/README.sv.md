@@ -81,10 +81,10 @@ Pilarna visar dataflödet:
 
 Det här repot är motorn. För varje plattform innehåller det bara Rust-ingångspunkten och den nativa halvan av bryggan till plattformen, ingen plattformsapp. Ett plattformsskal bygger appen runt motorn: plattformsprojektet, koden i plattformens språk som motorn anropar (Kotlin, Swift, ArkTS och så vidare), ikoner och andra apptillgångar, paketering, signering och appens releaser.
 
-- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) innehåller de officiella skalen: Android i dag, med iOS, HarmonyOS, Nintendo Switch och Linux på ARM planerade.
+- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) innehåller de officiella skalen: Android i dag, med iOS, HarmonyOS och Nintendo Switch planerade.
 - Andra appar som bäddar in motorn, till exempel VERA20K-launcherns Android-app, är egna skal och byggs direkt mot det här repot.
 
-Skrivbordsinstallationerna för Windows, macOS och Linux byggs fortfarande här.
+Skrivbordsinstallationerna för Windows, macOS och Linux (x64 och ARM64) byggs fortfarande här.
 
 ## Bygg och kör
 
@@ -223,7 +223,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 
 - [Dokumentationsatlas](https://yuriplanet.github.io/vera20k/atlas/): bläddra bland all dokumentation i webbläsaren efter ämne: spelmekanik, tillägg, bygge, regler, gränssnitt och flerspelarläge.
 - [Statistik för kodbasen](https://yuriplanet.github.io/vera20k/stats/): rader Rust-kod under 150 dagar, antal tester, användning av unsafe samt refaktoreringsmål per delsystem.
-- [WebAssembly-förhandsversion](../en/wasm.md): ett valfritt enspelarbygge som körs i webbläsaren.
+- [WebAssembly-förhandsversion](../en/wasm.md): ett valfritt webbläsarbygge med enspelarläge och valfritt onlinespel (kan gå med i skrivbordsrum med samma bygge).
 - [Moddningsguide](../en/modding.md): vad moddar kan och inte kan göra och hur VERA20K skiljer sig från originalspelet.
 - [INI-profiler](../en/ini-roots.md): välja regel-, grafik- och AI-filer.
 - [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md) och [NPatch](../en/npatch.md): stöd för tilläggen och deras begränsningar.

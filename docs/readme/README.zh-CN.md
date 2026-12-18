@@ -76,10 +76,10 @@ VERA20K 由玩家打造、为玩家而做，项目的方向由玩家说了算。
 
 本仓库是引擎。对每个平台，它只包含 Rust 入口和与平台桥接的原生一侧，不包含平台应用。平台壳负责把引擎做成应用：平台工程、引擎调用的平台语言代码（Kotlin、Swift、ArkTS 等）、图标等应用素材、打包、签名和应用发布。
 
-- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) 存放官方的各平台壳：目前是 Android，iOS、鸿蒙、Nintendo Switch 和 ARM Linux 在计划中。
+- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) 存放官方的各平台壳：目前是 Android，iOS、鸿蒙和 Nintendo Switch 在计划中。
 - 其他嵌入引擎的应用（例如 VERA20K 启动器的 Android 版）是各自独立的壳，直接基于本仓库构建。
 
-Windows、macOS 和 Linux 的桌面安装包目前仍在本仓库构建。
+Windows、macOS 和 Linux（x64 和 ARM64）的桌面安装包目前仍在本仓库构建。
 
 ## 编译与运行
 
@@ -205,7 +205,7 @@ This product includes software developed by the [Kratos Authors](../zh-CN/kratos
 
 - [文档地形图](https://yuriplanet.github.io/vera20k/atlas/)：按玩法、扩展、构建、规则、界面与联机等主题，在线浏览全部文档。
 - [仓库统计](https://yuriplanet.github.io/vera20k/stats/)：近 150 天 Rust 代码行数、自动化测试数量、unsafe 使用情况与各子系统重构目标。
-- [WebAssembly 预览版](../zh-CN/wasm.md)：在浏览器中运行的可选单人版本。
+- [WebAssembly 预览版](../zh-CN/wasm.md)：可选的浏览器版本，支持单人游戏和可选在线对战（可加入同一构建的桌面端房间）。
 - [模组制作指南](../en/modding.md)：模组能做什么、不能做什么，以及 VERA20K 与原版游戏的区别。
 - [INI 配置方案](../en/ini-roots.md)：选择规则、美术和 AI 文件。
 - [Ares](../en/ares.md)、[Phobos](../en/phobos.md)、[Kratos](../zh-CN/kratos.md) 和 [NPatch](../en/npatch.md)：扩展的支持情况与限制。
