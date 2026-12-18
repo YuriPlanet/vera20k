@@ -9,8 +9,9 @@
 //! (Unlimbo), `discovery` (discovery and the watcher seat), `placement`
 //! (Mark/UnMark and base reservations), `fly_phase`, `logic_objects` (Logic
 //! membership and non-entity objects), `limbo` (Conceal/Limbo), `detach`
-//! (Detach_All and Stun), `pointer_expiry` and `uninit` (UnInit and pending
-//! delete).
+//! (Detach_All and Stun), `pointer_expiry` and `uninit` (logical UnInit,
+//! physical destructor and pending-delete drain in `uninit/destructor.rs` and
+//! `uninit/pending_delete.rs`).
 
 #[cfg(test)]
 use crate::map::entities::EntityCategory;

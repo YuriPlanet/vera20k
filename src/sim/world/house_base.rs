@@ -1629,16 +1629,20 @@ impl Simulation {
             house.base_projection_mut().remove_membership(id);
         }
     }
+}
 
-    pub(super) fn release_house_base_tracking(
+impl Houses {
+    /// Destructor tracking removal (`0x0043BF34` path): drop the structure's
+    /// base-projection membership after its earlier expiry/Limbo, without a
+    /// recalculation.
+    pub(in crate::sim::world) fn release_base_tracking_for_destructor(
+        &mut self,
         substrate: &ObjectSubstrate,
-        houses: &mut Houses,
         id: u64,
     ) {
         if let Some(owner) = substrate.entities.get(id).map(|entity| entity.owner())
-            && let Some(house) = houses.get_mut(&owner)
+            && let Some(house) = self.get_mut(&owner)
         {
-            //43BF34 changes tracking AFTER the earlier expiry/Limbo. No recalc.
             house.base_projection_mut().unregister(id);
         }
     }

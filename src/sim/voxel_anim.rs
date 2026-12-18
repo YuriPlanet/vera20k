@@ -285,6 +285,16 @@ impl VoxelAnimStore {
         self.0.remove(&id)
     }
 
+    /// Logical UnInit of a Voxel piece: its shared Object life byte clears,
+    /// but the retained row stays resolvable until the pending-delete drain.
+    pub(crate) fn clear_object_alive(&mut self, id: u64) -> bool {
+        let Some(piece) = self.0.get_mut(&id) else {
+            return false;
+        };
+        piece.lifecycle_mut().clear_alive();
+        true
+    }
+
     /// Ids in store order, for a walk that mutates the store as it goes.
     #[cfg(any(test, feature = "test-support"))]
     pub fn ids(&self) -> Vec<u64> {

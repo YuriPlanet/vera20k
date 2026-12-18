@@ -1327,6 +1327,14 @@ fn commit_entity(
         sound_enabled,
         debug_damage_active,
     } = frame;
+    // A queued damage event keeps only a stable id. If the target's logical
+    // UnInit ran earlier in this frame, `ObjectClass::UnInit 0x005F65F0`
+    // cleared its alive byte and `DispatchPointerExpiredCleanup @ 0x007258D0`
+    // invalidated native pointers before the frame-tail pending-delete drain;
+    // the half-dead row must not take health writes or kill/destroy callbacks.
+    if !world.substrate.entities.is_object_alive(event.target_id) {
+        return 0;
+    }
     world.substrate.entities.focus(event.target_id);
     let mut caller_damage =
         super::receiver_call::ReceiverDamage::new(event.damage, event.damage_writeback);
@@ -1423,7 +1431,7 @@ fn commit_entity(
         // Capture building footprint before the complete receiver in case
         // callbacks change the type; defer cell allocation until hit-fire.
         let building_foundation = target_is_structure
-            .then(|| world.substrate.entities.get(target_id))
+            .then(|| world.substrate.entities.get_if_object_alive(target_id))
             .flatten()
             .and_then(|target| world.interner.object_type(target.type_ref(), rules))
             .map(|kind| kind.foundation.clone());
@@ -1631,7 +1639,7 @@ fn commit_entity(
         {
             None
         } else {
-            match world.substrate.entities.get(target_id) {
+            match world.substrate.entities.get_if_object_alive(target_id) {
                 Some(target) if target.seldom.shield.is_some() => {
                     if receiver_warhead.is_some() {
                         let target_type = world.interner.object_type(target.type_ref(), rules);
@@ -1853,7 +1861,7 @@ fn commit_entity(
         // and IgnoreDefenses; only the earlier receiver exits skip it.
         if let Some(damage) =
             receiver_outcome.and_then(|resolved| resolved.outcome.readiness_damage)
-            && let Some(target) = world.substrate.entities.get_mut(target_id)
+            && let Some(target) = world.substrate.entities.get_mut_if_object_alive(target_id)
             && let Some(object) = world.interner.object_type(target.type_ref(), rules)
         {
             target.reduce_ammo_for_damage(object, damage, world.session.binary_frame() as i32);
@@ -2072,7 +2080,7 @@ fn commit_entity(
             receive_state == damage::DamageState::Damaged && !entered_techno_death && !psychedelic;
         let mut protected_techno_response = false;
         if result_one_arm
-            && let Some(target) = world.substrate.entities.get(target_id)
+            && let Some(target) = world.substrate.entities.get_if_object_alive(target_id)
             && let Some(object) = world.interner.object_type(target.type_ref(), rules)
         {
             protected_techno_response = !nonprovocative
@@ -2203,7 +2211,7 @@ fn commit_entity(
                 .entities
                 .get(target_id)
                 .is_some_and(|target| !target.seldom.ai_sell_repair.was_attacked_by_enemy())
-            && let Some(target) = world.substrate.entities.get_mut(target_id)
+            && let Some(target) = world.substrate.entities.get_mut_if_object_alive(target_id)
         {
             target.seldom.ai_sell_repair.hit_by_enemy();
         }
@@ -2645,7 +2653,7 @@ fn commit_entity(
             // The source's Location, read after the Techno tail; a source no
             // longer represented is a null source.
             let attacker_coord = (attacker_id != RAD_NO_ATTACKER)
-                .then(|| world.substrate.entities.get(attacker_id))
+                .then(|| world.substrate.entities.get_if_object_alive(attacker_id))
                 .flatten()
                 .map(|attacker| {
                     let [x, y] =
@@ -2759,7 +2767,7 @@ fn commit_entity(
             }
             // Submit ore-miner under-attack warnings for malicious warheads.
             if !is_infantry
-                && let Some(target) = world.substrate.entities.get(target_id)
+                && let Some(target) = world.substrate.entities.get_if_object_alive(target_id)
                 && target.category() == EntityCategory::Unit
                 && world
                     .interner
@@ -3046,16 +3054,20 @@ fn run_special_detonation_arm(
             // 0x004693DD..0x0046941E: no bullet Owner (+0xB0) -> nothing;
             // otherwise Owner->ParasiteImUsing->AttachTo(Target if FootClass).
             // The impact point is not consulted.
-            if world.substrate.entities.contains(owner) {
+            if world.substrate.entities.is_object_alive(owner) {
                 let victim = object.filter(|&id| {
-                    world.substrate.entities.get(id).is_some_and(|target| {
-                        matches!(
-                            target.category(),
-                            EntityCategory::Unit
-                                | EntityCategory::Infantry
-                                | EntityCategory::Aircraft
-                        )
-                    })
+                    world
+                        .substrate
+                        .entities
+                        .get_if_object_alive(id)
+                        .is_some_and(|target| {
+                            matches!(
+                                target.category(),
+                                EntityCategory::Unit
+                                    | EntityCategory::Infantry
+                                    | EntityCategory::Aircraft
+                            )
+                        })
                 });
                 world.parasite_attach(owner, victim, rules, effects);
             }
@@ -3108,7 +3120,7 @@ fn run_special_detonation_arm(
         SpecialDetonationAction::BombDisarm => {
             // 0x004699C4..0x004699FE: a bombed Object target is defused.
             if let Some(id) = object {
-                Simulation::bomb_defuse(&mut world.bombs, &mut world.sound_events, id);
+                world.bombs.defuse(&mut world.sound_events, id);
             }
         }
         SpecialDetonationAction::NukeMaker => {
@@ -3128,7 +3140,7 @@ fn run_special_detonation_arm(
         SpecialDetonationAction::MakesDisguise => {
             // 0x00469A03..0x00469A2A: no bullet Owner (+0xB0) -> nothing;
             // otherwise Owner->DisguiseAs(Target) through vt+0x46C.
-            if world.substrate.entities.contains(owner) {
+            if world.substrate.entities.is_object_alive(owner) {
                 disguise_as(
                     &mut world.substrate.entities,
                     &world.interner,
@@ -3758,23 +3770,32 @@ fn ares_damage_occupants(
     let multiplier = f64::from_bits(ext.uc_damage_multiplier.bits());
     let mut context = crate::sim::world::UninitContext::new(rules).with_effects(run.effects());
     if fatal_rate > 0.0 && world.scenario_rng.random_double() < fatal_rate {
-        if let Some(building) = world.substrate.entities.get_mut(building_id) {
+        if let Some(building) = world
+            .substrate
+            .entities
+            .get_mut_if_object_alive(building_id)
+        {
             building
                 .passenger_role_mut()
                 .occupants_mut()
                 .remove_expired(victim);
         }
-        if let Some(event) = world.substrate.entities.get(victim).and_then(|entity| {
-            death_announcement_event(
-                world.object_type(entity.type_ref(), rules)?,
-                entity.type_ref(),
-                entity.category(),
-                entity.position.rx(),
-                entity.position.ry(),
-                entity.owner(),
-                rules.ares_form(),
-            )
-        }) {
+        if let Some(event) = world
+            .substrate
+            .entities
+            .get_if_object_alive(victim)
+            .and_then(|entity| {
+                death_announcement_event(
+                    world.object_type(entity.type_ref(), rules)?,
+                    entity.type_ref(),
+                    entity.category(),
+                    entity.position.rx(),
+                    entity.position.ry(),
+                    entity.owner(),
+                    rules.ares_form(),
+                )
+            })
+        {
             dispatch_unit_lost_events(
                 &mut world.interner,
                 &world.session,
@@ -3846,7 +3867,11 @@ fn ares_damage_occupants(
         effects.append(death);
         effects.under_attack_events.append(&mut pings);
     }
-    if let Some(building) = world.substrate.entities.get_mut(building_id) {
+    if let Some(building) = world
+        .substrate
+        .entities
+        .get_mut_if_object_alive(building_id)
+    {
         building
             .passenger_role_mut()
             .occupants_mut()
@@ -4529,9 +4554,10 @@ fn emit_detonation_anim(
                 (None, None)
             };
             let victim_house = match detonation.target {
-                ProjectileTarget::Entity(id) => {
-                    substrate.entities.get(id).map(|target| target.owner())
-                }
+                ProjectileTarget::Entity(id) => substrate
+                    .entities
+                    .get_if_object_alive(id)
+                    .map(|target| target.owner()),
                 ProjectileTarget::Terrain(_)
                 | ProjectileTarget::Cell { .. }
                 | ProjectileTarget::DummyCell

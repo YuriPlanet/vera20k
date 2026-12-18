@@ -146,7 +146,15 @@ impl Simulation {
     /// Techno-array passes put Powered/PoweredSpecial Buildings last, then
     /// run their original4549B0 dispatcher even for a same-owner callback.
     /// No own RNG, timer or detach; ChangeOwner and operational consumers
-    /// retain their lifecycle/side effects. No extra Alive/limbo filter here.
+    /// retain their lifecycle/side effects.
+    ///
+    /// Native evidence for the raw scan: `0x006E0B60` reads count from
+    /// `0xA8EC88` and items from `0xA8EC7C` without an IsAlive check, and
+    /// `ObjectClass::UnInit @ 0x005F65F0` only clears `+0x90` at
+    /// `0x005F6625`; the Techno array erases the object in the destructor
+    /// (`0x006F461C..0x006F463B`). So this is a native-array scan, not a live
+    /// system pass: it deliberately uses [`EntityStore::get`] rather than
+    /// `get_if_object_alive`, and a same-frame UnInit object still matches.
     fn trigger_change_all_house_objects(
         &mut self,
         owner: crate::sim::intern::InternedId,
@@ -179,6 +187,20 @@ impl Simulation {
             }
         }
         found
+    }
+
+    /// Test entry to the production Action36 (`0x006E0B60`) house-wide owner
+    /// change, so a pending-delete row in the Techno array is exercised
+    /// through the real scan rather than a fixture that reimplements it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn trigger_change_all_house_objects_for_test(
+        &mut self,
+        owner: crate::sim::intern::InternedId,
+        target: crate::sim::intern::InternedId,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
+        let mut effects = FrameEffects::default();
+        self.trigger_change_all_house_objects(owner, target, rules, None, &mut effects)
     }
 }
 
@@ -1740,9 +1762,13 @@ impl Simulation {
                     })
                     .unwrap_or_default();
                 for id in ids {
-                    let matches = self.substrate.entities.get(id).is_some_and(|entity| {
-                        self.resolve(entity.type_ref()) == action.inline_type_name()
-                    });
+                    let matches =
+                        self.substrate
+                            .entities
+                            .get_if_object_alive(id)
+                            .is_some_and(|entity| {
+                                self.resolve(entity.type_ref()) == action.inline_type_name()
+                            });
                     if matches && let Some(flashing) = self.substrate.entities.flashing_mut(id) {
                         flashing.start(value.unwrap_or(0));
                     }

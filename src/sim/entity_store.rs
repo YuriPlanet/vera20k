@@ -39,6 +39,7 @@ use vera20k_sim_storage::sim::slots::Slots;
 mod blocker_changes;
 mod classes;
 mod components;
+pub(crate) mod destructor_phase;
 #[cfg(any(test, feature = "test-support"))]
 mod fixtures;
 mod ground_motion;
@@ -640,10 +641,55 @@ impl EntityStore {
     }
 
     /// Look up an entity by stable_id (immutable).
+    ///
+    /// This is the raw store resolver: it intentionally keeps returning a
+    /// logically dead row from `begin_uninit` until the frame-tail
+    /// pending-delete drain physically removes it.
+    ///
+    /// Native evidence: `ObjectClass::UnInit @ 0x005F65F0` calls Defuse
+    /// (`0x004389B0`), `KillPassengers` (`0x00707CB0`) and
+    /// `DispatchPointerExpiredCleanup @ 0x007258D0` (`0x005F6616`) and only
+    /// then clears alive (`mov byte ptr [esi+0x90], 0` at `0x005F6625`); it
+    /// does not remove the object from the global Techno array (`0xA8EC78`).
+    /// That erase happens in the Techno destructor (`0x006F461C..0x006F463B`,
+    /// vector find + `erase @ 0x0063F000`). Action36 (`0x006E0B60`) walks the
+    /// raw array (`count 0xA8EC88`, `items 0xA8EC7C`) without an IsAlive
+    /// filter, so a native Techno-array scan still sees a half-dead row until
+    /// the destructor removes it.
+    ///
+    /// Retained-coordinate readers and the native array/destructor walks may
+    /// use this resolver. System passes that update, target, damage, trigger
+    /// events or schedule work must use [`Self::get_if_object_alive`] /
+    /// [`Self::get_mut_if_object_alive`] instead of hand-gating a raw row.
     #[inline]
     pub fn get(&self, stable_id: u64) -> Option<&GameEntity> {
         let slot = self.slot(stable_id)?;
         self.cols.entities[slot].as_ref()
+    }
+
+    /// Look up an entity only while its object-alive status still holds.
+    ///
+    /// Use this for update, targeting, damage, trigger-event and other live
+    /// system paths that must not treat a logically dead row awaiting
+    /// pending delete as an ordinary object. Native-array scans and
+    /// destructor/coordinate readers intentionally keep using [`Self::get`]
+    /// (see its native evidence).
+    #[inline]
+    pub fn get_if_object_alive(&self, stable_id: u64) -> Option<&GameEntity> {
+        if !self.is_object_alive(stable_id) {
+            return None;
+        }
+        self.get(stable_id)
+    }
+
+    /// Mutable live-object lookup: returns `None` once `begin_uninit` cleared
+    /// the hot alive byte, before pending delete removes the row.
+    #[inline]
+    pub fn get_mut_if_object_alive(&mut self, stable_id: u64) -> Option<&mut GameEntity> {
+        if !self.is_object_alive(stable_id) {
+            return None;
+        }
+        self.get_mut(stable_id)
     }
 
     /// Read one hot SoA column at `slot` without touching the other columns.
@@ -746,6 +792,11 @@ impl EntityStore {
 
     /// Mutate ordinary entity payload. Indexed identity is read through accessors;
     /// live ownership changes use the world lifecycle and `change_owner` below.
+    /// Like [`Self::get`], this raw resolver keeps a logically dead row mutable
+    /// for destructor callbacks until pending delete removes it; live-system
+    /// mutation must use [`Self::get_mut_if_object_alive`] (or gate on
+    /// `is_object_alive`).
+    ///
     /// Replacing a stored entity wholesale is unsupported: remove/insert through
     /// the owning lifecycle instead so its indexes and registrations are updated.
     pub fn get_mut(&mut self, stable_id: u64) -> Option<&mut GameEntity> {

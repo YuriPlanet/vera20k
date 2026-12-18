@@ -141,6 +141,17 @@ impl<'a> ObjectStores<'a> {
 
     /// The common kinds have direct lookups. A turn hint must be confirmed
     /// with its store. Unregistered objects still resolve during teardown.
+    ///
+    /// This is deliberately the raw resolver, not a liveness predicate: a row
+    /// whose logical UnInit cleared `object_alive` stays here until the
+    /// pending-delete drain removes it, so destructor cleanup, retained
+    /// coordinate reads and native array walks can resolve their source.
+    /// Native `ObjectClass::UnInit @ 0x005F65F0` clears alive at `0x005F6625`
+    /// after `DispatchPointerExpiredCleanup @ 0x007258D0`; the global Techno
+    /// array (`0xA8EC78`) erases the object only in the Techno destructor
+    /// (`0x006F461C..0x006F463B`). Action36 (`0x006E0B60`) therefore still
+    /// walks a half-dead Techno from `0xA8EC7C`/`0xA8EC88` without an IsAlive
+    /// filter. Live system paths use [`Self::get_if_object_alive`] instead.
     #[inline]
     pub(crate) fn get(&self, id: u64) -> Option<StoredObject<'a>> {
         const COMMON: [ObjectKind; 3] =
@@ -164,6 +175,27 @@ impl<'a> ObjectStores<'a> {
     #[inline]
     pub(crate) fn kind_of(&self, id: u64) -> Option<ObjectKind> {
         self.get(id).map(StoredObject::kind)
+    }
+
+    /// Whether the store holds `id` in a non-terminal state for its kind.
+    /// This is the executable counterpart of [`Self::get`]: a row left by
+    /// logical UnInit before the pending-delete drain is not alive.
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
+    #[inline]
+    pub(crate) fn is_object_alive(&self, id: u64) -> bool {
+        !self.ready_to_delete(id)
+    }
+
+    /// Live lookup for update, targeting, damage, trigger-event and other
+    /// live system paths. Native-array scans and destructor/coordinate readers
+    /// keep [`Self::get`] and its documented native evidence.
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
+    #[inline]
+    pub(crate) fn get_if_object_alive(&self, id: u64) -> Option<StoredObject<'a>> {
+        if !self.is_object_alive(id) {
+            return None;
+        }
+        self.get(id)
     }
 
     pub(crate) fn checksum_columns(&self) -> crate::sim::entity_store::ChecksumColumns<'a> {
