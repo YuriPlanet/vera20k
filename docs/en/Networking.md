@@ -1600,16 +1600,20 @@ phase. Frames, the sync checksum and the network exchange run as always, but
 the frame runs only its command steps and Queue_AI: no trigger poll, no Logic,
 no House update. Each player's 0x38 record arrives in these frames. The phase
 reads `[General] DropshipWait`, `DropshipCountdown` and
-`DropshipStartCountdown` from the agreed rules: the players are ready when
-every human House still in the match has committed, or, with `Countdown`,
-when the countdown's frames have run (a House without a record then commits
-empty). The phase closes `DropshipStartCountdown` seconds of frames later.
-Every peer decides this from the same frames, so all enter the battle on the
-same frame. On closing, the trigger timers, the Houses' start timers and the
-crate timers are delayed by the phase's length, so the battle times them as if
-the phase had not been. Residual: ore and ice growth, fog regrowth, VERA AI
-plans and client-module timers count the phase. A client still choosing one
-second before the countdown ends sends its picks so far. The phase is in the
+`DropshipStartCountdown` from the agreed rules. Online, the players are ready
+when every human House still in the match has committed, or, with
+`DropshipWait=Countdown`, when the synchronized countdown frames have run (a
+House without a record then commits empty). `DropshipWait=All` has no timeout.
+The phase closes `DropshipStartCountdown` seconds of synchronized frames
+later. Offline, `DropshipCountdown` is measured in real seconds while choosing
+and commits the picks so far at timeout; `DropshipWait=All` disables this
+selection timeout. The offline start countdown also uses real seconds. Every
+online peer decides from the same frames, so all enter the battle on the same
+frame. On closing, the trigger timers, the Houses' start timers and the crate
+timers are delayed by the phase's length, so the battle times them as if the
+phase had not been. Residual: ore and ice growth, fog regrowth, VERA AI plans
+and client-module timers count the phase. A client still choosing one second
+before the online countdown ends sends its picks so far. The phase is in the
 saved game and the sync hash; a replay plays it from its records.
 
 ### Dropship loadout compatibility

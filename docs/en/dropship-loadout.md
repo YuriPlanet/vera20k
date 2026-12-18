@@ -398,7 +398,7 @@ sidebar hangar is shown scaled. The hint line uses
   | --- | --- | --- |
   | `DropshipWait` | `Countdown`, `All` (`Countdown`) | `Countdown` ends the wait when everyone is ready or the countdown runs out; the picks made so far count. `All` waits until every player continues (offline, until the local player continues); one who leaves counts as ready. |
   | `DropshipCountdown` | 5 to 300 (60) | Real seconds to choose, with `Countdown`: offline counted in real time on the screen; online at the match's synchronized frame rate. A slow network can make the wait longer, never shorter. |
-  | `DropshipStartCountdown` | 0 to 10 (5) | Real seconds for the 5-4-3-2-1 before battle: offline counted in real time after Continue or the selection timeout; online at the match's synchronized frame rate. 0 skips it. A slow network can make it longer, never shorter. Offline too. |
+  | `DropshipStartCountdown` | 0 to 10 (5) | Real seconds for the 5-4-3-2-1 before battle: offline counted in real time after Continue or the selection timeout; online at the match's synchronized frame rate. 0 skips it. A slow network can make it longer, never shorter. |
 - Computer players never buy a loadout, so a computer house's dropship teams
   bring nothing.
 - The loadout is part of the saved game and of the match's sync check.
@@ -522,7 +522,7 @@ Phobos numbers them from 0.
 | `DropshipTheme` | Auto | Opening music theme only; it never chooses a look. Absent, empty or `Auto` plays the active edition's `LOADING` music. Any other value names a music track from the active edition's theme file (RA2 Mode `THEME.INI`, Yuri's Revenge `THEMEMD.INI`), for example `Grinder`. |
 | `DropshipWait` | Countdown | `Countdown` ends the wait when everyone is ready or the timer runs out; `All` waits until every player presses Continue (offline, until the local player does; a player who leaves counts as ready). |
 | `DropshipCountdown` | 60 | Real seconds to choose, 5 to 300, with `DropshipWait=Countdown`: offline counted in real time on the screen; online at the match's synchronized frame rate. A slow network can make the wait longer, never shorter. |
-| `DropshipStartCountdown` | 5 | Real seconds for the 5-4-3-2-1 before battle, 0 to 10: offline counted in real time after Continue or the selection timeout; online at the match's synchronized frame rate; 0 skips it. A slow network can make it longer, never shorter. Offline too. |
+| `DropshipStartCountdown` | 5 | Real seconds for the 5-4-3-2-1 before battle, 0 to 10: offline counted in real time after Continue or the selection timeout; online at the match's synchronized frame rate; 0 skips it. A slow network can make it longer, never shorter. |
 
 ### Look and sound
 
