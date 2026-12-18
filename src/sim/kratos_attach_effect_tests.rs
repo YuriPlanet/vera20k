@@ -104,6 +104,157 @@ fn ae_count(sim: &Simulation, id: u64) -> usize {
 }
 
 #[test]
+fn auxiliary_kratos_state_is_not_treated_as_empty() {
+    use crate::sim::kratos_attach_effect::{KratosAeState, KratosAeTrainMark};
+
+    fn kept(label: &str, mutate: impl FnOnce(&mut KratosAeState)) {
+        let mut state = KratosAeState::default();
+        assert!(state.is_empty());
+        mutate(&mut state);
+        assert!(!state.is_empty(), "{label} must keep the AE state stored");
+    }
+
+    kept("passenger ids", |state| state.passenger_ids.push(2));
+    kept("body spin time", |state| state.body_spin_time = 3);
+    kept("body spin flip", |state| state.body_spin_flip = true);
+    kept("turret spin time", |state| state.turret_spin_time = -4);
+    kept("turret spin flip", |state| state.turret_spin_flip = true);
+    kept("train marks", |state| {
+        state.stand_train_marks.push(KratosAeTrainMark {
+            location: [1, 2, 3],
+            dir: 4,
+        });
+    });
+    kept("train last location", |state| {
+        state.stand_train_last_location = [1, 0, 0];
+    });
+    kept("train mileage", |state| {
+        state.stand_train_total_mileage = 12.5
+    });
+    kept("folded stats", |state| state.stats.firepower = 2.0);
+}
+
+#[test]
+fn kratos_firepower_multiplier_reaches_the_current_firepower_fold() {
+    let (mut sim, rules, _firer, target) =
+        scene("", "[Buff]\nDuration=-1\nStatus.FirepowerMultiplier=2\n");
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "Buff",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let entity = sim.entities().get(target).unwrap();
+    assert_eq!(entity.kratos_ae_stats().firepower, 2.0);
+    assert_eq!(
+        crate::sim::combat::crit::current_firepower_multiplier(
+            sim.entities(),
+            &sim.interner,
+            &sim.houses,
+            &rules,
+            entity,
+        ),
+        2.0,
+        "Kratos Status.FirepowerMultiplier reaches current firepower callers"
+    );
+}
+
+#[test]
+fn active_kratos_ae_state_survives_snapshot_round_trip() {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::kratos_attach_effect::{
+        KratosAeDelayTimer, KratosAeSimulateBurst, KratosAeStandLink,
+    };
+    use crate::sim::snapshot::GameSnapshot;
+
+    let (mut sim, rules, firer, target) =
+        scene("", "[Buff]\nDuration=10\nStatus.FirepowerMultiplier=2\n");
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "Buff",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let before = {
+        let entity = sim.entities_mut_for_test().get_mut(target).unwrap();
+        let mut state = entity.take_kratos_attach_effects();
+        state.delay_timers.push(KratosAeDelayTimer {
+            name: "Buff".to_owned(),
+            remaining: 7,
+        });
+        state.stand_link = Some(KratosAeStandLink {
+            master: firer,
+            master_is_spawned: false,
+            stand_is_moving: false,
+            data: Default::default(),
+        });
+        state.simulate_bursts.push(KratosAeSimulateBurst {
+            target: TargetKind::Cell(20, 20),
+            target_point: None,
+            attacker_override: None,
+            owner_override: None,
+            weapon: "GUN".to_owned(),
+            weapon_index: 0,
+            check_range: false,
+            launch: None,
+            burst: 3,
+            index: 1,
+            flip_y: -1,
+            delay: 2,
+            remaining: 5,
+            mode: 2,
+        });
+        entity.set_kratos_attach_effects(state);
+        sim.entities()
+            .get(target)
+            .unwrap()
+            .kratos_attach_effects()
+            .clone()
+    };
+    let bytes = GameSnapshot::save(&sim, 0, 0, "kratos ae active state", 0);
+    let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
+    restored.restore_after_snapshot_load().unwrap();
+    let after = restored
+        .entities()
+        .get(target)
+        .unwrap()
+        .kratos_attach_effects()
+        .clone();
+    assert_eq!(after, before);
+}
+
+#[test]
+fn stock_warhead_keys_do_not_switch_kratos_on() {
+    let rules_ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [VehicleTypes]\n0=TANK\n\
+         [TANK]\nStrength=100\nPrimary=GUN\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
+         [Warheads]\n0=WH\n\
+         [WH]\nAffectsAllies=no\nAffectsOwner=no\nAffectsEnemies=yes\nVerses=100%\n",
+    );
+    let rules = RuleSet::from_ini(&rules_ini).expect("Phobos rules");
+    assert!(rules.phobos());
+    assert!(
+        !rules.kratos(),
+        "stock/Ares warhead house keys must not classify the warhead as a Kratos AE type"
+    );
+}
+
+#[test]
 fn warhead_attach_types_lands_on_every_target_in_the_spread() {
     let (mut sim, rules, firer, target) = scene(
         "AttachEffectTypes=Buff\n",

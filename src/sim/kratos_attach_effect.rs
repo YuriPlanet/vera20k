@@ -449,8 +449,17 @@ impl KratosAeState {
             && self.stand_link.is_none()
             && self.delay_timers.is_empty()
             && !self.initial_attach_done
+            && self.passenger_ids.is_empty()
+            && self.body_spin_time == 0
+            && !self.body_spin_flip
+            && self.turret_spin_time == 0
+            && !self.turret_spin_flip
             && !self.attack_beacon_recruited
             && self.simulate_bursts.is_empty()
+            && self.stand_train_marks.is_empty()
+            && self.stand_train_last_location == [0, 0, 0]
+            && self.stand_train_total_mileage == 0.0
+            && self.stats == KratosAeStats::IDENTITY
     }
 
     pub fn mark_names(&self, types: &[KratosAeType]) -> Vec<String> {
@@ -1166,6 +1175,9 @@ pub(crate) fn seed_type_groups(
         let Some(entity) = entities.get(id) else {
             return;
         };
+        if entity.kratos_attach_effects().initial_attach_done {
+            return;
+        }
         let Some(object_type) = interner.object_type(entity.type_ref(), rules) else {
             return;
         };
@@ -1958,15 +1970,19 @@ pub(crate) fn update_entity(
         frame: frame.min(i32::MAX as u32) as i32,
     };
     // Only build Kratos state for objects whose type or current state cares.
-    let type_has_assign = {
+    let (type_has_assign, initial_attach_done) = {
         let Some(entity) = entities.get(id) else {
             return actions;
         };
-        interner
+        let type_has_assign = interner
             .object_type(entity.type_ref(), rules)
-            .is_some_and(|object_type| !object_type.kratos_attach_effect().is_empty())
+            .is_some_and(|object_type| !object_type.kratos_attach_effect().is_empty());
+        (
+            type_has_assign,
+            type_has_assign && entity.kratos_attach_effects().initial_attach_done,
+        )
     };
-    if type_has_assign {
+    if type_has_assign && !initial_attach_done {
         seed_type_groups(entities, interner, rng, id, rules, gate);
     }
     let has_state = entities

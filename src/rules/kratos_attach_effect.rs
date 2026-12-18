@@ -5276,6 +5276,21 @@ impl KratosAeAssign {
             && !self.attach_to_source
     }
 
+    /// Whether any assign key differs from its constructor default. Used by
+    /// the rules digest so keys that act without an attach list (such as
+    /// `StandTrainCabinLength`) still enter the multiplayer identity.
+    pub fn has_non_default_config(&self) -> bool {
+        !self.attach_types.is_empty()
+            || !self.attach_chances.is_empty()
+            || self.attach_to_source
+            || !self.get_types.is_empty()
+            || !self.get_chances.is_empty()
+            || self.attach_full_airspace
+            || self.stand_train_cabin_length != 512
+            || self.ae_mode != -1
+            || !self.groups.is_empty()
+    }
+
     /// Read the unindexed attach keys; this is what Warhead and Weapon
     /// sections use. Every read is inside `kratos_read` so the Kratos switch
     /// sees the key.
@@ -5476,6 +5491,20 @@ impl KratosAeWarhead {
     pub fn is_empty(&self) -> bool {
         self.assign.is_empty()
     }
+
+    /// Whether any warhead key differs from its constructor default. Some
+    /// keys (notably `IgnoreStandShareDamage`) affect damage sharing even
+    /// when no attach list is present, so config hashing cannot use
+    /// [`Self::is_empty`] alone.
+    pub fn has_non_default_config(&self) -> bool {
+        self.assign.has_non_default_config()
+            || !self.affect_in_air
+            || !self.affect_shooter
+            || self.affect_stand
+            || self.ignore_stand_share_damage
+            || self.max_attach_techno != -1
+            || self.max_attach_bullet != -1
+    }
 }
 
 /// Kratos `WeaponTypeExt::TypeData` as `AttachFireData`: the flags used by
@@ -5660,6 +5689,14 @@ impl KratosAeWeaponRules {
             && self.feedback.is_empty()
             && self.attach_fire == KratosAeAttachFireRules::default()
     }
+
+    /// Whether any weapon key differs from its constructor default, for the
+    /// rules digest.
+    pub fn has_non_default_config(&self) -> bool {
+        self.assign.has_non_default_config()
+            || !self.feedback.is_empty()
+            || self.attach_fire != KratosAeAttachFireRules::default()
+    }
 }
 
 /// The Kratos AE catalog, retained across Rules passes so a later layer
@@ -5740,6 +5777,13 @@ impl KratosAeCatalog {
 }
 
 fn looks_like_kratos_ae(section: &IniSection) -> bool {
+    // Only keys no stock, Ares or Phobos reader claims may turn an otherwise
+    // unreferenced section into a Kratos AE type. A section carrying only
+    // shared keys (`AffectsAllies=`, `Cumulative=`, `Animation=`, ...) is a
+    // stock or Phobos type; reading it under `kratos_reads` would record its
+    // stock/Phobos keys as Kratos-only and switch Kratos on by itself. A
+    // Kratos AE type that uses only shared keys is still found through
+    // `references_ae_names` when an attach list names it.
     const EXACT: &[&str] = &[
         "HoldDuration",
         "RandomDelay",
@@ -5749,12 +5793,10 @@ fn looks_like_kratos_ae(section: &IniSection) -> bool {
         "DiscardOnTransform",
         "DiscardOnUndeploying",
         "DiscardOnSelling",
-        "PenetratesIronCurtain",
         "FromTransporter",
         "ReceiverOwn",
         "TreatSellingAsDeath",
         "StartAfterBuildup",
-        "Cumulative",
         "MaxStack",
         "ResetDurationOnReapply",
         "OverrideSameGroup",
@@ -5777,9 +5819,6 @@ fn looks_like_kratos_ae(section: &IniSection) -> bool {
         "AffectUnit",
         "AffectAircraft",
         "AffectInAir",
-        "AffectsOwner",
-        "AffectsAllies",
-        "AffectsEnemies",
         "AffectsCivilian",
         "OnlyAffectMarks",
         "NotAffectMarks",
@@ -5787,7 +5826,6 @@ fn looks_like_kratos_ae(section: &IniSection) -> bool {
         "NegBuildings",
     ];
     const PREFIXES: &[&str] = &[
-        "Animation",
         "Anim.",
         "ActiveAnim",
         "HitAnim",

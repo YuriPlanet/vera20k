@@ -612,15 +612,15 @@ impl RuleSet {
                 || self
                     .object_list
                     .iter()
-                    .any(|object| !object.kratos_attach_effect().is_empty())
+                    .any(|object| object.kratos_attach_effect().has_non_default_config())
                 || self
                     .weapon_types
                     .iter()
-                    .any(|weapon| !weapon.kratos_attach_effect.is_empty())
+                    .any(|weapon| weapon.kratos_attach_effect.has_non_default_config())
                 || self
                     .warhead_types
                     .iter()
-                    .any(|warhead| !warhead.kratos_attach_effect.is_empty())
+                    .any(|warhead| warhead.kratos_attach_effect.has_non_default_config())
             {
                 b"kratos-attach-effect-v1".hash(&mut hasher);
                 let state = (
@@ -1841,11 +1841,13 @@ impl RuleSet {
         // Kratos AircraftAttitude changes simulation pitch and spawn child
         // facings; customized aircraft settings join the digest while Kratos
         // plays so default rules keep their old identity.
-        if self.kratos() && self.object_list.iter().any(|object| {
-            object.category == ObjectCategory::Aircraft
+        if self.kratos()
+            && self.object_list.iter().any(|object| {
+                object.category == ObjectCategory::Aircraft
                 && *object.kratos_aircraft_attitude()
                     != crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeData::default()
-        }) {
+            })
+        {
             b"kratos-aircraft-attitude-v1".hash(&mut hasher);
             self.object_list
                 .iter()
@@ -5137,6 +5139,40 @@ mod tests {
                 "AnimRemapDefaultColorScheme=Blue\nAnimRemapUseInvokerFallback=yes\n",
             ),
             "rules-side appearance keys change the digest through source_ini_hash"
+        );
+    }
+
+    #[test]
+    fn kratos_attach_effect_standalone_fields_enter_the_config_hash() {
+        let hash = |warhead_extra: &str, object_extra: &str, weapon_extra: &str| {
+            let ini = IniFile::from_str(&format!(
+                "[General]\nKratos=yes\n\
+                 [VehicleTypes]\n0=TANK\n\
+                 [TANK]\nStrength=300\nPrimary=GUN\n{object_extra}\
+                 [WeaponTypes]\n0=GUN\n\
+                 [GUN]\nDamage=10\nRange=5\nROF=20\nWarhead=HE\n{weapon_extra}\
+                 [Warheads]\n0=HE\n\
+                 [HE]\nVerses=100%\n{warhead_extra}"
+            ));
+            let mut rules = RuleSet::from_ini(&ini).unwrap();
+            rules.source_ini_hash = 0;
+            rules.simulation_config_hash()
+        };
+        let base = hash("", "", "");
+        assert_ne!(
+            base,
+            hash("IgnoreStandShareDamage=yes\n", "", ""),
+            "a warhead key that affects Stand damage sharing enters the digest"
+        );
+        assert_ne!(
+            base,
+            hash("", "StandTrainCabinLength=1024\n", ""),
+            "a type key that affects train Stand spacing enters the digest"
+        );
+        assert_ne!(
+            base,
+            hash("", "", "AttachFire.CheckRange=yes\n"),
+            "a weapon AttachFire key enters the digest"
         );
     }
 

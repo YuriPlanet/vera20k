@@ -213,36 +213,62 @@ fn stand_sort_key(
 /// submission instead of a shared vector, so the same relative placement is
 /// applied when the picture visits the Air members.
 ///
-/// Most Air layers contain no Stand; the initial scan returns without
-/// allocating. When Stands exist, slots are permuted in place so every draw
-/// slot moves at most once.
+/// Most Air layers contain no Stand; a single scan returns without allocating.
+/// With Stands present, one descriptor per Stand is matched to its master by
+/// sorting on the master id, then a linked list of order labels moves each
+/// Stand relative to its master without rescanning slots. The slice is
+/// permuted in place once.
 fn order_air_layer_stands(
     slots: &mut [DrawSlot],
     entities: &crate::sim::entity_store::EntityStore,
 ) {
+    const NONE: usize = usize::MAX;
+    const LABEL_STEP: u128 = 1u128 << 64;
+
+    #[derive(Clone, Copy)]
+    struct StandMove {
+        slot: usize,
+        master_id: u64,
+        master_slot: usize,
+        below: bool,
+    }
+
+    struct OrderNode {
+        prev: usize,
+        next: usize,
+        label: u128,
+    }
+
+    fn relabel(head: usize, nodes: &mut [OrderNode]) {
+        let step = u128::MAX / (nodes.len() as u128 + 1);
+        let mut cursor = head;
+        let mut rank = 0u128;
+        while cursor != NONE {
+            let next = nodes[cursor].next;
+            rank += step;
+            nodes[cursor].label = rank;
+            cursor = next;
+        }
+    }
+
+    fn unlink(slot: usize, nodes: &mut [OrderNode], head: &mut usize) {
+        let before = nodes[slot].prev;
+        let after = nodes[slot].next;
+        if before == NONE {
+            *head = after;
+        } else {
+            nodes[before].next = after;
+        }
+        if after != NONE {
+            nodes[after].prev = before;
+        }
+    }
+
     let len = slots.len();
     if len < 2 {
         return;
     }
-    let has_air_stand = slots.iter().any(|slot| {
-        entities.get(slot.id).is_some_and(|entity| {
-            entity
-                .kratos_attach_effects()
-                .stand_link
-                .as_ref()
-                .is_some_and(|link| !link.data.is_train)
-        })
-    });
-    if !has_air_stand {
-        return;
-    }
-    let slot_by_id: std::collections::HashMap<u64, usize> = slots
-        .iter()
-        .enumerate()
-        .map(|(index, slot)| (slot.id, index))
-        .collect();
-    let mut below = Vec::new();
-    let mut upper = Vec::new();
+    let mut stands: Vec<StandMove> = Vec::new();
     for (index, slot) in slots.iter().enumerate() {
         let Some(entity) = entities.get(slot.id) else {
             continue;
@@ -250,70 +276,148 @@ fn order_air_layer_stands(
         let Some(link) = entity.kratos_attach_effects().stand_link.as_ref() else {
             continue;
         };
-        if link.data.is_train {
-            continue;
-        }
-        let Some(&master) = slot_by_id.get(&link.master) else {
-            continue;
-        };
-        if link.data.z_offset < 0 {
-            below.push((index, master));
-        } else {
-            upper.push((index, master));
+        if !link.data.is_train {
+            stands.push(StandMove {
+                slot: index,
+                master_id: link.master,
+                master_slot: NONE,
+                below: link.data.z_offset < 0,
+            });
         }
     }
-    if below.is_empty() && upper.is_empty() {
+    if stands.is_empty() {
         return;
     }
-    let mut ordered: Vec<usize> = (0..len).collect();
-    for (stand, master) in below {
-        let Some(pos) = ordered.iter().position(|&member| member == stand) else {
-            continue;
-        };
-        let Some(master_pos) = ordered.iter().position(|&member| member == master) else {
-            continue;
-        };
-        if pos > master_pos {
-            ordered.remove(pos);
-            let insert_at = ordered
-                .iter()
-                .position(|&member| member == master)
-                .unwrap_or(ordered.len());
-            ordered.insert(insert_at, stand);
+
+    // Match every Stand's master to its drawn slot without a hash map: sort
+    // the Stand descriptors by master id, then scan the slots once and assign
+    // each matching group. Descriptors return to slot order for the moves.
+    stands.sort_unstable_by_key(|stand| stand.master_id);
+    let mut found_master = false;
+    for (position, slot) in slots.iter().enumerate() {
+        let start = stands.partition_point(|stand| stand.master_id < slot.id);
+        let mut end = start;
+        while end < stands.len() && stands[end].master_id == slot.id {
+            stands[end].master_slot = position;
+            end += 1;
         }
+        found_master |= start != end;
     }
-    for (stand, master) in upper.into_iter().rev() {
-        let Some(pos) = ordered.iter().position(|&member| member == stand) else {
+    if !found_master {
+        return;
+    }
+    stands.sort_unstable_by_key(|stand| stand.slot);
+
+    let mut nodes: Vec<OrderNode> = (0..len)
+        .map(|index| OrderNode {
+            prev: if index == 0 { NONE } else { index - 1 },
+            next: if index + 1 == len { NONE } else { index + 1 },
+            label: (index as u128 + 1) * LABEL_STEP,
+        })
+        .collect();
+    let mut head = 0usize;
+    let mut moved = false;
+
+    for stand in &stands {
+        if !stand.below
+            || stand.master_slot == NONE
+            || nodes[stand.slot].label <= nodes[stand.master_slot].label
+        {
             continue;
-        };
-        let Some(master_pos) = ordered.iter().position(|&member| member == master) else {
-            continue;
-        };
-        if pos < master_pos {
-            ordered.remove(pos);
-            let insert_at = ordered
-                .iter()
-                .position(|&member| member == master)
-                .map_or(ordered.len(), |index| index + 1);
-            ordered.insert(insert_at, stand);
         }
+        let master = stand.master_slot;
+        unlink(stand.slot, &mut nodes, &mut head);
+        let before = nodes[master].prev;
+        let mut low = if before == NONE {
+            0
+        } else {
+            nodes[before].label
+        };
+        let mut high = nodes[master].label;
+        if high - low <= 1 {
+            relabel(head, &mut nodes);
+            low = if before == NONE {
+                0
+            } else {
+                nodes[before].label
+            };
+            high = nodes[master].label;
+        }
+        nodes[stand.slot].label = low + (high - low) / 2;
+        nodes[stand.slot].prev = before;
+        nodes[stand.slot].next = master;
+        if before == NONE {
+            head = stand.slot;
+        } else {
+            nodes[before].next = stand.slot;
+        }
+        nodes[master].prev = stand.slot;
+        moved = true;
     }
-    if ordered
+    for stand in stands.iter().rev() {
+        if stand.below
+            || stand.master_slot == NONE
+            || nodes[stand.slot].label >= nodes[stand.master_slot].label
+        {
+            continue;
+        }
+        let master = stand.master_slot;
+        unlink(stand.slot, &mut nodes, &mut head);
+        let after = nodes[master].next;
+        let mut low = nodes[master].label;
+        let mut high = if after == NONE {
+            u128::MAX
+        } else {
+            nodes[after].label
+        };
+        if high - low <= 1 {
+            relabel(head, &mut nodes);
+            low = nodes[master].label;
+            high = if after == NONE {
+                u128::MAX
+            } else {
+                nodes[after].label
+            };
+        }
+        nodes[stand.slot].label = low + (high - low) / 2;
+        nodes[stand.slot].prev = master;
+        nodes[stand.slot].next = after;
+        nodes[master].next = stand.slot;
+        if after != NONE {
+            nodes[after].prev = stand.slot;
+        }
+        moved = true;
+    }
+    if !moved {
+        return;
+    }
+
+    // Reuse `prev` for the final order and `next` for the inverse permutation.
+    let mut ordered_len = 0usize;
+    let mut cursor = head;
+    while cursor != NONE {
+        let next = nodes[cursor].next;
+        nodes[ordered_len].prev = cursor;
+        ordered_len += 1;
+        cursor = next;
+    }
+    debug_assert_eq!(ordered_len, len);
+    if nodes
         .iter()
         .enumerate()
-        .all(|(index, &member)| index == member)
+        .all(|(index, node)| index == node.prev)
     {
         return;
     }
-    let mut destination = vec![0usize; len];
-    for (new_position, &old_position) in ordered.iter().enumerate() {
-        destination[old_position] = new_position;
+    for new_position in 0..len {
+        let old_position = nodes[new_position].prev;
+        nodes[old_position].next = new_position;
     }
     for index in 0..len {
-        while destination[index] != index {
-            let next = destination[index];
-            slots.swap(index, next);
-            destination.swap(index, next);
+        while nodes[index].next != index {
+            let target = nodes[index].next;
+            slots.swap(index, target);
+            nodes.swap(index, target);
         }
     }
 }
