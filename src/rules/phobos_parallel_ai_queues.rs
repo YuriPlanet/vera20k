@@ -9,19 +9,37 @@
 //! building per category at a time (`RuleSet::serial_ai_queues_act`); any
 //! other game keeps stock parallel production.
 //!
-//! They play only when Phobos does (`RuleSet::phobos`): a
-//! `ForbidParallelAIQueues` key turns Phobos on (`rules::phobos_switch`);
-//! `AllowParallelAIQueues`, which Ares reads too, turns neither extension
-//! on.
+//! They play only when Phobos does (`RuleSet::phobos`): enabling a
+//! `ForbidParallelAIQueues` switch (`=yes`) turns Phobos on
+//! (`rules::phobos_switch`), whereas setting `=no` (the vanilla default, which
+//! vanilla mods sometimes write defensively to keep Phobos queue changes off)
+//! leaves Phobos off; `AllowParallelAIQueues`, which Ares reads too, turns
+//! neither extension on.
 //!
 //! Sources: `RulesExt::ForbidParallelAIQueues_*` reads in
 //! `src/Ext/Rules/Body.cpp`, `TechnoTypeExt::ForbidParallelAIQueues` in
 //! `src/Ext/TechnoType/Body.cpp`, and the hooks in
 //! `src/Ext/Building/Hooks.Production.cpp`.
 
-use crate::rules::ini_parser::IniFile;
+use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::object_type::ObjectCategory;
-use crate::rules::phobos_switch::phobos_read;
+use crate::rules::phobos_switch::{phobos_read, phobos_shared_key_read};
+
+/// Read a Phobos `ForbidParallelAIQueues*` boolean, activating Phobos
+/// auto-detection only when the key enables the restriction (`true`).
+///
+/// The outer `phobos_read` keeps the key registered as a Phobos-asked key even
+/// when absent or `false`, while the inner `phobos_shared_key_read` discards
+/// the `note_found` side effect unless the value is `true`.
+pub(crate) fn read_forbid_flag(section: &IniSection, key: &str) -> bool {
+    phobos_read(|| {
+        if phobos_shared_key_read(|| section.read_bool(key, false)) {
+            section.read_bool(key, false)
+        } else {
+            false
+        }
+    })
+}
 
 /// Ares-Phobos parallel AI queue switches: the gate defaults on, every forbid
 /// off.
@@ -54,7 +72,7 @@ impl ParallelAiQueueRules {
         let Some(controls) = ini.section("GlobalControls") else {
             return defaults;
         };
-        let forbid = |key: &str| phobos_read(|| controls.read_bool(key, false));
+        let forbid = |key: &str| read_forbid_flag(controls, key);
         Self {
             // Read as a stock key: both extensions read it.
             allow: controls.read_bool("AllowParallelAIQueues", defaults.allow),
