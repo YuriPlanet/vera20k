@@ -28,6 +28,8 @@ pub const MESSAGE_BOX_H: i32 = 326;
 
 /// The wait box's template, whose body is centred (`0x5B2` is SS_CENTER).
 pub const WAIT_TEMPLATE: &str = "0xC4";
+/// VERA's readable notice box: full-panel natural-wrap body above OK.
+pub const NOTICE_TEMPLATE: &str = "0xCE.Notice";
 /// VERA's Esc menu: the three-button template, its buttons in a footer.
 pub const FOOTER_TEMPLATE: &str = "0x121.Footer";
 
@@ -143,11 +145,12 @@ pub struct BoxParts {
     pub dialog: RectPx,
     pub body: RectPx,
     pub centred: bool,
+    pub natural_wrap: bool,
     pub buttons: RectTable,
     pub scale: geom::ShellScale,
 }
 
-vera20k_gui::scaled_rects!(BoxParts { [scale] dialog, body, buttons; keep: centred });
+vera20k_gui::scaled_rects!(BoxParts { [scale] dialog, body, buttons; keep: centred, natural_wrap });
 
 impl BoxParts {
     pub fn rect_of(&self, id: u16) -> Option<RectPx> {
@@ -178,6 +181,7 @@ fn parts_in(template: &str, area: RectPx) -> BoxParts {
         dialog,
         body: rects.next().map_or(dialog, |(_, rect)| rect),
         centred: template == WAIT_TEMPLATE,
+        natural_wrap: template == NOTICE_TEMPLATE,
         buttons: rects.collect(),
         scale: geom::RETAIL_SCALE,
     }
@@ -258,6 +262,12 @@ impl ShellBox {
     /// [`Self::message`] with OK only (`0xCE`).
     pub fn notice(body: String, ok: String) -> Self {
         Self::message(body, ok, String::new(), String::new())
+    }
+
+    /// VERA's OK-only notice (`0xCE`) laid out over the full panel with
+    /// natural wrapping so longer prose and diagnostics never squeeze.
+    pub fn readable_notice(body: String, ok: String) -> Self {
+        Self::notice(body, ok).template(NOTICE_TEMPLATE)
     }
 
     pub fn button(mut self, id: u16, caption: impl Into<String>) -> Self {
@@ -364,8 +374,14 @@ impl ShellBox {
         use vera20k_gui::{NodeKind, Prop, Value};
         let body = body_node(gui, root).or_else(|| gui.create(NodeKind::Text, Some(root)).ok());
         if let Some(body) = body {
-            let align = [geom::ShellAlign::NONE, geom::ShellAlign::H_CENTER];
-            let align = Value::Int(i32::from(align[usize::from(parts.centred)].0));
+            let align = if parts.centred {
+                geom::ShellAlign::H_CENTER
+            } else if parts.natural_wrap {
+                geom::ShellAlign::NATURAL_WRAP
+            } else {
+                geom::ShellAlign::NONE
+            };
+            let align = Value::Int(i32::from(align.0));
             set_node_text(gui, body, Prop::Text, &self.body);
             set_if_changed(gui, body, Prop::Align, align);
             set_if_changed(gui, body, Prop::Rect, Value::Rect(parts.body));
@@ -1117,5 +1133,33 @@ mod tests {
             }
         }
         assert_eq!(checked, 27);
+    }
+
+    #[test]
+    fn readable_notice_uses_full_panel_without_changing_dialog_id() {
+        let notice = ShellBox::readable_notice("Detail".into(), "OK".into());
+        assert_eq!(notice.dialog, DialogResourceId(0xCE));
+        let parts = notice.parts(800, 600, geom::RETAIL_SCALE);
+        assert!(parts.natural_wrap);
+        assert!(!parts.centred);
+        assert_eq!(parts.body, RectPx::new(parts.dialog.x + 24, parts.dialog.y + 24, 403, 240));
+        let ok = parts.rect_of(control::OK).unwrap();
+        assert_eq!(ok, RectPx::new(parts.dialog.x + 301, parts.dialog.y + 277, 126, 25));
+        assert!(parts.body.y + parts.body.h < ok.y);
+
+        let retail = ShellBox::notice("Detail".into(), "OK".into());
+        assert!(!retail.parts(800, 600, geom::RETAIL_SCALE).natural_wrap);
+
+        let mut gui = vera20k_gui::Gui::new(16);
+        let root = gui.create(vera20k_gui::NodeKind::Dialog, None).unwrap();
+        super::super::page::ensure_built(&mut gui, root, || notice.nodes());
+        notice.sync(&mut gui, root, &parts);
+        let body = body_node(&gui, root).unwrap();
+        assert_eq!(
+            gui.get(body, vera20k_gui::Prop::Align),
+            Ok(Some(&vera20k_gui::Value::Int(i32::from(
+                geom::ShellAlign::NATURAL_WRAP.0
+            ))))
+        );
     }
 }

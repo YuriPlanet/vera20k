@@ -143,11 +143,24 @@ fn paint_box_into(
         ..GuiStyle::default()
     };
     let (scale, covered) = (parts.scale, look.covered);
+    let body_start = paint.texts.len();
     if let Some(body) = body_node(gui, root) {
         paint_gui_into(
             paint, ime, bit_font, shell_art, dialogs, rules, strings, atlas, gui, body, scale,
             covered, style,
         );
+    }
+    if parts.natural_wrap
+        && let Some(atlas) = atlas
+        && let Some(white) = atlas.white_pixel
+        && let Some(rect) = body_text_scrim(&paint.texts[body_start..], bit_font.raster(), parts)
+    {
+        let depth = (look.depths.background + look.depths.button) * 0.5;
+        paint.draw(Material::Controls, |out, _| {
+            out.push(crate::render::shell_paint::wide_shade(
+                white, rect, 0.58, depth,
+            ));
+        });
     }
     // Only the box's own buttons, each once: a host's dialog may hold more
     // (a list, the verify's boxes), and the hidden IDOK may share an id.
@@ -166,6 +179,48 @@ fn paint_box_into(
             );
         }
     }
+}
+
+/// Subtle dark backing behind a natural-wrap notice's text: full body width
+/// with symmetric padding, top pinned to the body, bottom hugging the last
+/// drawn line without crowding the buttons.
+fn body_text_scrim(
+    texts: &[ShellTextDraw],
+    raster: TextRaster,
+    parts: &BoxParts,
+) -> Option<RectPx> {
+    if raster.scale <= 0.0 {
+        return None;
+    }
+    let mut max_y = f32::NEG_INFINITY;
+    for text in texts {
+        for instance in &text.instances {
+            let y1 = (instance.position[1] + instance.size[1] - raster.origin[1]) / raster.scale
+                + raster.camera[1];
+            max_y = max_y.max(y1);
+        }
+    }
+    if !max_y.is_finite() {
+        return None;
+    }
+    let scale = parts.scale.factor();
+    let pad_x = (8.0 * scale).round() as i32;
+    let pad_y = (6.0 * scale).round() as i32;
+    let inset = (10.0 * scale).round() as i32;
+    let left = (parts.body.x - pad_x).max(parts.dialog.x + inset);
+    let right = (parts.body.x + parts.body.w + pad_x).min(parts.dialog.x + parts.dialog.w - inset);
+    let top = (parts.body.y - pad_y).max(parts.dialog.y + inset);
+    let bottom_limit = parts
+        .buttons
+        .iter()
+        .map(|(_, rect)| rect.y)
+        .min()
+        .map_or(parts.dialog.y + parts.dialog.h - inset, |button_y| {
+            button_y - pad_y
+        });
+    let bottom = ((max_y.ceil() as i32) + pad_y).min(bottom_limit);
+    let (w, h) = (right - left, bottom - top);
+    (w > 0 && h > 0).then_some(RectPx::new(left, top, w, h))
 }
 
 /// `shell_box` on `parts` from its widgets in `tree`, `pressed` telling
@@ -479,5 +534,86 @@ mod tests {
         let dialog_left = (raster.origin[0] + parts.dialog.x as f32 * raster.scale).round() as u32;
         assert_eq!(texts.len(), 1 + expected_box_texts);
         assert_eq!(texts[0].scissor.x + texts[0].scissor.w, dialog_left);
+    }
+
+    #[test]
+    fn readable_notice_draws_unsqueezed_text_with_bounded_scrim() {
+        let glyphs: Vec<_> = (0x20u16..0x7fu16).map(|cp| (cp, 6)).collect();
+        let font = crate::render::bit_font::tests::make_test_font(&glyphs, 4);
+        let body = "Loading Failed\n\nrulesmd.ini: Included file 'rules_minimap_terrain_colors.ini' is missing";
+        let shell_box = ShellBox::readable_notice(body.into(), "OK".into());
+        let parts = skirmish_parts(&shell_box, (800, 600));
+
+        let ime = ImeState::default();
+        let shell_art = ShellArt::default();
+        let mut dialogs = DialogController::default();
+        let root = dialogs
+            .gui_mut()
+            .create(vera20k_gui::NodeKind::Dialog, None)
+            .unwrap();
+        crate::ui::shell::page::ensure_built(dialogs.gui_mut(), root, || shell_box.nodes());
+        shell_box.sync(dialogs.gui_mut(), root, &parts);
+        let strings = Strings::new(None);
+        let draw = paint_shell_box(
+            &ime,
+            &font,
+            &shell_art,
+            &dialogs,
+            None,
+            &strings,
+            None,
+            Some((dialogs.gui(), root)),
+            &shell_box,
+            &parts,
+            |_| false,
+            BoxLook::new(
+                None,
+                ModalDepths {
+                    background: 0.00050,
+                    button: 0.00045,
+                    text: 0.00040,
+                },
+            ),
+        );
+        let scrim = body_text_scrim(&draw.text[..1], font.raster(), &parts).expect("scrim rect");
+        let ok = parts.button(0);
+        assert_eq!(scrim.x, parts.dialog.x + 16);
+        assert_eq!(scrim.x + scrim.w, parts.dialog.x + parts.dialog.w - 16);
+        assert_eq!(scrim.y, parts.dialog.y + 18);
+        assert!(scrim.y + scrim.h <= ok.y - 6);
+        assert!(scrim.h < parts.body.h, "short notice scrim hugs its lines");
+
+        let line_count = draw.text[0]
+            .instances
+            .iter()
+            .map(|inst| inst.position[1].round() as i32)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
+        assert!(line_count >= 3, "expected header, blank row, and wrapped detail");
+        assert!(body_text_scrim(&[], font.raster(), &parts).is_none());
+
+        // Non-native raster coordinates map back cleanly and tall content clamps above OK.
+        let scaled_parts = crate::app::frontend::shell_layout::shell_box_parts_at(
+            (1920, 1080),
+            &shell_box,
+        );
+        let scaled_raster = TextRaster {
+            scale: 2.0,
+            origin: [16.0, 24.0],
+            camera: [4.0, 8.0],
+        };
+        let overflow_y = (scaled_parts.dialog.y + scaled_parts.dialog.h + 40) as f32;
+        let overflow = [ShellTextDraw {
+            instances: vec![SpriteInstance {
+                position: scaled_raster.point([scaled_parts.body.x as f32, overflow_y]),
+                size: [12.0 * scaled_raster.scale, 16.0 * scaled_raster.scale],
+                ..Default::default()
+            }],
+            scissor: crate::render::shell_text::ScissorRect::default(),
+        }];
+        let clamped = body_text_scrim(&overflow, scaled_raster, &scaled_parts).expect("clamped");
+        let pad_y = (6.0 * scaled_parts.scale.factor()).round() as i32;
+        assert_eq!(clamped.y + clamped.h, scaled_parts.button(0).y - pad_y);
+        assert!(clamped.w > 0 && clamped.h > 0);
     }
 }
