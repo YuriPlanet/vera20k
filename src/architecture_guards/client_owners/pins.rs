@@ -33,7 +33,7 @@ pub(super) const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/menus_driver.rs", 2),
     ("app/mod.rs", 6),
     ("app/network_goodbye.rs", 3),
-    ("app/online_driver/lan.rs", 14),
+    ("app/online_driver/lan.rs", 10),
     ("app/online_driver/mod.rs", 6),
     ("app/online_driver/setup.rs", 30),
     ("app/online_driver/wol.rs", 22),
@@ -59,7 +59,7 @@ pub(super) const APP_STATE_TAKERS: &[(&str, usize)] = &[
 pub(super) const APP_STATE_CLOSURES: &[(&str, usize)] = &[
     ("app/handler.rs", 28),
     ("app/lan_service_driver/mod.rs", 1),
-    ("app/online_driver/lan.rs", 2),
+    ("app/online_driver/lan.rs", 1),
     ("app/online_driver/setup.rs", 2),
     ("app/online_driver/wol.rs", 1),
     ("app/shell_capture_driver.rs", 3),
