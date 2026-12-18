@@ -609,13 +609,19 @@ fn admits_visit(request: &WolServiceRequest) -> bool {
     )
 }
 
+fn suppresses_setup_requests(service: &LiveService) -> bool {
+    service.watching().is_some()
+        || service.spawned_watch().is_some()
+        || service.was_spawned_watch()
+}
+
 /// The room setup's requests this poll sends to the lobby.
 fn setup_requests(
     frontend: &mut FrontendState,
     session_mode: SessionMode,
     service: &LiveService,
 ) -> Vec<NetworkSetupRequest> {
-    if service.watching().is_some() || service.spawned_watch().is_some() {
+    if suppresses_setup_requests(service) {
         // A watcher's setup is no room's: it tells the lobby nothing.
         if let Some(protocol) = frontend.network_setup_protocol.as_mut() {
             protocol.take_service_requests();
@@ -925,5 +931,29 @@ fn local_answer(request: &WolServiceRequest) -> Option<Vec<WolServiceEvent>> {
             WolServiceEvent::NetStatus(crate::app::shell_wol::SERVER_STATUS_READY),
         ]),
         _ => None,
+    }
+}
+
+#[cfg(all(test, tests_app))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setup_requests_stay_suppressed_after_kicked_spawned_watcher_clears_watch() {
+        let (mut service, _input, _output) = LiveService::test_detached();
+        assert!(!suppresses_setup_requests(&service));
+
+        service.configure_spawned(
+            false,
+            crate::app::shell_wol::live_service::RELAY_TIMEOUT,
+            "11111111-1111-1111-1111-111111111111".into(),
+            true,
+            "m-watch",
+        );
+        assert!(suppresses_setup_requests(&service));
+
+        service.clear_watching();
+        assert_eq!(service.spawned_watch(), None);
+        assert!(suppresses_setup_requests(&service));
     }
 }

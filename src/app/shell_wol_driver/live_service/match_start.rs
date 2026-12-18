@@ -167,7 +167,10 @@ fn timed_start(
 /// The timed start's barriers are left: a watched match is no match of this
 /// player's, so nothing finishes it.
 fn held(service: &mut LiveService, match_id: String) {
-    if service.watching().is_none() && service.spawned_watch().is_none() {
+    if service.watching().is_none()
+        && service.spawned_watch().is_none()
+        && !service.was_spawned_watch()
+    {
         service.hold_match(Some(match_id));
     }
     let _ = service.take_pending();
@@ -661,7 +664,7 @@ fn open_spawned_service(
         token: relay.token,
         cursor: relay.cursor,
         resume: resume_cursor.map(|cursor| (relay.match_id.clone(), cursor)),
-        watch: relay.watch,
+        watch: relay.watch.then(|| relay.match_id.clone()),
     })?;
     let start = RelayStart {
         match_id: relay.match_id,
@@ -799,4 +802,28 @@ pub(super) fn poll_relay(
     }
     service.poll_report(Instant::now());
     Ok(Vec::new())
+}
+
+#[cfg(all(test, tests_app))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn held_never_claims_match_id_for_kicked_spawned_watcher() {
+        let (mut service, _input, _output) = LiveService::test_detached();
+        service.configure_spawned(
+            false,
+            crate::app::shell_wol::live_service::RELAY_TIMEOUT,
+            "11111111-1111-1111-1111-111111111111".into(),
+            true,
+            "m-watch",
+        );
+        // Simulate same-tick `watch_kicked` clearing `spawned_watch` during admission.
+        service.clear_watching();
+        assert_eq!(service.spawned_watch(), None);
+        assert!(service.was_spawned_watch());
+
+        held(&mut service, "m-watch".into());
+        assert_eq!(service.match_id(), None);
+    }
 }

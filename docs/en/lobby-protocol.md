@@ -108,7 +108,8 @@ Channel: `{id,kind,max_users,users,tournament,flags,game_flags,ping,name,ex_info
 0.3.6 leave it out and older games send it empty, so it stays optional there.
 `kind` is 0 for chat and 41 for a game. The service sets `flags` from the room, never
 from the creator: 256 when a game has a password, which clients show as a lock and
-ask for before joining, otherwise 0. `max_users` (1–30) from `create` and the host's
+ask for before joining, otherwise 0. Clients normalize room passwords by replacing
+ASCII spaces with `_` before sending `key` in `create`, `join`, and `watch`. `max_users` (1–30) from `create` and the host's
 `advertise` is the room's join limit, never below its current members; a join past
 it fails with `room_full`. Games advertise the most people their room
 takes, players and spectators: the host's Max players, which current games' hosts also
