@@ -938,11 +938,26 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
         return;
     };
     match screen {
-        GuiScreen::LanLobby => crate::app::online_driver::lan::key_press(state, code, text),
-        GuiScreen::SetupRoom => crate::app::online_driver::setup::key_press(state, code, text),
+        GuiScreen::LanLobby => {
+            crate::app::online_driver::lan::route(
+                state,
+                crate::app::shell_lan::LanInput::Press(code, text),
+            );
+        }
+        GuiScreen::SetupRoom => {
+            crate::app::online_driver::setup::route(
+                state,
+                crate::app::input::multiplayer_setup::SetupInput::Press(code, text),
+            );
+        }
         // The WOL pages route the key to the top page's own input path.
         GuiScreen::WolPages | GuiScreen::WolLobby => {
-            crate::app::App::handle_wol_key(state, code, true, text)
+            let key = crate::app::online_driver::wol::WolCall::Key {
+                code,
+                pressed: true,
+                text,
+            };
+            crate::app::online_driver::wol::route(state, key);
         }
         GuiScreen::Skirmish => {
             // The page's own key path takes a physical code; a soft keyboard's
@@ -1313,15 +1328,24 @@ fn commit(state: &mut AppState, text: &str) {
         Some(ImeTarget::InGameChat) => crate::app::input_driver::chat_commit_text(state, text),
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::LanLobbyChat) => {
-            crate::app::online_driver::lan::key_press(state, None, Some(text))
+            crate::app::online_driver::lan::route(
+                state,
+                crate::app::shell_lan::LanInput::Press(None, Some(text)),
+            );
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::SetupChat) => {
-            crate::app::online_driver::setup::key_press(state, None, Some(text))
+            crate::app::online_driver::setup::route(
+                state,
+                crate::app::input::multiplayer_setup::SetupInput::Press(None, Some(text)),
+            );
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::WolLobbyEdit) => {
-            crate::app::online_driver::wol::lobby_key_press(state, None, Some(text))
+            crate::app::online_driver::wol::route(
+                state,
+                crate::app::online_driver::wol::WolCall::LobbyKey(None, Some(text)),
+            );
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::ChooseMapSearch) => {
@@ -1402,21 +1426,22 @@ fn commit(state: &mut AppState, text: &str) {
             // text length so a USB-moved caret never leaves trailing text, and
             // password fields (whose `seed` stays empty) clear completely.
             let clear_len = wol_edit_char_len(&state.dialogs, dialog, control);
-            crate::app::App::handle_wol_key(
+            let key = |code, text| crate::app::online_driver::wol::WolCall::Key {
+                code,
+                pressed: true,
+                text,
+            };
+            crate::app::online_driver::wol::route(
                 state,
-                Some(winit::keyboard::KeyCode::End),
-                true,
-                None,
+                key(Some(winit::keyboard::KeyCode::End), None),
             );
             for _ in 0..clear_len {
-                crate::app::App::handle_wol_key(
+                crate::app::online_driver::wol::route(
                     state,
-                    Some(winit::keyboard::KeyCode::Backspace),
-                    true,
-                    None,
+                    key(Some(winit::keyboard::KeyCode::Backspace), None),
                 );
             }
-            crate::app::App::handle_wol_key(state, None, true, Some(text));
+            crate::app::online_driver::wol::route(state, key(None, Some(text)));
         }
         #[cfg(target_os = "horizon")]
         Some(ImeTarget::SkirmishPlayerName) => {

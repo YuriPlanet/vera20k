@@ -7,9 +7,13 @@ use crate::app::frontend::shell_transition::{ShellExitStart, advance_shell_exit,
 use crate::app::input::keyboard::KeyboardExit;
 use crate::app::input::precedence::ScreenPage;
 use crate::app::loading::pump::ReplayLaunch;
+use crate::app::online_driver::setup::SetupLeave;
+use crate::app::online_driver::wol::WolCall;
 use crate::app::shell_campaign::CampaignSelection;
+use crate::app::shell_lan::LanLobbyStep;
 use crate::app::shell_movies_credits::{MoviesCreditsEffect, SNEAK_PEEK_MOVIE};
 use crate::app::shell_route::ShellRoute;
+use crate::app::shell_wol::WolSlide;
 use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use crate::app::{App, AppState};
 use crate::map::rmg::saved_seeds::SavedSeedFile;
@@ -102,8 +106,12 @@ pub(crate) enum ShellExitThen {
     SkirmishBack,
     /// Skirmish's Choose Map.
     SkirmishChooseMap,
-    /// A continuation still written as code. Give a new one a variant above.
-    Run(Box<dyn FnOnce(&mut AppState)>),
+    /// The LAN lobby's step: back to the main menu, or into a room.
+    Lan(LanLobbyStep),
+    /// Where a network room's slide-out leads.
+    Setup(SetupLeave),
+    /// What an online page's slide-out leads to.
+    Wol(WolSlide),
 }
 
 impl ShellExitThen {
@@ -416,20 +424,16 @@ impl ShellExitThen {
                     &state.strings,
                 );
             }
-            Self::Run(then) => then(state),
+            Self::Lan(step) => crate::app::online_driver::lan::leave(state, step),
+            Self::Setup(then) => crate::app::online_driver::setup::after_leave(state, then),
+            Self::Wol(slide) => {
+                crate::app::online_driver::wol::route(state, WolCall::Commit(slide));
+            }
         }
     }
 }
 
 impl App {
-    pub(in crate::app) fn leave_shell_dialog(
-        state: &mut AppState,
-        kind: ShellSlideKind,
-        then: impl FnOnce(&mut AppState) + 'static,
-    ) {
-        Self::leave_shell_dialog_then(state, kind, ShellExitThen::Run(Box::new(then)));
-    }
-
     pub(in crate::app) fn leave_shell_dialog_for_network_start(
         state: &mut AppState,
         dialog: crate::ui::multiplayer_setup::SetupDialog,

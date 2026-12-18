@@ -29,9 +29,14 @@ use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::input::coop_score::CoopScoreInput;
+use crate::app::input::multiplayer_setup::SetupInput;
 use crate::app::maps::Maps;
+use crate::app::online_driver::wol::WolCall;
+use crate::app::online_driver::{lan, setup, wol};
 use crate::app::shell_driver::CampaignPageInput;
+use crate::app::shell_lan::LanInput;
 use crate::app::shell_saved_games::SavedGameInput;
+use crate::app::shell_wol::leaf::Pointer;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::pause_menu::InGameMenuState;
 use crate::ui::shell::controller::DialogController;
@@ -476,23 +481,25 @@ impl App {
             ScreenPage::CreditsRoll if down.is_some() => state
                 .movies
                 .credits_input(crate::app::frontend::credits_roll::CreditsInput::Other),
-            ScreenPage::LanLobby => match edge {
-                None => crate::app::online_driver::lan::cursor_moved(state),
-                Some((button, edge)) => {
-                    crate::app::online_driver::lan::mouse(state, button, edge.is_pressed())
-                }
-            },
+            ScreenPage::LanLobby => {
+                let input = match edge {
+                    None => LanInput::Move,
+                    Some((button, edge)) => LanInput::Button(button, edge.is_pressed()),
+                };
+                lan::route(state, input);
+            }
             ScreenPage::NetworkSetup if choose_map => {
                 if left {
                     Self::skirmish_pointer(state, down);
                 }
             }
-            ScreenPage::NetworkSetup => match edge {
-                None => crate::app::online_driver::setup::cursor_moved(state),
-                Some((button, edge)) => {
-                    crate::app::online_driver::setup::mouse(state, button, edge.is_pressed())
-                }
-            },
+            ScreenPage::NetworkSetup => {
+                let input = match edge {
+                    None => SetupInput::Move,
+                    Some((button, edge)) => SetupInput::Button(button, edge.is_pressed()),
+                };
+                setup::route(state, input);
+            }
             ScreenPage::MovieList if left => Self::handle_movie_list_mouse(state, down),
             ScreenPage::Mods if left => Self::handle_mods_mouse(state, down),
             ScreenPage::PlayProfiles if left => {
@@ -589,11 +596,14 @@ impl App {
                 };
                 Self::saved_game_input(state, SavedGameInput::Results(results));
             }
-            ScreenPage::Wol if left => match down {
-                None => Self::handle_wol_mouse_move(state),
-                Some(true) => Self::handle_wol_mouse_down(state),
-                Some(false) => Self::handle_wol_mouse_up(state),
-            },
+            ScreenPage::Wol if left => {
+                let pointer = match down {
+                    None => Pointer::Move,
+                    Some(true) => Pointer::Down,
+                    Some(false) => Pointer::Up,
+                };
+                wol::route(state, WolCall::Pointer(pointer));
+            }
             ScreenPage::LauncherOptions if left => Self::handle_launcher_options_mouse(state, down),
             // A retained main-menu dialog takes the click: the SHP
             // quit-confirm modal hit-tests its OK/Cancel here.
@@ -1502,62 +1512,23 @@ impl App {
                 state,
                 crate::ui::multiplayer_setup::SetupAction::Back,
             ),
+            // The lobby's Create box and notice take BACK first, as their
+            // Cancel and OK do; otherwise it is the lobby's Back.
             ScreenPage::LanLobby => {
-                // The lobby's Create box and notice take BACK first, as their
-                // Cancel and OK do.
-                let boxed = crate::app::shell_lan::modal_or_creating(state.frontend.lan.as_ref());
-                if boxed {
-                    crate::app::online_driver::lan::key_press(state, Some(KeyCode::Escape), None);
-                    return;
-                }
-                let mut sounds = UiSounds::default();
-                let session_mode = state.match_state.session_mode();
-                let route = state.frontend.chrome.shell_route();
-                let screen = state.frontend.chrome.screen().clone();
-                let step = {
-                    let mut targets = crate::app::shell_lan::ChatTargets {
-                        route,
-                        lan: Some(&mut state.frontend.lan),
-                        multiplayer_setup: &mut state.frontend.multiplayer_setup,
-                        wol: &mut state.frontend.wol,
-                    };
-                    crate::app::shell_lan::dispatch(
-                        &state.platform,
-                        &state.renderer,
-                        &screen,
-                        &mut targets,
-                        &mut state.frontend.multiplayer_shell_runtime,
-                        &state.frontend.room_prefs,
-                        &mut state.dialogs,
-                        &state.shell_layout,
-                        &mut state.match_state.lan_service,
-                        &mut state.match_state.session,
-                        session_mode,
-                        &state.strings,
-                        &mut sounds,
-                        crate::ui::lan_shell::LanLobbyAction::Back,
-                    )
-                };
-                super::shell_driver::play_shell_sounds(
-                    &state.frontend.chrome,
-                    &state.shell_rules,
-                    &state.match_state.sim_runtime,
-                    &state.process_assets,
-                    &mut state.audio.sfx_player,
-                    sounds,
-                );
-                if let Some(step) = step {
-                    crate::app::online_driver::lan::apply_step(state, step);
-                }
+                lan::route(state, LanInput::Back);
             }
             ScreenPage::Wol => {
                 // The lobby and its pages answer BACK as their own Back:
                 // popups cancel, Options and Quick Match close, the chat view
                 // returns to the games, the games leave to the welcome page.
-                if Self::back_pressed(state) {
-                    return;
+                if !wol::route(state, WolCall::Back).taken {
+                    let escape = WolCall::Key {
+                        code: Some(KeyCode::Escape),
+                        pressed: true,
+                        text: None,
+                    };
+                    wol::route(state, escape);
                 }
-                Self::handle_wol_key(state, Some(KeyCode::Escape), true, None)
             }
             // The two screens whose Back is their Escape: a movie skips and the
             // credits roll ends.
@@ -1772,7 +1743,10 @@ impl App {
                 }
                 return;
             }
-            ScreenPage::LanLobby => return crate::app::online_driver::lan::key(state, event),
+            ScreenPage::LanLobby => {
+                lan::route(state, LanInput::Key(event));
+                return;
+            }
             // VERA: typing in Choose Map fills its search line.
             _ if zoom_page && {
                 let on_choose_map_screen = matches!(
@@ -1812,7 +1786,8 @@ impl App {
                 return;
             }
             ScreenPage::NetworkSetup if !chooser_open => {
-                return crate::app::online_driver::setup::key(state, event);
+                setup::route(state, SetupInput::Key(event));
+                return;
             }
             // ChooseMap's loop has no IsDialogMessage. Only the existing
             // eject prompt consumes its default keys.
@@ -2080,7 +2055,13 @@ impl App {
         let menu = state.match_state.menus.in_game_menu();
         match screen {
             ScreenPage::Wol => {
-                return Self::handle_wol_key(state, Some(code), pressed, event.text.as_deref());
+                let key = WolCall::Key {
+                    code: Some(code),
+                    pressed,
+                    text: event.text.as_deref(),
+                };
+                wol::route(state, key);
+                return;
             }
             ScreenPage::Replays => {
                 if fresh_press {
@@ -2307,7 +2288,7 @@ impl App {
                 );
             }
             ScreenPage::NetworkSetup if !chooser_open => {
-                crate::app::online_driver::setup::wheel(state, lines);
+                setup::route(state, SetupInput::Wheel(lines));
             }
             // The room's Choose Map: its lists take the wheel too.
             ScreenPage::NetworkSetup => {
