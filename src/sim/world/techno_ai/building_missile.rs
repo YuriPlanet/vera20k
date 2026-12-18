@@ -105,7 +105,6 @@ pub(super) fn mission_missile(
     id: u64,
     rules: &RuleSet,
     ctx: &mut ObjectAiCtx<'_>,
-    bridge_state_changed: &mut bool,
 ) -> i32 {
     let Some(entity) = sim.substrate.entities.get(id) else {
         return 1;
@@ -120,7 +119,7 @@ pub(super) fn mission_missile(
         .unwrap_or_default()
         .handler_state();
     if !silo || status > 4 {
-        return emp_cannon(sim, id, rules, ctx, bridge_state_changed);
+        return emp_cannon(sim, id, rules, ctx);
     }
     let now = sim.session.binary_frame() as i32;
     let mut warning = None;
@@ -310,13 +309,7 @@ const EMP_FALLBACK_PITCH: u16 = 0xFA00;
 /// `Map[NukeTarget]`), queues Guard and returns 1. Hook 44CE46 (10036790)
 /// takes the attached Super's `EMPulse.PulseBall` (else `PULSBALL`, none
 /// allowed) and `EMPulse.PulseDelay` (else 32).
-fn emp_cannon(
-    sim: &mut Simulation,
-    id: u64,
-    rules: &RuleSet,
-    ctx: &mut ObjectAiCtx<'_>,
-    bridge_state_changed: &mut bool,
-) -> i32 {
+fn emp_cannon(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut ObjectAiCtx<'_>) -> i32 {
     let Some(entity) = sim.substrate.entities.get(id) else {
         return 1;
     };
@@ -344,14 +337,12 @@ fn emp_cannon(
                 else {
                     return 1;
                 };
-                *bridge_state_changed |= sim
-                    .commit_fire_visit(
-                        weapon_zero_shot(id, target),
-                        rules,
-                        ctx.overlay_registry,
-                        &mut ctx.effects,
-                    )
-                    .bridge_state_changed;
+                let _ = sim.commit_fire_visit(
+                    weapon_zero_shot(id, target),
+                    rules,
+                    ctx.overlay_registry,
+                    &mut ctx.effects,
+                );
                 queue_guard(
                     &sim.substrate.occupancy,
                     &mut sim.substrate.entities,
@@ -366,14 +357,12 @@ fn emp_cannon(
                 return 1;
             }
         } else if let Some(target) = nuke_target(&sim.substrate.entities, &sim.houses, id) {
-            *bridge_state_changed |= sim
-                .commit_fire_visit(
-                    weapon_zero_shot(id, target),
-                    rules,
-                    ctx.overlay_registry,
-                    &mut ctx.effects,
-                )
-                .bridge_state_changed;
+            let _ = sim.commit_fire_visit(
+                weapon_zero_shot(id, target),
+                rules,
+                ctx.overlay_registry,
+                &mut ctx.effects,
+            );
             queue_guard(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
@@ -1587,13 +1576,7 @@ mod tests {
             .mission_mut_for_test(silo)
             .unwrap()
             .set_handler_state(0);
-        mission_missile(
-            &mut sim,
-            silo,
-            &rules,
-            &mut ObjectAiCtx::default(),
-            &mut false,
-        );
+        mission_missile(&mut sim, silo, &rules, &mut ObjectAiCtx::default());
         let names: Vec<_> = sim
             .substrate
             .anims
@@ -1625,13 +1608,7 @@ mod tests {
             .mission_mut_for_test(silo)
             .unwrap()
             .set_handler_state(2);
-        mission_missile(
-            &mut sim,
-            silo,
-            &rules,
-            &mut ObjectAiCtx::default(),
-            &mut false,
-        );
+        mission_missile(&mut sim, silo, &rules, &mut ObjectAiCtx::default());
         let (_, bullet) = sim.projectiles.iter().next().unwrap();
         let ground = cell_ground_coord(sim.map.resolved_terrain.as_ref(), target.0, target.1);
         assert_eq!(

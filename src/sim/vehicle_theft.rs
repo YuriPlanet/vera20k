@@ -243,18 +243,16 @@ impl Simulation {
         ) else {
             self.assign_destination_represented(actor_id, None, rules, effects)
                 .map_err(|e| format!("refused vehicle capture destination: {e}"))?;
-            let from = self
-                .substrate
-                .entities
-                .get_with_status(target_id)
-                .map(|(target, target_status)| {
+            let from = self.substrate.entities.get_with_status(target_id).map(
+                |(target, target_status)| {
                     crate::sim::movement::ground_pose::object_get_coords(
                         target,
                         target_status.on_bridge(),
                         self.map.resolved_terrain.as_ref(),
                     )
-                });
-            let changed = self.scatter(
+                },
+            );
+            self.scatter(
                 actor_id,
                 from,
                 crate::sim::movement::ScatterFlags::new(true, false),
@@ -262,10 +260,7 @@ impl Simulation {
                 registry,
                 effects,
             )?;
-            return Ok(VehicleCaptureOutcome {
-                bridge_state_changed: changed,
-                ..Default::default()
-            });
+            return Ok(VehicleCaptureOutcome::default());
         };
         if let Some(controller) = self
             .substrate
@@ -352,17 +347,15 @@ impl Simulation {
         self.change_owner_with_rules(target_id, owner, rules, registry, context.effects());
         // Unit/Aircraft+2E0=70D980 is a no-op; Building+2E0=4576F0
         // scatters infantry synchronously through its existing owner.
-        let changed = if self
+        if self
             .substrate
             .entities
             .get(target_id)
             .is_some_and(|target| target.category() == EntityCategory::Structure)
         {
             self.scatter_building_infantry(target_id, rules, registry, context.effects())
-                .map_err(|e| format!("captured building evacuation: {e}"))?
-        } else {
-            false
-        };
+                .map_err(|e| format!("captured building evacuation: {e}"))?;
+        }
         if let Some(sound_id) = enter_sound
             && let Some(target) = self.substrate.entities.get(target_id)
         {
@@ -380,7 +373,13 @@ impl Simulation {
             .substrate
             .entities
             .get_with_core(actor_id)
-            .map(|(actor, core)| (actor.owner(), core.health().current(), actor.veterancy.raw()))
+            .map(|(actor, core)| {
+                (
+                    actor.owner(),
+                    core.health().current(),
+                    actor.veterancy.raw(),
+                )
+            })
             .ok_or("vehicle captor retired before metadata commit")?;
         if let Some(target) = self.substrate.entities.get_mut(target_id) {
             target.seldom.ares.vehicle_driver.restore_driver();
@@ -486,7 +485,6 @@ impl Simulation {
         }
         Ok(VehicleCaptureOutcome {
             consumed: !board_driver,
-            bridge_state_changed: changed,
         })
     }
 

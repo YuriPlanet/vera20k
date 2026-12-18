@@ -1668,10 +1668,8 @@ const CREW_SCATTER: ScatterFlags = ScatterFlags::new(true, false);
 
 /// A crew or passenger Scatter's answer ([`CREW_SCATTER`]), which its world
 /// caller makes and hands here: a receiver error leaves the escapee where it
-/// landed and is only logged. The Infantry immediate Process's bridge-state
-/// flag, which the hut caller propagates, is dropped: a crewman's first walk
-/// step does not change bridge state.
-fn log_crew_scatter(id: u64, scattered: Result<bool, String>) {
+/// landed and is only logged.
+fn log_crew_scatter(id: u64, scattered: Result<(), String>) {
     if let Err(cause) = scattered {
         log::debug!("crew {id} did not scatter: {cause}");
     }

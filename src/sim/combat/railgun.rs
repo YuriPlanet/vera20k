@@ -234,9 +234,7 @@ pub(crate) fn line_damage(
                     arg6: false,
                 },
             );
-            world
-                .commit_direct_damage_receiver(rules, overlay_registry, event, frame_effects)
-                .retain_frame_notifications(death_effects);
+            world.commit_direct_damage_receiver(rules, overlay_registry, event, frame_effects);
         }
     }
 

@@ -261,8 +261,7 @@ impl Simulation {
         rules: &RuleSet,
         overlays: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let mut bridge_changed = false;
+    ) {
         for index in (0..self.ion_blasts.0.len()).rev() {
             let blast = self.ion_blasts.0[index];
             if blast.frame >= ion_blast_lifetime(&self.interner, &blast, rules) {
@@ -272,9 +271,7 @@ impl Simulation {
             if !blast.skip_forces {
                 let mut rock = true;
                 if blast.frame == 0 {
-                    let (changed, rocks) = self.start_ion_blast(&blast, rules, overlays, effects);
-                    bridge_changed |= changed;
-                    rock = rocks;
+                    rock = self.start_ion_blast(&blast, rules, overlays, effects);
                 }
                 if rock {
                     apply_ion_blast_forces(
@@ -291,12 +288,11 @@ impl Simulation {
             }
             self.ion_blasts.0[index].frame += 1;
         }
-        bridge_changed
     }
 
     /// Frame 0 of a blast (`0x0053CC63..0x0053CE0A`): the splash or blast
-    /// anim and the beam, the area damage and the flash. Returns whether a
-    /// bridge changed and whether this frame's ripple forces run. Ares
+    /// anim and the beam, the area damage and the flash. Returns whether this
+    /// frame's ripple forces run. Ares
     /// IonBlastClass_Update_Beam (hook 0x53CC63, installed 10053F10) gives a
     /// mapped warhead's blast `IonCannon.Blast`/`.Beam`/`.Warhead`/`.Damage`
     /// over the Rules values (a null anim or warhead builds or damages
@@ -307,7 +303,7 @@ impl Simulation {
         rules: &RuleSet,
         overlays: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> (bool, bool) {
+    ) -> bool {
         let coord = blast.coord;
         let general = &rules.general;
         let ion_cannon_warhead = rules.bridge_warheads.ion_cannon_name.as_str();
@@ -386,12 +382,11 @@ impl Simulation {
                 .then(|| coord[2].wrapping_add(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS))
         };
         let Some(warhead) = warhead_name.and_then(|name| rules.warhead(name)) else {
-            return (false, rock);
+            return rock;
         };
         let wh = self.interner.intern(&warhead.id);
-        let mut bridge_changed = false;
         if let Some(deck_z) = deck_z {
-            bridge_changed |= world_receiver::apply_area_damage(
+            world_receiver::apply_area_damage(
                 self,
                 rules,
                 overlays,
@@ -401,10 +396,9 @@ impl Simulation {
                 true,
                 (RAD_NO_ATTACKER, None, wh),
                 effects,
-            )
-            .bridge_state_changed;
+            );
         }
-        bridge_changed |= world_receiver::apply_area_damage(
+        world_receiver::apply_area_damage(
             self,
             rules,
             overlays,
@@ -414,8 +408,7 @@ impl Simulation {
             true,
             (RAD_NO_ATTACKER, None, wh),
             effects,
-        )
-        .bridge_state_changed;
+        );
         if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
             rules.phobos(),
             Some(warhead),
@@ -430,7 +423,7 @@ impl Simulation {
                 flags: 0,
             });
         }
-        (bridge_changed, rock)
+        rock
     }
 }
 

@@ -278,13 +278,14 @@ fn a_fire_visit_without_a_target_keeps_its_deliveries() {
         smudges.test_force_set(cell.0, cell.1, Default::default());
         sim.map.smudge_grid = Some(smudges);
         sim.dirty_cells.clear_tactical_for_test();
-        let receipt = sim.commit_fire_visit(
+        sim.commit_fire_visit(
             visit,
             &rules,
             None,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        assert!(!receipt.bridge_state_changed && !receipt.structure_destroyed);
+        assert!(!sim.navigation_requests_bridges_for_test());
+        assert!(!sim.navigation_requests_structures_for_test());
         assert!(
             sim.map
                 .smudge_grid

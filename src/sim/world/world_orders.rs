@@ -185,12 +185,10 @@ impl<'a> ControlProjection<'a> {
     }
 }
 
-/// Native capture's consumed-actor result plus synchronous geometry changes
-/// that Rust's caller must carry to its derived map refresh.
+/// Native capture's consumed-actor result.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct VehicleCaptureOutcome {
     pub(crate) consumed: bool,
-    pub(crate) bridge_state_changed: bool,
 }
 
 /// Interior PerCell519948..519B58 result, before Engineer/hut type checks.
@@ -292,7 +290,6 @@ pub enum EntryBaseAction {
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct BuildingEntryResult {
-    pub(crate) bridge_state_changed: bool,
     pub(crate) return_before_foot: bool,
 }
 
@@ -444,10 +441,7 @@ impl Simulation {
                     self.raise_module_event(rules, context.effects(), event);
                 }
                 self.uninit_with_context(actor_id, context);
-                return Ok(VehicleCaptureOutcome {
-                    consumed: true,
-                    bridge_state_changed: false,
-                });
+                return Ok(VehicleCaptureOutcome { consumed: true });
             }
         }
 
@@ -3282,23 +3276,21 @@ impl Simulation {
         {
             return Ok(BuildingEntryResult::default());
         }
-        let bridge_state_changed = self
-            .scatter(
-                id,
-                None,
-                crate::sim::movement::ScatterFlags::new(true, false),
-                rules,
-                registry,
-                frame_effects,
-            )
-            .map_err(|cause| super::FrameAdvanceError {
-                tick: self.session.tick(),
-                binary_frame: self.session.binary_frame(),
-                entity_id: id,
-                cause,
-            })?;
+        self.scatter(
+            id,
+            None,
+            crate::sim::movement::ScatterFlags::new(true, false),
+            rules,
+            registry,
+            frame_effects,
+        )
+        .map_err(|cause| super::FrameAdvanceError {
+            tick: self.session.tick(),
+            binary_frame: self.session.binary_frame(),
+            entity_id: id,
+            cause,
+        })?;
         Ok(BuildingEntryResult {
-            bridge_state_changed,
             return_before_foot: false,
         })
     }
@@ -3435,7 +3427,7 @@ impl Simulation {
             };
             if let Some(damage) = multi_engineer {
                 let warhead = self.interner.intern(&rules.bridge_warheads.c4_name);
-                let receipt = self.commit_direct_damage_receiver(
+                let _receipt = self.commit_direct_damage_receiver(
                     rules,
                     registry,
                     combat::EntityDamageEvent::direct_receiver(
@@ -3459,7 +3451,6 @@ impl Simulation {
                     super::UninitContext::new(rules).with_effects(frame_effects),
                 );
                 return Ok(BuildingEntryResult {
-                    bridge_state_changed: receipt.bridge_state_changed,
                     return_before_foot: true,
                 });
             }
@@ -3512,7 +3503,6 @@ impl Simulation {
                     ..Default::default()
                 });
             }
-            let mut changed = false;
             if repair {
                 crate::sim::production::engineer_repair(
                     self.object_placement_scope_depth(),
@@ -3634,12 +3624,7 @@ impl Simulation {
                         .capture_infantry_type_index
                         .record(native_type_index);
                 }
-                changed = self.scatter_building_infantry(
-                    building_id,
-                    rules,
-                    registry,
-                    context.effects(),
-                )?;
+                self.scatter_building_infantry(building_id, rules, registry, context.effects())?;
             }
             //519EAACapturable=false consumes too.519FF0 repair and519F9A
             //capture join Tag event48 then virtualUnInit, with no Foot tail.
@@ -3649,7 +3634,6 @@ impl Simulation {
                 super::UninitContext::new(rules).with_effects(frame_effects),
             );
             return Ok(BuildingEntryResult {
-                bridge_state_changed: changed,
                 return_before_foot: true,
             });
         }
@@ -3670,7 +3654,7 @@ impl Simulation {
             cell,
             hut_location,
         );
-        let mut changed = crate::sim::world::bridge_orchestrator::repair_from_engineer(
+        crate::sim::world::bridge_orchestrator::repair_from_engineer(
             self,
             rules,
             engineer_id,
@@ -3687,8 +3671,7 @@ impl Simulation {
         //519D17..519D36 descends Infantry's registry with +28(hut,false).
         //Clearing NavCom does not stop a retained Walk head/destination.
         self.expire_infantry_bridge_hut_targets(building_id, rules, context.effects());
-        changed |=
-            self.scatter_building_infantry(building_id, rules, registry, context.effects())?;
+        self.scatter_building_infantry(building_id, rules, registry, context.effects())?;
         //51A025 consumption raises own Tag48 before virtual UnInit.
         self.dispatch_object_tag_event(engineer_id, 48, Some(engineer_id), None, context);
         self.uninit_with_context(
@@ -3696,7 +3679,6 @@ impl Simulation {
             super::UninitContext::new(rules).with_effects(frame_effects),
         );
         Ok(BuildingEntryResult {
-            bridge_state_changed: changed,
             return_before_foot: true,
         })
     }
@@ -3886,8 +3868,9 @@ impl Simulation {
     /// runs out:
     /// - A bridge repair hut (`0x00440213..0x00440331`) collapses its bridge
     ///   (`0x00574000`, or the wooden `0x00574C20`; `bridge_orchestrator`,
-    ///   which tells the frame's end) and lets its charge go (`+0x6DF`,
-    ///   C4AppliedBy `+0x540`). The hut takes no damage.
+    ///   which publishes synchronously and records the bridge change for the
+    ///   tick result) and lets its charge go (`+0x6DF`, C4AppliedBy `+0x540`).
+    ///   The hut takes no damage.
     /// - Any other building takes its own health as `C4Warhead=` damage
     ///   from C4AppliedBy, ignoring defenses (`0x00440333..0x00440358`), and
     ///   keeps the charge.

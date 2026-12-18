@@ -2540,7 +2540,7 @@ pub(crate) fn tick_active_superweapon_effects(
     rules: &RuleSet,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
-) -> bool {
+) {
     let frame = sim.session.binary_frame() as i32;
     if sim.session.lighting_mut().step_nuke_flash(frame) {
         // `0x0053A705`; the screen redraw (`0x0053A711`) is presentation.
@@ -2551,7 +2551,7 @@ pub(crate) fn tick_active_superweapon_effects(
             &sim.psychic_dominator,
         );
     }
-    let dominator = psychic_dominator::process(sim, rules, overlay_registry, frame_effects);
+    psychic_dominator::process(sim, rules, overlay_registry, frame_effects);
     let chrono = step_chrono_screen(
         &mut sim.session,
         &mut sim.lighting_sources,
@@ -2559,12 +2559,11 @@ pub(crate) fn tick_active_superweapon_effects(
         &sim.psychic_dominator,
     );
     sim.publish_trigger_effects(chrono);
-    let storm = lightning_storm::process(sim, rules, overlay_registry, frame_effects);
+    lightning_storm::process(sim, rules, overlay_registry, frame_effects);
     if rules.ares_form() {
         unit_delivery::tick(sim, rules, overlay_registry, frame_effects);
         chronosphere::ares_tick_chrono_warps(sim, rules, overlay_registry, frame_effects);
     }
-    dominator || storm
 }
 
 /// The owner's buildings the grant and hold passes scan: on the map, out

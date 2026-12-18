@@ -153,10 +153,7 @@ impl KratosAnimSnapshot {
 
 impl Simulation {
     /// Kratos `AnimStatus::Explosion_Damage(isBounce, bright)`.
-    ///
-    /// Returns whether an area-damage commit changed bridge state (matching
-    /// the stock frame damage return). Weapon detonation arms return `false`
-    /// like the existing Ares weapon arm. `takeover` is checked by the caller
+    /// `takeover` is checked by the caller
     /// (`AllowAnimDamageTakeOverByKratos`).
     pub(super) fn kratos_anim_damage(
         &mut self,
@@ -167,7 +164,7 @@ impl Simulation {
         bright: bool,
         overlay_registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) {
         self.kratos_anim_damage_with_snapshot(
             id,
             config,
@@ -191,7 +188,7 @@ impl Simulation {
         overlay_registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
         snapshot: Option<KratosAnimSnapshot>,
-    ) -> bool {
+    ) {
         let live = self.substrate.anims.get(id).map(|anim| {
             (
                 anim.type_id,
@@ -217,7 +214,7 @@ impl Simulation {
                     snapshot.bounce_coord,
                 )
             } else {
-                return false;
+                return;
             };
         // Kratos `Explosion_Damage`: `pAnim->GetCoords()` first, then
         // `pAnim->Bounce.GetCoords()` when `isBounce` is set.
@@ -238,13 +235,13 @@ impl Simulation {
             absolute
         };
         if !timer_started {
-            return false;
+            return;
         }
         let location = ProjectileCoord::new(location.x, location.y, location.z);
         let damage = super::ai::ares_truncate(f64::from_bits(config.damage.bits()));
         let weapon_name = config.kratos_weapon.as_deref();
         if damage == 0 && !(weapon_name.is_some() && config.kratos_weapon_allow_damage) {
-            return false;
+            return;
         }
 
         let frame = self.session.binary_frame() as i32;
@@ -256,7 +253,7 @@ impl Simulation {
                     "Kratos anim [{}] weapon [{weapon_name}] was not found",
                     self.interner.resolve(type_id)
                 );
-                return false;
+                return;
             };
             let actual_damage = if config.kratos_weapon_allow_damage {
                 weapon.damage
@@ -264,7 +261,7 @@ impl Simulation {
                 damage
             };
             if actual_damage == 0 || !timer.expired(frame) {
-                return false;
+                return;
             }
             if weapon
                 .warhead
@@ -276,7 +273,7 @@ impl Simulation {
                     "Kratos anim [{}] weapon [{weapon_name}] has no Warhead",
                     self.interner.resolve(type_id)
                 );
-                return false;
+                return;
             }
             let is_bright = bright || weapon.bright;
             if weapon.projectile.is_some() {
@@ -311,21 +308,21 @@ impl Simulation {
                 anim.kratos_damage_timer
                     .start(frame, config.kratos_damage_delay);
             }
-            return false;
+            return;
         }
 
         // Warhead arm: only a resolved stock `Warhead=` acts.
         let Some(warhead_name) = config.warhead.as_deref() else {
-            return false;
+            return;
         };
         let Some(warhead) = rules.warhead(warhead_name) else {
-            return false;
+            return;
         };
         if !timer.expired(frame) {
-            return false;
+            return;
         }
         let warhead_ref = self.interner.intern(warhead_name);
-        let bridge_state_changed = crate::sim::combat::world_receiver::apply_area_damage(
+        crate::sim::combat::world_receiver::apply_area_damage(
             self,
             rules,
             overlay_registry,
@@ -335,8 +332,7 @@ impl Simulation {
             true,
             (creator.unwrap_or(RAD_NO_ATTACKER), owner_house, warhead_ref),
             effects,
-        )
-        .bridge_state_changed;
+        );
         if let Some(anim) = self.substrate.anims.get_mut(id) {
             anim.kratos_damage_timer
                 .start(frame, config.kratos_damage_delay);
@@ -383,7 +379,6 @@ impl Simulation {
                 Some(&self.houses),
             );
         }
-        bridge_state_changed
     }
 }
 

@@ -362,13 +362,12 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         ctx: &mut ObjectAiCtx<'_>,
-    ) -> Result<bool, FrameAdvanceError> {
+    ) -> Result<(), FrameAdvanceError> {
         self.process_chrono_warp(id, rules, ctx)
     }
 
     /// The Teleport Process of an owner whose Teleport holds a Chronosphere
-    /// warp: the state it is in (module docs). Answers whether state 5's
-    /// `Per_Cell_Process(2)` changed a bridge's state. Each state is
+    /// warp: the state it is in (module docs). Each state is
     /// `TeleportLocomotionClass::Process @ 0x007192F0`'s own
     /// (`0x007197CC..0x00719BE2`), which stores the warp's state (`+0x38`),
     /// its timer and the Techno bytes.
@@ -377,9 +376,8 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         ctx: &mut ObjectAiCtx<'_>,
-    ) -> Result<bool, FrameAdvanceError> {
+    ) -> Result<(), FrameAdvanceError> {
         let registry = ctx.overlay_registry;
-        let mut bridge_state_changed = false;
         // The warp as this visit read it: the arms below write the live one
         // (`chrono_warp_mut`, the timer check) through `&mut self`.
         let Some(warp) = self
@@ -389,7 +387,7 @@ impl Simulation {
             .and_then(|entity| entity.chrono_warp())
             .copied()
         else {
-            return Ok(bridge_state_changed);
+            return Ok(());
         };
         let frame = self.session.binary_frame();
         // Reinforcement starts at a pending state 3 and never runs state 0's
@@ -401,13 +399,13 @@ impl Simulation {
         // the next visit runs state3. WarpingIn alone instead runs TimerCheck.
         if warp.state() == 0 && warp.warping_in() && warp.pending_state() == 0 {
             self.teleport_timer_check(id, rules, ctx);
-            return Ok(false);
+            return Ok(());
         }
         if warp.state() == 0 && warp.pending_state() != 0 {
             if let Some(active) = self.substrate.chrono_warp_mut(id) {
                 active.set_state(warp.pending_state());
             }
-            return Ok(false);
+            return Ok(());
         }
         match warp.state() {
             0 => {
@@ -598,9 +596,9 @@ impl Simulation {
                     self.chrono_post_warp_validation(id, marked, rules, registry, &mut ctx.effects);
                 }
                 if !chrono_owner_alive(&self.substrate.entities, id) {
-                    return Ok(bridge_state_changed);
+                    return Ok(());
                 }
-                bridge_state_changed |= self.per_cell_process(
+                self.per_cell_process(
                     id,
                     super::PerCellReason::Arrival,
                     rules,
@@ -680,7 +678,7 @@ impl Simulation {
             }
             _ => {}
         }
-        Ok(bridge_state_changed)
+        Ok(())
     }
 }
 

@@ -873,10 +873,9 @@ fn ares_deactivated_infantry_only_counts_fear_down_and_never_scatters() {
         .unwrap();
     entity.infantry.as_mut().unwrap().set_fear_level_for_test(3);
     status.deactivated_mut_for_test().set_for_test(true);
-    assert!(
-        !sim.infantry_fear_turn(offline, &rules, None, &mut FrameEffects::default())
-            .unwrap()
-    );
+    sim.infantry_fear_turn(offline, &rules, None, &mut FrameEffects::default())
+        .unwrap();
+    assert!(!sim.navigation_requests_bridges_for_test());
     let fear = |sim: &Simulation| {
         sim.substrate
             .entities

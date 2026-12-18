@@ -131,10 +131,7 @@ pub(crate) fn apply_empty_magazine_panic(
     entity: &mut GameEntity,
     status: crate::sim::entity_store::HotStatus,
 ) -> bool {
-    if status.in_limbo()
-        || !obj.fraidycat
-        || entity.ammo().is_none_or(|ammo| ammo.current() != 0)
-    {
+    if status.in_limbo() || !obj.fraidycat || entity.ammo().is_none_or(|ammo| ammo.current() != 0) {
         return false;
     }
     entity
@@ -406,7 +403,6 @@ pub(crate) fn fear_turn(
     Ok(turn)
 }
 
-
 impl crate::sim::world::Simulation {
     /// gamemd.exe `InfantryClass__Fear_Decay_Handler @ 0x005200B0`, called by InfantryAI at
     /// 51BF0B after Foot Process and before FireAtTarget5206B0/sequencer520AE0.
@@ -423,12 +419,12 @@ impl crate::sim::world::Simulation {
         rules: &crate::rules::ruleset::RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         let Some((actor, status)) = self.substrate.entities.get_with_status(id) else {
-            return Ok(false);
+            return Ok(());
         };
         if actor.category() != crate::map::entities::EntityCategory::Infantry {
-            return Ok(false);
+            return Ok(());
         }
         let ares = rules.ares_form();
         // Ares InfantryClass_UpdatePanic1004CC80 (hook5200B3): a
@@ -444,7 +440,7 @@ impl crate::sim::world::Simulation {
             {
                 infantry.decrement_fear_level();
             }
-            return Ok(false);
+            return Ok(());
         }
         let infantry = actor
             .infantry
@@ -496,10 +492,10 @@ impl crate::sim::world::Simulation {
             answer?;
         }
         if !fraidycat {
-            return Ok(false);
+            return Ok(());
         }
         let Some(actor) = self.substrate.entities.get(id) else {
-            return Ok(false);
+            return Ok(());
         };
         let fear = actor
             .infantry
@@ -507,7 +503,7 @@ impl crate::sim::world::Simulation {
             .ok_or("Infantry panic requires its class runtime")?
             .fear_level();
         if fear <= PRONE_THRESHOLD {
-            return Ok(false);
+            return Ok(());
         }
         let doing = actor
             .mission_leaf
@@ -515,14 +511,14 @@ impl crate::sim::world::Simulation {
             .ok_or("Infantry panic requires its Doing leaf")?
             .doing();
         if matches!(doing, 27..=30) || actor.is_falling_down() {
-            return Ok(false);
+            return Ok(());
         }
         //520236 queries motion before52023D reads NavCom.
         if crate::sim::movement::motion_query::is_moving(actor)
             .ok_or("Infantry panic requires active IsMoving state")?
             || actor.navigation.nav_com().is_some()
         {
-            return Ok(false);
+            return Ok(());
         }
         self.scatter(
             id,
@@ -1101,15 +1097,14 @@ mod tests {
             .find(|row| row["input"]["name"] == "up_same_refusal")
             .unwrap();
         let (mut sim, rules) = fear_fixture(row);
-        assert!(
-            !sim.infantry_fear_turn(
+        sim.infantry_fear_turn(
                 1,
                 &rules,
                 None,
-                &mut crate::sim::world::FrameEffects::default()
+                &mut crate::sim::world::FrameEffects::default(),
             )
-            .unwrap()
-        );
+            .unwrap();
+        assert!(!sim.navigation_requests_bridges_for_test());
         assert_native_fear_state(
             &sim.substrate.entities,
             &sim.scenario_rng,
@@ -1144,7 +1139,7 @@ mod tests {
                     "supplied full {stream} state"
                 );
             }
-            let (changed, draws) = trace_draws(|| {
+            let ((), draws) = trace_draws(|| {
                 sim.infantry_fear_turn(
                     1,
                     &rules,
@@ -1153,7 +1148,7 @@ mod tests {
                 )
                 .unwrap()
             });
-            assert!(!changed);
+            assert!(!sim.navigation_requests_bridges_for_test());
             assert!(
                 draws.is_empty(),
                 "{}: receiver draws no RNG",
@@ -1211,15 +1206,14 @@ mod tests {
             .find(|row| row["input"]["name"] == "human_stationary")
             .unwrap();
         let (mut sim, rules) = fear_fixture(row);
-        assert!(
-            !sim.infantry_fear_turn(
+        sim.infantry_fear_turn(
                 1,
                 &rules,
                 None,
-                &mut crate::sim::world::FrameEffects::default()
+                &mut crate::sim::world::FrameEffects::default(),
             )
-            .unwrap()
-        );
+            .unwrap();
+        assert!(!sim.navigation_requests_bridges_for_test());
         assert_native_fear_state(
             &sim.substrate.entities,
             &sim.scenario_rng,
@@ -1291,15 +1285,14 @@ mod tests {
                 .find(|row| row["input"]["name"] == name)
                 .unwrap();
             let (mut sim, _synthetic_rules) = fear_fixture(row);
-            assert!(
-                !sim.infantry_fear_turn(
+            sim.infantry_fear_turn(
                     1,
                     &rules,
                     None,
-                    &mut crate::sim::world::FrameEffects::default()
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
-                .unwrap()
-            );
+                .unwrap();
+            assert!(!sim.navigation_requests_bridges_for_test());
             assert_native_fear_state(
                 &sim.substrate.entities,
                 &sim.scenario_rng,

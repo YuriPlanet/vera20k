@@ -249,7 +249,6 @@ impl Scene {
             self.depot,
             &self.rules,
             &mut ObjectAiCtx::default(),
-            &mut false,
         );
     }
 }

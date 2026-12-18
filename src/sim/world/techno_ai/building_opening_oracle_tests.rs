@@ -532,13 +532,7 @@ fn stock_opening_matches_original_building_and_same_pass_anim_visits() {
                             rules,
                         );
                         ready_commence(&sim.session, &mut sim.substrate, stable_id, true);
-                        dispatch(
-                            sim,
-                            stable_id,
-                            rules,
-                            &mut ObjectAiCtx::default(),
-                            &mut false,
-                        );
+                        dispatch(sim, stable_id, rules, &mut ObjectAiCtx::default());
                         ready_commence(&sim.session, &mut sim.substrate, stable_id, false);
                         apply_queued_body(&sim.session, &mut sim.substrate, stable_id);
                     }

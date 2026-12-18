@@ -282,8 +282,8 @@ fn native_ifv_bridge_impact_orders_live_selection_debris_ids_and_rng() {
             &rules,
             Some(&overlays),
         );
-        // The area damage's bridge hit asks the frame's end to rebuild the
-        // bridge projection when it collapses a span.
+        // The area damage's bridge hit collapses the span synchronously and
+        // records the bridge change for the tick result.
         assert_eq!(
             world.navigation_requests.bridges,
             name == "collapsed",

@@ -108,27 +108,23 @@ impl AnimGates {
     }
 }
 
-/// Result of the animation's damage step: whether receiver callbacks changed
-/// the shared bridge state, and whether the original would skip the
+/// Result of the animation's damage step: whether the original would skip the
 /// `0x42464C` `ObjectAlive` check (`SkipDamage = 0x42465D` in Phobos
 /// `AnimClass_AI_Damage`) before `Middle` and the boundary tail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct AnimDamageStep {
-    bridge_state_changed: bool,
     skip_object_alive_check: bool,
 }
 
 impl AnimDamageStep {
-    fn resume_at_continue(bridge_state_changed: bool) -> Self {
+    fn resume_at_continue() -> Self {
         Self {
-            bridge_state_changed,
             skip_object_alive_check: false,
         }
     }
 
     fn skip_to_middle() -> Self {
         Self {
-            bridge_state_changed: false,
             skip_object_alive_check: true,
         }
     }
@@ -141,12 +137,12 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, RuntimeOverlayError> {
+    ) -> Result<(), RuntimeOverlayError> {
         // One read serves the visit's prefix and gates: most visits end at a
         // gate, and each step that may write the anim re-reads it (VERA-only,
         // results unchanged).
         let Some(anim) = self.anim(id) else {
-            return Ok(false);
+            return Ok(());
         };
         let mut type_id = anim.type_id;
         let is_presentation = anim.is_presentation();
@@ -182,7 +178,7 @@ impl Simulation {
                 id,
                 rules,
             );
-            return Ok(false);
+            return Ok(());
         };
         let mut config = rules.art().anim_config(config_handle);
 
@@ -256,13 +252,13 @@ impl Simulation {
                         rules,
                     );
                 }
-                return Ok(false);
+                return Ok(());
             }
             if gates.first_ai_guard {
                 if let Some(anim) = self.substrate.anims.get_mut(id) {
                     anim.runtime.first_ai_guard = false;
                 }
-                return Ok(false);
+                return Ok(());
             }
             if gates.delay_remaining == 0 {
                 let current_frame = self.session.binary_frame() as i32;
@@ -270,10 +266,10 @@ impl Simulation {
                     || gates.rate_reload == 0
                     || !gates.frame_timer.expired(current_frame);
                 if waits {
-                    return Ok(false);
+                    return Ok(());
                 }
                 let Some(anim) = self.substrate.anims.get_mut(id) else {
-                    return Ok(false);
+                    return Ok(());
                 };
                 let next_frame = anim
                     .runtime
@@ -285,9 +281,9 @@ impl Simulation {
                         .start(current_frame, i32::from(anim.runtime.rate_reload));
                     anim.runtime.current_frame = next_frame;
                     match advance_anim_boundary(anim, config) {
-                        AnimBoundary::Continue | AnimBoundary::Bounce => return Ok(false),
+                        AnimBoundary::Continue | AnimBoundary::Bounce => return Ok(()),
                         AnimBoundary::Loop if config.random_loop_delay.is_none() => {
-                            return Ok(false);
+                            return Ok(());
                         }
                         AnimBoundary::Complete if config.next.is_none() => {
                             if !super::lifecycle::try_destroy_presentation_anim(
@@ -330,7 +326,7 @@ impl Simulation {
                                     rules,
                                 );
                             }
-                            return Ok(false);
+                            return Ok(());
                         }
                         AnimBoundary::Loop => {
                             if let Some((low, high)) = config.random_loop_delay {
@@ -339,7 +335,7 @@ impl Simulation {
                                     anim.runtime.delay_remaining = delay;
                                 }
                             }
-                            return Ok(false);
+                            return Ok(());
                         }
                         AnimBoundary::Complete => {
                             if let Some(next) = config.next.as_deref() {
@@ -374,7 +370,7 @@ impl Simulation {
                                     Some(&self.houses),
                                 );
                             }
-                            return Ok(false);
+                            return Ok(());
                         }
                     }
                 }
@@ -421,7 +417,7 @@ impl Simulation {
                 overlay_registry,
             );
             let Some(reread) = self.anim(id).map(AnimGates::of) else {
-                return Ok(false);
+                return Ok(());
             };
             gates = reread;
         }
@@ -461,7 +457,7 @@ impl Simulation {
                 );
             }
             let Some(reread) = self.anim(id).map(AnimGates::of) else {
-                return Ok(false);
+                return Ok(());
             };
             gates = reread;
         }
@@ -516,13 +512,11 @@ impl Simulation {
         // `AnimClass::AI 0x00423C24`: a bouncing chunk flies its body before
         // the trailer and the first-AI guard; touching down ends it.
         if gates.bouncing {
-            if let Some(bridge_state_changed) =
-                self.anim_bounce_step(id, &config, rules, overlay_registry, frame_effects)?
-            {
-                return Ok(bridge_state_changed);
+            if self.anim_bounce_step(id, &config, rules, overlay_registry, frame_effects)? {
+                return Ok(());
             }
             let Some(reread) = self.anim(id).map(AnimGates::of) else {
-                return Ok(false);
+                return Ok(());
             };
             gates = reread;
         }
@@ -548,7 +542,7 @@ impl Simulation {
                 self.map.resolved_terrain.as_ref(),
                 id,
             ) else {
-                return Ok(false);
+                return Ok(());
             };
             // Interned here, at the emission, not when the config is read:
             // this can be the name's first use, and interned ids are saved
@@ -618,7 +612,7 @@ impl Simulation {
                 Err(error) => log::warn!("trailer animation not spawned: {error}"),
             }
             let Some(reread) = self.anim(id).map(AnimGates::of) else {
-                return Ok(false);
+                return Ok(());
             };
             gates = reread;
         }
@@ -683,13 +677,13 @@ impl Simulation {
                 id,
                 rules,
             );
-            return Ok(false);
+            return Ok(());
         }
         if gates.first_ai_guard {
             if let Some(anim) = self.substrate.anims.get_mut(id) {
                 anim.runtime.first_ai_guard = false;
             }
-            return Ok(false);
+            return Ok(());
         }
 
         // `AnimClass::AI @ 0x00423AC0` delay countdown: the visit that takes it
@@ -700,7 +694,7 @@ impl Simulation {
         // pause counts on down and holds the anim.
         if gates.delay_remaining != 0 {
             let Some(anim) = self.substrate.anims.get_mut(id) else {
-                return Ok(false);
+                return Ok(());
             };
             anim.runtime.delay_remaining = anim.runtime.delay_remaining.wrapping_sub(1);
             if anim.runtime.delay_remaining == 0 {
@@ -731,7 +725,7 @@ impl Simulation {
                     Some(&self.houses),
                 );
             }
-            return Ok(false);
+            return Ok(());
         }
 
         let current_frame = self.session.binary_frame() as i32;
@@ -744,12 +738,12 @@ impl Simulation {
         // animated-Tiberium compare stands between them. A waiting anim of
         // any other type leaves here, before the delete queue is asked.
         if waits && !config.is_animated_tiberium {
-            return Ok(false);
+            return Ok(());
         }
         // AnimAI4243AE..4243B6 checks Object+90 after first-AI/delay.
         // FlamingGuyAI can retire this receiver before the ordinary tail.
         if !super::is_local_anim_id(id) && self.substrate.pending_delete.contains_object(&id) {
-            return Ok(false);
+            return Ok(());
         }
         // Phobos `AnimExt::VeinAttackAI` (hook 0x4243BC): an `IsVeins=`
         // animation owns its cell's veinhole attack, not CellAnim identity.
@@ -760,7 +754,7 @@ impl Simulation {
                 self.map.resolved_terrain.as_ref(),
                 id,
             ) else {
-                return Ok(false);
+                return Ok(());
             };
             let plan = crate::sim::veinhole::plan_anim_attack(
                 &self.map,
@@ -795,7 +789,7 @@ impl Simulation {
                 if let Some(anim) = self.substrate.anims.get_mut(id) {
                     anim.runtime.inactive = true;
                 }
-                return Ok(false);
+                return Ok(());
             }
         }
         // AnimAI4243BC..424427: compare the exact CellAnim type at virtual
@@ -808,7 +802,7 @@ impl Simulation {
                 self.map.resolved_terrain.as_ref(),
                 id,
             ) else {
-                return Ok(false);
+                return Ok(());
             };
             location.x = location.x.wrapping_sub(384);
             location.y = location.y.wrapping_sub(384);
@@ -838,10 +832,10 @@ impl Simulation {
         let mut action = VisitAction::None;
         let mut random_loop_delay = None;
         if waits {
-            return Ok(false);
+            return Ok(());
         }
         let Some(anim) = self.substrate.anims.get_mut(id) else {
-            return Ok(false);
+            return Ok(());
         };
         anim.runtime
             .frame_timer
@@ -855,7 +849,6 @@ impl Simulation {
         // with neither reaches the tail on the anim it already holds. One
         // with either reads the anim again after each, as a callback may
         // have retired it.
-        let mut bridge_state_changed = false;
         let boundary = if !kratos_damage_candidate
             && !deals_frame_damage(config, anim)
             && !reaches_middle(config, anim)
@@ -867,7 +860,7 @@ impl Simulation {
                 // Kratos 0x424513 hook: `Explosion_Damage()` replaces stock
                 // damage and the Ares Damage.Delay hook, then resumes at
                 // 0x42464C (ObjectAlive check + Middle + boundary).
-                bridge_state_changed = self.kratos_anim_damage(
+                self.kratos_anim_damage(
                     id,
                     config,
                     rules,
@@ -879,7 +872,6 @@ impl Simulation {
             } else {
                 let step =
                     self.anim_frame_damage(id, config, rules, overlay_registry, frame_effects);
-                bridge_state_changed = step.bridge_state_changed;
                 skip_object_alive_check = step.skip_object_alive_check;
             }
             // AnimAI42464C checks only ObjectAlive after receiver callbacks.
@@ -890,7 +882,7 @@ impl Simulation {
             if !skip_object_alive_check
                 && (self.anim(id).is_none() || self.substrate.pending_delete.contains_object(&id))
             {
-                return Ok(bridge_state_changed);
+                return Ok(());
             }
             let middle = self
                 .anim(id)
@@ -924,12 +916,12 @@ impl Simulation {
                 );
             }
             let Some(anim) = self.substrate.anims.get_mut(id) else {
-                return Ok(bridge_state_changed);
+                return Ok(());
             };
             advance_anim_boundary(anim, config)
         };
         match boundary {
-            AnimBoundary::Continue | AnimBoundary::Bounce => return Ok(bridge_state_changed),
+            AnimBoundary::Continue | AnimBoundary::Bounce => return Ok(()),
             AnimBoundary::Loop => {
                 random_loop_delay = config.random_loop_delay;
             }
@@ -1060,7 +1052,7 @@ impl Simulation {
                 );
             }
         }
-        Ok(bridge_state_changed)
+        Ok(())
     }
 
     /// Phobos `AnimClass_AI_Damage` (`Ext/Anim/Hooks.cpp:36..157`): installed
@@ -1269,7 +1261,7 @@ impl Simulation {
             // blank allocated weapon (zero Damage, null Warhead/Projectile),
             // so it has no effect; `Weapon=none` parses to null and reaches
             // the Warhead branch above.
-            return AnimDamageStep::resume_at_continue(false);
+            return AnimDamageStep::resume_at_continue();
         }
         let fallback = if self.interner.resolve(type_id) == "INVISO" {
             Some(rules.bridge_warheads.c4_name.as_str())
@@ -1287,24 +1279,22 @@ impl Simulation {
             return AnimDamageStep::skip_to_middle();
         };
         let warhead_ref = self.interner.intern(name);
-        AnimDamageStep::resume_at_continue(
-            crate::sim::combat::world_receiver::apply_area_damage(
-                self,
-                rules,
-                overlay_registry,
-                crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z),
-                applied,
-                warhead,
-                true,
-                (
-                    invoker.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
-                    owner_house,
-                    warhead_ref,
-                ),
-                effects,
-            )
-            .bridge_state_changed,
-        )
+        crate::sim::combat::world_receiver::apply_area_damage(
+            self,
+            rules,
+            overlay_registry,
+            crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z),
+            applied,
+            warhead,
+            true,
+            (
+                invoker.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
+                owner_house,
+                warhead_ref,
+            ),
+            effects,
+        );
+        AnimDamageStep::resume_at_continue()
     }
 
     /// AnimClass::AI424513..424647, after the stage/timer commit. Debit the
@@ -1321,10 +1311,10 @@ impl Simulation {
         let ares = rules.ares_form();
         {
             let Some(anim) = self.anim(id) else {
-                return AnimDamageStep::resume_at_continue(false);
+                return AnimDamageStep::resume_at_continue();
             };
             if !deals_frame_damage(config, anim) {
-                return AnimDamageStep::resume_at_continue(false);
+                return AnimDamageStep::resume_at_continue();
             }
         }
         if rules.phobos() {
@@ -1333,7 +1323,7 @@ impl Simulation {
             return self.anim_frame_damage_phobos(id, config, rules, overlay_registry, effects);
         }
         let Some(anim) = self.anim(id) else {
-            return AnimDamageStep::resume_at_continue(false);
+            return AnimDamageStep::resume_at_continue();
         };
         let damage = f64::from_bits(config.damage.bits());
         // 0x00424538..0x0042455E: an owner whose WhatAmI is Terrain (0x24)
@@ -1389,7 +1379,7 @@ impl Simulation {
                 counted < 1.0
             };
             if short {
-                return AnimDamageStep::resume_at_continue(false);
+                return AnimDamageStep::resume_at_continue();
             }
             let whole = if delayed {
                 ares_truncate(damage).wrapping_mul(multiplier)
@@ -1397,7 +1387,7 @@ impl Simulation {
                 ares_truncate(counted)
             };
             if whole < 1 || no_effects {
-                return AnimDamageStep::resume_at_continue(false);
+                return AnimDamageStep::resume_at_continue();
             }
             store(
                 self,
@@ -1429,7 +1419,7 @@ impl Simulation {
                     overlay_registry.is_some(),
                 );
                 self.apply_call_follow_ups(rules, effects);
-                return AnimDamageStep::resume_at_continue(false);
+                return AnimDamageStep::resume_at_continue();
             }
             whole
         } else {
@@ -1437,7 +1427,7 @@ impl Simulation {
             let accumulated = accumulator + increment;
             store(self, accumulated);
             if !(accumulated >= 1.0) || no_effects {
-                return AnimDamageStep::resume_at_continue(false);
+                return AnimDamageStep::resume_at_continue();
             }
             //4245AC..4245D5 consumes Math7C5F00's low signed32 result, including
             // masked conversion/overflow, and subtracts that signed integer.
@@ -1462,7 +1452,7 @@ impl Simulation {
         let Some((name, warhead)) =
             warhead_name.and_then(|name| rules.warhead(name).map(|warhead| (name, warhead)))
         else {
-            return AnimDamageStep::resume_at_continue(false);
+            return AnimDamageStep::resume_at_continue();
         };
         let Some(coord) = anim_absolute_coord(
             &self.substrate.entities,
@@ -1470,27 +1460,25 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             id,
         ) else {
-            return AnimDamageStep::resume_at_continue(false);
+            return AnimDamageStep::resume_at_continue();
         };
         let warhead_ref = self.interner.intern(name);
-        AnimDamageStep::resume_at_continue(
-            crate::sim::combat::world_receiver::apply_area_damage(
-                self,
-                rules,
-                overlay_registry,
-                crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z),
-                whole,
-                warhead,
-                true,
-                (
-                    crate::sim::combat::RAD_NO_ATTACKER,
-                    source_house,
-                    warhead_ref,
-                ),
-                effects,
-            )
-            .bridge_state_changed,
-        )
+        crate::sim::combat::world_receiver::apply_area_damage(
+            self,
+            rules,
+            overlay_registry,
+            crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z),
+            whole,
+            warhead,
+            true,
+            (
+                crate::sim::combat::RAD_NO_ATTACKER,
+                source_house,
+                warhead_ref,
+            ),
+            effects,
+        );
+        AnimDamageStep::resume_at_continue()
     }
 }
 

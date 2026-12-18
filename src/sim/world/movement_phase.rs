@@ -71,6 +71,7 @@ impl Simulation {
         outcome: &mut LiveObjectPassOutcome,
     ) -> Result<(), FrameAdvanceError> {
         let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::MOVEMENT);
+        let structures_before_phase = self.navigation_requests.structure_generation();
         let playfield_bounds = self.playfield_bounds();
         movement::path_batch::sync_entry_facts(
             &mut self.substrate.entities,
@@ -188,10 +189,9 @@ impl Simulation {
                                 object_ctx.overlay_registry,
                                 &mut object_ctx.effects,
                             )
-                            .map(|changed| {
+                            .map(|()| {
                                 let mut ground = super::GroundLocomotorOutcome::default();
                                 ground.movement.movers_total = 1;
-                                ground.bridge_state_changed = changed;
                                 super::LocomotorProcess::from_ground(ground)
                             })
                         }
@@ -219,7 +219,8 @@ impl Simulation {
             leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
             let process = result?;
             candidates[idx].finish(process.admitted, process.ended);
-            outcome.bridge_state_changed |= process.bridge_state_changed;
+            outcome.destroyed_structure |=
+                self.navigation_requests.structure_generation() != structures_before_phase;
             if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
                 self.apply_world_follow_ups(rules, &mut object_ctx.effects);
             }

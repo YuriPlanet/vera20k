@@ -120,15 +120,10 @@ pub(crate) struct C4Arrival {
     /// or once the cell arm leaves the infantryman dead (`0x0051A7E0` to
     /// `0x0051AA01`). Otherwise it goes on at `0x0051A7F8`.
     pub(crate) returns: bool,
-    /// The cell arm's area damage changed a bridge.
-    pub(crate) bridge_state_changed: bool,
 }
 
 /// The building arm's answer: Per_Cell_Process returns.
-const PLANTED: C4Arrival = C4Arrival {
-    returns: true,
-    bridge_state_changed: false,
-};
+const PLANTED: C4Arrival = C4Arrival { returns: true };
 
 impl Simulation {
     /// `InfantryClass::Per_Cell_Process`'s C4 arm (`0x0051A4BF..0x0051A664`),
@@ -308,11 +303,10 @@ pub(crate) fn infantry_per_cell_sabotage(
     let Some((target, target_hot)) = substrate.entities.get_with_hot(building) else {
         return false;
     };
-    let refused = crate::sim::superweapon::invulnerability::is_invulnerable(
-        target.invulnerability(),
-        frame,
-    ) || target_hot.status().is_warped_out()
-        || target_hot.mission().effective().known() == Some(MissionType::Selling);
+    let refused =
+        crate::sim::superweapon::invulnerability::is_invulnerable(target.invulnerability(), frame)
+            || target_hot.status().is_warped_out()
+            || target_hot.mission().effective().known() == Some(MissionType::Selling);
     if refused {
         if let Some(infantry) = substrate.entities.get_mut(id) {
             infantry.navigation.stop_moving();
@@ -445,16 +439,15 @@ impl Simulation {
             y: location.y.wrapping_add(dy),
             z: location.z,
         };
-        let bridge_state_changed = self
-            .scatter(
-                id,
-                Some(away_from),
-                ScatterFlags::new(true, true),
-                rules,
-                registry,
-                effects,
-            )
-            .map_err(|cause| frame_error(self, cause))?;
+        self.scatter(
+            id,
+            Some(away_from),
+            ScatterFlags::new(true, true),
+            rules,
+            registry,
+            effects,
+        )
+        .map_err(|cause| frame_error(self, cause))?;
         let now = self.session.binary_frame();
         let _ = mission_queue_exact(
             &self.substrate.occupancy,
@@ -504,10 +497,7 @@ impl Simulation {
         if alive {
             self.foot_mark_put(id, rules, registry);
         }
-        Ok(C4Arrival {
-            returns: !alive,
-            bridge_state_changed,
-        })
+        Ok(C4Arrival { returns: !alive })
     }
 }
 

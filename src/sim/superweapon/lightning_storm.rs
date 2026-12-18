@@ -682,26 +682,23 @@ fn recheck_viewer_radar(
 ///
 /// When Ares plays the list work (steps 1 and 2) is always
 /// [`ares::process_lists`], and an Ares storm's rest is [`ares::process`].
-///
-/// Returns whether a strike changed a bridge.
 pub(super) fn process(
     sim: &mut Simulation,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
-) -> bool {
-    let mut bridge_changed = false;
+) {
     // The retail globals first, then each extra storm in order, each in
     // Process's order: the list work, then the duration, clouds or countdown.
     // One loop body, not a helper taking the whole Simulation, which would add
     // to architecture_guards' KNOT_COUNT.
     let mut slot = 0;
     while slot < sim.lightning_storm.instance_count() {
-        bridge_changed |= if rules.ares_form() {
-            ares::process_lists(sim, rules, slot, overlay_registry, frame_effects)
+        if rules.ares_form() {
+            ares::process_lists(sim, rules, slot, overlay_registry, frame_effects);
         } else {
-            process_lists(sim, rules, slot, overlay_registry, frame_effects)
-        };
+            process_lists(sim, rules, slot, overlay_registry, frame_effects);
+        }
         'instance: {
             if rules.ares_form()
                 && let Some(storm) =
@@ -843,7 +840,6 @@ pub(super) fn process(
     if sim.lightning_storm.instance_count() > 1 {
         sim.lightning_storm.retain_unfinished();
     }
-    bridge_changed
 }
 
 /// Process's list work (`0x0053A74C..0x0053A8F8`), steps 1 and 2, when Ares
@@ -854,8 +850,7 @@ fn process_lists(
     slot: usize,
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
-) -> bool {
-    let mut bridge_changed = false;
+) {
     let mut index = sim
         .lightning_storm
         .instance_mut(slot)
@@ -874,8 +869,7 @@ fn process_lists(
         ) {
             Some((stage, frames, coords)) => {
                 if stage > frames / 2 {
-                    bridge_changed |=
-                        ground_strike(sim, rules, slot, overlay_registry, coords, frame_effects);
+                    ground_strike(sim, rules, slot, overlay_registry, coords, frame_effects);
                     sim.lightning_storm
                         .instance_mut(slot)
                         .clouds_manifesting
@@ -935,7 +929,6 @@ fn process_lists(
             }
         }
     }
-    bridge_changed
 }
 
 /// A listed cloud's stage and its image's frame count
@@ -1291,8 +1284,6 @@ fn create_cloud_bolt_on(
 /// 6. debris ([`debris_due`]): `RandomRanged(2, 4)` pieces, each a
 ///    `MetallicDebris=` type drawn by `RandomRanged(0, count - 1)` and
 ///    constructed at the strike coordinate with the row `(0, 1, 0x600, 0, 0)`.
-///
-/// Returns whether the area damage changed a bridge.
 pub(super) fn ground_strike(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -1300,11 +1291,12 @@ pub(super) fn ground_strike(
     overlay_registry: Option<&OverlayTypeRegistry>,
     [x, y, _]: [i32; 3],
     frame_effects: &mut FrameEffects<'_>,
-) -> bool {
+) {
     if rules.ares_form()
         && let Some(storm) = ares::storm_at(&sim.interner, &sim.lightning_storm, rules, slot)
     {
-        return ares::ground_strike(sim, rules, overlay_registry, storm, [x, y], frame_effects);
+        ares::ground_strike(sim, rules, overlay_registry, storm, [x, y], frame_effects);
+        return;
     }
     let general = &rules.general;
     let (target, centre) = {
@@ -1429,7 +1421,6 @@ pub(super) fn ground_strike(
         &target,
         coordinate,
     );
-    let mut bridge_changed = false;
     if let Some(warhead) = warhead {
         let warhead_ref = sim.interner.intern(&general.lightning_warhead);
         if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
@@ -1449,7 +1440,7 @@ pub(super) fn ground_strike(
         }
         // The striking instance's house.
         let house = sim.lightning_storm.instance(slot).owner;
-        bridge_changed = crate::sim::combat::world_receiver::apply_area_damage(
+        crate::sim::combat::world_receiver::apply_area_damage(
             sim,
             rules,
             overlay_registry,
@@ -1459,8 +1450,7 @@ pub(super) fn ground_strike(
             true,
             (crate::sim::combat::RAD_NO_ATTACKER, house, warhead_ref),
             frame_effects,
-        )
-        .bridge_state_changed;
+        );
     } else {
         log::warn!(
             "Lightning warhead '{}' not found in rules",
@@ -1479,7 +1469,7 @@ pub(super) fn ground_strike(
         )
     };
     if !debris_due(&before, &after) {
-        return bridge_changed;
+        return;
     }
 
     let count = sim
@@ -1518,7 +1508,6 @@ pub(super) fn ground_strike(
             strike,
         );
     }
-    bridge_changed
 }
 
 /// What GroundStrike compares around its damage: the cell's first building

@@ -50,9 +50,11 @@ fn category_scan_counts_only_the_requested_type_and_house() {
         (3, "SCANINF", "Russians", EntityCategory::Infantry),
         (4, "SCANINF", "Americans", EntityCategory::Infantry),
     ] {
-        entities.insert(crate::sim::game_entity::GameEntity::test_default_of_category(
-            id, name, house, 10, 10, category,
-        ));
+        entities.insert(
+            crate::sim::game_entity::GameEntity::test_default_of_category(
+                id, name, house, 10, 10, category,
+            ),
+        );
     }
     let interner = crate::sim::intern::test_interner();
     let simulation = Simulation::new();

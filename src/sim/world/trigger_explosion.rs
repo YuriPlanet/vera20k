@@ -265,9 +265,7 @@ impl super::Simulation {
 
     /// A Wasm module's `DetonateWarhead`: `damage` of `warhead` around
     /// `impact` as [`apply_area_damage`] deals it outside a damage
-    /// transaction, crediting `source` and its house; a bridge it breaks
-    /// or mends publishes `BridgeStateChanged`, as a trigger action's
-    /// damage does.
+    /// transaction, crediting `source` and its house.
     pub fn detonate_warhead_at(
         &mut self,
         rules: &RuleSet,
@@ -280,7 +278,7 @@ impl super::Simulation {
     ) {
         let source_house = source.and_then(|id| self.substrate.entities.get(id).map(|e| e.owner()));
         let warhead_ref = self.interner.intern(&warhead.id);
-        let applied = apply_area_damage(
+        let _ = apply_area_damage(
             self,
             rules,
             overlay_registry,
@@ -291,10 +289,5 @@ impl super::Simulation {
             (source.unwrap_or(RAD_NO_ATTACKER), source_house, warhead_ref),
             frame_effects,
         );
-        if applied.bridge_state_changed() {
-            self.publish_trigger_effects([
-                crate::sim::trigger_runtime::TriggerEffect::BridgeStateChanged,
-            ]);
-        }
     }
 }

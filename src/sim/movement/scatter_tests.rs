@@ -101,17 +101,16 @@ fn unit_refusals_match_native_and_leave_orders_and_rng_untouched() {
             *sim.substrate.entities.mission_mut_for_test(1).unwrap() = actor_mission;
             *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = facing;
             let rng = sim.scenario_rng.state();
-            assert!(
-                !sim.scatter(
+            sim.scatter(
                     1,
                     None,
                     flags,
                     &rules,
                     None,
-                    &mut crate::sim::world::FrameEffects::default()
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
-                .unwrap()
-            );
+                .unwrap();
+            assert!(!sim.navigation_requests_bridges_for_test());
             assert_eq!(
                 serde_json::to_value(sim.substrate.entities.get(1).unwrap()).unwrap(),
                 before,
@@ -404,17 +403,16 @@ fn unit_null_arm_matches_original_execution() {
         assert_eq!(cell.is_some(), found, "{input}");
         let before = serde_json::to_value(sim.substrate.entities.get(unit).unwrap()).unwrap();
         let rng = sim.scenario_rng.state();
-        assert!(
-            !sim.scatter(
+        sim.scatter(
                 unit,
                 None,
                 flags,
                 &rules,
                 None,
-                &mut crate::sim::world::FrameEffects::default()
+                &mut crate::sim::world::FrameEffects::default(),
             )
-            .unwrap()
-        );
+            .unwrap();
+        assert!(!sim.navigation_requests_bridges_for_test());
         let (unit, hot) = sim.substrate.entities.get_with_hot(unit).unwrap();
         match cell {
             Some((x, y)) => {
@@ -679,8 +677,7 @@ fn unit_source_arm_matches_original_execution() {
         );
         let [x, y, z] = coord("source", [1000, 2688, 0]);
         let flags = ScatterFlags::new(input["force"].as_bool().unwrap_or(true), flag("second"));
-        assert!(
-            !sim.scatter(
+        sim.scatter(
                 unit,
                 Some(DriveCoord { x, y, z }),
                 flags,
@@ -688,8 +685,8 @@ fn unit_source_arm_matches_original_execution() {
                 None,
                 &mut crate::sim::world::FrameEffects::default(),
             )
-            .unwrap()
-        );
+            .unwrap();
+        assert!(!sim.navigation_requests_bridges_for_test());
         let (records, unused) = fresh_oracle_seam::finish();
         assert_eq!(unused, 0, "{input}");
         let expected: Vec<_> = checks

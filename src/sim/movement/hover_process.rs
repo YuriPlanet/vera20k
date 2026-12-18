@@ -102,7 +102,6 @@ use std::sync::Arc;
 pub(crate) struct HoverProcessOutcome {
     /// Per_Cell_Process(2) ran (0x005146CA or 0x00515A1C).
     pub(crate) per_cell_ran: bool,
-    pub(crate) bridge_state_changed: bool,
 }
 
 /// The `HoverLocomotionClass` object behind the Foot's Locomotor (`+0x674`).
@@ -501,7 +500,8 @@ impl Simulation {
                 rules,
             ))
         });
-        let head = null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
+        let head =
+            null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
         let desired =
             facing16_from_delta(head.x.wrapping_sub(start.x), head.y.wrapping_sub(start.y));
         //5143DE..5144B9: a stopped Foot facing its head exactly restarts.
@@ -533,7 +533,8 @@ impl Simulation {
         let Some(location) = hover_location(&self.substrate.entities, id) else {
             return Ok(false);
         };
-        let head = null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
+        let head =
+            null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
         let reach = native_xy_distance(
             location.x.wrapping_sub(head.x),
             location.y.wrapping_sub(head.y),
@@ -844,8 +845,7 @@ impl Simulation {
         };
         let at_contact =
             coord_cell(ground_pose::position_world_coord(&entity.position)) == contact_cell;
-        let has_destination =
-            runtime(entity).is_some_and(|hover| hover.destination().is_some());
+        let has_destination = runtime(entity).is_some_and(|hover| hover.destination().is_some());
         if !has_destination && !at_contact {
             return Ok(Arrival::Step);
         }
@@ -868,7 +868,7 @@ impl Simulation {
                     rules.ares_form(),
                 );
             }
-            out.bridge_state_changed |= self.per_cell_process(
+            self.per_cell_process(
                 id,
                 super::super::PerCellReason::Arrival,
                 rules,
@@ -2217,7 +2217,7 @@ impl Simulation {
         match code {
             0 => {
                 //515A1C: Per_Cell_Process(2), then the claim and the shift.
-                out.bridge_state_changed |= self.per_cell_process(
+                self.per_cell_process(
                     id,
                     super::super::PerCellReason::Arrival,
                     rules,

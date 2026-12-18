@@ -327,12 +327,7 @@ fn stock_terror_suicide_short_circuits_normal_fire() {
             }
             compare_native_phase(&scene, native_phase(row, "after_fire"));
             // The suicide leaves a corpse that keeps IsAlive at Health 0.
-            let source_core = scene
-                .sim
-                .substrate
-                .entities
-                .core_of(scene.source)
-                .unwrap();
+            let source_core = scene.sim.substrate.entities.core_of(scene.source).unwrap();
             let source_status = source_core.status();
             assert!(source_status.is_object_alive() && !source_status.is_dying());
             assert_eq!(source_core.health().current(), 0);
@@ -502,7 +497,12 @@ fn ordinary_terror_attack_finishes_die2_and_retires_its_source() {
                 assert!(!source_status.is_dying() && source_status.is_object_alive());
                 assert_eq!(source.mission_leaf.as_infantry().unwrap().doing(), 12);
                 assert_eq!(
-                    scene.sim.substrate.entities.rearm_timer(scene.source).unwrap(),
+                    scene
+                        .sim
+                        .substrate
+                        .entities
+                        .rearm_timer(scene.source)
+                        .unwrap(),
                     rearm
                 );
                 assert_eq!(
@@ -515,7 +515,14 @@ fn ordinary_terror_attack_finishes_die2_and_retires_its_source() {
                         .frame(),
                     last_fire.frame()
                 );
-                assert!(scene.sim.substrate.entities.attack_target_of(scene.source).is_none());
+                assert!(
+                    scene
+                        .sim
+                        .substrate
+                        .entities
+                        .attack_target_of(scene.source)
+                        .is_none()
+                );
             }
             Some((_, source_core)) => assert_eq!(source_core.health().current(), 75),
             None => {
@@ -606,7 +613,7 @@ fn assert_suicide_blast_reports_building_loss(direct: bool) {
         100
     );
     if direct {
-        let receipt = scene.sim.commit_fire_visit(
+        let _ = scene.sim.commit_fire_visit(
             FireVisit::Direct {
                 id: scene.source,
                 target: TargetKind::Entity(scene.target),
@@ -626,7 +633,7 @@ fn assert_suicide_blast_reports_building_loss(direct: bool) {
                 .is_dying()
         );
         assert!(
-            receipt.structure_destroyed,
+            scene.sim.navigation_requests_structures_for_test(),
             "nested DeathWeapon loss must reach its direct FireAt caller"
         );
         return;

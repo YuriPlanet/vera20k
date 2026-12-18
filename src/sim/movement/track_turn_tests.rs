@@ -136,7 +136,9 @@ fn fixture(kind: LocomotorKind) -> Simulation {
     }
     sim.substrate.entities.insert(entity);
     let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
-    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     status
         .lifecycle_mut_for_test()
@@ -350,15 +352,15 @@ fn actual_process_exact_destination_bypasses_sampler_for_guard_but_not_move() {
                 .mission_mut_for_test(1)
                 .unwrap()
                 .apply_test_fixture(MissionTestFixture {
-                current: MissionId::from_known(mission),
-                suspended: MissionId::NONE,
-                queued: MissionId::NONE,
-                movement_bypass_latch: 0,
-                handler_state: 0,
-                mission_start_frame: 0,
-                ai_counter: 0,
-                dispatch_timer: MissionDispatchTimer::from_raw(0, 0),
-            });
+                    current: MissionId::from_known(mission),
+                    suspended: MissionId::NONE,
+                    queued: MissionId::NONE,
+                    movement_bypass_latch: 0,
+                    handler_state: 0,
+                    mission_start_frame: 0,
+                    ai_counter: 0,
+                    dispatch_timer: MissionDispatchTimer::from_raw(0, 0),
+                });
             sim.process_ground_locomotor_for_test(1, None, None, None)
                 .unwrap();
             assert_eq!(
@@ -536,7 +538,9 @@ fn ordinary_fresh_turn_and_drive_refusal_reach_entry_without_running_speed() {
                     blocker.set_owner_for_test(sim.intern("Americans"));
                     sim.substrate.entities.insert(blocker);
                     let status = sim.substrate.entities.status_mut_for_test(99).unwrap();
-                    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+                    status
+                        .lifecycle_mut_for_test()
+                        .set_object_alive_for_test(true);
                     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
                     status
                         .lifecycle_mut_for_test()

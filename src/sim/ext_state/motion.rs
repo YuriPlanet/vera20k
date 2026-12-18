@@ -239,8 +239,6 @@ fn step_in_flight(entity: &GameEntity) -> bool {
 pub(crate) struct ModuleFrame {
     /// The step entered a new cell and ran `Per_Cell_Process(2)`.
     pub(crate) per_cell_ran: bool,
-    /// That Per_Cell_Process changed a bridge.
-    pub(crate) bridge_state_changed: bool,
 }
 
 /// What [`module_ground_step`] did.
@@ -366,7 +364,7 @@ impl Simulation {
         );
         let mut frame = ModuleFrame::default();
         if stepped.crossed {
-            frame.bridge_state_changed = self.per_cell_process(
+            self.per_cell_process(
                 id,
                 crate::sim::movement::PerCellReason::Arrival,
                 rules,

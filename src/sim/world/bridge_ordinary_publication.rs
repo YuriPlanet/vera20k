@@ -42,7 +42,7 @@ pub fn repair_from_engineer(
     rules: &RuleSet,
     engineer: u64,
     frame_effects: &mut FrameEffects<'_>,
-) -> Result<bool, String> {
+) -> Result<(), String> {
     let mut live = LivePublication {
         sim,
         rules,
@@ -55,7 +55,11 @@ pub fn repair_from_engineer(
         changed: false,
     };
     ramp_repair::repair(&mut host, input, family)?;
-    Ok(host.changed)
+    let changed = host.changed;
+    if changed {
+        live.sim.navigation_requests.bridge_changed();
+    }
+    Ok(())
 }
 
 /// Infantry519C07..519D12 selects the receiver from every cell in the 5x5

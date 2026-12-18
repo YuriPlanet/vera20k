@@ -303,16 +303,14 @@ fn retail_crush_releases_captives_before_destroyed_tag_changes_house() {
     }
     panic!(
         "ordinary Move must crush the hostile controller: crusher={:?}, controller={:?}",
-        sim.substrate.entities.get_with_hot(crusher).map(|(entity, hot)| (
-            &entity.position,
-            entity.owner(),
-            hot.mission().current()
-        )),
-        sim.substrate.entities.get_with_hot(controller).map(|(entity, hot)| (
-            &entity.position,
-            entity.owner(),
-            hot.mission().current()
-        ))
+        sim.substrate
+            .entities
+            .get_with_hot(crusher)
+            .map(|(entity, hot)| (&entity.position, entity.owner(), hot.mission().current())),
+        sim.substrate
+            .entities
+            .get_with_hot(controller)
+            .map(|(entity, hot)| (&entity.position, entity.owner(), hot.mission().current()))
     );
 }
 

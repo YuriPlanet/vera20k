@@ -1132,9 +1132,6 @@ impl Simulation {
                             break;
                         }
                     }
-                    if driver.collapsed() {
-                        effects.push(TriggerEffect::BridgeStateChanged);
-                    }
                     //6E213D..6E21AF invalidates a256px rectangle; the app's
                     //normal draw rebuilds the whole tactical scene each frame.
                 }
@@ -2258,7 +2255,7 @@ impl Simulation {
                 let Some(waypoint) = value else {
                     return false;
                 };
-                let Some(changed) = crate::sim::world::bridge_orchestrator::damage_at_waypoint(
+                let Some(()) = crate::sim::world::bridge_orchestrator::damage_at_waypoint(
                     self,
                     rules,
                     waypoint,
@@ -2267,9 +2264,6 @@ impl Simulation {
                 ) else {
                     return false;
                 };
-                if changed {
-                    effects.push(TriggerEffect::BridgeStateChanged);
-                }
             }
             ACTION_CHANGE_VISIBLE_MAP_AREA => {
                 // `TActionClass::Read @ 0x006DD5B0` parses ActionID,

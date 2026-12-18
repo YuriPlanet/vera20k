@@ -342,9 +342,8 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) {
         let mut cursor = None;
-        let mut bridge_changed = false;
         loop {
             let next = match cursor {
                 None => self.disk_lasers.shots.last_key_value(),
@@ -527,7 +526,6 @@ impl Simulation {
                     (source_id, None, warhead_id),
                     effects,
                 );
-                bridge_changed |= receipt.bridge_state_changed;
                 if let Some(source) = self.substrate.entities.get(source_id)
                     && let Some(report) = crate::sim::combat::world_fire::per_shot_report(
                         weapon,
@@ -644,7 +642,6 @@ impl Simulation {
                 retained.step += 1;
             }
         }
-        bridge_changed
     }
 
     /// Save4A7C10 persists the40-byte native body; Load4A7B90 swizzles its

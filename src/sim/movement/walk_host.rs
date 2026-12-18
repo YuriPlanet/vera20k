@@ -235,11 +235,11 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, FrameAdvanceError> {
+    ) -> Result<(), FrameAdvanceError> {
         self.foot_mark_remove(id, rules, registry);
         let entities = &mut self.substrate.entities;
         let Some(actor) = entities.get_mut(id) else {
-            return Ok(false);
+            return Ok(());
         };
         let head = actor
             .locomotor
@@ -251,7 +251,7 @@ impl Simulation {
         // the actor settles onto the bridge or terrain.
         ground_pose::foot_set_location(entities, id, head, rules, &self.interner);
         let Some((actor, status)) = entities.get_mut_with_status(id) else {
-            return Ok(false);
+            return Ok(());
         };
         let pos = &mut actor.position;
         actor
@@ -311,7 +311,7 @@ impl Simulation {
             self.substrate.entities.resume_foot_occupation(id);
             self.finish_walk_navigation(id, rules, effects)?;
         }
-        let changed = self.per_cell_process(
+        self.per_cell_process(
             id,
             super::per_cell::PerCellReason::Arrival,
             rules,
@@ -319,7 +319,7 @@ impl Simulation {
             effects,
         )?;
         if !track_survives(&self.substrate.entities, id) {
-            return Ok(changed);
+            return Ok(());
         }
         if mech {
             mech_crush_ahead(
@@ -343,6 +343,6 @@ impl Simulation {
         {
             e.navigation.path_runtime_mut().clear_scold_latch();
         }
-        Ok(changed)
+        Ok(())
     }
 }

@@ -179,13 +179,7 @@ fn construction_matches_the_original_mission_visits() {
             let now = origin + frame["frame"].as_i64().unwrap() as i32;
             sim.session.set_binary_frame_for_test(now as u32);
             update_animation_for_test(&mut sim, id, &rules);
-            dispatch(
-                &mut sim,
-                id,
-                &rules,
-                &mut ObjectAiCtx::default(),
-                &mut false,
-            );
+            dispatch(&mut sim, id, &rules, &mut ObjectAiCtx::default());
             let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
             let context = format!("{} frame{now}", input["name"]);
             assert_eq!(

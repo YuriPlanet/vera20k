@@ -1181,7 +1181,6 @@ pub(super) fn update_prism(
     id: u64,
     rules: &RuleSet,
     ctx: &mut ObjectAiCtx<'_>,
-    bridge_state_changed: &mut bool,
 ) {
     let Some(entity) = sim.substrate.entities.get_mut(id) else {
         return;
@@ -1294,17 +1293,15 @@ pub(super) fn update_prism(
                     true,
                 ) == FireError::Ok
             {
-                *bridge_state_changed |= sim
-                    .commit_fire_visit(
-                        crate::sim::combat::world_fire::FireVisit::Building {
-                            id,
-                            shot: BuildingShot::Delayed { slot, target },
-                        },
-                        rules,
-                        ctx.overlay_registry,
-                        &mut ctx.effects,
-                    )
-                    .bridge_state_changed;
+                let _ = sim.commit_fire_visit(
+                    crate::sim::combat::world_fire::FireVisit::Building {
+                        id,
+                        shot: BuildingShot::Delayed { slot, target },
+                    },
+                    rules,
+                    ctx.overlay_registry,
+                    &mut ctx.effects,
+                );
             }
         }
     }

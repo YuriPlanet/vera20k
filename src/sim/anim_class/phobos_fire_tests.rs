@@ -300,18 +300,17 @@ fn phobos_bounce_water_uses_custom_wake_splash_and_explode_on_water() {
         },
     );
     world.substrate.set_anim_owner_house(anim_id, owner);
-    assert!(
-        !world
-            .anim_bounce_landing(
-                anim_id,
-                config,
-                &rules,
-                None,
-                glam::IVec3::new(10368, 10368, 0),
-                &mut FrameEffects::empty(),
-            )
-            .unwrap()
-    );
+    world
+        .anim_bounce_landing(
+            anim_id,
+            config,
+            &rules,
+            None,
+            glam::IVec3::new(10368, 10368, 0),
+            &mut FrameEffects::empty(),
+        )
+        .unwrap();
+    assert!(!world.navigation_requests_bridges_for_test());
     let spawned: Vec<(String, Option<InternedId>)> = world
         .anims()
         .filter(|&(id, _)| *id != anim_id)

@@ -141,15 +141,14 @@ pub(crate) fn dispatch_foot_mission(
     id: u64,
     rules: &RuleSet,
     ctx: &mut super::ObjectAiCtx<'_>,
-) -> Result<bool, crate::rules::overlay_types::TiberiumImageError> {
-    let mut bridge_changed = false;
+) -> Result<(), crate::rules::overlay_types::TiberiumImageError> {
     let now = sim.session.binary_frame();
     if !foot_mission_handler_due(&sim.substrate.entities, id, now) {
-        return Ok(bridge_changed);
+        return Ok(());
     }
     let input = {
         let Some((slot, entity)) = sim.substrate.entities.get_in_hot_slot(id) else {
-            return Ok(bridge_changed);
+            return Ok(());
         };
         let entity_mission = sim.substrate.entities.mission_at(slot);
         let category = entity.category();
@@ -267,7 +266,7 @@ pub(crate) fn dispatch_foot_mission(
                 &mut ctx.effects,
             )?
             else {
-                return Ok(bridge_changed);
+                return Ok(());
             };
             MissionHandlerEvaluation::cadence(delay)
         }
@@ -734,7 +733,7 @@ pub(crate) fn dispatch_foot_mission(
                     sim.map.resolved_terrain.as_ref(),
                     id,
                 ) else {
-                    return Ok(bridge_changed);
+                    return Ok(());
                 };
                 let target = crate::sim::combat::TargetKind::Cell(at.0, at.1);
                 let actor = sim.substrate.entities.get(id).expect("deployed shim actor");
@@ -746,7 +745,7 @@ pub(crate) fn dispatch_foot_mission(
                     &sim.substrate.entities,
                     &sim.interner,
                 ) else {
-                    return Ok(bridge_changed);
+                    return Ok(());
                 };
                 let below = {
                     let spread = weapon
@@ -800,18 +799,16 @@ pub(crate) fn dispatch_foot_mission(
                     {
                         //52143D calls51DF60 directly: no Stage equality
                         // or Fire_At_Target action admission runs here.
-                        bridge_changed |= sim
-                            .commit_fire_visit(
-                                crate::sim::combat::world_fire::FireVisit::Direct {
-                                    id,
-                                    target,
-                                    weapon_index: 1,
-                                },
-                                rules,
-                                ctx.overlay_registry,
-                                &mut ctx.effects,
-                            )
-                            .bridge_state_changed;
+                        let _ = sim.commit_fire_visit(
+                            crate::sim::combat::world_fire::FireVisit::Direct {
+                                id,
+                                target,
+                                weapon_index: 1,
+                            },
+                            rules,
+                            ctx.overlay_registry,
+                            &mut ctx.effects,
+                        );
                         fired = true;
                     }
                     //521449/52147E: only the attempted-fire arms clear TarCom.
@@ -865,7 +862,7 @@ pub(crate) fn dispatch_foot_mission(
             let unload = sim.infantry_mission_unload(id, rules, &mut ctx.effects);
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             let Ok(delay) = unload else {
-                return Ok(bridge_changed);
+                return Ok(());
             };
             MissionHandlerEvaluation::cadence(delay)
         }
@@ -877,9 +874,8 @@ pub(crate) fn dispatch_foot_mission(
                     crate::sim::deploy::unit_fires_on_deploy(&sim.interner, entity, rules)
                 }) =>
         {
-            let (delay, changed) =
+            let delay =
                 sim.unit_deploy_fire_unload(id, rules, ctx.overlay_registry, &mut ctx.effects);
-            bridge_changed |= changed;
             MissionHandlerEvaluation::cadence(delay)
         }
         // The transport branch of `UnitClass::Mission_Unload @ 0x0073D630`
@@ -927,7 +923,7 @@ pub(crate) fn dispatch_foot_mission(
             }) =>
         {
             let Ok(delay) = sim.unit_simple_mission_unload(id, rules, &mut ctx.effects) else {
-                return Ok(bridge_changed);
+                return Ok(());
             };
             MissionHandlerEvaluation::cadence(delay)
         }
@@ -1274,7 +1270,7 @@ pub(crate) fn dispatch_foot_mission(
         // original never writes.
         (category, mission) => match base_mission_handler_delay(category, mission) {
             Some(delay) => MissionHandlerEvaluation::cadence(delay),
-            None => return Ok(bridge_changed),
+            None => return Ok(()),
         },
     };
 
@@ -1341,7 +1337,7 @@ pub(crate) fn dispatch_foot_mission(
     if let Some(mission) = sim.substrate.entities.mission_mut(id) {
         mission.write_dispatch_epilogue(now as i32, evaluation.delay);
     }
-    Ok(bridge_changed)
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy)]

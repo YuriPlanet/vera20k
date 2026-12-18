@@ -362,14 +362,13 @@ fn start(
     );
 }
 
-/// `PsychicDominator::Process @ 0x0053AF40` for one frame. Returns whether
-/// the strike changed a bridge.
+/// `PsychicDominator::Process @ 0x0053AF40` for one frame.
 pub(super) fn process(
     sim: &mut Simulation,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
-) -> bool {
+) {
     // Ares hook 53AF40 (10037B40) skips the stock Process; its state
     // machine (10070BA0) runs in its place. On the switch like the Ares
     // launch and AbortFire in `fire.rs` that start this state.
@@ -395,11 +394,11 @@ pub(super) fn process(
             &mut sim.alpha_shapes,
             rules,
         ) else {
-            return false;
+            return;
         };
-        let changed = ares_fire(sim, rules, sw, overlay_registry, frame_effects);
+        ares_fire(sim, rules, sw, overlay_registry, frame_effects);
         sim.psychic_dominator.status = Status::Struck;
-        return changed;
+        return;
     }
     match sim.psychic_dominator.status {
         Status::Idle => {}
@@ -413,7 +412,8 @@ pub(super) fn process(
             );
             if fires(stage, frames, rules.general.dominator_fire_at_percentage) {
                 sim.psychic_dominator.status = Status::Struck;
-                return mind_control_area(sim, rules, overlay_registry, frame_effects);
+                mind_control_area(sim, rules, overlay_registry, frame_effects);
+                return;
             }
         }
         Status::Struck => {
@@ -462,7 +462,6 @@ pub(super) fn process(
             }
         }
     }
-    false
 }
 
 /// Status 2's test (`0x0053AF64..0x0053AFAA`), under the process control
@@ -516,14 +515,12 @@ fn anim_progress(
 /// 5. unless the owner is controlled by a human (`HouseClass::
 ///    IsControlledByHuman @ 0x0050B730`), the kept objects queue Hunt, the
 ///    last first (`0x0053B3A6..0x0053B3C4`).
-///
-/// Returns whether the area damage changed a bridge.
 fn mind_control_area(
     sim: &mut Simulation,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
-) -> bool {
+) {
     let general = &rules.general;
     let centre = sim.psychic_dominator.cell;
     let ground = crate::sim::projectile::cell_ground_coord(
@@ -557,7 +554,6 @@ fn mind_control_area(
         coords,
     );
 
-    let mut bridge_changed = false;
     if let Some(warhead) = rules.warhead(&general.dominator_warhead) {
         let warhead_id = sim.interner.intern(&general.dominator_warhead);
         // NPatch (NPExt bug-fix changelog item 80, issue #2938): the strike
@@ -571,7 +567,7 @@ fn mind_control_area(
             sim.lightning_storm.first_owner()
         };
         let [x, y, z] = coords;
-        bridge_changed = crate::sim::combat::world_receiver::apply_area_damage(
+        crate::sim::combat::world_receiver::apply_area_damage(
             sim,
             rules,
             overlay_registry,
@@ -581,12 +577,11 @@ fn mind_control_area(
             true,
             (crate::sim::combat::RAD_NO_ATTACKER, storm_house, warhead_id),
             frame_effects,
-        )
-        .bridge_state_changed;
+        );
     }
 
     let Some(owner) = sim.psychic_dominator.owner else {
-        return bridge_changed;
+        return;
     };
     let band = general.dominator_capture_range.clamp(0, MAX_CAPTURE_BAND) as usize;
     let mut captured = Vec::new();
@@ -655,7 +650,6 @@ fn mind_control_area(
             );
         }
     }
-    bridge_changed
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -980,9 +974,9 @@ fn ares_fire(
     sw: &crate::rules::superweapon_type::SuperWeaponType,
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
-) -> bool {
+) {
     let Some(metadata) = rules.super_weapon_metadata(&sw.id) else {
-        return false;
+        return;
     };
     let launch = metadata.launch();
     let targeting = metadata.targeting();
@@ -1043,7 +1037,6 @@ fn ares_fire(
             at,
         );
     }
-    let mut bridge_changed = false;
     let damage = launch.damage().unwrap_or(general.dominator_damage);
     let warhead = match launch.warhead() {
         Some(warhead) => warhead.map(str::to_owned),
@@ -1055,7 +1048,7 @@ fn ares_fire(
     {
         let [x, y, z] = coords;
         let warhead_id = sim.interner.intern(&name);
-        bridge_changed = crate::sim::combat::world_receiver::apply_area_damage(
+        crate::sim::combat::world_receiver::apply_area_damage(
             sim,
             rules,
             overlay_registry,
@@ -1065,11 +1058,10 @@ fn ares_fire(
             true,
             (crate::sim::combat::RAD_NO_ATTACKER, owner, warhead_id),
             frame_effects,
-        )
-        .bridge_state_changed;
+        );
     }
     let Some(owner) = owner.filter(|_| dominator.capture) else {
-        return bridge_changed;
+        return;
     };
     let range = match launch.range() {
         (width, height) if width < 0.0 && height < 0 => (general.dominator_capture_range as f32, 0),
@@ -1164,5 +1156,4 @@ fn ares_fire(
             );
         }
     }
-    bridge_changed
 }
