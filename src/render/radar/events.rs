@@ -85,16 +85,15 @@ fn config_for(event_type: RadarEventType) -> RadarEventTypeConfig {
     RADAR_EVENT_TYPE_CONFIGS[event_type as usize]
 }
 
-/// `DrawRadarEvent @ 0x00660050` colour switch as `(bright, dim)`, dim being
-/// the bright colour with each channel halved. Every other type takes the
-/// default arm, whose all-zero colour skips the draw block: those events
-/// occupy the array and the review ring but never paint an outline.
+/// Retail radar-event outline colour pairs as `(bright, dim)`, with dim being
+/// the bright colour with each channel halved. Other event types leave no
+/// visible outline while still occupying the event list and review ring.
 fn outline_colors(event_type: RadarEventType) -> Option<([u8; 4], [u8; 4])> {
     match event_type {
         RadarEventType::Combat
         | RadarEventType::BaseUnderAttack
         | RadarEventType::HarvesterUnderAttack => {
-            Some(([255, 255, 255, 255], [128, 128, 128, 255]))
+            Some(([255, 0, 255, 255], [128, 0, 128, 255]))
         }
         RadarEventType::EnemyObjectSensed => Some(([0, 255, 255, 255], [0, 128, 128, 255])),
         RadarEventType::Noncombat
@@ -594,9 +593,18 @@ impl ClientRadarEvents {
                 continue;
             };
             let corners = event.corners();
-            let color = blend_color(dim, bright, event.fade);
+            let dx = (corners[0].0 - corners[1].0).abs();
+            let dy = (corners[0].1 - corners[1].1).abs();
+            let max_dist = dx.max(dy);
+            let mut gradient_step = if max_dist > 0 {
+                (event.radius * 2.0) * std::f32::consts::FRAC_1_SQRT_2 / max_dist as f32
+                    * event.fade_speed
+            } else {
+                0.0
+            };
+            let mut gradient_pos = event.fade;
             for edge in 0..4 {
-                draw_line(
+                draw_ping_pong_gradient_line(
                     canvas,
                     destination_offset.0,
                     destination_offset.1,
@@ -610,7 +618,10 @@ impl ClientRadarEvents {
                         corners[(edge + 1) % 4].0.wrapping_add(destination_offset.0),
                         corners[(edge + 1) % 4].1.wrapping_add(destination_offset.1),
                     ),
-                    color,
+                    bright,
+                    dim,
+                    &mut gradient_step,
+                    &mut gradient_pos,
                     &mut put,
                 );
             }
@@ -690,17 +701,18 @@ pub fn saved_radar_fixture() -> SavedRadarEvents {
     events.saved()
 }
 
-fn blend_color(dim: [u8; 4], bright: [u8; 4], fade: f32) -> [u8; 4] {
-    let fade = fade.clamp(0.0, 1.0);
+fn blend_color(start: [u8; 4], end: [u8; 4], position: f32) -> [u8; 4] {
+    let t = position.clamp(0.0, 1.0);
     [
-        (dim[0] as f32 + (bright[0] as f32 - dim[0] as f32) * fade) as u8,
-        (dim[1] as f32 + (bright[1] as f32 - dim[1] as f32) * fade) as u8,
-        (dim[2] as f32 + (bright[2] as f32 - dim[2] as f32) * fade) as u8,
+        (start[0] as f32 + (end[0] as f32 - start[0] as f32) * t) as u8,
+        (start[1] as f32 + (end[1] as f32 - start[1] as f32) * t) as u8,
+        (start[2] as f32 + (end[2] as f32 - start[2] as f32) * t) as u8,
         255,
     ]
 }
 
-fn draw_line(
+#[allow(clippy::too_many_arguments)]
+fn draw_ping_pong_gradient_line(
     (canvas_width, canvas_height): (u32, u32),
     clip_left: i32,
     clip_top: i32,
@@ -708,7 +720,10 @@ fn draw_line(
     clip_height: u32,
     start: (i32, i32),
     end: (i32, i32),
-    color: [u8; 4],
+    start_color: [u8; 4],
+    end_color: [u8; 4],
+    gradient_step: &mut f32,
+    gradient_position: &mut f32,
     put: &mut impl FnMut((u32, u32), [u8; 4]),
 ) {
     let (mut x0, mut y0) = start;
@@ -730,7 +745,18 @@ fn draw_line(
             && x0 < canvas_width as i32
             && y0 < canvas_height as i32
         {
-            put((x0 as u32, y0 as u32), color);
+            put(
+                (x0 as u32, y0 as u32),
+                blend_color(start_color, end_color, *gradient_position),
+            );
+            *gradient_position += *gradient_step;
+            if *gradient_position < 0.0 && *gradient_step < 0.0 {
+                *gradient_position = 0.0;
+                *gradient_step = -*gradient_step;
+            } else if *gradient_position > 1.0 && *gradient_step > 0.0 {
+                *gradient_position = 1.0;
+                *gradient_step = -*gradient_step;
+            }
         }
         let twice = error * 2;
         if twice >= dy {

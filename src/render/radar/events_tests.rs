@@ -149,15 +149,15 @@ fn compiled_event_rows_match_gamemd() {
 
 #[test]
 fn only_native_drawing_types_have_outline_colors() {
-    let white = ([255, 255, 255, 255], [128, 128, 128, 255]);
+    let magenta = ([255, 0, 255, 255], [128, 0, 128, 255]);
     let yellow = ([255, 255, 0, 255], [128, 128, 0, 255]);
     let cyan = ([0, 255, 255, 255], [0, 128, 128, 255]);
     for (event_type, colors) in [
-        (RadarEventType::Combat, white),
+        (RadarEventType::Combat, magenta),
         (RadarEventType::Noncombat, yellow),
         (RadarEventType::Dropzone, yellow),
-        (RadarEventType::BaseUnderAttack, white),
-        (RadarEventType::HarvesterUnderAttack, white),
+        (RadarEventType::BaseUnderAttack, magenta),
+        (RadarEventType::HarvesterUnderAttack, magenta),
         (RadarEventType::EnemyObjectSensed, cyan),
         (RadarEventType::BeaconPlaced, yellow),
         (RadarEventType::ConstructionComplete, yellow),
@@ -258,4 +258,40 @@ fn silent_event_erases_the_clipped_old_outline_on_its_final_tick() {
     );
     events.advance_to_frame(2, &config);
     assert!(events.take_erased_outlines().is_empty());
+}
+
+#[test]
+fn attack_radar_event_draws_magenta_ping_pong_gradient_edges() {
+    use std::collections::BTreeSet;
+
+    let mut events = queue_ready();
+    let config = configured();
+    assert!(events.create(
+        RadarEventType::BaseUnderAttack,
+        source((20, 20), (70, 54)),
+        0,
+        (140, 108),
+        &config,
+    ));
+    events.events[0].radius = 20.0;
+    events.events[0].rotation = 0.0;
+    events.events[0].fade = 0.0;
+    events.events[0].fade_speed = 0.1;
+    events.events[0].needs_draw = true;
+
+    let mut shades = BTreeSet::new();
+    events.draw((140, 108), (140, 108), (0, 0), |_px, rgba| {
+        assert_eq!(rgba[1], 0, "attack radar ping green channel must stay zero");
+        assert_eq!(rgba[0], rgba[2], "attack radar ping must stay magenta/purple");
+        assert!(
+            (128..=255).contains(&rgba[0]),
+            "channel must remain within purple..magenta bounds, got {}",
+            rgba[0]
+        );
+        shades.insert(rgba[0]);
+    });
+    assert!(
+        shades.len() >= 4,
+        "ping-pong gradient must vary intensity along diamond edges, got {shades:?}"
+    );
 }
