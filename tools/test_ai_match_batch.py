@@ -71,6 +71,84 @@ class AiMatchBatchTests(unittest.TestCase):
             self.assertTrue(all(match["outcome"]["result"] == "dry-run" for match in batch["matches"]))
             self.assertIn("Headless AI comparison", (out / "batch_report.md").read_text(encoding="utf-8"))
 
+    def test_boolean_flag_does_not_swallow_next_flag_or_skip_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            expanded = ai_match_batch.expand_args(
+                [
+                    "--fix-original-bugs",
+                    "--seat-vera-ai-ini",
+                    "{seat}:candidate.ini",
+                ],
+                [1, 2],
+                root,
+            )
+            self.assertEqual(
+                expanded,
+                [
+                    "--fix-original-bugs",
+                    "--seat-vera-ai-ini",
+                    f"1:{(root / 'candidate.ini').resolve()}",
+                    "--seat-vera-ai-ini",
+                    f"2:{(root / 'candidate.ini').resolve()}",
+                ],
+            )
+            resolved = ai_match_batch.resolve_relative_file_args(
+                ["--fix-original-bugs", "--seat-vera-ai-ini", "1:candidate.ini"],
+                root,
+            )
+            self.assertEqual(
+                resolved,
+                [
+                    "--fix-original-bugs",
+                    "--seat-vera-ai-ini",
+                    f"1:{(root / 'candidate.ini').resolve()}",
+                ],
+            )
+
+    def test_duplicate_seeds_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config_path = self._config(root)
+            config = json.loads(config_path.read_text(encoding="utf-8"))
+            config["seeds"] = [1, 1]
+            with self.assertRaises(SystemExit):
+                ai_match_batch.build_match_plan(config, root)
+
+    def test_failed_match_counts_once_as_error(self) -> None:
+        plan = [{"contestant_args": {"baseline": [], "candidate": []}}]
+        entry = {
+            "id": "seed-1-baseline-first",
+            "seed": 1,
+            "order": ["baseline", "candidate"],
+            "assignments": {"baseline": [1], "candidate": [2]},
+            "command": [],
+            "report_dir": "runs/matches/seed-1-baseline-first",
+            "returncode": 0,
+            "status": "failed",
+            "error": "sim-bench exited 1",
+            "summary": {
+                "completed": False,
+                "decided": True,
+                "winner_seats": [2],
+                "duration_s": 5.0,
+                "ticks_completed": 100,
+                "houses": [],
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            batch = ai_match_batch.aggregate({}, plan, [entry], root / "config.json", root)
+        self.assertEqual(batch["matches"][0]["outcome"]["result"], "error")
+        for name in ("baseline", "candidate"):
+            stats = batch["contestants"][name]
+            self.assertEqual(stats["matches"], 1)
+            self.assertEqual(stats["errors"], 1)
+            self.assertEqual(stats["wins"], 0)
+            self.assertEqual(stats["losses"], 0)
+            self.assertEqual(stats["timeouts"], 0)
+            self.assertEqual(stats["draws"], 0)
+
     def test_outcome_maps_winner_seat_to_contestant(self) -> None:
         entry = {
             "status": "completed",

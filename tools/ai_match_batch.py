@@ -70,17 +70,6 @@ def load_config(path: Path, args: argparse.Namespace) -> dict[str, Any]:
     return config
 
 
-def resolve_path(raw: Any, base: Path, config_dir: Path) -> Path:
-    path = Path(str(raw))
-    if path.is_absolute():
-        return path
-    # Prefer a path that already exists relative to the caller's cwd (handy
-    # for absolute-ish CLI overrides), otherwise resolve beside the config.
-    if path.exists():
-        return path.resolve()
-    return (config_dir / path) if base is config_dir else (base / path)
-
-
 def resolve_engine(config: dict[str, Any], config_dir: Path, cli_engine: str | None) -> Path:
     raw = config.get("engine")
     if not raw:
@@ -103,64 +92,75 @@ def resolve_engine(config: dict[str, Any], config_dir: Path, cli_engine: str | N
     return engine
 
 
-def expand_value(flag: str, value: str, seat: int, config_dir: Path) -> str:
-    value = value.replace("{seat}", str(seat))
+def iter_arg_groups(template: list[str]) -> list[tuple[str, str | None]]:
+    """Split argv-like tokens into flags with an optional following value.
+
+    A token after a flag is a value only when it does not start with `--`;
+    boolean flags (`--fix-original-bugs`, `--verify-recording`, ...) therefore
+    stay standalone and do not consume the next flag.
+    """
+    groups: list[tuple[str, str | None]] = []
+    index = 0
+    while index < len(template):
+        flag = str(template[index])
+        if (
+            flag.startswith("--")
+            and index + 1 < len(template)
+            and not str(template[index + 1]).startswith("--")
+        ):
+            groups.append((flag, str(template[index + 1])))
+            index += 2
+        else:
+            groups.append((flag, None))
+            index += 1
+    return groups
+
+
+def resolve_value_arg(flag: str, value: str, config_dir: Path) -> str:
     if flag == "--seat-vera-ai-ini" and ":" in value:
         seat_part, file_part = value.split(":", 1)
         path = Path(file_part)
         if not path.is_absolute():
             path = (config_dir / path).resolve()
         return f"{seat_part}:{path}"
+    if flag == "--vera-ai-ini":
+        path = Path(value)
+        if not path.is_absolute():
+            path = (config_dir / path).resolve()
+        return str(path)
     return value
 
 
+def expand_value(flag: str, value: str, seat: int, config_dir: Path) -> str:
+    return resolve_value_arg(flag, value.replace("{seat}", str(seat)), config_dir)
+
+
 def expand_args(template: list[str], seats: list[int], config_dir: Path) -> list[str]:
-    """Expand once per assigned seat when the template references {seat}."""
+    """Expand `{seat}` in seat-specific flag groups, once per assigned seat.
+
+    Flag groups without `{seat}` (such as a boolean switch) are passed once.
+    """
     if not template:
         return []
-    uses_seat = any("{seat}" in str(part) for part in template)
-    if not uses_seat:
-        out: list[str] = []
-        index = 0
-        while index < len(template):
-            part = str(template[index])
-            out.append(part)
-            if part.startswith("--") and index + 1 < len(template):
-                out.append(expand_value(part, str(template[index + 1]), seats[0] if seats else 0, config_dir))
-                index += 1
-            index += 1
-        return out
-    out = []
-    for seat in seats:
-        index = 0
-        while index < len(template):
-            part = str(template[index]).replace("{seat}", str(seat))
-            out.append(part)
-            if part.startswith("--") and index + 1 < len(template):
-                out.append(expand_value(part, str(template[index + 1]), seat, config_dir))
-                index += 1
-            index += 1
+    out: list[str] = []
+    default_seat = seats[0] if seats else 0
+    for flag, value in iter_arg_groups(template):
+        has_seat = "{seat}" in flag or (value is not None and "{seat}" in value)
+        targets = seats if has_seat else [default_seat]
+        for seat in targets:
+            out.append(flag.replace("{seat}", str(seat)))
+            if value is not None:
+                out.append(expand_value(flag, value, seat, config_dir))
     return out
 
 
 def resolve_relative_file_args(args_list: list[str], config_dir: Path) -> list[str]:
-    """Resolve relative values of --seat-vera-ai-ini in base/extra args."""
+    """Resolve relative INI paths in base/extra args beside the config file."""
     out: list[str] = []
-    index = 0
-    while index < len(args_list):
-        flag = str(args_list[index])
+    for flag, value in iter_arg_groups(args_list):
         out.append(flag)
-        if flag.startswith("--") and index + 1 < len(args_list):
-            value = str(args_list[index + 1])
-            if flag == "--seat-vera-ai-ini" and ":" in value:
-                seat_part, file_part = value.split(":", 1)
-                path = Path(file_part)
-                if not path.is_absolute():
-                    path = (config_dir / path).resolve()
-                value = f"{seat_part}:{path}"
-            out.append(value)
-            index += 1
-        index += 1
+        if value is not None:
+            out.append(resolve_value_arg(flag, value, config_dir))
     return out
 
 
@@ -171,15 +171,14 @@ def build_match_plan(config: dict[str, Any], config_dir: Path) -> list[dict[str,
         raise SystemExit("config needs a \"contestants\" object with two entries")
     if len(contestants) != 2:
         raise SystemExit("contestants must name exactly two entries (A and B)")
+    for name, value in contestants:
+        if not isinstance(value, list):
+            raise SystemExit(f"contestant {name!r} args must be a list")
     names = [name for name, _ in contestants]
     computers = int(config.get("computers", 2))
     if computers < 2 or computers % 2 != 0:
         raise SystemExit("computers must be an even number >= 2 so each contestant owns half the seats")
     half = computers // 2
-    seats_by_name = {
-        names[0]: list(range(1, half + 1)),
-        names[1]: list(range(half + 1, computers + 1)),
-    }
     seeds = config.get("seeds", [1])
     if not isinstance(seeds, list) or not seeds:
         raise SystemExit("\"seeds\" must be a non-empty list")
@@ -199,8 +198,9 @@ def build_match_plan(config: dict[str, Any], config_dir: Path) -> list[dict[str,
     )
     sample_every = config.get("sample_every")
     plan: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
     for seed in seeds:
-        for order_index, (first, second) in enumerate(orders):
+        for first, second in orders:
             # Recompute assignment from the order so swapped matches flip seats.
             normal_seats = {
                 names[0]: list(range(1, half + 1)),
@@ -214,9 +214,13 @@ def build_match_plan(config: dict[str, Any], config_dir: Path) -> list[dict[str,
                     names[1]: normal_seats[names[0]],
                 }
             order_tag = f"{first}-first"
+            match_id = f"seed-{seed}-{order_tag}"
+            if match_id in seen_ids:
+                raise SystemExit(f"duplicate match id {match_id!r}; seeds must be unique")
+            seen_ids.add(match_id)
             plan.append(
                 {
-                    "id": f"seed-{seed}-{order_tag}",
+                    "id": match_id,
                     "seed": int(seed),
                     "order": [first, second],
                     "assignments": assignments,
@@ -227,7 +231,6 @@ def build_match_plan(config: dict[str, Any], config_dir: Path) -> list[dict[str,
                     "extra_args": extra_args,
                     "sample_every": sample_every,
                     "contestant_args": {name: list(value) for name, value in contestants},
-                    "seats_by_name": seats_by_name,
                 }
             )
     return plan
@@ -362,7 +365,10 @@ def outcome_for_match(entry: dict[str, Any]) -> dict[str, Any]:
             winners.append(seat_to_name.get(seat, winner_name))
         winners = sorted(set(winners))
     decided = bool(summary.get("decided"))
-    if not summary:
+    if entry.get("status") != "completed":
+        result = "error"
+        winner = None
+    elif not summary:
         result = "error"
         winner = None
     elif len(winners) == 1 and winners[0] in names:
@@ -507,8 +513,6 @@ def aggregate(
         for name in names:
             bucket = totals[name]
             bucket["matches"] += 1
-            if entry["status"] != "completed":
-                bucket["errors"] += 1
             if result == "decided":
                 if outcome["winner"] == name:
                     bucket["wins"] += 1

@@ -13,8 +13,9 @@
 //!
 //! Reason codes are short, stable lowercase identifiers (`domain.code`) with
 //! a subject interned id where one applies and three signed detail numbers.
-//! [`record_transition`] emits only when a house's decision outcome changes,
-//! so per-frame chooser entry points do not flood the event log.
+//! [`record_transition`] and [`record_transition_scoped`] emit only when a
+//! house's decision outcome changes, so per-frame chooser entry points do not
+//! flood the event log; [`record`] emits every occurrence.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -49,7 +50,7 @@ const MAX_PENDING_EVENTS: usize = 200_000;
 struct Capture {
     tick: u64,
     events: Vec<AiReasonEvent>,
-    last: HashMap<(u32, &'static str), (&'static str, Option<u32>, i64)>,
+    last: HashMap<(u32, &'static str, i64), (&'static str, Option<u32>, i64, i64, i64)>,
     dropped: u64,
 }
 
@@ -125,12 +126,29 @@ pub fn record(
     });
 }
 
-/// Append an event only when this house's `(code, subject, a)` in `domain`
-/// differs from the last one recorded. A house starts with no remembered
-/// outcome, so its first outcome is always emitted.
+/// Append an event only when this house's `(code, subject, a, b, c)` in
+/// `domain` differs from the last one recorded. A house starts with no
+/// remembered outcome, so its first outcome is always emitted.
 pub fn record_transition(
     house: InternedId,
     domain: &'static str,
+    code: &'static str,
+    subject: Option<InternedId>,
+    a: i64,
+    b: i64,
+    c: i64,
+) {
+    record_transition_scoped(house, domain, 0, code, subject, a, b, c);
+}
+
+/// Like [`record_transition`], but remembers the last outcome separately for
+/// each `scope` (for example one producing factory). Callers that run several
+/// independent decision makers per house in one domain use distinct scopes so
+/// one cannot overwrite another's remembered outcome.
+pub fn record_transition_scoped(
+    house: InternedId,
+    domain: &'static str,
+    scope: i64,
     code: &'static str,
     subject: Option<InternedId>,
     a: i64,
@@ -141,8 +159,8 @@ pub fn record_transition(
         if let Ok(mut borrowed) = cell.try_borrow_mut()
             && let Some(capture) = borrowed.as_mut()
         {
-            let key = (house.index(), domain);
-            let state = (code, subject.map(InternedId::index), a);
+            let key = (house.index(), domain, scope);
+            let state = (code, subject.map(InternedId::index), a, b, c);
             if capture.last.get(&key) == Some(&state) {
                 return;
             }
@@ -282,5 +300,81 @@ mod tests {
         assert!(rest.is_empty());
         assert_eq!(dropped, 0);
         assert!(!is_active());
+    }
+
+    #[test]
+    fn scoped_transitions_and_occurrences_stay_separate() {
+        let _ = stop_capture();
+        start_capture();
+        begin_tick(3);
+        let subject = house(9);
+        // Two factories in one house have separate remembered outcomes.
+        record_transition_scoped(
+            house(1),
+            "production",
+            10,
+            "no_production_choice",
+            None,
+            10,
+            7,
+            0,
+        );
+        record_transition_scoped(
+            house(1),
+            "production",
+            20,
+            "no_production_choice",
+            None,
+            20,
+            7,
+            0,
+        );
+        // The same factory's unchanged outcome is still deduplicated.
+        record_transition_scoped(
+            house(1),
+            "production",
+            10,
+            "no_production_choice",
+            None,
+            10,
+            7,
+            0,
+        );
+        // Every detail number participates in the transition state.
+        record_transition_scoped(house(1), "production", 10, "low_credits", None, 5, 10, 7);
+        record_transition_scoped(house(1), "production", 10, "low_credits", None, 5, 10, 8);
+        // Successful starts are occurrences, not transitions.
+        record(
+            house(1),
+            "production",
+            "production_started",
+            Some(subject),
+            300,
+            10,
+            7,
+        );
+        record(
+            house(1),
+            "production",
+            "production_started",
+            Some(subject),
+            300,
+            10,
+            7,
+        );
+
+        let events = drain_events();
+        assert_eq!(events.len(), 6);
+        assert_eq!(events[0].code, "no_production_choice");
+        assert_eq!(events[0].a, 10);
+        assert_eq!(events[1].code, "no_production_choice");
+        assert_eq!(events[1].a, 20);
+        assert_eq!(events[2].code, "low_credits");
+        assert_eq!((events[2].c, events[3].c), (7, 8));
+        assert!(events[3].transition);
+        assert_eq!(events[4].code, "production_started");
+        assert_eq!(events[5].code, "production_started");
+        assert!(!events[5].transition);
+        let _ = stop_capture();
     }
 }

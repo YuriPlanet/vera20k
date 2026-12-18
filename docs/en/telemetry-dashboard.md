@@ -71,8 +71,9 @@ wait.
 
 `sim-bench --scenario skirmish` runs an AI-only match with no window or
 renderer. Add `--ai-report-dir <dir>` (skirmish only; incompatible with
-`--record-skirmish-replay`) and, optionally, `--ai-sample-every <ticks>`
-(default one simulated second) to write a structured record:
+`--record-skirmish-replay` and `--state-isolation-report`) and, optionally,
+`--ai-sample-every <ticks>` (default about one simulated second) to write a
+structured record:
 
 - `meta.json`: map, seed, inputs, houses and final tick/hash/status.
 - `samples.jsonl`: one snapshot per interval with per-house credits, power,

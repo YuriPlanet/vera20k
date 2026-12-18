@@ -47,7 +47,7 @@ Start-Process (Get-Content logs\dashboard-url.txt)
 
 ## 无头 AI 对局记录与对比
 
-`sim-bench --scenario skirmish` 不需要窗口和渲染器就能跑纯 AI 对局。加上 `--ai-report-dir <目录>`（仅 skirmish，不能与 `--record-skirmish-replay` 同时使用）以及可选的 `--ai-sample-every <tick>`（默认模拟 1 秒），会写出结构化记录：
+`sim-bench --scenario skirmish` 不需要窗口和渲染器就能跑纯 AI 对局。加上 `--ai-report-dir <目录>`（仅 skirmish，不能与 `--record-skirmish-replay`、`--state-isolation-report` 同时使用）以及可选的 `--ai-sample-every <tick>`（默认约模拟 1 秒），会写出结构化记录：
 
 - `meta.json`：地图、种子、输入参数、阵营和最终 tick/哈希/状态。
 - `samples.jsonl`：每个采样间隔一行的快照，包含各阵营资金、电力、人口/兵种、工厂与队列、队伍编成和基地规划。

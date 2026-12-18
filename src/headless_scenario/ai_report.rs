@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ai_observation::{self, AiReasonEvent};
+use crate::sim::base_plan::unpack_base_plan_cell;
 use crate::sim::house_state::HouseDifficulty;
 use crate::sim::intern::InternedId;
 use crate::sim::production::PRODUCTION_STEPS;
@@ -180,8 +181,8 @@ pub struct SquadSample {
 /// One planned base position.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BasePlanSample {
-    pub x: u16,
-    pub y: u16,
+    pub x: i16,
+    pub y: i16,
     pub building: Option<String>,
     pub filled: bool,
     pub has_site: bool,
@@ -469,7 +470,8 @@ pub struct AiMatchRecorder {
     house_reason_counts: BTreeMap<String, BTreeMap<String, u32>>,
     house_stats: BTreeMap<String, HouseDigestState>,
     notable_events: Vec<ReportEvent>,
-    derived_last: BTreeMap<(String, String, String), (Option<String>, i64, i64)>,
+    match_events: Vec<ReportEvent>,
+    derived_last: BTreeMap<(String, String, String), (Option<String>, i64, i64, i64)>,
     dropped_reason_events: u64,
     write_error: Option<String>,
 }
@@ -497,7 +499,6 @@ impl AiMatchRecorder {
             house_order.push(house.name.clone());
             house_stats.insert(house.name.clone(), HouseDigestState::default());
         }
-        ai_observation::start_capture();
         let recorder = Self {
             dir,
             meta,
@@ -519,11 +520,13 @@ impl AiMatchRecorder {
             house_reason_counts: BTreeMap::new(),
             house_stats,
             notable_events: Vec::new(),
+            match_events: Vec::new(),
             derived_last: BTreeMap::new(),
             dropped_reason_events: 0,
             write_error: None,
         };
         recorder.write_meta().map_err(|error| error.to_string())?;
+        ai_observation::start_capture();
         Ok(recorder)
     }
 
@@ -594,8 +597,12 @@ impl AiMatchRecorder {
         if let Some(error) = self.write_error.clone() {
             return Err(error);
         }
-        let _ = self.samples_out.flush();
-        let _ = self.events_out.flush();
+        self.samples_out
+            .flush()
+            .map_err(|error| format!("flush samples.jsonl: {error}"))?;
+        self.events_out
+            .flush()
+            .map_err(|error| format!("flush events.jsonl: {error}"))?;
 
         self.meta.ticks_completed = ticks_completed;
         self.meta.final_tick = final_tick;
@@ -642,7 +649,9 @@ impl AiMatchRecorder {
                 .entry(code)
                 .or_insert(0) += 1;
         }
-        if self.notable_events.len() < 500 {
+        if event.domain == "match" {
+            self.match_events.push(event.clone());
+        } else if self.notable_events.len() < 500 {
             self.notable_events.push(event.clone());
         }
         if let Err(error) = serde_json::to_writer(&mut self.events_out, &event)
@@ -722,7 +731,7 @@ impl AiMatchRecorder {
         c: i64,
     ) {
         let key = (house.to_owned(), domain.to_owned(), code.to_owned());
-        let state = (subject.clone(), a, b);
+        let state = (subject.clone(), a, b, c);
         if self.derived_last.get(&key) == Some(&state) {
             return;
         }
@@ -733,6 +742,11 @@ impl AiMatchRecorder {
             return;
         }
         self.emit_derived(tick, house, domain, code, subject, a, b, c);
+    }
+
+    fn clear_derived_transition(&mut self, house: &str, domain: &str, code: &str) {
+        self.derived_last
+            .remove(&(house.to_owned(), domain.to_owned(), code.to_owned()));
     }
 
     fn check_defeats(&mut self, sim: &Simulation, tick: u64) {
@@ -924,6 +938,15 @@ impl AiMatchRecorder {
                 total_prod,
                 0,
             );
+        } else {
+            for code in [
+                "factory_idle",
+                "factory_cash_stall",
+                "factory_suspended",
+                "factory_ready_to_place",
+            ] {
+                self.clear_derived_transition(&house.name, "derived", code);
+            }
         }
         if total_squads > 0 {
             self.emit_derived_transition(
@@ -946,6 +969,10 @@ impl AiMatchRecorder {
                 total_squads,
                 0,
             );
+        } else {
+            for code in ["squads_under_strength", "squads_suspended"] {
+                self.clear_derived_transition(&house.name, "derived", code);
+            }
         }
         if total_plan > 0 {
             self.emit_derived_transition(
@@ -958,6 +985,8 @@ impl AiMatchRecorder {
                 total_plan,
                 0,
             );
+        } else {
+            self.clear_derived_transition(&house.name, "derived", "base_plan_unfilled");
         }
         if !house.defeated && house.counts.structure == 0 {
             self.emit_derived_transition(
@@ -970,6 +999,8 @@ impl AiMatchRecorder {
                 0,
                 0,
             );
+        } else {
+            self.clear_derived_transition(&house.name, "derived", "no_structures");
         }
     }
 
@@ -1120,7 +1151,22 @@ impl AiMatchRecorder {
             });
         }
         reason_codes.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.code.cmp(&b.code)));
-        let mut notable_events = self.notable_events.clone();
+        let mut notable_events = Vec::new();
+        const REGULAR_NOTABLE_LIMIT: usize = 60;
+        let regular = &self.notable_events;
+        if regular.len() <= REGULAR_NOTABLE_LIMIT {
+            notable_events.extend(regular.iter().cloned());
+        } else {
+            let head = REGULAR_NOTABLE_LIMIT / 2;
+            notable_events.extend(regular.iter().take(head).cloned());
+            notable_events.extend(
+                regular
+                    .iter()
+                    .skip(regular.len() - (REGULAR_NOTABLE_LIMIT - head))
+                    .cloned(),
+            );
+        }
+        notable_events.extend(self.match_events.iter().cloned());
         notable_events.sort_by_key(|event| event.tick);
         notable_events.truncate(120);
         let mut code_legend = BTreeMap::new();
@@ -1377,9 +1423,10 @@ fn take_sample(
                 } else {
                     Some(format!("control:{}", node.type_or_control))
                 };
+                let (x, y) = unpack_base_plan_cell(node.packed_cell);
                 BasePlanSample {
-                    x: (node.packed_cell & 0xffff) as u16,
-                    y: (node.packed_cell >> 16) as u16,
+                    x,
+                    y,
                     building,
                     filled: node.filled,
                     has_site: node.packed_cell != 0,
@@ -1603,7 +1650,7 @@ fn digest_markdown(summary: &MatchSummary, digest: &MatchDigest) -> String {
         }
     }
 
-    out.push_str("\n## Notable events (first 120)\n\n");
+    out.push_str("\n## Notable events (sampled, includes match events)\n\n");
     if digest.notable_events.is_empty() {
         out.push_str("None.\n");
     } else {
@@ -1762,5 +1809,100 @@ mod tests {
         assert_eq!(out.len(), 10);
         assert_eq!(out[0], 0);
         assert_eq!(*out.last().unwrap(), 99);
+    }
+
+    #[test]
+    fn derived_no_structures_is_re_emitted_after_rebuilding() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = MatchMeta::new(
+            "TestMap.mmx".to_owned(),
+            7,
+            "skirmish".to_owned(),
+            66,
+            100,
+            15,
+            vec![house_meta("Computer1", 1)],
+            serde_json::json!({}),
+        );
+        let mut recorder = AiMatchRecorder::create(dir.path().join("match"), meta, 66, 15).unwrap();
+        let _ = ai_observation::stop_capture();
+        let mut base = sample(10, "Computer1", 100, 2, false);
+        let mut empty = base.houses.remove(0);
+        empty.counts.structure = 0;
+        let mut built = empty.clone();
+        built.counts.structure = 1;
+
+        recorder.derive_house_transitions(10, &empty);
+        recorder.derive_house_transitions(20, &built);
+        recorder.derive_house_transitions(30, &empty);
+
+        let summary = recorder.build_summary(None);
+        assert_eq!(summary.reason_events.get("derived.no_structures"), Some(&2));
+    }
+
+    #[test]
+    fn digest_keeps_match_events_after_notable_buffer_fills() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = MatchMeta::new(
+            "TestMap.mmx".to_owned(),
+            7,
+            "skirmish".to_owned(),
+            66,
+            9000,
+            15,
+            vec![house_meta("Computer1", 1)],
+            serde_json::json!({}),
+        );
+        let mut recorder = AiMatchRecorder::create(dir.path().join("match"), meta, 66, 15).unwrap();
+        let _ = ai_observation::stop_capture();
+        for tick in 0..500 {
+            recorder.emit_event(ReportEvent {
+                tick,
+                house: "Computer1".to_owned(),
+                seat: Some(1),
+                domain: "production".to_owned(),
+                code: "no_production_choice".to_owned(),
+                subject: None,
+                a: 0,
+                b: 0,
+                c: 0,
+                source: "ai_hook".to_owned(),
+                transition: true,
+            });
+        }
+        for (house, seat, code) in [
+            ("Computer1", Some(1), "house_defeated"),
+            ("(match)", None, "match_decided"),
+        ] {
+            recorder.emit_event(ReportEvent {
+                tick: 9000,
+                house: house.to_owned(),
+                seat,
+                domain: "match".to_owned(),
+                code: code.to_owned(),
+                subject: None,
+                a: 9000,
+                b: 0,
+                c: 0,
+                source: "derived".to_owned(),
+                transition: true,
+            });
+        }
+
+        let summary = recorder.build_summary(None);
+        let digest = recorder.build_digest(&summary);
+        assert!(
+            digest
+                .notable_events
+                .iter()
+                .any(|event| event.code == "match_decided")
+        );
+        assert!(
+            digest
+                .notable_events
+                .iter()
+                .any(|event| event.code == "house_defeated")
+        );
+        assert!(digest.notable_events.iter().any(|event| event.tick == 499));
     }
 }

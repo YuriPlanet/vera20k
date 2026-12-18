@@ -1885,19 +1885,44 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
                 }
             }
         }
+        let difficulties: Vec<&str> = args
+            .difficulties
+            .iter()
+            .map(|difficulty| match difficulty {
+                AiDifficulty::Easy => "easy",
+                AiDifficulty::Normal => "normal",
+                AiDifficulty::Hard => "hard",
+                AiDifficulty::Vera => "vera",
+            })
+            .collect();
+        let teams: Vec<i32> = args
+            .teams
+            .iter()
+            .map(|team| match team {
+                LaunchTeam::None => 0,
+                LaunchTeam::Team(index) => i32::from(*index) + 1,
+            })
+            .collect();
+        let bots: Vec<serde_json::Value> = args
+            .bots
+            .iter()
+            .map(|(seat, path)| {
+                serde_json::json!({"seat": seat, "file": path.display().to_string()})
+            })
+            .collect();
         let options = serde_json::json!({
             "computers": computers,
             "watchers": args.watchers,
-            "difficulties": args.difficulties.len(),
+            "difficulties": difficulties,
             "original_ai": args.original_ai,
             "previous_vera": args.previous_vera,
             "legacy_commander": args.legacy_commander,
             "income_cut": args.income_cut,
             "seat_vera_ai_ini_seats": args.seat_vera.iter().map(|(seat, _)| *seat).collect::<Vec<_>>(),
-            "teams": args.teams.len(),
+            "teams": teams,
             "fix_original_bugs": args.fix_original_bugs,
             "client_timing": args.client_timing,
-            "bots": args.bots.len(),
+            "bots": bots,
         });
         let meta = MatchMeta::new(
             args.map.clone(),
