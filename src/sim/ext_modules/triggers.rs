@@ -6,8 +6,8 @@
 //!
 //! Events raised so far, each where the engine already commits the outcome
 //! (numbers in `vera20k_wasm_ext::triggers`):
-//! - `TakeDamage`: the receiver's health write (`object_health::commit`,
-//!   Object5F5390), beside stock events 38..43;
+//! - `TakeDamage`: right after the receiver's health write
+//!   (`combat::receiver_health`, Object5F5390), beside stock events 38..43;
 //! - `Killed`: the end of `Simulation::record_the_kill` (Techno702D40) for a
 //!   terminal kill, after stock events 7, 48 and 29, with the lethal warhead
 //!   when the receiver's kill path names one;
