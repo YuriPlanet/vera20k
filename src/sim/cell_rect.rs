@@ -39,23 +39,7 @@ pub use crate::sim::sim_geo::{
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::sim::sim_geo::cell_is_in_playfield_geometry_only;
 
-pub use vera20k_sim_world::sim::cell_rect_state::{
-    CellSpreadOffsets, MAX_CELL_SPREAD, cell_spread_offsets,
-};
-
-/// Construct [`NativeStartBounds`] from the live [`crate::sim::scenario_session::ScenarioSession`]
-/// extents, falling back to `terrain` dimensions in mapless fixtures.
-pub fn native_start_bounds_from_session(
-    session: &crate::sim::scenario_session::ScenarioSession,
-    terrain: &ResolvedTerrainGrid,
-) -> NativeStartBounds {
-    let (extent_x, extent_y) = if session.map_width() != 0 && session.map_height() != 0 {
-        (session.map_width(), session.map_height())
-    } else {
-        (terrain.width(), terrain.height())
-    };
-    NativeStartBounds::from_extents(extent_x, extent_y)
-}
+pub use crate::sim::cell_rect_state::{CellSpreadOffsets, MAX_CELL_SPREAD, cell_spread_offsets};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellRect {
@@ -69,7 +53,7 @@ pub struct CellRect {
 /// in native order: `(SpeedType, ignoreInfantry, ignoreVehicles, zone,
 /// MovementZone, level, isBridge)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CellPassabilityArgs {
+pub struct CellPassabilityArgs {
     pub speed_type: SpeedType,
     pub ignore_infantry: bool,
     pub ignore_vehicles: bool,
@@ -85,7 +69,7 @@ pub(crate) struct CellPassabilityArgs {
 
 /// The live map [`check_cell_passability`] reads through one CellClass.
 #[derive(Clone, Copy)]
-pub(crate) struct CellPassabilityMap<'a> {
+pub struct CellPassabilityMap<'a> {
     /// The CellClass array. `None` only before Fill, when every CellClass
     /// still holds constructor defaults (pre-Fill `Gather_Start_Positions`).
     pub terrain: Option<&'a ResolvedTerrainGrid>,
@@ -103,7 +87,7 @@ pub(crate) struct CellPassabilityMap<'a> {
 
 /// The live map's cells, overlays, zones and raw occupation planes, for
 /// [`check_cell_passability`] on a cell from the canonical lookup.
-pub(crate) fn cell_passability_map<'w>(
+pub fn cell_passability_map<'w>(
     raw_occupation: &'w RawCellOccupationGrid,
     zone_grid: Option<&'w ZoneGrid>,
     terrain: Option<&'w ResolvedTerrainGrid>,
@@ -121,7 +105,7 @@ pub(crate) fn cell_passability_map<'w>(
 
 /// Deterministic result of `CellClass::CheckCellPassability @ 0x004834A0`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum IsClearToMoveResult {
+pub enum IsClearToMoveResult {
     /// Winged returns before CellClass selects a terrain or occupation plane.
     ClearWinged,
     Clear {
@@ -138,7 +122,7 @@ pub(crate) enum IsClearToMoveResult {
 
 impl IsClearToMoveResult {
     /// Whether `0x004834A0` returns true.
-    pub(crate) fn admits(self) -> bool {
+    pub fn admits(self) -> bool {
         matches!(self, Self::ClearWinged | Self::Clear { .. })
     }
 }
@@ -154,7 +138,7 @@ impl IsClearToMoveResult {
 ///   byte, or refuses (`0x004834E1..0x00483552`); the ignore arguments mask
 ///   it with `0xE0`/`0x5F` and any bit left refuses (`0x00483558..0x00483572`);
 /// - the land half reads the cell ([`CellLand`], `0x0048357D..0x004835F4`).
-pub(crate) fn check_cell_passability(
+pub fn check_cell_passability(
     cell: &CellRef<'_>,
     args: CellPassabilityArgs,
     map: &CellPassabilityMap<'_>,
@@ -417,7 +401,7 @@ impl CellRect {
 
 /// Native CellRect scan: x outer, y inner, wrapping endpoints and signed
 /// comparisons. Returning false from `visit` stops at the first failed cell.
-pub(crate) fn scan_cell_rect(rect: CellRect, mut visit: impl FnMut(i32, i32) -> bool) -> bool {
+pub fn scan_cell_rect(rect: CellRect, mut visit: impl FnMut(i32, i32) -> bool) -> bool {
     let end_x = rect.x.wrapping_add(rect.width);
     let end_y = rect.y.wrapping_add(rect.height);
     let mut x = rect.x;
@@ -551,7 +535,7 @@ fn resolve_reservation_cell(
     }
 }
 
-pub(crate) fn resolve_reservation_real_cell(
+pub fn resolve_reservation_real_cell(
     terrain: Option<&ResolvedTerrainGrid>,
     x: i32,
     y: i32,
@@ -646,7 +630,7 @@ impl CellReservationGrid {
         mask != 0 && self.raw_mask(terrain, x, y) & mask != 0
     }
 
-    pub(crate) fn reserve_rect(
+    pub fn reserve_rect(
         &mut self,
         terrain: Option<&ResolvedTerrainGrid>,
         rect: CellRect,
@@ -658,7 +642,7 @@ impl CellReservationGrid {
         });
     }
 
-    pub(crate) fn clear_rect(
+    pub fn clear_rect(
         &mut self,
         terrain: Option<&ResolvedTerrainGrid>,
         rect: CellRect,
@@ -703,7 +687,7 @@ impl CellReservationGrid {
         result
     }
 
-    pub(crate) fn entries(&self) -> impl ExactSizeIterator<Item = (u16, u16, u128)> + '_ {
+    pub fn entries(&self) -> impl ExactSizeIterator<Item = (u16, u16, u128)> + '_ {
         self.masks.iter().map(|(&(rx, ry), &mask)| (rx, ry, mask))
     }
 
@@ -711,7 +695,7 @@ impl CellReservationGrid {
         self.dummy_mask
     }
 
-    pub(crate) fn restore_saved_dummy_mask(&mut self, mask: u128) {
+    pub fn restore_saved_dummy_mask(&mut self, mask: u128) {
         self.dummy_mask = mask;
     }
 
@@ -721,7 +705,7 @@ impl CellReservationGrid {
     /// `MapClass::Resize @ 0x00565C10` reconstructs the fixed dummy through
     /// `CellClass::Constructor @ 0x0047BBF0`, whose write at `0x0047BC76`
     /// clears `CellClass+0xDC`.
-    pub(crate) fn reconstruct_dummy_for_map_resize(&mut self) {
+    pub fn reconstruct_dummy_for_map_resize(&mut self) {
         self.dummy_mask = 0;
     }
 }
@@ -766,7 +750,7 @@ pub fn check_passability_rect(ctx: CellRectPassabilityContext<'_>) -> bool {
 
 /// Native rectangle query with the caller's live +124/+128 planes. Legacy
 /// callers without this authority retain their declared list projection.
-pub(crate) fn check_passability_rect_with_raw_occupation(
+pub fn check_passability_rect_with_raw_occupation(
     ctx: CellRectPassabilityContext<'_>,
     raw: Option<&RawCellOccupationGrid>,
 ) -> bool {
@@ -941,7 +925,7 @@ fn rect_is_in_playfield_height_aware(
 /// projection means the caller is in the inactive loading/teardown phase;
 /// ScenarioSession.started is a different native byte.
 #[derive(Clone, Copy)]
-pub(crate) struct BurrowingContents<'a> {
+pub struct BurrowingContents<'a> {
     pub occupancy: &'a OccupancyGrid,
     pub terrain_objects: &'a BTreeMap<(u16, u16), u64>,
 }
@@ -950,7 +934,7 @@ pub(crate) struct BurrowingContents<'a> {
 /// survives nested queries: this leaf never resolves its coordinate again.
 /// Outside the playfield succeeds immediately; invalid signed tile indices
 /// skip only the tile permission, not slope, bridge or active ground lists.
-pub(crate) fn cell_allows_burrowing(
+pub fn cell_allows_burrowing(
     cells: &crate::map::resolved_terrain::NativeCellQuery<'_>,
     cell: crate::map::cell_index::NativeCellIdentity,
     bounds: Option<PlayfieldBounds>,
@@ -997,11 +981,11 @@ fn reservation_mask(reservation_arg: i32) -> u128 {
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_world))]
 #[path = "cell_rect_clamp_tests.rs"]
 mod clamp_tests;
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;

@@ -3,6 +3,7 @@ use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
+use crate::sim::occupancy::OccupancyGridFixtures;
 use crate::sim::pathfinding::PathGrid;
 use crate::util::fixed_math::SimFixed;
 

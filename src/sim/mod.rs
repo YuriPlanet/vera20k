@@ -181,9 +181,15 @@ pub(crate) mod visceroid; // UnitClass::UpdateVisceroid
 
 // --- Persistent cell occupancy ---
 pub mod cell_kernel;
+#[path = "cell_rect_world.rs"]
 pub mod cell_rect;
+#[cfg(all(test, tests_sim_c_g))]
+mod cell_rect_world_tests;
 pub mod find_nearby_cell;
+#[path = "occupancy_world.rs"]
 pub mod occupancy;
+#[cfg(all(test, tests_sim_h_o))]
+mod occupancy_world_tests;
 
 // --- Map/cell substrate (read-only services over the canonical cell store) ---
 pub mod map; // bridge topology service (first member of the map/cell-substrate workstream)

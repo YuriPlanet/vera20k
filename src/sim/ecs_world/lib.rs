@@ -71,6 +71,7 @@ pub mod sim {
     pub mod capture_manager_state;
     pub mod cell_kernel_math;
     pub mod cell_neighbors_state;
+    pub mod cell_rect;
     pub mod cell_rect_state;
     pub mod cloak_disguise_state;
     pub mod command;
@@ -91,6 +92,7 @@ pub mod sim {
     pub mod limpet_state;
     pub mod locomotor_lift_state;
     pub mod mcv_deploy_state;
+    pub mod occupancy;
     pub mod occupancy_buckets;
     pub mod occupancy_state;
     pub mod passenger_state;
