@@ -1242,7 +1242,6 @@ pub fn view(
             options.host_rules.building_production_queue,
             options.host_rules.fix_original_bugs,
             options.host_rules.unit_rebalance,
-            options.host_rules.automation_allowed,
         ],
         row_icons,
         headers,

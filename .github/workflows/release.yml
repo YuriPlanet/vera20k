@@ -206,7 +206,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
-          targets: wasm32-unknown-unknown
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
         with:
           tool: cargo-about@0.9.2
@@ -221,31 +220,6 @@ jobs:
         with:
           name: third-party-licenses
           path: dist/THIRD_PARTY_LICENSES.html
-          if-no-files-found: error
-      # Build the optional AutoPlay Co-pilot Wasm module once from a pinned
-      # YuriPlanet/wasm-sdk revision (off by default in the game). Run Cargo
-      # inside the crate directory so its `.cargo/config.toml` MVP flags apply.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: YuriPlanet/wasm-sdk
-          ref: 83129cced530fd10d73e11f31b44b332a2d1ce11
-          path: wasm-sdk
-          fetch-depth: 1
-          persist-credentials: false
-      - name: Build and validate bundled AutoPlay Co-pilot
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p dist/Copilots
-          (cd wasm-sdk/examples/rust/autoplay-copilot && cargo build --release --locked)
-          cp wasm-sdk/examples/rust/autoplay-copilot/target/wasm32-unknown-unknown/release/autoplay_copilot.wasm \
-            dist/Copilots/autoplay_copilot.wasm
-          VERA20K_VALIDATE_CLIENT_WASM="$GITHUB_WORKSPACE/dist/Copilots/autoplay_copilot.wasm" \
-            cargo test --locked --lib -p vera20k-wasm-ext -- client_tests::validate_client_module_from_env --exact
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: bundled-copilot
-          path: dist/Copilots/autoplay_copilot.wasm
           if-no-files-found: error
 
   build:
@@ -355,15 +329,11 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
-      # The third-party notices and bundled co-pilot the prepare job wrote, for the Package step.
+      # The third-party notices the prepare job wrote, for the Package step.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: third-party-licenses
           path: dist
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: bundled-copilot
-          path: dist/Copilots
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-targets: false
@@ -403,14 +373,13 @@ jobs:
           # a downloaded installer traceable to its commit. A release drops both
           # (the promote job).
           name="vera20k-${VERSION}-${{ matrix.target }}-${STAMP}-${SHA7}"
-          mkdir -p "dist/$name/Maps" "dist/$name/Terrain" "dist/$name/Copilots"
+          mkdir -p "dist/$name/Maps" "dist/$name/Terrain"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           # The files the platform's installer takes from this folder.
           cp "dist/pgo-optimized/${{ matrix.program }}" VERA.INI.example LICENSE-GPL \
             dist/THIRD_PARTY_LICENSES.html "dist/$name/"
           cp data/Maps/Arctic_Circle_16_Ice_Passages.map "dist/$name/Maps/"
           cp data/Terrain/vera_ice.mix data/Terrain/vera_ice_tiles.ini "dist/$name/Terrain/"
-          cp dist/Copilots/autoplay_copilot.wasm "dist/$name/Copilots/"
           python - "dist/$name/${{ matrix.program }}" <<'PYTHON'
           from pathlib import Path
           import sys
@@ -573,10 +542,6 @@ jobs:
               throw "setup did not install the release's $path"
             }
           }
-          $copilot = Join-Path $app 'Copilots\autoplay_copilot.wasm'
-          if ((Get-FileHash $copilot).Hash -ne (Get-FileHash 'dist\Copilots\autoplay_copilot.wasm').Hash) {
-            throw 'setup did not install the release''s Copilots\autoplay_copilot.wasm'
-          }
           $mapFile = 'Arctic_Circle_16_Ice_Passages.map'
           $map = Join-Path $app "Maps\$mapFile"
           $receipt = Join-Path $app 'Maps\.Arctic_Circle_16_Ice_Passages.installed'
@@ -607,9 +572,6 @@ jobs:
           Set-Content $droppedLanguage 'A language a newer release no longer has.'
           $tileIni = Join-Path $app 'Terrain\vera_ice_tiles.ini'
           Set-Content $tileIni 'A terrain definition from an earlier release.'
-          Set-Content $copilot 'An older bundled co-pilot.'
-          $customCopilot = Join-Path $app 'Copilots\custom.wasm'
-          Set-Content $customCopilot 'player copilot'
           Set-Content $map 'player edits'
           $second = New-Game $yuri
           $code = Install $second
@@ -617,12 +579,6 @@ jobs:
           if ((Get-Content $map) -ne 'player edits') { throw 'upgrade overwrote an edited map' }
           if ((Get-FileHash $tileIni).Hash -ne (Get-FileHash 'data\Terrain\vera_ice_tiles.ini').Hash) {
             throw 'upgrade left the previous terrain definition in place'
-          }
-          if ((Get-FileHash $copilot).Hash -ne (Get-FileHash 'dist\Copilots\autoplay_copilot.wasm').Hash) {
-            throw 'upgrade left the previous bundled co-pilot in place'
-          }
-          if ((Get-Content $customCopilot) -ne 'player copilot') {
-            throw 'upgrade removed or altered a player co-pilot'
           }
           if (Test-Path $droppedLanguage) { throw 'upgrade kept a language the release dropped' }
           $config = Read-Config
@@ -649,8 +605,6 @@ jobs:
           if ((Get-Content $map) -ne 'player edits') { throw 'uninstall removed an edited map' }
           if (Test-Path (Join-Path $app 'languages')) { throw 'uninstall left the languages behind' }
           if (Test-Path (Join-Path $app 'Terrain')) { throw 'uninstall left the release terrain behind' }
-          if (Test-Path $copilot) { throw 'uninstall left the bundled co-pilot behind' }
-          if ((Get-Content $customCopilot) -ne 'player copilot') { throw 'uninstall removed a player co-pilot' }
           if (-not (Test-Path (Join-Path $app 'VERA.INI'))) { throw 'uninstall removed VERA.INI' }
 
           # With nothing from before, setup finds the game: in a Steam library
@@ -754,7 +708,6 @@ jobs:
           for file in vera_ice.mix vera_ice_tiles.ini; do
             cmp "data/Terrain/$file" "$app/Contents/Resources/Terrain/$file"
           done
-          cmp dist/Copilots/autoplay_copilot.wasm "$app/Contents/Resources/Copilots/autoplay_copilot.wasm"
           test -f "$app/Contents/Resources/README.txt"
           test -f "$app/Contents/Resources/VERA20K.icns"
           test -f "$app/Contents/Resources/zh-Hans.lproj/InfoPlist.strings"
@@ -822,7 +775,6 @@ jobs:
           for file in vera_ice.mix vera_ice_tiles.ini; do
             cmp "data/Terrain/$file" "$root/usr/share/vera20k/Terrain/$file"
           done
-          cmp dist/Copilots/autoplay_copilot.wasm "$root/usr/share/vera20k/Copilots/autoplay_copilot.wasm"
           test -f "$root/usr/share/doc/vera20k/README.txt"
           test -f "$root/vera20k.png"
           test -f "$root/.DirIcon"

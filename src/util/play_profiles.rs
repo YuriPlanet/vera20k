@@ -182,12 +182,11 @@ pub enum SkirmishControlKey {
     OriginalAi,
     BuildingProductionQueue,
     AutoRepair,
-    AutomationAllowed,
 }
 
 impl SkirmishControlKey {
     /// Every control Skirmish Game Options knows how to display, in canonical order.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 18] = [
         Self::SuperweaponLimit,
         Self::TechLevel,
         Self::UpgradeCrateLimit,
@@ -206,7 +205,6 @@ impl SkirmishControlKey {
         Self::OriginalAi,
         Self::BuildingProductionQueue,
         Self::AutoRepair,
-        Self::AutomationAllowed,
     ];
 
     /// Baseline four everyday Skirmish checkboxes used by standalone
@@ -247,7 +245,6 @@ impl SkirmishControlKey {
             Self::OriginalAi => "OriginalAI",
             Self::BuildingProductionQueue => "BuildingProductionQueue",
             Self::AutoRepair => "AutoRepair",
-            Self::AutomationAllowed => "AutomationAllowed",
         }
     }
 
@@ -288,7 +285,6 @@ impl SkirmishControlKey {
             Self::OriginalAi => "VERA:OriginalAI",
             Self::BuildingProductionQueue => "VERA:BuildingProductionQueue",
             Self::AutoRepair => "VERA:AutoRepair",
-            Self::AutomationAllowed => "VERA:AllowAutomation",
         }
     }
 
@@ -312,7 +308,6 @@ impl SkirmishControlKey {
             Self::OriginalAi => "VERA:OriginalAIHelp",
             Self::BuildingProductionQueue => "VERA:BuildingProductionQueueHelp",
             Self::AutoRepair => "VERA:AutoRepairHelp",
-            Self::AutomationAllowed => "VERA:AllowAutomationHelp",
         }
     }
 }
@@ -684,7 +679,6 @@ impl UiElement {
         Self::Rule(SkirmishControlKey::OriginalAi),
         Self::Rule(SkirmishControlKey::BuildingProductionQueue),
         Self::Rule(SkirmishControlKey::AutoRepair),
-        Self::Rule(SkirmishControlKey::AutomationAllowed),
         Self::Options(OptionsControlKey::EnhancementsPage),
         Self::Options(OptionsControlKey::ExperimentalPage),
         Self::Options(OptionsControlKey::ExtensionsPage),
@@ -819,7 +813,6 @@ const VERA_RULES_ELEMENTS: &[UiElement] = &[
     UiElement::Rule(SkirmishControlKey::BuildingProductionQueue),
     UiElement::Rule(SkirmishControlKey::AutoRepair),
     UiElement::Rule(SkirmishControlKey::SkirmishCheats),
-    UiElement::Rule(SkirmishControlKey::AutomationAllowed),
 ];
 
 const LOBBY_TOOLS_ELEMENTS: &[UiElement] = &[
@@ -1392,16 +1385,6 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         kind: SettingKind::Bool,
         default: SettingDefault::Bool(false),
         skirmish_control: Some(SkirmishControlKey::AutoRepair),
-    },
-    SettingSpec {
-        key: "AutomationAllowed",
-        label_key: "VERA:AllowAutomation",
-        help_key: "VERA:AllowAutomationHelp",
-        category: SettingCategory::SkirmishRules,
-        scope: SettingScope::Skirmish,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: Some(SkirmishControlKey::AutomationAllowed),
     },
     // --- HUD & Widgets ---
     SettingSpec {
@@ -2314,7 +2297,6 @@ impl PlayProfile {
         settings.insert("TerrainDeformation".to_owned(), SettingValue::Bool(false));
         settings.insert("FixOriginalBugs".to_owned(), SettingValue::Bool(false));
         settings.insert("UnitRebalance".to_owned(), SettingValue::Bool(false));
-        settings.insert("AutomationAllowed".to_owned(), SettingValue::Bool(false));
         settings.insert("SkirmishCheats".to_owned(), SettingValue::Bool(false));
         settings.insert("AutoRepair".to_owned(), SettingValue::Bool(false));
         settings.insert(
