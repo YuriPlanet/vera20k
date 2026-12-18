@@ -69,6 +69,7 @@ a game loads carry it, so a save, a replay and every peer reach the same answer.
 - [Health text](kratos-health-text.md) (`HealthText.*`)
 - [Building range](kratos-building-range.md) (`BuildingRange.Mode`, `BuildingRange.Color`, `BuildingRange.Dashed`, `BuildingRange.SHP`, `BuildingRange.ZeroFrameIndex`)
 - [Aircraft pitch and spawn taking-off/landing facing](kratos-aircraft-attitude.md) (`DisableAircraftAutoPitch`, `SpawnTakingOffDir`, `SpawnLandingDir`)
+- [Damage text](kratos-damage-text.md) (`DamageText.*`)
 
 ## Original project and authors
 
@@ -123,6 +124,11 @@ The features ported here originate with:
 - Building range (`BuildingRange.*`) -
   **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/BuildingRangeData.h` and
   `src/Hooks/MapExtHook.cpp`.
+- Damage text (`DamageText.*`) -
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/DamageTextData.h`,
+  `src/Ext/TechnoType/DamageText.cpp`, `src/Ext/Common/PrintTextData.h`,
+  `src/Ext/Common/PrintTextManager.cpp`, `src/Hooks/TechnoExtHook.cpp` and
+  `src/Hooks/GScreenHook.cpp`.
 
 ## VERA20K porting credits
 

@@ -201,7 +201,7 @@ fn continuation_world(state: u32) -> (Simulation, RuleSet, u64, u64) {
         .entities
         .get_mut_with_attack_target(id)
         .unwrap();
-    actor.seldom.patrol_post.cell = post;
+    actor.seldom.patrol_post.set_for_test(post);
     attack_target.set_for_test((state == 1).then_some(TargetKind::Entity(target)));
     actor.set_archive_target(Some(TargetKind::Cell(15, 15)));
     actor.navigation.set_nav_com_for_test(None);

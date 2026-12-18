@@ -585,8 +585,19 @@ impl AnimObject {
         self.presentation = Some(None);
     }
 
-    /// The owning House (`AnimClass+0x180`).
+    /// Supply the owner/invoker houses Phobos `AltPalette` selects between.
     #[cfg(any(test, feature = "test-support"))]
+    pub fn set_phobos_palette_houses_for_test(
+        &mut self,
+        owner_house: Option<InternedId>,
+        invoker_house: Option<InternedId>,
+    ) {
+        self.owner_house = owner_house;
+        self.invoker_house = invoker_house;
+    }
+
+    /// The owning House (`AnimClass+0x180`); Phobos selects AltPalette colours
+    /// from it, so the presentation lookup reads it in every build.
     pub fn owner_house(&self) -> Option<InternedId> {
         self.owner_house
     }

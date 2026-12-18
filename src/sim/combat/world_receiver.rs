@@ -1926,7 +1926,7 @@ fn commit_entity(
             healing_only,
             latch_hostile_hit,
             uncloak_after_damage,
-            house_threat_delta,
+            house_threat_pending,
             psychedelic,
             object_packet,
         }) = receiver_health::commit_receiver_health(
@@ -1942,21 +1942,31 @@ fn commit_entity(
         else {
             break 'receiver;
         };
-        // Object Tags, Kill and Destroy have already returned, followed by
-        // the immediate live-owner House anger update at Techno701E68.
-        let _ = house_threat_delta;
-        #[cfg(any(test, feature = "test-support"))]
-        if let Some(delta) = house_threat_delta {
-            death
-                .receiver_stage_trace
-                .push(ReceiverStageTrace::HouseThreat { target_id, delta });
+        // Kratos `TechnoExt::DamageText::OnReceiveDamageEnd` hooks
+        // `0x701DFF`, after Object's damage commit and before the reflective
+        // path at `0x701E18` and the immediate House anger update at `0x701E68`.
+        // The hook only observes the committed damage; `SkipDrawDamageText`
+        // filters live in the notice emitter.
+        if let Some(damage) = object_packet
+            && receiver_warhead.is_some()
+        {
+            crate::sim::combat::damage_text::emit_after_damage(
+                world.client_world(),
+                rules,
+                run.effects(),
+                target_id,
+                damage,
+                event.warhead_ref,
+                receive_state == damage::DamageState::Dead,
+                current_tick as u32 as i32,
+            );
         }
         // Phobos `TechnoClass_ReceiveDamage_ReflectDamage` (`0x701E18`): after
         // Object's body (`0x00701DF8`), only with an attacker
         // (`0x00701DFF..0x00701E0C`) and a positive `*pDamage`, the hit is
         // reflected to its source and counted for `DiscardOn=ReceivedDamage`
         // against the call's source house, IgnoreDefenses included. It runs
-        // here after the additive anger update at `0x00701E68`. A null source
+        // before the additive anger update at `0x00701E68`. A null source
         // house would fault in the count's `IsNeutral`; VERA reads the
         // attacker's owner instead.
         if rules.phobos()
@@ -1990,6 +2000,25 @@ fn commit_entity(
                 source_house,
                 rules,
             );
+        }
+        // Techno `0x701E68`: apply the deferred immediate live-owner House
+        // anger update after DamageText (`0x701DFF`) and Phobos reflect
+        // (`0x701E18`).
+        let house_threat_delta = receiver_health::apply_house_threat(
+            &mut world.houses,
+            &world.house_alliances,
+            &world.interner,
+            &world.session,
+            world.map.resolved_terrain.as_ref(),
+            rules,
+            house_threat_pending,
+        );
+        let _ = house_threat_delta;
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(delta) = house_threat_delta {
+            death
+                .receiver_stage_trace
+                .push(ReceiverStageTrace::HouseThreat { target_id, delta });
         }
         if let Some(duration_frames) = postmortem_candidate {
             let current_frame = current_tick as u32 as i32;

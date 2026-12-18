@@ -140,8 +140,10 @@ pub(crate) fn apply(
     .unwrap();
     let tau = double(0x4019_21fb_5444_2d18);
     let state = state.get_or_insert_with(Box::default);
-    state.angle_sideways = store(X::mul(X::mul(side, slope), tau));
-    state.angle_forwards = store(X::neg(X::mul(X::mul(load(forward), slope), tau)));
+    state.tilt(
+        store(X::mul(X::mul(side, slope), tau)),
+        store(X::neg(X::mul(X::mul(load(forward), slope), tau))),
+    );
     true
 }
 

@@ -109,33 +109,12 @@ use crate::sim::world::object_deselect;
 use crate::sim::world::techno_select;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
+pub use vera20k_sim_world::sim::powered_unit_state::PoweredCenter;
+
 /// String `0x00824E4C`.
 pub(crate) const EVA_ROBOT_TANKS_OFFLINE: &str = "EVA_RobotTanksOffline";
 /// String `0x00824FE4`.
 pub(crate) const EVA_ROBOT_TANKS_BACK_ONLINE: &str = "EVA_RobotTanksBackOnline";
-
-/// A `PowersUnit=` building's share in its house's powered centers,
-/// `BuildingClass+0x662`: the operational edge counts it on and off
-/// (`0x004549D1..0x004549F3`, `0x00454B16..0x00454B38`) and
-/// Removed_From_Game stops it counting (`0x0050269F`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct PoweredCenter {
-    counted: bool,
-}
-
-impl PoweredCenter {
-    /// The building counts among its house's powered centers.
-    pub const fn is_counted(self) -> bool {
-        self.counted
-    }
-
-    /// Install a fixture's share.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, counted: bool) {
-        self.counted = counted;
-    }
-}
 
 /// `TechnoClass+0x1C8`: offline for want of a powering building (a Robot
 /// Tank). `TechnoClass::Deactivate @ 0x0070FC90` raises it and `Reactivate @
@@ -209,7 +188,7 @@ pub(crate) fn powered_center_edge(
         .expect("same building")
         .building
         .building_powered_center
-        .counted = operational;
+        .count_operational(operational);
     if operational {
         let reactivated = house_gained_powered_center(
             playfield_bounds,
@@ -282,7 +261,7 @@ pub(super) fn powered_center_removed(
         .expect("same building")
         .building
         .building_powered_center
-        .counted = false;
+        .stop_counting();
     house_lost_powered_center(
         &*entities,
         call_follow_ups,

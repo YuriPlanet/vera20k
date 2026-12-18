@@ -27,7 +27,10 @@ pub(super) struct ReceiverHealthCommit {
     pub(super) healing_only: bool,
     pub(super) latch_hostile_hit: bool,
     pub(super) uncloak_after_damage: bool,
-    pub(super) house_threat_delta: Option<i32>,
+    /// Immediate live-owner House anger update deferred to Techno
+    /// `0x701E68`, after the Kratos DamageText hook (`0x701DFF`) and Phobos
+    /// reflect (`0x701E18`).
+    pub(super) house_threat_pending: Option<PendingHouseThreat>,
     /// The Psychedelic arm returned result 1 (`0x00701DBA`) before
     /// TechnoClass's own tail: only the Foot, Infantry and Unit receivers'
     /// tails follow, and they read the result, not `*damage`.
@@ -54,11 +57,45 @@ impl ReceiverHealthCommit {
             healing_only: false,
             latch_hostile_hit: false,
             uncloak_after_damage: false,
-            house_threat_delta: None,
+            house_threat_pending: None,
             psychedelic: false,
             object_packet: None,
         }
     }
+}
+
+pub(super) struct PendingHouseThreat {
+    victim_owner: InternedId,
+    source_owner: InternedId,
+    delta: i32,
+    apply: bool,
+}
+
+/// Techno `0x701E68`: apply the deferred immediate House anger update.
+pub(super) fn apply_house_threat(
+    houses: &mut Houses,
+    house_alliances: &HouseAlliances,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    pending: Option<PendingHouseThreat>,
+) -> Option<i32> {
+    let pending = pending?;
+    if pending.apply {
+        update_anger_nodes(
+            houses,
+            house_alliances,
+            interner,
+            pending.victim_owner,
+            pending.source_owner,
+            pending.delta,
+            session.rule_policy(),
+            rules.ares_form(),
+            crate::sim::house_strategy::NearestEnemy::of(rules, resolved_terrain),
+        );
+    }
+    Some(pending.delta)
 }
 
 /// The warhead's array index as module events name it, -1 for none.
@@ -301,21 +338,17 @@ struct ObjectBody<'r> {
     source_owner: Option<InternedId>,
 }
 
-/// Techno701DFD..701E68: the immediate House anger update after Object's
-/// body, between the live owners. An observation-only commit answers the
-/// delta and writes none.
-fn update_house_anger(
-    houses: &mut Houses,
-    alliances: &HouseAlliances,
+/// The House anger update after Object's body, between the live owners, for
+/// [`apply_house_threat`]. An observation-only commit answers the delta and
+/// writes none.
+fn pending_house_threat(
     interner: &StringInterner,
     entities: &EntityStore,
-    session: &ScenarioSession,
-    terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     target_id: u64,
     body: &ObjectBody<'_>,
-    writes: bool,
-) -> Option<i32> {
+    apply: bool,
+) -> Option<PendingHouseThreat> {
     let source_owner = body.source_owner.filter(|_| body.reached_tail)?;
     let (victim_owner, ty) = match body.unchanged {
         Some(target) => (target.owner, target.ty),
@@ -327,21 +360,12 @@ fn update_house_anger(
             )
         }
     };
-    let delta = receiver_anger_delta(body.final_packet, ty.strength, rules.type_cost(ty));
-    if writes {
-        update_anger_nodes(
-            houses,
-            alliances,
-            interner,
-            victim_owner,
-            source_owner,
-            delta,
-            session.rule_policy(),
-            rules.ares_form(),
-            crate::sim::house_strategy::NearestEnemy::of(rules, terrain),
-        );
-    }
-    Some(delta)
+    Some(PendingHouseThreat {
+        victim_owner,
+        source_owner,
+        delta: receiver_anger_delta(body.final_packet, ty.strength, rules.type_cost(ty)),
+        apply,
+    })
 }
 
 /// Techno's own reads and writes on the target after Object's body, into
@@ -674,13 +698,9 @@ pub(super) fn commit_receiver_health(
             live_source_owner(&world.substrate.entities, event)
         },
     };
-    let house_threat_delta = update_house_anger(
-        &mut world.houses,
-        &world.house_alliances,
+    let house_threat_pending = pending_house_threat(
         &world.interner,
         &world.substrate.entities,
-        &world.session,
-        world.map.resolved_terrain.as_ref(),
         rules,
         target_id,
         &body,
@@ -691,7 +711,7 @@ pub(super) fn commit_receiver_health(
         entered_techno_death: state == damage::DamageState::Dead,
         #[cfg(any(test, feature = "test-support"))]
         reached_exact_zero,
-        house_threat_delta,
+        house_threat_pending,
         object_packet: body.reached_tail.then_some(body.final_packet),
         ..ReceiverHealthCommit::returned(state)
     };

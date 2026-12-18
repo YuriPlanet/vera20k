@@ -39,7 +39,10 @@ VERA20K 由玩家打造、为玩家而做，项目的方向由玩家说了算。
 
 ## 现状
 
-遭遇战、局域网和在线对战都已经能玩，VERA20K 还有不少原版没有的功能，比如阵型指令、地形变形和 RA2 模式。模组和地图还可以用 [Wasm 模块](../zh-CN/wasm-modules/guide.md)加入自己的代码。战役还没做完。接下来我们想把战役做完，让大规模战斗在旧电脑上也能流畅运行，再加入新的游戏模式和功能。我们还想修复 bug，改进随机地图生成器，并把界面做得更好，尤其是多人游戏的界面。
+- **遭遇战与多人联机：** 离线遭遇战（最多 120 名玩家）、局域网和在线对战（最多 30 名玩家），支持快速匹配、排位赛、观战、录像回放和共享部队。
+- **战役：** 支持单人与合作游玩，不过部分关卡仍需进一步测试与修复。
+- **平台：** 支持 Windows、macOS、Linux 和 Android，并提供可选的桌面启动器与[浏览器预览版](../zh-CN/wasm.md)。
+- **超越原版：** 内置 VERA AI、改进寻路、阵型指令、[可碎冰面](../en/ts-ice.md)、扩展随机地图、实验性《红色警戒 2》模式以及 [Wasm 模块](../zh-CN/wasm-modules/guide.md)。
 
 ## 参与贡献
 
@@ -73,10 +76,10 @@ VERA20K 由玩家打造、为玩家而做，项目的方向由玩家说了算。
 
 本仓库是引擎。对每个平台，它只包含 Rust 入口和与平台桥接的原生一侧，不包含平台应用。平台壳负责把引擎做成应用：平台工程、引擎调用的平台语言代码（Kotlin、Swift、ArkTS 等）、图标等应用素材、打包、签名和应用发布。
 
-- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) 存放官方的各平台壳：目前是 Android，iOS、鸿蒙、Nintendo Switch 和 ARM Linux 在计划中。
+- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) 存放官方的各平台壳：目前是 Android，iOS、鸿蒙和 Nintendo Switch 在计划中。
 - 其他嵌入引擎的应用（例如 VERA20K 启动器的 Android 版）是各自独立的壳，直接基于本仓库构建。
 
-Windows、macOS 和 Linux 的桌面安装包目前仍在本仓库构建。
+Windows、macOS 和 Linux（x64 和 ARM64）的桌面安装包目前仍在本仓库构建。
 
 ## 编译与运行
 
@@ -139,11 +142,6 @@ VERA20K 默认使用《尤里的复仇》原版规则。你可以在 **Options**
 
 ## 媒体
 
-<p dir="ltr">
-  <a href="https://space.bilibili.com/3747591147752186"><img src="https://img.shields.io/badge/Bilibili-VERA20K-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="哔哩哔哩上的 VERA20K" height="23" align="middle"></a>
-  <a href="https://space.bilibili.com/24957695"><img src="https://img.shields.io/badge/Bilibili-Rust%E7%BA%A2%E8%AD%A6-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="哔哩哔哩上的 Rust红警" height="23" align="middle"></a>
-</p>
-
 <p>
   <img src="../images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
   Command &amp; Conquer Vietnam 频道介绍了 VERA20K。<br>
@@ -202,7 +200,7 @@ This product includes software developed by the [Kratos Authors](../zh-CN/kratos
 
 - [文档地形图](https://yuriplanet.github.io/vera20k/atlas/)：按玩法、扩展、构建、规则、界面与联机等主题，在线浏览全部文档。
 - [仓库统计](https://yuriplanet.github.io/vera20k/stats/)：近 150 天 Rust 代码行数、自动化测试数量、unsafe 使用情况与各子系统重构目标。
-- [WebAssembly 预览版](../zh-CN/wasm.md)：在浏览器中运行的可选单人版本。
+- [WebAssembly 预览版](../zh-CN/wasm.md)：可选的浏览器版本，支持单人游戏和可选在线对战（可加入同一构建的桌面端房间）。
 - [模组制作指南](../en/modding.md)：模组能做什么、不能做什么，以及 VERA20K 与原版游戏的区别。
 - [INI 配置方案](../en/ini-roots.md)：选择规则、美术和 AI 文件。
 - [Ares](../en/ares.md)、[Phobos](../en/phobos.md)、[Kratos](../zh-CN/kratos.md) 和 [NPatch](../en/npatch.md)：扩展的支持情况与限制。

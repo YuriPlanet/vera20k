@@ -73,7 +73,7 @@ fn hide_if_attached_with_hides_and_restores_the_animation() {
             .phobos_attach_effects()
             .instances()
             .iter()
-            .find(|instance| instance.type_index == 0)
+            .find(|instance| instance.type_index() == 0)
             .and_then(|instance| instance.anim())
     };
 
@@ -1097,7 +1097,7 @@ fn a_weapon_hit_attaches_its_own_effect_list() {
         .phobos_attach_effects()
         .instances();
     assert_eq!(instances.len(), 2, "both weapon entries reached the target");
-    assert_eq!(instances[0].initial_delay, 2, "InitialDelays applies");
+    assert_eq!(instances[0].initial_delay(), 2, "InitialDelays applies");
     assert_eq!(
         instances[0].remaining() - instances[0].current_delay(),
         20,
@@ -1136,7 +1136,7 @@ fn a_warhead_initial_delay_reaches_the_instance() {
         .expect("target")
         .phobos_attach_effects()
         .instances()[0];
-    assert_eq!(instance.initial_delay, 4);
+    assert_eq!(instance.initial_delay(), 4);
 }
 
 /// Phobos `TechnoClass_GetFireError_DisableWeapons` (`0x6FC0C5`): an active
@@ -1295,19 +1295,18 @@ fn nonempty_list_roundtrips_through_the_save_codec() {
     let mut list = AttachEffectList::default();
     attach_with(&mut list, &effect, 0);
     {
-        let instance = &mut list.instances[0];
-        instance.anim = Some(7);
-        instance.should_be_discarded = true;
-        instance.firing_count = 3;
-        instance.received_damage_count = 2;
-        instance.armor_multiplier_timer.start(0, 3);
-        instance.reflect_damage_timer.start(0, 4);
-        instance.recreation_delay = 9;
-        instance.source = Some(AttachSource {
+        let instance = list.instance_mut(0).unwrap();
+        instance.hold_anim(7);
+        instance.mark_discarded();
+        instance.set_counts_for_test(3, 2);
+        instance.start_armor_timer(0, 3);
+        instance.start_reflect_timer(0, 4);
+        instance.set_recreation_delay_for_test(9);
+        instance.set_source_for_test(Some(AttachSource {
             invoker: Some(3),
             source: Some(4),
             invoker_house: Some(crate::sim::intern::InternedId::from_index(5)),
-        });
+        }));
     }
     let bytes = crate::util::save_codec::serialize(&list).expect("serialize");
     let back: AttachEffectList = crate::util::save_codec::deserialize(&bytes).expect("deserialize");
@@ -1597,8 +1596,9 @@ fn cumulative_restart_off_changes_the_animation_in_place() {
         .get_mut(target)
         .unwrap()
         .phobos_attach_effects_mut()
-        .instances[1]
-        .remaining = 10;
+        .instance_mut(1)
+        .unwrap()
+        .set_remaining_for_test(10);
     sim.update_phobos_attach_effects(target, &rules);
     let second = sim
         .entities()
@@ -1728,7 +1728,7 @@ fn owner_change_ignore_revert_reads_the_exit_latch() {
             .unwrap()
             .phobos_attach_effects()
             .instances()[0]
-            .should_be_discarded
+            .should_be_discarded()
     };
     let change = |sim: &mut Simulation, old_owner, new_owner| {
         phobos_attach_effects_on_owner_change(

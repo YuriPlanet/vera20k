@@ -30,10 +30,14 @@ mod ares_warhead_effects;
 mod attack_target;
 pub(crate) mod base_defense_response;
 pub use vera20k_sim_world::sim::combat::burst;
+
+pub(crate) use vera20k_sim_world::sim::combat::combat_state::health_in_threshold;
+
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod burst_tests;
 pub mod cell_spread;
 pub mod combat_aoe;
+pub mod damage_text;
 pub(crate) mod combat_targeting;
 pub mod combat_weapon;
 pub(crate) mod crit;
@@ -383,23 +387,6 @@ pub struct CombatEmit {
 pub(crate) struct LogicProjectileCommit {
     pub(crate) effects: DeathEffects,
     pub(crate) under_attack_events: Vec<UnderAttackEvent>,
-}
-
-/// `TechnoExt::IsHealthInThreshold` (`Ext/Techno/Body.cpp:752..759`): the
-/// interval `(above, below]`, `above` inclusive at non-positive health; a
-/// non-positive-health, zero-strength object matches unconditionally. A
-/// positive health over a zero strength is the native `inf` and misses every
-/// finite bound.
-pub(crate) fn health_in_threshold(health: i32, strength: i32, above: f64, below: f64) -> bool {
-    if health <= 0 && strength == 0 {
-        return true;
-    }
-    let ratio = f64::from(health) / f64::from(strength);
-    (if ratio > 0.0 {
-        ratio > above
-    } else {
-        ratio >= above
-    }) && ratio <= below
 }
 
 /// Phobos `EnumFunctions::CanTargetVeterancy` (`EnumFunctions.cpp:18`): the

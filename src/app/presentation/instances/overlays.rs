@@ -533,10 +533,7 @@ pub(crate) fn build_display_effect_instances_with_stats(
     let mut anim_types = input
         .atlas
         .map(|atlas| AnimTypeArts::new(input.rules, atlas));
-    let mut house_schemes: crate::util::lookup_hash::LookupMap<
-        crate::sim::intern::InternedId,
-        HouseColorIndex,
-    > = Default::default();
+    let phobos = input.rules.phobos();
     for member in input.frame.display_members(sim).effects() {
         let stable_id = member.id;
         // Tactical_ObjectRenderingLoop6D8DB0 tests each member's place
@@ -668,25 +665,40 @@ pub(crate) fn build_display_effect_instances_with_stats(
         let Ok(frame) = u16::try_from(anim.runtime().current_frame.wrapping_add(start)) else {
             continue;
         };
-        let remap_color = crate::render::sprite_atlas::anim_remap_color_with(anim, |house| {
-            *house_schemes.entry(house).or_insert_with(|| {
-                crate::render::sprite_atlas::house_scheme(sim.interner(), input.house_colors, house)
-            })
-        });
+        // Phobos `TheaterPalette=` overrides the runtime cell-drawer choice
+        // (terrain tile anims default true, other anims false), except that
+        // IsVeins keeps native precedence and stays on its existing arm.
+        let cell_drawer =
+            crate::render::sprite_atlas::anim_cell_drawer(config, anim.use_cell_drawer(), phobos);
+        // Native `UseCellLightConvert` (`0x4231FB`) precedes AltPalette
+        // (`0x4232E2`): a cell-drawn anim keeps its cell palette and never
+        // selects or reports an AltPalette/remap house colour.
+        let remap_color = if cell_drawer {
+            None
+        } else {
+            crate::render::sprite_atlas::anim_palette_color(
+                anim,
+                config,
+                sim.interner(),
+                input.house_colors,
+                Some(input.rules),
+            )
+        };
         let palette_light = crate::app::presentation::lighting::anim_palette_light(
             input.lighting,
             (rx, ry),
             config,
-            anim.use_cell_drawer(),
+            cell_drawer,
             anim.remap().as_ref(),
             input
                 .retained_anim_intensities
                 .and_then(|samples| samples.get(&stable_id))
                 .copied()
                 .unwrap_or(1000),
+            phobos,
         );
         let key = ShpSpriteKey {
-            palette_context: if anim.use_cell_drawer() {
+            palette_context: if cell_drawer {
                 crate::render::sprite_atlas::ShpPaletteContext::AnimCell
             } else if remap_color.is_some() {
                 crate::render::sprite_atlas::anim_remap_context(anim)
@@ -696,14 +708,18 @@ pub(crate) fn build_display_effect_instances_with_stats(
             type_id: type_name.into(),
             facing: 0,
             frame,
-            house_color: remap_color.unwrap_or(HouseColorIndex(0)),
+            house_color: if cell_drawer {
+                HouseColorIndex(0)
+            } else {
+                remap_color.unwrap_or(HouseColorIndex(0))
+            },
         };
         let entry = atlas.get(&key);
         // DrawIt422CA0's D4 instance Convert carries its palette/FC into
         // the ordinary native blitter. Sparse FC absence means ctor1000;
         // it is not a reason to choose the compatibility material.
         let instance_scheme = remap_color.is_some()
-            && !anim.use_cell_drawer()
+            && !cell_drawer
             && entry.is_some_and(|entry| {
                 crate::render::sprite_atlas::source_palette_indexed(entry.source_palette)
             });
@@ -763,6 +779,8 @@ pub(crate) fn build_display_effect_instances_with_stats(
             i32::from(frame_count.unwrap_or(0)),
             input.detail_level as i32,
             anim.draw_runtime(),
+            phobos,
+            anim_attached_cloaked(input.frame, anim),
         ) else {
             continue;
         };
@@ -838,6 +856,7 @@ pub(crate) fn build_display_effect_instances_with_stats(
                         axis: input.axis,
                         viewport: [cam_x, cam_y, sw, sh],
                         legacy_policy: parent.policy.render_z,
+                        phobos,
                         bounce_drop_px: super::anim_draw::anim_bounce_drop_px(
                             sim,
                             anim,
@@ -912,8 +931,26 @@ pub(super) fn anim_instance_alpha_with_flags(
         shp_frame_count,
         game_detail_level,
         draw_runtime,
+        false,
+        false,
     )
     .map(anim_translucency_source_alpha)
+}
+
+/// Phobos `AnimClass_DrawIt_Translucency` checks its attached object through
+/// `abstract_cast<TechnoClass*>` and alternates between `CloakState` 1
+/// (cloaking) and 2 (cloaked) only; state 3 (uncloaking) is not cloaked there.
+pub(super) fn anim_attached_cloaked(
+    frame: &crate::app::presentation::frame::PresentationFrame,
+    anim: &crate::sim::anim_class::AnimObject,
+) -> bool {
+    use crate::render::snapshot::SnapshotObject;
+    let entity_id = anim
+        .owner_entity()
+        .or_else(|| anim.building_slot().map(|(building, _)| building));
+    entity_id
+        .and_then(|id| frame.object(id))
+        .is_some_and(|entity| matches!(entity.cloak_state(), 1 | 2))
 }
 
 /// Keep DrawIt's selected flags for the body material and its later shadow.
@@ -924,7 +961,18 @@ pub(super) fn anim_instance_flags(
     shp_frame_count: i32,
     game_detail_level: i32,
     draw_runtime: crate::sim::anim_class::AnimDrawRuntime,
+    phobos: bool,
+    attached_cloaked: bool,
 ) -> Option<u32> {
+    let phobos_translucency = phobos.then(|| {
+        config.map_or(0, |config| {
+            i32::from(crate::rules::art_data::phobos_anim_translucency_level(
+                config,
+                current_frame,
+                attached_cloaked,
+            ))
+        })
+    });
     let result = crate::sim::anim_class::anim_translucency_selection(
         crate::sim::anim_class::AnimTranslucencyInput {
             base_flags,
@@ -938,6 +986,7 @@ pub(super) fn anim_instance_flags(
             end_frame: config.map_or(shp_frame_count, |value| value.loaded_end(shp_frame_count)),
             explicit_translucency: config.map_or(0, |value| value.translucency),
             instance_ramp: i32::from(draw_runtime.translucency_ramp),
+            phobos_translucency,
         },
     );
     result.draw.then_some(result.flags)
@@ -1502,25 +1551,26 @@ pub(crate) fn build_overlay_instances(
         .map(|g| (g.origin_y, g.world_height))
         .unwrap_or((0.0, 1.0));
 
-    let (local_house, viewer, fog, fog_of_war) = match_state
-        .sim_runtime
-        .presentation()
-        .map_or((None, None, None, false), |runtime| {
-            let sim = &runtime.simulation;
-            let local_house = crate::app::input::commands::preferred_local_owner_name(
-                &match_state.sim_runtime,
-            )
-            .as_deref()
-            .and_then(|name| sim.interner().get(name));
-            (
-                local_house,
-                local_house.filter(|_| {
-                    config.translucent_fog_enabled() && !match_state.sandbox_full_visibility()
-                }),
-                Some(sim.fog()),
-                super::helpers::effective_fog_of_war(sim, local_house),
-            )
-        });
+    let (local_house, viewer, fog, fog_of_war) =
+        match_state
+            .sim_runtime
+            .presentation()
+            .map_or((None, None, None, false), |runtime| {
+                let sim = &runtime.simulation;
+                let local_house = crate::app::input::commands::preferred_local_owner_name(
+                    &match_state.sim_runtime,
+                )
+                .as_deref()
+                .and_then(|name| sim.interner().get(name));
+                (
+                    local_house,
+                    local_house.filter(|_| {
+                        config.translucent_fog_enabled() && !match_state.sandbox_full_visibility()
+                    }),
+                    Some(sim.fog()),
+                    super::helpers::effective_fog_of_war(sim, local_house),
+                )
+            });
     let terrain = match_state
         .sim_runtime
         .presentation()
@@ -1854,7 +1904,8 @@ fn terrain_draw_frame_with_phobos(
             1i32.wrapping_add(value)
         }
     } else if is_animated {
-        stage.unwrap_or(0)
+        stage
+            .unwrap_or(0)
             .wrapping_add(damaged_flag.wrapping_mul(animation_length))
     } else if damaged {
         1
@@ -2313,6 +2364,7 @@ mod tests {
                                 house_color: HouseColorIndex(0),
                             },
                             ShpSpriteEntry {
+                                custom_palette: false,
                                 uv_origin: [0.0, 0.0],
                                 uv_size: [1.0, 1.0],
                                 pixel_size: [8.0, 8.0],
@@ -2336,6 +2388,17 @@ mod tests {
         atlas: &crate::render::sprite_atlas::SpriteAtlas,
         focus_anim: u64,
     ) -> Vec<crate::app::presentation::render::draw_plan_lowering::OwnedPlannedObject> {
+        let colors = crate::map::houses::HouseColorMap::default();
+        draw_effects_on_presentation_copy_with_house_colors(sim, rules, atlas, focus_anim, &colors)
+    }
+
+    fn draw_effects_on_presentation_copy_with_house_colors(
+        sim: &mut crate::sim::world::Simulation,
+        rules: &RuleSet,
+        atlas: &crate::render::sprite_atlas::SpriteAtlas,
+        focus_anim: u64,
+        colors: &crate::map::houses::HouseColorMap,
+    ) -> Vec<crate::app::presentation::render::draw_plan_lowering::OwnedPlannedObject> {
         use crate::app::presentation::detail::DetailState;
         use crate::app::presentation::frame::PresentationFrame;
         use crate::app::presentation::render::draw_plan_lowering::PlannedObjects;
@@ -2348,7 +2411,6 @@ mod tests {
         let viewer = sim.session().current_house();
         let presentation = sim.presentation_copy(viewer, None);
         let lighting = crate::map::lighting::CellLightGrid::new();
-        let colors = Default::default();
         let hidden = Default::default();
         let detail = RefCell::new(DetailState::new());
         let mut parents = PlannedObjects::default();
@@ -2369,7 +2431,7 @@ mod tests {
                 detail_level: 2,
                 lighting: &lighting,
                 retained_anim_intensities: None,
-                house_colors: &colors,
+                house_colors: colors,
                 hidden_super_anims: &hidden,
                 show_hidden: false,
                 local_owner: viewer,
@@ -2533,6 +2595,105 @@ mod tests {
         );
     }
 
+    #[test]
+    fn phobos_alt_palette_cell_drawer_keeps_anim_cell_house_zero() {
+        use crate::map::entities::EntityCategory;
+        use crate::render::sprite_atlas::{
+            ShpPaletteContext, ShpSpriteEntry, ShpSpriteKey, SpriteAtlas,
+        };
+        use crate::rules::house_colors::HouseColorIndex;
+        use crate::sim::anim_class::AnimWorldCoord;
+        use crate::sim::components::AnimClassSpawnDescriptor;
+        use crate::sim::game_entity::GameEntity;
+        use crate::sim::world::Simulation;
+        use crate::util::fixed_math::SIM_ZERO;
+
+        let art = IniFile::from_str(
+            "[TILE]\nLayer=ground\nEnd=2\nShouldUseCellDrawer=yes\n\
+             AltPalette=yes\nTheaterPalette=yes\n",
+        );
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str("[General]\nPhobos=yes\n[Animations]\n0=TILE\n"),
+            &art,
+        )
+        .unwrap();
+        assert!(rules.phobos());
+        let mut art_reg = ArtRegistry::from_ini(&art);
+        art_reg.bind_anim_frame_count_for_test("TILE", 2);
+        rules.install_art_fixture(art_reg);
+        let key = |frame| ShpSpriteKey {
+            palette_context: ShpPaletteContext::AnimCell,
+            type_id: "TILE".into(),
+            facing: 0,
+            frame,
+            house_color: HouseColorIndex(0),
+        };
+        let atlas = SpriteAtlas::from_test_entries(
+            (0..2)
+                .map(|frame| {
+                    (
+                        key(frame),
+                        ShpSpriteEntry {
+                            custom_palette: false,
+                            uv_origin: [0.0, 0.0],
+                            uv_size: [1.0, 1.0],
+                            pixel_size: [8.0, 8.0],
+                            offset_x: -4.0,
+                            offset_y: -4.0,
+                            canvas_rect: [-4.0, -4.0, 8.0, 8.0],
+                            extended: false,
+                            page: 0,
+                            source_palette: 1,
+                        },
+                    )
+                })
+                .collect(),
+        );
+        let mut colors = crate::map::houses::HouseColorMap::default();
+        colors.insert("Americans".to_owned(), HouseColorIndex(2));
+
+        for use_cell_drawer in [true, false] {
+            let mut sim = Simulation::new();
+            let owner = GameEntity::test_default_of_category(
+                1,
+                "MTNK",
+                "Americans",
+                10,
+                10,
+                EntityCategory::Unit,
+            );
+            sim.entities_mut_for_test().insert(owner);
+            let world = AnimWorldCoord {
+                x: 10 * 256 + 128,
+                y: 10 * 256 + 128,
+                z: 0,
+            };
+            let type_id = sim.interner_mut_for_test().intern("TILE");
+            let mut descriptor = AnimClassSpawnDescriptor {
+                owner: Some(1),
+                use_cell_drawer,
+                terrain_attached: use_cell_drawer,
+                ..AnimClassSpawnDescriptor::new(type_id, 10, 10, SIM_ZERO, SIM_ZERO, 0)
+            };
+            descriptor.draw_flags = 0x600;
+            let anim = sim.spawn_anim_at_world(&rules, descriptor, world).unwrap();
+            let americans = sim.interner_mut_for_test().intern("Americans");
+            sim.anims_mut_for_test()
+                .get_mut(anim)
+                .unwrap()
+                .set_phobos_palette_houses_for_test(Some(americans), None);
+
+            let drawn = draw_effects_on_presentation_copy_with_house_colors(
+                &mut sim, &rules, &atlas, anim, &colors,
+            );
+            assert!(
+                drawn.iter().any(|entry| entry.parent.id == anim),
+                "cell-drawer AltPalette/TheaterPalette must use AnimCell house 0 \
+                 (use_cell_drawer={use_cell_drawer})"
+            );
+        }
+    }
+
     /// Under Phobos, a vehicle's retained deployment animation keeps the
     /// vehicle's tint colour word when drawn against a presentation copy,
     /// while an ordinary owned animation on the same vehicle does not.
@@ -2684,7 +2845,13 @@ mod tests {
 
         // Stock rules: always uses the local player's colour regardless of wall owner.
         assert_eq!(
-            wall_remap_color(false, Some(enemy), Some(player), Some(&interner), Some(&colors)),
+            wall_remap_color(
+                false,
+                Some(enemy),
+                Some(player),
+                Some(&interner),
+                Some(&colors)
+            ),
             Some(HouseColorIndex(2)),
             "stock rules remap enemy walls with the local player's colour"
         );
@@ -2701,12 +2868,24 @@ mod tests {
 
         // Ares rules: uses the wall owner's colour, falling back to local player only when unowned.
         assert_eq!(
-            wall_remap_color(true, Some(enemy), Some(player), Some(&interner), Some(&colors)),
+            wall_remap_color(
+                true,
+                Some(enemy),
+                Some(player),
+                Some(&interner),
+                Some(&colors)
+            ),
             Some(HouseColorIndex(6)),
             "Ares remaps owned walls with the wall owner's colour"
         );
         assert_eq!(
-            wall_remap_color(true, Some(player), Some(player), Some(&interner), Some(&colors)),
+            wall_remap_color(
+                true,
+                Some(player),
+                Some(player),
+                Some(&interner),
+                Some(&colors)
+            ),
             Some(HouseColorIndex(2))
         );
         assert_eq!(
@@ -2715,7 +2894,13 @@ mod tests {
             "Ares falls back to the local player's colour when a wall has no owner"
         );
         assert_eq!(
-            wall_remap_color(true, Some(civilian), Some(player), Some(&interner), Some(&colors)),
+            wall_remap_color(
+                true,
+                Some(civilian),
+                Some(player),
+                Some(&interner),
+                Some(&colors)
+            ),
             None,
             "an owned wall whose house uses NO_REMAP stays unremapped rather than taking the player's colour"
         );

@@ -590,7 +590,7 @@ fn native_mirage_ring_tail_uses_current_house_or_campaign_control_flags() {
             disguise.clear_unit();
         }
         let link = *entity.seldom.mind_control;
-        let ring = link.ring_anim.expect("existing owner attached the ring");
+        let ring = link.ring_anim().expect("existing owner attached the ring");
         let runtime = sim.anim(ring).unwrap().runtime().clone();
         let coord = anim_absolute_coord(
             &sim.substrate.entities,
@@ -675,7 +675,7 @@ fn a_captured_buildings_ring_sits_height_levels_above_its_centre() {
         &mut crate::sim::world::FrameEffects::default()
     ));
     let entity = sim.substrate.entities.get(plant).unwrap();
-    let ring = entity.seldom.mind_control.ring_anim.expect("ring anim");
+    let ring = entity.seldom.mind_control.ring_anim().expect("ring anim");
     let north_west = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
     let centre = anim_owner_coords(
         &sim.substrate.entities,
@@ -942,10 +942,8 @@ fn native_overload_update_corpus() {
     };
     let nodes = |count: i64| -> Vec<ControlNode> {
         (0..count as u64)
-            .map(|index| ControlNode {
-                victim: 1_000_000 + index,
-                original_owner: InternedId::default(),
-                line_timer: Default::default(),
+            .map(|index| {
+                ControlNode::new(1_000_000 + index, InternedId::default(), Default::default())
             })
             .collect()
     };
@@ -977,13 +975,13 @@ fn native_overload_update_corpus() {
         let constructed = &case["constructed"];
         let max = constructed["max"].as_i64().unwrap() as i32;
         let mut manager = CaptureManagerState::with_victims_for_test(max, infinite, &[]);
-        manager.nodes = nodes(input["captives"].as_i64().unwrap());
+        manager.set_nodes_for_test(nodes(input["captives"].as_i64().unwrap()));
         assert_eq!(
-            manager.overload_countdown,
+            manager.overload_countdown(),
             constructed["countdown"].as_i64().unwrap() as i32
         );
-        assert_eq!(manager.overload_sound_played, constructed["latch"] != 0);
-        assert_eq!(manager.infinite, constructed["infinite"] != 0);
+        assert_eq!(manager.overload_sound_played(), constructed["latch"] != 0);
+        assert_eq!(manager.infinite(), constructed["infinite"] != 0);
         if !infinite {
             assert_eq!(
                 manager.overload_pip_state(manager.count()),
@@ -992,7 +990,7 @@ fn native_overload_update_corpus() {
             );
         }
         assert_eq!(
-            manager.overload_pip_countdown,
+            manager.overload_pip_countdown(),
             constructed["flash"].as_i64().unwrap() as i32,
             "{name}: constructor pip countdown"
         );
@@ -1026,7 +1024,7 @@ fn native_overload_update_corpus() {
                 sim.substrate
                     .entities
                     .update_capture_manager(mind, |manager| {
-                        manager.nodes = nodes(count.as_i64().unwrap());
+                        manager.set_nodes_for_test(nodes(count.as_i64().unwrap()));
                     });
             }
             let health = sim.substrate.entities.health(mind).unwrap().current();
@@ -1051,7 +1049,7 @@ fn native_overload_update_corpus() {
                     .and_then(|entity| entity.capture_manager()),
             ) {
                 assert_eq!(
-                    manager.overload_pip_countdown,
+                    manager.overload_pip_countdown(),
                     native["after"]["flash"].as_i64().unwrap() as i32,
                     "{name} frame {frame}: native pip countdown"
                 );
@@ -1166,17 +1164,17 @@ fn native_overload_update_corpus() {
                 .and_then(|entity| entity.capture_manager())
                 .unwrap();
             assert_eq!(
-                manager.overload_countdown,
+                manager.overload_countdown(),
                 final_state["countdown"].as_i64().unwrap() as i32,
                 "{name}"
             );
             assert_eq!(
-                manager.overload_sound_played,
+                manager.overload_sound_played(),
                 final_state["latch"] != 0,
                 "{name}"
             );
             assert_eq!(
-                manager.overload_pip_countdown,
+                manager.overload_pip_countdown(),
                 final_state["flash"].as_i64().unwrap() as i32,
                 "{name}: final native pip countdown"
             );
@@ -1273,12 +1271,12 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
             expected["rocking_bits"]
         );
         assert_eq!(json!(manager.count()), expected["count"]);
-        assert_eq!(json!(manager.overload_countdown), expected["countdown"]);
+        assert_eq!(json!(manager.overload_countdown()), expected["countdown"]);
         assert_eq!(
-            json!(u8::from(manager.overload_sound_played)),
+            json!(u8::from(manager.overload_sound_played())),
             expected["latch"]
         );
-        assert_eq!(json!(manager.overload_pip_countdown), expected["flash"]);
+        assert_eq!(json!(manager.overload_pip_countdown()), expected["flash"]);
     };
     let rows = corpus["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 5);
@@ -1296,20 +1294,20 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
             .unwrap();
         let entity = world.substrate.entities.get_mut(mind).unwrap();
         let manager = entity.capture_manager_mut().unwrap();
-        assert_eq!(json!(manager.max_control), row["context"]["manager_max"]);
+        assert_eq!(json!(manager.max_control()), row["context"]["manager_max"]);
         assert_eq!(
-            json!(u8::from(manager.infinite)),
+            json!(u8::from(manager.infinite())),
             row["context"]["manager_infinite"]
         );
-        manager.nodes = (0..count)
-            .map(|index| ControlNode {
-                victim: 1_000_000 + index,
-                original_owner: InternedId::default(),
-                line_timer: Default::default(),
-            })
-            .collect();
+        manager.set_nodes_for_test(
+            (0..count)
+                .map(|index| {
+                    ControlNode::new(1_000_000 + index, InternedId::default(), Default::default())
+                })
+                .collect(),
+        );
         if through_techno {
-            manager.overload_countdown = input["countdown"].as_i64().unwrap() as i32;
+            manager.set_overload_countdown_for_test(input["countdown"].as_i64().unwrap() as i32);
             world
                 .session
                 .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
@@ -1475,11 +1473,11 @@ fn mind_control_state_round_trips_and_is_hashed() {
     sim.substrate
         .entities
         .update_capture_manager(yuri, |manager| {
-            manager.overload_countdown = 7;
-            manager.overload_sound_played = true;
+            manager.set_overload_countdown_for_test(7);
+            manager.set_overload_sound_played_for_test(true);
             // Declared nonzero persistence input; the real pulse above owns
             // natural initialization and expiry of this field.
-            manager.overload_pip_countdown = 5;
+            manager.set_overload_pip_countdown_for_test(5);
         });
 
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "mind_control", 0);
@@ -1501,25 +1499,31 @@ fn mind_control_state_round_trips_and_is_hashed() {
     assert_eq!(manager.original_owner(gi), Some(americans));
     assert_eq!(
         (
-            manager.overload_countdown,
-            manager.overload_sound_played,
-            manager.overload_pip_countdown,
+            manager.overload_countdown(),
+            manager.overload_sound_played(),
+            manager.overload_pip_countdown(),
         ),
         (7, true, 5)
     );
     let entity = restored.substrate.entities.get(gi).unwrap();
     assert_eq!(entity.seldom.mind_control.controller(), Some(yuri));
-    assert!(entity.seldom.mind_control.ring_anim.is_some());
+    assert!(entity.seldom.mind_control.ring_anim().is_some());
 
     let linked = restored.state_hash();
     {
         let entity = restored.substrate.entities.get_mut(yuri).unwrap();
-        entity.capture_manager_mut().unwrap().overload_pip_countdown = 4;
+        entity
+            .capture_manager_mut()
+            .unwrap()
+            .set_overload_pip_countdown_for_test(4);
     }
     assert_ne!(restored.state_hash(), linked, "the pip countdown is hashed");
     {
         let entity = restored.substrate.entities.get_mut(yuri).unwrap();
-        entity.capture_manager_mut().unwrap().overload_pip_countdown = 5;
+        entity
+            .capture_manager_mut()
+            .unwrap()
+            .set_overload_pip_countdown_for_test(5);
     }
     assert_eq!(restored.state_hash(), linked);
     restored
@@ -1633,14 +1637,14 @@ fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
     let attach_countdown = fuse_visits % cycle;
     for _ in 0..=cycle {
         let controller = scene.simulation().entities().get(mind).unwrap();
-        if controller.capture_manager().unwrap().overload_countdown == attach_countdown {
+        if controller.capture_manager().unwrap().overload_countdown() == attach_countdown {
             break;
         }
         scene.step();
     }
     let controller = scene.simulation().entities().get(mind).unwrap();
     assert_eq!(
-        controller.capture_manager().unwrap().overload_countdown,
+        controller.capture_manager().unwrap().overload_countdown(),
         attach_countdown
     );
     let ivan = scene
@@ -1662,7 +1666,10 @@ fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
             .unwrap()
             .expired(sim.session.binary_frame() as i32);
         if expired {
-            assert_eq!(controller.capture_manager().unwrap().overload_countdown, 0);
+            assert_eq!(
+                controller.capture_manager().unwrap().overload_countdown(),
+                0
+            );
             assert!(
                 sim.substrate.entities.health(mind).unwrap().current()
                     <= rules.combat_damage.ivan_damage
@@ -2168,7 +2175,7 @@ fn ra2_capture_requires_a_live_capture_manager() {
             .unwrap()
             .seldom
             .mind_control
-            .controller
+            .controller()
             .is_none()
     );
 }

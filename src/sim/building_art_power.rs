@@ -170,9 +170,9 @@ pub(crate) fn apply_building_anim_power(
         let Some(entity) = substrate.entities.get(id) else {
             return;
         };
-        let anim = entity.building_art.anim_slots[usize::from(slot)];
-        let placed = entity.building_art.actually_placed;
-        let replay = entity.building_art.anim_effect_replay[usize::from(slot)];
+        let anim = entity.building_art.anim_slots()[usize::from(slot)];
+        let placed = entity.building_art.actually_placed();
+        let replay = entity.building_art.anim_effect_replay()[usize::from(slot)];
         if flags.powered {
             if let Some(anim) = anim.and_then(|anim| substrate.anims.get_mut(anim)) {
                 if restoring {
@@ -271,7 +271,7 @@ pub(crate) fn apply_building_anim_power(
                     .get_mut(id)
                     .unwrap()
                     .building_art
-                    .anim_effect_replay[usize::from(slot)] = false;
+                    .clear_anim_effect_replay(slot);
                 create_power_slot(
                     object_placement_scope_depth,
                     substrate,
@@ -306,7 +306,7 @@ pub(crate) fn apply_building_anim_power(
                     .get_mut(id)
                     .unwrap()
                     .building_art
-                    .anim_effect_replay[usize::from(slot)] = true;
+                    .mark_anim_effect_replay(slot);
                 clear_building_anim_slot(
                     &mut *substrate,
                     &mut *terrain_objects,
@@ -715,7 +715,7 @@ mod tests {
                 .get_mut(id)
                 .unwrap()
                 .building_art
-                .damage_state_active = damaged;
+                .set_damage_state_active_for_test(damaged);
             let old = i.occupied.then(|| {
                 sim.set_building_anim_slot(id, i.slot, damaged, false, 0, rules)
                     .unwrap()
@@ -729,8 +729,8 @@ mod tests {
                     .paused = i.restoring;
             }
             let entity = sim.substrate.entities.get_mut(id).unwrap();
-            entity.building_art.actually_placed = i.placed;
-            entity.building_art.anim_effect_replay[usize::from(i.slot)] = i.replay;
+            entity.building_art.set_actually_placed_for_test(i.placed);
+            entity.building_art.anim_effect_replay_mut_for_test()[usize::from(i.slot)] = i.replay;
             apply_building_anim_power(
                 sim.object_placement_scope_depth(),
                 &mut sim.substrate,
@@ -763,7 +763,7 @@ mod tests {
             assert_eq!(
                 entity
                     .building_art
-                    .anim_slots
+                    .anim_slots()
                     .map(|id| id.is_some())
                     .as_slice(),
                 row.output.occupied,
@@ -772,7 +772,7 @@ mod tests {
             assert_eq!(
                 entity
                     .building_art
-                    .anim_effect_replay
+                    .anim_effect_replay()
                     .map(u8::from)
                     .as_slice(),
                 row.output.replay,
@@ -848,7 +848,7 @@ mod tests {
             None,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        let anim = sim.entities().get(id).unwrap().building_art.anim_slots[3].unwrap();
+        let anim = sim.entities().get(id).unwrap().building_art.anim_slots()[3].unwrap();
         assert!(
             sim.anim(anim).unwrap().runtime().paused,
             "default PauseUncapturedTechAnims pauses unengineered opening anim"
@@ -883,7 +883,7 @@ mod tests {
             .get(stock_id)
             .unwrap()
             .building_art
-            .anim_slots[3]
+            .anim_slots()[3]
             .unwrap();
         assert_eq!(
             stock_sim.anim(stock_anim).unwrap().runtime().paused,
@@ -904,7 +904,7 @@ mod tests {
             None,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        let anim = sim.entities().get(id).unwrap().building_art.anim_slots[3].unwrap();
+        let anim = sim.entities().get(id).unwrap().building_art.anim_slots()[3].unwrap();
         assert!(
             sim.anim(anim).unwrap().runtime().paused,
             "4467D0 initial pause"
@@ -1003,7 +1003,7 @@ mod tests {
             let anims: Vec<_> = slots
                 .iter()
                 .map(|&slot| {
-                    let anim = sim.entities().get(id).unwrap().building_art.anim_slots[slot]
+                    let anim = sim.entities().get(id).unwrap().building_art.anim_slots()[slot]
                         .unwrap_or_else(|| panic!("{name} slot {slot} missing: {phase}"));
                     let runtime = sim.anim(anim).unwrap().runtime();
                     assert_eq!(runtime.paused, paused, "{name} slot {slot}: {phase}");
@@ -1173,7 +1173,7 @@ mod tests {
                 .get_mut(id)
                 .unwrap()
                 .building_art
-                .damage_state_active = damaged;
+                .set_damage_state_active_for_test(damaged);
             let old3 = sim
                 .set_building_anim_slot(id, 3, damaged, false, 0, &rules)
                 .unwrap();
@@ -1187,7 +1187,7 @@ mod tests {
                 .runtime_mut_for_test()
                 .paused = false;
             let entity = sim.substrate.entities.get_mut(id).unwrap();
-            entity.building_art.actually_placed = true;
+            entity.building_art.set_actually_placed_for_test(true);
             entity
                 .building
                 .building_last_operational
@@ -1226,7 +1226,7 @@ mod tests {
             assert_eq!(
                 entity
                     .building_art
-                    .anim_slots
+                    .anim_slots()
                     .map(|slot| slot.is_some())
                     .as_slice(),
                 occupied,

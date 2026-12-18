@@ -543,6 +543,9 @@ pub struct WarheadType {
     /// `SplashList.*`, `CreateAnimsOnZeroDamage`, `Conventional.IgnoreUnits`).
     /// Read in every build; applied only while the Phobos switch is on.
     pub phobos_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimRules,
+    /// Kratos `DamageText.*` resolved against the global `[AudioVisual]`
+    /// settings and this warhead's `InfDeath=` group.
+    pub kratos_damage_text: crate::rules::kratos_damage_text::DamageTextData,
 }
 
 /// Tiberian Sun Firestorm's web keys of one warhead (`docs/en/ts-webs.md`).
@@ -890,6 +893,20 @@ impl WarheadType {
 
     /// Parse a WarheadType from a rules.ini section.
     pub fn from_ini_section(id: &str, section: &IniSection) -> Self {
+        Self::from_ini_section_with_kratos_damage_text(
+            id,
+            section,
+            &crate::rules::kratos_damage_text::KratosDamageTextGlobals::default(),
+            None,
+        )
+    }
+
+    pub fn from_ini_section_with_kratos_damage_text(
+        id: &str,
+        section: &IniSection,
+        kratos_damage_text_globals: &crate::rules::kratos_damage_text::KratosDamageTextGlobals,
+        audio_visual: Option<&IniSection>,
+    ) -> Self {
         let (locomotor, locomotor_alias) =
             crate::rules::locomotor_type::resolve_installed_kind_with_alias(
                 section.read_name("Locomotor", 0x80),
@@ -1152,7 +1169,14 @@ impl WarheadType {
             mind_control_anim: section.read_phobos_nullable_with("MindControl.Anim", None, |raw| {
                 Some(raw.to_owned())
             }),
+            kratos_damage_text: kratos_damage_text_globals
+                .for_warhead(audio_visual, section),
         }
+    }
+
+    /// The resolved Kratos `DamageText` configuration of this warhead.
+    pub fn kratos_damage_text(&self) -> &crate::rules::kratos_damage_text::DamageTextData {
+        &self.kratos_damage_text
     }
 }
 

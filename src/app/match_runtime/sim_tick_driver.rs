@@ -2905,6 +2905,15 @@ fn advance_one_simulation_frame(
                     flying_credits.admit(sim, rules, text);
                 }
             };
+        let damage_text = tick_parts.kratos_damage_text;
+        let mut queue_damage_text =
+            |sim: crate::sim::world::ClientWorld<'_>,
+             rules: &crate::rules::ruleset::RuleSet,
+             notice: crate::sim::combat::damage_text::DamageTextNotice| {
+                if !watcher_catching_up {
+                    damage_text.admit(sim, rules, notice);
+                }
+            };
         let (sound_events, quiet_sounds) = state.match_state.match_audio.parts_mut();
         let (planning, selection_state) = state.match_state.input.planning_and_selection_mut();
         let mut boundary = super::frame_effects::FrameClientBoundary::new(
@@ -2937,7 +2946,8 @@ fn advance_one_simulation_frame(
         let effects = FrameEffects::for_client(&mut boundary)
             .with_trigger_movie_hold(!replaying)
             .with_production_strip(&production_visits)
-            .with_bounty_text(&mut queue_bounty);
+            .with_bounty_text(&mut queue_bounty)
+            .with_damage_text(&mut queue_damage_text);
         let mut effects = if observing_commands {
             effects.with_command_applied(&mut command_applied)
         } else {
@@ -3545,6 +3555,19 @@ fn finish_simulation_frame(
                 &mut state.match_state,
                 &mut state.audio.sfx_player,
             );
+        }
+        if frame_committed
+            && !watcher_catching_up
+            && let Some(rt) = state.match_state.sim_runtime.runtime()
+        {
+            // The damage hooks ran on the pre-commit native frame; `binary_frame`
+            // has already advanced to the next frame at this point.
+            let frame = rt.simulation.session().binary_frame().saturating_sub(1) as i32;
+            state
+                .match_state
+                .match_presentation
+                .damage_text_mut()
+                .flush(rt.simulation.client_world(), frame);
         }
         if frame_committed {
             let combat_lights = state

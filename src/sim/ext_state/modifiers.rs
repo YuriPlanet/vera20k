@@ -154,238 +154,11 @@ use crate::sim::production::ProductionState;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::{FrameEffects, Simulation};
 
-/// `ModifierOp` (appendix 8.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub enum ModifierOp {
-    Add,
-    Multiply,
-    Override,
-}
-
-impl ModifierOp {
-    /// From the ABI value, which the sandbox checked to be 0..=2.
-    pub const fn from_abi(op: i32) -> Self {
-        match op {
-            0 => Self::Add,
-            1 => Self::Multiply,
-            _ => Self::Override,
-        }
-    }
-
-    const fn abi(self) -> i64 {
-        match self {
-            Self::Add => 0,
-            Self::Multiply => 1,
-            Self::Override => 2,
-        }
-    }
-}
-
-/// The modifiable properties (appendix 7.2) wired into engine owners. New
-/// variants go at the end: the discriminant is checksum data.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub enum Stat {
-    Firepower,
-    Armor,
-    Speed,
-    Rof,
-    RangeMultiplier,
-    RangeExtra,
-    CritMultiplier,
-    CritExtraChance,
-    Unkillable,
-    Cloakable,
-    ForceDecloak,
-    DisableWeapons,
-    Immunity,
-    Rot,
-    TintColor,
-    TintIntensity,
-    /// A house's build times (0.3.0).
-    BuildTime,
-}
-
-/// `ImmunityFlags` bits (appendix 7.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Immunity {
-    MindControl = 0,
-    Radiation = 1,
-    Poison = 2,
-    Psychic = 3,
-    Chrono = 4,
-    Emp = 5,
-    Berserk = 6,
-}
-
-/// The bits `ImmunityFlags` defines.
-const IMMUNITY_MASK: i64 = 0x7F;
-
-/// The bits a `TintColor` (`0xRRGGBB`) defines.
-const COLOR_MASK: i64 = 0xFF_FFFF;
-
-/// How a property's value reads and composes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Unit {
-    /// A `fixed` factor, base 1.0: additions scale it.
-    Factor,
-    /// A `fixed` amount, base 0: additions add.
-    Fixed,
-    /// Leptons, base 0.
-    Leptons,
-    /// A flag, 0 or 1.
-    Flag,
-    /// A bit mask, written only with `Override`.
-    Mask,
-    /// A `0xRRGGBB` colour, written only with `Override`.
-    Color,
-}
-
-impl Stat {
-    const COUNT: usize = 17;
-
-    pub(super) fn from_property(name: &str) -> Option<Self> {
-        Some(match name {
-            "FirepowerMultiplier" => Self::Firepower,
-            "ArmorMultiplier" => Self::Armor,
-            "SpeedMultiplier" => Self::Speed,
-            "ROFMultiplier" => Self::Rof,
-            "WeaponRangeMultiplier" => Self::RangeMultiplier,
-            "WeaponRangeExtra" => Self::RangeExtra,
-            "CritMultiplier" => Self::CritMultiplier,
-            "CritExtraChance" => Self::CritExtraChance,
-            "Unkillable" => Self::Unkillable,
-            "Cloakable" => Self::Cloakable,
-            "ForceDecloak" => Self::ForceDecloak,
-            "DisableWeapons" => Self::DisableWeapons,
-            "ImmunityFlags" => Self::Immunity,
-            "ROTMultiplier" => Self::Rot,
-            "TintColor" => Self::TintColor,
-            "TintIntensity" => Self::TintIntensity,
-            "BuildTimeMultiplier" => Self::BuildTime,
-            _ => return None,
-        })
-    }
-
-    /// A property this build's owners read ([`Self::from_property`] filtered).
-    pub fn wired_property(name: &str) -> Option<Self> {
-        Self::from_property(name).filter(|stat| stat.wired())
-    }
-
-    pub(super) const fn property(self) -> &'static str {
-        match self {
-            Self::Firepower => "FirepowerMultiplier",
-            Self::Armor => "ArmorMultiplier",
-            Self::Speed => "SpeedMultiplier",
-            Self::Rof => "ROFMultiplier",
-            Self::RangeMultiplier => "WeaponRangeMultiplier",
-            Self::RangeExtra => "WeaponRangeExtra",
-            Self::CritMultiplier => "CritMultiplier",
-            Self::CritExtraChance => "CritExtraChance",
-            Self::Unkillable => "Unkillable",
-            Self::Cloakable => "Cloakable",
-            Self::ForceDecloak => "ForceDecloak",
-            Self::DisableWeapons => "DisableWeapons",
-            Self::Immunity => "ImmunityFlags",
-            Self::Rot => "ROTMultiplier",
-            Self::TintColor => "TintColor",
-            Self::TintIntensity => "TintIntensity",
-            Self::BuildTime => "BuildTimeMultiplier",
-        }
-    }
-
-    /// Whether the property belongs to a house, not an object.
-    pub const fn on_house(self) -> bool {
-        matches!(self, Self::BuildTime)
-    }
-
-    /// Whether an owner reads this property in this build: crits and
-    /// Phobos' Unkillable arm run in every build and decide at run time
-    /// (`RuleSet::phobos`), so every property has a reader.
-    const fn wired(self) -> bool {
-        true
-    }
-
-    const fn unit(self) -> Unit {
-        match self {
-            Self::Firepower
-            | Self::Armor
-            | Self::Speed
-            | Self::Rof
-            | Self::RangeMultiplier
-            | Self::CritMultiplier
-            | Self::Rot
-            | Self::BuildTime => Unit::Factor,
-            Self::CritExtraChance | Self::TintIntensity => Unit::Fixed,
-            Self::RangeExtra => Unit::Leptons,
-            Self::Unkillable | Self::Cloakable | Self::ForceDecloak | Self::DisableWeapons => {
-                Unit::Flag
-            }
-            Self::Immunity => Unit::Mask,
-            Self::TintColor => Unit::Color,
-        }
-    }
-
-    /// Whether a module may put `op` with `value` on this property: a mask
-    /// takes only an `Override` of its defined bits, a colour only an
-    /// `Override` of `0xRRGGBB`, and `TintIntensity` only an `Add`
-    /// (appendix 7.2).
-    pub fn admits(self, op: ModifierOp, value: i64) -> bool {
-        match (self, self.unit()) {
-            (_, Unit::Mask) => op == ModifierOp::Override && value & !IMMUNITY_MASK == 0,
-            (_, Unit::Color) => op == ModifierOp::Override && value & !COLOR_MASK == 0,
-            (Self::TintIntensity, _) => op == ModifierOp::Add,
-            _ => true,
-        }
-    }
-
-    /// One unit of the property in its raw module value.
-    fn scale(self) -> f64 {
-        match self.unit() {
-            Unit::Factor | Unit::Fixed => FIXED_ONE,
-            Unit::Leptons | Unit::Flag | Unit::Mask | Unit::Color => 1.0,
-        }
-    }
-
-    /// The clamp on the composed value.
-    fn range(self) -> (f64, f64) {
-        match (self, self.unit()) {
-            (Self::Armor, _) => (1.0 / FIXED_ONE, 32768.0),
-            (_, Unit::Factor) => (0.0, 32768.0),
-            (_, Unit::Fixed) => (-32768.0, 32768.0),
-            (_, Unit::Leptons) => (-16_777_216.0, 16_777_216.0),
-            (_, Unit::Flag) => (0.0, 1.0),
-            (_, Unit::Mask) => (0.0, IMMUNITY_MASK as f64),
-            (_, Unit::Color) => (0.0, COLOR_MASK as f64),
-        }
-    }
-
-    /// The Phobos AttachEffect value this stage starts from. Range and crit
-    /// fold per weapon or warhead at their sites, so they start from the
-    /// identity here.
-    fn phobos(self, entity: &GameEntity) -> f64 {
-        let flag = |on: bool| if on { 1.0 } else { 0.0 };
-        match self {
-            Self::Firepower => entity.phobos_stat_multipliers().firepower,
-            Self::Armor => entity.phobos_armor_multiplier(),
-            Self::Speed => entity.phobos_speed_multiplier(),
-            Self::Rof => entity.phobos_rof_multiplier(),
-            // Phobos has no turn-rate effect.
-            Self::RangeMultiplier | Self::CritMultiplier | Self::Rot | Self::BuildTime => 1.0,
-            Self::RangeExtra | Self::CritExtraChance | Self::DisableWeapons => 0.0,
-            // Phobos' tints compose with the module tint where the draw
-            // folds them (`lighting::custom_tint`), not here.
-            Self::TintColor | Self::TintIntensity => 0.0,
-            // Read through `GameEntity::immunity_flags`, which knows the type.
-            Self::Immunity => 0.0,
-            Self::Unkillable => flag(entity.phobos_unkillable()),
-            Self::Cloakable => flag(entity.phobos_cloakable()),
-            Self::ForceDecloak => flag(entity.phobos_force_decloak()),
-        }
-    }
-}
-
-/// `1.0` in a `fixed` value (raw `I16F16`).
-const FIXED_ONE: f64 = 65536.0;
+use vera20k_sim_world::sim::ext_state::modifiers_state::FIXED_ONE;
+pub(crate) use vera20k_sim_world::sim::ext_state::modifiers_state::Immunity;
+pub use vera20k_sim_world::sim::ext_state::modifiers_state::ModifierOp;
+use vera20k_sim_world::sim::ext_state::modifiers_state::Terms;
+pub use vera20k_sim_world::sim::ext_state::modifiers_state::{ModifierTerms, Stat};
 
 /// Most modifiers one module origin may hold at once (open question 13).
 pub const MAX_MODIFIERS_PER_ORIGIN: usize = 4096;
@@ -430,74 +203,12 @@ fn scaled_rate(native: u16, factor: f64) -> u16 {
     ((f64::from(signed) * factor) as i32).clamp(1, i32::from(i16::MAX)) as u16
 }
 
-/// One stat's module terms, folded onto the Phobos value.
-#[derive(Debug, Clone, PartialEq)]
-struct Terms {
-    /// The sum of additions, in the property's unit.
-    added: f64,
-    /// In handle order.
-    multipliers: Vec<f64>,
-    /// The most recent override.
-    replace: Option<f64>,
-}
-
-impl Terms {
-    const NONE: Self = Self {
-        added: 0.0,
-        multipliers: Vec::new(),
-        replace: None,
-    };
-
-    fn is_none(&self) -> bool {
-        *self == Self::NONE
-    }
-
-    fn apply(&self, stat: Stat, base: f64) -> f64 {
-        let value = match self.replace {
-            Some(value) => value,
-            None => {
-                let start = match stat.unit() {
-                    Unit::Factor => base * (1.0 + self.added),
-                    Unit::Fixed | Unit::Leptons | Unit::Flag | Unit::Mask | Unit::Color => {
-                        base + self.added
-                    }
-                };
-                self.multipliers
-                    .iter()
-                    .fold(start, |value, factor| value * factor)
-            }
-        };
-        let (floor, ceiling) = stat.range();
-        value.clamp(floor, ceiling)
-    }
-}
-
-/// The derived per-object cache the engine owners read (see the module
-/// documentation). Never saved: [`ModifierStore::refresh`] rebuilds it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ModifierTerms {
-    stats: [Terms; Stat::COUNT],
-    group_counts: BTreeMap<(ModuleSource, i32), usize>,
-}
-
-impl ModifierTerms {
-    fn stat(&self, stat: Stat) -> &Terms {
-        &self.stats[stat as usize]
-    }
-
-    /// `stat`'s terms on `base`; `None` when no modifier touches it.
-    fn applied(&self, stat: Stat, base: f64) -> Option<f64> {
-        let terms = self.stat(stat);
-        (!terms.is_none()).then(|| terms.apply(stat, base))
-    }
-}
-
 impl GameEntity {
     /// Active modifiers on this object from `origin` in `group`,
     /// including modifiers whose terms leave the stat unchanged.
     pub fn module_modifier_count(&self, origin: ModuleSource, group: i32) -> usize {
         self.module_terms()
-            .and_then(|terms| terms.group_counts.get(&(origin, group)))
+            .and_then(|terms| terms.group_counts().get(&(origin, group)))
             .copied()
             .unwrap_or(0)
     }
@@ -523,7 +234,7 @@ impl GameEntity {
     /// The firepower stage of FireAt's damage build: Phobos' AttachEffect
     /// product and the module modifiers.
     pub(crate) fn effect_firepower_multiplier(&self) -> f64 {
-        self.with_module_modifiers(Stat::Firepower, Stat::Firepower.phobos(self))
+        self.with_module_modifiers(Stat::Firepower, stat_phobos(Stat::Firepower, self))
     }
 
     /// The speed stage of GetCurrentSpeed: Phobos' AttachEffect product and
@@ -583,7 +294,7 @@ impl GameEntity {
     pub(crate) fn module_immune(&self, bit: Immunity, native: bool) -> bool {
         match self
             .module_terms()
-            .and_then(|terms| terms.stat(Stat::Immunity).replace)
+            .and_then(|terms| terms.stat(Stat::Immunity).replace())
         {
             None => native,
             Some(mask) => ((mask as i64) >> (bit as u32)) & 1 != 0,
@@ -696,7 +407,7 @@ impl GameEntity {
     /// A wired property's effective value, raw: `fixed` for factors and
     /// amounts, leptons, or 0/1 for a flag.
     pub fn effective_stat(&self, stat: Stat) -> i64 {
-        let value = self.with_module_modifiers(stat, stat.phobos(self));
+        let value = self.with_module_modifiers(stat, stat_phobos(stat, self));
         (value * stat.scale()).round() as i64
     }
 }
@@ -881,21 +592,14 @@ impl ModifierStore {
             let own = modifier.value as f64 / modifier.stat.scale();
             match modifier.op {
                 ModifierOp::Add => added[slot] = added[slot].saturating_add(modifier.value),
-                ModifierOp::Multiply => stats[slot]
-                    .multipliers
-                    .push(modifier.value as f64 / FIXED_ONE),
-                ModifierOp::Override => stats[slot].replace = Some(own),
+                ModifierOp::Multiply => stats[slot].multiply(modifier.value as f64 / FIXED_ONE),
+                ModifierOp::Override => stats[slot].override_with(own),
             }
         }
         for ((terms, added), scale) in stats.iter_mut().zip(added).zip(ALL_STATS.map(Stat::scale)) {
-            terms.added = added as f64 / scale;
+            terms.total_added(added as f64 / scale);
         }
-        (!group_counts.is_empty()).then(|| {
-            Box::new(ModifierTerms {
-                stats,
-                group_counts,
-            })
-        })
+        (!group_counts.is_empty()).then(|| Box::new(ModifierTerms::new(stats, group_counts)))
     }
 
     /// Recomposes house `index`'s `BuildTimeMultiplier` (target `target`)
@@ -1320,5 +1024,29 @@ impl ModuleEvent {
             value: count as i64,
             ..modifier.event(EVENT_MODIFIER_STACKS, handle)
         })
+    }
+}
+
+/// The Phobos AttachEffect value this stage starts from. Range and crit
+/// fold per weapon or warhead at their sites, so they start from the
+/// identity here.
+fn stat_phobos(stat: Stat, entity: &GameEntity) -> f64 {
+    let flag = |on: bool| if on { 1.0 } else { 0.0 };
+    match stat {
+        Stat::Firepower => entity.phobos_stat_multipliers().firepower,
+        Stat::Armor => entity.phobos_armor_multiplier(),
+        Stat::Speed => entity.phobos_speed_multiplier(),
+        Stat::Rof => entity.phobos_rof_multiplier(),
+        // Phobos has no turn-rate effect.
+        Stat::RangeMultiplier | Stat::CritMultiplier | Stat::Rot | Stat::BuildTime => 1.0,
+        Stat::RangeExtra | Stat::CritExtraChance | Stat::DisableWeapons => 0.0,
+        // Phobos' tints compose with the module tint where the draw
+        // folds them (`lighting::custom_tint`), not here.
+        Stat::TintColor | Stat::TintIntensity => 0.0,
+        // Read through `GameEntity::immunity_flags`, which knows the type.
+        Stat::Immunity => 0.0,
+        Stat::Unkillable => flag(entity.phobos_unkillable()),
+        Stat::Cloakable => flag(entity.phobos_cloakable()),
+        Stat::ForceDecloak => flag(entity.phobos_force_decloak()),
     }
 }

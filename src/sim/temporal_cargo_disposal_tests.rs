@@ -192,10 +192,10 @@ impl Scene {
     fn remaining(&self, cleg: u64) -> i32 {
         self.actor(cleg)
             .temporal()
-            .link
+            .link()
             .as_ref()
             .expect("actual Temporal owner")
-            .warp_remaining
+            .warp_remaining()
     }
 
     fn start_warp(&mut self, reactor: u64) -> u64 {

@@ -944,8 +944,8 @@ fn drop_pod_entity_converts_with_stopped_charge_timer_and_clear_fire_once_flag()
     let current = save_codec::serialize(&entity).unwrap();
     assert_eq!(
         current.len(),
-        old.len() + 8 + 1 + 4 + 4 + 1,
-        "the two new entity fields, the warhead interval counter, the mind-control threat frame and the absent parked-shield option add their wire bytes"
+        old.len() + 8 + 1 + 4 + 4 + 1 + 1,
+        "the two new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, and the absent kratos_aircraft_attitude option add their wire bytes"
     );
 
     let mut missing = Vec::new();

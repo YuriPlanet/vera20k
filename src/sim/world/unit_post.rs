@@ -6,6 +6,10 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
 
+pub(crate) use vera20k_sim_world::sim::world::unit_post_state::{
+    PureFacingWrite, TurretRotationLatch,
+};
+
 /// Immediate turns use the same facing write as a group of workers.
 pub(crate) fn apply_unit_facing(
     entities: &mut EntityStore,
@@ -35,39 +39,6 @@ pub(crate) fn apply_unit_facing(
         ) {
             entities.apply_pure_unit_facing_at_slot(slot, id, write);
         }
-    }
-}
-
-/// Computed facing delta for a pure Unit post-movement turn, applied in one
-/// direct-slot write without repeating facing math.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct PureFacingWrite {
-    hull: crate::sim::movement::FacingClass,
-    barrel: Option<crate::sim::movement::FacingClass>,
-    facing_changed: bool,
-    latch: bool,
-    latch_changed: bool,
-}
-
-impl PureFacingWrite {
-    pub(crate) const fn hull(self) -> crate::sim::movement::FacingClass {
-        self.hull
-    }
-
-    pub(crate) const fn barrel(self) -> Option<crate::sim::movement::FacingClass> {
-        self.barrel
-    }
-
-    pub(crate) const fn facing_changed(self) -> bool {
-        self.facing_changed
-    }
-
-    pub(crate) const fn latch(self) -> bool {
-        self.latch
-    }
-
-    pub(crate) const fn latch_changed(self) -> bool {
-        self.latch_changed
     }
 }
 
@@ -105,13 +76,13 @@ pub(crate) fn compute_pure_unit_facing(
     );
     let facing_changed = body_facing != hull || entity.barrel_facing != barrel;
     let latch_changed = initial_latch.is_set() != latch;
-    (facing_changed || latch_changed).then_some(PureFacingWrite {
+    (facing_changed || latch_changed).then_some(PureFacingWrite::new(
         hull,
         barrel,
         facing_changed,
         latch,
         latch_changed,
-    })
+    ))
 }
 
 /// Whether the Facing slot leaves a Unit with no target and no NavCom, whose
@@ -158,44 +129,6 @@ pub(crate) fn facing_rests(
         // make RA2 and YR disagree here.
     )
     .is_none()
-}
-
-/// The turret rotation latch, `UnitClass+0x6AF`, written only by
-/// `UnitClass::Facing_Update @ 0x00736990` (cleared at `0x00736AD5`, re-set
-/// from `FacingClass::Is_Rotating` at `0x00736B16`): the Facing slot's store
-/// below. Its readers include the transport unload (`0x0073D892`), the radio
-/// receivers and Scatter's coordinate arm (`0x00743CFD`), besides
-/// `UnitClass::GetFireError @ 0x00741233`. While set, the aim block is
-/// skipped so the turret finishes the arc it started instead of
-/// re-snapshotting every frame, and — unless the projectile homes — the fire
-/// gate answers FIRE_ROTATING(4) at `0x00741250`, refusing the shot until the
-/// arc completes.
-///
-/// Not folded into `world_hash`: it is last tick's `barrel_facing`
-/// `Is_Rotating`, which the hash already folds, so a divergence surfaces one
-/// tick later through the interpolator itself.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct TurretRotationLatch {
-    rotating: bool,
-}
-
-impl TurretRotationLatch {
-    /// Set: the turret is finishing the arc it started.
-    pub(crate) const fn is_set(self) -> bool {
-        self.rotating
-    }
-
-    /// Record the post-aim `+0x6AF` arc latch (`0x00736B16`).
-    pub(crate) fn record_arc_latch(&mut self, rotating: bool) {
-        self.rotating = rotating;
-    }
-
-    /// Install a fixture's latch.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, rotating: bool) {
-        self.rotating = rotating;
-    }
 }
 
 /// Apply the hull first, then aim. A spinning turret keeps the old

@@ -403,10 +403,18 @@ pub(crate) fn building_palette_light(
 /// AnimClass DrawIt 00423280..00423354: an instance Convert at `+0xD4` draws
 /// and returns before the `AltPalette` override, so that flag cannot narrow the
 /// draw to one row; an explicit cell drawer selects cell common; otherwise the
-/// global ANIM Convert selects top. AltPalette selects the first ColorScheme
-/// (one row), not the player's 53-row scheme.
+/// global ANIM Convert selects top. Stock AltPalette selects ColorScheme 0's
+/// one-row N1 Convert. With Phobos active, the `AltPalette_ApplyLighting` hook
+/// at `0x004232E2` selects the owner/invoker/default scheme, and the
+/// `GenerateColorSpread_ShadeCountSet` hook at `0x0068C4C4` raises that N1
+/// Convert to the full 53 rows so it follows cell brightness/shroud like N53;
+/// `AltPalette.ApplyLighting` selects the `+1` (N53) parity, which after that
+/// hook is the same 53-row Convert (VERA maps the lit flag to the grid RGB
+/// profile, neutral otherwise, both 53 rows).
 /// RESIDUAL (dormant): the IsVeins arm that precedes these (00423122..0042317E:
 /// the player's scheme at cell common) is not ported; no retail anim sets it.
+/// Phobos `TheaterPalette` stays on the existing IsVeins arm's priority by not
+/// overriding it in callers.
 pub(crate) fn anim_palette_light(
     grid: &CellLightGrid,
     cell: (u16, u16),
@@ -414,6 +422,7 @@ pub(crate) fn anim_palette_light(
     cell_drawer: bool,
     remap: Option<&crate::sim::anim_class::AnimRemap>,
     retained_intensity: i32,
+    phobos: bool,
 ) -> crate::render::palette_light::PaletteLight {
     use crate::render::palette_light::PaletteLight;
     let brightness = if config.is_some_and(|c| c.use_normal_light) {
@@ -445,10 +454,24 @@ pub(crate) fn anim_palette_light(
         // are separate reader/load residuals, not encoded by ColorScheme.
         PaletteLight::color_scheme(grid.color_scheme_rgb(), brightness)
     } else if config.is_some_and(|c| c.alt_palette) {
-        // Default AltPalette uses B054D4[0], the neutral N1 ColorScheme.
-        //68C710 supplies RGB1000;53AD4D skips default schemes with N<=1.
-        // This differs from the cell Convert cache and N53 house schemes.
-        PaletteLight::new([1000; 3], 1, brightness, true)
+        if phobos {
+            // Phobos raises the N1 Convert to 53 rows (`0x0068C4C4`) so the
+            // AltPalette draw samples cell brightness and shroud. ApplyLighting
+            // chooses the N53 parity; both parities are this same 53-row
+            // scheme after that hook, so the flag selects the lit RGB profile
+            // while the default keeps neutral RGB.
+            let rgb = if config.is_some_and(|c| c.phobos_alt_palette_apply_lighting) {
+                grid.color_scheme_rgb()
+            } else {
+                [1000; 3]
+            };
+            PaletteLight::new(rgb, 53, brightness, true)
+        } else {
+            // Stock AltPalette uses B054D4[0], the neutral N1 ColorScheme.
+            //68C710 supplies RGB1000;53AD4D skips default schemes with N<=1.
+            // This differs from the cell Convert cache and N53 house schemes.
+            PaletteLight::new([1000; 3], 1, brightness, true)
+        }
     } else {
         PaletteLight::plain(53, brightness)
     }
@@ -558,7 +581,7 @@ pub(crate) fn attach_effect_tint(
     let mut seen_types: Vec<usize> = Vec::new();
     let mut cumulative_tints: Vec<(usize, [u8; 3], f64)> = Vec::new();
     for instance in list.instances() {
-        let Some(effect) = effects.get(instance.type_index) else {
+        let Some(effect) = effects.get(instance.type_index()) else {
             continue;
         };
         if !instance.is_active(instance.is_self_owned()) || !effect.has_tint() {
@@ -574,10 +597,10 @@ pub(crate) fn attach_effect_tint(
             continue;
         }
         if !effect.tint_cumulative {
-            if seen_types.contains(&instance.type_index) {
+            if seen_types.contains(&instance.type_index()) {
                 continue;
             }
-            seen_types.push(instance.type_index);
+            seen_types.push(instance.type_index());
             word |= effect.tint_color.map_or(0, rgb565_word);
             intensity += instance_intensity;
             continue;
@@ -589,7 +612,7 @@ pub(crate) fn attach_effect_tint(
         };
         if let Some(entry) = cumulative_tints
             .iter_mut()
-            .find(|entry| entry.0 == instance.type_index)
+            .find(|entry| entry.0 == instance.type_index())
         {
             entry.1 = [
                 entry.1[0].saturating_add(color[0]),
@@ -598,7 +621,7 @@ pub(crate) fn attach_effect_tint(
             ];
             entry.2 += effect.tint_intensity;
         } else {
-            cumulative_tints.push((instance.type_index, color, effect.tint_intensity));
+            cumulative_tints.push((instance.type_index(), color, effect.tint_intensity));
         }
     }
     for (_, color, intensity_sum) in cumulative_tints {
@@ -1454,10 +1477,7 @@ impl MatchLighting {
     /// precede ordinary event publication. Replay that pending prefix into a
     /// temporary copy of this owner, leaving live state and the queue alone.
     /// AnimSave4253B0 -> AbstractSave410320 retains FC in the raw object.
-    pub fn saved_at(
-        mut self,
-        sim: &Simulation,
-    ) -> (lighting::SavedCellLighting, Vec<(u64, i32)>) {
+    pub fn saved_at(mut self, sim: &Simulation) -> (lighting::SavedCellLighting, Vec<(u64, i32)>) {
         if let Some(terrain) = sim.resolved_terrain() {
             self.apply_events(terrain, sim.lighting_sources().pending());
         }
@@ -1678,12 +1698,7 @@ impl MatchLighting {
     /// the scenario lighting from the simulation, relight what differs, then
     /// follow the detail option. Match frames never call this
     /// ([`Self::after_pass`]).
-    pub fn refresh(
-        &mut self,
-        terrain: &ResolvedTerrainGrid,
-        sim: &Simulation,
-        detail_level: u32,
-    ) {
+    pub fn refresh(&mut self, terrain: &ResolvedTerrainGrid, sim: &Simulation, detail_level: u32) {
         self.retire_disposed_anims(sim);
         let (buildings, radiation) = source_maps(sim);
         let mut events = Vec::new();

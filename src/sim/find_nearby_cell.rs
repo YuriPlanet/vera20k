@@ -303,14 +303,20 @@ pub fn find_nearby_passable_cell_with_options(
     // Native re-projects every candidate in the final partition. With the
     // bridge-aware branch excluded, each projection is the same pure query
     // already run during collection, so reuse its classification. Its only
-    // side effect is the dummy coord: the last candidate whose projection
-    // missed leaves the same stamp the native final pass would.
+    // side effect is the shared-dummy coord: the last candidate whose
+    // projection missed leaves the same stamp the native final pass would.
     if let Some(last_miss) = candidates
         .iter()
         .rev()
         .find_map(|candidate| candidate.last_miss)
     {
-        stamp_missed_lookup(q, last_miss);
+        if let Some(cells) = q.native_cells {
+            cells.dummy().stamp_coord(last_miss.0, last_miss.1);
+        } else if let Some(terrain) = q.resolved_terrain {
+            terrain
+                .shared_cell_dummy()
+                .stamp_coord(last_miss.0, last_miss.1);
+        }
     }
     select_pool(
         &candidates,
@@ -563,17 +569,6 @@ fn nearby_terrain<'a>(q: &NearbyQuery<'a>) -> Option<&'a ResolvedTerrainGrid> {
     q.native_cells
         .map(|cells| cells.terrain())
         .or(q.resolved_terrain)
-}
-
-/// Leave the coordinate that a missed [`projection_cell_view`] lookup of `cell`
-/// leaves, on the same Dummy. A query with its own Dummy (one client's click in
-/// a network game) must not stamp the map's, which every peer shares.
-fn stamp_missed_lookup(q: &NearbyQuery<'_>, cell: (i32, i32)) {
-    if let Some(cells) = q.native_cells {
-        cells.dummy().stamp_coord(cell.0, cell.1);
-    } else if let Some(terrain) = q.resolved_terrain {
-        terrain.shared_cell_dummy().stamp_coord(cell.0, cell.1);
-    }
 }
 
 /// Sample the real cell's deck without adding a lookup that stamps the Dummy.
