@@ -18,7 +18,7 @@ pub(super) const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/input/ime.rs", 14),
     ("app/input_driver.rs", 15),
     ("app/lan_service_driver/cooperative.rs", 1),
-    ("app/lan_service_driver/lobby.rs", 3),
+    ("app/lan_service_driver/lobby.rs", 1),
     ("app/lan_service_driver/maps.rs", 4),
     ("app/lan_service_driver/mod.rs", 7),
     ("app/lan_service_driver/options.rs", 5),

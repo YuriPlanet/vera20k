@@ -1208,8 +1208,12 @@ fn receive(
                 now,
             )?;
         }
-        LanPayload::JoinConfirm => lobby::confirm_join(state, incoming.source, &message, now)?,
-        LanPayload::CancelJoin => lobby::cancel_join(state, incoming.source, &message)?,
+        LanPayload::JoinConfirm => {
+            lobby::join(state, incoming.source, &message, lobby::JoinPacket::Confirm { now })?
+        }
+        LanPayload::CancelJoin => {
+            lobby::join(state, incoming.source, &message, lobby::JoinPacket::Cancel)?
+        }
         LanPayload::JoinCanceled => {
             let proof = message
                 .session_proof()?
@@ -1314,7 +1318,7 @@ fn receive(
         }
         LanPayload::ParticipantDetails(fields) => {
             if state.frontend.network_setup_protocol.is_some() {
-                lobby::accept_participant(state, incoming.source, &message, fields)?;
+                lobby::join(state, incoming.source, &message, lobby::JoinPacket::Details(fields))?;
             } else {
                 let mut sounds = UiSounds::default();
                 setup_room::observe_participant(
