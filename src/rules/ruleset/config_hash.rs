@@ -9,6 +9,8 @@ use crate::util::native_x87::NativeF64Bits;
 
 use super::{RuleSet, default_fog_rate, default_shroud_rate};
 
+mod later_parts;
+
 impl RuleSet {
     /// Compatibility identity for processed rules plus the resolved animation,
     /// effect-frame, terrain-spawner frame, smudge-selection, projectile
@@ -18,11 +20,14 @@ impl RuleSet {
     /// slices and are not claimed by this hash yet. Replays and saves compare
     /// it across platforms, so it folds with the portable
     /// [`StateHasher`](crate::util::state_hasher::StateHasher).
+    ///
+    /// A new part is one entry at the end of `later_parts::LATER_PARTS`, not
+    /// a new fold here.
     pub fn simulation_config_hash(&self) -> u64 {
-        self.config_hash_parts().finish()
+        self.digest_with(later_parts::LATER_PARTS)
     }
 
-    /// The digest's parts, in the order they fold.
+    /// The digest's inline parts, in the order they fold.
     fn config_hash_parts(&self) -> crate::util::state_hasher::StateHasher {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
         // v34: Country starting-veterancy; optional extensions add domains below.

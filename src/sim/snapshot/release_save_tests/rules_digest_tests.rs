@@ -199,3 +199,25 @@ fn frozen_save_rules_keep_their_digest() {
         );
     });
 }
+
+/// Each later digest part names a layout of the save history, and the parts
+/// added under the current layout come last: a save of that layout may lack
+/// only those, and its check drops only those.
+#[test]
+fn later_digest_parts_name_saved_layouts_with_the_current_last() {
+    use crate::rules::ruleset::RuleSet;
+    use crate::sim::snapshot::migration::{CURRENT, lacking};
+
+    let mut current_seen = false;
+    for (tag, under) in RuleSet::later_digest_part_layouts() {
+        assert!(
+            under == CURRENT || lacking(under).is_some(),
+            "{tag}: {under:#010X} is no layout of the save history; name the newest one there"
+        );
+        assert!(
+            under == CURRENT || !current_seen,
+            "{tag}: added under an older layout than a part before it"
+        );
+        current_seen |= under == CURRENT;
+    }
+}
