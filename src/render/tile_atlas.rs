@@ -1561,11 +1561,13 @@ mod tests {
         let atlas = build_atlas(&device, &queue, &batch, &tiles);
         assert_eq!(atlas.mip_level_count(), MAX_MIP_LEVELS);
 
-        // Tile a 12x12 isometric diamond patch (safe interior around [270..510] x [120..240]).
+        // Tile a 32x32 isometric diamond patch so fractional zooms sweep across
+        // full subpixel vertex-snapping periods (e.g., 150px at zoom = 1/3.1).
+        // Safe interior covers world [630..1230] x [300..660] (600x360 world px).
         let mut instances = Vec::new();
-        for ry in 0..12i32 {
-            for rx in 0..12i32 {
-                let sx = (rx - ry) * 30 + 360;
+        for ry in 0..32i32 {
+            for rx in 0..32i32 {
+                let sx = (rx - ry) * 30 + 930;
                 let sy = (rx + ry) * 15;
                 instances.push(tile_instance(
                     &atlas,
@@ -1577,23 +1579,29 @@ mod tests {
             }
         }
 
-        // Test 200%, 100%, 75%, 50%, 25%, 12.5%, 6.25%, 3.125%, and ultra-deep 1.5625%
-        // (beyond max_lod), plus fractional camera scroll while zoomed out.
+        // Test 200%, 100%, power-of-two zoom-outs down to ultra-deep 1.5625%,
+        // plus non-power-of-two continuous wheel zooms and fractional scroll.
         for (zoom, world_origin) in [
-            (2.0f32, [270.0f32, 120.0]),
-            (1.0, [270.0, 120.0]),
-            (0.75, [270.35, 120.7]),
-            (0.5, [270.0, 120.0]),
-            (0.25, [270.4, 120.6]),
-            (0.125, [270.0, 120.0]),
-            (0.0625, [270.0, 120.0]),
-            (0.03125, [270.0, 120.0]),
-            (0.015625, [270.0, 120.0]),
+            (2.0f32, [660.0f32, 330.0]),
+            (1.0, [660.0, 330.0]),
+            (0.75, [660.35, 330.7]),
+            (1.0 / 1.35, [660.15, 330.9]),
+            (1.0 / 1.7, [660.25, 330.4]),
+            (0.5, [660.0, 330.0]),
+            (1.0 / 2.3, [660.4, 330.9]),
+            (95.0 / 240.0, [660.6, 330.9]),
+            (1.0 / 2.7, [660.1, 330.3]),
+            (1.0 / 3.1, [660.6, 330.9]),
+            (0.25, [660.4, 330.6]),
+            (0.125, [660.0, 330.0]),
+            (0.0625, [660.0, 330.0]),
+            (0.03125, [660.0, 330.0]),
+            (0.015625, [660.0, 330.0]),
         ] {
-            // World interior region fully covered by the 12x12 diamond patch:
-            // center is around world (390, 180), safe interior is [270..510] x [120..240].
-            let out_w = ((240.0 * zoom).floor() as u32).max(2);
-            let out_h = ((120.0 * zoom).floor() as u32).max(2);
+            let span_w = if zoom > 1.0 { 180.0 } else { 540.0 };
+            let span_h = if zoom > 1.0 { 90.0 } else { 300.0 };
+            let out_w = ((span_w * zoom).floor() as u32).max(2);
+            let out_h = ((span_h * zoom).floor() as u32).max(2);
             let pixels = render_tile_instances(
                 &device,
                 &queue,

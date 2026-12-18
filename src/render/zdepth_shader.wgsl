@@ -59,6 +59,7 @@ struct VertexOutput {
     @location(3) @interpolate(flat) z_adjust: f32,
     @location(4) @interpolate(flat) uv_origin: vec2f,
     @location(5) @interpolate(flat) uv_size: vec2f,
+    @location(6) @interpolate(flat) world_rect: vec4f,
     @location(11) @interpolate(flat) palette_light: vec4u,
 };
 
@@ -80,6 +81,9 @@ fn vs_main(
     // Snap the corners to whole world pixels, then scale by the zoom: each
     // world pixel is one zoom-sized block (docs/en/zoom-one-pass.md), the same
     // rounding as the other tactical blitters; at zoom 1 the plain rounding.
+    let origin_rel: vec2f = floor(instance.position - camera.camera_pos + vec2f(0.5, 0.5));
+    let corner_rel: vec2f = floor(instance.position + instance.size - camera.camera_pos
+        + vec2f(0.5, 0.5));
     let pixel_pos: vec2f = world_block_corner(instance.position + local * instance.size
         - camera.camera_pos);
 
@@ -95,6 +99,7 @@ fn vs_main(
     output.z_adjust = instance.z_adjust;
     output.uv_origin = instance.uv_origin;
     output.uv_size = instance.uv_size;
+    output.world_rect = vec4f(origin_rel, corner_rel - origin_rel);
     output.palette_light = instance.palette_light;
     return output;
 }
@@ -148,7 +153,20 @@ fn fs_main(input: VertexOutput) -> FragOutput {
     let tile_size_px = max(round(input.uv_size * depth_dims), vec2f(1.0));
     let tile_min_px = clamp(tile_origin_px, vec2f(0.0), depth_dims - vec2f(1.0));
     let tile_max_px = clamp(tile_origin_px + tile_size_px - vec2f(1.0), tile_min_px, depth_dims - vec2f(1.0));
-    let depth_texel = vec2i(clamp(input.uv * depth_dims, tile_min_px, tile_max_px));
+    // Derive 1:1 terrain texels from the fragment's shared world coordinate
+    // (`block_world`) so neighbouring diamond tiles always agree on the exact
+    // same integer world pixel instead of disagreeing across subpixel vertex
+    // snapping boundaries at fractional zooms.
+    let shared_world: vec2f = block_world(input.position.xy);
+    let local_world: vec2f = shared_world - input.world_rect.xy;
+    let world_span: vec2f = max(input.world_rect.zw, vec2f(1.0));
+    let is_one_to_one: bool = all(abs(world_span - tile_size_px) < vec2f(0.5));
+    let local_px: vec2f = select(
+        input.uv * depth_dims - tile_origin_px,
+        floor(shared_world) - input.world_rect.xy,
+        is_one_to_one,
+    );
+    let depth_texel = vec2i(clamp(tile_origin_px + local_px, tile_min_px, tile_max_px));
 
     var color: vec4f;
     if (page_size.x > depth_size.x) {
@@ -173,17 +191,26 @@ fn fs_main(input: VertexOutput) -> FragOutput {
         }
         let max_lod = zdepth_mip.x;
         if (camera.zoom < ZOOM_EXACT_MIN && max_lod > 0.0) {
-            let span = max(length(uv_dx * depth_dims), length(uv_dy * depth_dims));
+            let span = select(
+                max(length(uv_dx * depth_dims), length(uv_dy * depth_dims)),
+                1.0 / max(camera.zoom, 1e-6),
+                is_one_to_one,
+            );
+            let sample_uv = select(
+                input.uv,
+                (tile_origin_px + local_world) / depth_dims,
+                is_one_to_one,
+            );
             let lod = clamp(log2(max(span, 1e-6)), 0.0, max_lod);
             let l0 = floor(lod);
             let l1 = min(l0 + 1.0, max_lod);
             let blend = lod - l0;
-            let uv0 = clamp_tile_uv(input.uv, tile_origin_px, tile_size_px, depth_dims, l0);
+            let uv0 = clamp_tile_uv(sample_uv, tile_origin_px, tile_size_px, depth_dims, l0);
             // `t_mip` is Rgba8UnormSrgb, so hardware bilinear filtering and
             // the trilinear blend both execute in linear light.
             var lin = textureSampleLevel(t_mip, s_sprite, uv0, l0).rgb;
             if (blend > 0.0 && l1 > l0) {
-                let uv1 = clamp_tile_uv(input.uv, tile_origin_px, tile_size_px, depth_dims, l1);
+                let uv1 = clamp_tile_uv(sample_uv, tile_origin_px, tile_size_px, depth_dims, l1);
                 let lin1 = textureSampleLevel(t_mip, s_sprite, uv1, l1).rgb;
                 lin = mix(lin, lin1, blend);
             }
