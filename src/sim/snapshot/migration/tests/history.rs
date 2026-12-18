@@ -42,7 +42,9 @@ fn the_history_ends_at_the_layout_this_build_writes() {
          with every saved field and enum variant the change added:\n\n    \
          // What the new state is, and what an older save reads in its place.\n    \
          Writer {{\n        layout: {},\n        after: &[{}],\n        \
-         adds: &[Fields(\"Owner\", &[\"field\"])],\n    }},\n",
+         adds: &[Fields(\"Owner\", &[\"field\"])],\n    }},\n\n\
+         Then write the layout's frozen save as tools/save_compatibility/fixtures/README.md \
+         says.\n",
         spelled(saved),
         spelled(CURRENT),
     );

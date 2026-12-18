@@ -1024,6 +1024,9 @@ impl GameSnapshotHeader {
 #[cfg(all(test, tests_sim_snapshot))]
 mod tests;
 
+#[cfg(test)] // shared by test groups
+mod frozen_saves;
+
 // These files were written by the stock desktop release configurations.
 #[cfg(all(test, tests_release_save_tests, not(feature = "phobos")))]
 #[path = "snapshot/release_save_tests.rs"]

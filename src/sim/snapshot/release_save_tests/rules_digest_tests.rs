@@ -10,6 +10,9 @@ use crate::sim::snapshot::migration::{CONVERTED_RULES_HASH, migrate_named};
 
 use super::{fixture, fixture_owner, theater_assets};
 
+/// Each frozen save's digest when the pins were taken. A save frozen since
+/// then needs no row: the freeze command converts an older frozen save, which
+/// keeps that save's rules, so its digest is one pinned here.
 const PINNED_DIGESTS: &[(&str, u64)] = &[
     ("adaptive-commander", 0x0DA8B5E70B07A5AA),
     ("ai-building-queue", 0x0DA8B5E70B07A5AA),
@@ -124,22 +127,9 @@ const PINNED_DIGESTS: &[(&str, u64)] = &[
     ("wide-overlay-ids", 0x0DA8B5E70B07A5AA),
 ];
 
-/// Each frozen save's name, in name order.
-fn frozen_saves() -> Vec<String> {
-    let directory = crate::test_fixture::checkout_root().join("tools/save_compatibility/fixtures");
-    let mut names: Vec<String> = std::fs::read_dir(directory)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "sav"))
-        .map(|path| path.file_stem().unwrap().to_str().unwrap().to_owned())
-        .collect();
-    names.sort();
-    names
-}
-
 /// Every frozen save loads with either the converted-save digest or the one
 /// its own rules have now, so none needs an older digest recipe; and that
-/// digest stays as pinned.
+/// digest stays as pinned, or for a save without a row is one pinned.
 #[test]
 fn frozen_save_rules_keep_their_digest() {
     crate::test_fixture::on_game_stack(|| {
@@ -147,7 +137,7 @@ fn frozen_save_rules_keep_their_digest() {
         let assets = theater_assets(&directory);
         let owner = fixture_owner();
         let mut found = Vec::new();
-        for name in frozen_saves() {
+        for name in crate::sim::snapshot::frozen_saves::names() {
             // Some writers stored their saves compressed.
             let mut bytes = crate::sim::snapshot::storage::decode(&fixture(&name)).unwrap();
             if !GameSnapshot::read_metadata(&bytes).unwrap().is_compatible() {
@@ -189,12 +179,21 @@ fn frozen_save_rules_keep_their_digest() {
             .iter()
             .map(|(name, digest)| format!("    (\"{name}\", {digest:#018X}),\n"))
             .collect::<String>();
-        let expected = PINNED_DIGESTS
+        let pinned = |name: &str| {
+            PINNED_DIGESTS
+                .iter()
+                .find(|&&(pinned, _)| pinned == name)
+                .map(|&(_, digest)| digest)
+        };
+        let keeps_its_pin = |(name, digest): &(String, u64)| match pinned(name) {
+            Some(pin) => pin == *digest,
+            None => PINNED_DIGESTS.iter().any(|&(_, pin)| pin == *digest),
+        };
+        let every_pin_found = PINNED_DIGESTS
             .iter()
-            .map(|&(name, digest)| (name.to_owned(), digest))
-            .collect::<Vec<_>>();
+            .all(|&(pinned, _)| found.iter().any(|(name, _)| name == pinned));
         assert!(
-            found == expected,
+            every_pin_found && found.iter().all(keeps_its_pin),
             "a frozen save's rules digest moved; the digests now are:\n{table}"
         );
     });

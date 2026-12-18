@@ -1055,10 +1055,8 @@ fn firing_anim_object_converts_without_tracking() {
 #[test]
 fn firing_anim_tracking_survives_a_current_writer_save_round_trip() {
     crate::test_fixture::on_game_stack(|| {
-        let bytes = crate::test_fixture::bytes(
-            "tools/save_compatibility/fixtures/kratos-aircraft-pitch.sav",
-        )
-        .to_vec();
+        let (_, bytes) = crate::sim::snapshot::frozen_saves::of_layout(CURRENT)
+            .expect("the current writer's frozen player save");
         let mut snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
         let type_id = snapshot.sim.interner_mut_for_test().intern("G1");
         let weapon = snapshot.sim.interner_mut_for_test().intern("GUNP");
@@ -1153,10 +1151,8 @@ fn warhead_anim_counters_resume_with_zeroes_from_an_older_writer() {
 #[test]
 fn warhead_anim_counters_survive_a_current_writer_save_round_trip() {
     crate::test_fixture::on_game_stack(|| {
-        let bytes = crate::test_fixture::bytes(
-            "tools/save_compatibility/fixtures/kratos-aircraft-pitch.sav",
-        )
-        .to_vec();
+        let (_, bytes) = crate::sim::snapshot::frozen_saves::of_layout(CURRENT)
+            .expect("the current writer's frozen player save");
         let mut snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
         let entity_id = 9002;
         snapshot.sim.entities_mut_for_test().insert(
