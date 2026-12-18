@@ -12,3 +12,7 @@ fn fog_lifted_a(a: u32, strength: u32) -> u32 {
     let delta = i32(a) - 127;
     return u32(clamp(127 + delta * i32(strength) / 1000, 0, 255));
 }
+fn fog_lifted_a_f(a: f32, strength: u32) -> f32 {
+    if strength == 1000u { return a; }
+    return clamp(127.0 + (a - 127.0) * (f32(strength) / 1000.0), 0.0, 255.0);
+}

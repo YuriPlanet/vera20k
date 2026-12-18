@@ -1479,6 +1479,176 @@ fn voxel_zoom_out_filters_in_linear_light_with_house_ramps_and_no_bleed() {
     assert_eq!(below, BLUE, "below waterline must discard to backdrop");
 }
 
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn zoomed_out_continuous_lighting_removes_rgb565_banding_and_preserves_emissives() {
+    use super::palette_light::PaletteLight;
+
+    let gpu = Gpu::new();
+
+    // 1. Smooth 0..255 horizontal ramp through terrain, SHP, and voxel shaders
+    // with native PaletteLight:
+    // - At 100% zoom, RGB565 quantization limits a 256-pixel red ramp to <= 32
+    //   distinct red byte levels.
+    // - At 50% zoom, continuous float lighting removes RGB565 banding (> 100
+    //   distinct red levels across 128 pixels).
+    const RAMP_W: u32 = 256;
+    const RAMP_H: u32 = 4;
+    let mut ramp_rgba = Vec::with_capacity((RAMP_W * RAMP_H * 4) as usize);
+    let mut ramp_indices = Vec::with_capacity((RAMP_W * RAMP_H) as usize);
+    let mut ramp_pal = vec![0u8; 256 * 4];
+    for i in 0..256usize {
+        ramp_pal[i * 4..i * 4 + 4].copy_from_slice(&[i as u8, i as u8, i as u8, 255]);
+    }
+    for _y in 0..RAMP_H {
+        for x in 0..RAMP_W {
+            let v = x as u8;
+            ramp_rgba.extend_from_slice(&[v, v, v, 255]);
+            ramp_indices.push(v.max(1));
+        }
+    }
+    let neutral_light = PaletteLight::new([1000; 3], 53, 1000, false);
+
+    let make_ramp_layer = |shader: Shader| {
+        let mut layer = Layer::solid(shader, RED, 0.0);
+        layer.rgba = ramp_rgba.clone();
+        layer.indices = ramp_indices.clone();
+        layer.z_bytes = vec![0; (RAMP_W * RAMP_H) as usize];
+        layer.source_size = [RAMP_W, RAMP_H];
+        layer.instance.size = [RAMP_W as f32, RAMP_H as f32];
+        layer.instance.palette_light = neutral_light;
+        if matches!(shader, Shader::SpriteWrite) {
+            layer.palette_rows = Some(ramp_pal.clone());
+            layer.instance.source_palette = 1;
+        } else if matches!(shader, Shader::Voxel) {
+            layer.palette_override = Some(ramp_pal.clone());
+        }
+        layer
+    };
+
+    for shader in [Shader::Terrain, Shader::SpriteWrite, Shader::Voxel] {
+        let out_100 = gpu.render_sized_zoom(&[make_ramp_layer(shader)], [RAMP_W, RAMP_H], 1.0);
+        let distinct_100: std::collections::HashSet<u8> =
+            out_100[RAMP_W as usize..2 * RAMP_W as usize]
+                .iter()
+                .map(|p| p[0])
+                .collect();
+        assert!(
+            distinct_100.len() <= 32,
+            "{shader:?} 100% zoom must retain RGB565 quantization (got {} red levels)",
+            distinct_100.len()
+        );
+
+        let out_50 =
+            gpu.render_sized_zoom(&[make_ramp_layer(shader)], [RAMP_W / 2, RAMP_H / 2], 0.5);
+        let distinct_50: std::collections::HashSet<u8> =
+            out_50[0..(RAMP_W / 2) as usize].iter().map(|p| p[0]).collect();
+        assert!(
+            distinct_50.len() >= 100,
+            "{shader:?} 50% zoom must be band-free (got only {} red levels)",
+            distinct_50.len()
+        );
+    }
+
+    // 2. Footprint-aware full-bright (indices 240..=254) preservation on a
+    // night-lit building (SHP) and unit (Voxel): alternating glowing yellow
+    // window (index 244, RGB 255,255,0) and dark brick (index 33, RGB 100,100,100)
+    // under dark blue-tinted night ambient ([300, 300, 450], color_scheme = true).
+    // Without per-tap emissive separation, zoomed-out pixels strobe between
+    // all-bright and all-dark depending on whether the center pixel lands on
+    // index 244 or 33.
+    const SIDE_E: u32 = 32;
+    const BRICK_IDX: u8 = 33;
+    const WINDOW_IDX: u8 = 244;
+    let mut pal = vec![0u8; 256 * 4];
+    pal[usize::from(BRICK_IDX) * 4..usize::from(BRICK_IDX) * 4 + 4]
+        .copy_from_slice(&[100, 100, 100, 255]);
+    pal[usize::from(WINDOW_IDX) * 4..usize::from(WINDOW_IDX) * 4 + 4]
+        .copy_from_slice(&[255, 255, 0, 255]);
+    let mut checker = vec![0u8; (SIDE_E * SIDE_E) as usize];
+    for y in 0..SIDE_E {
+        for x in 0..SIDE_E {
+            checker[(y * SIDE_E + x) as usize] =
+                if (x + y) % 2 == 0 { BRICK_IDX } else { WINDOW_IDX };
+        }
+    }
+
+    let night_scheme = PaletteLight::new([300, 300, 450], 53, 1000, true);
+    let night_plain = PaletteLight::new([300, 300, 450], 53, 1000, false);
+
+    // Expected 50/50 linear mix of full-bright yellow (1,1,0) and night-lit
+    // brick (100/255 * [0.3, 0.3, 0.45]):
+    //   lin_norm = srgb_decode([0.1176, 0.1176, 0.1765]) ≈ [0.013, 0.013, 0.026]
+    //   lin_fb   = [1.0, 1.0, 0.0]
+    //   mix 50%  ≈ [0.506, 0.506, 0.013] -> srgb_encode ≈ [189, 189, 30].
+    for shader in [Shader::SpriteWrite, Shader::Voxel] {
+        let make_emissive = |pl: PaletteLight| {
+            let mut layer = Layer::solid(shader, RED, 0.0);
+            layer.indices = checker.clone();
+            layer.z_bytes = vec![0; (SIDE_E * SIDE_E) as usize];
+            layer.source_size = [SIDE_E, SIDE_E];
+            layer.instance.size = [SIDE_E as f32, SIDE_E as f32];
+            layer.instance.palette_light = pl;
+            if matches!(shader, Shader::SpriteWrite) {
+                layer.palette_rows = Some(pal.clone());
+                layer.instance.source_palette = 1;
+            } else {
+                layer.palette_override = Some(pal.clone());
+            }
+            layer
+        };
+
+        // At 100% zoom, window stays full-bright yellow and brick stays dark night grey.
+        let at_100 = gpu.render_sized_zoom(&[make_emissive(night_scheme)], [SIDE_E, SIDE_E], 1.0);
+        let brick_100 = at_100[0];
+        let win_100 = at_100[1];
+        assert!(brick_100[0] < 45 && brick_100[1] < 45, "{shader:?} 100% brick {brick_100:?}");
+        assert!(win_100[0] >= 248 && win_100[1] >= 248 && win_100[2] == 0, "{shader:?} 100% win {win_100:?}");
+
+        // Below 100% zoom (50%, 25%, 12.5%), every pixel converges steadily to
+        // the exact 50/50 linear mix (~[189, 189, 30]) with zero strobing.
+        for (zoom, out_size) in [
+            (0.5_f32, [SIDE_E / 2, SIDE_E / 2]),
+            (0.25_f32, [SIDE_E / 4, SIDE_E / 4]),
+            (0.125_f32, [SIDE_E / 8, SIDE_E / 8]),
+        ] {
+            let drawn =
+                gpu.render_sized_zoom(&[make_emissive(night_scheme)], out_size, zoom);
+            for y in 0..out_size[1] {
+                for x in 0..out_size[0] {
+                    let px = drawn[(y * out_size[0] + x) as usize];
+                    assert!(
+                        (182..=196).contains(&px[0])
+                            && (182..=196).contains(&px[1])
+                            && (22..=40).contains(&px[2]),
+                        "{shader:?} color_scheme zoom {zoom} expected steady emissive mix ~[189,189,30] at ({x},{y}), got {px:?}"
+                    );
+                }
+            }
+        }
+
+        // Without color_scheme (`false`), index 244 is NOT full-bright: the
+        // night tint dims yellow too (R/G drop well below 100 at 50% zoom).
+        let plain_50 =
+            gpu.render_sized_zoom(&[make_emissive(night_plain)], [SIDE_E / 2, SIDE_E / 2], 0.5);
+        let px = plain_50[(4 * (SIDE_E / 2) + 4) as usize];
+        assert!(
+            px[0] < 75 && px[1] < 75,
+            "{shader:?} non-color_scheme zoom 0.5 must darken index 244, got {px:?}"
+        );
+
+        // Colour-word OR tint (e.g. Iron Curtain/berserk) stays on exact packed path below 100%.
+        let tinted = night_scheme.with_colour_word(0xF800); // full red OR bits
+        let tinted_50 =
+            gpu.render_sized_zoom(&[make_emissive(tinted)], [SIDE_E / 2, SIDE_E / 2], 0.5);
+        let tpx = tinted_50[(4 * (SIDE_E / 2) + 4) as usize];
+        assert!(
+            tpx[0] >= 248,
+            "{shader:?} colour-word OR below 100% must preserve full red, got {tpx:?}"
+        );
+    }
+}
+
 /// Offscreen consumer seam for app-layer tests of production lighting inputs.
 /// Uses the ordinary terrain WGSL and real TMP pixels; no CPU color substitute.
 pub fn render_terrain_lighting_probe(

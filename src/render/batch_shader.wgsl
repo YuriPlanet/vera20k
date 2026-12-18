@@ -164,7 +164,7 @@ fn apply_fx(color: vec4f, _flags: u32, params: vec4f) -> vec4f {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4f {
-    return shade(input, tactical_a_at(input.position.xy));
+    return shade_lit(input, false);
 }
 
 // Health strips are made of many tiny adjacent sprites. Average the actual
@@ -231,7 +231,64 @@ fn fs_frame(input: VertexOutput) -> @location(0) vec4f {
 // palette row. The line strokes draw through `surface_strokes.wgsl`.
 @fragment
 fn fs_surface_store(input: VertexOutput) -> @location(0) vec4f {
-    return shade(input, 127u);
+    return shade_lit(input, true);
+}
+
+fn shade_lit(input: VertexOutput, neutral_a: bool) -> vec4f {
+    let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
+    let light = opaque_palette(input.palette_light, input.alpha, input.fx_flags);
+    let split_emissive =
+        (light.y >> 31u) != 0u && (is_smooth_light(light) || !palette_has_colour_word(light));
+    let src = sampled_source_lit_rect(
+        input.uv,
+        input.source_rect,
+        index,
+        input.source_palette,
+        split_emissive,
+    );
+    if (src.color.a < 0.01) {
+        discard;
+    }
+    let out_alpha = src.color.a * input.alpha;
+    let final_light = opaque_palette(input.palette_light, out_alpha, input.fx_flags);
+    var lit: vec3f;
+    if neutral_a {
+        if camera.zoom < LIGHT_ZOOM_EXACT_MIN {
+            lit = resolve_world_palette_zoom_out(
+                src.color.rgb,
+                src.emissive,
+                src.emissive_weight,
+                input.tint,
+                final_light,
+                index,
+                127.0,
+                input.position.xy,
+                0.0,
+            );
+        } else {
+            lit = resolve_palette_smooth(
+                src.color.rgb,
+                input.tint,
+                final_light,
+                index,
+                127u,
+                input.position.xy,
+                0.0,
+            );
+        }
+    } else {
+        lit = resolve_world_palette(
+            src.color.rgb,
+            src.emissive,
+            src.emissive_weight,
+            input.tint,
+            final_light,
+            index,
+            input.position.xy,
+            0.0,
+        );
+    }
+    return apply_fx(vec4f(lit, out_alpha), input.fx_flags, input.fx_params);
 }
 
 fn shade(input: VertexOutput, a: u32) -> vec4f {

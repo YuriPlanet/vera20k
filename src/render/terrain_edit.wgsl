@@ -57,8 +57,25 @@ fn admitted_pixel(input: VertexOutput) -> AdmittedPixel {
 }
 
 fn body_color(input: VertexOutput, index: u32) -> vec3f {
-    let color = source_color_rect(input.uv, input.source_rect, index, input.source_palette);
-    return resolve_palette_smooth(color.rgb, input.tint, input.palette_light, index, tactical_a_at(input.position.xy), input.position.xy, 0.0);
+    let split_emissive = (input.palette_light.y >> 31u) != 0u
+        && (is_smooth_light(input.palette_light) || !palette_has_colour_word(input.palette_light));
+    let src = source_lit_rect(
+        input.uv,
+        input.source_rect,
+        index,
+        input.source_palette,
+        split_emissive,
+    );
+    return resolve_world_palette(
+        src.color.rgb,
+        src.emissive,
+        src.emissive_weight,
+        input.tint,
+        input.palette_light,
+        index,
+        input.position.xy,
+        0.0,
+    );
 }
 
 // The RGB565 word a read-only body leaf (00494B60/00497FD0) stores for `color`,
