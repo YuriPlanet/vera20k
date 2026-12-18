@@ -13,10 +13,7 @@ use crate::util::state_hasher::FrameHasher;
 /// raw latch/state dword, and signed timer dword is folded explicitly in the
 /// snapshot schema order. Current compatibility projections remain ordinary
 /// named writers until the production authority crosswalk is complete.
-fn hash_mission_com(
-    mission: &crate::sim::mission::MissionCom,
-    hasher: &mut impl Hasher,
-) {
+fn hash_mission_com(mission: &crate::sim::mission::MissionCom, hasher: &mut impl Hasher) {
     mission.current().raw().hash(hasher);
     mission.suspended().raw().hash(hasher);
     mission.queued().raw().hash(hasher);
@@ -96,6 +93,7 @@ fn hash_mission_leaf(leaf: &crate::sim::mission::MissionLeafState, hasher: &mut 
 pub(super) fn hash_entity(
     entity: &GameEntity,
     hot: crate::sim::entity_store::HotRow,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -771,7 +769,7 @@ pub(super) fn hash_entity(
     if entity.cloak_attached() {
         b"ares-attached-stealth-v1".hash(hasher);
     }
-    if let Some(cloak) = entity.cloak() {
+    if let Some(cloak) = cloak {
         1u8.hash(hasher);
         cloak.state().hash(hasher);
         cloak.depth().hash(hasher);

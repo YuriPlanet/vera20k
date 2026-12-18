@@ -453,24 +453,30 @@ mod tests {
             hold[0].as_i64().unwrap() as u32,
             hold[1].as_i64().unwrap() as u32,
         ));
-        gate_hot.mission_mut_for_test().apply_test_fixture(MissionTestFixture {
-            current: MissionId::from_raw(input["current"].as_i64().unwrap_or(24) as i32),
-            suspended: MissionId::NONE,
-            queued: MissionId::from_raw(input["queue"].as_i64().unwrap_or(-1) as i32),
-            movement_bypass_latch: 0,
-            handler_state: input["status"].as_u64().unwrap() as u32,
-            mission_start_frame: frame,
-            ai_counter: 0,
-            dispatch_timer: MissionDispatchTimer::from_raw(frame as i32, 0),
-        });
+        gate_hot
+            .mission_mut_for_test()
+            .apply_test_fixture(MissionTestFixture {
+                current: MissionId::from_raw(input["current"].as_i64().unwrap_or(24) as i32),
+                suspended: MissionId::NONE,
+                queued: MissionId::from_raw(input["queue"].as_i64().unwrap_or(-1) as i32),
+                movement_bypass_latch: 0,
+                handler_state: input["status"].as_u64().unwrap() as u32,
+                mission_start_frame: frame,
+                ai_counter: 0,
+                dispatch_timer: MissionDispatchTimer::from_raw(frame as i32, 0),
+            });
         gate.mission_leaf
             .set_building_ready_latch(input["ready"].as_u64().unwrap_or(0) as u8);
         // The native fixture supplies an already admitted cell-list object;
         // class construction/reveal is outside this comparison boundary.
         let gate_id = sim.substrate.entities.insert_pair((gate, gate_hot));
         let gate_status = sim.substrate.entities.status_mut_for_test(gate_id).unwrap();
-        gate_status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-        gate_status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+        gate_status
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        gate_status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
         gate_status.set_in_playfield_for_test(true);
         let mover_type = sim.interner.intern("MTNK");
         sim.substrate
@@ -780,9 +786,13 @@ mod tests {
             // GameSnapshot serializes this entity through EntityStore's
             // GameEntityWireRef/GameEntityWire adapter. This focused wire
             // check deliberately excludes load's process RNG reset/caches.
-            let wire = crate::sim::game_entity::GameEntityWireRef::from_parts(entity, hot);
+            let wire = crate::sim::game_entity::GameEntityWireRef::from_parts(
+                entity,
+                hot,
+                sim.substrate.entities.cloak(GATE),
+            );
             let bytes = crate::util::save_codec::serialize(&wire).unwrap();
-            let (restored, restored_hot) = crate::util::save_codec::deserialize::<
+            let (restored, restored_hot, _) = crate::util::save_codec::deserialize::<
                 crate::sim::game_entity::GameEntityWire,
             >(&bytes)
             .unwrap()
@@ -1035,16 +1045,18 @@ mod tests {
             false,
             100,
         );
-        gate_hot.mission_mut_for_test().apply_test_fixture(MissionTestFixture {
-            current: MissionId::from_known(MissionType::Open),
-            suspended: MissionId::NONE,
-            queued: MissionId::NONE,
-            movement_bypass_latch: 0,
-            handler_state: 0,
-            mission_start_frame: 100,
-            ai_counter: 0,
-            dispatch_timer: MissionDispatchTimer::from_raw(100, 0),
-        });
+        gate_hot
+            .mission_mut_for_test()
+            .apply_test_fixture(MissionTestFixture {
+                current: MissionId::from_known(MissionType::Open),
+                suspended: MissionId::NONE,
+                queued: MissionId::NONE,
+                movement_bypass_latch: 0,
+                handler_state: 0,
+                mission_start_frame: 100,
+                ai_counter: 0,
+                dispatch_timer: MissionDispatchTimer::from_raw(100, 0),
+            });
         sim.substrate.entities.insert_pair((gate, gate_hot));
         let played = |sim: &mut Simulation| {
             sim.sound_events

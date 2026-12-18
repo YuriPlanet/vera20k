@@ -70,7 +70,12 @@ fn fixture() -> (Simulation, RuleSet) {
         (ODD, "ODD", EntityCategory::Unit, LocomotorKind::Drive),
         (GI, "GI", EntityCategory::Infantry, LocomotorKind::Walk),
         (TANK, "TANK", EntityCategory::Unit, LocomotorKind::Drive),
-        (CRUSHER, "CRUSHER", EntityCategory::Unit, LocomotorKind::Drive),
+        (
+            CRUSHER,
+            "CRUSHER",
+            EntityCategory::Unit,
+            LocomotorKind::Drive,
+        ),
         (OMNI, "OMNI", EntityCategory::Unit, LocomotorKind::Drive),
         (RAM, "RAM", EntityCategory::Unit, LocomotorKind::Drive),
     ] {
@@ -247,11 +252,22 @@ fn stand(
     );
 }
 
-/// Fully cloaked.
-fn cloaked(object: &mut GameEntity) {
+/// Fully cloaked cloak runtime.
+fn fully_cloaked_runtime() -> CloakRuntime {
     let mut cloak = CloakRuntime::new(0);
     cloak.set_state_for_test(2);
-    object.set_cloak_for_test(Some(Box::new(cloak)));
+    cloak
+}
+
+fn cloak_object(sim: &mut Simulation, id: u64) {
+    sim.substrate
+        .entities
+        .set_cloak_for_test(id, Some(fully_cloaked_runtime()));
+}
+
+fn stand_cloaked(sim: &mut Simulation, id: u64, name: &str, house: &str, category: EntityCategory) {
+    stand(sim, id, name, house, category, |_| {});
+    cloak_object(sim, id);
 }
 
 /// Disguised.
@@ -962,7 +978,7 @@ fn a_walked_list_of_several_objects_answers_as_the_full_body() {
         &|sim| {
             stand(sim, 100, "ENGINEER", "Russians", infantry, |_| {});
             stand(sim, 101, "TANK", "Russians", unit, |_| {});
-            stand(sim, 102, "GI", "Russians", infantry, cloaked);
+            stand_cloaked(sim, 102, "GI", "Russians", infantry);
         },
         &[],
     );
@@ -1065,7 +1081,7 @@ fn every_mover_checks_the_same_occupants_with_its_own_rules() {
         [seven, five, seven, five, five, zero, seven],
     );
     priced_as(
-        &|sim| stand(sim, 100, "GI", "Russians", infantry, cloaked),
+        &|sim| stand_cloaked(sim, 100, "GI", "Russians", infantry),
         [one; 7],
     );
     priced_as(
@@ -1089,7 +1105,8 @@ fn every_mover_checks_the_same_occupants_with_its_own_rules() {
     );
     priced_as(
         &|sim| {
-            enemy(sim, 100, cloaked);
+            enemy(sim, 100, |_| {});
+            cloak_object(sim, 100);
             reserve(sim, 0x1c);
         },
         [seven, five, one, one, one, one, one],
@@ -1107,7 +1124,7 @@ fn every_mover_checks_the_same_occupants_with_its_own_rules() {
         &|sim| {
             enemy(sim, 100, |_| {});
             enemy(sim, 101, crushable);
-            stand(sim, 102, "TANK", "Russians", unit, cloaked);
+            stand_cloaked(sim, 102, "TANK", "Russians", unit);
         },
         [seven, one, seven, five, five, one, seven],
     );
@@ -1195,9 +1212,16 @@ fn occupied_steps_match_full_entry_for_missions_tubes_and_obstructions() {
     sync(&mut facts, &mut sim);
     for id in [TANK, GI] {
         let (kept, full) = admitted(&sim, &rules, &facts, id, args);
-        assert_eq!(kept, full, "AreaGuard without entity archive target for mover {id}");
+        assert_eq!(
+            kept, full,
+            "AreaGuard without entity archive target for mover {id}"
+        );
         let (fast, _) = step_through(&sim, &rules, &facts, id, TARGET, args);
-        assert_eq!(fast.map(Ok), Some(full), "AreaGuard without entity archive target uses plain path");
+        assert_eq!(
+            fast.map(Ok),
+            Some(full),
+            "AreaGuard without entity archive target uses plain path"
+        );
     }
     set_mission(&mut sim, TANK, MissionType::AreaGuard, Some(100), None);
     set_mission(&mut sim, GI, MissionType::AreaGuard, Some(100), None);
@@ -1242,7 +1266,11 @@ fn occupied_steps_match_full_entry_for_missions_tubes_and_obstructions() {
         .set_nav_com_for_test(None);
     sync(&mut facts, &mut sim);
     let (kept, full) = admitted(&sim, &rules, &facts, TANK, args);
-    assert_eq!(kept, Ok(6), "stopped friendly unit must switch price from 2 to 6");
+    assert_eq!(
+        kept,
+        Ok(6),
+        "stopped friendly unit must switch price from 2 to 6"
+    );
     assert_eq!(kept, full);
 
     // A map with a tube elsewhere still lets flat non-tube cells take the plain occupied path.
@@ -1252,7 +1280,11 @@ fn occupied_steps_match_full_entry_for_missions_tubes_and_obstructions() {
         let (kept, full) = admitted(&sim, &rules, &facts, id, args);
         assert_eq!(kept, full, "mover {id} on map with distant tube");
         let (fast, _) = step_through(&sim, &rules, &facts, id, TARGET, args);
-        assert_eq!(fast.map(Ok), Some(full), "distant tube must not disable plain occupied entry");
+        assert_eq!(
+            fast.map(Ok),
+            Some(full),
+            "distant tube must not disable plain occupied entry"
+        );
     }
 
     // The ground shortcut must leave a structure to the full check.

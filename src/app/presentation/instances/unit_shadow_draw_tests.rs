@@ -54,7 +54,6 @@ fn jumpjet_unit_shadow_admission_matches_original_gates_across_bands() {
         entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Jumpjet));
         let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
         cloak.set_state_for_test(row["input"]["cloak"].as_i64().unwrap_or(0) as i32);
-        entity.set_cloak_for_test(Some(Box::new(cloak)));
         if row["input"]["sinking"].as_bool().unwrap_or(false) {
             continue;
         }
@@ -65,7 +64,7 @@ fn jumpjet_unit_shadow_admission_matches_original_gates_across_bands() {
         ] {
             assert_eq!(
                 unit_shadow_admitted(
-                    &ObjectRecord::of_test(&entity),
+                    &ObjectRecord::of_test_with_cloak(&entity, Some(cloak)),
                     row["input"]["no_shadow"].as_bool().unwrap_or(false),
                     band
                 ),

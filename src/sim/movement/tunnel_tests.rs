@@ -101,10 +101,7 @@ fn long_trip_digs_travels_underground_and_surfaces() {
                 sim.map.resolved_terrain.as_ref(),
             );
             assert_eq!(location.z, TUNNEL_DEPTH_Z);
-            assert!(
-                !status.cell_marked(),
-                "underground leaves the cell"
-            );
+            assert!(!status.cell_marked(), "underground leaves the cell");
             assert_eq!(
                 crate::sim::world::entity_layer(
                     entity,
@@ -238,8 +235,26 @@ fn underground_digger_is_ripple_on_screen_and_hidden_to_sensors() {
         true, false, false, false, false, false,
     );
     let sensor = crate::sim::cloak_disguise::VisualCharacterQuery::sensor(true, false, false);
-    assert_eq!(entity.visual_character(0, false, false, screen), 4);
-    assert_eq!(entity.visual_character(0, false, false, sensor), 5);
+    assert_eq!(
+        entity.visual_character(
+            sim.substrate.entities.cloak(DIGGER),
+            0,
+            false,
+            false,
+            screen
+        ),
+        4
+    );
+    assert_eq!(
+        entity.visual_character(
+            sim.substrate.entities.cloak(DIGGER),
+            0,
+            false,
+            false,
+            sensor
+        ),
+        5
+    );
     assert_eq!(
         entity.movement_layer_or_ground(),
         MovementLayer::Underground

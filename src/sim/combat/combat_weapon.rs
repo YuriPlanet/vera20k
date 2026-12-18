@@ -923,10 +923,16 @@ pub(super) fn fixed_weapon_index_for_target(
         return Some(index);
     }
     let secondary = get_weapon(attacker_entity, attacker_obj, 1, entities, rules, interner);
-    let primary = secondary.and_then(|_| {
-        get_weapon(attacker_entity, attacker_obj, 0, entities, rules, interner)
-    });
-    fixed_weapon_index_with_slots(rules, attacker_obj, attacker, has_target, primary, secondary)
+    let primary = secondary
+        .and_then(|_| get_weapon(attacker_entity, attacker_obj, 0, entities, rules, interner));
+    fixed_weapon_index_with_slots(
+        rules,
+        attacker_obj,
+        attacker,
+        has_target,
+        primary,
+        secondary,
+    )
 }
 
 /// Weapon-slot selection with the class overrides that run BEFORE the base
@@ -1379,6 +1385,7 @@ pub(crate) fn attacker_facts_with_effective_mission(
 #[inline]
 pub(crate) fn techno_target_facts<'a>(
     target: &'a GameEntity,
+    target_cloak: Option<&'a crate::sim::cloak_disguise::CloakRuntime>,
     target_status: crate::sim::entity_store::HotStatus,
     target_obj: &'a ObjectType,
     terrain: Option<&'a ResolvedTerrainGrid>,
@@ -1403,7 +1410,7 @@ pub(crate) fn techno_target_facts<'a>(
         },
         on_bridge: target_status.on_bridge(),
         cell_land_type,
-        submerged: target.has_attachments() && target.cloak().is_some_and(|cloak| cloak.state() != 0),
+        submerged: target_cloak.is_some_and(|cloak| cloak.state() != 0),
         is_ally,
         webbable: target.category() == EntityCategory::Infantry
             && !target_obj.is_web_immune
@@ -1673,6 +1680,7 @@ fn select_weapon_index_against_in_query_resolved(
                 let target_status = entities.status(target_id).unwrap_or_default();
                 let mut facts = techno_target_facts(
                     target_entity,
+                    entities.cloak(target_id),
                     target_status,
                     target_obj,
                     terrain,

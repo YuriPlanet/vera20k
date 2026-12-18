@@ -68,8 +68,7 @@ struct RoutineArena {
 fn build_arena(rules: &RuleSet) -> RoutineArena {
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 0x43, 64);
     let neutral_id = sim.interner_mut_for_test().intern("Neutral");
-    let mut neutral =
-        crate::sim::house_state::HouseState::new(neutral_id, 0, None, false, 0, 10);
+    let mut neutral = crate::sim::house_state::HouseState::new(neutral_id, 0, None, false, 0, 10);
     neutral.set_multiplay_passive_for_test(true);
     sim.houses_mut_for_test().register(neutral);
     intern_rule_type_ids(sim.interner_mut_for_test(), rules);
@@ -170,8 +169,14 @@ fn has_kind_and_name_lookup_expose_attach_and_detach_routine() {
     assert!(host.has_kind(TABLE_ACTION, DETACH_ROUTINE));
     assert_eq!(action_kind_id("AttachRoutine"), Some(ATTACH_ROUTINE));
     assert_eq!(action_kind_id("DetachRoutine"), Some(DETACH_ROUTINE));
-    assert_eq!(action_kind_name(ATTACH_ROUTINE), Some(Some("AttachRoutine")));
-    assert_eq!(action_kind_name(DETACH_ROUTINE), Some(Some("DetachRoutine")));
+    assert_eq!(
+        action_kind_name(ATTACH_ROUTINE),
+        Some(Some("AttachRoutine"))
+    );
+    assert_eq!(
+        action_kind_name(DETACH_ROUTINE),
+        Some(Some("DetachRoutine"))
+    );
 }
 
 #[test]
@@ -250,7 +255,10 @@ fn attach_routine_steps_kite_respects_min_range_skips_air_and_detaches_cleanly()
             .map(|r| r.phase.stage),
         Some(RoutineStage::Withdraw)
     );
-    assert_eq!(mission_of(&arena.sim, arena.ru_arty), Some(MissionType::Move));
+    assert_eq!(
+        mission_of(&arena.sim, arena.ru_arty),
+        Some(MissionType::Move)
+    );
     let _ = close_enemy;
 
     // Ground-only tank (AG=yes, AA=no) ignores an airborne enemy aircraft overhead.
@@ -777,9 +785,10 @@ fn attached_routine_respects_cloak_disguise_and_state_hash_neutrality() {
     for id in [arena.us_tank, arena.us_tank2] {
         let mut cloak = CloakRuntime::new(0);
         cloak.set_state_for_test(2);
-        if let Some(ent) = arena.sim.entity_mut_for_test(id) {
-            ent.install_cloak(Some(Box::new(cloak)));
-        }
+        arena
+            .sim
+            .entities_mut_for_test()
+            .install_cloak_record(id, cloak);
     }
 
     let (_, status) = call_action(
@@ -911,7 +920,10 @@ fn spy_approach_neutral_capture_air_split_and_retreat_end_to_end() {
     .unwrap();
     assert_eq!(status, Status::Ok);
     step_routines(&mut arena.sim, &rules, 1);
-    assert_eq!(mission_of(&arena.sim, arena.ru_engi), Some(MissionType::Capture));
+    assert_eq!(
+        mission_of(&arena.sim, arena.ru_engi),
+        Some(MissionType::Capture)
+    );
 
     // 2. Spawning an armed enemy tank within standoff forces Avoid -> Move away (H3).
     let _patrol = arena
@@ -930,7 +942,10 @@ fn spy_approach_neutral_capture_air_split_and_retreat_end_to_end() {
             .map(|r| r.phase.stage),
         Some(RoutineStage::Avoid)
     );
-    assert_eq!(mission_of(&arena.sim, arena.ru_engi), Some(MissionType::Move));
+    assert_eq!(
+        mission_of(&arena.sim, arena.ru_engi),
+        Some(MissionType::Move)
+    );
 
     // 3. AirSplit on two jets splits fire across two distinct enemy tanks (M6).
     for jet in [arena.ru_jet, arena.ru_jet2] {
@@ -954,7 +969,10 @@ fn spy_approach_neutral_capture_air_split_and_retreat_end_to_end() {
     let t1 = arena.sim.entities().attack_target_of(arena.ru_jet);
     let t2 = arena.sim.entities().attack_target_of(arena.ru_jet2);
     assert!(t1.is_some() && t2.is_some());
-    assert_ne!(t1, t2, "AirSplit must spread two aircraft across distinct targets");
+    assert_ne!(
+        t1, t2,
+        "AirSplit must spread two aircraft across distinct targets"
+    );
 
     // 4. Unconditional Retreat (arg = -1) pulls a healthy unit to its rally post (L4).
     let (_, status) = call_action(
@@ -974,5 +992,8 @@ fn spy_approach_neutral_capture_air_split_and_retreat_end_to_end() {
     .unwrap();
     assert_eq!(status, Status::Ok);
     step_routines(&mut arena.sim, &rules, 1);
-    assert_eq!(mission_of(&arena.sim, arena.ru_tank), Some(MissionType::Move));
+    assert_eq!(
+        mission_of(&arena.sim, arena.ru_tank),
+        Some(MissionType::Move)
+    );
 }

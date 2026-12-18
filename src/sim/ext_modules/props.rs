@@ -346,7 +346,11 @@ impl Reader<'_> {
                 entity.category() == EntityCategory::Structure && entity.in_construction_bstate(),
             ),
             "Parasite" => entity.parasite().eater().map_or(0, |eater| eater as i64),
-            "Cloaked" => i64::from(entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())),
+            "Cloaked" => i64::from(
+                self.entities
+                    .cloak(id)
+                    .is_some_and(|cloak| cloak.is_fully_cloaked()),
+            ),
             "NearbyEnemyCount" => self.nearby_enemy_count(entity, |other, _| Some(other.owner())),
             "TargetInRange" | "CanFireAtTarget" => match self.entities.attack_target_of(id) {
                 None => 0,
@@ -591,6 +595,7 @@ impl Reader<'_> {
                     self.resolved_terrain,
                     self.rules,
                     entity,
+                    self.entities.cloak(entity.stable_id()),
                     status,
                     viewer,
                 )),

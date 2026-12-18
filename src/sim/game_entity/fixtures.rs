@@ -242,27 +242,6 @@ impl GameEntity {
         legacy_spawn_wire::seed(self.stable_id, manager);
     }
 
-    pub fn take_cloak_for_test(&mut self) -> Option<Box<CloakRuntime>> {
-        let _ = self.note_names();
-        self.attachments.as_mut()?.cloak.take()
-    }
-
-    pub fn set_cloak_for_test(&mut self, cloak: Option<Box<CloakRuntime>>) {
-        self.install_cloak(cloak);
-    }
-
-    pub fn cloak_mut_for_test(&mut self) -> Option<&mut CloakRuntime> {
-        let _ = self.note_names();
-        self.attachments.as_mut()?.cloak.as_deref_mut()
-    }
-
-    pub fn cloak_or_insert_for_test(&mut self, current_frame: i32) -> &mut CloakRuntime {
-        let _ = self.note_names();
-        self.attachments_mut()
-            .cloak
-            .get_or_insert_with(|| Box::new(CloakRuntime::new(current_frame)))
-    }
-
     /// Install a fixture's model kind.
     pub fn set_is_voxel_for_test(&mut self, is_voxel: bool) {
         self.is_voxel = is_voxel;

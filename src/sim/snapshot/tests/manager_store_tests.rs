@@ -99,7 +99,7 @@ fn current_layout_roundtrips_every_manager_store_and_its_entity_cache_body() {
 
     assert_eq!(restored.miner_of(target), sim.miner_of(source));
     assert_eq!(target.capture_manager(), source.capture_manager());
-    assert_eq!(target.cloak(), source.cloak());
+    assert_eq!(restored.entities().cloak(id), sim.entities().cloak(id));
 }
 
 #[test]
@@ -189,14 +189,20 @@ fn a_previous_layout_moves_every_cache_into_the_store_block_body() {
         restored_stores.slave_managers().get(&id),
         source_stores.slave_managers().get(&id)
     );
-    assert_eq!(restored_stores.cloaks().get(&id), source.cloak());
+    assert_eq!(
+        restored_stores.cloaks().get(&id),
+        snapshot.sim.entities().cloak(id)
+    );
     assert_eq!(
         restored_stores.bombs().get(&id),
         source_stores.bombs().get(&id)
     );
     assert_eq!(restored.miner_of(target), snapshot.sim.miner_of(source));
     assert_eq!(target.capture_manager(), source.capture_manager());
-    assert_eq!(target.cloak(), source.cloak());
+    assert_eq!(
+        restored.entities().cloak(id),
+        snapshot.sim.entities().cloak(id)
+    );
 }
 
 #[test]

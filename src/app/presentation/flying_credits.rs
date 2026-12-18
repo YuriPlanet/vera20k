@@ -54,9 +54,11 @@ impl FlyingCredits {
                 return;
             }
             if let Some(display_to) = event.display_to {
-                let source = event
-                    .display_owner
-                    .or_else(|| sim.entities().get(event.entity_id).map(|actor| actor.owner()));
+                let source = event.display_owner.or_else(|| {
+                    sim.entities()
+                        .get(event.entity_id)
+                        .map(|actor| actor.owner())
+                });
                 let Some(source) = source else {
                     return;
                 };
@@ -77,6 +79,7 @@ impl FlyingCredits {
         };
         let observer = super::instances::observer_draw_context(sim, actor, viewer, rules);
         if actor.visual_character(
+            sim.entities().cloak(event.entity_id),
             observer.cloaking_stages,
             observer.invisible,
             !observer_view && actor.seldom.discovery.owned_by_current_house(),

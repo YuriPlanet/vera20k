@@ -208,13 +208,7 @@ fn alive(entities: &EntityStore, interner: &StringInterner, rules: &RuleSet, id:
         && interner.object_type(entity.type_ref(), rules).is_some()
 }
 
-fn is_cloaked(entity: &GameEntity) -> bool {
-    entity
-        .cloak()
-        .is_some_and(|cloak| matches!(cloak.state(), 1 | 2))
-}
-
-/// `DirNormalized(index, 16)`: integer division `-360 / 16` truncates to -22.
+/// Kratos `DirNormalized(index, 16)`: integer division `-360 / 16` truncates to -22.
 pub(crate) fn dir_normalized_16(index: i32) -> u16 {
     let deg = (-22i32).wrapping_mul(index);
     let r = (deg as f64) * std::f64::consts::PI / 180.0;
@@ -475,7 +469,9 @@ pub(crate) fn on_update(
     let height = current_fly_height(entity, status.on_bridge(), terrain);
     let in_air = is_high_flying(entity, status, terrain, Some((rules, interner)));
     let dead = !alive(entities, interner, rules, id);
-    let cloaked = is_cloaked(entity);
+    let cloaked = entities
+        .cloak(id)
+        .is_some_and(|cloak| matches!(cloak.state(), 1 | 2));
     let Some(fly) = entity
         .locomotor
         .as_ref()

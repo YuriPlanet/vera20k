@@ -2680,7 +2680,11 @@ impl Simulation {
         let Some((slot, actor)) = self.substrate.entities.get_in_hot_slot(id) else {
             return;
         };
-        let fully_cloaked = actor.cloak().is_some_and(|cloak| cloak.is_fully_cloaked());
+        let fully_cloaked = self
+            .substrate
+            .entities
+            .cloak(id)
+            .is_some_and(|cloak| cloak.is_fully_cloaked());
         let mut has_attack_target = self
             .substrate
             .entities
@@ -2802,7 +2806,11 @@ impl Simulation {
         let coord_cell_xy = super::foot_path::coord_cell(position_world_coord(&entity.position));
         let cell = (entity.position.rx(), entity.position.ry());
         let has_temporal = entity.temporal_is_stored();
-        let fully_cloaked = entity.cloak().is_some_and(|c| c.is_fully_cloaked());
+        let fully_cloaked = self
+            .substrate
+            .entities
+            .cloak(id)
+            .is_some_and(|c| c.is_fully_cloaked());
         if let Some(bounds) = self.playfield_bounds()
             && !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                 (i32::from(coord_cell_xy.0), i32::from(coord_cell_xy.1)),

@@ -389,7 +389,9 @@ pub(crate) fn house_nearest_bridge_unit(
         if !house_outside_zones(houses, terrain, owner, there, ra2)
             || air_movement::current_fly_height(unit, status.on_bridge(), terrain)
                 < BRIDGE_TARGET_MIN_HEIGHT
-            || unit.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
+            || entities
+                .cloak(unit_id)
+                .is_some_and(|cloak| cloak.is_fully_cloaked())
         {
             continue;
         }

@@ -261,6 +261,7 @@ pub(crate) fn retaliation_weapon_index(
     let allied = is_ally_by_object(Some(alliances), interner, victim.owner(), source.owner());
     let source_as_target = techno_target_facts(
         source,
+        entities.cloak(source.stable_id()),
         entities.status(source.stable_id()).unwrap_or_default(),
         source_type,
         terrain,

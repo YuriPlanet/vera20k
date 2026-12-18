@@ -488,12 +488,16 @@ mod tests {
                         .lifecycle_mut_for_test()
                         .set_in_limbo_for_test(step["action"] == "limbo_on"),
                     "cloak_on" | "cloak_off" => {
+                        let state = if step["action"] == "cloak_on" { 1 } else { 0 };
+                        if sim.substrate.entities.cloak(target).is_none() {
+                            sim.substrate.entities.install_cloak_record(
+                                target,
+                                crate::sim::cloak_disguise::CloakRuntime::new(0),
+                            );
+                        }
                         sim.substrate
                             .entities
-                            .get_mut(target)
-                            .unwrap()
-                            .cloak_or_insert_for_test(0)
-                            .set_state_for_test(if step["action"] == "cloak_on" { 1 } else { 0 });
+                            .update_cloak(target, |cloak| cloak.set_state_for_test(state));
                     }
                     "pointer_expiry" => {
                         let held = sim
@@ -1241,7 +1245,10 @@ mod receiver {
         let Some(victim) = substrate.entities.get(target) else {
             return;
         };
-        if matches!(victim.cloak().map(|cloak| cloak.state()), Some(1 | 2)) {
+        if matches!(
+            substrate.entities.cloak(target).map(|cloak| cloak.state()),
+            Some(1 | 2)
+        ) {
             return;
         }
         let Some(entry) = victim.seldom.ares.attach_effects.entries().get(index) else {
@@ -1457,7 +1464,10 @@ mod receiver {
         let own_origin = effect_origin_for_type(victim);
         let own_settings = own_origin.settings(rules, &*interner);
         let deactivated = status.is_offline();
-        let hidden = matches!(victim.cloak().map(|cloak| cloak.state()), Some(1 | 2));
+        let hidden = matches!(
+            substrate.entities.cloak(target).map(|cloak| cloak.state()),
+            Some(1 | 2)
+        );
         if !victim.seldom.ares.attach_effects.entries().is_empty()
             && hidden != victim.seldom.ares.attach_effects.animations_hidden()
         {

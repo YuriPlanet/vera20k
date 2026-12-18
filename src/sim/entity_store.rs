@@ -38,6 +38,7 @@ use vera20k_sim_storage::sim::slots::Slots;
 
 mod blocker_changes;
 mod classes;
+mod cloak;
 mod components;
 #[cfg(any(test, feature = "test-support"))]
 mod fixtures;
@@ -47,6 +48,7 @@ mod indexes;
 mod layout;
 mod mut_views;
 mod rest;
+mod sparse;
 mod turn;
 mod views;
 mod walks;
@@ -65,9 +67,11 @@ pub(crate) use rest::{RestDecision, RestState};
 pub use views::ChecksumColumns;
 
 use crate::map::entities::EntityCategory;
+use crate::sim::cloak_disguise::CloakRuntime;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::touch_log::{TouchLog, Touched};
+use sparse::SparseColumn;
 
 pub(crate) use vera20k_sim_world::sim::authority_tokens::{
     AirMembershipAuthority, AnimHolderAuthority, OwnerChangeAuthority, UnreadNamesAuthority,
@@ -144,6 +148,8 @@ struct Columns {
     /// Dense slot-indexed SoA hot per-frame component columns (authoritative,
     /// joined to each actor when saving). Row placement keeps the columns aligned.
     hot: components::HotComponents,
+    /// Optional cloak runtime per slot, aligned with the entity rows.
+    cloaks: SparseColumn<CloakRuntime>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

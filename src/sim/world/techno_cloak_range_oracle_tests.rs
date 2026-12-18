@@ -253,15 +253,14 @@ fn original_can_auto_cloak_matches_retail_inputs_and_retained_target_controls() 
         let target = spawn(&mut sim, "DEST", "Russians", &input["target_xyz"]);
         sim.session
             .set_binary_frame_for_test(u32::try_from(signed(&input["frame"])).unwrap());
-        let actor = sim.substrate.entities.get_mut(source).unwrap();
-        // Deserialize explicit native component inputs through the cloak
-        // owner's existing persistence boundary; no new mutation API/state.
         let mut cloak = serde_json::to_value(CloakRuntime::new(signed(&input["frame"]))).unwrap();
         cloak["state"] = input["state"].clone();
         cloak["depth"] = input["progress"].clone();
         cloak["recloak_delay"] = json!({"start_frame": signed(&input["recloak"][0]), "duration": signed(&input["recloak"][1])});
-        actor.install_cloak(Some(Box::new(serde_json::from_value(cloak).unwrap())));
-        let retained = actor.cloak().cloned();
+        sim.substrate
+            .entities
+            .install_cloak_record(source, serde_json::from_value(cloak).unwrap());
+        let retained = sim.substrate.entities.cloak(source).cloned();
         sim.substrate
             .entities
             .rearm_timer_mut_for_test(source)
@@ -330,7 +329,7 @@ fn original_can_auto_cloak_matches_retail_inputs_and_retained_target_controls() 
             );
         }
         assert_eq!(
-            sim.substrate.entities.get(source).unwrap().cloak().cloned(),
+            sim.substrate.entities.cloak(source).cloned(),
             retained,
             "{label} no timer/cloak writes"
         );

@@ -103,7 +103,7 @@ fn stock_cloak_tick_facts(
             | EntityCategory::Infantry
             | EntityCategory::Aircraft
             | EntityCategory::Structure
-    ) || entity.cloak().is_none()
+    ) || entities.cloak(id).is_none()
     {
         return None;
     }
@@ -212,8 +212,8 @@ fn stock_cloak_tick_facts(
         .slot(0)
         .is_some_and(|contact| is_weapons_factory(entities, interner, contact, rules));
     let current_frame = session.binary_frame() as i32;
-    let cloak_state = entity.cloak().map_or(0, |cloak| cloak.state());
-    let cloak_progress = entity.cloak().map_or(0, |cloak| cloak.depth());
+    let cloak_state = entities.cloak(id).map_or(0, |cloak| cloak.state());
+    let cloak_progress = entities.cloak(id).map_or(0, |cloak| cloak.depth());
 
     // `CellClass::IsVisibleToHouse @ 0x004870B0` is the CloakedByHouses bit,
     // NOT cell visibility — see `FogState::is_cloaked_by_house`. It is only
@@ -254,7 +254,7 @@ fn stock_cloak_tick_facts(
         // 3. ROF rearm countdown at +0x2EC/+0x2F4. Preserve native lazy order:
         // it rejects before the retained-target weapon/range query.
         // Ares CloakAllowed10043990 asks recloak before weapon rearm.
-        && (!rules.ares() || entity.cloak().is_some_and(|cloak| cloak.recloak_delay().expired(current_frame)))
+        && (!rules.ares() || entities.cloak(id).is_some_and(|cloak| cloak.recloak_delay().expired(current_frame)))
         && entities
             .rearm_timer(id)
             .is_none_or(|timer| timer.timer().expired(current_frame))
@@ -270,8 +270,8 @@ fn stock_cloak_tick_facts(
         // 6) from this progress gate; the three Foot categories use it.
         && (is_building || cloak_progress == 0)
         // 6. CloakDelay countdown at +0x240/+0x248, after the range query.
-        && entity
-            .cloak()
+        && entities
+            .cloak(id)
             .is_some_and(|cloak| cloak.recloak_delay().expired(current_frame))
         // 7. `+0x2B0 && Foot && +0x6AD` (`0x006FBF57..0x006FBF7D`): an
         //    object a Magnetron holds aloft (`sim::locomotor_lift`). This
@@ -654,7 +654,7 @@ pub(crate) fn sensor_reevaluate_stock_cloak(
         Some((
             entity.owner(),
             super::lifecycle::object_get_coords_cell(entity)?,
-            entity.cloak().is_some_and(|cloak| cloak.state() == 2),
+            entities.cloak(id).is_some_and(|cloak| cloak.state() == 2),
         ))
     }) else {
         return;
@@ -814,13 +814,15 @@ pub(super) fn cloak_field_ai_step(
     // An object with no cloak runtime is in state 0 and cannot pass
     // CanAutoCloak (`stock_cloak_tick_facts`), so the callback would do
     // nothing for it; skipping it keeps the field lookup out of the AI loop.
-    let Some((owner, cell, state)) = entities.get(id).and_then(|entity| {
+    let Some((owner, cell)) = entities.get(id).and_then(|entity| {
         Some((
             entity.owner(),
             super::lifecycle::object_get_coords_cell(entity)?,
-            entity.cloak()?.state(),
         ))
     }) else {
+        return;
+    };
+    let Some(state) = entities.cloak(id).map(|cloak| cloak.state()) else {
         return;
     };
     let in_field = || owner_cloak_field_bit(fog, houses, owner, cell.0, cell.1);
@@ -942,7 +944,11 @@ pub(crate) fn uncloak_on_sensor_neighbour_after_cell_entry(
     let Some(mover) = substrate.entities.get(id) else {
         return false;
     };
-    if !mover.cloak().is_some_and(|cloak| cloak.is_fully_cloaked()) {
+    if !substrate
+        .entities
+        .cloak(id)
+        .is_some_and(|cloak| cloak.is_fully_cloaked())
+    {
         return false;
     }
     let owner = mover.owner();
@@ -1095,7 +1101,7 @@ fn original_health_ratio_corpus_populates_cloak_tick_facts() {
         let mut sim = Simulation::new();
         let owner = sim.interner.intern("A");
         let type_ref = sim.interner.intern("SUB");
-        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
+        let (entity, hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             0,
             0,
@@ -1109,10 +1115,10 @@ fn original_health_ratio_corpus_populates_cloak_tick_facts() {
             5,
             true,
         );
-        entity.set_cloak_for_test(Some(Box::new(
-            crate::sim::cloak_disguise::CloakRuntime::new(0),
-        )));
         sim.substrate.entities.insert_with_hot_for_test(entity, hot);
+        sim.substrate
+            .entities
+            .install_cloak_record(1, crate::sim::cloak_disguise::CloakRuntime::new(0));
         let facts = stock_cloak_tick_facts(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
@@ -1144,6 +1150,7 @@ fn original_health_ratio_corpus_populates_cloak_tick_facts() {
 /// its uncloak transition finishes.
 pub(crate) fn cloak_producer_ticks(
     entity: &crate::sim::game_entity::GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     object: &crate::rules::object_type::ObjectType,
     ares: bool,
 ) -> bool {
@@ -1155,7 +1162,7 @@ pub(crate) fn cloak_producer_ticks(
         rank_from_u16(entity.veterancy.rank()),
         object,
         Ability::Cloak,
-    ) || entity.cloak().is_some_and(|cloak| cloak.state() != 0)
+    ) || cloak.is_some_and(|cloak| cloak.state() != 0)
         || entity.effect_cloakable()
 }
 
@@ -1186,7 +1193,12 @@ pub(super) fn tick_stock_cloak_producer(
     let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
         return;
     };
-    if !cloak_producer_ticks(entity, object, rules.ares()) {
+    if !cloak_producer_ticks(
+        entity,
+        sim.substrate.entities.cloak(id),
+        object,
+        rules.ares(),
+    ) {
         return;
     }
 

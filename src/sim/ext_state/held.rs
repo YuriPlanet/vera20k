@@ -551,10 +551,10 @@ impl ActionHeld {
 }
 
 pub(crate) fn held_anim_hidden(
-    entity: &crate::sim::game_entity::GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     status: crate::sim::entity_store::HotStatus,
 ) -> bool {
-    status.in_limbo() || entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
+    status.in_limbo() || cloak.is_some_and(|cloak| cloak.is_fully_cloaked())
 }
 
 impl Simulation {
@@ -666,7 +666,9 @@ fn maintain_ext_module_anims(
         let entry = substrate.entities.get_with_status(kept.object);
         let gone = kept.until.is_some_and(|until| until <= frame)
             || entry.is_none_or(|(_, status)| !status.is_object_alive());
-        let hidden = entry.is_some_and(|(entity, status)| held_anim_hidden(entity, status));
+        let hidden = entry.is_some_and(|(_, status)| {
+            held_anim_hidden(substrate.entities.cloak(kept.object), status)
+        });
         let live = kept.anim.filter(|&anim| {
             substrate
                 .anims
@@ -965,7 +967,7 @@ impl Simulation {
         origin: super::ModuleSource,
         frames: i64,
     ) -> bool {
-        let Some((target, status)) = self
+        let Some((_, status)) = self
             .substrate
             .entities
             .get_with_status(id)
@@ -977,7 +979,7 @@ impl Simulation {
         if held && !self.ext_modules.held.can_hold_anim() {
             return false;
         }
-        let anim = if held && held_anim_hidden(target, status) {
+        let anim = if held && held_anim_hidden(self.substrate.entities.cloak(id), status) {
             None
         } else {
             let Some(anim) = self.spawn_module_anim(rules, id, index, held) else {

@@ -189,7 +189,11 @@ fn original_object_cell_queries_keep_physical_aliases_and_dummy_fields() {
             row.input.name
         );
         assert_eq!(
-            subject.entities.status(subject.firer.stable_id()).unwrap().cell_marked(),
+            subject
+                .entities
+                .status(subject.firer.stable_id())
+                .unwrap()
+                .cell_marked(),
             row.input.marked != 0
         );
     }
@@ -259,7 +263,7 @@ fn original_early_fire_error_retains_cell_between_temporal_and_lifted_gates() {
         if row.name == "target_cloaked" {
             let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
             cloak.set_state_for_test(2);
-            target.install_cloak(Some(Box::new(cloak)));
+            sim.substrate.entities.set_cloak_for_test(2, Some(cloak));
         }
         let dummy = sim
             .map

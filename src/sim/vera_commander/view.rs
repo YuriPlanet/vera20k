@@ -218,8 +218,11 @@ impl FrameWorldIndex {
                     });
             let hut = profile.bridge_hut
                 && crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(sim, cell);
-            let check =
-                crate::sim::commander_bridge::needs_identification(entity, profile.invisible);
+            let check = crate::sim::commander_bridge::needs_identification(
+                entity,
+                entities.cloak(entity.stable_id()),
+                profile.invisible,
+            );
             let seen = Seen {
                 id: entity.stable_id(),
                 owner: ent_owner,
@@ -624,7 +627,14 @@ impl View {
             if let Some(slot) = row.check {
                 let entity = entities.live_slot(slot as usize)?.entity()?;
                 if !crate::sim::commander_bridge::identified_by(
-                    interner, session, fog, alliances, entity, rules, owner,
+                    interner,
+                    session,
+                    fog,
+                    alliances,
+                    entity,
+                    entities.cloak(entity.stable_id()),
+                    rules,
+                    owner,
                 ) {
                     continue;
                 }

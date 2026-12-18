@@ -47,44 +47,8 @@ pub(crate) fn building_stage_visual_character(
     }
 }
 
-impl EntityStore {
-    pub(crate) fn cloak(&self, id: u64) -> Option<&CloakRuntime> {
-        self.get(id)?.cloak()
-    }
-
-    /// Keep a read-only tick from waking an actor. A changed cloak goes
-    /// through the same entity mutation boundary as other attachments.
-    pub(crate) fn update_cloak<T>(
-        &mut self,
-        id: u64,
-        update: impl FnOnce(&mut CloakRuntime) -> T,
-    ) -> Option<T> {
-        let old = *self.cloak(id)?;
-        let mut next = old;
-        let result = update(&mut next);
-        if next != old {
-            *self.get_mut(id)?.cloak_mut()? = next;
-        }
-        Some(result)
-    }
-
-    pub(crate) fn install_cloak_record(&mut self, id: u64, cloak: CloakRuntime) {
-        if let Some(entity) = self.get_mut(id) {
-            entity.install_cloak(Some(Box::new(cloak)));
-        }
-    }
-
-    pub(crate) fn install_cloak_state(&mut self, id: u64, current_frame: i32, fully_cloaked: bool) {
-        let mut cloak = match self.cloak(id) {
-            Some(_) if !fully_cloaked => return,
-            Some(&cloak) => cloak,
-            None => CloakRuntime::new(current_frame),
-        };
-        if fully_cloaked {
-            cloak.establish_unlimbo_fully_cloaked();
-        }
-        self.install_cloak_record(id, cloak);
-    }
+pub(crate) fn building_cloak_stage(cloak: Option<&CloakRuntime>) -> u8 {
+    cloak.map_or(0, CloakRuntime::building_stage)
 }
 
 /// `TechnoClass::Evaluate_Candidate @ 0x006F7DA9` — the whole cloak arm of the
@@ -729,7 +693,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_entity_and_store_borrow_the_same_cloak_through_updates_and_removal() {
+    fn cloak_column_holds_updates_and_returns_the_removed_runtime() {
         let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
         let id = sim
             .construct_object_limbo_at_height(
@@ -750,7 +714,7 @@ mod tests {
             cloak.set_state_for_test(2);
             cloak.set_depth_for_test(7);
         });
-        let visible = sim.substrate.entities.get(id).unwrap().cloak().unwrap();
+        let visible = sim.substrate.entities.cloak(id).unwrap();
         assert_eq!(visible.state(), 2);
         assert_eq!(visible.depth(), 7);
         assert!(std::ptr::eq(
@@ -758,19 +722,10 @@ mod tests {
             visible
         ));
 
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .install_cloak(None);
+        let removed = sim.substrate.entities.remove_cloak(id).unwrap();
+        assert_eq!((removed.state(), removed.depth()), (2, 7));
         assert!(sim.substrate.entities.cloak(id).is_none());
-        assert!(
-            sim.substrate
-                .entities
-                .get(id)
-                .and_then(|entity| entity.cloak())
-                .is_none()
-        );
+        assert!(sim.substrate.entities.remove_cloak(id).is_none());
     }
 
     #[test]
@@ -798,11 +753,7 @@ mod tests {
             "UnitClass::Unlimbo establishes state 2 on a new runtime"
         );
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(id)
-                .and_then(|entity| entity.cloak())
-                .map(|cloak| cloak.state()),
+            sim.substrate.entities.cloak(id).map(|cloak| cloak.state()),
             Some(2)
         );
     }
@@ -987,7 +938,9 @@ mod tests {
             sim.resolve_type_handles(&rules);
             let local = sim.interner().get(local_house_name).unwrap();
             sim.session.install_current_house(Some(local));
-            let spy = sim.spawn_object("SPY", "Americans", 5, 5, 0, &rules).unwrap();
+            let spy = sim
+                .spawn_object("SPY", "Americans", 5, 5, 0, &rules)
+                .unwrap();
             let target = sim.spawn_object("E1", "Russians", 6, 5, 0, &rules).unwrap();
             // Disguised infantryman with no explicit disguise house (e.g. bare raise).
             sim.entity_mut_for_test(target)

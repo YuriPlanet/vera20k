@@ -181,7 +181,8 @@ fn build_area_providers_survive_the_presentation_copy() {
     let owner = sim.intern("Americans");
     let other = sim.intern("Russians");
     let kind = sim.intern("GACNST");
-    sim.session_mut_for_test().set_current_house_for_test(Some(owner));
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(owner));
     let (mut yard, hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         10,
@@ -199,7 +200,8 @@ fn build_area_providers_survive_the_presentation_copy() {
     yard.seldom
         .type_facts
         .set_foundation_for_test("2x2".to_owned().into());
-    sim.entities_mut_for_test().insert_with_hot_for_test(yard, hot);
+    sim.entities_mut_for_test()
+        .insert_with_hot_for_test(yard, hot);
     sim.add_entity_occupancy(1);
 
     let expected = sim.build_area_provider_cells(&rules, owner);
@@ -219,12 +221,21 @@ fn build_area_providers_survive_the_presentation_copy() {
     assert!(frame.build_area_provider_cells(other).is_empty());
     let prep = cache.prepare_lend(&mut host);
     assert!(host.lend_prepared(Box::new(|_| Box::new(())), prep));
-    assert_eq!(cache.frame(&host).unwrap().build_area_provider_cells(owner), expected);
+    assert_eq!(
+        cache.frame(&host).unwrap().build_area_provider_cells(owner),
+        expected
+    );
     assert!(host.take_job_result().is_some());
 
     cache.request(&host, false, false, None);
     host.write_sim(crate::app::match_runtime::sim_host::SimWrite::Command);
-    assert!(cache.frame(&host).unwrap().build_area_provider_cells(owner).is_empty());
+    assert!(
+        cache
+            .frame(&host)
+            .unwrap()
+            .build_area_provider_cells(owner)
+            .is_empty()
+    );
 }
 
 /// The line walks visit exactly the records that can draw a tactical line
@@ -374,20 +385,16 @@ fn ares_alpha_shapes_capture_visibility_and_facing_frame_for_presentation_copy()
     // relies on Ares's draw-time visibility check to stay hidden.
     let initial_frame = sim.session().binary_frame();
     sim.entities_mut_for_test()
-        .get_mut_for_test(cloaking)
-        .unwrap()
-        .set_cloak_for_test(Some(Box::new(CloakRuntime::new(initial_frame as i32))));
+        .set_cloak_for_test(cloaking, Some(CloakRuntime::new(initial_frame as i32)));
     for _ in 0..3 {
         sim.advance_tick(&[], Some(&rules), None, None, 22);
     }
-    let cloak = sim
-        .entities()
-        .get(cloaking)
-        .unwrap()
-        .cloak()
-        .expect("cloak state");
+    let cloak = sim.entities().cloak(cloaking).expect("cloak state");
     assert_eq!(cloak.state(), 1, "vehicle is actively cloaking");
-    assert!(cloak.depth() > 0, "cloak progress has left normal visibility");
+    assert!(
+        cloak.depth() > 0,
+        "cloak progress has left normal visibility"
+    );
 
     let binary_frame = sim.session().binary_frame();
     sim.entities_mut_for_test()
@@ -456,7 +463,8 @@ fn translucent_fog_concealment_captures_multi_cell_building_fog_for_presentation
     let viewer = sim.intern("Americans");
     let enemy = sim.intern("Russians");
     let ally = sim.intern("French");
-    sim.session_mut_for_test().set_current_house_for_test(Some(viewer));
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(viewer));
     sim.session_mut_for_test()
         .game_options_mut_for_test()
         .fog_of_war = true;
@@ -484,10 +492,34 @@ fn translucent_fog_concealment_captures_multi_cell_building_fog_for_presentation
             ))
     };
     let enemy_unit = insert(&mut sim, 1, 3, 3, enemy, "HTNK", EntityCategory::Unit);
-    let enemy_bldg = insert(&mut sim, 5, 3, 3, enemy, "NAPOWR", EntityCategory::Structure);
-    let own_bldg = insert(&mut sim, 2, 3, 3, viewer, "GAPOWR", EntityCategory::Structure);
+    let enemy_bldg = insert(
+        &mut sim,
+        5,
+        3,
+        3,
+        enemy,
+        "NAPOWR",
+        EntityCategory::Structure,
+    );
+    let own_bldg = insert(
+        &mut sim,
+        2,
+        3,
+        3,
+        viewer,
+        "GAPOWR",
+        EntityCategory::Structure,
+    );
     let ally_bldg = insert(&mut sim, 3, 3, 3, ally, "GAPOWR", EntityCategory::Structure);
-    let big_enemy = insert(&mut sim, 4, 6, 6, enemy, "NACNST", EntityCategory::Structure);
+    let big_enemy = insert(
+        &mut sim,
+        4,
+        6,
+        6,
+        enemy,
+        "NACNST",
+        EntityCategory::Structure,
+    );
     sim.entities_mut_for_test()
         .get_mut_for_test(big_enemy)
         .unwrap()
@@ -520,20 +552,40 @@ fn translucent_fog_concealment_captures_multi_cell_building_fog_for_presentation
 
     let frame = cache.frame(&host).expect("captured frame");
     assert!(
-        frame.object(enemy_unit).unwrap().seen.translucent_fog_concealed,
+        frame
+            .object(enemy_unit)
+            .unwrap()
+            .seen
+            .translucent_fog_concealed,
         "enemy unit outside current sight is concealed"
     );
     assert!(
-        frame.object(enemy_bldg).unwrap().seen.translucent_fog_concealed,
+        frame
+            .object(enemy_bldg)
+            .unwrap()
+            .seen
+            .translucent_fog_concealed,
         "fogged enemy building at explored cell is concealed"
     );
     assert!(
-        !frame.object(own_bldg).unwrap().seen.translucent_fog_concealed
-            && !frame.object(ally_bldg).unwrap().seen.translucent_fog_concealed,
+        !frame
+            .object(own_bldg)
+            .unwrap()
+            .seen
+            .translucent_fog_concealed
+            && !frame
+                .object(ally_bldg)
+                .unwrap()
+                .seen
+                .translucent_fog_concealed,
         "own and allied buildings are never concealed"
     );
     assert!(
-        !frame.object(big_enemy).unwrap().seen.translucent_fog_concealed,
+        !frame
+            .object(big_enemy)
+            .unwrap()
+            .seen
+            .translucent_fog_concealed,
         "2x2 enemy building stays visible while any footprint cell is explored and unfogged"
     );
 
@@ -547,7 +599,11 @@ fn translucent_fog_concealment_captures_multi_cell_building_fog_for_presentation
     host.ensure_presentation_copy();
     let frame = cache.frame(&host).expect("recaptured frame");
     assert!(
-        frame.object(big_enemy).unwrap().seen.translucent_fog_concealed,
+        frame
+            .object(big_enemy)
+            .unwrap()
+            .seen
+            .translucent_fog_concealed,
         "2x2 enemy building conceals once every footprint cell is fogged"
     );
 
@@ -563,10 +619,26 @@ fn translucent_fog_concealment_captures_multi_cell_building_fog_for_presentation
     cache.ensure_frame(&mut host);
     host.ensure_presentation_copy();
     let frame = cache.frame(&host).expect("recaptured frame after defeat");
-    assert!(!frame.object(enemy_unit).unwrap().seen.translucent_fog_concealed);
-    assert!(!frame.object(enemy_bldg).unwrap().seen.translucent_fog_concealed);
     assert!(
-        frame.object(big_enemy).unwrap().seen.translucent_fog_concealed,
+        !frame
+            .object(enemy_unit)
+            .unwrap()
+            .seen
+            .translucent_fog_concealed
+    );
+    assert!(
+        !frame
+            .object(enemy_bldg)
+            .unwrap()
+            .seen
+            .translucent_fog_concealed
+    );
+    assert!(
+        frame
+            .object(big_enemy)
+            .unwrap()
+            .seen
+            .translucent_fog_concealed,
         "ground shroud at shrouded anchor cell still conceals after FogOfWar drops"
     );
 }

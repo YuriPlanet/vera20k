@@ -1,9 +1,9 @@
 //! TeamClass_Update6E9443/Ares10039D7C through the production script step.
-use crate::sim::team_script_vm::passes::SimTeamActions;
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::team_script_vm::passes::SimTeamActions;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -150,7 +150,10 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         LocomotorKind::Hover
     );
     assert_eq!(
-        sim.entities().body_facing(members[0]).unwrap().rot_per_frame(),
+        sim.entities()
+            .body_facing(members[0])
+            .unwrap()
+            .rot_per_frame(),
         8 << 8
     );
     assert!(!actor.is_harvester(sim.miner_of(actor)));
@@ -172,7 +175,10 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         "equal CLSIDs retain the instance"
     );
     assert_eq!(
-        sim.entities().body_facing(members[1]).unwrap().rot_per_frame(),
+        sim.entities()
+            .body_facing(members[1])
+            .unwrap()
+            .rot_per_frame(),
         6 << 8,
         "not Infantry constructor ROT127"
     );
@@ -224,25 +230,21 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         "cloak-style detach retains the light's parent"
     );
     let frame = sim.session().binary_frame();
-    let old_cloak = sim
-        .entities_mut_for_test()
-        .get_mut(foot_id)
-        .unwrap()
-        .take_cloak_for_test();
+    let old_cloak = sim.entities_mut_for_test().remove_cloak(foot_id);
     let mut cloaked = crate::sim::cloak_disguise::CloakRuntime::new(frame as i32);
     cloaked.establish_unlimbo_fully_cloaked();
     sim.entities_mut_for_test()
-        .get_mut(foot_id)
-        .unwrap()
-        .install_cloak(Some(Box::new(cloaked)));
+        .install_cloak_record(foot_id, cloaked);
     assert!(
         sim.building_spotlight(light_id, None, &rules).is_none(),
         "cloaked parent suppresses drawing without deleting its light"
     );
-    sim.entities_mut_for_test()
-        .get_mut(foot_id)
-        .unwrap()
-        .install_cloak(old_cloak);
+    if let Some(old_cloak) = old_cloak {
+        sim.entities_mut_for_test()
+            .install_cloak_record(foot_id, old_cloak);
+    } else {
+        sim.entities_mut_for_test().remove_cloak(foot_id);
+    }
     assert!(sim.building_spotlight(light_id, None, &rules).is_some());
     sim.entities_mut_for_test()
         .body_facing_mut_for_test(foot_id)

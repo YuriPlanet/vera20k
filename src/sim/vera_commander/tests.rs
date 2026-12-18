@@ -39,9 +39,8 @@ fn a_commander_sees_remote_enemies_but_still_needs_detectors() {
     let distant = enemy("TANK", 24, 24);
     let mut cloak = CloakRuntime::new(0);
     cloak.set_state_for_test(2);
-    sim.entity_mut_for_test(cloaked)
-        .unwrap()
-        .install_cloak(Some(Box::new(cloak)));
+    sim.entities_mut_for_test()
+        .install_cloak_record(cloaked, cloak);
     sim.entity_mut_for_test(spy)
         .unwrap()
         .disguise_mut_for_test()
@@ -1679,9 +1678,7 @@ fn ra2_garrison_riders_fire_the_buildings_own_gun() {
         let total_rate = |force: &model::Force| -> i64 {
             force
                 .parts()
-                .map(|(part, count, _)| {
-                    profiles.part(part).unwrap().rate_vs(target) * count / 100
-                })
+                .map(|(part, count, _)| profiles.part(part).unwrap().rate_vs(target) * count / 100)
                 .sum()
         };
         assert_eq!(total_rate(&empty), 0, "ra2={ra2}");
@@ -1881,16 +1878,27 @@ fn smart_macro_wants_ore_purifier_without_starving_opening_infantry() {
         wants_engineer: false,
         ..production::Situation::default()
     };
-    let (plan_def, _) = production::plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning);
-    let e1_idx = rules.type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "E1").unwrap();
+    let (plan_def, _) = production::plan(
+        &sim, &rules, &view, &profiles, &factories, &situation, &tuning,
+    );
+    let e1_idx = rules
+        .type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "E1")
+        .unwrap();
     assert_eq!(
         plan_def.infantry,
         vec![e1_idx],
         "SmartMacro keeps training opening infantry to hold early rushes"
     );
     situation.wants_engineer = true;
-    let (plan_eng, _) = production::plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning);
-    let eng_idx = rules.type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "ENGINEER").unwrap();
+    let (plan_eng, _) = production::plan(
+        &sim, &rules, &view, &profiles, &factories, &situation, &tuning,
+    );
+    let eng_idx = rules
+        .type_array_index(
+            crate::rules::object_type::ObjectCategory::Infantry,
+            "ENGINEER",
+        )
+        .unwrap();
     assert_eq!(
         plan_eng.infantry.first().copied(),
         Some(eng_idx),
@@ -1903,17 +1911,27 @@ fn smart_macro_wants_ore_purifier_without_starving_opening_infantry() {
         sim.spawn_object("E1", "Russians", 6 + i, 14, 0, &rules)
             .unwrap();
     }
-    let next = BrainTuning { next_gen: true, ..tuning };
+    let next = BrainTuning {
+        next_gen: true,
+        ..tuning
+    };
     let mut opening = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
-    let (plan, _) = production::plan(&sim, &rules, &opening, &profiles, &factories, &situation, &next);
+    let (plan, _) = production::plan(
+        &sim, &rules, &opening, &profiles, &factories, &situation, &next,
+    );
     assert_eq!(plan.infantry.first(), Some(&eng_idx));
     situation.wants_engineer = false;
-    let (plan, _) = production::plan(&sim, &rules, &opening, &profiles, &factories, &situation, &next);
+    let (plan, _) = production::plan(
+        &sim, &rules, &opening, &profiles, &factories, &situation, &next,
+    );
     assert!(plan.infantry.is_empty());
-    sim.spawn_object("E1", "Americans", 11, 13, 0, &rules).unwrap();
+    sim.spawn_object("E1", "Americans", 11, 13, 0, &rules)
+        .unwrap();
     opening = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
     assert!(!opening.seen.is_empty());
-    let (plan, _) = production::plan(&sim, &rules, &opening, &profiles, &factories, &situation, &next);
+    let (plan, _) = production::plan(
+        &sim, &rules, &opening, &profiles, &factories, &situation, &next,
+    );
     assert_eq!(plan.infantry.first(), Some(&e1_idx));
 }
 
@@ -2431,8 +2449,7 @@ fn smart_macro_scales_yuri_slave_miners_without_double_queuing_smin() {
         true,
     );
     assert_eq!(
-        state_busy.wanted_building,
-        None,
+        state_busy.wanted_building, None,
         "SmartMacro=yes avoids double-queuing YAREFN while War Factory is already building SMIN"
     );
 }
@@ -3419,7 +3436,9 @@ fn multi_tactics_iron_curtain_shields_armor_and_spares_friendly_infantry() {
     };
 
     // Case 1: Friendly infantry standing inside the 3x3 box MUST block Iron Curtain.
-    let inf = sim.spawn_object("E2", "Russians", 24, 25, 0, &rules).unwrap();
+    let inf = sim
+        .spawn_object("E2", "Russians", 24, 25, 0, &rules)
+        .unwrap();
     let mut state = CommanderState::default();
     state.army.mode = army::Mode::Advance;
     state.army.target = Some(e_powr);
@@ -3599,7 +3618,9 @@ fn multi_tactics_chronosphere_drops_friendly_armor_and_sinks_enemy_tanks() {
     );
 
     // Case A: Friendly infantry inside the 3x3 source box MUST refuse friendly Chrono drop.
-    let inf = sim.spawn_object("E1", "Americans", 15, 15, 0, &rules).unwrap();
+    let inf = sim
+        .spawn_object("E1", "Americans", 15, 15, 0, &rules)
+        .unwrap();
     let groups_with_inf = think(
         &sim,
         &rules,
@@ -3680,9 +3701,15 @@ fn multi_tactics_chronosphere_drops_friendly_armor_and_sinks_enemy_tanks() {
         (0..48).flat_map(|y| (36..48).map(move |x| (x, y))),
     );
     arm_chrono(&mut sim);
-    let _spotter = sim.spawn_object("MTNK", "Americans", 20, 12, 0, &rules).unwrap();
-    let _e1 = sim.spawn_object("APOC", "Russians", 22, 16, 0, &rules).unwrap();
-    let _e2 = sim.spawn_object("APOC", "Russians", 23, 16, 0, &rules).unwrap();
+    let _spotter = sim
+        .spawn_object("MTNK", "Americans", 20, 12, 0, &rules)
+        .unwrap();
+    let _e1 = sim
+        .spawn_object("APOC", "Russians", 22, 16, 0, &rules)
+        .unwrap();
+    let _e2 = sim
+        .spawn_object("APOC", "Russians", 23, 16, 0, &rules)
+        .unwrap();
     let mut sink_state = CommanderState::default();
     sink_state.memory.explored_width = 7;
     sink_state.memory.explored = vec![u64::MAX; 4];
@@ -3708,7 +3735,11 @@ fn multi_tactics_chronosphere_drops_friendly_armor_and_sinks_enemy_tanks() {
             _ => None,
         })
         .collect();
-    assert_eq!(sink_launches.len(), 2, "Chrono-sink must emit sphere + warp");
+    assert_eq!(
+        sink_launches.len(),
+        2,
+        "Chrono-sink must emit sphere + warp"
+    );
     assert_eq!(sink_launches[0].0, sphere_id);
     assert_eq!(sink_launches[1].0, warp_id);
     assert!(
@@ -3797,9 +3828,15 @@ fn multi_tactics_production_boosts_siege_under_pressure_and_queues_spy() {
         multi_tactics: true,
         ..BrainTuning::default()
     };
-    let (plan, _) = production::plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning);
+    let (plan, _) = production::plan(
+        &sim, &rules, &view, &profiles, &factories, &situation, &tuning,
+    );
     // Spy (index 1 in InfantryTypes) must be in the lead infantry slot.
-    assert_eq!(plan.infantry.first().copied(), Some(1), "Spy must be queued first when wants_spy");
+    assert_eq!(
+        plan.infantry.first().copied(),
+        Some(1),
+        "Spy must be queued first when wants_spy"
+    );
     assert!(plan.lead[2] >= 1);
     // Long-range Prism Tank (index 1 in VehicleTypes) must be preferred against heavy static defenses.
     assert_eq!(
@@ -3995,9 +4032,21 @@ fn wants_tech_engineer_skips_unreachable_and_shunned_tech() {
         ..BrainTuning::default()
     };
     let mut state = CommanderState::default();
-    let _ = think(&sim, &rules, &profiles, &tuning, owner, &mut state, Dice::new(1), true);
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
     let eng_idx = rules
-        .type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "ENGINEER")
+        .type_array_index(
+            crate::rules::object_type::ObjectCategory::Infantry,
+            "ENGINEER",
+        )
         .unwrap();
     assert!(
         !state.plan.infantry.contains(&eng_idx),
@@ -4005,7 +4054,9 @@ fn wants_tech_engineer_skips_unreachable_and_shunned_tech() {
     );
 
     // Add a reachable oil derrick on the home side: now wants_tech_engineer queues ENGINEER.
-    let home_oil = sim.spawn_object("CAOILD", "Russians", 20, 12, 0, &rules).unwrap();
+    let home_oil = sim
+        .spawn_object("CAOILD", "Russians", 20, 12, 0, &rules)
+        .unwrap();
     let mut state_reach = CommanderState::default();
     let _ = think(
         &sim,
@@ -4066,14 +4117,7 @@ fn ares_commanders_know_distant_tech_and_starts_without_exploration() {
     let mut memory = view::Memory::default();
     for frame in [50, 100] {
         sim.session_mut_for_test().set_binary_frame_for_test(frame);
-        let mut view = view::View::read(
-            &sim,
-            &rules,
-            &profiles,
-            owner,
-            false,
-            false)
-        .unwrap();
+        let mut view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
         assert_eq!(view.tech.len(), 1);
         view.starts = vec![(59, 59), (84, 73), (88, 59)];
         view.remember(&mut memory);
@@ -4356,7 +4400,14 @@ fn map_wide_loss_reports_respect_sales_morphs_and_mind_control() {
         "the commander learned of the remote loss"
     );
 
-    assert_eq!(sim.houses()[&owner].vera_commander().unwrap().army.progress_frame, 115);
+    assert_eq!(
+        sim.houses()[&owner]
+            .vera_commander()
+            .unwrap()
+            .army
+            .progress_frame,
+        115
+    );
 
     // 3. The satellite and gaps do not change the commander's loss reports.
     sim.houses_mut_for_test()
@@ -4658,15 +4709,36 @@ fn smart_macro_superweapon_staging_and_reserve_rules() {
     );
 
     // 2. Once YAGNTC stands, offensive_superweapons=true selects YAPPET; false returns None.
-    sim.spawn_object("YAGNTC", "Russians", 26, 6, 0, &rules).unwrap();
+    sim.spawn_object("YAGNTC", "Russians", 26, 6, 0, &rules)
+        .unwrap();
     let view_with_gntc = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
     assert_eq!(
-        wanted_building(&sim, &rules, &view_with_gntc, false, true, true, true, false, 0),
+        wanted_building(
+            &sim,
+            &rules,
+            &view_with_gntc,
+            false,
+            true,
+            true,
+            true,
+            false,
+            0
+        ),
         None,
         "offensive_superweapons=false must not stage YAPPET"
     );
     assert_eq!(
-        wanted_building(&sim, &rules, &view_with_gntc, false, true, true, true, true, 0),
+        wanted_building(
+            &sim,
+            &rules,
+            &view_with_gntc,
+            false,
+            true,
+            true,
+            true,
+            true,
+            0
+        ),
         Some(yappet_idx),
         "offensive_superweapons=true must stage YAPPET once Battle Lab stands"
     );
@@ -4910,9 +4982,15 @@ fn siege_pressure_boosts_draining_flier_and_damps_non_building_support() {
         rich_infantry_credits: 3000,
         ..BrainTuning::default()
     };
-    let (plan, _) = production::plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning);
-    let disk_idx = rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "DISK").unwrap();
-    let caos_idx = rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "CAOS").unwrap();
+    let (plan, _) = production::plan(
+        &sim, &rules, &view, &profiles, &factories, &situation, &tuning,
+    );
+    let disk_idx = rules
+        .type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "DISK")
+        .unwrap();
+    let caos_idx = rules
+        .type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "CAOS")
+        .unwrap();
     assert_eq!(
         plan.unit.first().copied(),
         Some(disk_idx),
@@ -4932,8 +5010,9 @@ fn siege_pressure_boosts_draining_flier_and_damps_non_building_support() {
             .unwrap();
     }
     let view_inf = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
-    let (plan_smart, _) =
-        production::plan(&sim, &rules, &view_inf, &profiles, &factories, &situation, &tuning);
+    let (plan_smart, _) = production::plan(
+        &sim, &rules, &view_inf, &profiles, &factories, &situation, &tuning,
+    );
     assert!(
         plan_smart.infantry.is_empty(),
         "SmartMacro must cap RichInfantryCredits bypass once infantry_share >= 45%"
@@ -5447,7 +5526,10 @@ fn view_sets_deploy_transitioning_for_deploying_and_undeploying_infantry() {
             .unwrap();
         let v = view::View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
         let own = v.own.iter().find(|u| u.id == gi).unwrap();
-        assert_eq!(own.deployed, expect_deployed, "doing={doing} deployed mismatch");
+        assert_eq!(
+            own.deployed, expect_deployed,
+            "doing={doing} deployed mismatch"
+        );
         assert_eq!(
             own.deploy_transitioning, expect_transitioning,
             "doing={doing} deploy_transitioning mismatch"
@@ -5905,7 +5987,10 @@ fn structure_avoidance_handles_special_buildings_water_and_halts() {
     // Self-halt (unit.cell == cell) is preserved even on a blocking cell.
     let mut halted_tank = view.own.iter().find(|u| u.id == tank_id).unwrap().clone();
     halted_tank.cell = (22, 20);
-    assert_eq!(avoid.snap_cell_for_unit(&halted_tank, (22, 20)), Some((22, 20)));
+    assert_eq!(
+        avoid.snap_cell_for_unit(&halted_tank, (22, 20)),
+        Some((22, 20))
+    );
 
     // Aircraft are untouched on passive structures.
     let orca_own = view.own.iter().find(|u| u.id == orca_id).unwrap();

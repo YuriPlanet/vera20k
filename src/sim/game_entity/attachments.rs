@@ -12,7 +12,6 @@ impl Attachments {
         rare_links: Sparse::EMPTY,
         passenger_role: Sparse::EMPTY,
         pending_entry: crate::sim::docking::building_dock::PendingEntry::EMPTY,
-        cloak: None,
         capture_manager: None,
         parasite: FootParasite::UNLINKED,
         invulnerability: None,
@@ -39,7 +38,7 @@ impl Default for Attachments {
 impl GameEntity {
     /// Whether this entity carries any out-of-line [`Attachments`] storage.
     /// When `false`, every attachment-backed state (sinking, invulnerability,
-    /// parasite, berserk, cloak, passenger role, lift, temporal, gattling, EMP,
+    /// parasite, berserk, passenger role, lift, temporal, gattling, EMP,
     /// fall) is guaranteed to hold its default value.
     #[inline]
     pub(crate) const fn has_attachments(&self) -> bool {

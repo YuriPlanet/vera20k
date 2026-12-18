@@ -727,7 +727,10 @@ pub(super) fn drop_unsensed_cloaked_target_step(
     let Some(target) = entities.get(target_id) else {
         return;
     };
-    if !target.cloak().is_some_and(|cloak| cloak.is_fully_cloaked()) {
+    if !entities
+        .cloak(target_id)
+        .is_some_and(|cloak| cloak.is_fully_cloaked())
+    {
         return;
     }
     let target_cell = (target.position.rx(), target.position.ry());
@@ -2267,10 +2270,11 @@ fn behind_indicator_type<'r>(
     fog: &FogState,
     alliances: &HouseAlliances,
     entity: &GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     rules: &'r RuleSet,
 ) -> Option<&'r str> {
     if entity.behind_anim().is_some()
-        || screen_visual_character(interner, session, fog, alliances, entity, rules) != 0
+        || screen_visual_character(interner, session, fog, alliances, entity, cloak, rules) != 0
     {
         return None;
     }
@@ -2318,7 +2322,16 @@ pub(in crate::sim::world) fn behind_indicator_may_act(
         return true;
     }
     if hidden_occupation.cell_hides_objects(occupancy, rx, ry) {
-        behind_indicator_type(interner, session, fog, alliances, entity, rules).is_some()
+        behind_indicator_type(
+            interner,
+            session,
+            fog,
+            alliances,
+            entity,
+            entities.cloak(id),
+            rules,
+        )
+        .is_some()
     } else {
         entity.behind_anim().is_some()
     }
@@ -2439,8 +2452,15 @@ pub(super) fn behind_indicator_step(
         }
         return;
     };
-    let Some(name) = behind_indicator_type(&*interner, session, &*fog, alliances, entity, rules)
-    else {
+    let Some(name) = behind_indicator_type(
+        &*interner,
+        session,
+        &*fog,
+        alliances,
+        entity,
+        substrate.entities.cloak(id),
+        rules,
+    ) else {
         return;
     };
     let type_name = interner.intern(name);
@@ -2489,6 +2509,7 @@ fn screen_visual_character(
     fog: &FogState,
     alliances: &HouseAlliances,
     entity: &crate::sim::game_entity::GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     rules: &RuleSet,
 ) -> u8 {
     screen_visual_character_for(
@@ -2497,6 +2518,7 @@ fn screen_visual_character(
         fog,
         alliances,
         entity,
+        cloak,
         rules,
         session.current_house(),
         shared_owned_by_current_house(session, entity),
@@ -2511,6 +2533,7 @@ fn screen_visual_character_for(
     fog: &FogState,
     alliances: &HouseAlliances,
     entity: &crate::sim::game_entity::GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     rules: &RuleSet,
     viewer: Option<crate::sim::intern::InternedId>,
     owned_by_viewer: bool,
@@ -2524,6 +2547,7 @@ fn screen_visual_character_for(
             || entity.category() == EntityCategory::Structure && object.invisible_in_game
     });
     entity.visual_character(
+        cloak,
         object.map_or(rules.general.cloaking_stages, |object| {
             object.cloaking_stages(rules.general.cloaking_stages)
         }),
@@ -2558,6 +2582,7 @@ pub fn object_seen_by(
     terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     entity: &crate::sim::game_entity::GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     status: crate::sim::entity_store::HotStatus,
     viewer: crate::sim::intern::InternedId,
 ) -> bool {
@@ -2585,7 +2610,9 @@ pub fn object_seen_by(
             return false;
         }
     }
-    object_visible_on_known_cell(interner, session, fog, alliances, entity, rules, viewer)
+    object_visible_on_known_cell(
+        interner, session, fog, alliances, entity, cloak, rules, viewer,
+    )
 }
 
 /// The viewer can see the object itself once its cell is in sight. A computer
@@ -2596,6 +2623,7 @@ pub(crate) fn object_visible_on_known_cell(
     fog: &FogState,
     alliances: &HouseAlliances,
     entity: &crate::sim::game_entity::GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     rules: &RuleSet,
     viewer: crate::sim::intern::InternedId,
 ) -> bool {
@@ -2605,6 +2633,7 @@ pub(crate) fn object_visible_on_known_cell(
         fog,
         alliances,
         entity,
+        cloak,
         rules,
         Some(viewer),
         entity.owner() == viewer,

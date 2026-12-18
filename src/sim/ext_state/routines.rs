@@ -123,7 +123,9 @@ impl Default for RoutineParams {
 }
 
 /// Current stage of a routine cycle.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum RoutineStage {
     #[default]
     Engage,
@@ -144,7 +146,9 @@ pub enum RoutineLastGoal {
 }
 
 /// Persistent per-object routine phase, saved and hashed with [`HeldRoutine`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct RoutinePhase {
     pub stage: RoutineStage,
     /// Frames remaining before the next step (`0` means due this frame).
@@ -428,9 +432,7 @@ impl ThreatGrid {
                 if i == j {
                     continue;
                 }
-                let passive = houses
-                    .get(&house_b)
-                    .is_some_and(|h| h.multiplay_passive());
+                let passive = houses.get(&house_b).is_some_and(|h| h.multiplay_passive());
                 if !passive && !alliances.is_allied(interner, house_a, house_b) {
                     self.hostile[i * house_count + j] = true;
                 }
@@ -757,7 +759,11 @@ fn inside_min_range_leptons(dist_sq: i64, min_range_leptons: i64) -> bool {
 
 /// True when `from_world` is within `close_enough_leptons` of `target_cell`'s
 /// center, using integer squared lepton distance (no floats).
-fn close_enough(from_world: (i32, i32), target_cell: (u16, u16), close_enough_leptons: i32) -> bool {
+fn close_enough(
+    from_world: (i32, i32),
+    target_cell: (u16, u16),
+    close_enough_leptons: i32,
+) -> bool {
     let half = LEPTONS_PER_CELL_I32 / 2;
     let target_world = (
         i32::from(target_cell.0) * LEPTONS_PER_CELL_I32 + half,
@@ -1278,6 +1284,7 @@ impl SimRoutineOracle<'_> {
                         self.sim.map.resolved_terrain.as_ref(),
                         self.rules,
                         entity,
+                        self.sim.substrate.entities.cloak(candidate_id),
                         status,
                         self.actor_owner,
                     )
@@ -1288,6 +1295,7 @@ impl SimRoutineOracle<'_> {
                         &self.sim.fog,
                         &self.sim.house_alliances,
                         entity,
+                        self.sim.substrate.entities.cloak(candidate_id),
                         self.rules,
                         self.actor_owner,
                     )
@@ -1377,9 +1385,7 @@ fn routine_entity_is_eligible(
                 && houses.get(&entity.owner()).is_some_and(|house| {
                     !house.is_human() && !house.player_control() && !house.is_defeated()
                 })
-                && entities
-                    .health(object_id)
-                    .is_some_and(|h| h.current() > 0)
+                && entities.health(object_id).is_some_and(|h| h.current() > 0)
         })
 }
 
@@ -1464,9 +1470,8 @@ impl Simulation {
                     .entities
                     .rearm_timer(object_id)
                     .map_or(0, |timer| timer.remaining(now_frame));
-                let (ammo_current, ammo_max) = entity
-                    .ammo()
-                    .map_or((-1, -1), |a| (a.current(), a.max()));
+                let (ammo_current, ammo_max) =
+                    entity.ammo().map_or((-1, -1), |a| (a.current(), a.max()));
                 let mission = self
                     .substrate
                     .entities
@@ -1486,9 +1491,9 @@ impl Simulation {
                             {
                                 if target.owner() == owner {
                                     TargetStatus::OwnedBySelf
-                                } else if self.can_capture_or_infiltrate_building(
-                                    object_id, target_id, rules,
-                                ) {
+                                } else if self
+                                    .can_capture_or_infiltrate_building(object_id, target_id, rules)
+                                {
                                     TargetStatus::Eligible
                                 } else {
                                     TargetStatus::GoneOrFriendly
@@ -1646,13 +1651,8 @@ impl Simulation {
             if !still_matches {
                 continue;
             }
-            let applied = self.apply_routine_command(
-                owner,
-                command,
-                rules,
-                overlay_registry,
-                frame_effects,
-            );
+            let applied =
+                self.apply_routine_command(owner, command, rules, overlay_registry, frame_effects);
             self.ext_modules.held_mut().record_routine_command_outcome(
                 object_id,
                 expected_generation,
@@ -1691,19 +1691,32 @@ mod tests {
         )
     }
 
-    fn grid_with(house_count: usize, hostiles: &[(usize, usize)], raw: &[(u64, u32, (u16, u16))]) -> ThreatGrid {
+    fn grid_with(
+        house_count: usize,
+        hostiles: &[(usize, usize)],
+        raw: &[(u64, u32, (u16, u16))],
+    ) -> ThreatGrid {
         let mut hostile = vec![false; house_count * house_count];
         for &(a, b) in hostiles {
             hostile[a * house_count + b] = true;
         }
-        let max_rx = raw.iter().map(|(_, _, (x, _))| usize::from(*x)).max().unwrap_or(0);
-        let max_ry = raw.iter().map(|(_, _, (_, y))| usize::from(*y)).max().unwrap_or(0);
+        let max_rx = raw
+            .iter()
+            .map(|(_, _, (x, _))| usize::from(*x))
+            .max()
+            .unwrap_or(0);
+        let max_ry = raw
+            .iter()
+            .map(|(_, _, (_, y))| usize::from(*y))
+            .max()
+            .unwrap_or(0);
         let width_buckets = (max_rx >> BUCKET_SHIFT) + 1;
         let height_buckets = (max_ry >> BUCKET_SHIFT) + 1;
         let bucket_count = width_buckets * height_buckets;
         let mut offsets = vec![0u32; bucket_count + 1];
         for &(_, _, (x, y)) in raw {
-            let b = (usize::from(y) >> BUCKET_SHIFT) * width_buckets + (usize::from(x) >> BUCKET_SHIFT);
+            let b =
+                (usize::from(y) >> BUCKET_SHIFT) * width_buckets + (usize::from(x) >> BUCKET_SHIFT);
             offsets[b + 1] += 1;
         }
         for i in 0..bucket_count {
@@ -1825,10 +1838,7 @@ mod tests {
             })
             .expect("should find enemy 17");
         assert_eq!(hit.0.entity_id, 17);
-        assert_eq!(
-            hit.0.dist_sq,
-            (4 * i64::from(LEPTONS_PER_CELL_I32)).pow(2)
-        );
+        assert_eq!(hit.0.dist_sq, (4 * i64::from(LEPTONS_PER_CELL_I32)).pow(2));
     }
 
     #[test]

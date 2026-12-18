@@ -125,6 +125,7 @@ fn chosen_weapon_for(
     let (target_entity, target_status) = sim.substrate.entities.get_with_status(target).unwrap();
     let facts = techno_target_facts(
         target_entity,
+        sim.substrate.entities.cloak(target),
         target_status,
         rules.object(target_type).unwrap(),
         sim.map.resolved_terrain.as_ref(),

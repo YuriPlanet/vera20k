@@ -597,8 +597,12 @@ pub fn civilian_house(sim: &Simulation, rules: &RuleSet) -> Option<InternedId> {
 
 /// Classify a contact once before distributing the survey or loss report.
 /// Only concealed contacts need the individual observer's detection.
-pub fn needs_identification(entity: &GameEntity, invisible: bool) -> bool {
-    invisible || entity.cloak().is_some() || entity.active_disguise().is_some()
+pub fn needs_identification(
+    entity: &GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
+    invisible: bool,
+) -> bool {
+    invisible || cloak.is_some() || entity.active_disguise().is_some()
 }
 
 pub fn identified_by(
@@ -607,11 +611,12 @@ pub fn identified_by(
     fog: &crate::sim::vision::FogState,
     alliances: &crate::sim::house_diplomacy::HouseAlliances,
     entity: &GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     rules: &RuleSet,
     viewer: InternedId,
 ) -> bool {
     crate::sim::world::object_visible_on_known_cell(
-        interner, session, fog, alliances, entity, rules, viewer,
+        interner, session, fog, alliances, entity, cloak, rules, viewer,
     ) && !entity.is_disguised_to(viewer, Some(fog), Some(alliances), interner)
 }
 
@@ -666,12 +671,26 @@ pub(crate) fn report_enemy_loss(
     }
     let cell = (victim.position.rx(), victim.position.ry());
     let cost = i64::from(ty.cost);
-    let check = needs_identification(victim, ty.invisible || (building && ty.invisible_in_game));
+    let check = needs_identification(
+        victim,
+        entities.cloak(id),
+        ty.invisible || (building && ty.invisible_in_game),
+    );
     for (&owner, house) in houses.iter_mut() {
         if !house.plays_commander()
             || house.is_defeated()
             || alliances.is_allied(interner, owner, victim.owner())
-            || (check && !identified_by(interner, session, fog, alliances, victim, rules, owner))
+            || (check
+                && !identified_by(
+                    interner,
+                    session,
+                    fog,
+                    alliances,
+                    victim,
+                    entities.cloak(id),
+                    rules,
+                    owner,
+                ))
         {
             continue;
         }
@@ -1039,9 +1058,8 @@ mod tests {
             if cloaked {
                 let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(frame as i32);
                 cloak.set_state_for_test(2);
-                sim.entity_mut_for_test(tank)
-                    .unwrap()
-                    .install_cloak(Some(Box::new(cloak)));
+                sim.entities_mut_for_test()
+                    .install_cloak_record(tank, cloak);
             }
             sim.session.set_binary_frame_for_test(frame);
             sim.record_the_kill_by_warhead(

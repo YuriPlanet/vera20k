@@ -4,7 +4,7 @@ use crate::sim::cloak_disguise::CloakRuntime;
 use crate::sim::world::{FrameEffects, TickLane};
 
 fn cloak(sim: &Simulation, id: u64) -> CloakRuntime {
-    sim.entities().get(id).unwrap().cloak().copied().unwrap()
+    sim.entities().cloak(id).unwrap().clone()
 }
 
 fn transition_fixture(state: i32) -> Option<(Simulation, RuleSet, ResolvedTerrainGrid, u64)> {
@@ -25,11 +25,9 @@ fn transition_fixture(state: i32) -> Option<(Simulation, RuleSet, ResolvedTerrai
     let id = sim
         .spawn_object("E1", "Americans", 1, 1, 0, &rules)
         .unwrap();
-    sim.entity_mut_for_test(id)
-        .unwrap()
-        .cloak_mut_for_test()
-        .unwrap()
-        .set_state_for_test(0);
+    sim.entities_mut_for_test()
+        .update_cloak(id, |cloak| cloak.set_state_for_test(0))
+        .unwrap();
     for _ in 0..32 {
         sim.advance_app_frame(
             &[],
@@ -50,9 +48,8 @@ fn transition_fixture(state: i32) -> Option<(Simulation, RuleSet, ResolvedTerrai
         let mut value = serde_json::to_value(cloak(&sim, id)).unwrap();
         value["state"] = serde_json::json!(3);
         value["step_delta"] = serde_json::json!(-1);
-        sim.entity_mut_for_test(id)
-            .unwrap()
-            .set_cloak_for_test(Some(Box::new(serde_json::from_value(value).unwrap())));
+        sim.entities_mut_for_test()
+            .set_cloak_for_test(id, Some(serde_json::from_value(value).unwrap()));
         crate::sim::snapshot::adopt_manager_caches_for_test(&mut sim);
     }
     Some((sim, rules, terrain, id))
