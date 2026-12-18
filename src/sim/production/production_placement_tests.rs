@@ -23,6 +23,7 @@ use super::tests::{
     build_catalog_rules, placement_radius_rules, spawn_structure, stamp_type_foundation,
 };
 use crate::rules::art_data::ArtRegistry;
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::mission::MissionType;
 use crate::sim::world::cost_of;
 

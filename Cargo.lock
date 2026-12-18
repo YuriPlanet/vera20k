@@ -4844,6 +4844,7 @@ dependencies = [
  "vera20k-sim-base",
  "vera20k-sim-bridge",
  "vera20k-sim-pathfinding",
+ "vera20k-sim-storage",
  "vera20k-sim-tracks",
  "vera20k-skirmish-launch",
  "vera20k-util",

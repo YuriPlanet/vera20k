@@ -11,7 +11,7 @@
 //! - Part of `sim/`; depends only on `sim/` component owner types.
 //! - `sim/` NEVER depends on `render/`, `ui/`, `audio/`, `net/`.
 
-pub use vera20k_sim_world::sim::entity_store::hot_status_state::HotStatus;
+pub use crate::sim::entity_store::hot_status_state::HotStatus;
 
 const _: () = {
     assert!(std::mem::size_of::<HotStatus>() == 8);

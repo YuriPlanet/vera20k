@@ -6,6 +6,7 @@ use super::{ObjectKeyAction, context_actor_viewer, object_key_action_with, shot_
 use crate::map::entities::EntityCategory;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
+use crate::sim::game_entity::GameEntityRuntime;
 use crate::sim::intern::InternedId;
 use crate::sim::world::ControlProjection;
 

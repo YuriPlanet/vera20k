@@ -831,10 +831,9 @@ fn engine_per_client_reads_have_pinned_callers() {
         (
             "owned_by_current_house",
             &[
-                ("sim/cloak_disguise.rs", 2),
-                ("sim/cloak_disguise_state.rs", 11),
+                ("sim/cloak_disguise_state.rs", 13),
                 ("sim/combat/greatest_threat.rs", 1),
-                ("sim/game_entity.rs", 3),
+                ("sim/game_entity_state.rs", 3),
                 ("sim/miner/ore_scan.rs", 1),
                 // Whether the local player sees a Techno's glow: Ares'
                 // ShouldDraw hooks (100477D0, 10047470) ask VisualCharacter,
@@ -2879,7 +2878,7 @@ const ROOTS: &[(&str, &str)] = &[
     ("sim/world/mod.rs", "Simulation"),
     ("sim/world/substrate.rs", "ObjectSubstrate"),
     ("sim/world/world_map.rs", "WorldMap"),
-    ("sim/game_entity.rs", "GameEntity"),
+    ("sim/game_entity_state.rs", "GameEntity"),
 ];
 
 /// Each non-private slot of the simulation's composition roots is typed as an
@@ -3692,7 +3691,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "the module SetScore action assigns the house score outright (RFC 0001 appendix 5.3)",
         ),
         (
-            "sim/game_entity.rs",
+            "sim/game_entity_state.rs",
             "set_useless",
             "Mission_Harvest alone writes Techno+3D0 at 0x0073E8FA/0x0073E925; \
              depot admission reads the same latch",

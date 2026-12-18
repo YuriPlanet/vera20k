@@ -35,6 +35,7 @@ use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::lepton::{
     BRIDGE_DECK_HEIGHT_LEPTONS, GROUND_LEVEL_HEIGHT_LEPTONS, ground_height_leptons,
 };
+pub use vera20k_sim_world::sim::movement::ground_pose_state::object_center_xy;
 
 pub use vera20k_sim_world::sim::movement::position::{
     Position, corrected_deck_z_at_xy, ground_at, ground_surface_z_at, height_at_z,
@@ -168,11 +169,11 @@ pub(crate) fn set_object_z(
     }
 }
 
+use crate::sim::sim_geo::ground_height_in_cell;
 pub use crate::sim::sim_geo::{
     corrected_deck_z, deck_surface_z, query_ground_height, query_object_cell,
     query_object_cell_height, query_surface_z, z_at_height,
 };
-use crate::sim::sim_geo::ground_height_in_cell;
 
 /// Techno70C620, virtual+2B0: compare Map6D6410's terrain projection to
 /// Object41BEA0's current packed cell. Both consume raw Location XY; Z is
@@ -413,34 +414,6 @@ pub fn building_render_order_parts(
         location,
         i32::from(turret_anim_is_voxel) * 32 - i32::from(gate) * 16,
     )
-}
-
-/// `BuildingClass::GetCoords @ 0x00447AC0`'s XY: a building's Location plus
-/// `(dimension - 1) * 128` leptons along each axis of its foundation. The
-/// Location is its north-west cell's centre, so the result is the
-/// foundation's geometric centre.
-fn foundation_center_xy(
-    location: [i32; 2],
-    foundation: &crate::rules::foundation::Foundation,
-) -> [i32; 2] {
-    let (width, height) = foundation.dimensions();
-    [
-        location[0].wrapping_add(i32::from(width).wrapping_mul(128).wrapping_sub(128)),
-        location[1].wrapping_add(i32::from(height).wrapping_mul(128).wrapping_sub(128)),
-    ]
-}
-
-/// The XY of an object's GetCoords (virtual +0x48). A Unit, Infantry or
-/// Aircraft returns its Location (`ObjectClass::GetCoords @ 0x005F65A0`). A
-/// building returns its foundation centre ([`foundation_center_xy`]), read
-/// from the foundation its type stamped on it at construction.
-pub fn object_center_xy(entity: &crate::sim::game_entity::GameEntity) -> [i32; 2] {
-    let location = position_world_xy(&entity.position);
-    if entity.category() == crate::map::entities::EntityCategory::Structure {
-        foundation_center_xy(location, entity.seldom.type_facts.foundation())
-    } else {
-        location
-    }
 }
 
 /// An object's Location (`ObjectClass+0x9C..+0xA4`) at its world Z

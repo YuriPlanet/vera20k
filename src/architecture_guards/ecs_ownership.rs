@@ -178,14 +178,14 @@ fn ecs_hot_component_columns_have_closed_ownership() {
 
     let game_entity_file = files
         .iter()
-        .find(|file| file.rel == "sim/game_entity.rs")
-        .expect("sim/game_entity.rs exists");
+        .find(|file| file.rel == "sim/game_entity_state.rs")
+        .expect("sim/game_entity_state.rs exists");
     let defs = struct_definitions(&game_entity_file.blanked);
     for struct_name in ["GameEntity", "Seldom"] {
         let (_, fields) = defs
             .iter()
             .find(|(name, _)| name == struct_name)
-            .unwrap_or_else(|| panic!("struct {struct_name} in sim/game_entity.rs"));
+            .unwrap_or_else(|| panic!("struct {struct_name} in sim/game_entity_state.rs"));
         let mirrors: Vec<&str> = fields
             .iter()
             .map(|field| field.name.as_str())
@@ -252,8 +252,8 @@ fn ecs_entity_subrecords_have_closed_owner_slots() {
     }
     let game_entity_file = files
         .iter()
-        .find(|file| file.rel == "sim/game_entity.rs")
-        .expect("sim/game_entity.rs exists");
+        .find(|file| file.rel == "sim/game_entity_state.rs")
+        .expect("sim/game_entity_state.rs exists");
     let defs = struct_definitions(&game_entity_file.blanked);
     let mut violations = Vec::new();
     let mut pins_used = BTreeSet::new();
@@ -261,7 +261,7 @@ fn ecs_entity_subrecords_have_closed_owner_slots() {
         let (_, fields) = defs
             .iter()
             .find(|(name, _)| name == record)
-            .unwrap_or_else(|| panic!("struct {record} in sim/game_entity.rs"));
+            .unwrap_or_else(|| panic!("struct {record} in sim/game_entity_state.rs"));
         for field in fields.iter().filter(|field| field.non_private) {
             if PINNED
                 .iter()

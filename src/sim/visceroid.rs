@@ -54,8 +54,6 @@ use crate::sim::world::gated::DebugTools;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::util::direction::DIRECTION_DELTAS;
 
-pub(crate) use vera20k_sim_world::sim::visceroid_state::IdleWander;
-
 /// `UnitClass::UpdateVisceroid @ 0x00737180` for the Unit `id`; see the
 /// module doc.
 pub(crate) fn unit_update_visceroid(

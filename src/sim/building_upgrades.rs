@@ -40,8 +40,9 @@ use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::set_building_upgrade_art_name;
 use std::collections::BTreeMap;
-
+#[cfg(test)]
 pub use vera20k_sim_world::sim::building_upgrades_state::BuildingUpgrades;
+
 
 /// Mutable BuildingType normal animation names changed by Unlimbo44099B.
 /// RuleSet owns the immutable read result; this one runtime owner overlays

@@ -18,8 +18,9 @@ use crate::{
         projectile::ProjectileCoord, world::FrameEffects,
     },
 };
-
+#[cfg(test)]
 pub(crate) use vera20k_sim_world::sim::bounty_state::BountyDisplayState;
+
 
 /// A consumed signed credit label, before the client's shroud/visual-character
 /// checks. Display rejection cannot undo the wallet or requeue the amount.

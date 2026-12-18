@@ -109,7 +109,6 @@ use crate::sim::world::SimSoundEvent;
 use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation, UninitContext};
 
-pub use vera20k_sim_world::sim::c4_plant_state::C4Detonation;
 #[cfg(any(test, feature = "test-support"))]
 pub use vera20k_sim_world::sim::c4_plant_state::PendingC4Detonation;
 

@@ -20,10 +20,8 @@ pub mod building_missions;
 mod building_retaliation;
 pub mod common_body;
 mod foot_patrol;
-pub(crate) use building_missions::AresPrismForwarding;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use building_missions::PendingBuildingFire;
-pub(crate) use building_missions::PrismSupport;
 pub(crate) use building_missions::queue_and_commence;
 pub(crate) use building_missions::scatter_exit_bib_neighbour;
 pub use building_missions::{BuildingDelayedFire, DelayedFire};
@@ -47,7 +45,6 @@ pub(super) use common_body::{
     illegal_target_drop_frame, illegal_target_drops, off_mission_clear_drops, retained_target,
     stage_step, target_reach_acts, target_reach_asks,
 };
-pub(crate) use foot_patrol::PatrolPost;
 mod mission_handlers;
 mod scan_batch;
 mod target_scan;

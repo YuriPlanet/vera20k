@@ -62,6 +62,7 @@ use crate::sim::world::sight_height_grid;
 use crate::sim::world::sight_reveal_config;
 use crate::sim::world::techno_ai_cloak::emit_configured_cloak_sound;
 use crate::sim::world::{FrameEffects, Simulation};
+pub(crate) use vera20k_sim_world::sim::combat::world_fire_state::fireat_rearm_frames;
 
 #[path = "aircraft_release.rs"]
 mod aircraft_release;
@@ -4584,14 +4585,6 @@ fn fireat_estimate_debit(
         &*entities, interner, session, houses, rules, firer_id, target_id, weapon,
     );
     entities.debit_estimated_health(target_id, estimate);
-}
-
-/// The rearm duration FireAt stores from GetROF's value: a berserk firer
-/// (`TechnoClass+0x298`) halves it, signed and toward zero
-/// (`0x006FF28F..0x006FF29C`). Native execution:
-/// `tools/spatial_oracle/rearm_timer.py` (`fire` rows).
-pub(crate) fn fireat_rearm_frames(get_rof: i32, berserk: bool) -> i32 {
-    if berserk { get_rof / 2 } else { get_rof }
 }
 
 /// Ares TechnoClass_Fire_BerserkROFMultiplier (Ares.dll 1004A3D0, hook

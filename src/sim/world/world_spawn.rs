@@ -13,9 +13,8 @@ mod generated;
 pub use generated::{GeneratedTechnoInitError, GeneratedTechnoInitTable};
 mod mcv_deploy;
 mod wall_unlimbo;
+pub(crate) use construction::MoverFacts;
 pub use construction::TypeFacts;
-pub(in crate::sim) use construction::TypeProjectionWrite;
-pub(crate) use construction::{CrushableFacts, MoverFacts};
 pub(crate) use mcv_deploy::deploy_origin_from_unit_cell;
 use mcv_deploy::undeploy_unit_cell;
 
@@ -181,11 +180,7 @@ pub fn insert_synthetic_techno_for_diagnostics(
     let stable_id = substrate.allocate_stable_id();
     let (entity, hot) = GameEntity::construct(ActorInit {
         // Diagnostics spend a scenario word and leave the numeric ID cursor alone.
-        identity: SpawnIdentity {
-            stable_id,
-            native_unique_id: 0,
-            word: rng.next_u32() as u16,
-        },
+        identity: SpawnIdentity::issue(stable_id, 0, rng.next_u32() as u16),
         cell: (rx, ry),
         z,
         facing,
@@ -225,41 +220,18 @@ impl Simulation {
     }
 }
 
-/// Issued once by the spawn transaction. Neither the live nor the generated
-/// path can build a row with an unbound identity or reuse a previous one.
-pub(in crate::sim) struct SpawnIdentity {
+pub(in crate::sim) use vera20k_sim_world::sim::world::world_spawn_state::SpawnIdentity;
+
+/// The spawn transaction's identity: a fresh stable id with the next native
+/// unique id and the constructor word.
+fn fresh_spawn_identity(
     stable_id: u64,
-    native_unique_id: i32,
-    word: u16,
-}
-
-impl SpawnIdentity {
-    fn fresh(
-        stable_id: u64,
-        rng: &mut crate::sim::rng::SimRng,
-        ids: &mut Option<NativeUniqueIdCursor>,
-    ) -> Self {
-        // Spend the word before assigning the numeric ID, even on failed placement.
-        let word = rng.next_u32() as u16;
-        Self {
-            stable_id,
-            native_unique_id: next_native_runtime_id(ids),
-            word,
-        }
-    }
-
-    pub(in crate::sim) fn into_parts(self) -> (u64, i32, u16) {
-        (self.stable_id, self.native_unique_id, self.word)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(in crate::sim) fn for_test(stable_id: u64) -> Self {
-        Self {
-            stable_id,
-            native_unique_id: 0,
-            word: 0,
-        }
-    }
+    rng: &mut crate::sim::rng::SimRng,
+    ids: &mut Option<NativeUniqueIdCursor>,
+) -> SpawnIdentity {
+    // Spend the word before assigning the numeric ID, even on failed placement.
+    let word = rng.next_u32() as u16;
+    SpawnIdentity::issue(stable_id, next_native_runtime_id(ids), word)
 }
 
 #[derive(Clone, Copy)]
@@ -500,12 +472,12 @@ impl Simulation {
                 };
                 let type_id = self.interner.intern(&map_ent.type_id);
                 let identity = match init {
-                    Some(row) => SpawnIdentity {
+                    Some(row) => SpawnIdentity::issue(
                         stable_id,
-                        native_unique_id: row.native_unique_id,
-                        word: row.techno_ctor_random_word,
-                    },
-                    None => SpawnIdentity::fresh(
+                        row.native_unique_id,
+                        row.techno_ctor_random_word,
+                    ),
+                    None => fresh_spawn_identity(
                         stable_id,
                         &mut self.scenario_rng,
                         &mut self.native_unique_ids,

@@ -142,8 +142,6 @@ use crate::util::native_random::unit_draw_threshold;
 use crate::util::native_x87::NativeF64Bits;
 pub(crate) use ares_survivors::ares_survivor_spot;
 
-pub(crate) use vera20k_sim_world::sim::crew_survival_state::{HasBeenCaptured, NoSurvivor};
-
 /// Phase B's in-cell request `(cell.x*256+0x80, cell.y*256+0xA4)`: 36 leptons
 /// south of the centre, inside the 60-lepton centre radius, so
 /// PlaceInfantryInCell takes its centre row draw.
@@ -279,7 +277,7 @@ impl Simulation {
     }
 
     /// `BuildingClass::How_Many_Survivors @ 0x00451330`: zero when
-    /// [`NoSurvivor`] (`+0x6E0`), uncrewed or owned by a house outside the
+    /// [`NoSurvivor`](vera20k_sim_world::sim::crew_survival_state::NoSurvivor) (`+0x6E0`), uncrewed or owned by a house outside the
     /// three sides; otherwise the refund over the side's divisor (doubled once
     /// captured), clamped to 1..5.
     pub fn building_survivor_count(&self, rules: &RuleSet, building_id: u64) -> i32 {
@@ -295,7 +293,7 @@ impl Simulation {
 }
 
 /// `BuildingClass::How_Many_Survivors @ 0x00451330`: zero when
-/// [`NoSurvivor`] (`+0x6E0`), uncrewed or owned by a house outside the
+/// [`NoSurvivor`](vera20k_sim_world::sim::crew_survival_state::NoSurvivor) (`+0x6E0`), uncrewed or owned by a house outside the
 /// three sides; otherwise the refund over the side's divisor (doubled once
 /// captured), clamped to 1..5.
 pub fn building_survivor_count(
@@ -359,7 +357,7 @@ impl Simulation {
     /// `BuildingClass::SpawnSurvivors @ 0x00442D90`: from DestructionEffects
     /// for a dying building still on the map, and again from Update after
     /// the Limbo of one that outlived its killing blow (`0x004400D4`). Its
-    /// [`NoSurvivor`] byte holds the killing call's IgnoreDefenses; a C4
+    /// [`NoSurvivor`](vera20k_sim_world::sim::crew_survival_state::NoSurvivor) byte holds the killing call's IgnoreDefenses; a C4
     /// expiry passes it set (`0x00440345`). `commit_cell_smudge` places one
     /// foundation cell's scorch/crater mark through the smudge owner, after
     /// that cell's survivor roll.

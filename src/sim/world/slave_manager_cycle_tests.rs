@@ -11,6 +11,7 @@ use super::slave_manager_oracle_tests::{SlaveScene, row_scene, row_scene_edited}
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::NavTargetRef;
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::mission::MissionType;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::slave_manager::{ManagerState, SlaveState};

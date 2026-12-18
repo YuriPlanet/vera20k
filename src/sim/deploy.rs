@@ -46,8 +46,6 @@ use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::shorten_passive_scan_timer;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
-pub(crate) use vera20k_sim_world::sim::deploy_state::CrushImmunity;
-
 /// Event9 DEPLOY4C76BC..4C7812. MCV conversion, simple deployment, the
 /// deploy-fire arm, Unit transports, garrison Buildings and a tank bunker's
 /// occupant share this event. Each class uses its existing Unload branch.

@@ -31,24 +31,8 @@ use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 use vera20k_sim_world::sim::airstrike_state::AirstrikeManager;
-pub use vera20k_sim_world::sim::airstrike_state::AirstrikeState;
-
-impl GameEntity {
-    pub(crate) fn airstrike_link(&self) -> Option<u64> {
-        self.seldom.airstrike.link()
-    }
-    /// Phobos `TechnoExt::AirstrikeTargetingMe`: the single manager that owns
-    /// this target's marker, independent of the Techno+294 link.
-    pub fn airstrike_marker(&self) -> Option<u64> {
-        self.seldom.airstrike.marker_owner()
-    }
-    /// The Structure Techno+294 designation link. Phobos' separate
-    /// `AirstrikeTargetingMe` marker lives in [`Self::airstrike_marker`] for
-    /// every Techno kind.
-    pub fn airstrike_owner(&self) -> Option<u64> {
-        self.seldom.airstrike.link()
-    }
-}
+#[cfg(test)]
+use vera20k_sim_world::sim::airstrike_state::AirstrikeState;
 
 impl Simulation {
     /// InitManagers6F41C0: only positive normal team count creates a manager.
