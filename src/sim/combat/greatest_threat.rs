@@ -358,6 +358,7 @@ impl<'a> ThreatScorer<'a> {
 /// `scorer_enemy_house` is the scorer house's current enemy (`+0x5600`,
 /// written by `HouseClass::UpdateAngerNodes @ 0x00504842`); a candidate it
 /// owns earns `[General] EnemyHouseThreatBonus=` (`0x0070CEE6..0x0070CF19`).
+#[cfg(any(test, debug_assertions))]
 pub(crate) fn calculate_threat_score(
     entities: &EntityStore,
     scorer_id: u64,
@@ -391,7 +392,6 @@ pub(crate) fn calculate_threat_score(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn calculate_threat_score_prepared(
     entities: &EntityStore,
     scorer: &ThreatScorer<'_>,

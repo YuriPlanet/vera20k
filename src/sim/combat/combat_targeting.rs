@@ -487,9 +487,7 @@ pub(crate) fn should_retaliate(
     if !human
         && let Some(TargetKind::Entity(current_id)) = victim_target
     {
-        let victim_enemy = houses
-            .get(&victim.owner())
-            .and_then(|house| house.enemy_house());
+        let victim_enemy = house.and_then(|house| house.enemy_house());
         // Native ShouldRetaliate pushes `&NullCoord` (`0x00708A89`/`0x00708A9A`) and
         // uses the scorer house's coefficient set (`HOUSE_SELECTS_OWN_COEFFICIENTS`).
         // Both scores read the same victim and coefficients; resolve them once
