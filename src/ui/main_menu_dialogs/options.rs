@@ -1333,8 +1333,10 @@ impl Setting {
             .map_or(("", ""), |row| (row.caption, row.help))
     }
 
-    /// Whether this build has it: the browser's has no VSync, High Refresh
-    /// Rate or HD Map Previews, and only Windows has a Graphics API to pick.
+    /// Whether this build exposes it in Options and desktop settings: the browser
+    /// build has no VSync, High Refresh Rate or HD Map Previews, only Windows has
+    /// a Graphics API to pick, and co-pilot/automation controls stay hidden from
+    /// the UI while Wasm and VERA.INI support remain active in the backend.
     pub const fn available(self) -> bool {
         match self {
             Self::Checkbox(
@@ -1343,6 +1345,8 @@ impl Setting {
             Self::List(LauncherComboId::GraphicsApi) => HAS_GRAPHICS_API,
             Self::List(LauncherComboId::AudioOutput) => HAS_AUDIO_OUTPUT,
             Self::Checkbox(LauncherCheckboxId::HdMapPreviews) => HAS_HD_MAP_PREVIEWS,
+            Self::List(LauncherComboId::Copilot)
+            | Self::Checkbox(LauncherCheckboxId::AutomationAllowed) => false,
             _ => true,
         }
     }
@@ -2778,9 +2782,19 @@ mod tests {
             .collect();
         let count = |kind: fn(&Setting) -> bool| placed.iter().filter(|s| kind(s)).count();
         let boxes = LauncherCheckboxId::COUNT
+            // AutomationAllowed stays in LauncherCheckboxId for VERA.INI persistence
+            // while remaining hidden from the Options UI.
+            - 1
             - 2 * usize::from(!HAS_VSYNC)
             - usize::from(!HAS_HD_MAP_PREVIEWS);
         assert_eq!(count(|s| matches!(s, Setting::Checkbox(_))), boxes);
+        assert!(!placed.contains(&Setting::Checkbox(LauncherCheckboxId::AutomationAllowed)));
+        assert!(!placed.contains(&Setting::List(LauncherComboId::Copilot)));
+        assert!(
+            !Category::Extensions
+                .settings()
+                .contains(&Setting::List(LauncherComboId::Copilot))
+        );
         // Every slider but Game Speed and Sidebar Columns, whose slider only
         // the launcher's Enhancements page shows (`shell::launcher_pages`);
         // these pages keep its list.
