@@ -329,3 +329,75 @@ fn ini_directives_every_build_leaves_a_plain_document_unchanged() {
         IniFile::from_str(root).content_hash()
     );
 }
+
+#[test]
+fn directive_diagnostic_display_omits_variant_and_redundant_chain() {
+    let direct = DirectiveDiagnostic {
+        kind: DiagnosticKind::IncludeMissing,
+        source_name: "rulesmd.ini".into(),
+        reference_chain: vec![
+            "rulesmd.ini".into(),
+            "rules_minimap_terrain_colors.ini".into(),
+        ],
+        message: "Included file 'rules_minimap_terrain_colors.ini' is missing".into(),
+    };
+    assert_eq!(
+        direct.to_string(),
+        "rulesmd.ini: Included file 'rules_minimap_terrain_colors.ini' is missing"
+    );
+
+    let nested = DirectiveDiagnostic {
+        kind: DiagnosticKind::IncludeMissing,
+        source_name: "rulesmd.ini".into(),
+        reference_chain: vec!["rulesmd.ini".into(), "a.ini".into(), "b.ini".into()],
+        message: "Included file 'b.ini' is missing".into(),
+    };
+    assert_eq!(
+        nested.to_string(),
+        "rulesmd.ini: Included file 'b.ini' is missing (rulesmd.ini -> a.ini -> b.ini)"
+    );
+
+    let root_only = DirectiveDiagnostic {
+        kind: DiagnosticKind::IncludeWorkLimit,
+        source_name: "rulesmd.ini".into(),
+        reference_chain: vec!["rulesmd.ini".into()],
+        message: "Maximum total include references 16 exceeded".into(),
+    };
+    assert_eq!(
+        root_only.to_string(),
+        "rulesmd.ini: Maximum total include references 16 exceeded"
+    );
+
+    let load_failed = DirectiveDiagnostic {
+        kind: DiagnosticKind::IncludeLoadFailed,
+        source_name: "rulesmd.ini".into(),
+        reference_chain: vec!["rulesmd.ini".into(), "extra.ini".into()],
+        message: "Unable to load 'extra.ini': permission denied".into(),
+    };
+    assert_eq!(
+        load_failed.to_string(),
+        "rulesmd.ini: Unable to load 'extra.ini': permission denied"
+    );
+
+    let substring_cycle = DirectiveDiagnostic {
+        kind: DiagnosticKind::IncludeCycle,
+        source_name: "rulesmd.ini".into(),
+        reference_chain: vec!["rulesmd.ini".into(), "skip".into()],
+        message: "Circular reference skipped".into(),
+    };
+    assert_eq!(
+        substring_cycle.to_string(),
+        "rulesmd.ini: Circular reference skipped (rulesmd.ini -> skip)"
+    );
+
+    let missing_parent = DirectiveDiagnostic {
+        kind: DiagnosticKind::InheritanceParentMissing,
+        source_name: "rulesmd.ini".into(),
+        reference_chain: vec!["Child".into(), "Parent".into()],
+        message: "Parent section 'Parent' is missing".into(),
+    };
+    assert_eq!(
+        missing_parent.to_string(),
+        "rulesmd.ini: Parent section 'Parent' is missing (Child -> Parent)"
+    );
+}

@@ -69,9 +69,13 @@ fn run() -> Result<i32> {
     // The launcher's content decoder, before anything reads a mod or a map:
     // the probes below read them too.
     if decoder_on_stdin {
-        let handoff = vera20k::util::content_crypt::Handoff::read_from(&mut std::io::stdin().lock())
-            .map_err(|error| anyhow::anyhow!("cannot read the content decoder on standard input: {error}"))?;
-        vera20k::app::content_decoder::install(handoff).map_err(anyhow::Error::msg)?;
+        let handoff = vera20k::util::content_crypt::Handoff::read_from_stdin(
+            vera20k::util::content_crypt::STDIN_READ_TIMEOUT,
+        )
+        .map_err(|error| {
+            anyhow::anyhow!("cannot read the content decoder on standard input: {error}")
+        })?;
+        vera20k::app::content_decoder::install_once(handoff).map_err(anyhow::Error::msg)?;
     }
     // The Windows installer delegates byte-preserving profile updates to the
     // same code the desktop folder picker uses, before the game opens a window.

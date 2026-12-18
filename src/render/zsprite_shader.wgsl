@@ -62,6 +62,8 @@ struct VertexOutput {
     @location(2) alpha: f32,
     @location(3) @interpolate(flat) fx_flags: u32,
     @location(4) fx_params: vec4f,
+    // The sprite's UV rectangle (uv_origin, uv_size) for per-slot mip clamping.
+    @location(5) @interpolate(flat) source_rect: vec4f,
     // World-pixel position of this fragment (unpadded quad).
     @location(6) world_pos: vec2f,
     // Blit rect left, top, width and height in world pixels.
@@ -109,6 +111,7 @@ fn shp_vertex(idx: u32, instance: Instance) -> VertexOutput {
     output.alpha = instance.alpha;
     output.fx_flags = instance.fx_flags;
     output.fx_params = instance.fx_params;
+    output.source_rect = vec4f(instance.uv_origin, instance.uv_size);
     output.world_pos = instance.position + local * instance.size;
     output.rect = vec4f(instance.position, instance.size);
     output.z_adjust = instance.z_adjust;
@@ -297,7 +300,7 @@ fn zsprite_store(input: VertexOutput, color: vec4f, index: u32, z: i32) -> FragO
 @fragment
 fn fs_main(input: VertexOutput) -> FragOutput {
     let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
-    let color = sampled_source_color(input.uv, index, input.source_palette);
+    let color = sampled_source_color_rect(input.uv, input.source_rect, index, input.source_palette);
     if (color.a < 0.01) {
         discard;
     }
@@ -311,7 +314,7 @@ fn fs_main(input: VertexOutput) -> FragOutput {
 @fragment
 fn fs_write(input: VertexOutput) -> FragOutput {
     let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
-    let color = sampled_source_color(input.uv, index, input.source_palette);
+    let color = sampled_source_color_rect(input.uv, input.source_rect, index, input.source_palette);
     if (color.a < 0.01) {
         discard;
     }
@@ -334,7 +337,7 @@ struct CountedFragOutput {
 @fragment
 fn fs_counted(input: VertexOutput) -> CountedFragOutput {
     let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
-    let color = sampled_source_color(input.uv, index, input.source_palette);
+    let color = sampled_source_color_rect(input.uv, input.source_rect, index, input.source_palette);
     if (color.a < 0.01) {
         discard;
     }
@@ -352,7 +355,7 @@ fn fs_counted(input: VertexOutput) -> CountedFragOutput {
 @fragment
 fn fs_counted_write(input: VertexOutput) -> CountedFragOutput {
     let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
-    let color = sampled_source_color(input.uv, index, input.source_palette);
+    let color = sampled_source_color_rect(input.uv, input.source_rect, index, input.source_palette);
     if (color.a < 0.01) {
         discard;
     }

@@ -6,7 +6,6 @@
 //! right, which its span has not stored yet, so every resolve reads only the
 //! transaction's snapshot ([`warp_param`]).
 
-use super::batching::{TerrainBatches, TerrainCommand};
 use super::{
     InstanceChunkBuffer, LiveTail, PackedSurface, Tail, Targets, TerrainBatchStats,
     TerrainDrawRenderer, ndc_rect_layout, piece_scissor, pixel_rect_ndc,
@@ -118,7 +117,6 @@ pub(super) struct PackedSpriteGpu {
     resolve_instances: InstanceChunkBuffer<PackedResolveInstance>,
     read_scratch: Vec<PackedResolveInstance>,
     write_scratch: Vec<PackedResolveInstance>,
-    batches: TerrainBatches<usize>,
 }
 
 impl PackedSpriteGpu {
@@ -350,7 +348,6 @@ impl PackedSpriteGpu {
             ),
             read_scratch: Vec::new(),
             write_scratch: Vec::new(),
-            batches: TerrainBatches::default(),
         }
     }
 
@@ -474,12 +471,11 @@ impl TerrainDrawRenderer {
         Some(read_halo(rect, size.width, self.camera.zoom))
     }
 
-    /// Composites commute whenever their full read/write rectangles (including a
-    /// warp's right-hand read halo, [`Self::packed_footprint`]) are disjoint,
-    /// whatever their selectors and Z policies: each resolves its own pixels
-    /// with its own parameters. Reuse the destination-edit tile scheduler; the
-    /// last transaction's resolve is left as the tail.
-    pub fn draw_packed_span(
+    /// Record one wave of composites already proven pairwise disjoint on their
+    /// full read/write rectangles (including warp read halos, as scheduled by
+    /// `ObjectStages` for `StageKind::Packed`), skipping the second tile
+    /// scheduler pass and leaving the resolve in the returned `LiveTail`.
+    pub fn draw_packed_disjoint(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         color: &wgpu::TextureView,
@@ -489,107 +485,53 @@ impl TerrainDrawRenderer {
         composites: &[PackedComposite<'_>],
         tactical: [u32; 4],
     ) -> (TerrainBatchStats, Option<LiveTail>) {
-        let mut batches = std::mem::take(&mut self.packed.batches);
-        let mut stats = TerrainBatchStats::default();
-        let mut tail = None;
-        let mut members = Vec::new();
-        let grid_size = self.target_size();
-        batches.begin_span(grid_size);
-        for (index, composite) in composites.iter().enumerate() {
-            let Some(rect) = self.packed_footprint(composite, tactical) else {
-                continue;
-            };
-            if !batches.push(TerrainCommand::new(index, rect)) {
-                self.flush_packed_waves(
-                    encoder,
-                    color,
-                    depth,
-                    batch,
-                    buffer,
-                    composites,
-                    tactical,
-                    &batches,
-                    &mut members,
-                    &mut stats,
-                    &mut tail,
-                );
-                stats.accumulate(self.packed_transaction(
-                    encoder,
-                    color,
-                    depth,
-                    buffer,
-                    &[Member {
-                        pieces: &composite.pieces,
-                        render_z: composite.render_z,
-                    }],
-                    Some(tactical),
-                    self.camera,
-                    batch.camera_bind_group(),
-                    None,
-                    &mut tail,
-                ));
-                batches.begin_span(grid_size);
+        if composites.is_empty() {
+            return (TerrainBatchStats::default(), None);
+        }
+        #[cfg(debug_assertions)]
+        {
+            let rects: Vec<[u32; 4]> = composites
+                .iter()
+                .filter_map(|c| self.packed_footprint(c, tactical))
+                .collect();
+            for (i, a) in rects.iter().enumerate() {
+                for b in &rects[i + 1..] {
+                    let disjoint = a[0] + a[2] <= b[0]
+                        || b[0] + b[2] <= a[0]
+                        || a[1] + a[3] <= b[1]
+                        || b[1] + b[3] <= a[1];
+                    debug_assert!(
+                        disjoint,
+                        "draw_packed_disjoint requires pairwise-disjoint footprints: {a:?} vs {b:?}"
+                    );
+                }
             }
         }
-        self.flush_packed_waves(
+        let members: Vec<_> = composites
+            .iter()
+            .map(|composite| Member {
+                pieces: &composite.pieces,
+                render_z: composite.render_z,
+            })
+            .collect();
+        let mut tail = None;
+        let stats = self.packed_transaction(
             encoder,
             color,
             depth,
-            batch,
             buffer,
-            composites,
-            tactical,
-            &batches,
-            &mut members,
-            &mut stats,
+            &members,
+            Some(tactical),
+            self.camera,
+            batch.camera_bind_group(),
+            None,
             &mut tail,
         );
-        self.packed.batches = batches;
         #[cfg(any(test, feature = "test-support", feature = "perf"))]
         if stats.waves > 0 {
             self.packed_stats.stages += 1;
         }
         (stats, tail.map(|resolve| LiveTail(Tail::Packed(resolve))))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn flush_packed_waves<'p, 'a>(
-        &mut self,
-        encoder: &mut wgpu::CommandEncoder,
-        color: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
-        batch: &BatchRenderer,
-        buffer: &wgpu::Buffer,
-        composites: &'p [PackedComposite<'a>],
-        tactical: [u32; 4],
-        batches: &TerrainBatches<usize>,
-        members: &mut Vec<Member<'p, 'a>>,
-        stats: &mut TerrainBatchStats,
-        tail: &mut Option<PackedResolve>,
-    ) {
-        for wave in batches.waves() {
-            members.clear();
-            members.extend(wave.map(|command| {
-                let composite = &composites[command.draw];
-                Member {
-                    pieces: &composite.pieces,
-                    render_z: composite.render_z,
-                }
-            }));
-            stats.accumulate(self.packed_transaction(
-                encoder,
-                color,
-                depth,
-                buffer,
-                members,
-                Some(tactical),
-                self.camera,
-                batch.camera_bind_group(),
-                None,
-                tail,
-            ));
-        }
-        stats.tile_dependencies += batches.stats().tile_dependencies;
     }
 
     pub fn draw_packed_composite(
@@ -787,21 +729,28 @@ impl TerrainDrawRenderer {
         }
         let surface_size = [size.width, size.height];
         let any_warp = transactions.iter().any(|&(_, params, _)| params.warp != 0);
-        let (snap_chunk, snap_range) = self.push_ndc_rects(
-            surface_size,
-            transactions.iter().map(|&(_, params, _)| {
-                if params.warp == 0 {
-                    params.rect
-                } else {
-                    read_halo(params.rect, size.width, params.zoom)
-                }
-            }),
-        );
+        let tx_count = transactions.len() as u32;
+        self.rect_scratch.clear();
+        self.rect_scratch.extend(transactions.iter().map(|&(_, params, _)| {
+            let rect = if params.warp == 0 {
+                params.rect
+            } else {
+                read_halo(params.rect, size.width, params.zoom)
+            };
+            pixel_rect_ndc(rect, surface_size)
+        }));
+        if any_warp {
+            self.rect_scratch.extend(
+                transactions
+                    .iter()
+                    .map(|&(_, params, _)| pixel_rect_ndc(params.rect, surface_size)),
+            );
+        }
+        let (rect_chunk, rect_range) = self.rects.push(&self.rect_scratch);
+        let snap_chunk = rect_chunk;
+        let snap_range = rect_range.start..rect_range.start + tx_count;
         let (clear_chunk, clear_range) = if any_warp {
-            self.push_ndc_rects(
-                surface_size,
-                transactions.iter().map(|&(_, params, _)| params.rect),
-            )
+            (rect_chunk, rect_range.start + tx_count..rect_range.end)
         } else {
             (snap_chunk, snap_range.clone())
         };
@@ -822,10 +771,21 @@ impl TerrainDrawRenderer {
                 self.packed.read_scratch.push(instance);
             }
         }
-        let resolve_read = (!self.packed.read_scratch.is_empty())
-            .then(|| self.packed.resolve_instances.push(&self.packed.read_scratch));
-        let resolve_write = (!self.packed.write_scratch.is_empty())
-            .then(|| self.packed.resolve_instances.push(&self.packed.write_scratch));
+        let read_count = self.packed.read_scratch.len() as u32;
+        let write_count = self.packed.write_scratch.len() as u32;
+        self.packed
+            .read_scratch
+            .extend_from_slice(&self.packed.write_scratch);
+        let (resolve_chunk, resolve_range) = self
+            .packed
+            .resolve_instances
+            .push(&self.packed.read_scratch);
+        let resolve_read = (read_count > 0)
+            .then_some((resolve_chunk, resolve_range.start..resolve_range.start + read_count));
+        let resolve_write = (write_count > 0).then_some((
+            resolve_chunk,
+            resolve_range.start + read_count..resolve_range.end,
+        ));
         let packed = &self.packed;
         let targets = surface
             .map(|surface| &surface.targets)

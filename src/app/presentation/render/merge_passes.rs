@@ -166,15 +166,21 @@ pub(super) fn draw_native_object_pass<'a>(
             );
             let [x, y, width, height] = tactical;
             pass.set_scissor_rect(x, y, width, height);
-            for run in runs {
+            let mut pass_state = crate::render::batch::SpritePassState::default();
+            let mut i = 0;
+            while i < runs.len() {
+                let run = &runs[i];
                 if run.packed_parent.is_some() {
+                    i += 1;
                     continue;
                 }
                 match run.target {
                     ObjectTexture::SurfaceLines(_)
                     | ObjectTexture::CombatLight(_)
                     | ObjectTexture::TerrainShp(_)
-                    | ObjectTexture::SpriteAtlasEdit(_, _) => continue,
+                    | ObjectTexture::SpriteAtlasEdit(_, _) => {
+                        i += 1;
+                    }
                     ObjectTexture::Status(index) => {
                         if let Some((overlay, extras_buffer, font)) = extras {
                             super::object_extras::draw_status_run(
@@ -187,13 +193,30 @@ pub(super) fn draw_native_object_pass<'a>(
                                 &ground.extras_runs[index],
                                 1,
                             );
+                            pass_state.reset();
                         }
+                        i += 1;
                     }
                     _ => {
                         let buf = buffer
                             .expect("a sprite run has an uploaded instance buffer")
                             .0;
-                        replay.draw_ordinary(&mut pass, run, buf, run.start, run.count);
+                        let start = run.start;
+                        let mut count = run.count;
+                        i += 1;
+                        while let Some(next) = runs.get(i) {
+                            if next.packed_parent.is_none()
+                                && next.target == run.target
+                                && next.render_z == run.render_z
+                                && next.start == start + count
+                            {
+                                count += next.count;
+                                i += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                        replay.draw_ordinary(&mut pass, &mut pass_state, run, buf, start, count);
                     }
                 }
             }
@@ -670,6 +693,7 @@ impl StageReplay<'_> {
                     }
                     let [x, y, width, height] = self.tactical;
                     pass.set_scissor_rect(x, y, width, height);
+                    let mut pass_state = crate::render::batch::SpritePassState::default();
                     let mut items = items.iter().peekable();
                     while let Some(item) = items.next() {
                         let &StageItem::Ordinary { run, index: start } = item else {
@@ -688,19 +712,24 @@ impl StageReplay<'_> {
                                 &self.ground.extras_runs[index],
                                 1,
                             );
+                            pass_state.reset();
                             continue;
                         };
+                        let first_run = &self.runs[run];
                         let mut count = 1;
                         while items
                             .next_if(|next| {
                                 matches!(next, StageItem::Ordinary { run: next_run, index }
-                                    if *next_run == run && *index == start + count)
+                                    if (*next_run == run
+                                        || (self.runs[*next_run].target == first_run.target
+                                            && self.runs[*next_run].render_z == first_run.render_z))
+                                        && *index == start + count)
                             })
                             .is_some()
                         {
                             count += 1;
                         }
-                        self.draw_ordinary(&mut pass, &self.runs[run], buffer(), start, count);
+                        self.draw_ordinary(&mut pass, &mut pass_state, first_run, buffer(), start, count);
                     }
                     // Ordinary draws are submission boundaries as well as
                     // ordering fences. Many alternating Bullet/Anim parents must
@@ -719,7 +748,7 @@ impl StageReplay<'_> {
                             _ => unreachable!("a packed stage holds packed composites"),
                         })
                         .collect();
-                    let (span, span_tail) = terrain.draw_packed_span(
+                    let (span, span_tail) = terrain.draw_packed_disjoint(
                         encoder,
                         self.color,
                         self.depth,
@@ -880,6 +909,7 @@ impl StageReplay<'_> {
     fn draw_ordinary<'pass>(
         &'pass self,
         pass: &mut wgpu::RenderPass<'pass>,
+        pass_state: &mut crate::render::batch::SpritePassState,
         run: &ObjectDrawRun,
         buffer: &'pass wgpu::Buffer,
         start: u32,
@@ -900,8 +930,9 @@ impl StageReplay<'_> {
                     self.palette_set,
                     self.unit_atlas.and_then(|atlas| atlas.pages().get(page)),
                 ) {
-                    batch.draw_voxel_sprites_range(
+                    batch.draw_voxel_sprites_range_cached(
                         pass,
+                        pass_state,
                         texture,
                         &palette.bind_group,
                         buffer,
@@ -916,8 +947,9 @@ impl StageReplay<'_> {
                     self.pose_cache.and_then(|cache| cache.page_texture(page)),
                     self.palette_set,
                 ) {
-                    batch.draw_voxel_sprites_range(
+                    batch.draw_voxel_sprites_range_cached(
                         pass,
+                        pass_state,
                         texture,
                         &palette.bind_group,
                         buffer,
@@ -933,11 +965,12 @@ impl StageReplay<'_> {
                     // buildings write (`0x6E00` -> `0x004990e0`), everything
                     // else tests only (`0x2E00` -> `0x00494b60`).
                     match run.render_z {
-                        RenderZPolicy::None => {
-                            batch.draw_passthrough_range(pass, texture, buffer, start, count)
-                        }
-                        RenderZPolicy::ReadOnly => batch.draw_zsprite_range(
+                        RenderZPolicy::None => batch.draw_passthrough_range_cached(
+                            pass, pass_state, texture, buffer, start, count,
+                        ),
+                        RenderZPolicy::ReadOnly => batch.draw_zsprite_range_cached(
                             pass,
+                            pass_state,
                             texture,
                             self.zshape,
                             buffer,
@@ -946,8 +979,9 @@ impl StageReplay<'_> {
                             false,
                         ),
                         RenderZPolicy::ReadWrite | RenderZPolicy::AlphaReadWrite => batch
-                            .draw_zsprite_range(
+                            .draw_zsprite_range_cached(
                                 pass,
+                                pass_state,
                                 texture,
                                 self.zshape,
                                 buffer,

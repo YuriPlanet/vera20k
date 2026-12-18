@@ -110,10 +110,14 @@ pub fn pack_subdir(name: &str) -> Option<PathBuf> {
     Some(pack_dir()?.join(name))
 }
 
+const MAX_REFERENCE_PALETTE_BYTES: u64 = 64 * 1024;
+
 fn load_reference_palette(dir: &Path) -> Option<Vec<u8>> {
-    let bytes =
-        crate::util::content_crypt::decode(std::fs::read(dir.join("reference.pal")).ok()?, None)
-            .ok()?;
+    let bytes = crate::util::content_crypt::read_bounded(
+        &dir.join("reference.pal"),
+        MAX_REFERENCE_PALETTE_BYTES,
+    )
+    .ok()?;
     if bytes.len() < 768 {
         return None;
     }
