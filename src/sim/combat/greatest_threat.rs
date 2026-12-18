@@ -4886,6 +4886,7 @@ fn evaluate_candidate(
         walk.reference,
         ctx.standing.enemy(),
     );
+    #[cfg(debug_assertions)]
     debug_assert!(
         !crate::sim::live_read_check_enabled()
             || score
