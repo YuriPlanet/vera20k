@@ -5,9 +5,9 @@ use crate::sim::components::DriveCoord;
 /// `CellClass::GetCoords` (`0x00486840`) of the cell `MapClass::Get_CellClass`
 /// (`0x005657A0`) gives for `(rx, ry)` through `cells`, which stamps the
 /// query's fallback CellClass on a miss. Z 0 for an unsupported slope
-/// (`CellRef::get_coords`).
+/// ([`CellRef::get_coords`]).
 ///
-/// `CellRef::get_coords`: crate::sim::cell_rect::CellRef::get_coords
+/// [`CellRef::get_coords`]: crate::sim::sim_geo::CellRef::get_coords
 pub fn target_cell_coord(
     rx: u16,
     ry: u16,

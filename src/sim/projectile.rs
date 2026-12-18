@@ -1652,8 +1652,8 @@ impl<'a> NukeImpactContext<'a> {
 /// in its registry and Logic slot. The continuation consumes this receipt once;
 /// neither phase is persistent state or a second scheduler.
 pub struct ProjectileAiHead {
-    pub id: u64,
-    pub phase: ProjectileAiPhase,
+    id: u64,
+    phase: ProjectileAiPhase,
 }
 
 /// A Wasm module's step for one flight visit (RFC 0001 section 9, appendix
@@ -1674,7 +1674,7 @@ pub struct ModuleMotion {
     pub detonate: bool,
 }
 
-pub enum ProjectileAiPhase {
+enum ProjectileAiPhase {
     Waiting,
     AnimEnded,
     Flight(ProjectileCoord),
@@ -3088,7 +3088,7 @@ fn ordinary_motion_candidate(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-#[cfg(tests_sim_p_s)]
+#[cfg(tests_sim_world)]
 #[test]
 fn original_ordinary_repeated_live_gravity_preserves_both_coordinate_versions() {
     use crate::util::native_x87::NativeF64Bits;
@@ -3190,7 +3190,7 @@ fn vertical_velocity_ramp(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-#[cfg(tests_sim_p_s)]
+#[cfg(tests_sim_world)]
 #[test]
 fn original_vertical_repeated_motion_preserves_binary64_and_integer_add_order() {
     use crate::util::native_x87::NativeF64Bits;

@@ -72,12 +72,12 @@ pub fn infantry_raw_occupation_mask(sub_x: SimFixed, sub_y: SimFixed) -> u8 {
 /// the separate `InfantryOwnerIndex`/`AltInfantryOwnerIndex` projection.
 #[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct RawCellOccupation {
-    pub ground: u8,
-    pub deck: u8,
+    ground: u8,
+    deck: u8,
     #[serde(default)]
-    pub ground_infantry_owner: Option<InternedId>,
+    ground_infantry_owner: Option<InternedId>,
     #[serde(default)]
-    pub deck_infantry_owner: Option<InternedId>,
+    deck_infantry_owner: Option<InternedId>,
     /// VERA (Fix Original Gameplay Bugs, Phobos's `CellExt::InfantryCount`):
     /// the ground plane's infantry Marks less its infantry Clears, which only
     /// a grid that resets on it reads
@@ -85,7 +85,7 @@ pub struct RawCellOccupation {
     /// compared, printed or hashed: a load rebuilds it from the infantry
     /// standing on the map ([`RawCellOccupationGrid::rebuild_infantry_counts`]).
     #[serde(skip)]
-    pub ground_infantry_count: i32,
+    ground_infantry_count: i32,
 }
 
 /// The saved fields, without the infantry count.

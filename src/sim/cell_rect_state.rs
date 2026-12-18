@@ -53,7 +53,7 @@ impl Iterator for CellSpreadOffsets {
 
 impl CellSpreadOffsets {
     /// The enumerator's `operator++`: the cell after `current`.
-    pub fn step(&mut self) {
+    fn step(&mut self) {
         let current = &mut self.current;
         if *current == (0, 0) || (current.0 == 1 && current.1 == self.curspread as i16) {
             self.curspread += 1;

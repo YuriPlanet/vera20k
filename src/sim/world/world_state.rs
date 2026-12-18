@@ -11,7 +11,7 @@ pub enum CommandQueueRoute {
     Multiplayer,
 }
 
-/// What [`Simulation::take_looks`] reports.
+/// What the Simulation's `take_looks` reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangedLooks {
     /// Entities stored since, or given a new owner, type or disguise.
