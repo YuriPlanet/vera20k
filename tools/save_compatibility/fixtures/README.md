@@ -115,6 +115,7 @@ and executes the saved command before it accepts the fixture.
 | `phobos-anim-weapon-attach-and-crater-detached.sav` | `phobos-anim-weapon-attach` (converted) | `skirmish` |
 | `phobos-shield-transfer-state.sav` | `phobos-anim-weapon-attach-and-crater-detached` (converted) | `skirmish` |
 | `kratos-aircraft-pitch.sav` | `phobos-shield-transfer-state` (converted) | `skirmish` |
+| `attack-move-buildings.sav` | `kratos-aircraft-pitch` (converted) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -494,7 +495,15 @@ converted through the Kratos aircraft-attitude writer's migration, layout
 `0xE752322A`. It adds the optional `GameEntity::kratos_aircraft_attitude`
 record storing a voxel Fly aircraft's pitch, target, location and type id.
 Every earlier world converts with the option absent; the record is also hashed
-into world state when active. It is the current writer's frozen player save.
+into world state when active. It was the current writer's frozen player save
+until the attack-move buildings layout added a field.
+
+The `attack-move-buildings` fixture is the `kratos-aircraft-pitch` world
+converted through the attack-move buildings writer's migration, layout
+`0xF299F8C5`. It adds `HouseState::attack_move_buildings`, each House's
+all-buildings mode, and the `SetAttackMoveBuildings` Command variant. Every
+earlier world converts with the mode off. It is the current writer's frozen
+player save.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

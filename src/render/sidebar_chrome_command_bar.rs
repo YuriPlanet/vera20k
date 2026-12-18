@@ -56,9 +56,12 @@ pub(super) fn load(
             .map(crate::ui::sidebar::command_bar::read_button_list)
             .unwrap_or_default();
         // VERA's own buttons after UIMD's.
-        if crate::ui::sidebar::command_bar::vera_buttons_shown() {
-            list.extend(crate::ui::sidebar::command_bar::VERA_COMMANDS.map(Some));
-        }
+        list.extend(
+            crate::ui::sidebar::command_bar::VERA_BAR_ORDER
+                .into_iter()
+                .filter(|&command| crate::ui::sidebar::command_bar::vera_button_shown(command))
+                .map(Some),
+        );
         list
     });
     CommandBarArt {
@@ -69,13 +72,13 @@ pub(super) fn load(
         // TabClass::LoadSHPs @ 0x006D02B0 loads Button00..Button24.SHP
         // (FreeSHPs @ 0x006D0270 frees them), indexed by command; only the
         // 11 command names (6CFCC0) can take a slot, so the retail files
-        // past Button10 never draw; VERA's own commands (11..13) are drawn
+        // past Button10 never draw; VERA's own commands (11..14) are drawn
         // on the side's Button00 instead.
         buttons: std::array::from_fn(|id| {
             if id < crate::ui::sidebar::command_bar::STOCK_COMMANDS {
                 return std::array::from_fn(|frame| render(&format!("Button{id:02}.SHP"), frame));
             }
-            if !crate::ui::sidebar::command_bar::vera_buttons_shown() {
+            if !crate::ui::sidebar::command_bar::vera_button_shown(id) {
                 return [None, None];
             }
             let side = if theme == SidebarTheme::Allied {

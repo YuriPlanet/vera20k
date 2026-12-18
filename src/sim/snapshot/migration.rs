@@ -432,6 +432,7 @@ const PLAN_CONNECT_CELL: (&str, &str) = ("OrderCommand", "PlanConnectCell");
 const PLAN_CONNECT_OBJECT: (&str, &str) = ("OrderCommand", "PlanConnectObject");
 const PLAN_COMMIT: (&str, &str) = ("OrderCommand", "PlanCommit");
 const BEFORE_PLAN_ORDERS: &[(&str, &str)] = &[
+    ATTACK_MOVE_BUILDINGS_COMMAND,
     PLAN_WAYPOINT,
     PLAN_CONNECT_CELL,
     PLAN_CONNECT_OBJECT,
@@ -601,6 +602,16 @@ const KRATOS_AIRCRAFT_ATTITUDE: u32 = 0xE752_322A;
 pub(super) const KRATOS_AIRCRAFT_ATTITUDE_FIELD: (&str, &[&str]) =
     ("GameEntity", &["kratos_aircraft_attitude"]);
 
+// The attack-move buildings writer stores each House's mode
+// (`HouseState::attack_move_buildings`) and appends its Command
+// (`SetAttackMoveBuildings`). Every earlier writer lacked both; a zero byte
+// reads as the mode off.
+const VERA_ATTACK_MOVE_BUILDINGS: u32 = 0xF299_F8C5;
+pub(super) const HOUSE_ATTACK_MOVE_BUILDINGS_FIELD: (&str, &[&str]) =
+    ("HouseState", &["attack_move_buildings"]);
+const ATTACK_MOVE_BUILDINGS_COMMAND: (&str, &str) = ("Command", "SetAttackMoveBuildings");
+const BEFORE_ATTACK_MOVE_BUILDINGS: &[(&str, &str)] = &[ATTACK_MOVE_BUILDINGS_COMMAND];
+
 // The Phobos mind-control threat-delay writer stores the absolute frame
 // through which a victim's original side ignores it as an automatic target
 // (`MindControlLink::controlled_threat_frame`). Every earlier writer lacked the
@@ -643,6 +654,7 @@ pub(super) const SHIELD_ATTACHED_LEGACY: &[u8] = &[1];
 const BEFORE_CLASSIFIED_CAMEOS: &[(&str, &str)] = &[
     CAMEO_CLASS,
     SCOPED_CAMEO,
+    ATTACK_MOVE_BUILDINGS_COMMAND,
     PLAN_WAYPOINT,
     PLAN_CONNECT_CELL,
     PLAN_CONNECT_OBJECT,
@@ -652,6 +664,7 @@ const BEFORE_ADAPTIVE: &[(&str, &str)] = &[
     ADAPTIVE_PROFILE,
     CAMEO_CLASS,
     SCOPED_CAMEO,
+    ATTACK_MOVE_BUILDINGS_COMMAND,
     PLAN_WAYPOINT,
     PLAN_CONNECT_CELL,
     PLAN_CONNECT_OBJECT,
@@ -762,7 +775,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == KRATOS_AIRCRAFT_ATTITUDE
+        && snapshot_layout() == VERA_ATTACK_MOVE_BUILDINGS
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2808,7 +2821,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_ANIM_WEAPON_ATTACH
         | PHOBOS_ANIM_CRATER_DETACHED_REPORT
         | PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
-        | PHOBOS_SHIELD_TRANSFER_STATE => &[],
+        | PHOBOS_SHIELD_TRANSFER_STATE
+        | KRATOS_AIRCRAFT_ATTITUDE => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -3020,6 +3034,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_ANIM_CRATER_DETACHED_REPORT
             | PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
             | PHOBOS_SHIELD_TRANSFER_STATE
+            | KRATOS_AIRCRAFT_ATTITUDE
             | PLAN_ORDERS
     ) {
         &[]
@@ -3037,13 +3052,16 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     };
     let always_absent_fields: &'static [(&'static str, &'static [&'static str])] =
-        if source == PHOBOS_SHIELD_TRANSFER_STATE {
-            &[KRATOS_AIRCRAFT_ATTITUDE_FIELD]
+        if source == KRATOS_AIRCRAFT_ATTITUDE {
+            &[HOUSE_ATTACK_MOVE_BUILDINGS_FIELD]
+        } else if source == PHOBOS_SHIELD_TRANSFER_STATE {
+            &[KRATOS_AIRCRAFT_ATTITUDE_FIELD, HOUSE_ATTACK_MOVE_BUILDINGS_FIELD]
         } else if source == PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED {
             &[
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if source == PHOBOS_ANIM_CRATER_DETACHED_REPORT {
             &[
@@ -3051,6 +3069,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if source == PHOBOS_ANIM_WEAPON_ATTACH {
             &[
@@ -3058,6 +3077,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if source == PHOBOS_MIND_CONTROL_THREAT_DELAY {
             &[
@@ -3067,6 +3087,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if source == PHOBOS_JUMPJET_OVERRIDES {
             &[
@@ -3076,6 +3097,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if source == PHOBOS_PARASITE {
             &[
@@ -3086,6 +3108,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if source == KRATOS_ANIM_DAMAGE {
             &[
@@ -3098,6 +3121,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if source == PHOBOS_WARHEAD_ANIM {
             &[
@@ -3111,6 +3135,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if source == PHOBOS_FIRING_ANIM {
             &[
@@ -3126,6 +3151,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if source == PHOBOS_WEAPON_FIRING {
             &[
@@ -3142,6 +3168,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if source == PHOBOS_DROP_POD {
             &[
@@ -3160,6 +3187,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if source == VERA_TEAM_COMMAND {
             &[
@@ -3180,6 +3208,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if source == PHOBOS_TERRAIN_RADAR_COLOR {
             &[
@@ -3201,6 +3230,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if source == MODULE_ATTACH_ROUTINES {
             &[
@@ -3226,6 +3256,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if source == OVERLAY_IDS_ABOVE_A_BYTE {
             &[
@@ -3252,6 +3283,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if source == PHOBOS_FACTORY_RESTRICTIONS {
             &[
@@ -3279,6 +3311,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if source == PHOBOS_TERRAIN_OBJECTS {
             &[
@@ -3310,6 +3343,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if matches!(source, PLAN_ORDERS | PHOBOS_CHRONO_TELEPORT) {
             &[
@@ -3344,6 +3378,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if source == PHOBOS_TERRAIN_ANIMATION {
             &[
@@ -3379,6 +3414,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if source == PHOBOS_GRINDING_EXTRAS {
             &[
@@ -3416,6 +3452,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
             &[
@@ -3454,6 +3491,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         } else {
             &[
@@ -3493,6 +3531,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         };
     Some(save_codec::PreviousLayout {
@@ -3649,7 +3688,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_ANIM_WEAPON_ATTACH
             | PHOBOS_ANIM_CRATER_DETACHED_REPORT
             | PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
-            | PHOBOS_SHIELD_TRANSFER_STATE => &[],
+            | PHOBOS_SHIELD_TRANSFER_STATE
+            | KRATOS_AIRCRAFT_ATTITUDE => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -3670,6 +3710,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ADAPTIVE_PROFILE,
                 CAMEO_CLASS,
                 SCOPED_CAMEO,
+                ATTACK_MOVE_BUILDINGS_COMMAND,
                 PLAN_WAYPOINT,
                 PLAN_CONNECT_CELL,
                 PLAN_CONNECT_OBJECT,
@@ -3741,12 +3782,14 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_ANIM_WEAPON_ATTACH
             | PHOBOS_ANIM_CRATER_DETACHED_REPORT
             | PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
-            | PHOBOS_SHIELD_TRANSFER_STATE => &[],
+            | PHOBOS_SHIELD_TRANSFER_STATE
+            | KRATOS_AIRCRAFT_ATTITUDE => BEFORE_ATTACK_MOVE_BUILDINGS,
             _ => &[
                 ("WeaponSlot", "BunkerAir"),
                 ADAPTIVE_PROFILE,
                 CAMEO_CLASS,
                 SCOPED_CAMEO,
+                ATTACK_MOVE_BUILDINGS_COMMAND,
                 PLAN_WAYPOINT,
                 PLAN_CONNECT_CELL,
                 PLAN_CONNECT_OBJECT,
@@ -3776,7 +3819,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     crate::sim::game_entity::clear_legacy_spawn_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != KRATOS_AIRCRAFT_ATTITUDE
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != VERA_ATTACK_MOVE_BUILDINGS
     {
         return Err(MigrationError::UnsupportedTarget(target));
     }
@@ -3914,7 +3957,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != KRATOS_AIRCRAFT_ATTITUDE
+            || snapshot_layout() != VERA_ATTACK_MOVE_BUILDINGS
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -4006,6 +4049,7 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ])
             .collect()
     }
@@ -4135,7 +4179,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                VERA_ATTACK_MOVE_BUILDINGS
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -4166,7 +4210,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                VERA_ATTACK_MOVE_BUILDINGS
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -4174,17 +4218,27 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), KRATOS_AIRCRAFT_ATTITUDE);
+        assert_eq!(snapshot_layout(), VERA_ATTACK_MOVE_BUILDINGS);
+        let kratos_attitude = previous_layout(KRATOS_AIRCRAFT_ATTITUDE)
+            .expect("the Kratos aircraft-attitude writer");
+        assert!(kratos_attitude.absent_fields.is_empty());
+        assert!(kratos_attitude.common_absent_fields.is_empty());
+        assert_eq!(
+            kratos_attitude.always_absent_fields,
+            [HOUSE_ATTACK_MOVE_BUILDINGS_FIELD]
+        );
+        assert!(kratos_attitude.removed_fields.is_empty());
+        assert_eq!(kratos_attitude.absent_variants, BEFORE_ATTACK_MOVE_BUILDINGS);
         let shield_transfer = previous_layout(PHOBOS_SHIELD_TRANSFER_STATE)
             .expect("the shield transfer-state writer");
         assert!(shield_transfer.absent_fields.is_empty());
         assert!(shield_transfer.common_absent_fields.is_empty());
         assert_eq!(
             shield_transfer.always_absent_fields,
-            [KRATOS_AIRCRAFT_ATTITUDE_FIELD]
+            [KRATOS_AIRCRAFT_ATTITUDE_FIELD, HOUSE_ATTACK_MOVE_BUILDINGS_FIELD]
         );
         assert!(shield_transfer.removed_fields.is_empty());
-        assert!(shield_transfer.absent_variants.is_empty());
+        assert_eq!(shield_transfer.absent_variants, BEFORE_ATTACK_MOVE_BUILDINGS);
         let combined = previous_layout(PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED)
             .expect("the combined anim writer");
         assert!(combined.absent_fields.is_empty());
@@ -4194,11 +4248,12 @@ mod tests {
             [
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD
             ]
         );
         assert!(combined.removed_fields.is_empty());
-        assert!(combined.absent_variants.is_empty());
+        assert_eq!(combined.absent_variants, BEFORE_ATTACK_MOVE_BUILDINGS);
         assert!(combined.absent_fills.iter().any(|&(owner, field, fill)| {
             (owner, field, fill) == ("ShieldState", "attached", SHIELD_ATTACHED_LEGACY)
         }));
@@ -4215,11 +4270,12 @@ mod tests {
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD
             ]
         );
         assert!(crater_detached.removed_fields.is_empty());
-        assert!(crater_detached.absent_variants.is_empty());
+        assert_eq!(crater_detached.absent_variants, BEFORE_ATTACK_MOVE_BUILDINGS);
         let weapon_attach =
             previous_layout(PHOBOS_ANIM_WEAPON_ATTACH).expect("the anim weapon-attach writer");
         assert!(weapon_attach.absent_fields.is_empty());
@@ -4230,11 +4286,12 @@ mod tests {
                 ANIM_DETACHED_REPORT_FIELD,
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD
             ]
         );
         assert!(weapon_attach.removed_fields.is_empty());
-        assert!(weapon_attach.absent_variants.is_empty());
+        assert_eq!(weapon_attach.absent_variants, BEFORE_ATTACK_MOVE_BUILDINGS);
         let mind_control = previous_layout(PHOBOS_MIND_CONTROL_THREAT_DELAY)
             .expect("the mind-control threat-delay writer");
         assert!(mind_control.absent_fields.is_empty());
@@ -4247,11 +4304,12 @@ mod tests {
                 ANIM_DETACHED_REPORT_FIELD,
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD
             ]
         );
         assert!(mind_control.removed_fields.is_empty());
-        assert!(mind_control.absent_variants.is_empty());
+        assert_eq!(mind_control.absent_variants, BEFORE_ATTACK_MOVE_BUILDINGS);
         assert!(
             mind_control
                 .absent_fills
@@ -4298,11 +4356,12 @@ mod tests {
                 ANIM_DETACHED_REPORT_FIELD,
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD
             ]
         );
         assert!(jumpjet.removed_fields.is_empty());
-        assert!(jumpjet.absent_variants.is_empty());
+        assert_eq!(jumpjet.absent_variants, BEFORE_ATTACK_MOVE_BUILDINGS);
         let parasite = previous_layout(PHOBOS_PARASITE).expect("the parasite writer");
         assert!(parasite.absent_fields.is_empty());
         assert!(parasite.common_absent_fields.is_empty());
@@ -4316,10 +4375,11 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         );
         assert!(parasite.removed_fields.is_empty());
-        assert!(parasite.absent_variants.is_empty());
+        assert_eq!(parasite.absent_variants, BEFORE_ATTACK_MOVE_BUILDINGS);
         assert!(parasite.absent_fills.iter().any(|&(owner, field, fill)| {
             (owner, field, fill) == ("ProcessedType", "warhead_jumpjet", JUMPJET_DEFAULT_READ)
         }));
@@ -4338,10 +4398,11 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         );
         assert!(kratos.removed_fields.is_empty());
-        assert!(kratos.absent_variants.is_empty());
+        assert_eq!(kratos.absent_variants, BEFORE_ATTACK_MOVE_BUILDINGS);
         let warhead_anim = previous_layout(PHOBOS_WARHEAD_ANIM).expect("the warhead-anim writer");
         assert!(warhead_anim.absent_fields.is_empty());
         assert!(warhead_anim.common_absent_fields.is_empty());
@@ -4358,10 +4419,11 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         );
         assert!(warhead_anim.removed_fields.is_empty());
-        assert!(warhead_anim.absent_variants.is_empty());
+        assert_eq!(warhead_anim.absent_variants, BEFORE_ATTACK_MOVE_BUILDINGS);
         let firing_anim = previous_layout(PHOBOS_FIRING_ANIM).expect("the firing-anim writer");
         assert!(firing_anim.absent_fields.is_empty());
         assert!(firing_anim.common_absent_fields.is_empty());
@@ -4380,10 +4442,11 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         );
         assert!(firing_anim.removed_fields.is_empty());
-        assert!(firing_anim.absent_variants.is_empty());
+        assert_eq!(firing_anim.absent_variants, BEFORE_ATTACK_MOVE_BUILDINGS);
         let weapon_firing =
             previous_layout(PHOBOS_WEAPON_FIRING).expect("the weapon-firing writer");
         assert!(weapon_firing.absent_fields.is_empty());
@@ -4404,10 +4467,11 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         );
         assert!(weapon_firing.removed_fields.is_empty());
-        assert!(weapon_firing.absent_variants.is_empty());
+        assert_eq!(weapon_firing.absent_variants, BEFORE_ATTACK_MOVE_BUILDINGS);
         let drop_pod = previous_layout(PHOBOS_DROP_POD).expect("the drop-pod writer");
         assert!(drop_pod.absent_fields.is_empty());
         assert!(drop_pod.common_absent_fields.is_empty());
@@ -4429,10 +4493,11 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         );
         assert!(drop_pod.removed_fields.is_empty());
-        assert!(drop_pod.absent_variants.is_empty());
+        assert_eq!(drop_pod.absent_variants, BEFORE_ATTACK_MOVE_BUILDINGS);
         let team_command = previous_layout(VERA_TEAM_COMMAND).expect("the team-command writer");
         assert!(team_command.absent_fields.is_empty());
         assert!(team_command.common_absent_fields.is_empty());
@@ -4456,10 +4521,11 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         );
         assert!(team_command.removed_fields.is_empty());
-        assert!(team_command.absent_variants.is_empty());
+        assert_eq!(team_command.absent_variants, BEFORE_ATTACK_MOVE_BUILDINGS);
         let radar_color =
             previous_layout(PHOBOS_TERRAIN_RADAR_COLOR).expect("the terrain-radar-color writer");
         assert!(radar_color.absent_fields.is_empty());
@@ -4485,10 +4551,11 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         );
         assert!(radar_color.removed_fields.is_empty());
-        assert!(radar_color.absent_variants.is_empty());
+        assert_eq!(radar_color.absent_variants, BEFORE_ATTACK_MOVE_BUILDINGS);
         let attach_routines =
             previous_layout(MODULE_ATTACH_ROUTINES).expect("the attach-routines writer");
         assert!(attach_routines.absent_fields.is_empty());
@@ -4518,10 +4585,11 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         );
         assert!(attach_routines.removed_fields.is_empty());
-        assert!(attach_routines.absent_variants.is_empty());
+        assert_eq!(attach_routines.absent_variants, BEFORE_ATTACK_MOVE_BUILDINGS);
         let previous = previous_layout(PHOBOS_GRINDING_EXTRAS).expect("the grinder-extras writer");
         assert_eq!(
             previous.always_absent_fields,
@@ -4574,6 +4642,7 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         );
         assert!(terrain_objects.removed_fields.is_empty());
@@ -4582,7 +4651,7 @@ mod tests {
         assert!(orders.common_absent_fields.is_empty());
         assert_eq!(orders.always_absent_fields, then_weapon_firing(&[]));
         assert!(orders.removed_fields.is_empty());
-        assert!(orders.absent_variants.is_empty());
+        assert_eq!(orders.absent_variants, BEFORE_ATTACK_MOVE_BUILDINGS);
         let restrictions =
             previous_layout(PHOBOS_FACTORY_RESTRICTIONS).expect("the factory-restrictions writer");
         assert!(restrictions.absent_fields.is_empty());
@@ -4614,10 +4683,11 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         );
         assert!(restrictions.removed_fields.is_empty());
-        assert!(restrictions.absent_variants.is_empty());
+        assert_eq!(restrictions.absent_variants, BEFORE_ATTACK_MOVE_BUILDINGS);
         let wide_overlays =
             previous_layout(OVERLAY_IDS_ABOVE_A_BYTE).expect("the overlay-id writer");
         assert!(wide_overlays.absent_fields.is_empty());
@@ -4648,10 +4718,11 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         );
         assert!(wide_overlays.removed_fields.is_empty());
-        assert!(wide_overlays.absent_variants.is_empty());
+        assert_eq!(wide_overlays.absent_variants, BEFORE_ATTACK_MOVE_BUILDINGS);
     }
 
     #[test]
@@ -4676,6 +4747,7 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                HOUSE_ATTACK_MOVE_BUILDINGS_FIELD,
             ]
         );
         assert!(previous.absent_fills.iter().any(|&(owner, field, fill)| {
@@ -4797,7 +4869,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                VERA_ATTACK_MOVE_BUILDINGS
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -4828,7 +4900,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                VERA_ATTACK_MOVE_BUILDINGS
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -4921,7 +4993,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                VERA_ATTACK_MOVE_BUILDINGS
             );
             // This writer's overlay high byte and terrain radar defaults sit
             // inside the converted world, so the body grows by their bytes;
@@ -4992,7 +5064,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                VERA_ATTACK_MOVE_BUILDINGS
             );
             // Eight bytes of empty attached-routine map, eight bytes of empty
             // warhead-animation runtime map, plus the radar color's four
@@ -5012,6 +5084,8 @@ mod tests {
                     + JUMPJET_DEFAULT_READ.len()
                     + 2
                     + NONE_OPTION.len()
+                    // Each House's attack-move buildings mode.
+                    + 1
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -5040,7 +5114,7 @@ mod tests {
         let converted = migrate_named(source, "converted").unwrap();
         assert_eq!(
             GameSnapshot::read_header(&converted).unwrap().layout,
-            KRATOS_AIRCRAFT_ATTITUDE
+            VERA_ATTACK_MOVE_BUILDINGS
         );
     }
 
@@ -5117,7 +5191,7 @@ mod tests {
             .to_vec();
             migrate(&mut bytes).unwrap();
             let header = GameSnapshot::read_header(&bytes).unwrap();
-            assert_eq!(header.layout, KRATOS_AIRCRAFT_ATTITUDE);
+            assert_eq!(header.layout, VERA_ATTACK_MOVE_BUILDINGS);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -5220,7 +5294,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                VERA_ATTACK_MOVE_BUILDINGS
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -6604,7 +6678,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, KRATOS_AIRCRAFT_ATTITUDE);
+            assert_eq!(migrated.layout, VERA_ATTACK_MOVE_BUILDINGS);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -6696,7 +6770,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != KRATOS_AIRCRAFT_ATTITUDE
+            || snapshot_layout() != VERA_ATTACK_MOVE_BUILDINGS
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -6869,7 +6943,8 @@ mod tests {
         // before the policy; the House's limbo counters and the MultipleFactory
         // slot counters follow in its tracking, then the plants its base
         // restricts, its two 32-byte stores, VERA's 16-byte AI building tail and
-        // its length byte, and the two Phobos force fields.
+        // its length byte, the two Phobos force fields and the attack-move
+        // buildings mode.
         let widths: Vec<(usize, usize)> = added
             .iter()
             .map(|&(offset, fill)| (offset, fill.len()))
@@ -6887,10 +6962,11 @@ mod tests {
             (_, 1),
             (_, 1),
             (_, 1),
+            (_, 1),
         ] = widths.as_slice()
         else {
             panic!(
-                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, limbo counters, MultipleFactory slot counters, restricted plants, two stores, the AI building tail and the two Phobos force fields: {widths:?}"
+                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, limbo counters, MultipleFactory slot counters, restricted plants, two stores, the AI building tail, the two Phobos force fields and the attack-move buildings mode: {widths:?}"
             );
         };
         // The preceding byte was the external controller's ownership flag.
@@ -6986,7 +7062,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                VERA_ATTACK_MOVE_BUILDINGS
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -7062,7 +7138,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                VERA_ATTACK_MOVE_BUILDINGS
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -7078,7 +7154,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                VERA_ATTACK_MOVE_BUILDINGS
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -7132,10 +7208,11 @@ mod tests {
     #[test]
     fn firing_anim_tracking_survives_a_current_writer_save_round_trip() {
         crate::test_fixture::on_game_stack(|| {
-            let bytes = crate::test_fixture::bytes(
+            let mut bytes = crate::test_fixture::bytes(
                 "tools/save_compatibility/fixtures/kratos-aircraft-pitch.sav",
             )
             .to_vec();
+            migrate(&mut bytes).unwrap();
             let mut snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
             let type_id = snapshot.sim.interner_mut_for_test().intern("G1");
             let weapon = snapshot.sim.interner_mut_for_test().intern("GUNP");
@@ -7204,7 +7281,7 @@ mod tests {
             migrate(&mut converted).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&converted).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                VERA_ATTACK_MOVE_BUILDINGS
             );
             let snapshot: GameSnapshot = save_codec::deserialize(&converted).unwrap();
             let mut objects = 0;
@@ -7230,10 +7307,11 @@ mod tests {
     #[test]
     fn warhead_anim_counters_survive_a_current_writer_save_round_trip() {
         crate::test_fixture::on_game_stack(|| {
-            let bytes = crate::test_fixture::bytes(
+            let mut bytes = crate::test_fixture::bytes(
                 "tools/save_compatibility/fixtures/kratos-aircraft-pitch.sav",
             )
             .to_vec();
+            migrate(&mut bytes).unwrap();
             let mut snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
             let entity_id = 9002;
             snapshot.sim.entities_mut_for_test().insert(
@@ -7317,7 +7395,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_metadata(&current).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                VERA_ATTACK_MOVE_BUILDINGS
             );
             GameSnapshot::load_with_resources(&current).unwrap();
         });

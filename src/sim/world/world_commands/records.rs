@@ -492,6 +492,28 @@ impl Simulation {
     ) -> Option<CommandRecord> {
         encode_cycle_producer_record(&self.session, &self.houses, owner, category)
     }
+
+    /// VERA's attack-move buildings mode: the ordered record of the sender's
+    /// switch, which every peer applies to its House.
+    pub fn encode_attack_move_buildings_record(
+        &self,
+        owner: InternedId,
+        on: bool,
+    ) -> Option<CommandRecord> {
+        let header = encode_header_event(
+            &self.session,
+            &self.houses,
+            owner,
+            crate::sim::command::VERA_ATTACK_MOVE_BUILDINGS_OPCODE,
+        )?;
+        crate::sim::command::AttackMoveBuildingsRecord {
+            house_id: header.house_id(),
+            frame: header.frame_stamp(),
+            on,
+        }
+        .encode()
+        .ok()
+    }
 }
 
 /// VERA sidebar cycles are ordered commands, because the selected primary
@@ -1863,6 +1885,9 @@ pub fn decode_native_command_record(
         return envelope(Command::CycleProducerFocus {
             category: event.category,
         });
+    }
+    if let Some(event) = crate::sim::command::AttackMoveBuildingsRecord::decode(record) {
+        return envelope(Command::SetAttackMoveBuildings { on: event.on });
     }
     // Ares 3.0 TrenchRedirectClick (0x60) stays raw until its handler,
     // which answers on the switch; no stock opcode decodes as 0x60, and

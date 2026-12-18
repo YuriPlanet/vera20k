@@ -1069,6 +1069,13 @@ pub struct HouseState {
     /// The resolved boolean of the mode above; mode 2 stores its draw.
     #[serde(default)]
     force_only_target_house_enemy: bool,
+    /// *(VERA)* The player's all-buildings mode
+    /// (`Command::SetAttackMoveBuildings`): its attack-movers and its units
+    /// standing on Guard or Area Guard also take every enemy building in
+    /// reach, not only the armed, threatening ones a human player's units
+    /// auto-target (`greatest_threat`'s G24 gate).
+    #[serde(default)]
+    attack_move_buildings: bool,
 }
 
 /// The super weapon targeting state a House keeps: where its nuclear missile flies
@@ -1826,6 +1833,18 @@ impl HouseState {
 
     pub(crate) fn commander_uses_player_rules(&self, policy: RulePolicy) -> bool {
         policy.vera_commander_player_rules() && self.plays_commander()
+    }
+
+    /// *(VERA)* Whether this player's attack-movers and standing units take
+    /// every enemy building in reach.
+    pub fn attack_move_buildings(&self) -> bool {
+        self.attack_move_buildings
+    }
+
+    /// *(VERA)* Set by
+    /// `Command::SetAttackMoveBuildings`.
+    pub fn set_attack_move_buildings(&mut self, on: bool) {
+        self.attack_move_buildings = on;
     }
 
     /// Whether a launch's bot seat (RFC 0001 6j) plays this house, also
@@ -3627,6 +3646,7 @@ impl HouseState {
             enemy_house: None,
             force_only_target_house_enemy_mode: None,
             force_only_target_house_enemy: false,
+            attack_move_buildings: false,
             waypoint_edge: 0,
             stats: MatchStatistics::default(),
             building_capture_notified: false,

@@ -8,7 +8,7 @@
 use super::Rect;
 use crate::rules::ini_parser::IniSection;
 
-pub const COMMAND_NAMES: [&str; 14] = [
+pub const COMMAND_NAMES: [&str; 15] = [
     "Team01",
     "Team02",
     "Team03",
@@ -25,20 +25,27 @@ pub const COMMAND_NAMES: [&str; 14] = [
     "ZoomReset",
     "AttackMoveToggle",
     "Deselect",
+    "AttackMoveBuildings",
 ];
 
 /// gamemd's commands, the ones UIMD's ButtonList may name.
 pub const STOCK_COMMANDS: usize = 11;
 /// VERA's own commands after them: the view back at its stock zoom, an
-/// attack-move mode for every new order, and no selection.
+/// attack-move mode for every new order, no selection, and attack-movers and
+/// standing units that take every enemy building.
 pub const VERA_COMMANDS: std::ops::Range<usize> = STOCK_COMMANDS..COMMAND_NAMES.len();
 /// The command bar's buttons, the thumb last.
 pub const BAR_BUTTONS: usize = COMMAND_NAMES.len() + 1;
 
-/// Whether the bar shows [`VERA_COMMANDS`] after UIMD's buttons: on Android,
-/// where a finger has no keyboard or wheel for them.
-pub const fn vera_buttons_shown() -> bool {
-    cfg!(target_os = "android")
+/// [`VERA_COMMANDS`] in the order the bar shows them after UIMD's buttons:
+/// the two attack-move modes side by side.
+pub const VERA_BAR_ORDER: [usize; 4] = [11, 12, 14, 13];
+
+/// Whether the bar shows VERA command `command` after UIMD's buttons. On
+/// Android all of them, where a finger has no keyboard or wheel; elsewhere
+/// the two attack-move modes, which no key has.
+pub const fn vera_button_shown(command: usize) -> bool {
+    cfg!(target_os = "android") || matches!(command, 12 | 14)
 }
 
 /// UIMD.INI maps command identities to slots, rather than numbering artwork

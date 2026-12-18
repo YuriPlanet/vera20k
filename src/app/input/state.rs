@@ -284,6 +284,8 @@ pub struct MatchInputState {
     /// that would move attack-moves, as if the attack-move chord were held;
     /// the chord itself still works.
     attack_move_mode: bool,
+    /// See [`Self::attack_move_buildings_wanted`].
+    attack_move_buildings_wanted: Option<bool>,
     /// The cursor position came from a touch, not a hardware pointer. VERA
     /// internal: edge auto-scroll needs a pointer that can leave the band, and
     /// a lifted finger leaves the synthetic cursor parked. The next real
@@ -1064,6 +1066,17 @@ impl MatchInputState {
         self.attack_move_mode = !self.attack_move_mode;
     }
 
+    /// The attack-move buildings mode this player
+    /// last asked for, until its command reaches the House
+    /// (`Command::SetAttackMoveBuildings`, input delay later).
+    pub fn attack_move_buildings_wanted(&self) -> Option<bool> {
+        self.attack_move_buildings_wanted
+    }
+
+    pub fn set_attack_move_buildings_wanted(&mut self, wanted: Option<bool>) {
+        self.attack_move_buildings_wanted = wanted;
+    }
+
     pub fn set_queued_order_mode(&mut self, mode: crate::app::types::OrderMode) {
         self.queued_order_mode = mode;
     }
@@ -1335,6 +1348,7 @@ impl MatchInputState {
             touch_mapper: crate::app::input::touch::TouchMouseMapper::new(),
             touch_force_fire: false,
             attack_move_mode: false,
+            attack_move_buildings_wanted: None,
             cursor_from_touch: false,
             selection_state: BandBoxState::new(),
             selection_order: Vec::new(),
@@ -1640,6 +1654,8 @@ impl MatchInputState {
         self.reset_cheer_clock();
         // The command bar's attack-move mode is the match's.
         self.attack_move_mode = false;
+        // The buildings mode is the House's.
+        self.attack_move_buildings_wanted = None;
         self.planning.reset();
         self.formation_line = Default::default();
         self.move_together_key = None;

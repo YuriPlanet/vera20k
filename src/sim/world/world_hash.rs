@@ -1204,6 +1204,11 @@ fn hash_houses<'a>(
             house.force_only_target_house_enemy().hash(hasher);
         }
         house.hash_scouted_houses(hasher);
+        // *(VERA)* the attack-move mode, folded
+        // only while on.
+        if house.attack_move_buildings() {
+            b"house-attack-move-buildings-v1".hash(hasher);
+        }
 
         if let Some((rx, ry)) = house.base_center() {
             1u8.hash(hasher);

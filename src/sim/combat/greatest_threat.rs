@@ -1025,6 +1025,18 @@ impl<'a> ScanWorld<'a> {
                 .then(|| self.teams.team_for_member(attacker.stable_id))
                 .flatten()
                 .map(|(_, is_base_defense)| is_base_defense),
+            attack_move_buildings: house.is_some_and(|house| house.attack_move_buildings())
+                && attacker.category != EntityCategory::Structure
+                && (self
+                    .entities
+                    .get(attacker.stable_id)
+                    .is_some_and(|entity| entity.seldom.mega_mission.is_attack_move())
+                    || self.entities.mission(attacker.stable_id).is_some_and(|mission| {
+                        matches!(
+                            mission.effective().known(),
+                            Some(MissionType::Guard | MissionType::AreaGuard)
+                        )
+                    })),
         }
     }
 
@@ -1562,6 +1574,10 @@ struct ScannerStanding<'a> {
     /// A Foot in a team (`+0x14 & 4`, `FootClass+0x5D4`), and whether its
     /// TeamType is `IsBaseDefense=` (`+0xF6`).
     team: Option<bool>,
+    /// *(VERA)* A unit of a player whose all-buildings mode is on
+    /// (`HouseState::attack_move_buildings`), on an attack-move or standing
+    /// on Guard or Area Guard: the G24 gate passes.
+    attack_move_buildings: bool,
 }
 
 impl<'a> ScannerStanding<'a> {
@@ -1577,6 +1593,7 @@ impl<'a> ScannerStanding<'a> {
                 requires_player_discovery: false,
                 respects_passive_houses: true,
                 team: None,
+                attack_move_buildings: false,
             };
         };
         world.standing(attacker)
@@ -4681,8 +4698,13 @@ fn evaluate_candidate(
     //
     // An Engineer (Infantry vt+330,5224D0) instead falls through to its own
     // building gate below, including from the human reject (6F85F0..85F6).
+    //
+    // *(VERA)* A player's attack-mover or standing unit in the
+    // all-buildings mode passes too: it takes power plants, refineries,
+    // factories and the rest like the computer's units do.
     if ctx.standing.team.is_none()
         && ctx.standing.human
+        && !ctx.standing.attack_move_buildings
         && !vehicle_like(ctx, candidate, candidate_status, candidate_obj)
         && building
         && !ctx.engineer
@@ -5069,6 +5091,10 @@ mod disguise_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "greatest_threat_unarmed_tests.rs"]
 mod unarmed_tests;
+
+#[cfg(all(test, tests_sim_combat_d_z))]
+#[path = "greatest_threat_attack_move_buildings_tests.rs"]
+mod attack_move_buildings_tests;
 
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "greatest_threat_wall_tests.rs"]
