@@ -672,7 +672,7 @@ fn finish_concrete_death(
 
     // InfantryClass::ReceiveDamage reads the killing call's InfDeath off its
     // warhead argument with no null test (`0x00518362..0x00518369`).
-    // commit_entities hands every production kill that call's record, whose
+    // commit_entity hands every production kill that call's record, whose
     // warhead its receiver resolved (a record it cannot resolve does no
     // damage). Only a receiver fixture without one falls back, to the
     // constructor's InfDeath.

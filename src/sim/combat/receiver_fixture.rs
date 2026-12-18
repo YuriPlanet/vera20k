@@ -767,15 +767,15 @@ pub fn emit_projectile_detonations(
             }
             *world.house_alliances_mut_for_test() = house_alliances.clone();
             world.map.bridge_state = bridge_state.cloned();
-            world_receiver::commit_projectile_detonations_inline(
+            let commit = world_receiver::commit_projectiles(
                 world,
                 run,
+                detonations,
                 rules,
                 overlay_registry,
-                detonations,
-                out,
-                &mut Vec::new(),
-            )
+            );
+            out.effects.append(commit.effects);
+            out.damage_events.extend(commit.damage_events);
         },
     )
 }

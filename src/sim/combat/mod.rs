@@ -213,8 +213,7 @@ use receiver_call::resolve_receive_damage;
 use receiver_call::resolve_receive_damage_with_input;
 use receiver_call::{
     BuildingReceivePrelude, ResolvedReceiveDamage, apply_building_receive_prelude,
-    area_near_center_ic_isolation_armed, near_center_ic_isolation_armed,
-    postmortem_duration_for_event, receiver_anger_delta,
+    area_near_center_ic_isolation_armed, postmortem_duration_for_event, receiver_anger_delta,
 };
 use shrapnel::emit_projectile_shrapnel;
 use techno_death::ConcreteDeathSmudgePlan;
@@ -232,7 +231,7 @@ pub(crate) use effects::ReceiverStageTrace;
 #[cfg(any(test, feature = "test-support"))]
 use effects::tiberium_reduction_amount;
 #[cfg(any(test, feature = "test-support"))]
-use receiver_call::infantry_prone_raw_damage;
+use receiver_call::{infantry_prone_raw_damage, near_center_ic_isolation_armed};
 #[cfg(any(test, feature = "test-support"))]
 pub use receiver_fixture::{
     BaseDefenseResponseTraceEntry, FixtureTrace, commit_area_damage_receivers,
@@ -386,6 +385,9 @@ pub struct CombatEmit {
 /// have committed, but before the world retires the Bullet object itself.
 pub(crate) struct LogicProjectileCommit {
     pub(crate) effects: DeathEffects,
+    /// Every receiver the detonations' area damage collected, in order.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) damage_events: Vec<combat_aoe::AreaDamageReceiver>,
     pub(crate) under_attack_events: Vec<UnderAttackEvent>,
 }
 

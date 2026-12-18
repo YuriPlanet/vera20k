@@ -7,7 +7,7 @@ use super::world_receiver::{
     sound_enabled_in,
 };
 #[cfg(any(test, feature = "test-support"))]
-use super::world_receiver::{commit_projectile_detonations_inline, radiation_enabled};
+use super::world_receiver::{commit_projectiles, radiation_enabled};
 use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::attach_effect::record_phobos_attach_firing;
@@ -5185,17 +5185,13 @@ pub(crate) fn tick_combat(
     // Each detonation commits ReceiveDamage and any recursive death weapon
     // before the next detonation or attacker reads wall, target, health, or
     // RNG state.
-    let mut emit = CombatEmit::default();
-    let mut under_attack_events = Vec::new();
-    commit_projectile_detonations_inline(
-        world,
-        run,
-        rules,
-        overlay_registry,
-        projectile_detonations,
-        &mut emit,
-        &mut under_attack_events,
-    );
+    let detonated = commit_projectiles(world, run, projectile_detonations, rules, overlay_registry);
+    let mut emit = CombatEmit {
+        effects: detonated.effects,
+        damage_events: detonated.damage_events,
+        ..CombatEmit::default()
+    };
+    let mut under_attack_events = detonated.under_attack_events;
 
     let live_index: std::collections::HashMap<u64, usize> = live_order
         .iter()
