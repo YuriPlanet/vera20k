@@ -121,6 +121,7 @@ const PINNED_DIGESTS: &[(&str, u64)] = &[
     ("v0.4.0-alpha", 0xFC9AF15E8166803C),
     ("v0.4.0-sequence", 0x9C56CD6B9424C1E0),
     ("v0.4.3", 0x0DA8B5E70B07A5AA),
+    ("v0.4.9-units", 0x8C03C669DC3C3AB3),
     ("vera-ai-96902ab33", 0x0DA8B5E70B07A5AA),
     ("vera-commander-7c6657113", 0x0DA8B5E70B07A5AA),
     ("vera-team-command", 0x0DA8B5E70B07A5AA),

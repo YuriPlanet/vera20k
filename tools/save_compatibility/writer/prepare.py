@@ -17,7 +17,7 @@ def git(*args):
 def main():
     commits = {
         git("rev-parse", f"{tag}^{{commit}}"): tag
-        for tag in ("v0.3.8", "v0.3.9", "v0.4.0", "v0.4.3")
+        for tag in ("v0.3.8", "v0.3.9", "v0.4.0", "v0.4.3", "v0.4.9")
     }
     commits["eb05f451e965337534a68d631a2217a242271b36"] = "main-eb05f451e"
     commits["41f140f93db4d28dcc5b8f4f4a839593bf8de787"] = "main-41f140f93"
@@ -156,6 +156,10 @@ fn write_commander(path: &std::path::Path) {
 """
     else:
         dispatch += 'fn write_commander(_: &std::path::Path) { panic!("commander requires the Brutal queues writer") }\n'
+    if tag == "v0.4.9":
+        dispatch += (HERE / "units.rs").read_text(encoding="utf-8")
+    else:
+        dispatch += 'fn write_units(_: &std::path::Path) { panic!("units requires v0.4.9") }\n'
     (staged / "revision_cases.rs").write_text(dispatch, encoding="utf-8")
     (ROOT / "src/bin/snapshot-layout.rs").write_bytes((HERE / "main.rs").read_bytes())
 
