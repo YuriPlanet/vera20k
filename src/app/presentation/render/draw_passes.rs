@@ -514,119 +514,133 @@ pub(super) fn dispatch_draw_passes<S>(
             .terrain_picture
             .step(renderer.gpu.device(), inputs, draws, ground)
     };
-    let mut pass = match terrain_step {
-        TerrainStep::Restore => {
-            renderer.terrain_picture.restore(encoder);
-            begin_main_load_pass(encoder, view, &world_depth)
-        }
-        TerrainStep::Shift(shift) => {
-            // The clear leaves the strips as a full draw would start them.
-            drop(begin_main_pass(encoder, view, &world_depth));
-            renderer
-                .terrain_picture
-                .shift(renderer.gpu.queue(), encoder, &world_depth, shift);
-            begin_main_load_pass(encoder, view, &world_depth)
-        }
-        TerrainStep::Draw { .. } => begin_main_pass(encoder, view, &world_depth),
-    };
-    pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
-
-    for [x, y, width, height] in terrain_step.ground_areas([tac_x, tac_y, tac_w, tac_h]) {
-        if width == 0 || height == 0 {
-            continue;
-        }
-        pass.set_scissor_rect(x, y, width, height);
-        // --- Step 1: Terrain tiles (Z-depth pipeline for per-pixel depth
-        // from TMP Z-data), each cell's smudge right after its tile ---
-        draw_tiles_and_smudges(
-            &mut pass,
-            &renderer.batch_renderer,
-            pool,
-            &match_state.match_presentation,
-            data.smudge_cuts,
-        );
-    }
-    if terrain_step != TerrainStep::Restore {
+    if terrain_step == TerrainStep::Restore {
+        renderer.terrain_picture.restore(encoder);
+    } else {
+        let mut pass = match terrain_step {
+            TerrainStep::Shift(shift) => {
+                // The clear leaves the strips as a full draw would start them.
+                drop(begin_main_pass(encoder, view, &world_depth));
+                renderer
+                    .terrain_draw_renderer
+                    .note_external_passes(encoder, 1);
+                renderer
+                    .terrain_picture
+                    .shift(renderer.gpu.queue(), encoder, &world_depth, shift);
+                renderer
+                    .terrain_draw_renderer
+                    .note_external_passes(encoder, 1);
+                begin_main_load_pass(encoder, view, &world_depth)
+            }
+            TerrainStep::Draw { .. } => begin_main_pass(encoder, view, &world_depth),
+            TerrainStep::Restore => unreachable!(),
+        };
         pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
-        if let TerrainStep::Draw {
-            keep_ground: true, ..
-        } = terrain_step
-        {
-            drop(pass);
-            renderer
-                .terrain_picture
-                .keep_ground(renderer.gpu.device(), encoder, ground);
-            pass = begin_main_load_pass(encoder, view, &world_depth);
-            pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+        for [x, y, width, height] in terrain_step.ground_areas([tac_x, tac_y, tac_w, tac_h]) {
+            if width == 0 || height == 0 {
+                continue;
+            }
+            pass.set_scissor_rect(x, y, width, height);
+            // --- Step 1: Terrain tiles (Z-depth pipeline for per-pixel depth
+            // from TMP Z-data), each cell's smudge right after its tile ---
+            draw_tiles_and_smudges(
+                &mut pass,
+                &renderer.batch_renderer,
+                pool,
+                &match_state.match_presentation,
+                data.smudge_cuts,
+            );
         }
-
-        // Native base terrain 0x006D3470 calls FoggedObject::DrawAll
-        // (0x004D1890) after the tiles and smudges and before the cell
-        // content (0x006D3290) and the live Building sweep (0x006D9920).
-        // Snapshots never enter Display layers. They read and write Z, so they
-        // keep their place in the terrain picture: under the cell bodies, the
-        // overlay shadows and the VERA ground marks drawn after it.
-        if !data.fogged_objects.runs.is_empty() {
+        pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+        let keep_ground = matches!(
+            terrain_step,
+            TerrainStep::Draw {
+                keep_ground: true,
+                ..
+            }
+        );
+        let has_fogged = !data.fogged_objects.runs.is_empty();
+        if keep_ground || has_fogged {
             drop(pass);
             renderer
                 .terrain_draw_renderer
                 .note_external_passes(encoder, 1);
-            merge_passes::draw_native_object_pass(
-                encoder,
-                super::merge_passes::ObjectDrawPhase::Display,
-                view,
-                &world_depth,
-                &mut renderer.terrain_draw_renderer,
-                [tac_x, tac_y, tac_w, tac_h],
+            if keep_ground {
+                renderer
+                    .terrain_picture
+                    .keep_ground(renderer.gpu.device(), encoder, ground);
+            }
+            // Native base terrain draws fogged objects after tiles/smudges and
+            // before cell content and buildings.
+            if has_fogged {
+                merge_passes::draw_native_object_pass(
+                    encoder,
+                    super::merge_passes::ObjectDrawPhase::Display,
+                    view,
+                    &world_depth,
+                    &mut renderer.terrain_draw_renderer,
+                    [tac_x, tac_y, tac_w, tac_h],
+                    &renderer.batch_renderer,
+                    pool.get("fogged_objects"),
+                    data.fogged_objects,
+                    match_state.match_presentation.atlases().overlay_atlas(),
+                    match_state.match_presentation.atlases().unit_atlas(),
+                    Some(pose_cache),
+                    match_state.match_presentation.atlases().sprite_atlas(),
+                    match_state.match_presentation.atlases().palette_set(),
+                    match_state
+                        .match_presentation
+                        .atlases()
+                        .building_zshape()
+                        .map_or(renderer.batch_renderer.default_zshape_bind_group(), |z| {
+                            &z.bind_group
+                        }),
+                    None,
+                    None,
+                );
+            }
+            // --- Step 2: The cell body sweep (SHP depth read + write) ---
+            if pool.get("cell_body").is_some_and(|(_, count)| count > 0) {
+                {
+                    let mut cell_pass = begin_main_load_pass(encoder, view, &world_depth);
+                    cell_pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+                    draw_pooled_cell_bodies(
+                        &mut cell_pass,
+                        &renderer.batch_renderer,
+                        pool,
+                        match_state.match_presentation.atlases().overlay_atlas(),
+                        match_state.match_presentation.atlases().bridge_atlas(),
+                        "cell_body",
+                        data.cell_body_draws,
+                    );
+                }
+                renderer
+                    .terrain_draw_renderer
+                    .note_external_passes(encoder, 1);
+            }
+        } else {
+            draw_pooled_cell_bodies(
+                &mut pass,
                 &renderer.batch_renderer,
-                pool.get("fogged_objects"),
-                data.fogged_objects,
+                pool,
                 match_state.match_presentation.atlases().overlay_atlas(),
-                match_state.match_presentation.atlases().unit_atlas(),
-                Some(pose_cache),
-                match_state.match_presentation.atlases().sprite_atlas(),
-                match_state.match_presentation.atlases().palette_set(),
-                match_state
-                    .match_presentation
-                    .atlases()
-                    .building_zshape()
-                    .map_or(renderer.batch_renderer.default_zshape_bind_group(), |z| {
-                        &z.bind_group
-                    }),
-                None,
-                None,
+                match_state.match_presentation.atlases().bridge_atlas(),
+                "cell_body",
+                data.cell_body_draws,
             );
-            pass = begin_main_load_pass(encoder, view, &world_depth);
-            pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+            drop(pass);
+            renderer
+                .terrain_draw_renderer
+                .note_external_passes(encoder, 1);
         }
-
-        // --- Step 2: The cell body sweep (SHP depth read + write) ---
-        // High bridges, walls and ordinary overlays are 0x4E00 CC_Draw_Shape
-        // draws at 0x0047F6A0, reached through one 0x006D6D10 sweep. They are not
-        // the TMP tile path at 0x00480350. Their class gradient, stored frame
-        // rectangle and height adjustment keep them above the ground and let them
-        // occlude later buildings/units. The native cell-content layer runs this
-        // whole sweep before its overlay shadow sweep, below.
-        draw_pooled_cell_bodies(
-            &mut pass,
-            &renderer.batch_renderer,
-            pool,
-            match_state.match_presentation.atlases().overlay_atlas(),
-            match_state.match_presentation.atlases().bridge_atlas(),
-            "cell_body",
-            data.cell_body_draws,
-        );
-    }
-    if let TerrainStep::Draw {
-        keep_whole: true, ..
-    } = terrain_step
-    {
-        drop(pass);
-        renderer
-            .terrain_picture
-            .keep(renderer.gpu.device(), encoder);
-        pass = begin_main_load_pass(encoder, view, &world_depth);
-        pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+        if let TerrainStep::Draw {
+            keep_whole: true, ..
+        } = terrain_step
+        {
+            renderer
+                .terrain_picture
+                .keep(renderer.gpu.device(), encoder);
+        }
     }
 
     let bracket_tex = match_state
@@ -639,26 +653,34 @@ pub(super) fn dispatch_draw_passes<S>(
     // so are never stored in it, and precede the building bases and every
     // object, which cover them. Remembered buildings are in that picture, so
     // the marks cover them. Surface stores: no Z read or write.
-    draw_pooled_surface_lines(
-        &mut pass,
-        &renderer.batch_renderer,
-        pool,
-        bracket_tex,
-        "ground_marks",
-    );
-    draw_pooled_surface_strokes(&mut pass, &renderer.batch_renderer, pool, "ground_strokes");
-
-    // Cell::DrawOverlay_Shadow0047F510 uses native destination halving and
-    // read/write Z after all overlay bodies. End the ordinary pass before the
-    // shared renderer snapshots the same live color/depth attachments. Its
-    // signed comparison must precede the low16 Z store; hardware Less alone
-    // cannot implement negative native candidates. Original caller/shape
-    // vectors: tools/spatial_oracle/bridge_shadow_render.md.
-    if !data.bridge_shadows.is_empty() {
-        drop(pass);
+    let has_ground_marks =
+        bracket_tex.is_some() && pool.get("ground_marks").is_some_and(|(_, count)| count > 0);
+    let has_ground_strokes = pool.get("ground_strokes").is_some_and(|(_, count)| count > 0);
+    if has_ground_marks || has_ground_strokes {
+        {
+            let mut pass = begin_main_load_pass(encoder, view, &world_depth);
+            pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+            if has_ground_marks {
+                draw_pooled_surface_lines(
+                    &mut pass,
+                    &renderer.batch_renderer,
+                    pool,
+                    bracket_tex,
+                    "ground_marks",
+                );
+            }
+            if has_ground_strokes {
+                draw_pooled_surface_strokes(&mut pass, &renderer.batch_renderer, pool, "ground_strokes");
+            }
+        }
         renderer
             .terrain_draw_renderer
             .note_external_passes(encoder, 1);
+    }
+
+    // Overlay shadows use native destination halving and read/write Z after
+    // all overlay bodies.
+    if !data.bridge_shadows.is_empty() {
         draw_bridge_shadows(
             encoder,
             view,
@@ -674,32 +696,10 @@ pub(super) fn dispatch_draw_passes<S>(
                 .bridge_atlas()
                 .map(|atlas| &atlas.texture),
         );
-        pass = begin_main_load_pass(encoder, view, &world_depth);
-        pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
     }
 
-    // (Smudges are drawn back at step 1.5, inside the terrain layer, matching
-    // the native per-cell tile-then-smudge dispatch. Instance construction now
-    // projects the footprint origin with its resolved cell level, so hilltop
-    // composites share the terrain tile's elevation. Their depth value is
-    // irrelevant either
-    // way — this pass neither reads nor writes the depth buffer.)
-
-    // CellClass::DrawTileShadow4802A0 -> IsometricTileTypeClass547230 is
-    // separate from overlay shadows: tile+2E1 starts false at544880 and is
-    // enabled only by TileSet ShadowCaster && ShadowTiles!=0 (5464A6/546AF8).
-    // All six stock MD theater INIs leave it disabled. Its literal resource is
-    // C_SHADOW.SHP (545214..54524D), never RAILBRDG. Do not synthesize a bridge
-    // railing pass from its tables. Retail gate/resource regression:
-    // map::theater::theater_tests::active_retail_tile_shadow_route_is_dormant.
-
-    // Native6D3AC0 -> Ground6D97D0 draws static trees backward, after the
-    // cell content6D3290 and before the tile shadows6D3040 (dormant on
-    // retail, above) and the building bases.
-    // Native6D9920 ->43CEA0/43D290 draws Ground's building bases into the
-    // background before rally6D4648. These ranges draw only here; Display's
-    // building branch6D916C requests the dynamic turret43DA80 instead. Anim
-    // slots and voxel turrets keep their independent later Display positions.
+    // Static trees and building bases draw into the background before the
+    // first rally pass and Display object sweep.
     for (phase, runs) in [
         (
             merge_passes::ObjectDrawPhase::StaticTree,
@@ -713,10 +713,6 @@ pub(super) fn dispatch_draw_passes<S>(
         if runs.is_empty() {
             continue;
         }
-        drop(pass);
-        renderer
-            .terrain_draw_renderer
-            .note_external_passes(encoder, 1);
         merge_passes::draw_native_object_pass(
             encoder,
             phase,
@@ -742,47 +738,36 @@ pub(super) fn dispatch_draw_passes<S>(
             None,
             None,
         );
-        pass = begin_main_load_pass(encoder, view, &world_depth);
-        pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
     }
 
-    // Original6D4648 draws the first rally pass BEFORE the object loop at
-    // 6D465F. Building bases have already primed Z; mobile bodies and Anim
-    // slots can cover the line. The second pass follows effects and BandBox.
-    // Both rally leaves bypass Z.
-    draw_pooled_surface_strokes(
-        &mut pass,
-        &renderer.batch_renderer,
-        pool,
-        "factory_rally_first",
-    );
-    // Original6D4656 IonBlast DrawAll moves terrain pixels after the first
-    // rally pass and before the object loop at 6D465F (render::terrain_draw).
-    // Native draws the placement cells (6D5030) at 0x006D4651, before it, and
-    // again at 0x006D46D8 after the objects; VERA draws only the second, which
-    // covers the first, so a ripple does not shift them.
-    if renderer.terrain_draw_renderer.has_ion_blasts() {
-        drop(pass);
+    // First rally pass before the Display object loop.
+    if pool
+        .get("factory_rally_first")
+        .is_some_and(|(_, count)| count > 0)
+    {
+        {
+            let mut pass = begin_main_load_pass(encoder, view, &world_depth);
+            pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+            draw_pooled_surface_strokes(
+                &mut pass,
+                &renderer.batch_renderer,
+                pool,
+                "factory_rally_first",
+            );
+        }
         renderer
             .terrain_draw_renderer
             .note_external_passes(encoder, 1);
+    }
+    // IonBlast ripples terrain pixels after the first rally pass and before
+    // the Display object loop.
+    if renderer.terrain_draw_renderer.has_ion_blasts() {
         renderer
             .terrain_draw_renderer
             .draw_ion_blasts(encoder, view);
-        pass = begin_main_load_pass(encoder, view, &world_depth);
-        pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
     }
 
-    // Bridge units share the native Ground parent pass below. Their body
-    // split changes per-pixel Z, never their position among buildings.
-
-    // --- Step 5: Retained Display layers0..3 ---
-    // Ground keeps the simulation's partial signed-key sort; other layers
-    // retain submission order. Texture bindings never reorder parent slots.
-    drop(pass);
-    renderer
-        .terrain_draw_renderer
-        .note_external_passes(encoder, 1);
+    // --- Step 5: Retained Display layers 0..3 ---
     for layer in 0..=3 {
         merge_passes::draw_native_object_pass(
             encoder,
