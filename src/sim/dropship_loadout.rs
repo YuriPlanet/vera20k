@@ -779,7 +779,8 @@ impl crate::sim::world::Simulation {
     }
 
     /// The players a loadout phase waits for: human Houses whose screen
-    /// opens and that are still in the match.
+    /// opens and that are still in the match. Observer (spectator) Houses
+    /// never choose a loadout and never hold the phase open.
     pub fn dropship_players(&self) -> Vec<InternedId> {
         let loadouts = self.session.dropship_loadouts();
         self.houses
@@ -790,6 +791,7 @@ impl crate::sim::world::Simulation {
                 self.houses
                     .get(&house)
                     .is_some_and(|state| state.is_human() && !state.left_game())
+                    && !self.session.is_observer_house(house)
                     && loadouts.opens_at_start(house)
             })
             .collect()

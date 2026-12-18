@@ -669,6 +669,28 @@ fn a_player_who_never_continues_is_ready_at_the_countdown_and_all_waits() {
 }
 
 #[test]
+fn observer_houses_do_not_choose_a_loadout_or_hold_the_phase() {
+    let (mut sim, rules, one, two) =
+        phase_world("DropshipCountdown=10\nDropshipStartCountdown=0\n");
+    sim.session.install_observer_houses_for_test(vec![two]);
+    assert_eq!(sim.dropship_players(), vec![one]);
+    // Only the playing house commits; the observer never gets a record and
+    // the phase closes as soon as the playing house is ready.
+    sim.commit_dropship_loadout(one, &[e1()], &rules);
+    sim.step_dropship_phase(&rules);
+    assert!(!sim.dropship_phase_active());
+    assert_eq!(sim.session.dropship_loadouts().phase_length(), 1);
+    assert_eq!(sim.session.dropship_loadouts().loadout(one, 0), &[e1()]);
+    assert!(!sim.session.dropship_loadouts().has_committed(two));
+
+    // A lineup of observer Houses alone has no loadout players.
+    let (mut sim, _rules, one, two) =
+        phase_world("DropshipCountdown=10\nDropshipStartCountdown=0\n");
+    sim.session.install_observer_houses_for_test(vec![one, two]);
+    assert!(sim.dropship_players().is_empty());
+}
+
+#[test]
 fn general_and_country_unit_lists_replace_the_basic_list() {
     let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "{RULES}[General]

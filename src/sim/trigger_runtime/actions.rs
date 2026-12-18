@@ -2687,7 +2687,7 @@ impl Simulation {
                 };
                 let team_id = self
                     .interner
-                    .intern(&self.trigger_runtime.definitions.team_types[team]);
+                    .intern(&self.trigger_runtime.tables().team_types[team]);
                 let param = |index: usize| action.params.get(index).map_or(0, |v| crt_atoi(v));
                 return self.dropship_transport(
                     team_id,

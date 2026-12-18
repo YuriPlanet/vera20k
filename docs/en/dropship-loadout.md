@@ -384,6 +384,10 @@ sidebar hangar is shown scaled. The hint line uses
   start countdown runs. Space, Enter or Continue sends at once and starts the
   start countdown. `DropshipWait=All` turns the selection timeout off offline
   and waits until you continue.
+- Observer (spectator) Houses and live watchers never get a loadout screen:
+  they are not counted as loadout players, do not receive an empty timeout
+  record, and cannot hold the online wait open. Observer Mode and Tab follower
+  views still work unchanged on a dropship map.
 - Online, the match is frozen while players choose: nothing moves and no
   trigger counts. Each player's picks travel as one command event. A player
   who continues stays on the screen with the picks locked; the bottom left

@@ -1613,8 +1613,10 @@ frame. On closing, the trigger timers, the Houses' start timers and the crate
 timers are delayed by the phase's length, so the battle times them as if the
 phase had not been. Residual: ore and ice growth, fog regrowth, VERA AI plans
 and client-module timers count the phase. A client still choosing one second
-before the online countdown ends sends its picks so far. The phase is in the
-saved game and the sync hash; a replay plays it from its records.
+before the online countdown ends sends its picks so far. Observer Houses and
+live watchers never choose a loadout, are not counted as loadout players and
+do not hold the phase open. The phase is in the saved game and the sync hash;
+a replay plays it from its records.
 
 ### Dropship loadout compatibility
 
