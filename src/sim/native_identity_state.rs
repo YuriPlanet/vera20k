@@ -137,7 +137,6 @@ impl NativeUniqueIdCursor {
         self.phase
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub fn saved_after_fresh_prefix(&self) -> u32 {
         self.saved_after_fresh_prefix
     }

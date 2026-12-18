@@ -140,7 +140,9 @@ pub mod radio; // RadioMessage / RadioResponse / RadioPayload
 //     special locomotors, drive tracks, turret rotation ---
 pub mod movement;
 pub use vera20k_sim_pathfinding::sim::pathfinding; // A* search, zone connectivity, terrain speed, path smoothing
-pub mod projectile; // serialized BulletClass-style flight state and detonation handoff
+pub use vera20k_sim_world::sim::projectile; // serialized BulletClass-style flight state and detonation handoff
+#[cfg(all(test, tests_sim_p_s))]
+mod projectile_world_tests;
 pub mod psychic_detection;
 pub mod wave; // serialized WaveClass-style display registrations and lifetime
 
@@ -152,7 +154,10 @@ pub mod aircraft;
 
 // --- Vision, fog of war, power ---
 pub mod house_eva; // HouseClass::Update EVA advice timers (funds nag, low power)
+#[path = "power_system_world.rs"]
 pub mod power_system;
+#[cfg(all(test, tests_sim_p_s))]
+mod power_system_world_tests;
 pub mod superweapon;
 pub use vera20k_sim_world::sim::vision;
 #[cfg(all(test, tests_sim_t_z))]

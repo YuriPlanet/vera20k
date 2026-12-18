@@ -98,9 +98,11 @@ pub mod sim {
     pub mod occupancy_buckets;
     pub mod occupancy_state;
     pub mod passenger_state;
+    pub mod power_system;
     pub mod power_system_state;
     pub mod powered_by_state;
     pub mod powered_unit_state;
+    pub mod projectile;
     pub mod projectile_state;
     pub mod radar_jammer_state;
     pub mod scenario_session_state;
@@ -276,12 +278,6 @@ pub mod sim {
 
         pub use production_types::ProductionCategory;
         pub use state::{AiPlacementTimer, AiSellRepair, RepairByte};
-    }
-
-    pub mod projectile {
-        pub mod coord;
-
-        pub use coord::ProjectileCoord;
     }
 
     pub mod replay {
