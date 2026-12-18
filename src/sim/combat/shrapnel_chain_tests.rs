@@ -355,6 +355,7 @@ fn terrain_bullet_expiry_matches_original_live_observer() {
             weapon,
             child,
             bullet,
+            false,
         );
         let check = |scene: &PrismScene, expected: &serde_json::Value| {
             let tree = &scene.world.terrain_objects.objects()[&tree_id];
@@ -402,13 +403,13 @@ fn terrain_bullet_expiry_matches_original_live_observer() {
             distance_leptons: 0,
             warhead_ref: scene.world.interner.intern("HE"),
             near_center_ic_isolation_eligible: true,
+            ignore_defenses: false,
         };
         let mut run = world_receiver::ReceiverRun::default();
         world_receiver::commit_terrain(
             &mut scene.world,
             &mut run,
             event,
-            false,
             &scene.rules,
             None,
             &mut Vec::new(),

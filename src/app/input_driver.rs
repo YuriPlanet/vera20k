@@ -1922,7 +1922,10 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
             return;
         }
         Some(ModalPage::Keyboard) => {
-            crate::app::menus_driver::keyboard_mouse(state, button, pressed);
+            crate::app::menus_driver::keyboard_input(
+                state,
+                crate::app::input::keyboard::KeyboardInput::Button(button, pressed),
+            );
             return;
         }
         // The shell error card is main-menu only.
@@ -1971,7 +1974,10 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         match state.match_state.menus.in_game_menu() {
             crate::ui::pause_menu::InGameMenuState::SavedGame(_) => {
                 if button == MouseButton::Left {
-                    crate::app::App::saved_game_mouse(state, pressed);
+                    crate::app::App::saved_game_input(
+                        state,
+                        crate::app::shell_saved_games::SavedGameInput::InGamePointer(Some(pressed)),
+                    );
                 }
             }
             menu if button == MouseButton::Left => {
@@ -2398,7 +2404,10 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             return;
         }
         Some(ModalPage::Keyboard) => {
-            crate::app::menus_driver::keyboard_cursor_moved(state);
+            crate::app::menus_driver::keyboard_input(
+                state,
+                crate::app::input::keyboard::KeyboardInput::Move,
+            );
             return;
         }
         Some(ModalPage::ShellError | ModalPage::ShellMessageBox) | None => {}
@@ -2476,7 +2485,10 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
     if state.match_state.paused() {
         match state.match_state.menus.in_game_menu() {
             crate::ui::pause_menu::InGameMenuState::SavedGame(_) => {
-                crate::app::App::update_saved_game_browser(state, true);
+                crate::app::App::saved_game_input(
+                    state,
+                    crate::app::shell_saved_games::SavedGameInput::InGamePointer(None),
+                );
             }
             menu => {
                 let rules_source = crate::app::shell_rules::RulesSource::of(

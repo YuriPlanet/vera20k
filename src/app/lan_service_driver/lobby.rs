@@ -6,19 +6,17 @@ use crate::app::AppState;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::lan_service::{
-    self, DepartureReason, PeerAdmission, active_game_name, admits_participant, chat_packet,
-    closed_visit, compatibility, confirmed_join_message, direct, fresh_nonce, join_denial,
-    send_join_denial,
+    self, DepartureReason, active_game_name, chat_packet, closed_visit, compatibility, direct,
+    fresh_nonce,
 };
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::shell_network_setup::lan_join::{self, LanJoinOutcome, LanPeerThen};
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
 use crate::net::global::GlobalDestination;
-use crate::net::lan_messages::{
-    LanMessage, LanNamedMessage, LanParticipantDetails, LanSessionProof, SessionScope,
-};
+use crate::net::lan_messages::{LanMessage, LanParticipantDetails, LanSessionProof, SessionScope};
 use crate::ui::shell::controller::DialogController;
 
 use super::{local_name, options, setup_room};
@@ -255,295 +253,80 @@ fn lobby_request(
     Ok(())
 }
 
-pub(super) fn accept_participant(
-    state: &mut AppState,
-    endpoint: SocketAddrV4,
-    message: &LanMessage,
-    fields: LanParticipantDetails,
-) -> anyhow::Result<()> {
-    let proof = message
-        .session_proof()?
-        .ok_or_else(|| anyhow::anyhow!("participant has no VERA admission"))?;
-    let name = message.name();
-    anyhow::ensure!(
-        state
-            .match_state
-            .lan_service
-            .as_ref()
-            .ok_or_else(closed_visit)?
-            .accepts_participant(state.match_state.session.host(), endpoint, &name, &proof),
-        "participant is outside the host's confirmed LAN admission"
-    );
-    anyhow::ensure!(
-        !name.eq_ignore_ascii_case(&local_name(&state.frontend, &state.match_state.session)),
-        "local participant reflection"
-    );
-    //5E050A rejects an existing endpoint before allocating/appending a node.
-    if state
-        .match_state
-        .session
-        .network_endpoint_source(endpoint)
-        .is_some()
-    {
-        return Ok(());
-    }
-    if let Some(game) = active_game_name(
-        state.match_state.lan_service.as_ref(),
-        &state.match_state.session,
-    ) {
-        anyhow::ensure!(
-            fields.game_name_hash == crate::net::lan_messages::game_name_hash(&game),
-            "different LAN game"
-        );
-    }
-    if !admits_participant(&state.match_state.session, &name) {
-        return Ok(());
-    }
-    let initial = state
-        .frontend
-        .multiplayer_shell_runtime
-        .local_participant()
-        .slot;
-    let human = crate::skirmish_launch::SkirmishHumanSlot {
-        name: name.clone(),
-        slot: lan_service::picks::decoded_participant(fields.country, fields.color, &initial)?,
-        //5E0685 passes this slot to5E8D90 after appending the node.
-        raw_slot_index: Some(
-            u8::try_from(fields.field_0x53)
-                .ok()
-                .filter(|row| usize::from(*row) < crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT)
-                .ok_or_else(|| anyhow::anyhow!("participant row is outside native slots"))?,
-        ),
-        role: crate::skirmish_launch::LaunchHumanRole::from_observer(fields.field_0x57 != 0),
-    };
-    crate::app::online_driver::setup::service_event(
-        state,
-        crate::app::shell_network_setup::NetworkSetupEvent::ParticipantJoined(human),
-    )?;
-    state
-        .match_state
-        .session
-        .bind_network_endpoint(&name, endpoint)?;
-    state
-        .match_state
-        .lan_service
-        .as_mut()
-        .ok_or_else(closed_visit)?
-        .commit_peer_admission(endpoint, &name, &proof);
-    // The host snapshot can precede Type3. Apply it through HostSetup again
-    // after this binding so country/start/team cannot remain Type3 defaults.
-    options::reapply_received_options(state)?;
-    Ok(())
+/// A join packet the host or a guest received.
+pub(super) enum JoinPacket {
+    /// Another participant's details, on a guest.
+    Details(LanParticipantDetails),
+    /// A guest's confirmation, on the host.
+    Confirm { now: u32 },
+    /// A guest's cancelled join, on the host.
+    Cancel,
 }
 
-pub(super) fn confirm_join(
+/// Run a join packet's step and apply what it asks, in order: the setup
+/// takes a joining participant before its peer is admitted, and a cancelled
+/// one's row leaves before the room publishes again.
+pub(super) fn join(
     state: &mut AppState,
     endpoint: SocketAddrV4,
     message: &LanMessage,
-    now: u32,
+    packet: JoinPacket,
 ) -> anyhow::Result<()> {
-    let proof = message
-        .session_proof()?
-        .ok_or_else(|| anyhow::anyhow!("LAN confirmation has no proof"))?;
-    if !state
-        .match_state
-        .lan_service
-        .as_ref()
-        .is_some_and(|service| service.in_room(&proof))
-    {
-        return Ok(());
-    }
-    let duplicate = state
-        .match_state
-        .lan_service
-        .as_ref()
-        .ok_or_else(closed_visit)?
-        .peer_admission_matches(endpoint, &proof);
-    let request = state
-        .match_state
-        .lan_service
-        .as_mut()
-        .ok_or_else(closed_visit)?
-        .confirmed_request(endpoint, &proof, now);
-    if let Some((name, request)) = request {
-        let editable = state
-            .frontend
-            .network_setup_protocol
-            .as_ref()
-            .is_some_and(|protocol| protocol.editable());
-        if let Some(reason) = join_denial(
-            editable,
-            state.match_state.lan_service.as_ref(),
-            &state.match_state.session,
+    use crate::app::shell_network_setup::NetworkSetupEvent;
+    let match_state = &mut state.match_state;
+    let outcome = match packet {
+        JoinPacket::Details(fields) => lan_join::participant_details(
+            match_state.lan_service.as_ref(),
+            &match_state.session,
+            &state.frontend.multiplayer_shell_runtime,
+            endpoint,
+            message,
+            fields,
+        )?,
+        JoinPacket::Confirm { now } => lan_join::confirm_join(
+            &mut match_state.lan_service,
+            &mut match_state.session,
+            &mut state.frontend.network_setup_protocol,
+            &state.frontend.multiplayer_shell_runtime,
             &state.process_assets,
             endpoint,
-            &name,
-            &request,
-            &proof,
+            message,
             now,
-        ) {
-            return send_join_denial(
-                state.match_state.lan_service.as_mut(),
-                endpoint,
-                reason,
-                &proof,
-            );
-        }
-        // Reserve the final reply before changing Session membership. UI-side
-        // join effects append semantic requests, not transport packets.
-        anyhow::ensure!(
-            state
-                .match_state
-                .lan_service
-                .as_ref()
-                .ok_or_else(closed_visit)?
-                .pending_setup_len()
-                < 4096,
-            "LAN final admission is backpressured"
-        );
-        let same_peer = state
-            .match_state
-            .session
-            .network_endpoint_source(endpoint)
-            .is_some();
-        if !same_peer {
-            let initial = state
-                .frontend
-                .multiplayer_shell_runtime
-                .local_participant()
-                .slot;
-            let slot =
-                lan_service::picks::decoded_participant(request.country, request.color, &initial)?;
-            // With every seat taken, VERA's room seats the newcomer on the
-            // last AI's, which it frees.
-            let freed = state.match_state.session.free_network_seat_for_newcomer()?;
-            let (row, observer) = match freed {
-                Some(row) => (row, false),
-                None => state
-                    .match_state
-                    .session
-                    .network_join_row(request.observer_request == 1)
-                    .expect("validated row"),
-            };
-            let mut human = crate::skirmish_launch::SkirmishHumanSlot {
-                name: name.clone(),
-                raw_slot_index: Some(row),
-                slot,
-                role: crate::skirmish_launch::LaunchHumanRole::from_observer(observer),
-            };
-            if !human.slot.color_random
-                && state
-                    .match_state
-                    .session
-                    .network_color_in_use(human.slot.color_index)
-            {
-                human.slot.color_random = true;
-            }
-            // Host's production admission owns mode-specific country validation.
-            if observer {
-                human.slot.country_random = true;
-                human.slot.color_random = true;
-            }
-            crate::app::online_driver::setup::service_event(
-                state,
-                crate::app::shell_network_setup::NetworkSetupEvent::ParticipantJoined(human),
-            )?;
-            state
-                .match_state
-                .session
-                .bind_network_endpoint(&name, endpoint)?;
-        } else {
-            let protocol = state
-                .frontend
-                .network_setup_protocol
-                .as_mut()
-                .expect("editable admission");
-            protocol.republish_setup();
-        }
-        state
-            .match_state
-            .lan_service
-            .as_mut()
-            .ok_or_else(closed_visit)?
-            .commit_peer_admission(endpoint, &name, &proof);
-    } else if !duplicate {
-        return Ok(());
-    }
-    let identity = PeerAdmission {
-        join_nonce: proof.join_nonce,
-        admission_nonce: proof.admission_nonce,
+        )?,
+        JoinPacket::Cancel => lan_join::cancel_join(
+            &mut match_state.lan_service,
+            &match_state.session,
+            state.frontend.network_setup_protocol.as_ref(),
+            endpoint,
+            message,
+        )?,
     };
-    let confirmed = confirmed_join_message(
-        state.match_state.lan_service.as_ref(),
-        &state.match_state.session,
-        endpoint,
-        identity,
-    )?;
-    anyhow::ensure!(
-        state
-            .match_state
-            .lan_service
-            .as_mut()
-            .ok_or_else(closed_visit)?
-            .queue_setup(std::iter::once((
-                confirmed.as_bytes().to_vec(),
-                direct(endpoint)
-            )))?,
-        "reserved LAN acceptance must fit"
-    );
-    Ok(())
-}
-
-pub(super) fn cancel_join(
-    state: &mut AppState,
-    endpoint: SocketAddrV4,
-    message: &LanMessage,
-) -> anyhow::Result<()> {
-    let proof = message
-        .session_proof()?
-        .ok_or_else(|| anyhow::anyhow!("cancel has no proof"))?;
-    if !state.match_state.session.host()
-        || state.frontend.network_setup_protocol.is_none()
-        || state
-            .match_state
-            .lan_service
-            .as_ref()
-            .is_none_or(|service| proof.version != service.build_version())
-    {
-        return Ok(());
-    }
-    let editable = state
-        .frontend
-        .network_setup_protocol
-        .as_ref()
-        .is_some_and(|protocol| protocol.editable());
-    let service = state
-        .match_state
-        .lan_service
-        .as_mut()
-        .ok_or_else(closed_visit)?;
-    service.ensure_host_scope()?;
-    let mut reply_proof = service.control_proof()?;
-    reply_proof.join_nonce = proof.join_nonce;
-    reply_proof.admission_nonce = proof.admission_nonce;
-    let reply =
-        LanMessage::named(LanNamedMessage::JoinCanceled, "")?.with_session_proof(&reply_proof)?;
-    if !service.queue_setup(std::iter::once((
-        reply.as_bytes().to_vec(),
-        direct(endpoint),
-    )))? {
-        return Ok(());
-    }
-    let remove = editable && service.cancel_peer_admission(endpoint, &proof);
-    if remove {
-        if let Some(index) = state.match_state.session.network_endpoint_source(endpoint) {
+    match outcome {
+        LanJoinOutcome::Done => {}
+        LanJoinOutcome::Joins { human, peer } => {
             crate::app::online_driver::setup::service_event(
                 state,
-                crate::app::shell_network_setup::NetworkSetupEvent::ParticipantLeft { index },
+                NetworkSetupEvent::ParticipantJoined(human),
             )?;
+            let then = lan_join::admit_lan_peer(
+                &mut state.match_state.lan_service,
+                &mut state.match_state.session,
+                peer,
+            )?;
+            if then == LanPeerThen::ReapplyOptions {
+                options::reapply_received_options(state)?;
+            }
         }
-        if let Some(protocol) = state.frontend.network_setup_protocol.as_mut() {
-            protocol.republish_setup();
+        LanJoinOutcome::Leaves { index } => {
+            if let Some(index) = index {
+                crate::app::online_driver::setup::service_event(
+                    state,
+                    NetworkSetupEvent::ParticipantLeft { index },
+                )?;
+            }
+            if let Some(protocol) = state.frontend.network_setup_protocol.as_mut() {
+                protocol.republish_setup();
+            }
         }
     }
     Ok(())

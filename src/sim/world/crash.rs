@@ -699,12 +699,8 @@ impl Simulation {
                     payload: bullet.payload(),
                     reason: crate::sim::projectile::ProjectileDetonationReason::DeathWeapon,
                 };
-                bridge_state_changed |= self.commit_logic_projectile_detonations(
-                    rules,
-                    registry,
-                    &[detonation],
-                    effects,
-                );
+                bridge_state_changed |=
+                    self.commit_projectile_detonations(rules, registry, &[detonation], effects);
                 // Release7462E2/74637A destroys this Bullet before the next
                 // constructor, including its common pointer-expiry broadcast.
                 destroy_unfired_projectile(&mut self.substrate, &self.projectiles, bullet_id);

@@ -1159,7 +1159,7 @@ fn vera_room_view() -> SetupView {
         trackbars: Vec::new(),
         checks: [false; 5],
         session_checks: [false; 5],
-        room_checks: [false; 11],
+        room_checks: [false; 10],
         vera_pathfinding: true,
         row_icons: std::array::from_fn(|_| None),
         headers: std::array::from_fn(|_| None),
@@ -1313,60 +1313,12 @@ fn unit_rebalance_checkbox_shows_help_and_only_the_host_can_toggle_it() {
 }
 
 #[test]
-fn allow_automation_checkbox_shows_help_and_only_the_host_can_toggle_it() {
-    let index = ROOM_CHECKBOXES
-        .iter()
-        .position(|&id| id == ALLOW_AUTOMATION)
-        .unwrap();
-    for flavor in [SetupFlavor::Lan, SetupFlavor::Wol] {
-        let mut view = vera_room_view();
-        let page = RoomBox::MoreOptions;
-        let toggle =
-            |view: &SetupView, on| action(view, page, PageEvent::Toggled(ALLOW_AUTOMATION, on));
-        let mut ui = MultiplayerSetupState::default();
-        ui.show_game_options(Some(RoomBox::MoreOptions));
-        for enabled in [false, true] {
-            view.room_checks[index] = enabled;
-            view.dialog = dialog(true, flavor, true);
-            assert!(view.enabled(ALLOW_AUTOMATION));
-            assert_eq!(
-                tooltip_key(view.dialog, ALLOW_AUTOMATION).as_deref(),
-                Some(game_options::ALLOW_AUTOMATION_HELP)
-            );
-            assert_eq!(
-                toggle(&view, !enabled),
-                Some(SetupAction::Toggle {
-                    control: ALLOW_AUTOMATION
-                })
-            );
-            view.locked = true;
-            assert!(!view.enabled(ALLOW_AUTOMATION));
-            view.locked = false;
-            view.dialog = dialog(false, flavor, true);
-            assert!(!view.enabled(ALLOW_AUTOMATION));
-            assert_eq!(
-                tooltip_key(view.dialog, ALLOW_AUTOMATION).as_deref(),
-                Some(game_options::ALLOW_AUTOMATION_HELP)
-            );
-            let layout = MultiplayerSetupLayout::new(view.dialog, 800, 600, false);
-            let controller = widgets(&ui, &view, &layout);
-            let root = controller.root_in(GAME_OPTIONS_BOX).unwrap();
-            let gui = controller.gui();
-            let node = gui.find_id(root, i32::from(ALLOW_AUTOMATION)).unwrap();
-            assert_eq!(
-                gui.get(node, Prop::Visible).unwrap(),
-                Some(&Value::Bool(true))
-            );
-            assert_eq!(
-                gui.get(node, Prop::Enabled).unwrap(),
-                Some(&Value::Bool(false))
-            );
-            assert_eq!(
-                gui.get(node, Prop::Checked).unwrap(),
-                Some(&Value::Bool(enabled))
-            );
-        }
-    }
+fn allow_automation_checkbox_is_hidden_from_room_game_options() {
+    assert!(
+        ROOM_CHECKBOX_LABELS
+            .iter()
+            .all(|&label| label != "VERA:AllowAutomation")
+    );
 }
 
 /// The open popup takes every press, over the room's rows too; closed,

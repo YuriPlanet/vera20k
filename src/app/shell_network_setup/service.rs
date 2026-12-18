@@ -1288,6 +1288,28 @@ pub fn prepare_lan_guest_handoff(
     Ok(())
 }
 
+/// Which notice a failed GO handoff opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GoFailure {
+    /// The handoff could not go on.
+    Handoff,
+    /// GO's delivery failed: the other system is not responding.
+    Delivery,
+}
+
+impl GoFailure {
+    /// The notice's string label and its fallback text.
+    pub fn notice(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Handoff => ("TXT_UNABLE_PLAY_WAAUGH", "TXT_UNABLE_PLAY_WAAUGH"),
+            Self::Delivery => (
+                "TXT_SYSTEM_NOT_RESPONDING",
+                "The other system is not responding.",
+            ),
+        }
+    }
+}
+
 /// Record a GO handoff failure and open its notice modal, returning `true`
 /// when an external direct launch must terminate instead.
 pub fn fail_go_handoff_with_notice(

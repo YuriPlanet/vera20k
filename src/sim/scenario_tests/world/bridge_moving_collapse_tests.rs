@@ -129,11 +129,12 @@ fn retail_hills_ordinary_move_reserves_a_collapsing_deck_cell() {
     eprintln!("admitted moving collapse boundary at step{step}, actor{id}, probe{probe:?}");
     let runtime = &mut scene.runtime;
     for hit in 0..8 {
-        let mut drivers = BridgeDamageDrivers::new(
-            &mut runtime.simulation,
-            &runtime.resources.rules,
-            FrameEffects::default(),
-        );
+        let mut drivers = BridgeDamageDrivers {
+            sim: &mut runtime.simulation,
+            rules: &runtime.resources.rules,
+            collapsed: false,
+            frame_effects: FrameEffects::default(),
+        };
         let returned = drivers.apply_damage_to_cell((target.0 as i16, target.1 as i16));
         let sim = &runtime.simulation;
         let structural = sim
@@ -329,11 +330,12 @@ fn retail_hills_empty_claim_nonmatching_head_and_stale_pending_controls() {
         .test_parts_mut().map
         .pending_bridge_collapses
         .append(stale);
-    let mut driver = BridgeDamageDrivers::new(
-        &mut runtime.simulation,
-        &runtime.resources.rules,
-        FrameEffects::default(),
-    );
+    let mut driver = BridgeDamageDrivers {
+        sim: &mut runtime.simulation,
+        rules: &runtime.resources.rules,
+        collapsed: false,
+        frame_effects: FrameEffects::default(),
+    };
     let no_driver = (90, 44);
     let cell = driver
         .sim

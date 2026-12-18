@@ -2,14 +2,17 @@
 //! choices this game proposes, agrees and checks against the accepted ones
 //! (`Layer::Entry`).
 
-use super::responses::apply_response;
-use super::{answer_local_request, end_room, fail_start, notice};
-use crate::app::AppState;
+use super::{Effect, end_room, local_answer, responses};
+use crate::app::external_launch::ExternalLaunch;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
+use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
-use crate::app::shell_network_setup::NetworkSetupRequest;
+use crate::app::process_random::ProcessRandom;
 use crate::app::shell_network_setup::campaign_room;
+use crate::app::shell_network_setup::{NetworkSetupEvent, NetworkSetupRequest};
+use crate::app::shell_rules::ShellRules;
 use crate::app::shell_wol::live_service::requests::{
     accepted_choices_match, canonical_options, check_map_capacity, cooperative_campaign,
     create_payload, local_agreement, local_map_status, request_match,
@@ -21,10 +24,8 @@ use crate::app::shell_wol::live_service::sign_in::{
 use crate::app::shell_wol::live_service::{
     LiveService, PendingChoices, RELAY_TIMEOUT, StartPreparation, http, match_report, wire,
 };
-use crate::app::online_driver::wol::service_event;
-use crate::app::shell_wol::{
-    WolServiceEvent, WolServiceRequest, WolVisit, lobby, quick_match,
-};
+use crate::app::shell_wol::{WolServiceEvent, WolServiceRequest, WolVisit, lobby, quick_match};
+use crate::app::state::PlatformWindow;
 use crate::i18n::tr;
 use crate::ui::wol_chat::WolChatLine;
 use crate::util::config::GameConfig;
@@ -32,14 +33,64 @@ use crate::util::time::{Duration, Instant};
 use anyhow::{Result, anyhow, ensure};
 use serde_json::{Value, json};
 
+/// Request steps that read what the effects before them changed.
+pub(super) enum Step {
+    /// The options a Quick Match pairing set up go to the lobby.
+    Publish,
+    /// The host's start, once everyone agreed ([`prepare_start`]).
+    Prepare,
+}
+
+pub(super) fn step(
+    frontend: &mut FrontendState,
+    game_config: Option<&GameConfig>,
+    match_state: &mut MatchState,
+    process_assets: &mut ProcessAssets,
+    random: &ProcessRandom,
+    maps: &Maps,
+    window: &PlatformWindow,
+    service: &mut LiveService,
+    step: Step,
+) -> Result<Vec<Effect>> {
+    match step {
+        Step::Publish => request_setup(
+            frontend,
+            game_config,
+            match_state,
+            process_assets,
+            random,
+            maps,
+            window,
+            service,
+            NetworkSetupRequest::PublishOptions,
+        ),
+        Step::Prepare => prepare_start(
+            frontend,
+            game_config,
+            match_state,
+            process_assets,
+            random,
+            maps,
+            window,
+            service,
+        ),
+    }
+}
+
 pub(super) fn request_service(
-    state: &mut AppState,
+    frontend: &mut FrontendState,
+    game_config: Option<&GameConfig>,
+    match_state: &mut MatchState,
+    process_assets: &ProcessAssets,
+    window: &PlatformWindow,
+    external_launch: &ExternalLaunch,
     service: &mut LiveService,
     request: WolServiceRequest,
-) {
+) -> Vec<Effect> {
     match request {
         request @ (WolServiceRequest::EnsureApi | WolServiceRequest::FetchServers { .. }) => {
-            answer_local_request(state, &request);
+            let events = local_answer(&request).unwrap_or_default();
+            return events.into_iter().map(Effect::Wol).collect();
         }
         // The login reducer asks only native providers for stored credentials.
         WolServiceRequest::ListCredentials => {}
@@ -52,8 +103,7 @@ pub(super) fn request_service(
         } => {
             let attempt = service.bump_auth_attempt();
             if !password.is_empty() {
-                state
-                    .frontend
+                frontend
                     .launcher_sign_in
                     .forget_name(service.lobby(), &nickname);
             }
@@ -61,8 +111,7 @@ pub(super) fn request_service(
             // launcher's sign-in (`launcher_sign_in`).
             let launcher = (!generated_guest && password.is_empty())
                 .then(|| {
-                    state
-                        .frontend
+                    frontend
                         .launcher_sign_in
                         .credential(service.lobby(), &nickname)
                 })
@@ -74,7 +123,7 @@ pub(super) fn request_service(
                 Some(http::Credential::GeneratedGuest)
             } else {
                 sign_in_credential(
-                    settings_dir(state.config.game_config()),
+                    settings_dir(game_config),
                     service,
                     &nickname,
                     password,
@@ -82,16 +131,13 @@ pub(super) fn request_service(
                 )
             };
             let Some(credential) = credential else {
-                apply_response(
-                    state,
-                    service,
+                return vec![Effect::Responses(responses::Step::Received(
                     http::Response::SignInRefused {
                         attempt,
                         message: tr("VERA:LobbySignInWithPassword"),
                         bad_credential: false,
                     },
-                );
-                return;
+                ))];
             };
             service.set_signing_in_remembered(
                 !service.signing_in_launcher()
@@ -101,8 +147,8 @@ pub(super) fn request_service(
             // names when its rules differ from the host's.
             use crate::app::shell_network_setup::agreement;
             let changes = agreement::changes_header(&agreement::online_original_game_changes(
-                state.frontend.mods.title(),
-                &state.process_assets,
+                frontend.mods.title(),
+                process_assets,
             ));
             service.sign_in(nickname, credential, changes);
         }
@@ -110,8 +156,8 @@ pub(super) fn request_service(
             let _ = service.send_request(http::Request::Account { attempt, request });
         }
         WolServiceRequest::ForgetSignIn => {
-            if !state.frontend.launcher_sign_in.forget_for(service.lobby()) {
-                forget_sign_in(settings_dir(state.config.game_config()), service);
+            if !frontend.launcher_sign_in.forget_for(service.lobby()) {
+                forget_sign_in(settings_dir(game_config), service);
             }
         }
         WolServiceRequest::ListChannels { kind, .. } => {
@@ -123,7 +169,7 @@ pub(super) fn request_service(
             });
         }
         WolServiceRequest::Watch { match_id, key } => {
-            if lobby::bind_online_request(state.frontend.wol.as_mut(), service.next_request_id()) {
+            if lobby::bind_online_request(frontend.wol.as_mut(), service.next_request_id()) {
                 let payload = if key.is_empty() {
                     json!({"match_id":match_id})
                 } else {
@@ -133,9 +179,9 @@ pub(super) fn request_service(
             }
         }
         WolServiceRequest::JoinChannel { channel, key } => {
-            if lobby::bind_online_request(state.frontend.wol.as_mut(), service.next_request_id()) {
+            if lobby::bind_online_request(frontend.wol.as_mut(), service.next_request_id()) {
                 let payload = json!({"channel":channel.name,"key":key});
-                if lobby::switching_room(state.frontend.wol.as_ref()) {
+                if lobby::switching_room(frontend.wol.as_ref()) {
                     let cmd = service.retrying_command("join", payload, Instant::now());
                     service.set_switching_room(Some(cmd));
                 } else {
@@ -144,12 +190,14 @@ pub(super) fn request_service(
             }
         }
         WolServiceRequest::VisitLobby => {
-            if lobby::bind_online_request(state.frontend.wol.as_mut(), service.next_request_id()) {
+            if lobby::bind_online_request(frontend.wol.as_mut(), service.next_request_id()) {
                 service.command("visit_lobby", json!({}));
             }
         }
         WolServiceRequest::EndVisit => service.command("end_visit", json!({})),
-        WolServiceRequest::VisitChat { line, to } => chat(state, service, line, to, true),
+        WolServiceRequest::VisitChat { line, to } => {
+            return chat(frontend.wol.as_ref(), service, line, to, true);
+        }
         WolServiceRequest::VisitEmote { text, to } => service.command(
             "chat",
             json!({"text":String::from_utf16_lossy(&text),"to":to,"action":true,"visit":true}),
@@ -159,47 +207,35 @@ pub(super) fn request_service(
             key,
             ranked,
         } => {
-            if lobby::bind_online_request(state.frontend.wol.as_mut(), service.next_request_id()) {
+            if lobby::bind_online_request(frontend.wol.as_mut(), service.next_request_id()) {
                 service.command("create", create_payload(channel, key, ranked));
             }
         }
         WolServiceRequest::LeaveChannel => {
-            end_room(
-                &mut state.frontend,
-                &state.platform.window,
-                &mut state.match_state,
-                service,
-            );
+            end_room(frontend, window, match_state, service);
             service.leave_room(Instant::now());
         }
         WolServiceRequest::MatchReturned => {
-            service.set_back_to_room(state.match_state.session.awaiting_wol_room_return());
-            service.match_returned(match_report(&state.external_launch), Instant::now());
+            service.set_back_to_room(match_state.session.awaiting_wol_room_return());
+            service.match_returned(match_report(external_launch), Instant::now());
         }
         WolServiceRequest::Logout => {
-            end_room(
-                &mut state.frontend,
-                &state.platform.window,
-                &mut state.match_state,
-                service,
-            );
+            end_room(frontend, window, match_state, service);
             service.bump_auth_attempt();
             service.begin_logout(Instant::now());
             // The next visit shows the sign-in form, offering the launcher's name.
-            state.frontend.launcher_sign_in.signed_out();
-            let fallback_name = state
-                .frontend
-                .multiplayer_shell_runtime
-                .local_participant()
-                .name;
+            frontend.launcher_sign_in.signed_out();
+            let fallback_name = frontend.multiplayer_shell_runtime.local_participant().name;
             crate::app::lan_service::close(
-                &mut state.match_state.lan_service,
-                state.match_state.live_network.as_mut(),
-                &state.match_state.session,
+                &mut match_state.lan_service,
+                match_state.live_network.as_mut(),
+                &match_state.session,
                 &fallback_name,
             );
         }
-        WolServiceRequest::Chat { line, to } => chat(state, service, line, to, false),
+        WolServiceRequest::Chat { line, to } => {
+            return chat(frontend.wol.as_ref(), service, line, to, false);
+        }
         WolServiceRequest::Emote { text, to } => service.command(
             "chat",
             json!({"text":String::from_utf16_lossy(&text),"to":to,"action":true}),
@@ -210,35 +246,30 @@ pub(super) fn request_service(
         WolServiceRequest::SetLocale(locale) => {
             service.command("set_locale", json!({"locale":locale}))
         }
-        WolServiceRequest::LocaleCount => service_event(
-            state,
-            WolServiceEvent::LocaleCount(crate::ui::wol_persona::LOCALE_COUNT),
-        ),
+        WolServiceRequest::LocaleCount => {
+            return vec![Effect::Wol(WolServiceEvent::LocaleCount(
+                crate::ui::wol_persona::LOCALE_COUNT,
+            ))];
+        }
         WolServiceRequest::ListBuddies => service.command("buddies", json!({})),
         WolServiceRequest::AddBuddy(name) => service.command("add_buddy", json!({"name":name})),
         WolServiceRequest::RemoveBuddy(name) => {
             service.command("remove_buddy", json!({"name":name}))
         }
         WolServiceRequest::Locate(name) => service.command("locate", json!({"name":name})),
-        WolServiceRequest::SquadInfo { id } => service_event(
-            state,
-            WolServiceEvent::Squad {
+        WolServiceRequest::SquadInfo { id } => {
+            return vec![Effect::Wol(WolServiceEvent::Squad {
                 id,
                 squad: Err(0x8000_4005),
-            },
-        ),
+            })];
+        }
         WolServiceRequest::LadderRecords(names) => service.look_up_ladder(names, false),
         WolServiceRequest::HighScores(names) => service.look_up_ladder(names, true),
         WolServiceRequest::CancelWait => {
-            end_room(
-                &mut state.frontend,
-                &state.platform.window,
-                &mut state.match_state,
-                service,
-            );
+            end_room(frontend, window, match_state, service);
             service.bump_auth_attempt();
             service.set_signing_in_launcher(false);
-            if let Some(visit) = state.frontend.wol.as_mut() {
+            if let Some(visit) = frontend.wol.as_mut() {
                 visit.set_authenticated(false);
                 visit.set_connected(false);
                 visit.requests_mut().retain(|request| {
@@ -264,19 +295,21 @@ pub(super) fn request_service(
             service.request_translation(&text, target, line, Instant::now());
         }
     }
+    Vec::new()
 }
 
 /// [`send_chat`], answering a page's result to its sink `0x007A9800`.
 fn chat(
-    state: &mut AppState,
+    wol: Option<&WolVisit>,
     service: &mut LiveService,
     line: WolChatLine,
     to: Vec<String>,
     visit: bool,
-) {
-    if let Some(result) = send_chat(service, state.frontend.wol.as_ref(), line, to, visit) {
-        service_event(state, WolServiceEvent::PageResult(result));
-    }
+) -> Vec<Effect> {
+    send_chat(service, wol, line, to, visit)
+        .map(|result| Effect::Wol(WolServiceEvent::PageResult(result)))
+        .into_iter()
+        .collect()
 }
 
 /// `visit` sends to the public lobby this player visits from their room.
@@ -413,140 +446,159 @@ pub(super) fn options(
     Ok(options)
 }
 
-pub(super) fn restore_accepted_options(state: &mut AppState, service: &LiveService) {
+/// The host's accepted options, set up again where this game's own choices
+/// were refused or went unanswered.
+pub(super) fn restore_accepted_options(
+    frontend: &mut FrontendState,
+    session: &MatchSession,
+    service: &LiveService,
+) -> Vec<Effect> {
     let Some(accepted) = service.room().accepted_options().cloned() else {
-        return;
+        return Vec::new();
     };
     let decoded = decode::<wire::Options>(accepted);
     // A guest's room keeps its host's Auto-ready (missing is on).
     if let Ok(options) = decoded.as_ref()
-        && !state.match_state.session.host()
-        && let Some(protocol) = state.frontend.network_setup_protocol.as_mut()
+        && !session.host()
+        && let Some(protocol) = frontend.network_setup_protocol.as_mut()
     {
         protocol.set_auto_ready(options.auto_ready.unwrap_or(true));
     }
-    let result = decoded
-        .and_then(|options| options.into_setup_events(state.frontend.wol_account.nickname()))
-        .and_then(|events| {
-            events
-                .into_iter()
-                .try_for_each(|event| crate::app::online_driver::setup::service_event(state, event))
-        });
-    if result.is_err() {
-        notice(
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.platform.window,
-            &state.match_state,
-            &state.renderer,
-            &tr("VERA:HostSettingsUnavailable"),
-        );
+    vec![match decoded
+        .and_then(|options| options.into_setup_events(frontend.wol_account.nickname()))
+    {
+        Ok(events) => Effect::Restore(events),
+        Err(_) => Effect::Notice(tr("VERA:HostSettingsUnavailable")),
+    }]
+}
+
+/// A Quick Match pairing's official options, which its host sets up and
+/// publishes, then the start's own preparation ([`prepare_start`]).
+pub(super) fn pair_for_start(
+    frontend: &mut FrontendState,
+    session: &MatchSession,
+    process_assets: &mut ProcessAssets,
+    shell_rules: &mut ShellRules,
+) -> Vec<Effect> {
+    match quick_match::complete_online_pairing(
+        session,
+        frontend.network_setup_protocol.as_ref(),
+        &mut frontend.wol,
+        &mut frontend.skirmish_shell_state,
+        &mut frontend.multiplayer_shell_runtime,
+        process_assets,
+        shell_rules,
+    ) {
+        Ok(Some(options)) => vec![
+            Effect::Setup(NetworkSetupEvent::HostSetup(options)),
+            Effect::Requests(Step::Publish),
+            Effect::Requests(Step::Prepare),
+        ],
+        Ok(None) => vec![Effect::Requests(Step::Prepare)],
+        Err(error) => vec![Effect::QuickMatchAborted, Effect::Fail(error)],
     }
 }
 
-pub(super) fn poll_start_preparation(
-    state: &mut AppState,
+/// The host's prepared start: once every player agreed its final settings
+/// and has the map, and the countdown ran out, the lobby hears `start`.
+fn prepare_start(
+    frontend: &mut FrontendState,
+    game_config: Option<&GameConfig>,
+    match_state: &mut MatchState,
+    process_assets: &mut ProcessAssets,
+    random: &ProcessRandom,
+    maps: &Maps,
+    window: &PlatformWindow,
     service: &mut LiveService,
-) -> Result<()> {
-    let official_options = match quick_match::complete_online_pairing(
-        &state.match_state.session,
-        state.frontend.network_setup_protocol.as_ref(),
-        &mut state.frontend.wol,
-        &mut state.frontend.skirmish_shell_state,
-        &mut state.frontend.multiplayer_shell_runtime,
-        &mut state.process_assets,
-        &mut state.shell_rules,
-    ) {
-        Ok(options) => options,
-        Err(error) => {
-            crate::app::online_driver::wol::quick_match_start_aborted(state);
-            return Err(error);
-        }
-    };
-    if let Some(options) = official_options {
-        crate::app::online_driver::setup::service_event(
-            state,
-            crate::app::shell_network_setup::NetworkSetupEvent::HostSetup(options),
-        )?;
-        request_setup(state, service, NetworkSetupRequest::PublishOptions)?;
-    }
+) -> Result<Vec<Effect>> {
     let Some(mut start) = service.take_start_preparation() else {
         // A start that sent its final settings as an Auto-ready revision
         // ended with the room still open: the guests accept by hand again.
-        if state
-            .frontend
+        if frontend
             .network_setup_protocol
             .as_mut()
             .is_some_and(|protocol| protocol.take_ready_reask())
-            && state.match_state.session.host()
-            && let Err(error) = request_setup(state, service, NetworkSetupRequest::PublishOptions)
+            && match_state.session.host()
         {
-            log::warn!("The room's Auto-ready was not published again: {error:#}");
+            match request_setup(
+                frontend,
+                game_config,
+                match_state,
+                process_assets,
+                random,
+                maps,
+                window,
+                service,
+                NetworkSetupRequest::PublishOptions,
+            ) {
+                Ok(effects) => return Ok(effects),
+                Err(error) => {
+                    log::warn!("The room's Auto-ready was not published again: {error:#}")
+                }
+            }
         }
-        return Ok(());
+        return Ok(Vec::new());
     };
     if Instant::now() >= start.deadline {
-        fail_start(state, &tr("VERA:PlayersNotReadyInTime"));
-        return Ok(());
+        return Ok(vec![Effect::FailStart(tr("VERA:PlayersNotReadyInTime"))]);
     }
-    let current_room =
-        lobby::current_channel(state.frontend.wol.as_ref()).map(|channel| channel.name);
+    let current_room = lobby::current_channel(frontend.wol.as_ref()).map(|channel| channel.name);
     if start.submitted_request.is_some()
-        || !start.ready(&state.match_state.session, service.revision())
-        || local_map_status(
-            &state.match_state.session,
-            current_room.as_deref(),
-            service,
-        ) != 1
+        || !start.ready(&match_state.session, service.revision())
+        || local_map_status(&match_state.session, current_room.as_deref(), service) != 1
     {
         service.set_start_preparation(Some(start));
-        return Ok(());
+        return Ok(Vec::new());
     }
     ensure!(
         canonical_options(&options(
-            &state.frontend,
-            state.config.game_config(),
-            &state.match_state,
-            &state.process_assets,
-            &state.random,
+            frontend,
+            game_config,
+            match_state,
+            process_assets,
+            random,
         )?)? == start.options,
         "prepared options changed"
     );
     // The settings are agreed and the map is ready; the host's countdown
     // still runs, so the `start` waits for it.
-    if state
-        .frontend
+    if frontend
         .network_setup_protocol
         .as_ref()
         .is_some_and(|protocol| protocol.start_held())
     {
         service.set_start_preparation(Some(start));
-        return Ok(());
+        return Ok(Vec::new());
     }
     let mut payload = local_agreement(
-        &state.frontend.multiplayer_shell_runtime,
-        state.config.game_config(),
-        &state.match_state.session,
-        &mut state.process_assets,
+        &frontend.multiplayer_shell_runtime,
+        game_config,
+        &match_state.session,
+        process_assets,
         service.build_version(),
         service.revision(),
     )?;
     payload["users"] = json!(&start.users);
     start.submitted_request = Some(service.command_with_id("start", payload));
     start.deadline = Instant::now() + RELAY_TIMEOUT;
-    if let Some(protocol) = state.frontend.network_setup_protocol.as_mut() {
+    if let Some(protocol) = frontend.network_setup_protocol.as_mut() {
         protocol.set_start_phase(crate::app::shell_network_setup::StartPhase::Submitted);
     }
     service.set_start_preparation(Some(start));
-    Ok(())
+    Ok(Vec::new())
 }
 
 pub(super) fn request_setup(
-    state: &mut AppState,
+    frontend: &mut FrontendState,
+    game_config: Option<&GameConfig>,
+    match_state: &mut MatchState,
+    process_assets: &mut ProcessAssets,
+    random: &ProcessRandom,
+    maps: &Maps,
+    window: &PlatformWindow,
     service: &mut LiveService,
     request: NetworkSetupRequest,
-) -> Result<()> {
+) -> Result<Vec<Effect>> {
     match request {
         // Cooperative's C0 also travels in the host's options.
         NetworkSetupRequest::Advertise
@@ -558,21 +610,21 @@ pub(super) fn request_setup(
                 None
             } else {
                 Some(options(
-                    &state.frontend,
-                    state.config.game_config(),
-                    &state.match_state,
-                    &state.process_assets,
-                    &state.random,
+                    frontend,
+                    game_config,
+                    match_state,
+                    process_assets,
+                    random,
                 )?)
             };
-            let session = &state.match_state.session;
-            if (advertise_only || lobby::people_limit_changed(state.frontend.wol.as_ref(), session))
+            let session = &match_state.session;
+            if (advertise_only || lobby::people_limit_changed(frontend.wol.as_ref(), session))
                 && let Some(channel) = lobby::republish_channel(
-                    state.frontend.wol.as_mut(),
-                    &state.frontend.multiplayer_shell_runtime,
-                    &state.maps,
+                    frontend.wol.as_mut(),
+                    &frontend.multiplayer_shell_runtime,
+                    maps,
                     session,
-                    &state.process_assets,
+                    process_assets,
                 )
             {
                 service.command("advertise", json!({"channel":wire::Channel::from(channel)}));
@@ -586,8 +638,7 @@ pub(super) fn request_setup(
             slot,
             observer,
         } => {
-            let mut human = state
-                .match_state
+            let mut human = match_state
                 .session
                 .network_setup()
                 .ok_or_else(|| anyhow!("no setup for player choices"))?
@@ -610,7 +661,7 @@ pub(super) fn request_setup(
             // A Quick Match host drops `R` (`0x007A8260`), so no options
             // answer it.
             let answered = !crate::app::shell_network_setup::quick_match(
-                state.frontend.network_setup_protocol.as_ref(),
+                frontend.network_setup_protocol.as_ref(),
             );
             service.room_mut().pending_choices = (answered
                 && !switch
@@ -627,45 +678,37 @@ pub(super) fn request_setup(
         }
         NetworkSetupRequest::Ready(requested) => {
             let current_room =
-                lobby::current_channel(state.frontend.wol.as_ref()).map(|channel| channel.name);
+                lobby::current_channel(frontend.wol.as_ref()).map(|channel| channel.name);
             let ready = requested
-                && local_map_status(
-                    &state.match_state.session,
-                    current_room.as_deref(),
-                    service,
-                ) == 1;
-            let index = state
-                .match_state
+                && local_map_status(&match_state.session, current_room.as_deref(), service) == 1;
+            let index = match_state
                 .session
                 .network_setup()
                 .ok_or_else(|| anyhow!("no setup"))?
                 .local_player_index;
-            let withdrawn = state.match_state.session.network_player_ready(index);
+            let withdrawn = match_state.session.network_player_ready(index);
             if requested && !ready {
                 // The guest's automatic Accept waits for the verified map
                 // instead of repeating this request every frame.
                 crate::app::shell_network_setup::refuse_local_acceptance(
-                    &mut state.frontend.network_setup_protocol,
-                    &mut state.match_state.session,
+                    &mut frontend.network_setup_protocol,
+                    &mut match_state.session,
                 )?;
                 if !withdrawn {
                     // Only the Quick Match guest's accept (`0x007A7F72`)
                     // leaves its node unaccepted. It withdraws nothing, so
                     // nothing is sent: the host starts on the guest's first
                     // `ready` (`0x0077EA53`) and drops the later ones.
-                    return Ok(());
+                    return Ok(Vec::new());
                 }
             } else if !ready {
-                state
-                    .match_state
-                    .session
-                    .set_network_player_ready(index, false)?;
+                match_state.session.set_network_player_ready(index, false)?;
             }
             let mut payload = local_agreement(
-                &state.frontend.multiplayer_shell_runtime,
-                state.config.game_config(),
-                &state.match_state.session,
-                &mut state.process_assets,
+                &frontend.multiplayer_shell_runtime,
+                game_config,
+                &match_state.session,
+                process_assets,
                 service.build_version(),
                 service.revision(),
             )?;
@@ -676,19 +719,19 @@ pub(super) fn request_setup(
         }
         NetworkSetupRequest::MapStatus(status) => {
             let mut payload = local_agreement(
-                &state.frontend.multiplayer_shell_runtime,
-                state.config.game_config(),
-                &state.match_state.session,
-                &mut state.process_assets,
+                &frontend.multiplayer_shell_runtime,
+                game_config,
+                &match_state.session,
+                process_assets,
                 service.build_version(),
                 service.revision(),
             )?;
             let current_room =
-                lobby::current_channel(state.frontend.wol.as_ref()).map(|channel| channel.name);
+                lobby::current_channel(frontend.wol.as_ref()).map(|channel| channel.name);
             // Native RandMap admission assumes the pending seed/image
             // receive. Online status1 requires both verified resources.
             payload["status"] = json!(status.min(local_map_status(
-                &state.match_state.session,
+                &match_state.session,
                 current_room.as_deref(),
                 service,
             )));
@@ -703,16 +746,16 @@ pub(super) fn request_setup(
                 // way, and its options carry no `auto_ready`
                 // (`published_auto_ready`).
                 let snapshot = canonical_options(&options(
-                    &state.frontend,
-                    state.config.game_config(),
-                    &state.match_state,
-                    &state.process_assets,
-                    &state.random,
+                    frontend,
+                    game_config,
+                    match_state,
+                    process_assets,
+                    random,
                 )?)?;
                 if crate::app::shell_network_setup::hand_ready_room(
-                    state.frontend.wol.as_ref(),
-                    state.frontend.network_setup_protocol.as_ref(),
-                ) && let Some(protocol) = state.frontend.network_setup_protocol.as_mut()
+                    frontend.wol.as_ref(),
+                    frontend.network_setup_protocol.as_ref(),
+                ) && let Some(protocol) = frontend.network_setup_protocol.as_mut()
                 {
                     protocol.start_sent_as_auto_ready();
                 }
@@ -724,44 +767,28 @@ pub(super) fn request_setup(
                     None
                 };
                 service.set_start_preparation(Some(StartPreparation {
-                    users: StartPreparation::users_in_human_order(
-                        &state.match_state.session,
-                        users,
-                    ),
+                    users: StartPreparation::users_in_human_order(&match_state.session, users),
                     options: snapshot,
                     revision,
                     publication_request,
                     submitted_request: None,
                     deadline: Instant::now() + Duration::from_secs(90),
                 }));
-                if let Some(protocol) = state.frontend.network_setup_protocol.as_mut() {
+                if let Some(protocol) = frontend.network_setup_protocol.as_mut() {
                     protocol
                         .set_start_phase(crate::app::shell_network_setup::StartPhase::Preparing);
                 }
-                notice(
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.platform.window,
-                    &state.match_state,
-                    &state.renderer,
-                    &tr("VERA:ConfirmingFinalSettings"),
-                );
+                return Ok(vec![Effect::Notice(tr("VERA:ConfirmingFinalSettings"))]);
             }
         }
         NetworkSetupRequest::CancelStart => {
             service.set_start_preparation(None);
-            if let Some(protocol) = state.frontend.network_setup_protocol.as_mut() {
+            if let Some(protocol) = frontend.network_setup_protocol.as_mut() {
                 protocol.on_cancel_start_processed();
             }
         }
         NetworkSetupRequest::Leave => {
-            end_room(
-                &mut state.frontend,
-                &state.platform.window,
-                &mut state.match_state,
-                service,
-            );
+            end_room(frontend, window, match_state, service);
             service.leave_room(Instant::now());
         }
         // Older lobbies take no keep_out, so only a host's own kick sends it.
@@ -773,7 +800,15 @@ pub(super) fn request_setup(
         NetworkSetupRequest::Balance => {
             service.command("chat", json!({"text":"/balance","to":[],"action":false}))
         }
-        NetworkSetupRequest::WolChat(line) => chat(state, service, line, Vec::new(), false),
+        NetworkSetupRequest::WolChat(line) => {
+            return Ok(chat(
+                frontend.wol.as_ref(),
+                service,
+                line,
+                Vec::new(),
+                false,
+            ));
+        }
         NetworkSetupRequest::WolEmote(text) => service.command(
             "chat",
             json!({"text":String::from_utf16_lossy(&text),"to":[],"action":true}),
@@ -781,20 +816,12 @@ pub(super) fn request_setup(
         // VERA: the host's Start while someone has not accepted; a lobby
         // without `start_prompt` has no way to carry it.
         NetworkSetupRequest::RequestAcceptance => {
-            if crate::app::shell_wol::lobby_start_prompt(state.frontend.wol.as_ref()) {
+            if crate::app::shell_wol::lobby_start_prompt(frontend.wol.as_ref()) {
                 service.command("start_prompt", json!({}));
             }
         }
         NetworkSetupRequest::ObserverSlot { .. } => {}
-        _ => notice(
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.platform.window,
-            &state.match_state,
-            &state.renderer,
-            &tr("VERA:SetupOperationUnavailable"),
-        ),
+        _ => return Ok(vec![Effect::Notice(tr("VERA:SetupOperationUnavailable"))]),
     }
-    Ok(())
+    Ok(Vec::new())
 }

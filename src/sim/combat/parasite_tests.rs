@@ -5,6 +5,7 @@
 
 use crate::map::entities::EntityCategory;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::combat::parasite::ParasiteRelease;
 use crate::sim::combat::parasite::parasite_can_infect;
 use crate::sim::combat::parasite::parasite_can_place_at_victim;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
@@ -1063,9 +1064,9 @@ fn npatch_a_drone_ejected_in_flight_stays_at_the_air_position_and_crashes_with(
         .health_mut_for_test(plane)
         .unwrap()
         .set_for_test(0);
-    arena.sim.parasite_pointer_expired(
+    arena.sim.parasite_release(
         drone,
-        plane,
+        ParasiteRelease::VictimExpired(plane),
         &rules,
         &mut crate::sim::world::FrameEffects::default(),
     );
@@ -1142,9 +1143,9 @@ fn stock_keeps_the_in_flight_eject_on_the_ground() {
         .health_mut_for_test(plane)
         .unwrap()
         .set_for_test(0);
-    arena.sim.parasite_pointer_expired(
+    arena.sim.parasite_release(
         drone,
-        plane,
+        ParasiteRelease::VictimExpired(plane),
         &rules,
         &mut crate::sim::world::FrameEffects::default(),
     );

@@ -23,7 +23,7 @@
 //! | 1011 | `ClearTarget` | `Simulation::assign_target_represented(None)` (Assign_Target `0x006FCDB0`) |
 //! | 1012 | `ClearDisguise` | `Simulation::clear_disguise`, the class ClearDisguise (Unit `0x00746720`) |
 //! | 1013 | `ClearMindControl` | `Simulation::free_unit` on the controller (CaptureManagerClass::FreeUnit `0x00471FF0`) |
-//! | 1014 | `AddExperience` | `Simulation::award_experience` (VeterancyClass::Add `0x0074FF50`) as for a kill worth `value`, at the object's own Cost (no house cost factor), only for a `Trainable=` type |
+//! | 1014 | `AddExperience` | `veterancy::award_experience` (VeterancyClass::Add `0x0074FF50`) as for a kill worth `value`, at the object's own Cost (no house cost factor), only for a `Trainable=` type |
 //! | 1015 | `AddMoney` | `credit_income::add_credits` |
 //! | 1016 | `AllowType` | `Simulation::set_module_type_allowed`: the house's forbidden types (`held::ActionHeld`), which CanBuild (`production::can_build`, `0x004F7870`) refuses like a room ban; 1 lifts the module's forbid |
 //! | 1017 | `SetOwner` | `Simulation::change_owner_with_rules` |
@@ -136,6 +136,7 @@ use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::combat::veterancy::award_experience;
 use crate::sim::components::DriveCoord;
 use crate::sim::ext_modules::write_module_var;
 use crate::sim::intern::InternedId;
@@ -143,7 +144,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::trigger_runtime::stock_definition;
 use crate::sim::trigger_runtime::stock_team_type_name;
 use crate::sim::trigger_runtime::{StockActionCall, StockReference, StockReferenceKind};
-use crate::sim::world::{FrameEffects, Simulation, UninitContext};
+use crate::sim::world::{FrameEffects, Simulation, UninitContext, entity_object_type};
 
 /// Atomic action IDs (appendix 5.3 order from 1000; open question 5).
 pub const FIRE_WEAPON: i32 = 1000;
@@ -1282,11 +1283,20 @@ impl Run<'_, '_, '_, '_> {
         if points < 0 {
             return invalid(format!("negative experience {points}"));
         }
-        if self.sim.award_experience(id, points, self.ctx.rules) {
-            Ok(0)
-        } else {
-            status(Status::Refused)
+        let rules = self.ctx.rules;
+        let object = self
+            .sim
+            .entities()
+            .get(id)
+            .and_then(|entity| entity_object_type(self.sim.interner(), entity, rules))
+            .filter(|object| object.trainable);
+        let Some(object) = object else {
+            return status(Status::Refused);
+        };
+        if let Some(veterancy) = self.sim.veterancy_mut(id) {
+            award_experience(veterancy, object, points, rules);
         }
+        Ok(0)
     }
 
     /// SpawnAnim: stock action 41's owner at a cell.

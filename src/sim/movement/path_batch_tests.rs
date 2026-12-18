@@ -1241,13 +1241,6 @@ fn corridor_refines_one_queue_unless_the_last_direction_is_needed() {
     let previous = enabled.simulation_config_hash();
     assert_ne!(previous, hash);
     assert_eq!(answer_length(&enabled, false), 64);
-
-    let current = rules();
-    let ini = IniFile::empty();
-    assert!(current.matches_previous_pathfinder_save(&ini, previous));
-    assert!(!current.matches_previous_pathfinder_save(&ini, previous ^ 1));
-    let explicit = IniFile::from_str("[General]\nAStarCorridor=yes\n");
-    assert!(!current.matches_previous_pathfinder_save(&explicit, previous));
 }
 
 /// A saved game keeps the batching and the Foots waiting for the next

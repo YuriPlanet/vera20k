@@ -682,12 +682,7 @@ fn kratos_only_warhead_anim_gets_owner_and_creator_through_detonation() {
         payload: crate::sim::projectile::ProjectilePayload::new(100, warhead_ref, None, false),
         reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
     };
-    world.commit_logic_projectile_detonations(
-        &rules,
-        None,
-        &[detonation],
-        &mut FrameEffects::empty(),
-    );
+    world.commit_projectile_detonations(&rules, None, &[detonation], &mut FrameEffects::empty());
     let anim_id = world
         .anims()
         .find(|(_, anim)| world.interner.resolve(anim.type_id) == "METSMALL")

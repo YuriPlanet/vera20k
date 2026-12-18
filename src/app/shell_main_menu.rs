@@ -760,6 +760,52 @@ pub fn open_launcher_options_dialog(
     main_menu.set_options_dialog(Some(dialog));
 }
 
+/// Options slides back in on `category`'s column.
+pub fn select_options_category(
+    chrome: &mut ShellChromeOwner,
+    main_menu: &mut MainMenuOwner,
+    dialogs: &mut DialogController,
+    category: crate::ui::main_menu_dialogs::options::Category,
+) {
+    if let Some(dialog) = main_menu.options_dialog_mut() {
+        dialog.select_category(category);
+        crate::app::frontend::shell_chrome::invalidate_main_menu_dialog_instance(chrome, dialogs);
+    }
+}
+
+/// Android Back on an Options category: Options slides back in on its main
+/// column with no row hovered.
+#[cfg(target_os = "android")]
+#[allow(clippy::too_many_arguments)]
+pub fn return_to_launcher_main(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    chrome: &mut ShellChromeOwner,
+    main_menu: &mut MainMenuOwner,
+    dialogs: &mut DialogController,
+    options_profile: &RetailOptionsProfile,
+    plan: crate::util::play_profiles::MenuPlan,
+    has_mods: bool,
+) {
+    use crate::ui::main_menu_dialogs::options::Category;
+    let layout = shell_layout::launcher_options_layout(
+        platform,
+        renderer,
+        chrome.screen(),
+        options_profile,
+        Category::LauncherMain,
+        plan,
+        has_mods,
+    );
+    let Some(dialog) = main_menu.options_dialog_mut() else {
+        return;
+    };
+    dialog.select_category(Category::LauncherMain);
+    dialog.shell_mouse_move(-1, -1, &layout);
+    crate::app::frontend::shell_chrome::invalidate_main_menu_dialog_instance(chrome, dialogs);
+    chrome.status_line_mut().reset();
+}
+
 /// Build Options dialog state from current values.
 pub fn launcher_options_from_state(
     platform: &PlatformState,

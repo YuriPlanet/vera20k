@@ -1,10 +1,14 @@
 //! Lobby HTTP responses entering the WOL reducers (`Layer::Entry`).
 
-use super::events::apply_event;
 use super::requests::{options, restore_accepted_options};
-use super::{
-    cancel_pending, end_room, fail_start, forget_deleted_account, lobby_says_outdated, maps, notice,
-};
+use super::{Effect, cancel_pending, end_room, forget_deleted_account, lobby_says_outdated, maps};
+use crate::app::AppState;
+use crate::app::frontend::state::FrontendState;
+use crate::app::loading::pump::LoadingScreen;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::process_assets::ProcessAssets;
+use crate::app::process_random::ProcessRandom;
 use crate::app::services_protocol::Awaiting;
 use crate::app::shell_network_setup::NetworkSetupEvent;
 use crate::app::shell_wol::live_service::launcher_sign_in;
@@ -14,34 +18,55 @@ use crate::app::shell_wol::live_service::sign_in::{
 use crate::app::shell_wol::live_service::{
     CANT_CONNECT_TEXT, LOBBY_LOST_TEXT, LiveService, http, update_required_text, wire,
 };
-use crate::app::online_driver::wol::service_event;
 use crate::app::shell_wol::{
     NET_STATUS_LOST, WolLoginAccepted, WolServiceEvent, in_match, lobby, lobby_phrases,
     quick_match, service as wol_service, translation,
 };
+use crate::app::state::PlatformWindow;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
-use crate::app::AppState;
 use crate::i18n::tr;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::wol_account::AccountSuccess;
+use crate::util::config::GameConfig;
 use crate::util::time::Instant;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-pub(super) fn apply_response(
-    state: &mut AppState,
-    service: &mut LiveService,
-    response: http::Response,
-) {
-    let mut lobby_event = None;
-    match response {
-        response @ (http::Response::MapChunk { .. }
-        | http::Response::OfficialRulesPack { .. }
-        | http::Response::MapUploadPrepared { .. }
-        | http::Response::MapUploaded { .. }
-        | http::Response::CachedMap { .. }
-        | http::Response::MapInstalled { .. }
-        | http::Response::MapFailure { .. }
-        | http::Response::MapPending { .. }) => {
+/// A lobby response, and the steps of one that need more of the client than
+/// its owner step reads or that read what the reducers changed first.
+pub(super) enum Step {
+    /// A response from the lobby worker.
+    Received(http::Response),
+    /// The sign-in's open box says why; else the chat does, if `or_notice`.
+    Box { text: String, or_notice: bool },
+    /// The lobby says this version is behind.
+    Outdated,
+    /// The public lobby's watch list was refreshed.
+    WatchList(lobby::WatchListRefresh),
+    /// Only a fresh 404 for this publication can confirm rollback.
+    RefusedOptionsProbe(u64),
+    /// No room comes back: the waiting runner goes to the lobby.
+    RoomRefused,
+    /// The lobby was lost: a box says so, or the chat.
+    LostBox(String),
+    /// The sign-in session is gone ([`offline`]).
+    Offline,
+}
+
+/// The route: a lobby response, decided by its owner step, and the steps
+/// that follow it, applied with the owners they read.
+pub(super) fn route(state: &mut AppState, service: &mut LiveService, step: Step) -> Vec<Effect> {
+    match step {
+        Step::Received(
+            response @ (http::Response::MapChunk { .. }
+            | http::Response::OfficialRulesPack { .. }
+            | http::Response::MapUploadPrepared { .. }
+            | http::Response::MapUploaded { .. }
+            | http::Response::CachedMap { .. }
+            | http::Response::MapInstalled { .. }
+            | http::Response::MapFailure { .. }
+            | http::Response::MapPending { .. }),
+        ) => {
             maps::response(
                 &mut state.shell_art,
                 &mut state.frontend,
@@ -57,36 +82,180 @@ pub(super) fn apply_response(
                 service,
                 response,
             );
+            Vec::new()
         }
-        http::Response::StartRejected { id, retryable } => {
-            if !service
-                .start_preparation()
-                .is_some_and(|start| start.submitted_request == Some(id))
-            {
-                return;
+        Step::Received(
+            response @ (http::Response::Authenticated { .. }
+            | http::Response::LoginFailed { .. }
+            | http::Response::SignInRefused { .. }
+            | http::Response::UpgradeRequired { .. }
+            | http::Response::AccountAnswered { .. }),
+        ) => sign_in(
+            &mut state.frontend,
+            &mut state.dialogs,
+            state.config.game_config(),
+            &mut state.settings,
+            service,
+            response,
+        ),
+        Step::Received(http::Response::Translated { id, outcome }) => {
+            let Some((line, target, reply)) =
+                service.translation_reply(id, outcome, Instant::now())
+            else {
+                return Vec::new();
+            };
+            let mut sounds = UiSounds::default();
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
+            );
+            let session_mode = state.match_state.session_mode();
+            let in_match_line = {
+                let mut targets = state.frontend.chat_targets();
+                translation::show(
+                    &state.renderer,
+                    &mut targets,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.platform.window,
+                    &state.match_state.session,
+                    session_mode,
+                    &state.settings,
+                    line,
+                    target,
+                    &reply,
+                )
+            };
+            if let Some(in_match) = in_match_line {
+                let rgb = crate::app::input::messages::packet_player_line_rgb(
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        &state.shell_rules,
+                        state.match_state.sim_runtime.rules(),
+                    ),
+                    in_match.color,
+                );
+                let mut ctx = state.match_state.message_ctx(
+                    &state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &mut state.frontend,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.settings,
+                );
+                crate::app::input::messages::post_chat_line(
+                    &mut ctx,
+                    &mut sounds,
+                    &in_match.name,
+                    &in_match.text,
+                    rgb,
+                );
             }
-            cancel_pending(&mut state.frontend, &mut state.match_state, service);
-            let mut text = tr(if retryable {
-                "VERA:StartLobbyBusy"
+            play_ui_sounds(
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
+                    ),
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                ),
+                state.process_assets.audio_catalog(),
+                &mut state.audio.sfx_player,
+                sounds,
+            );
+            Vec::new()
+        }
+        Step::Received(response) => room(
+            &mut state.frontend,
+            &mut state.match_state,
+            state.config.game_config(),
+            &state.process_assets,
+            &state.random,
+            &state.loading,
+            &state.platform.window,
+            service,
+            response,
+        ),
+        Step::Box { text, or_notice } => {
+            let replaced = wol_service::replace_open_box_body(
+                state.frontend.wol.as_mut(),
+                &state.platform.window,
+                &text,
+            );
+            if replaced || !or_notice {
+                Vec::new()
             } else {
-                "VERA:StartRefusedSetup"
-            });
-            // VERA: the lobby does not say which player differs; this game
-            // can say what it changes.
-            if let Some(own) = (!retryable)
-                .then(|| {
-                    crate::app::shell_network_setup::agreement::own_changes_text(
-                        &state.frontend.mods,
-                        &state.process_assets,
-                    )
-                })
-                .flatten()
-            {
-                text.push(' ');
-                text.push_str(&own);
+                vec![Effect::Notice(text)]
             }
-            fail_start(state, &text);
         }
+        Step::Outdated => {
+            lobby_says_outdated(&mut state.frontend, state.external_launch.is_external());
+            Vec::new()
+        }
+        Step::WatchList(refresh) => {
+            lobby::watch_list_refresh(&state.renderer, &mut state.frontend.wol, refresh);
+            Vec::new()
+        }
+        Step::RefusedOptionsProbe(id) => {
+            let _ = service.send_request(http::Request::Matches {
+                refused_options: Some(id),
+            });
+            Vec::new()
+        }
+        Step::RoomRefused => {
+            let session_mode = state.match_state.session_mode();
+            let mut targets = state.frontend.chat_targets();
+            lobby::room_refused(
+                &mut targets,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &mut state.match_state.session,
+                session_mode,
+                &state.strings,
+                &state.renderer,
+            );
+            Vec::new()
+        }
+        // The native disconnect: a box over the lobby, or none where the
+        // runner has no lobby (Quick Match), which then gets one at the
+        // welcome.
+        Step::LostBox(text) => {
+            let shown = lobby::replace_box_body(state.frontend.wol.as_mut(), &text)
+                || wol_service::show_text_box(
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.wol.as_mut(),
+                    &mut state.dialogs,
+                    &state.platform.window,
+                    &state.strings,
+                    &text,
+                );
+            if shown {
+                Vec::new()
+            } else {
+                vec![Effect::Notice(text)]
+            }
+        }
+        Step::Offline => offline(
+            &mut state.frontend,
+            &state.platform.window,
+            &mut state.match_state,
+            service,
+        ),
+    }
+}
+
+/// The sign-in's and the account's answers, for the attempt still awaited.
+fn sign_in(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    game_config: Option<&GameConfig>,
+    settings: &mut RetailOptionsProfile,
+    service: &mut LiveService,
+    response: http::Response,
+) -> Vec<Effect> {
+    match response {
         http::Response::Authenticated {
             attempt,
             generated_guest,
@@ -100,8 +269,7 @@ pub(super) fn apply_response(
             auto_ready_option,
             start_prompt,
         } if attempt == service.auth_attempt()
-            && state
-                .frontend
+            && frontend
                 .wol
                 .as_ref()
                 .is_some_and(|visit| matches!(visit.awaiting(), Awaiting::Connect { .. })) =>
@@ -109,56 +277,48 @@ pub(super) fn apply_response(
             // The wait may have ended before its queued CancelWait reaches the worker.
             // Only a still-awaited session can set the current name or saved credentials.
             service.set_signing_in_launcher(false);
-            let password = state.frontend.wol_account.take_password();
+            let password = frontend.wol_account.take_password();
             if !generated_guest {
                 if !password.is_empty() {
                     crate::util::android_credentials::save(&nickname, &password);
                 }
                 if let Some(token) = sign_in_token {
-                    state.frontend.launcher_sign_in.forget_for(service.lobby());
-                    remember_sign_in(
-                        settings_dir(state.config.game_config()),
-                        service,
-                        &nickname,
-                        token,
-                    );
+                    frontend.launcher_sign_in.forget_for(service.lobby());
+                    remember_sign_in(settings_dir(game_config), service, &nickname, token);
                 }
-                remember_online_name(state.config.game_config(), &mut state.settings, &nickname);
+                remember_online_name(game_config, settings, &nickname);
             }
             service.set_player_id(player_id);
-            state.frontend.wol_account.set_nickname(nickname);
+            frontend.wol_account.set_nickname(nickname);
             // The operator's welcome is the only one: the game has none of its own.
             let motd = motd
                 .filter(|motd| !motd.trim().is_empty())
                 .unwrap_or_default();
-            service_event(
-                state,
-                WolServiceEvent::Login(Ok(WolLoginAccepted {
-                    motd,
-                    lobby_visits,
-                    campaign_rooms,
-                    official_rulesets,
-                    auto_ready_option,
-                    start_prompt,
-                })),
-            );
+            vec![Effect::Wol(WolServiceEvent::Login(Ok(WolLoginAccepted {
+                motd,
+                lobby_visits,
+                campaign_rooms,
+                official_rulesets,
+                auto_ready_option,
+                start_prompt,
+            })))]
         }
         http::Response::LoginFailed { attempt, code } if attempt == service.auth_attempt() => {
-            state.frontend.wol_account.clear_password();
+            frontend.wol_account.clear_password();
             // No answer to the launcher's sign-in; the form offers it again.
             let launcher = service.take_signing_in_launcher();
             if launcher {
-                state.frontend.launcher_sign_in.signed_out();
+                frontend.launcher_sign_in.signed_out();
             }
-            service_event(state, WolServiceEvent::Login(Err(code)));
+            let mut effects = vec![Effect::Wol(WolServiceEvent::Login(Err(code)))];
             // Code 0 is no answer or an unexpected one: TXT_CANT_CONNECT.
             if code == 0 {
-                wol_service::replace_open_box_body(
-                    state.frontend.wol.as_mut(),
-                    &state.platform.window,
-                    &launcher_sign_in::note(launcher, &tr(CANT_CONNECT_TEXT)),
-                );
+                effects.push(Effect::Responses(Step::Box {
+                    text: launcher_sign_in::note(launcher, &tr(CANT_CONNECT_TEXT)),
+                    or_notice: false,
+                }));
             }
+            effects
         }
         http::Response::SignInRefused {
             attempt,
@@ -166,111 +326,162 @@ pub(super) fn apply_response(
             bad_credential,
         } if attempt == service.auth_attempt() => {
             if bad_credential && service.signing_in_remembered() {
-                forget_sign_in(settings_dir(state.config.game_config()), service);
+                forget_sign_in(settings_dir(game_config), service);
             }
             // The lobby refused the launcher's sign-in: gone for this run.
             let launcher = service.take_signing_in_launcher();
             if launcher {
-                state.frontend.launcher_sign_in.forget();
+                frontend.launcher_sign_in.forget();
             }
             let message = launcher_sign_in::note(launcher, &message);
-            state.frontend.wol_account.clear_password();
-            service_event(state, WolServiceEvent::Login(Err(0)));
-            if !wol_service::replace_open_box_body(
-                state.frontend.wol.as_mut(),
-                &state.platform.window,
-                &message,
-            ) {
-                notice(
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.platform.window,
-                    &state.match_state,
-                    &state.renderer,
-                    &message,
-                );
-            }
+            frontend.wol_account.clear_password();
+            vec![
+                Effect::Wol(WolServiceEvent::Login(Err(0))),
+                Effect::Responses(Step::Box {
+                    text: message,
+                    or_notice: true,
+                }),
+            ]
         }
         http::Response::UpgradeRequired { attempt, message }
             if attempt == service.auth_attempt() =>
         {
             service.set_signing_in_launcher(false);
-            state.frontend.wol_account.clear_password();
-            service_event(state, WolServiceEvent::Login(Err(0x8000_4005)));
+            frontend.wol_account.clear_password();
             // The login has no lobby yet, so a chat line would be lost: the
             // failure's own box says why.
-            let text = update_required_text(message.as_deref());
-            if !wol_service::replace_open_box_body(
-                state.frontend.wol.as_mut(),
-                &state.platform.window,
-                &text,
-            ) {
-                notice(
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.platform.window,
-                    &state.match_state,
-                    &state.renderer,
-                    &text,
+            vec![
+                Effect::Wol(WolServiceEvent::Login(Err(0x8000_4005))),
+                Effect::Responses(Step::Box {
+                    text: update_required_text(message.as_deref()),
+                    or_notice: true,
+                }),
+                Effect::Responses(Step::Outdated),
+            ]
+        }
+        http::Response::AccountAnswered { attempt, answer } => {
+            if let Ok(AccountSuccess::Deleted(name)) = &answer {
+                forget_deleted_account(
+                    frontend,
+                    dialogs,
+                    game_config,
+                    settings,
+                    service.lobby(),
+                    name,
                 );
             }
-            lobby_says_outdated(&mut state.frontend, state.external_launch.is_external());
-        }
-        http::Response::Outdated { message } => {
-            if let Some(text) = service.outdated_notice(message.as_deref()) {
-                notice(
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.platform.window,
-                    &state.match_state,
-                    &state.renderer,
-                    &text,
-                );
-                lobby_says_outdated(&mut state.frontend, state.external_launch.is_external());
+            if frontend
+                .wol
+                .as_ref()
+                .is_some_and(|visit| visit.account_attempt() == attempt)
+            {
+                vec![Effect::Wol(WolServiceEvent::Account(answer))]
+            } else {
+                Vec::new()
             }
         }
-        http::Response::Channels(list) => service_event(
-            state,
-            WolServiceEvent::Channels {
-                kind: list.kind,
-                channels: list.channels.into_iter().map(Into::into).collect(),
-            },
-        ),
-        http::Response::WatchListFailed => {
-            lobby::watch_list_refresh(
-                &state.renderer,
-                &mut state.frontend.wol,
-                lobby::WatchListRefresh::Failed,
-            );
+        _ => Vec::new(),
+    }
+}
+
+/// The sign-in session is definitively gone: a launcher's admission ends,
+/// and the WOL pages hear the lobby is lost.
+fn offline(
+    frontend: &mut FrontendState,
+    window: &PlatformWindow,
+    match_state: &mut MatchState,
+    service: &mut LiveService,
+) -> Vec<Effect> {
+    end_room(frontend, window, match_state, service);
+    // The sign-in session is definitively gone; a new login has no
+    // authority to retry cleanup for the old server session.
+    service.clear_cleanup();
+    if let Some(spawned) = frontend.wol.as_mut().and_then(|visit| visit.spawned_mut()) {
+        // Nothing is left to finish or leave with this session. A
+        // running match continues on its relay; an admission ends.
+        spawned.mark_cleanup_begun();
+        if !in_match(frontend.wol.as_ref()) {
+            return vec![Effect::FailExternalLaunch(
+                "the match service ended this session".to_owned(),
+            )];
         }
+        return Vec::new();
+    }
+    vec![Effect::Wol(WolServiceEvent::NetStatus(NET_STATUS_LOST))]
+}
+
+/// The room's, the lobby's and the start's answers.
+fn room(
+    frontend: &mut FrontendState,
+    match_state: &mut MatchState,
+    game_config: Option<&GameConfig>,
+    process_assets: &ProcessAssets,
+    random: &ProcessRandom,
+    loading: &LoadingScreen,
+    window: &PlatformWindow,
+    service: &mut LiveService,
+    response: http::Response,
+) -> Vec<Effect> {
+    match response {
+        http::Response::StartRejected { id, retryable } => {
+            if !service
+                .start_preparation()
+                .is_some_and(|start| start.submitted_request == Some(id))
+            {
+                return Vec::new();
+            }
+            cancel_pending(frontend, match_state, service);
+            let mut text = tr(if retryable {
+                "VERA:StartLobbyBusy"
+            } else {
+                "VERA:StartRefusedSetup"
+            });
+            // VERA: the lobby does not say which player differs; this game
+            // can say what it changes.
+            if let Some(own) = (!retryable)
+                .then(|| {
+                    crate::app::shell_network_setup::agreement::own_changes_text(
+                        &frontend.mods,
+                        process_assets,
+                    )
+                })
+                .flatten()
+            {
+                text.push(' ');
+                text.push_str(&own);
+            }
+            vec![Effect::FailStart(text)]
+        }
+        http::Response::Outdated { message } => match service.outdated_notice(message.as_deref()) {
+            Some(text) => vec![Effect::Notice(text), Effect::Responses(Step::Outdated)],
+            None => Vec::new(),
+        },
+        http::Response::Channels(list) => vec![Effect::Wol(WolServiceEvent::Channels {
+            kind: list.kind,
+            channels: list.channels.into_iter().map(Into::into).collect(),
+        })],
+        http::Response::WatchListFailed => vec![Effect::Responses(Step::WatchList(
+            lobby::WatchListRefresh::Failed,
+        ))],
         http::Response::Matches {
             list: matches,
             refused_options,
         } => {
             if refused_options.is_some_and(|id| !service.is_room_publication(id)) {
-                return;
+                return Vec::new();
             }
+            let mut effects = Vec::new();
             let watches = matches.is_some();
             // Compare before replacing the capability: it affects the Watching
             // field in the options we originally sent.
             let legacy_refusal = refused_options.is_some_and(|id| {
                 service.take_legacy_refusal(id, watches, || {
-                    options(
-                        &state.frontend,
-                        state.config.game_config(),
-                        &state.match_state,
-                        &state.process_assets,
-                        &state.random,
-                    )
-                    .ok()
-                    .map(|room| json!(room))
+                    options(frontend, game_config, match_state, process_assets, random)
+                        .ok()
+                        .map(|room| json!(room))
                 })
             });
-            let before = state
-                .frontend
+            let before = frontend
                 .wol
                 .as_mut()
                 .and_then(|visit| visit.replace_lobby_watches(watches));
@@ -278,55 +489,35 @@ pub(super) fn apply_response(
             // back to it: a room whose options carried its Watching goes on
             // without it.
             if !watches
-                && state.match_state.session.host()
+                && match_state.session.host()
                 && (legacy_refusal || refused_options.is_none() && before != Some(false))
             {
-                if state
-                    .frontend
+                if frontend
                     .network_setup_protocol
                     .as_mut()
                     .is_some_and(|room| room.stop_legacy_watching())
                 {
-                    notice(
-                        &mut state.frontend,
-                        &mut state.dialogs,
-                        &state.shell_layout,
-                        &state.platform.window,
-                        &state.match_state,
-                        &state.renderer,
-                        &tr("VERA:WatchingNotTaken"),
-                    );
+                    effects.push(Effect::Notice(tr("VERA:WatchingNotTaken")));
                 } else if legacy_refusal
                     && let Some(key) = crate::app::shell_network_setup::lobby_refused_option(
-                        state.frontend.wol.as_ref(),
-                        &state.frontend.multiplayer_shell_runtime,
-                        &mut state.frontend.network_setup_protocol,
-                        &mut state.match_state.session,
+                        frontend.wol.as_ref(),
+                        &frontend.multiplayer_shell_runtime,
+                        &mut frontend.network_setup_protocol,
+                        &mut match_state.session,
                     )
                 {
-                    notice(
-                        &mut state.frontend,
-                        &mut state.dialogs,
-                        &state.shell_layout,
-                        &state.platform.window,
-                        &state.match_state,
-                        &state.renderer,
-                        &tr(key),
-                    );
+                    effects.push(Effect::Notice(tr(key)));
                 }
             }
             // A match to watch comes before one that only runs.
             let (watchable, running) = matches
                 .map(|list| (list.matches, list.running))
                 .unwrap_or_default();
-            service_event(
-                state,
-                WolServiceEvent::Matches(
-                    (watchable.into_iter().map(Into::into))
-                        .chain(running.into_iter().map(Into::into))
-                        .collect(),
-                ),
-            );
+            effects.push(Effect::Wol(WolServiceEvent::Matches(
+                (watchable.into_iter().map(Into::into))
+                    .chain(running.into_iter().map(Into::into))
+                    .collect(),
+            )));
             // Only the public list's own refresh establishes freshness. A
             // room's option probe may belong to an older publication.
             if refused_options.is_none() {
@@ -335,135 +526,114 @@ pub(super) fn apply_response(
                 } else {
                     lobby::WatchListRefresh::Unsupported
                 };
-                lobby::watch_list_refresh(
-                    &state.renderer,
-                    &mut state.frontend.wol,
-                    refresh,
-                );
+                effects.push(Effect::Responses(Step::WatchList(refresh)));
             }
+            effects
         }
-        http::Response::Event(event) => {
-            lobby_event = Some((event.kind, event.payload));
-        }
-        http::Response::CommandCompleted { id, operation } => match operation {
-            "options" => {
-                if let Some(payload) =
-                    service.complete_room_publication(id, &state.match_state.session)
-                {
-                    lobby_event = Some(("options".to_owned(), payload));
+        http::Response::Event(event) => vec![Effect::Event {
+            kind: event.kind,
+            payload: event.payload,
+        }],
+        http::Response::CommandCompleted { id, operation } => {
+            match operation {
+                "options" => {
+                    if let Some(payload) =
+                        service.complete_room_publication(id, &match_state.session)
+                    {
+                        return vec![Effect::Event {
+                            kind: "options".to_owned(),
+                            payload,
+                        }];
+                    }
                 }
+                "finish" => service.finish_completed(id),
+                "leave" => service.leave_completed(id),
+                "logout" => service.logout_completed(id),
+                "relay_ready" | "latency_ready" => service.report_completed(id),
+                _ => {}
             }
-            "finish" => service.finish_completed(id),
-            "leave" => service.leave_completed(id),
-            "logout" => service.logout_completed(id),
-            "relay_ready" | "latency_ready" => service.report_completed(id),
-            _ => {}
-        },
+            Vec::new()
+        }
         http::Response::CommandFailed {
             id,
             operation,
             failure,
         } => match operation {
             "join" | "create" => {
-                if lobby::online_request_pending(state.frontend.wol.as_ref(), id) {
-                    if let Some(switch) = service.switching_room_mut()
-                        && switch.request_id == id
-                        && failure == http::CommandFailure::Retryable
-                    {
-                        switch.failed(Instant::now());
-                        return;
-                    }
-                    if failure == http::CommandFailure::Retryable {
-                        // Both responses can be lost after a server-side commit.
-                        // Acknowledge cleanup before binding another attempt.
-                        service.begin_leave(Instant::now());
-                    }
-                    crate::app::online_driver::wol::online_request_failed(
-                        state,
-                        id,
-                        failure.wol_code(),
-                    );
+                if !lobby::online_request_pending(frontend.wol.as_ref(), id) {
+                    return Vec::new();
                 }
+                if let Some(switch) = service.switching_room_mut()
+                    && switch.request_id == id
+                    && failure == http::CommandFailure::Retryable
+                {
+                    switch.failed(Instant::now());
+                    return Vec::new();
+                }
+                if failure == http::CommandFailure::Retryable {
+                    // Both responses can be lost after a server-side commit.
+                    // Acknowledge cleanup before binding another attempt.
+                    service.begin_leave(Instant::now());
+                }
+                vec![Effect::RequestFailed {
+                    id,
+                    code: failure.wol_code(),
+                }]
             }
             // VERA: a refused visit leaves the player in their room
             // (docs/en/lobby-protocol.md "Visiting the lobby").
-            "visit_lobby" => {
-                crate::app::online_driver::wol::online_request_failed(
-                    state,
-                    id,
-                    failure.wol_code(),
-                );
-            }
             // A watch joins no room, so nothing needs leaving; a place it
             // took anyway frees itself once its grant runs out.
-            "watch" => {
-                crate::app::online_driver::wol::online_request_failed(
-                    state,
-                    id,
-                    failure.wol_code(),
-                );
+            "visit_lobby" | "watch" => vec![Effect::RequestFailed {
+                id,
+                code: failure.wol_code(),
+            }],
+            "leave" => {
+                service.leave_failed(id, Instant::now());
+                Vec::new()
             }
-            "leave" => service.leave_failed(id, Instant::now()),
-            "logout" => service.logout_failed(id, Instant::now()),
+            "logout" => {
+                service.logout_failed(id, Instant::now());
+                Vec::new()
+            }
             "options"
                 if service
                     .start_preparation()
                     .is_some_and(|start| start.publication_request == Some(id)) =>
             {
                 service.set_start_preparation(None);
-                fail_start(state, &tr("VERA:SettingsNotPublished"));
+                vec![Effect::FailStart(tr("VERA:SettingsNotPublished"))]
             }
-            "options" if service.note_room_options_failure(id, failure, Instant::now()) => {}
+            "options" if service.note_room_options_failure(id, failure, Instant::now()) => {
+                Vec::new()
+            }
             "options"
                 if failure == http::CommandFailure::InvalidOptions
                     && service.is_room_publication(id)
-                    && state.match_state.session.campaign_room().is_some() =>
+                    && match_state.session.campaign_room().is_some() =>
             {
-                if let Some(visit) = state.frontend.wol.as_mut() {
+                if let Some(visit) = frontend.wol.as_mut() {
                     visit.set_lobby_campaign_rooms(false);
                 }
-                notice(
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.platform.window,
-                    &state.match_state,
-                    &state.renderer,
-                    &tr("VERA:CampaignRoomOnlineUnsupported"),
-                );
+                vec![Effect::Notice(tr("VERA:CampaignRoomOnlineUnsupported"))]
             }
             "options" if failure == http::CommandFailure::InvalidOptions => {
                 if service.is_room_publication(id)
                     && let Some(key) = crate::app::shell_network_setup::lobby_refused_newest_option(
-                        &mut state.frontend.network_setup_protocol,
-                        &mut state.match_state.session,
+                        &mut frontend.network_setup_protocol,
+                        &mut match_state.session,
                     )
                 {
                     // The newest room options first: a lobby from before them
                     // lists matches, so the capability check below cannot tell.
-                    notice(
-                        &mut state.frontend,
-                        &mut state.dialogs,
-                        &state.shell_layout,
-                        &state.platform.window,
-                        &state.match_state,
-                        &state.renderer,
-                        &tr(key),
-                    );
+                    vec![Effect::Notice(tr(key))]
                 } else if service.is_room_publication(id) {
-                    notice(
-                        &mut state.frontend,
-                        &mut state.dialogs,
-                        &state.shell_layout,
-                        &state.platform.window,
-                        &state.match_state,
-                        &state.renderer,
-                        &tr("VERA:OnlineRequestRefused"),
-                    );
-                    // Only a fresh 404 for this publication can confirm rollback.
-                    let _ = service.send_request(http::Request::Matches {
-                        refused_options: Some(id),
-                    });
+                    vec![
+                        Effect::Notice(tr("VERA:OnlineRequestRefused")),
+                        Effect::Responses(Step::RefusedOptionsProbe(id)),
+                    ]
+                } else {
+                    Vec::new()
                 }
             }
             "choices"
@@ -474,16 +644,9 @@ pub(super) fn apply_response(
                     .is_some_and(|choices| choices.request_id == id) =>
             {
                 service.room_mut().pending_choices = None;
-                restore_accepted_options(state, service);
-                notice(
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.platform.window,
-                    &state.match_state,
-                    &state.renderer,
-                    &tr("VERA:ChoicesRefused"),
-                );
+                let mut effects = restore_accepted_options(frontend, &match_state.session, service);
+                effects.push(Effect::Notice(tr("VERA:ChoicesRefused")));
+                effects
             }
             "ready" if service.room().last_ready_request == Some((id, service.revision())) => {
                 if failure != http::CommandFailure::Retryable {
@@ -491,314 +654,94 @@ pub(super) fn apply_response(
                     // room has already moved on: the guest's automatic
                     // Accept waits for the next ones.
                     let _ = crate::app::shell_network_setup::refuse_local_acceptance(
-                        &mut state.frontend.network_setup_protocol,
-                        &mut state.match_state.session,
+                        &mut frontend.network_setup_protocol,
+                        &mut match_state.session,
                     );
-                } else if let Some(index) = state
-                    .match_state
+                } else if let Some(index) = match_state
                     .session
                     .network_setup()
                     .map(|launch| launch.local_player_index)
                 {
                     // A lost request: the automatic Accept sends it again.
-                    let _ = crate::app::online_driver::setup::service_event(
-                        state,
-                        NetworkSetupEvent::PlayerReady {
-                            index,
-                            accepted: false,
-                        },
-                    );
+                    return vec![Effect::SetupIgnored(NetworkSetupEvent::PlayerReady {
+                        index,
+                        accepted: false,
+                    })];
                 }
+                Vec::new()
             }
             // The room moved on before these reached the lobby: the host
             // changed its settings again, as a dragged slider does at each
             // step, or a player came or went. Its next options send the map
             // status again, with the host's ready; a guest's ready follows
             // its Accept, the automatic one in VERA's room.
-            "map_status" | "ready" if failure == http::CommandFailure::StaleRevision => {}
+            "map_status" | "ready" if failure == http::CommandFailure::StaleRevision => Vec::new(),
             "finish" => {
                 let first_failure = service
                     .finishing()
                     .is_some_and(|finish| finish.request_id == id && finish.failures == 0);
                 if service.finish_failed(id, failure, Instant::now()) {
                     // No room comes back: the waiting runner goes to the lobby.
-                    let session_mode = state.match_state.session_mode();
-                    let mut targets = state.frontend.chat_targets();
-                    lobby::room_refused(
-                        &mut targets,
-                        &mut state.dialogs,
-                        &state.shell_layout,
-                        &mut state.match_state.session,
-                        session_mode,
-                        &state.strings,
-                        &state.renderer,
-                    );
+                    vec![Effect::Responses(Step::RoomRefused)]
                 } else if first_failure && failure != http::CommandFailure::AlreadyFinished {
-                    notice(
-                        &mut state.frontend,
-                        &mut state.dialogs,
-                        &state.shell_layout,
-                        &state.platform.window,
-                        &state.match_state,
-                        &state.renderer,
-                        &tr("VERA:FinishingPreviousMatch"),
-                    );
+                    vec![Effect::Notice(tr("VERA:FinishingPreviousMatch"))]
+                } else {
+                    Vec::new()
                 }
             }
             // A refused ladder lookup leaves the tables as they were; the
             // high-score sink only logs a failure (`0x007A3B30`).
-            "ladder" => {}
+            "ladder" => Vec::new(),
             // The match ended for its players: the watcher plays on to the
             // end of the stream with the grant it holds, which outlasts the
             // delay (docs/en/lobby-protocol.md "Watching").
             "renew_watch" if failure != http::CommandFailure::Retryable => {
                 service.set_relay_renewal_due(None);
+                Vec::new()
             }
-            "renew_watch" | "unwatch" | "kick_watcher" | "unban_watcher" | "watch_chat" => {}
+            "renew_watch" | "unwatch" | "kick_watcher" | "unban_watcher" | "watch_chat" => {
+                Vec::new()
+            }
             "relay_ready" | "latency_ready" => {
-                if !service.report_failed(id, failure, Instant::now()) {
-                    notice(
-                        &mut state.frontend,
-                        &mut state.dialogs,
-                        &state.shell_layout,
-                        &state.platform.window,
-                        &state.match_state,
-                        &state.renderer,
-                        &tr("VERA:OnlineRequestRefused"),
-                    );
+                if service.report_failed(id, failure, Instant::now()) {
+                    Vec::new()
+                } else {
+                    vec![Effect::Notice(tr("VERA:OnlineRequestRefused"))]
                 }
             }
-            _ => notice(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.platform.window,
-                &state.match_state,
-                &state.renderer,
-                &tr("VERA:OnlineRequestRefused"),
-            ),
+            _ => vec![Effect::Notice(tr("VERA:OnlineRequestRefused"))],
         },
-        http::Response::Translated { id, outcome } => {
-            if let Some((line, target, reply)) =
-                service.translation_reply(id, outcome, Instant::now())
-            {
-                let mut sounds = UiSounds::default();
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
-                let session_mode = state.match_state.session_mode();
-                let in_match_line = {
-                    let mut targets = state.frontend.chat_targets();
-                    translation::show(
-                        &state.renderer,
-                        &mut targets,
-                        &mut state.dialogs,
-                        &state.shell_layout,
-                        &state.platform.window,
-                        &state.match_state.session,
-                        session_mode,
-                        &state.settings,
-                        line,
-                        target,
-                        &reply,
-                    )
-                };
-                if let Some(in_match) = in_match_line {
-                    let rgb = crate::app::input::messages::packet_player_line_rgb(
-                        crate::app::shell_rules::active_rules(
-                            rules_source,
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        in_match.color,
-                    );
-                    let mut ctx = state.match_state.message_ctx(
-                        &state.platform,
-                        &state.renderer,
-                        &state.diag,
-                        &mut state.frontend,
-                        rules_source,
-                        &state.shell_rules,
-                        &state.settings,
-                    );
-                    crate::app::input::messages::post_chat_line(
-                        &mut ctx,
-                        &mut sounds,
-                        &in_match.name,
-                        &in_match.text,
-                        rgb,
-                    );
-                }
-                play_ui_sounds(
-                    crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        ),
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
-                    ),
-                    state.process_assets.audio_catalog(),
-                    &mut state.audio.sfx_player,
-                    sounds,
-                );
-            }
-        }
-        http::Response::AccountAnswered { attempt, answer } => {
-            if let Ok(AccountSuccess::Deleted(name)) = &answer {
-                forget_deleted_account(
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    state.config.game_config(),
-                    &mut state.settings,
-                    service.lobby(),
-                    name,
-                );
-            }
-            if state
-                .frontend
-                .wol
-                .as_ref()
-                .is_some_and(|visit| visit.account_attempt() == attempt)
-            {
-                service_event(state, WolServiceEvent::Account(answer));
-            }
-        }
-        http::Response::Failure(label) => notice(
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.platform.window,
-            &state.match_state,
-            &state.renderer,
-            &tr(label),
-        ),
-        http::Response::LobbyUnreachable => notice(
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.platform.window,
-            &state.match_state,
-            &state.renderer,
-            &tr("VERA:OnlineNotResponding"),
-        ),
-        http::Response::LobbyReachable => notice(
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.platform.window,
-            &state.match_state,
-            &state.renderer,
-            &tr("VERA:OnlineRespondingAgain"),
-        ),
+        http::Response::Failure(label) => vec![Effect::Notice(tr(label))],
+        http::Response::LobbyUnreachable => vec![Effect::Notice(tr("VERA:OnlineNotResponding"))],
+        http::Response::LobbyReachable => vec![Effect::Notice(tr("VERA:OnlineRespondingAgain"))],
         http::Response::LobbyLost => {
             // A match keeps its relay through a lobby outage; this asks
             // again after it.
-            if in_match(state.frontend.wol.as_ref())
+            if in_match(frontend.wol.as_ref())
                 || crate::app::loading::pump::network_loading_active(
-                    state.frontend.chrome.screen(),
-                    &state.loading,
+                    frontend.chrome.screen(),
+                    loading,
                 )
             {
-                return;
+                return Vec::new();
             }
-            // The worker keeps the bearer and logs it out at the next
+            // The worker keeps the session and logs it out at the next
             // sign-in, so the name is free again.
             let _ = service.send_request(http::Request::Abandon);
-            if !state
-                .frontend
-                .wol
-                .as_ref()
-                .is_some_and(|visit| visit.connected())
-            {
-                return;
+            if !frontend.wol.as_ref().is_some_and(|visit| visit.connected()) {
+                return Vec::new();
             }
-            end_room(
-                &mut state.frontend,
-                &state.platform.window,
-                &mut state.match_state,
-                service,
-            );
-            // The native disconnect: a box over the lobby, or none where the
-            // runner has no lobby (Quick Match), which then gets one at the
-            // welcome.
-            service_event(state, WolServiceEvent::NetStatus(NET_STATUS_LOST));
-            let text = tr(LOBBY_LOST_TEXT);
-            if !lobby::replace_box_body(state.frontend.wol.as_mut(), &text)
-                && !wol_service::show_text_box(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.wol.as_mut(),
-                    &mut state.dialogs,
-                    &state.platform.window,
-                    &state.strings,
-                    &text,
-                )
-            {
-                notice(
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.platform.window,
-                    &state.match_state,
-                    &state.renderer,
-                    &text,
-                );
-            }
+            end_room(frontend, window, match_state, service);
+            vec![
+                Effect::Wol(WolServiceEvent::NetStatus(NET_STATUS_LOST)),
+                Effect::Responses(Step::LostBox(tr(LOBBY_LOST_TEXT))),
+            ]
         }
-        http::Response::Offline => {
-            crate::app::loading::pump::cancel_network_loading(
-                state,
-                &tr("VERA:OnlineSessionEndedWhileLoading"),
-            );
-            end_room(
-                &mut state.frontend,
-                &state.platform.window,
-                &mut state.match_state,
-                service,
-            );
-            // The bearer session is definitively gone; a new login has no
-            // authority to retry cleanup for the old server session.
-            service.clear_cleanup();
-            if let Some(spawned) = state
-                .frontend
-                .wol
-                .as_mut()
-                .and_then(|visit| visit.spawned_mut())
-            {
-                // Nothing is left to finish or leave with this bearer. A
-                // running match continues on its relay; an admission ends.
-                spawned.mark_cleanup_begun();
-                if !in_match(state.frontend.wol.as_ref()) {
-                    crate::app::App::fail_external_launch(
-                        state,
-                        "the match service ended this session",
-                    );
-                }
-                return;
-            }
-            service_event(state, WolServiceEvent::NetStatus(NET_STATUS_LOST))
-        }
-        http::Response::Authenticated { .. }
-        | http::Response::LoginFailed { .. }
-        | http::Response::UpgradeRequired { .. }
-        | http::Response::SignInRefused { .. } => {}
-    }
-    if let Some((kind, payload)) = lobby_event {
-        // The reason goes in the log: a guest who sees too little of the
-        // host's room can only tell from it which check refused it.
-        if let Err(error) = apply_event(state, service, &kind, payload) {
-            log::warn!("Online lobby update rejected: kind={kind}: {error:#}");
-            notice(
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.platform.window,
-                &state.match_state,
-                &state.renderer,
-                &tr("VERA:InvalidLobbyUpdate"),
-            );
-        }
+        http::Response::Offline => vec![
+            Effect::CancelLoading(tr("VERA:OnlineSessionEndedWhileLoading")),
+            Effect::Responses(Step::Offline),
+        ],
+        _ => Vec::new(),
     }
 }
 
@@ -835,10 +778,9 @@ impl Chat {
     /// first word, the reply's kind, which its Quick Match runner reads
     /// (`Info`).
     pub(super) fn shown_text(&self) -> (Vec<u16>, bool) {
-        let Some(said) =
-            serde_json::from_value::<Vec<lobby_phrases::Phrase>>(self.phrases.clone())
-                .ok()
-                .and_then(|phrases| lobby_phrases::localized(&phrases))
+        let Some(said) = serde_json::from_value::<Vec<lobby_phrases::Phrase>>(self.phrases.clone())
+            .ok()
+            .and_then(|phrases| lobby_phrases::localized(&phrases))
         else {
             return (self.text.encode_utf16().collect(), false);
         };

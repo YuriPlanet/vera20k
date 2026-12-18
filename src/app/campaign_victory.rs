@@ -152,10 +152,12 @@ impl App {
     /// Run the next step of the victory tail; each movie returns here.
     pub(super) fn advance_campaign_victory(state: &mut AppState, mut victory: CampaignVictory) {
         if let Some(movie) = victory.movies.pop_front() {
-            Self::start_fullscreen_movie(
+            Self::fullscreen_movie(
                 state,
-                &movie,
-                crate::app::shell_driver::MovieReturn::CampaignVictory(Box::new(victory)),
+                crate::app::shell_driver::MovieStep::Start(
+                    &movie,
+                    crate::app::shell_driver::MovieReturn::CampaignVictory(Box::new(victory)),
+                ),
             );
             return;
         }
@@ -169,9 +171,11 @@ impl App {
                 state.frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
                 Self::resume_shell_after_match(state);
             }
-            VictoryEnd::Credits => Self::start_credits_roll(
+            VictoryEnd::Credits => Self::credits_roll(
                 state,
-                crate::app::frontend::credits_roll::CreditsReturn::MainMenu,
+                crate::app::shell_driver::CreditsStep::Start(
+                    crate::app::frontend::credits_roll::CreditsReturn::MainMenu,
+                ),
             ),
             VictoryEnd::MapSelectFailed(startup) => {
                 // gamemd FUN_005ADD10 @0x005ADD10,5ADD8B..5ADDCF calls

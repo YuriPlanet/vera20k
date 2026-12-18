@@ -381,7 +381,7 @@ impl RocketHost for RocketProcessHost<'_> {
             payload: bullet.payload(),
             reason: ProjectileDetonationReason::DeathWeapon,
         };
-        self.bridge_state_changed |= self.sim.commit_logic_projectile_detonations(
+        self.bridge_state_changed |= self.sim.commit_projectile_detonations(
             self.rules,
             Some(self.rules.overlay_registry()),
             &[detonation],

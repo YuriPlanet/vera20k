@@ -16,9 +16,15 @@ mod network_build;
 mod ready_policy;
 pub use ready_policy::{hand_ready_room, published_auto_ready};
 pub(crate) use ready_policy::room_policy;
+pub mod lan_join;
+mod lan_steps;
+pub use lan_steps::{
+    AgreedRequest, LanGoStep, LanOptionsPublished, LanRecheckError, SetupRequestStep, lan_go_step,
+    lan_setup_request, publish_lan_options, recheck_lan, send_agreed_request,
+};
 mod service;
 pub use service::{
-    HOST_LEFT_LABEL, HostOptions, NetworkSetupEvent, SetupServiceOutcome,
+    GoFailure, HOST_LEFT_LABEL, HostOptions, NetworkSetupEvent, SetupServiceOutcome,
     accept_network_map_source, accept_network_random_map_preview, fail_go_handoff_with_notice,
     invalidate_network_agreement, poll, prepare_lan_guest_handoff, refuse_local_acceptance,
     service_event, set_network_map_progress,
@@ -34,10 +40,10 @@ pub use actions::{
 };
 pub use view::{SetupViewContext, view};
 pub use wol::{
-    WolStartUser, balance_teams, guest_users_listed, kicked_key, local_left, map_status,
-    open_wol_joined_setup, player_choices, player_ready, resident_seed, send_first_choices,
-    user_joined, user_kicked, user_left, verify, verify_layout, verify_mismatch_parts,
-    verify_pointer, verify_poll_scroll, verify_sync,
+    RoomMemberEvent, WolStartUser, balance_teams, guest_users_listed, kicked_key, local_left,
+    map_status, open_wol_joined_setup, player_choices, player_ready, resident_seed,
+    room_member_event, send_first_choices, user_joined, user_kicked, user_left, verify,
+    verify_layout, verify_mismatch_parts, verify_pointer, verify_poll_scroll, verify_sync,
 };
 
 use crate::app::PlatformState;

@@ -1,26 +1,32 @@
 //! BC/BD/C2/C9 window input adapter. The dialog produces intents;
 //! MatchSession and the setup lifecycle adapter decide admission and effects.
 
+use crate::app::PlatformState;
 use crate::app::frontend::frontend_owners::SkirmishAuxOwner;
-use crate::app::frontend::online_owners::MultiplayerSetupOwner;
+use crate::app::frontend::online_owners::{MultiplayerSetupOwner, WolAccountOwner};
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::{self, ShellLayout};
 use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::input::state::MatchInputState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::session::{MatchSession, SessionMode};
+use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_network_setup::{NetworkSetupProtocol, SetupViewContext};
 use crate::app::shell_wol::WolVisit;
 use crate::app::shell_wol::lobby::WolLobbyGlobals;
+use crate::app::shell_wol::page;
 use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSound, UiSounds};
 use crate::render::gpu::GpuContext;
 use crate::ui::multiplayer_setup::*;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::page::PageEvent;
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::time::Instant;
+use winit::event::{KeyEvent, MouseButton};
+use winit::keyboard::KeyCode;
 
 /// Plain-data event produced by [`handle_page_event`] for `online_driver::setup`
 /// (`Layer::Entry`) to dispatch onto session/setup actions and sounds.
@@ -860,4 +866,454 @@ pub fn wheel_room(
         lines,
         now,
     ))
+}
+
+/// One input to the network setup room: a key, the pointer, the wheel or
+/// the clock.
+pub enum SetupInput<'a> {
+    /// A key event. A release, or a press while the shell holds its input,
+    /// does nothing.
+    Key(&'a KeyEvent),
+    /// A key pressed, by code and text (the input method's, a capture's).
+    Press(Option<KeyCode>, Option<&'a str>),
+    /// The pointer moved.
+    Move,
+    /// A mouse button went down (`true`) or up.
+    Button(MouseButton, bool),
+    /// Wheel lines.
+    Wheel(f32),
+    /// The lists' scrollbar repeats, the chat drawer and the start countdown.
+    Poll,
+}
+
+impl<'a> SetupInput<'a> {
+    /// The input the room is offered: a key event as its press, while
+    /// `blocked` (a slide or a wait holds the shell) neither a key nor a
+    /// button; a button other than the left one is none either.
+    pub fn offered(self, blocked: bool) -> Option<Self> {
+        match self {
+            Self::Key(event) if event.state.is_pressed() && !blocked => {
+                let code = match event.physical_key {
+                    winit::keyboard::PhysicalKey::Code(code) => Some(code),
+                    _ => None,
+                };
+                Some(Self::Press(code, event.text.as_deref()))
+            }
+            Self::Key(_) => None,
+            Self::Button(button, _) if button != MouseButton::Left || blocked => None,
+            input => Some(input),
+        }
+    }
+}
+
+/// What the boxes over the room made of an input that does not reach it.
+#[derive(Default)]
+#[must_use = "the boxes' effects happen only when the host applies them"]
+pub struct OverRoomOutput {
+    /// Cues to play.
+    pub sounds: UiSounds,
+    /// The verify box was cancelled: the WOL start is aborted.
+    pub abort_start: bool,
+    /// The clock: the verify box's next scroll repeat.
+    pub deadline: Option<Instant>,
+}
+
+/// Offer an input first to what lies over the room: the WOL verify box
+/// `0x130`, the page dialog `0xCF` (which runs its own modal loop over
+/// C2/C9), the notice and the room's own boxes. `None` when none of them
+/// holds it and the room takes it; otherwise what the host does instead.
+pub fn over_room_input(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    shell_layout: &ShellLayout,
+    session: &MatchSession,
+    session_mode: SessionMode,
+    sim_runtime: &SimHost,
+    strings: &Strings,
+    wol: &mut Option<WolVisit>,
+    wol_account: &WolAccountOwner,
+    wol_lobby_globals: &mut WolLobbyGlobals,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    multiplayer_setup: Option<&MultiplayerSetupState>,
+    dialogs: &mut DialogController,
+    cursor: (i32, i32),
+    input: &SetupInput<'_>,
+) -> Option<OverRoomOutput> {
+    let verify = crate::app::shell_network_setup::verify(protocol.as_ref()).is_some();
+    let page_open = page::open(wol.as_ref());
+    let notice = notice_active(multiplayer_setup);
+    let mut out = OverRoomOutput::default();
+    match *input {
+        SetupInput::Wheel(lines) if lines == 0.0 || notice || verify || page_open => {}
+        // Original scrollbar timers: one callback, no catch-up burst; no wheel
+        // or arrow-key path exists in the native ComboDropWin/list subclasses.
+        SetupInput::Poll if verify => {
+            out.deadline = crate::app::shell_network_setup::verify_poll_scroll(protocol);
+        }
+        // WOL Start Game Now's 0x130 has no key handling; the locked C2/C9
+        // under it takes none either.
+        SetupInput::Press(..) if verify => {}
+        SetupInput::Move | SetupInput::Button(..) if verify => {
+            let down = match *input {
+                SetupInput::Button(_, pressed) => Some(pressed),
+                _ => None,
+            };
+            out.abort_start = crate::app::shell_network_setup::verify_pointer(
+                &renderer.gpu,
+                wol.as_ref(),
+                protocol,
+                shell_layout,
+                session,
+                session_mode,
+                cursor,
+                &mut out.sounds,
+                down,
+            );
+        }
+        SetupInput::Press(code, text) if page_open => page::key_press(
+            wol.as_mut(),
+            wol_account,
+            wol_lobby_globals,
+            dialogs,
+            platform,
+            session,
+            sim_runtime,
+            strings,
+            renderer,
+            code,
+            text,
+        ),
+        SetupInput::Move if page_open => page::cursor_moved(
+            wol.as_mut(),
+            dialogs,
+            &platform.window,
+            cursor,
+            renderer,
+            &mut out.sounds,
+        ),
+        SetupInput::Button(_, pressed) if page_open => page::mouse(
+            wol.as_mut(),
+            wol_account,
+            wol_lobby_globals,
+            dialogs,
+            &platform.window,
+            cursor,
+            session,
+            sim_runtime,
+            strings,
+            renderer,
+            &mut out.sounds,
+            pressed,
+        ),
+        SetupInput::Poll if notice => {}
+        SetupInput::Press(code, _)
+            if boxed_active(multiplayer_setup)
+                && code
+                    .and_then(|code| crate::ui::shell::controller::gui_key(code, false))
+                    .is_none() => {}
+        _ => return None,
+    }
+    Some(out)
+}
+
+/// What the host does after the room takes an input, in order.
+pub enum RoomEffect {
+    /// Cues to play.
+    Play(UiSounds),
+    /// The notice's OK.
+    AcknowledgeNotice,
+    /// A session action: a control's change, a row dropped, a chat line.
+    Action(SetupAction),
+    /// VERA's send key: the chat goes as Enter sends it.
+    SubmitChat,
+    Redraw,
+}
+
+/// The synced room an input reaches: its view and layout, and whether the
+/// platform shows VERA's send key.
+pub struct RoomSurface {
+    pub view: SetupView,
+    pub layout: MultiplayerSetupLayout,
+    pub touch_send: bool,
+}
+
+/// [`room_input`]'s effects, with what the wheel and the clock answer.
+#[derive(Default)]
+#[must_use = "the room's effects happen only when the host applies them"]
+pub struct RoomOutput {
+    pub effects: Vec<RoomEffect>,
+    /// The wheel: whether the room took it.
+    pub taken: bool,
+    /// The clock: the scrollbars' next repeat, when the room or one of its
+    /// boxes is on top.
+    pub repeat: Option<Option<Instant>>,
+}
+
+/// Run one input through the synced room and return what the host does, in
+/// order. The host gives a verify box and the page dialog their input before
+/// it syncs the room, and turns a key event into its press.
+pub fn room_input(
+    shell_art: &ShellArt,
+    skirmish_aux: &mut SkirmishAuxOwner,
+    wol_lobby_globals: &WolLobbyGlobals,
+    multiplayer_setup: &mut MultiplayerSetupOwner,
+    dialogs: &mut DialogController,
+    session: &MatchSession,
+    input: &MatchInputState,
+    strings: &Strings,
+    surface: RoomSurface,
+    offered: SetupInput<'_>,
+) -> RoomOutput {
+    let mut out = RoomOutput::default();
+    let RoomSurface {
+        view,
+        layout,
+        touch_send,
+    } = surface;
+    let events = match offered {
+        SetupInput::Key(_) => false,
+        // The native 5D3490 message box owns all input while its CE runs, and
+        // VERA's boxes (Game Options, the map offer) take the keys before the
+        // chat: their Default/Cancel buttons answer Enter and Escape.
+        SetupInput::Press(code, _) if boxed_active(multiplayer_setup.as_ref()) => {
+            match code.and_then(|code| crate::ui::shell::controller::gui_key(code, false)) {
+                Some(key) => {
+                    dialogs.on_input(vera20k_gui::InputEvent::Key(key));
+                    true
+                }
+                None => false,
+            }
+        }
+        SetupInput::Press(code, text) => {
+            // VERA's room: Enter opens the chat drawer, as a press on it does.
+            if view.dialog.modern
+                && code == Some(KeyCode::Enter)
+                && let Some(ui) = multiplayer_setup.as_mut()
+                && !ui.chat_log_expanded
+            {
+                ui.set_chat_log_expanded(true, Instant::now());
+            }
+            // NewEdit consumes all keyboard input while chat has focus. Escape is
+            // inert there; a free Escape opens VERA's Esc menu before it gets here.
+            // Enter appends CRLF before shared 5EDD00/5DE360 submission.
+            let chat = crate::ui::lan_shell::chat_key(dialogs, view.page().dialog, code, text);
+            out.effects
+                .extend(chat.map(|line| RoomEffect::Action(SetupAction::Chat(line))));
+            false
+        }
+        SetupInput::Move => cursor_moved_room(
+            shell_art,
+            wol_lobby_globals,
+            multiplayer_setup,
+            dialogs,
+            session,
+            input,
+            strings,
+            touch_send,
+            &view,
+            layout,
+        ),
+        SetupInput::Button(_, pressed) => match mouse_room(
+            shell_art,
+            skirmish_aux,
+            multiplayer_setup,
+            dialogs,
+            input,
+            touch_send,
+            &view,
+            layout,
+            pressed,
+        ) {
+            SetupMouseOutcome::None => false,
+            SetupMouseOutcome::SubmitChat => {
+                out.effects.push(RoomEffect::SubmitChat);
+                false
+            }
+            SetupMouseOutcome::DispatchEvents => true,
+        },
+        SetupInput::Wheel(lines) => {
+            match wheel_room(multiplayer_setup, dialogs, input, &view, &layout, lines) {
+                Some(taken) => {
+                    out.taken = taken;
+                    true
+                }
+                None => false,
+            }
+        }
+        SetupInput::Poll => {
+            out.repeat = poll_room(dialogs, &view);
+            out.repeat.is_some()
+        }
+    };
+    if events {
+        room_events(multiplayer_setup, dialogs, &view, &mut out.effects);
+    }
+    out
+}
+
+/// The widgets' cues, then the session actions they ask for, in order
+/// (the roster's scrollbar and the chat log keep their own tops; the chat
+/// log's rows take no selection).
+fn room_events(
+    multiplayer_setup: &mut MultiplayerSetupOwner,
+    dialogs: &mut DialogController,
+    view: &SetupView,
+    effects: &mut Vec<RoomEffect>,
+) {
+    if multiplayer_setup.is_none() {
+        return;
+    }
+    let mut sounds = UiSounds::default();
+    let events = crate::app::shell_main_menu::shell_page_events(dialogs, &mut sounds, false);
+    effects.push(RoomEffect::Play(sounds));
+    for event in events {
+        match handle_page_event(multiplayer_setup, dialogs, view, event) {
+            Some(SetupUiEvent::AcknowledgeNotice) => effects.push(RoomEffect::AcknowledgeNotice),
+            Some(SetupUiEvent::DropRow { row, group }) => {
+                effects.push(RoomEffect::Play(UiSound::GuiMainButton.into()));
+                effects.push(RoomEffect::Action(SetupAction::DropRow { row, group }));
+            }
+            Some(SetupUiEvent::Action(action)) => effects.push(RoomEffect::Action(action)),
+            None => {}
+        }
+    }
+    effects.push(RoomEffect::Redraw);
+}
+
+/// What the room makes of a press on its Start before the session takes it.
+pub enum StartPress {
+    /// Nothing: the start is already under way.
+    Done,
+    /// Too few armies for a match: the room says so.
+    TooFewArmies,
+    /// The session takes `action`: Start, or the line that cancels the
+    /// countdown. `counting_started`: the press started VERA's countdown.
+    Go {
+        action: SetupAction,
+        counting_started: bool,
+    },
+}
+
+/// VERA's room host's Start runs its countdown first: the press prepares the
+/// start and holds the lobby's `start`, a second press aborts it, and the
+/// clock ([`countdown`]) lets it go when the count runs out.
+pub fn start_press(
+    wol: Option<&WolVisit>,
+    multiplayer_setup: &mut MultiplayerSetupOwner,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    shell_layout: &ShellLayout,
+    session: &MatchSession,
+    session_mode: SessionMode,
+) -> StartPress {
+    // The lobby refuses a match of fewer than two armies (humans and computers).
+    // A campaign room's map brings its own, so its host may start alone.
+    let campaign = session.campaign_room().is_some();
+    let armies = session
+        .network_setup()
+        .map_or(0, |launch| launch.humans.len() + launch.opponents.len());
+    let dialog = crate::app::shell_network_setup::dialog(wol, shell_layout, session, session_mode);
+    let in_progress = crate::app::shell_network_setup::start_phase(protocol.as_ref()).in_progress();
+    let Some(ui) = multiplayer_setup
+        .as_mut()
+        .filter(|_| dialog.modern && dialog.host)
+    else {
+        return StartPress::Go {
+            action: SetupAction::Start,
+            counting_started: false,
+        };
+    };
+    let counting = ui.start_counting();
+    // After the countdown the start is under way; another press does nothing.
+    if !counting && in_progress {
+        return StartPress::Done;
+    }
+    if !counting && !campaign && armies < 2 {
+        // Say so now, not after the countdown.
+        return StartPress::TooFewArmies;
+    }
+    ui.toggle_start_countdown(Instant::now());
+    if let Some(protocol) = protocol.as_mut() {
+        if counting {
+            protocol.abort_start();
+        } else {
+            // The settings are confirmed and the guests accept while it
+            // counts; the lobby's `start` waits for its end.
+            protocol.hold_start(true);
+        }
+    }
+    if counting {
+        let line = crate::i18n::tr("VERA:StartCancelled");
+        StartPress::Go {
+            action: SetupAction::Chat(line.encode_utf16().collect()),
+            counting_started: false,
+        }
+    } else {
+        StartPress::Go {
+            action: SetupAction::Start,
+            counting_started: true,
+        }
+    }
+}
+
+/// The host's countdown ends without a start: its label is back to Start and
+/// the lobby's `start` is no longer held.
+pub fn end_countdown(
+    multiplayer_setup: &mut MultiplayerSetupOwner,
+    protocol: &mut Option<NetworkSetupProtocol>,
+) {
+    if let Some(ui) = multiplayer_setup.as_mut() {
+        ui.toggle_start_countdown(Instant::now());
+    }
+    if let Some(protocol) = protocol.as_mut() {
+        protocol.hold_start(false);
+    }
+}
+
+/// The host's start countdown at the clock's turn.
+pub enum Countdown {
+    /// The start fell through while it counted (a guest left, the settings
+    /// were not agreed): the countdown ended with it.
+    Lost,
+    /// It runs on: the second's chat line the whole room reads, if one is
+    /// due; whether the start is due; and when the chat drawer's animation
+    /// and the countdown next need the clock.
+    Running {
+        line: Option<SetupAction>,
+        start_due: bool,
+        deadlines: [Option<Instant>; 2],
+    },
+}
+
+/// Advance the chat drawer and the host's start countdown.
+pub fn countdown(
+    multiplayer_setup: &mut MultiplayerSetupOwner,
+    protocol: &mut Option<NetworkSetupProtocol>,
+) -> Countdown {
+    let animation_deadline = multiplayer_setup
+        .as_mut()
+        .and_then(|ui| ui.poll_chat_log_expansion(Instant::now()));
+    // The host's start countdown: the next second's label, or the start.
+    let (start_due, countdown_deadline) = multiplayer_setup
+        .as_mut()
+        .map_or((false, None), |ui| ui.poll_start_countdown(Instant::now()));
+    let lost = multiplayer_setup
+        .as_ref()
+        .is_some_and(|ui| ui.start_counting())
+        && !crate::app::shell_network_setup::start_phase(protocol.as_ref()).in_progress();
+    if lost {
+        end_countdown(multiplayer_setup, protocol);
+        return Countdown::Lost;
+    }
+    let line = multiplayer_setup
+        .as_mut()
+        .and_then(|ui| ui.countdown_tick(Instant::now()))
+        .map(|left| {
+            let line = crate::i18n::tr_fill("VERA:StartCountdown", &[("seconds", &left)]);
+            SetupAction::Chat(line.encode_utf16().collect())
+        });
+    Countdown::Running {
+        line,
+        start_due,
+        deadlines: [animation_deadline, countdown_deadline],
+    }
 }
