@@ -455,22 +455,28 @@ impl Dispatch {
             by_slot,
             parts,
         } = self;
+        // Clear only the slots the previous turn occupied, then publish the
+        // registrations of the new turn. The table keeps its high-water
+        // length, so idle slots stay zero without a per-turn memset.
+        for entry in turn.iter() {
+            if entry.slot != NO_SLOT
+                && let Some(slot) = by_slot.get_mut(entry.slot as usize)
+            {
+                *slot = 0;
+            }
+        }
         turn.clear();
         std::mem::swap(turn, pending);
-        by_slot.clear();
-        // Missing hints use u32::MAX, so their one-based extent is zero.
-        let extent = turn
-            .iter()
-            .map(|entry| entry.slot.wrapping_add(1))
-            .max()
-            .unwrap_or(0);
-        by_slot.resize(extent as usize, 0);
         let mut strays = BTreeMap::new();
         for (i, &Entry { id, slot, .. }) in turn.iter().enumerate() {
             if slot == NO_SLOT {
                 strays.insert(id, i);
             } else {
                 let index = slot as usize;
+                if index >= by_slot.len() {
+                    let grown = by_slot.len().saturating_mul(2).max(256).max(index + 1);
+                    by_slot.resize(grown, 0);
+                }
                 by_slot[index] = (i + 1) as u32;
             }
         }
@@ -730,6 +736,38 @@ mod tests {
             [2; LANES],
         );
         assert_eq!(batch.waiting(slot, 129), None);
+    }
+
+    #[test]
+    fn reused_dispatch_table_clears_slots_of_earlier_turns() {
+        let mut pending = vec![
+            Entry::at(1, WaitingRequest::NoQueue, 2),
+            Entry::at(2, WaitingRequest::NoQueue, 9),
+        ];
+        let mut batch = Dispatch::default();
+        let mut cursors = [0, 0];
+        let mut fresh = 0;
+        let mut retries = BTreeMap::new();
+        batch.take(
+            &mut pending,
+            &mut cursors,
+            &mut fresh,
+            &mut retries,
+            [1; LANES],
+        );
+        assert_eq!(batch.by_slot[2], 1);
+        assert_eq!(batch.by_slot[9], 2);
+        pending.push(Entry::at(3, WaitingRequest::NoQueue, 1));
+        batch.take(
+            &mut pending,
+            &mut cursors,
+            &mut fresh,
+            &mut retries,
+            [1; LANES],
+        );
+        assert_eq!(batch.by_slot[1], 1);
+        assert_eq!(batch.by_slot[2], 0);
+        assert_eq!(batch.by_slot[9], 0);
     }
 
     #[test]
