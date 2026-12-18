@@ -6,7 +6,7 @@ use serde::de::{self, Visitor};
 use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
 
-use crate::sim::bomb::Bomb;
+use crate::sim::bomb_state::Bomb;
 use crate::util::save_codec;
 
 const NO_ENTITY: u64 = u64::MAX;
@@ -106,7 +106,7 @@ pub(super) fn clear_seeded() {
     WRITE.with(|write| write.borrow_mut().clear());
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use serde::{Deserialize, Serialize};
 

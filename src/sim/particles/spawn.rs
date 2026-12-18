@@ -43,8 +43,9 @@ use crate::util::native_x87::{
     NativeF32Bits, NativeF64Bits, NativeX87Error, X87Chop53, X87Ordering, sqrt_approx_f32,
 };
 use glam::IVec3;
-
+#[cfg(test)]
 pub(crate) use vera20k_sim_world::sim::particles::spawn_state::AttachedParticleSystem;
+
 pub use vera20k_sim_world::sim::particles::spawn_state::DamageSmoke;
 
 /// Whether the Cyborg spark producer ([`Simulation::update_damage_spark_after_ai`])

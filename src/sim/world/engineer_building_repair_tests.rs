@@ -17,6 +17,7 @@ use crate::sim::combat::Health;
 use crate::sim::command::Command;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::house_state::{HouseState, MatchStatistics};
 use crate::sim::intern::InternedId;
 use crate::sim::mission::state::MissionTestFixture;

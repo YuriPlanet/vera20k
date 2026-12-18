@@ -62,7 +62,7 @@ use cell_reveal::{CellBounds, DummyVisibility, EdgeCells, MapCellEdgeCache, Stal
 pub use cell_reveal::{ListedEdgeCells, MapCellNotification, MapRevealProjection};
 use shroud_knowledge::ShroudKnowledge;
 pub use shroud_knowledge::SightAdmission;
-pub(crate) use shroud_knowledge::{SightFacts, SightRefreshTimers, SightSource};
+pub(crate) use shroud_knowledge::SightSource;
 
 use std::collections::BTreeMap;
 

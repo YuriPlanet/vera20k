@@ -42,6 +42,7 @@ pub mod sim {
     pub use vera20k_sim_base::sim::*;
     pub use vera20k_sim_bridge::sim::{bridge_specs, bridge_state, overlay_grid};
     pub use vera20k_sim_pathfinding::sim::pathfinding;
+    pub use vera20k_sim_storage::sim::{paged_index, touch_log};
 
     #[cfg(any(test, feature = "test-support"))]
     pub mod ai_team_oracle_fixture;
@@ -90,6 +91,7 @@ pub mod sim {
     pub mod locomotor_lift_state;
     pub mod mcv_deploy_state;
     pub mod occupancy_buckets;
+    pub mod occupancy_state;
     pub mod passenger_state;
     pub mod power_system_state;
     pub mod powered_by_state;
@@ -137,6 +139,7 @@ pub mod sim {
         pub mod target_kind;
         pub mod threat_mask;
         pub mod veterancy_state;
+        pub mod world_fire_state;
 
         pub use damage_event::{
             DamageWriteback, EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags,
@@ -206,7 +209,9 @@ pub mod sim {
         pub mod drive_state;
         pub mod facing_class;
         pub mod fly_height;
+        pub mod ground_pose_state;
         pub mod hover_state;
+        pub mod infantry_action_state;
         pub mod infantry_entry;
         pub mod jumpjet_state;
         pub use jumpjet_state::jumpjet_flight;
@@ -312,6 +317,7 @@ pub mod sim {
     pub mod aircraft {
         pub mod aircraft_state;
         pub mod carryall_state;
+        pub mod kratos_attitude_state;
     }
 
     pub mod game_entity {
@@ -320,6 +326,7 @@ pub mod sim {
         pub mod emp_state;
         pub mod foot_air_state;
         pub mod gunner_state;
+        pub mod pip_fill_state;
         pub mod simple_deploy_state;
         pub mod voxel_recoil_state;
     }
@@ -351,6 +358,8 @@ pub mod sim {
         pub mod update_state;
     }
 
+    pub mod entity_store;
+
     pub mod world {
         pub mod ares_prism_forwarding_state;
         pub mod building_missions_state;
@@ -373,6 +382,7 @@ pub mod sim {
         pub mod turret_rotate_state;
         pub mod unit_post_state;
         pub mod world_orders_state;
+        pub mod world_spawn_state;
         pub mod world_state;
 
         pub use network_queue::{

@@ -6,8 +6,8 @@ use crate::util::state_hasher::hash_records;
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
 
-pub use vera20k_sim_world::sim::vision::shroud_knowledge_state::SightFacts;
-pub use vera20k_sim_world::sim::vision::shroud_knowledge_state::SightRefreshTimers;
+#[cfg(test)]
+use vera20k_sim_world::sim::vision::shroud_knowledge_state::SightRefreshTimers;
 #[cfg(test)]
 use vera20k_sim_world::sim::vision::shroud_knowledge_state::{
     SightRefreshClient, SightRefreshClients,

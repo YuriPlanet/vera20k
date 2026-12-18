@@ -11,11 +11,11 @@
 use super::GameEntity;
 use crate::rules::recoil::RecoilConfig;
 
-use vera20k_sim_world::sim::game_entity::voxel_recoil_state::Recoil;
-pub(super) use vera20k_sim_world::sim::game_entity::voxel_recoil_state::VoxelRecoil;
+use crate::sim::game_entity::voxel_recoil_state::Recoil;
+pub(super) use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 
 impl GameEntity {
-    pub(crate) fn initialize_voxel_recoil(&mut self, config: RecoilConfig) {
+    pub fn initialize_voxel_recoil(&mut self, config: RecoilConfig) {
         if !config.enabled() && self.attachments.is_none() {
             return;
         }
@@ -24,7 +24,7 @@ impl GameEntity {
             .then(|| Box::new(VoxelRecoil::new(config.controls().map(Recoil::new))));
     }
 
-    pub(crate) fn fire_voxel_recoil(&mut self, has_turret: bool) {
+    pub fn fire_voxel_recoil(&mut self, has_turret: bool) {
         if has_turret
             && let Some(recoil) = self
                 .attachments
@@ -38,7 +38,7 @@ impl GameEntity {
     /// Phobos `UnitExt::RecordRecoilData` (`Ext/Unit/Body.cpp:423-460`):
     /// a Unit's shot zeroes both parts' travel before arming them. The
     /// native arm preserves displacement; this helper is the Phobos arm.
-    pub(crate) fn record_phobos_voxel_recoil(&mut self, has_turret: bool) {
+    pub fn record_phobos_voxel_recoil(&mut self, has_turret: bool) {
         if has_turret
             && let Some(recoil) = self
                 .attachments
@@ -51,14 +51,14 @@ impl GameEntity {
 
     /// Whether [`Self::update_voxel_recoil`] moves a part: one is recoiling.
     /// A part at rest (state 0) keeps its values.
-    pub(crate) fn voxel_recoil_moves(&self) -> bool {
+    pub fn voxel_recoil_moves(&self) -> bool {
         self.attachments
             .as_ref()
             .and_then(|a| a.voxel_recoil.as_ref())
             .is_some_and(|recoil| recoil.parts().iter().any(Recoil::is_moving))
     }
 
-    pub(crate) fn update_voxel_recoil(&mut self) {
+    pub fn update_voxel_recoil(&mut self) {
         if let Some(recoil) = self
             .attachments
             .as_mut()
@@ -82,6 +82,6 @@ impl GameEntity {
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_world))]
 #[path = "voxel_recoil_tests.rs"]
 mod tests;

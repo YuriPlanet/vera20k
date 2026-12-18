@@ -9,6 +9,7 @@ use super::*;
 use crate::app::input::entity_pick::HoverTargetKindWithId;
 use crate::app::types::CursorId;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::Simulation;
 

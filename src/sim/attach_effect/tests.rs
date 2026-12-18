@@ -1,5 +1,6 @@
 use super::*;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::world::intern_rule_type_ids;
 
 fn effect(duration: i32) -> AttachEffectType {

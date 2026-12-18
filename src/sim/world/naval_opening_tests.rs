@@ -7,6 +7,7 @@ use crate::rules::retail_ini_fixture::retail_battle_rules_for_map;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::world::command_schedule::available_local_command_slots;
 use crate::sim::world::command_schedule::issue_local_commands;
 use crate::sim::world::command_schedule::pending_command_snapshot;

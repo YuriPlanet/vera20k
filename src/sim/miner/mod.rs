@@ -8,6 +8,7 @@
 //! - Part of sim/ -- may depend on rules/ for data-driven miner detection.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+pub use vera20k_sim_world::sim::miner::miner_state::MinerState;
 mod harvest_mission;
 #[cfg(all(test, tests_sim_h_o))]
 pub mod miner_dock;
@@ -16,7 +17,6 @@ pub(crate) mod no_ore_rescan;
 pub(crate) mod ore_scan;
 mod refinery_dock;
 mod store;
-pub(crate) use refinery_dock::UnloadImage;
 pub use store::MinerStore;
 pub(crate) use store::adopt_storage;
 
@@ -59,66 +59,6 @@ pub(crate) use self::refinery_dock::{
 };
 
 use crate::rules::object_type::ObjectType;
-
-/// State machine for the miner harvest loop.
-///
-/// The decoded vocabulary of the Harvest mission cursor: the value of record
-/// lives in `MissionCom::handler_state` and round-trips through
-/// [`MinerState::cursor`] / [`MinerState::from_cursor`]. The discriminants are
-/// explicit because they are the persisted/hashed cursor encoding.
-/// `SearchOre = 0` deliberately coincides with the zeroed handler state every
-/// mission transition writes, so a fresh Harvest assignment lands on the
-/// FSM's initial state without a separate write.
-///
-/// The five states gamemd's Harvest handler holds keep gamemd's own cursor
-/// numbering (`UnitClass::Mission_Harvest @ 0x0073E5E0`): `0` looking, `1`
-/// cutting ore, `2` finding home, `3` the dock handoff, `4` going idle — the
-/// handler never writes a cursor above `4`. Cursors `5..=7`, retired VERA
-/// states (drive-to-ore, legacy unload, the old player return), decode as none.
-///
-/// Cursor `4` has one entry, as in gamemd: the bounded scan's miss with no
-/// destination and no archive (`0x0073E8EA..0x0073E924`).
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub enum MinerState {
-    /// Looking for the nearest ore/gem cell to harvest.
-    SearchOre = 0,
-    /// Extracting bales from the current cell.
-    Harvest = 1,
-    /// Finding a refinery: HELLO the nearest free one in range, else wait by
-    /// the nearest.
-    ReturnToRefinery = 2,
-    /// The dock handoff: queue Enter. The dock itself runs as the Enter and
-    /// Unload missions (`refinery_dock`).
-    Dock = 3,
-    /// Parked because the bounded ore scan found nothing — gamemd's only
-    /// entry into this cursor. Its dispatch queues Guard
-    /// (`miner_system::handle_going_to_idle`).
-    WaitNoOre = 4,
-}
-
-impl MinerState {
-    /// Encode this state as the `MissionCom::handler_state` cursor dword.
-    #[inline]
-    pub fn cursor(self) -> u32 {
-        self as u32
-    }
-
-    /// Decode a `MissionCom::handler_state` cursor dword. Unknown values yield
-    /// `None`; callers decide the fallback (dispatch treats it as `SearchOre`
-    /// with a debug assert — the only writers are the FSM commit and the
-    /// zeroing mission transitions, so an unknown value is a logic error).
-    pub fn from_cursor(raw: u32) -> Option<Self> {
-        Some(match raw {
-            0 => Self::SearchOre,
-            1 => Self::Harvest,
-            2 => Self::ReturnToRefinery,
-            3 => Self::Dock,
-            4 => Self::WaitNoOre,
-            _ => return None,
-        })
-    }
-}
 
 /// Determine the miner chassis from parsed rules data.
 ///

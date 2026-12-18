@@ -17,7 +17,7 @@
 //! Ghidra plates on those addresses carry the evidence; retail data:
 //! `[ParasiteDog]`, `[Parasite]`, `[BadTeeth]`, `[DroneJump]`.
 //!
-//! Each Foot's parasite fields are one [`FootParasite`]: the owner holds its
+//! Each Foot's parasite fields are one [`FootParasite`](vera20k_sim_world::sim::combat::parasite_state::FootParasite): the owner holds its
 //! `ParasiteState`, the victim the back-link to its eater.
 //!
 //! Forced releases ported: Sonic hits, third-party damage suppression and
@@ -53,7 +53,7 @@
 //!   between (`0x0062A40B`) reveals nothing new.
 //! - Paralysis in some movers: Fly `0x004CCD00`/`0x004CF96E`, Mech Move_To
 //!   `0x005B0099` and Tunnel Move_To `0x00728B10` refuse a paralyzed Foot;
-//!   VERA's ports of those do not read [`FootParasite::is_paralyzed`] yet
+//!   VERA's ports of those do not read [`FootParasite::is_paralyzed`](vera20k_sim_world::sim::combat::parasite_state::FootParasite::is_paralyzed) yet
 //!   (Drive/Ship Move_To and fresh Process_Movement, Hover, Teleport and the
 //!   player-control virtual +0xA0 `0x00700C90` do). Trigger: a successful
 //!   release paralyzes the owner for 3x ROF (a drone knocked off a Chrono
@@ -122,8 +122,7 @@ pub(crate) use grapple::reset_parasite_grapple;
 mod grapple;
 
 pub use vera20k_sim_world::sim::combat::parasite_state::{
-    CHRONO_WARP_SUPPRESSION_FRAMES, FORCED_RELEASE_SUPPRESSION_FRAMES, FootParasite,
-    owner_uses_grapple,
+    CHRONO_WARP_SUPPRESSION_FRAMES, FORCED_RELEASE_SUPPRESSION_FRAMES, owner_uses_grapple,
 };
 
 /// `TechnoClass::Init_Managers @ 0x006F40FC..0x006F412A`: non-buildings whose

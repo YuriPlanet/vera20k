@@ -3,6 +3,7 @@
 //! starting objects, and the bootstrap RNG handoff.
 
 use super::*;
+use crate::sim::game_entity::EntityStoreFixtures;
 
 // Each stock Country reaches its section, so its ParentCountry defaults to
 // its own ID as in retail; a sectionless Country keeps ctor-empty
