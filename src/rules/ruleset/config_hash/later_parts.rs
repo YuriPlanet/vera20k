@@ -18,7 +18,7 @@ use super::super::RuleSet;
 /// One later part of the rules digest.
 #[allow(
     dead_code,
-    reason = "the table starts empty; the first new rule key's part fills it"
+    reason = "the table starts empty, and only the key probe test reads `keys`"
 )]
 pub(in crate::rules) struct DigestPart {
     /// Folded before the part's first value: unique, ending in its version
