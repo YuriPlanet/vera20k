@@ -1473,12 +1473,20 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) {
         let ares = rules.ares_form();
+        // Keep the full poll loop for Ares, while a movie is waiting (each
+        // dispatch queues its own continuation), and while the dev trigger
+        // trace is recording the native call sequence.
+        #[cfg(any(test, feature = "dev-overlays"))]
+        let traced = self.trigger_runtime.trace.is_some();
+        #[cfg(not(any(test, feature = "dev-overlays")))]
+        let traced = false;
         while let Some(&tag) = self
             .trigger_runtime
             .logic_tags
             .get(self.trigger_runtime.logic_cursor as usize)
         {
-            let skip_tag = !ares && !self.poll_tag_needs_dispatch(tag);
+            let optimize = !ares && !traced && !self.trigger_runtime.movie.waiting;
+            let skip_tag = optimize && !self.poll_tag_needs_dispatch(tag);
             let mut called = false;
             for kind in [50, 27, 28, 36, 37, 45, 46, 13, 51, 14] {
                 let admit = match kind {
@@ -1492,7 +1500,7 @@ impl Simulation {
                 if !admit {
                     continue;
                 }
-                if !ares && (skip_tag || called) {
+                if optimize && (skip_tag || called) {
                     // Keep the test trace identical to trying every admitted
                     // kind; the skipped predicates cannot turn true or write.
                     self.record_skipped_poll_dispatch(tag, kind);
