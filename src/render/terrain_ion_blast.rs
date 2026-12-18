@@ -261,8 +261,9 @@ impl TerrainDrawRenderer {
         self.prepare_ion_blasts_with_offset(device, queue, draws, zoom, [0.0; 2]);
     }
 
-    /// DrawAll's blasts for this frame, shifted by the integer target-pixel
-    /// `subpixel_offset` when zoomed in.
+    /// DrawAll's blasts for this frame, shifted by the target-pixel
+    /// `subpixel_offset` when zoomed in (may be fractional at fractional zoom
+    /// when aligning a floored origin with a rounded world camera).
     pub fn prepare_ion_blasts_with_offset(
         &mut self,
         device: &wgpu::Device,

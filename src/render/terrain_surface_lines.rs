@@ -508,8 +508,10 @@ pub(super) struct SurfaceLineGpu {
     operations: Vec<Operation>,
     instances: Vec<PixelInstance>,
     cover: SnapshotCover,
-    /// Whole-target-pixel shift aligning floored logical line coordinates with
-    /// the zoomed world camera's sub-world-pixel offset. Zero at zoom <= 1.
+    /// Target-pixel shift aligning floored logical line coordinates with the
+    /// zoomed world camera's sub-world-pixel offset (may be fractional at
+    /// fractional zoom when floored and rounded camera origins differ). Zero
+    /// at zoom <= 1.
     subpixel_offset: [f32; 2],
 }
 
@@ -851,8 +853,9 @@ impl TerrainDrawRenderer {
         self.surface_lines.subpixel_offset = [0.0; 2];
     }
 
-    /// Set the integer target-pixel shift applied to surface-line quads and
-    /// their target-pixel depth/source samples for this composite.
+    /// Set the target-pixel shift applied to surface-line quads and their
+    /// target-pixel depth/source samples for this composite (may be fractional
+    /// at fractional zoom when aligning floored and rounded camera origins).
     pub fn set_surface_line_subpixel_offset(&mut self, offset: [f32; 2]) {
         self.surface_lines.subpixel_offset = offset;
     }

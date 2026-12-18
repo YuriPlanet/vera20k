@@ -1059,7 +1059,7 @@ mod tests {
 
     #[test]
     fn zoomed_planning_node_hit_connect_and_delete_use_drawn_logical_pixels() {
-        for zoom in [0.75, 1.0, 1.25, 2.0] {
+        for zoom in [0.75, 1.0, 1.03, 1.25, 2.0, 3.03] {
             let (mut sim, local) = populated_sim();
             let record = sim
                 .encode_planning_order_record(

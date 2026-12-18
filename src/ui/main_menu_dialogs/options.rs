@@ -1050,7 +1050,7 @@ pub const DEFAULT_PLACEMENT_OFFSET: [i32; 2] = [-24, -32];
 pub const PLACEMENT_OFFSET_LIMIT: i32 = 64;
 
 /// Per-notch mouse-wheel zoom step in percent (`[VERA] WheelZoomStep=`,
-/// 1..=20%, default 3%).
+/// 1..=20%, default 4%).
 pub const WHEEL_ZOOM_STEP_MIN: u8 = 1;
 pub const WHEEL_ZOOM_STEP_DEFAULT: u8 = 4;
 pub const WHEEL_ZOOM_STEP_MAX: u8 = 20;
@@ -1087,7 +1087,7 @@ pub enum LauncherTrackbarId {
     HouseColorStrength,
     /// Number of build cameos shown per sidebar row.
     SidebarColumns,
-    /// Per-notch wheel zoom percentage (`1..=20`, default `3`).
+    /// Per-notch wheel zoom percentage (`1..=20`, default `4`).
     WheelZoomStep,
     /// Wheel zoom spring smoothness (`0..=10`, `0` = instant, default `6`).
     WheelZoomSmoothness,

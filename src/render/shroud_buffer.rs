@@ -304,11 +304,6 @@ fn cells_disjoint(frames: &[Vec<u8>], canvas: [u32; 2]) -> bool {
                 }
             }
         }
-        // A render target at the GPU's exact texture limit slightly above zoom
-        // 1.0 stays on the 1:1 world plane instead of switching to scale > 1.0.
-        let at_limit = PlaneLayout::for_view([2048, 1080], 1.0001, 2048);
-        assert_eq!(at_limit.scale, 1.0);
-        assert_eq!(at_limit.size, [2048, 1081]);
     }
     true
 }

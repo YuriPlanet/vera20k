@@ -59,10 +59,11 @@ straight into the frame-sized composition target:
    so a world pixel is always an exact `zoom`-sized block whatever the zoom; at
    zoom 1 (`subpixel_offset = 0`) this is the current rounding. While zoomed in
    (`zoom > 1`), `camera_pos` stays rounded to whole world pixels for seams,
-   native Z rows and the A plane, while `subpixel_offset = round((camera_pos - camera) * zoom)`
-   carries the sub-world-pixel residual as an exact integer number of target
-   pixels so zooming in and panning glide one target pixel at a time instead of
-   stepping by `zoom`-pixel jumps.
+   native Z rows and the A plane, while `subpixel_offset` carries the
+   sub-world-pixel residual as an exact integer number of target pixels clamped
+   to a `floor(zoom)` span (`[lo, hi]` with `hi - lo == floor(zoom)`), so
+   zooming in and panning glide monotonically one target pixel at a time
+   instead of stepping by `zoom`-pixel jumps.
 3. **World pixel of a fragment** is
    `floor((frag.xy - subpixel_offset - ZOOM_BLOCK_SHIFT) / zoom)` from the
    target's top-left (plain `floor(frag.xy)` at zoom 1); per-row native Z
@@ -208,14 +209,14 @@ Left:
   `apply_zoom` are gone; `camera::wheel_zoom` serves the live
   wheel (with `MouseWheelZoom=` on, cursor over the battlefield) and replay
   alike. Each notch multiplies `zoom_target` by `1 + WheelZoomStep / 100`
-  (default 3% per notch, configurable `1..=20%` via `[VERA] WheelZoomStep=`),
+  (default 4% per notch, configurable `1..=20%` via `[VERA] WheelZoomStep=`),
   capped at ±3 notches per OS event; trackpad and browser pixel deltas are
   normalized by the window scale factor and converted to fractional notches
   (`/ 100` logical px, clamped to ±3), so they zoom by the same factor per
   notch.
 - **Motion** A critically damped spring moves in log scale, tuned via
   `[VERA] WheelZoomSmoothness=` (`0` = instant, `1..=10` smooth glide, default
-  `6` covering 90% of the distance from rest in about 325 ms). Further clicks
+  `6` covering 90% of the distance from rest in about 229 ms). Further clicks
   carry the current velocity. Each event advances the previous target to its own
   timestamp, even when several arrive between draws. A reverse click that
   would still leave the camera moving
