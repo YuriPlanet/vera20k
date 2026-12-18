@@ -193,55 +193,6 @@ pub(crate) fn greatest_threat_for_entity(
     )
 }
 
-/// `TechnoClass::Calculate_Threat_Score @ 0x0070CD10` as `ShouldRetaliate`
-/// consumes it, on the native `&NullCoord` branch — verified, not assumed:
-/// both `ShouldRetaliate` callsites push the sentinel literally
-/// (`PUSH 0xb0ea90 @ 0x00708A81` and `@ 0x00708A92` before the calls at
-/// `0x00708A89` / `0x00708A9A`), so this comparison is on the CELL scale. The
-/// lepton-scale branch is reachable only from `Evaluate_Candidate`'s mask-0
-/// flat walk; see [`super::greatest_threat::ThreatReference`].
-///
-/// The five coefficients are the ones the scorer's own house selects — see
-/// [`super::greatest_threat::ThreatCoefficients`] and
-/// [`super::greatest_threat::HOUSE_SELECTS_OWN_COEFFICIENTS`]. This used to read
-/// the `[General] Dumb*Coefficient` set unconditionally, which is the branch
-/// native takes only for a house constructed without a country type — no house
-/// in a skirmish. The two sets differ by two sign flips and a 10x on the
-/// distance weight, so a defender picking between its current target and
-/// whatever just shot it could come to the opposite conclusion.
-pub(crate) fn calculate_ai_threat_score(
-    entities: &EntityStore,
-    scorer_id: u64,
-    candidate_id: u64,
-    rules: &RuleSet,
-    interner: &StringInterner,
-    terrain: Option<&ResolvedTerrainGrid>,
-    alliances: Option<&HouseAlliances>,
-    scorer_enemy_house: Option<crate::sim::intern::InternedId>,
-    frame: i32,
-) -> Option<MaskedX87Value> {
-    let scorer = entities.get(scorer_id)?;
-    let scorer_type = interner.object_type(scorer.type_ref(), rules)?;
-    let coefficients = super::greatest_threat::ThreatCoefficients::resolve(
-        rules,
-        scorer_type,
-        super::greatest_threat::HOUSE_SELECTS_OWN_COEFFICIENTS,
-    );
-    super::greatest_threat::calculate_threat_score(
-        entities,
-        scorer_id,
-        candidate_id,
-        rules,
-        interner,
-        terrain,
-        alliances,
-        coefficients,
-        super::greatest_threat::ThreatReference::NullCoord,
-        scorer_enemy_house,
-        frame,
-    )
-}
-
 /// SelectWeapon (vt+0x2E4) of `victim` against `source`, as ShouldRetaliate
 /// (`0x007088DB`) and ReceiveDamage's reach gate (`0x00702A5D`) each call it.
 /// An occupied building answers slot 0 (ladder arm B), and its GetWeapon
@@ -534,55 +485,51 @@ pub(crate) fn should_retaliate(
     // target (the `+0x14` Object flag, `0x00708A73`) whose raw float10 threat
     // score is strictly greater; under
     // [`RuleSet::retaliation_keeps_equal_threat_target`], one as great too.
-    let victim_enemy = houses
-        .get(&victim.owner())
-        .and_then(|house| house.enemy_house());
-    if !human {
-        let score_pair = match victim_target {
-            Some(TargetKind::Entity(current_id)) if current_id == source_id => {
-                // Both calls read the same (victim, candidate, frame) state
-                // and no write happens between them; compute once.
-                calculate_ai_threat_score(
-                    entities,
-                    victim_id,
-                    source_id,
-                    rules,
-                    interner,
-                    terrain,
-                    Some(alliances),
-                    victim_enemy,
-                    session.binary_frame() as i32,
-                )
-                .map(|score| (score, score))
-            }
-            Some(TargetKind::Entity(current_id)) => match (
-                calculate_ai_threat_score(
-                    entities,
-                    victim_id,
-                    current_id,
-                    rules,
-                    interner,
-                    terrain,
-                    Some(alliances),
-                    victim_enemy,
-                    session.binary_frame() as i32,
-                ),
-                calculate_ai_threat_score(
-                    entities,
-                    victim_id,
-                    source_id,
-                    rules,
-                    interner,
-                    terrain,
-                    Some(alliances),
-                    victim_enemy,
-                    session.binary_frame() as i32,
-                ),
-            ) {
+    if !human
+        && let Some(TargetKind::Entity(current_id)) = victim_target
+    {
+        let victim_enemy = house.and_then(|house| house.enemy_house());
+        // Native ShouldRetaliate pushes `&NullCoord` (`0x00708A89`/`0x00708A9A`) and
+        // uses the scorer house's coefficient set (`HOUSE_SELECTS_OWN_COEFFICIENTS`).
+        // Both scores read the same victim and coefficients; resolve them once
+        // instead of loading the scorer and its type per candidate.
+        let coefficients = super::greatest_threat::ThreatCoefficients::resolve(
+            rules,
+            victim_type,
+            super::greatest_threat::HOUSE_SELECTS_OWN_COEFFICIENTS,
+        );
+        let scorer = super::greatest_threat::ThreatScorer::new(
+            victim,
+            victim_status,
+            victim_mission,
+            victim_type,
+            terrain,
+        );
+        let frame = session.binary_frame() as i32;
+        let score = |candidate_id| {
+            super::greatest_threat::calculate_threat_score_prepared(
+                entities,
+                &scorer,
+                candidate_id,
+                rules,
+                interner,
+                terrain,
+                Some(alliances),
+                coefficients,
+                super::greatest_threat::ThreatReference::NullCoord,
+                victim_enemy,
+                frame,
+            )
+        };
+        let score_pair = if current_id == source_id {
+            // Both calls read the same (victim, candidate, frame) state
+            // and no write happens between them; compute once.
+            score(source_id).map(|score| (score, score))
+        } else {
+            match (score(current_id), score(source_id)) {
                 (Some(current_score), Some(source_score)) => Some((current_score, source_score)),
                 _ => None,
-            },
-            _ => None,
+            }
         };
         if let Some((current_score, source_score)) = score_pair
             && retaliation_score_refuses(
