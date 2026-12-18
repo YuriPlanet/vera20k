@@ -5538,6 +5538,7 @@ pub(crate) fn trigger_warhead_attach(
     rules: &RuleSet,
     warhead_ref: InternedId,
     impact: ProjectileCoord,
+    damage: i32,
     source_id: u64,
     source_house: Option<InternedId>,
 ) {
@@ -5575,19 +5576,40 @@ pub(crate) fn trigger_warhead_attach(
         warhead.cell_spread_f64,
         assign.attach_full_airspace,
     );
+    let mut ranked: Vec<(f64, u64)> = targets
+        .into_iter()
+        .map(|(target, distance_squared)| (distance_squared, target))
+        .collect();
+    if config.affect_stand {
+        ranked.extend(kratos_stand_targets(world, &warhead, impact));
+    }
+    ranked.sort_by(|left, right| {
+        left.0
+            .total_cmp(&right.0)
+            .then_with(|| left.1.cmp(&right.1))
+    });
+    let terrain = world.map.resolved_terrain.as_ref();
     let mut eligible: Vec<u64> = Vec::new();
-    for (target, _) in targets {
+    for (_, target) in ranked {
+        if eligible.contains(&target) {
+            continue;
+        }
         let Some((entity, core)) = world.substrate.entities.get_with_core(target) else {
             continue;
         };
         if !entity_alive(entity, &core) {
             continue;
         }
+        // Kratos `Finder.cpp:412..417`: without `AffectStand`, stands and
+        // virtual units (all VERA stand entities carry `stand_link`) are not
+        // valid warhead-AE targets.
+        if !config.affect_stand && entity.kratos_attach_effects().stand_link.is_some() {
+            continue;
+        }
         if !config.affect_shooter && target == source_id {
             continue;
         }
         if !config.affect_in_air {
-            let terrain = world.map.resolved_terrain.as_ref();
             let fly_height = crate::sim::movement::air_movement::current_fly_height(
                 entity,
                 core.status().on_bridge(),
@@ -5604,6 +5626,24 @@ pub(crate) fn trigger_warhead_attach(
             &world.house_alliances,
             &world.interner,
         ) {
+            continue;
+        }
+        // Kratos `Finder.cpp:418..423` gates attach on `CanDamageMe`
+        // (`Status.cpp:460..487`): Verses/MaxDamage preview, then the real
+        // damage at the impact distance when `EffectsRequireDamage` is set.
+        let location = crate::sim::movement::ground_pose::object_get_coords(
+            entity,
+            core.status().on_bridge(),
+            terrain,
+        );
+        let target_location = ProjectileCoord::new(location.x, location.y, location.z);
+        let distance = target_location.distance_from_squared(impact).sqrt() as i32;
+        let armor = world
+            .interner
+            .object_type(entity.type_ref(), rules)
+            .map(|object| object.armor_id())
+            .unwrap_or(crate::rules::armor::ArmorId::NONE);
+        if !kratos_warhead_can_damage_me(&config, &warhead, rules, damage, armor, distance) {
             continue;
         }
         eligible.push(target);
@@ -5689,6 +5729,122 @@ pub(crate) fn trigger_warhead_attach(
             break;
         }
     }
+}
+
+/// Kratos `Finder.cpp:384..402`: with `AffectStand=yes`, stands registered in
+/// `TechnoExt::StandArray` are searched through `FindObject` (`Finder.h:108..123`,
+/// `Finder.cpp:34..56`): 3D impact distance unless `location` is empty, with
+/// `CellSpread=0` widened to one cell and airborne aircraft halved.
+fn kratos_stand_targets(
+    world: &Simulation,
+    warhead: &crate::rules::warhead_type::WarheadType,
+    impact: ProjectileCoord,
+) -> Vec<(f64, u64)> {
+    let spread = warhead.cell_spread_f64;
+    let max_range = if spread > 0.0 {
+        spread * 256.0
+    } else if spread == 0.0 {
+        256.0
+    } else {
+        0.0
+    };
+    let location_empty = impact.x == 0 && impact.y == 0 && impact.z == 0;
+    let terrain = world.map.resolved_terrain.as_ref();
+    let mut targets: Vec<(f64, u64)> = Vec::new();
+    for index in 0..world.substrate.entities.len() {
+        let Some((_, id)) = world.substrate.entities.live_slot_at(index) else {
+            continue;
+        };
+        let Some((entity, core)) = world.substrate.entities.get_with_core(id) else {
+            continue;
+        };
+        if entity.kratos_attach_effects().stand_link.is_none() {
+            continue;
+        }
+        if max_range == 0.0 || location_empty {
+            targets.push((0.0, id));
+            continue;
+        }
+        if !entity_alive(entity, &core) {
+            continue;
+        }
+        let coords = crate::sim::movement::ground_pose::object_get_coords(
+            entity,
+            core.status().on_bridge(),
+            terrain,
+        );
+        let stand_location = ProjectileCoord::new(coords.x, coords.y, coords.z);
+        let mut distance = stand_location.distance_from_squared(impact).sqrt();
+        let in_air = crate::sim::movement::air_movement::current_fly_height(
+            entity,
+            core.status().on_bridge(),
+            terrain,
+        ) > 0;
+        if entity.category() == crate::map::entities::EntityCategory::Aircraft && in_air {
+            distance *= 0.5;
+        }
+        if !distance.is_finite() || distance > max_range {
+            continue;
+        }
+        targets.push((distance * distance, id));
+    }
+    targets.sort_by(|left, right| {
+        left.0
+            .total_cmp(&right.0)
+            .then_with(|| left.1.cmp(&right.1))
+    });
+    targets
+}
+
+/// Kratos `Status.cpp:460..495` `CanDamageMe` / `GetRealDamage`.
+fn kratos_warhead_can_damage_me(
+    config: &KratosAeWarhead,
+    warhead: &crate::rules::warhead_type::WarheadType,
+    rules: &RuleSet,
+    damage: i32,
+    armor: crate::rules::armor::ArmorId,
+    distance: i32,
+) -> bool {
+    if damage == 0 {
+        return config.allow_zero_damage;
+    }
+    if !config.effects_require_verses {
+        return true;
+    }
+    let max_damage = rules.combat_damage.max_damage;
+    let multiplier = warhead.interaction(armor).multiplier();
+    let total_damage = crate::sim::combat::damage::kernel::apply_warhead_damage(
+        max_damage,
+        warhead.cell_spread_f64,
+        warhead.percent_at_max_f64,
+        multiplier,
+        0,
+        false,
+        max_damage,
+    );
+    if total_damage == 0 {
+        return false;
+    }
+    if config.effects_require_damage {
+        let magnitude = if damage < 0 {
+            damage.wrapping_neg()
+        } else {
+            damage
+        };
+        let real_damage = crate::sim::combat::damage::kernel::apply_warhead_damage(
+            magnitude,
+            warhead.cell_spread_f64,
+            warhead.percent_at_max_f64,
+            multiplier,
+            distance,
+            false,
+            max_damage,
+        );
+        if real_damage == 0 {
+            return false;
+        }
+    }
+    true
 }
 
 fn entity_alive(

@@ -24,8 +24,11 @@ Attach sources:
 - `[TechnoType]` `AttachEffectTypes=` and `AttachEffectTypeN` groups seed once on the object's
   first Kratos frame;
 - warhead `AttachEffectTypes=`, `AttachToSource=`, `GetEffectTypes=`,
-  `CellSpread.MaxAttachTechno=`, `AffectShooter=` and `AffectInAir=` run at the
-  `MapClass::DamageArea` hook (`0x489280`) in distance order;
+  `CellSpread.MaxAttachTechno=`, `AffectShooter=`, `AffectInAir=` and `AffectStand=` run at the
+  `MapClass::DamageArea` hook (`0x489280`) in distance order; `AffectStand=no` skips stands and
+  `CanDamageMe` gates on `AllowZeroDamage=`, `EffectsRequireVerses=` and `EffectsRequireDamage=`
+  (MaxDamage preview and real damage at the target distance); Kratos float/percent lists follow
+  `Parser<double>`'s single-precision `%` parsing (`50%` is 0.5);
 - weapon `Feedback.AttachEffects=` / `Feedback.AttachChances=` /
   `Feedback.AttachToTransporter=` feed effects back to the firer or its transport on firing;
 - `Status.RangeCell`/`RangeMultiplier` add to the `In_WeaponRange`/`In_Range` range math.

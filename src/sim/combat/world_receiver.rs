@@ -662,7 +662,7 @@ fn collect_area_at<'r>(
     // damage early-out.
     if rules.kratos() && !warhead.kratos_attach_effect.is_empty() {
         crate::sim::kratos_attach_effect::trigger_warhead_attach(
-            world, rules, origin.2, impact, origin.0, origin.1,
+            world, rules, origin.2, impact, damage, origin.0, origin.1,
         );
     }
     // Observe the shared entry, including Bullet and nested receiver calls;

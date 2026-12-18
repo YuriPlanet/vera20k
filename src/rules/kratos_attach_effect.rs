@@ -1187,14 +1187,27 @@ fn read_special_number(
     };
 }
 
+fn parse_chance_tokens(tokens: &[&str]) -> Vec<f64> {
+    let mut chances = Vec::new();
+    for token in tokens {
+        let Some(value) = crate::rules::ini_value::parse_kratos_double(token) else {
+            break;
+        };
+        chances.push(value.clamp(0.0, 1.0));
+    }
+    chances
+}
+
 fn read_chance_list(section: &IniSection, key: &str, current: &[f64]) -> Vec<f64> {
     let Some(tokens) = section.read_list(key, LIST_CAP) else {
         return current.to_vec();
     };
-    tokens
-        .into_iter()
-        .map(|token| token.trim().parse::<f64>().unwrap_or(1.0).clamp(0.0, 1.0))
-        .collect()
+    let chances = parse_chance_tokens(&tokens);
+    if chances.is_empty() {
+        current.to_vec()
+    } else {
+        chances
+    }
 }
 
 fn read_int_pair(section: &IniSection, key: &str, current: [i32; 2]) -> [i32; 2] {
@@ -5304,10 +5317,10 @@ impl KratosAeAssign {
                 .collect();
         }
         if let Some(tokens) = section.read_list("AttachEffectChances", LIST_CAP) {
-            value.attach_chances = tokens
-                .iter()
-                .map(|raw| raw.trim().parse::<f64>().unwrap_or(1.0).clamp(0.0, 1.0))
-                .collect();
+            let chances = parse_chance_tokens(&tokens);
+            if !chances.is_empty() {
+                value.attach_chances = chances;
+            }
         }
         value.attach_to_source = section.read_bool("AttachToSource", value.attach_to_source);
         if let Some(tokens) = section.read_list("GetEffectTypes", LIST_CAP) {
@@ -5318,10 +5331,10 @@ impl KratosAeAssign {
                 .collect();
         }
         if let Some(tokens) = section.read_list("GetEffectChances", LIST_CAP) {
-            value.get_chances = tokens
-                .iter()
-                .map(|raw| raw.trim().parse::<f64>().unwrap_or(1.0).clamp(0.0, 1.0))
-                .collect();
+            let chances = parse_chance_tokens(&tokens);
+            if !chances.is_empty() {
+                value.get_chances = chances;
+            }
         }
         value.attach_full_airspace =
             section.read_bool("AttachFullAirspace", value.attach_full_airspace);
@@ -5352,11 +5365,9 @@ impl KratosAeAssign {
             }
             let chances = section
                 .read_list(&format!("{title}.Chances"), LIST_CAP)
-                .map(|tokens| {
-                    tokens
-                        .iter()
-                        .map(|raw| raw.trim().parse::<f64>().unwrap_or(1.0).clamp(0.0, 1.0))
-                        .collect()
+                .and_then(|tokens| {
+                    let parsed = parse_chance_tokens(&tokens);
+                    (!parsed.is_empty()).then_some(parsed)
                 })
                 .unwrap_or_else(|| {
                     value
@@ -5418,11 +5429,9 @@ impl KratosAeFeedback {
             .unwrap_or_else(|| current.attach_effects.clone());
         let attach_chances = section
             .read_list(&format!("{title}AttachChances"), LIST_CAP)
-            .map(|tokens| {
-                tokens
-                    .iter()
-                    .map(|raw| raw.trim().parse::<f64>().unwrap_or(1.0).clamp(0.0, 1.0))
-                    .collect()
+            .and_then(|tokens| {
+                let parsed = parse_chance_tokens(&tokens);
+                (!parsed.is_empty()).then_some(parsed)
             })
             .unwrap_or_else(|| current.attach_chances.clone());
         let attach_to_transporter = section.read_bool(
@@ -5453,6 +5462,11 @@ pub struct KratosAeWarhead {
     /// `WarheadTypeExt.TypeData.IgnoreStandShareDamage` (`WarheadTypeExt.h:173,235`):
     /// skip `Stand::OnReceiveDamage_Stand` damage sharing for this warhead.
     pub ignore_stand_share_damage: bool,
+    /// `WarheadTypeExt.TypeData` damage gate read by Kratos
+    /// `CanDamageMe` (`Status.cpp:460..487`).
+    pub allow_zero_damage: bool,
+    pub effects_require_verses: bool,
+    pub effects_require_damage: bool,
     pub max_attach_techno: i32,
     pub max_attach_bullet: i32,
 }
@@ -5465,6 +5479,9 @@ impl Default for KratosAeWarhead {
             affect_shooter: true,
             affect_stand: false,
             ignore_stand_share_damage: false,
+            allow_zero_damage: false,
+            effects_require_verses: true,
+            effects_require_damage: false,
             max_attach_techno: -1,
             max_attach_bullet: -1,
         }
@@ -5481,6 +5498,11 @@ impl KratosAeWarhead {
             affect_stand: section.read_bool("AffectStand", current.affect_stand),
             ignore_stand_share_damage: section
                 .read_bool("IgnoreStandShareDamage", current.ignore_stand_share_damage),
+            allow_zero_damage: section.read_bool("AllowZeroDamage", current.allow_zero_damage),
+            effects_require_verses: section
+                .read_bool("EffectsRequireVerses", current.effects_require_verses),
+            effects_require_damage: section
+                .read_bool("EffectsRequireDamage", current.effects_require_damage),
             max_attach_techno: section
                 .read_int("CellSpread.MaxAttachTechno", current.max_attach_techno),
             max_attach_bullet: section
@@ -5502,6 +5524,9 @@ impl KratosAeWarhead {
             || !self.affect_shooter
             || self.affect_stand
             || self.ignore_stand_share_damage
+            || self.allow_zero_damage
+            || !self.effects_require_verses
+            || self.effects_require_damage
             || self.max_attach_techno != -1
             || self.max_attach_bullet != -1
     }
@@ -5569,9 +5594,9 @@ fn read_attach_fire_hp_range(section: &IniSection, key: &str) -> Option<[f64; 2]
     if tokens.len() <= 1 {
         return None;
     }
-    let (Ok(first), Ok(second)) = (
-        tokens[0].trim().parse::<f64>(),
-        tokens[1].trim().parse::<f64>(),
+    let (Some(first), Some(second)) = (
+        crate::rules::ini_value::parse_kratos_double(&tokens[0]),
+        crate::rules::ini_value::parse_kratos_double(&tokens[1]),
     ) else {
         return None;
     };
@@ -5895,7 +5920,31 @@ fn references_ae_names(section: &IniSection) -> bool {
     })
 }
 
+fn kratos_key_names_ae_types(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    if lower == "next"
+        || lower == "attachwithouttypes"
+        || lower == "geteffecttypes"
+        || lower.contains("attacheffects")
+        || lower.ends_with("geteffects")
+        || lower.contains("removeeffects")
+    {
+        return true;
+    }
+    if let Some(rest) = lower.strip_prefix("attacheffecttypes") {
+        return rest.is_empty() || rest.bytes().all(|byte| byte.is_ascii_digit());
+    }
+    // `Broadcast.Types`, `Broadcast.EliteTypes`, `Broadcast.GetTypes`,
+    // `Broadcast.EliteGetTypes`: module-internal AE name lists.
+    lower.starts_with("broadcast.") && lower.ends_with("types")
+}
+
 fn collect_referenced_ae_types(section: &IniSection, out: &mut Vec<String>) {
+    let keys: Vec<String> = section
+        .physical_keys()
+        .filter(|key| kratos_key_names_ae_types(key))
+        .map(str::to_owned)
+        .collect();
     let mut add_list = |key: &str| {
         if let Some(tokens) = section.read_list(key, LIST_CAP) {
             for name in tokens {
@@ -5906,18 +5955,7 @@ fn collect_referenced_ae_types(section: &IniSection, out: &mut Vec<String>) {
             }
         }
     };
-    add_list("AttachEffectTypes");
-    add_list("GetEffectTypes");
-    for index in 0..MAX_AE_GROUPS {
-        add_list(&format!("AttachEffectTypes{index}"));
+    for key in keys {
+        add_list(&key);
     }
-    // `Next`, `AttachWithOutTypes` belong to AE definitions and are read when
-    // that definition is parsed; reading them here keeps a next chain target
-    // discovered in the same pass.
-    add_list("Next");
-    add_list("AttachWithOutTypes");
-    for index in 0..128 {
-        add_list(&format!("Feedback{index}.AttachEffects"));
-    }
-    add_list("Feedback.AttachEffects");
 }

@@ -24,8 +24,11 @@ Anbringungsquellen:
 - `[TechnoType]` `AttachEffectTypes=` und `AttachEffectTypeN`-Gruppen werden beim ersten
   Kratos-Frame einmalig ausgesät;
 - Warhead `AttachEffectTypes=`, `AttachToSource=`, `GetEffectTypes=`,
-  `CellSpread.MaxAttachTechno=`, `AffectShooter=` und `AffectInAir=` laufen am
-  `MapClass::DamageArea`-Hook (`0x489280`) in Entfernungsreihenfolge;
+  `CellSpread.MaxAttachTechno=`, `AffectShooter=`, `AffectInAir=` und `AffectStand=` laufen am
+  `MapClass::DamageArea`-Hook (`0x489280`) in Entfernungsreihenfolge; `AffectStand=no` überspringt
+  Stände und `CanDamageMe` prüft `AllowZeroDamage=`, `EffectsRequireVerses=` und
+  `EffectsRequireDamage=` (MaxDamage-Vorschau und realer Schaden in Zielentfernung); Kratos-
+  Float-/Prozentlisten folgen der `Parser<double>`-Einfachpräzisions-`%`-Auswertung (`50%` ist 0.5);
 - Waffe `Feedback.AttachEffects=` / `Feedback.AttachChances=` /
   `Feedback.AttachToTransporter=` geben beim Feuern Effekte an den Schützen oder dessen
   Transporter zurück;

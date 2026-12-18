@@ -22,7 +22,10 @@ Kratos 的 AttachEffectTypes 没有独立的类型注册表：规则中任意段
 
 - `[TechnoType]` 的 `AttachEffectTypes=` 与 `AttachEffectTypeN` 分组在实体首次 Kratos 帧播种一次；
 - 弹头 `AttachEffectTypes=`、`AttachToSource=`、`GetEffectTypes=`、`CellSpread.MaxAttachTechno=`、
-  `AffectShooter=` 与 `AffectInAir=` 在 `MapClass::DamageArea` 钩子（`0x489280`）按距离顺序处理；
+  `AffectShooter=`、`AffectInAir=` 与 `AffectStand=` 在 `MapClass::DamageArea` 钩子（`0x489280`）
+  按距离顺序处理；`AffectStand=no` 跳过替身，`CanDamageMe` 按 `AllowZeroDamage=`、
+  `EffectsRequireVerses=` 与 `EffectsRequireDamage=` 判定（最大伤害预览与实际距离伤害）；
+  Kratos 浮点/百分比列表按 `Parser<double>` 的单精度 `%` 解析（如 `50%` 为 0.5）；
 - 武器 `Feedback.AttachEffects=` / `Feedback.AttachChances=` / `Feedback.AttachToTransporter=`
   在开火时把效果反馈给射手或其运输载具；
 - `Status.RangeCell`/`RangeMultiplier` 叠加到 `In_WeaponRange`/`In_Range` 的范围计算。

@@ -4022,8 +4022,13 @@ fn attach_fire_filter_gates_custom_weapon_targets() {
         .attach_fire;
     assert!(flags.check_aa && flags.check_aa_only && flags.check_ag);
     assert!(!flags.check_versus);
-    assert_eq!(flags.only_fire_when_hp, [0.1, 0.9]);
-    assert_eq!(flags.only_fire_when_target_hp, [0.2, 0.8]);
+    // Kratos `Parser<double>` reads through `%f` (single precision) and
+    // widens to `double`.
+    assert_eq!(flags.only_fire_when_hp, [0.1_f32 as f64, 0.9_f32 as f64]);
+    assert_eq!(
+        flags.only_fire_when_target_hp,
+        [0.2_f32 as f64, 0.8_f32 as f64]
+    );
     assert!(flags.check_shooter_hp && flags.check_target_hp);
     assert!(!flags.affect_terrain && !flags.affect_cell);
     assert!(!flags.filter.affect_unit);
@@ -6190,5 +6195,164 @@ fn stand_train_cabin_groups_order_children_like_kratos() {
             index("G5")
         ],
         "group insertions mirror FindInsertIndex for CabinGroup and CabinHead"
+    );
+}
+
+#[test]
+fn kratos_percent_values_parse_like_parser_double() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FIRER\n1=TARGET\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
+         AttachFire.OnlyFireWhenHP=0%,50%\nAttachFire.OnlyFireWhenTargetHP=25%,75%\n\
+         [Warheads]\n0=WH\n\
+         [WH]\nAttachEffectTypes=Buff\nAttachEffectChances=50%,100%\n\
+         GetEffectTypes=Buff\nGetEffectChances=25%\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n\
+         [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n\
+         [Buff]\nDuration=-1\n",
+    ))
+    .expect("rules");
+    let warhead = rules.warhead("WH").expect("warhead");
+    assert_eq!(
+        warhead.kratos_attach_effect.assign.attach_chances,
+        vec![0.5, 1.0]
+    );
+    assert_eq!(warhead.kratos_attach_effect.assign.get_chances, vec![0.25]);
+    let weapon = rules.weapon("GUN").expect("GUN");
+    assert!(weapon.kratos_attach_effect.attach_fire.check_shooter_hp);
+    assert_eq!(
+        weapon.kratos_attach_effect.attach_fire.only_fire_when_hp,
+        [0.0, 0.5]
+    );
+    assert!(weapon.kratos_attach_effect.attach_fire.check_target_hp);
+    assert_eq!(
+        weapon
+            .kratos_attach_effect
+            .attach_fire
+            .only_fire_when_target_hp,
+        [0.25, 0.75]
+    );
+}
+
+#[test]
+fn warhead_attach_respects_can_damage_me_verses_and_zero_damage() {
+    let malformed_verses = "Verses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\n";
+    let (mut sim, rules, firer, target) = scene(
+        &format!("AttachEffectTypes=Mark\n{malformed_verses}"),
+        "[Mark]\nDuration=-1\nStatus.ArmorMultiplier=0.5\n",
+    );
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(ae_count(&sim, target), 0, "zero Verses blocks warhead AE");
+
+    let full_verses = "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
+    let (mut sim, rules, firer, target) = scene(
+        &format!("AttachEffectTypes=Mark\n{full_verses}"),
+        "[Mark]\nDuration=-1\nStatus.ArmorMultiplier=0.5\n",
+    );
+    detonate_with_damage(&mut sim, &rules, firer, target, 0);
+    assert_eq!(
+        ae_count(&sim, target),
+        0,
+        "zero damage needs AllowZeroDamage"
+    );
+
+    let (mut sim, rules, firer, target) = scene(
+        &format!("AttachEffectTypes=Mark\nAllowZeroDamage=yes\n{full_verses}"),
+        "[Mark]\nDuration=-1\nStatus.ArmorMultiplier=0.5\n",
+    );
+    detonate_with_damage(&mut sim, &rules, firer, target, 0);
+    assert_eq!(
+        ae_count(&sim, target),
+        1,
+        "AllowZeroDamage admits zero damage"
+    );
+}
+
+#[test]
+fn warhead_attach_effects_require_damage_uses_real_damage_at_distance() {
+    let rules = rules_with(
+        "AttachEffectTypes=Mark\nCellSpread=10\nPercentAtMax=1%\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         EffectsRequireDamage=yes\n",
+        "[Mark]\nDuration=-1\nStatus.ArmorMultiplier=0.5\n",
+    );
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_20);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let firer = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("firer");
+    let target = sim
+        .spawn_object("TARGET", "Russians", 21, 20, 0, &rules)
+        .expect("target");
+    let position = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(target).unwrap().position,
+    );
+    // 8 cells from the impact inside a 10-cell spread: the 1-damage hit
+    // falls off to 0 while the MaxDamage Verses preview stays non-zero.
+    let impact = ProjectileCoord::new(position.x + 8 * 256, position.y, position.z);
+    let warhead_type = rules.warhead("WH").expect("warhead");
+    let warhead_id = sim.intern("WH");
+    let owner = sim.entities().get(firer).unwrap().owner();
+    crate::sim::combat::world_receiver::apply_area_damage(
+        &mut sim,
+        &rules,
+        None,
+        impact,
+        1,
+        warhead_type,
+        false,
+        (firer, Some(owner), warhead_id),
+        &mut FrameEffects::empty(),
+    );
+    assert_eq!(
+        ae_count(&sim, target),
+        0,
+        "real falloff damage of zero blocks AE"
+    );
+}
+
+#[test]
+fn warhead_attach_respects_affect_stand() {
+    for (affect_stand, expected) in [("", 0usize), ("AffectStand=yes\n", 1usize)] {
+        let (mut sim, rules, firer, _target) = scene(
+            &format!(
+                "AttachEffectTypes=Mark\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n{affect_stand}"
+            ),
+            "[Mark]\nDuration=-1\nStatus.ArmorMultiplier=0.5\n\
+             [StandTest]\nDuration=-1\nStand.Type=GIFT\n",
+        );
+        let stand = spawn_test_stand(&mut sim, &rules, firer);
+        detonate(&mut sim, &rules, firer, stand);
+        assert_eq!(
+            ae_count(&sim, stand),
+            expected,
+            "AffectStand={affect_stand:?} controls whether stands receive warhead AE"
+        );
+    }
+}
+
+#[test]
+fn ae_types_named_by_module_lists_are_discovered() {
+    let rules = rules_with(
+        "AttachEffectTypes=Root\n",
+        "[Root]\nDuration=-1\nStack.AttachEffects=PlainStack\nBroadcast.Types=PlainBroadcast\n\
+         [PlainStack]\nDuration=10\nAnimation=BOOM\n\
+         [PlainBroadcast]\nDuration=10\nAnimation=BOOM\n",
+    );
+    assert!(
+        rules
+            .kratos_attach_effect_types()
+            .index_of("PlainStack")
+            .is_some(),
+        "Stack.AttachEffects names an AE type using only shared keys"
+    );
+    assert!(
+        rules
+            .kratos_attach_effect_types()
+            .index_of("PlainBroadcast")
+            .is_some(),
+        "Broadcast.Types names an AE type using only shared keys"
     );
 }

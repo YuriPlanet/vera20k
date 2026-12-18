@@ -2158,6 +2158,17 @@ pub(crate) fn parse_leading_f32(s: &str) -> f32 {
         .unwrap_or(0.0)
 }
 
+/// Kratos `Parser<double>::TryParse`: CRT `sscanf("%f")` followed by a
+/// binary32 multiply by `0.01f` when the raw token contains `%`.
+pub(crate) fn parse_kratos_double(s: &str) -> Option<f64> {
+    let text = s.trim_start_matches(['\t', '\n', '\x0b', '\x0c', '\r', ' ']);
+    let mut value = leading_float_token(text)?.parse::<f32>().ok()?;
+    if s.as_bytes().contains(&b'%') {
+        value *= 0.01_f32;
+    }
+    Some(f64::from(value))
+}
+
 /// CRT `atof` (`0x007C9D66`), the Verses (`0x0075DE39`) and ReadPowerups
 /// (`0x00673FAA`, `0x00673FC2`) route: leading `isspace` bytes skipped, then
 /// the decimal/exponent prefix. Unlike ReadDouble's `%f` route, this retains
